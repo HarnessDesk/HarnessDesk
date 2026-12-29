@@ -135,6 +135,8 @@ const empty = (): ClientSnapshot => ({ teams: [], runs: [], boards: [], seats: [
 const LEAD_PERSON_OWED = "The person's message has no reply yet. Reply to them now in plain words: what you did and what happens next. The quiet marker is never an answer to the person."
 /** Said to the model when a reminder the person asked for has woken it and it has not said it yet. */
 const LEAD_UNREADABLE = 'Your last reply could not be read, so nobody has seen it: it was written as a lead-output envelope that does not have the shape in your instructions. Send it again. When unsure, answer in plain words with no envelope.'
+/** Said to the model when everything it tried in a step was refused, which ends the turn: the person sees only that something was. */
+const LEAD_REFUSED_OWED = 'What you just tried was refused, and this turn ends here: no tool runs in this reply. Tell the person in one or two short sentences what did not happen, why, and what they can do. Say it in their words: no tool names, and nothing the refusal does not say.'
 const LEAD_REMINDER_OWED = 'The reminder the person asked for is due and you have not said it yet. Write it to the person now, in one short message. The quiet marker does not deliver it.'
 const withObservation = (messages: readonly MessagesTurn[], text: string): readonly MessagesTurn[] => {
   const last = messages.at(-1), block = { type: 'text' as const, text }
@@ -188,6 +190,8 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
   /** Result cards this loop has seen stand for other evidence or spend than it read: never taken as current again. */
   const movedResults = new Set<string>()
   let noProgressTurns = 0, waitingForResume = false
+  /** What this turn was told of projects it cannot work in now (`projectTools`). */
+  const toldProjects = new Set<string>()
   const chatStates = new Map<string, LeadStage>(), chatFingerprints = new Map<string, string>(), changedChats = new Map<string, { handle?: string; project?: string; state: string; stage: LeadStage; incident?: import('@harnessdesk/protocol').LeadChatIncidentObservation }>()
   // Pin pre-gap stages while a full replay can reorder the 64-entry live cache.
   let disconnectedChatStates = new Map<string, LeadStage>()
@@ -443,6 +447,14 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     })
   }
   const deliveredAllowanceWarnings = new Set<string>()
+  /** What of a step counts as an attempt: not a call told to wait for the desk, nor the first word in a turn on a
+   * project that cannot be worked in. `refused` is a step where every attempt was refused for good. */
+  const attempts = (result: LeadMessagesResult) => {
+    const told = new Set(toldProjects), news = new Set<string>()
+    for (const { id, about } of result.projectTools ?? []) if (!told.has(about)) { told.add(about); news.add(id) }
+    const counted = result.toolResults?.filter(tool => !result.deskActivityTools?.includes(tool.tool_use_id) && !news.has(tool.tool_use_id)) ?? []
+    return { news, counted, refused: counted.length > 0 && counted.every(tool => tool.is_error && !result.transientTools?.includes(tool.tool_use_id)) }
+  }
   const personOwed = () => journal.state.messages.findLast(message => message.role === 'user' || message.role === 'assistant')?.role === 'user'
   /** What is owed is a reminder's words, not an answer to the person's message, when the turn waiting is a wake. */
   const owedWords = () => journal.state.messages.findLast(message => message.role === 'user' || message.role === 'assistant')?.wake ? LEAD_REMINDER_OWED : LEAD_PERSON_OWED
@@ -478,6 +490,8 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     let spent: MessagesUsage | undefined
     // The step's last request and what it carried: the store's pressure is that request, never the sum of a retry.
     let last: { usage: MessagesUsage; messages: readonly MessagesTurn[] } | undefined
+    /** What the Lead said of its refusal, in the one reply it has for that. */
+    let why: LeadMessagesResult | undefined
     try {
       await memoryRecorded
       if (memoryRecordFailed) { instructionsFor = null; throw new Error('lead-memory-epoch-unrecorded') }
@@ -526,6 +540,22 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         if (result.status === 'completed' && !result.ask && !result.toolResults?.length && !result.proposals?.plan && !result.proposals?.cards.length && (!result.text?.trim() || isLeadQuiet(result.text)))
           result = { ...result, status: 'failed', reason: 'lead-messages-failed' }
       }
+      // A step that was refused whole ends the turn below, and the reason was written for the model. So it has one more
+      // reply to pass it on, in which no tool runs: one request, whatever it answers, and the turn ends as it would have.
+      // Waits that name their own reason (`result.reason`) need none, and a wake the desk makes by itself answers nobody.
+      if (!input.proactive && result.status === 'completed' && !result.reason && result.messages && attempts(result).refused && !active.signal.aborted && !blocked()) {
+        const asked = withObservation(result.messages, LEAD_REFUSED_OWED)
+        const again = await messages.request({ ...request, messages: asked, system, wordsOnly: true }, active.signal)
+        spent = addUsage(spent, again.usage)
+        // One that failed says nothing, and the wait for the refusal stands. What it may have cost is counted.
+        if (again.status !== 'completed') await writeOffUncertain()
+        else {
+          if (again.usage) last = { usage: again.usage, messages: asked }
+          // Words beside another try may say that it is under way. It ran nothing, so they are not told.
+          if (!again.toolResults?.length) why = again
+          result = { ...result, messages: again.messages ?? result.messages }
+        }
+      }
     }
     catch (failure) { noteFailure('messages', failure); result = { status: 'failed', reason: 'lead-messages-failed' } }
     finally { signal?.removeEventListener('abort', abort); active = null }
@@ -567,12 +597,14 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         const { proactive: _kept, ...delivered } = result
         result = delivered
       }
-    } else if ((result.text || result.ask) && !terminal(journal.state.phase)) {
+    } else for (const said of [result, ...(why ? [why] : [])]) {
+      if (!said.text && !said.ask || said.text && isLeadQuiet(said.text) || terminal(journal.state.phase)) continue
       const last = journal.state.messages.at(-1), words = (text: string) => text.replace(/\s+/g, ' ').trim()
-      if (!(last?.role === 'assistant' && words(last.text) === words(result.text ?? '') && JSON.stringify(last.ask) === JSON.stringify(result.ask))) {
-        try { await journal.appendReply(result.text ?? '', undefined, result.ask, result.refs) }
+      if (!(last?.role === 'assistant' && words(last.text) === words(said.text ?? '') && JSON.stringify(last.ask) === JSON.stringify(said.ask))) {
+        try { await journal.appendReply(said.text ?? '', undefined, said.ask, said.refs) }
         catch (failure) { noteFailure('appendReply', failure); await waitForUser('lead-request-failed'); return result }
       }
+      if (said !== result) continue
       const { text: _kept, ask: _ask, refs: _refs, ...delivered } = result
       result = delivered
     }
@@ -647,13 +679,15 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     const waitForDesk = !!result.deskActivityTools?.length
     // A tool told to wait for desk activity is owed the next change, whatever the gate makes of it.
     deskOwed = waitForDesk ? stepCause : false
-    const countedTools = result.toolResults?.filter(tool => !result.deskActivityTools?.includes(tool.tool_use_id)) ?? []
+    // Why a project cannot be worked in now is news once in a turn, like an answer: asked about several, the Lead hears
+    // it of each and goes on. Asking for the same one again is no progress.
+    const { news, counted: countedTools, refused } = attempts(result)
+    for (const { about } of result.projectTools ?? []) toldProjects.add(about)
     if (countedTools.length) {
       const permanentRefusal = countedTools.some(tool => tool.is_error && !result.transientTools?.includes(tool.tool_use_id))
-      noProgressTurns = result.succeededTools?.length && !permanentRefusal ? 0 : noProgressTurns + 1
-    }
-    if (countedTools.length && (noProgressTurns >= 3 ||
-      countedTools.every(tool => tool.is_error && !result.transientTools?.includes(tool.tool_use_id)))) {
+      noProgressTurns = (result.succeededTools?.length || news.size) && !permanentRefusal ? 0 : noProgressTurns + 1
+    } else if (news.size) noProgressTurns = 0
+    if (countedTools.length && (noProgressTurns >= 3 || refused)) {
       await waitForUser('lead-tools-refused')
       return result
     }
@@ -954,6 +988,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         if (refreshPending || !synchronized) await refresh()
         // Stored history stubs this turn's desk context; a tool continuation of it gets it back whole (#2180).
         const turn = ++turns
+        toldProjects.clear()
         turnDesk = { turn, blocks: options.context || input.stable ? leadTurnDesk(input.messages, input.kept ?? input.stable) : [] }
         stepTurn = turn
         return step(input, signal)

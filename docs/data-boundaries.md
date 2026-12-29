@@ -147,6 +147,15 @@ then goes to that agent's vendor (see [Vendor clouds](#vendor-clouds--already-ha
 this is on by default and is turned off with **Use other agents too** in
 Settings › Permissions.
 
+Messages that wait in a conversation (behind a turn, held, or set for later) are
+kept in `sessions.sqlite` in the desk's home from the moment they are queued:
+their words and what they carry, a pasted picture whole, the time they are set
+for, why they are held, and the id of the paired device a message came from.
+Nothing typed and not yet sent is in it. A message leaves the file as it goes to
+the agent, or is removed or discarded, and with its conversation when that is
+removed. The three daily copies of that file hold what waited when each was made,
+until newer copies take their place. None of it leaves the computer by this.
+
 `harnessdesk mcp` speaks only to the assistant that started it, over standard
 input and output, and to the desk's local socket. It makes no network request.
 What you allow is what it can hand that assistant, and what an assistant reads
@@ -477,10 +486,21 @@ counts as a key.
 
 Command output tails are limited to 40 lines, 300 characters per line and 8 KB
 per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
-300 characters per line; totals remain complete. Both are scrubbed like
+300 characters per line; totals remain complete. Output is scrubbed like
 transcript text, with absolute paths rewritten to project paths and
 key-shaped strings and addresses redacted; a link in a step's output is held to
-the rule for links above. A serialized thread is capped at
+the rule for links above. A line of a diff is sent as it is in
+the file, with `‹hidden here›` in place of what is kept back: a key, a value
+its name says is secret, who signs in to a link, a person's address, and a
+folder of this computer (the home, the project, a temporary one or another that
+is found on it). A path's last name is kept, and a path in the project keeps
+what follows the project's folder. A character that cannot be seen, or that
+turns the order of the ones around it, is written out by its number
+(`‹U+202E›`). Its file then carries `hidden`. A longer
+line ends in `‹line goes on›`. A route, an import and a system's own place such
+as `/usr/bin/env` are sent as written, and so are a value of three characters or
+fewer, an address at a name kept for examples and tests (`example.com`, `.test`),
+a package's digest and the commit an action or a package is held at. A serialized thread is capped at
 512 KB, retaining recent entries and bounded recent hunks so it fits the relay;
 past that the older long texts are cut to 4,000 characters, and marked, before
 an entry is left out.
@@ -492,11 +512,37 @@ reason (`reason`, up to 10,000 characters); after the refusal the desk sends it
 to that session as the person's own message, in the running turn where the agent
 takes one and otherwise next, the way a deny with a reason on the desk's own
 card does, and refuses one on a Team seat's request.
+A request that names a change to files shows what else it asks for under them, on
+the phone's and the browser's card as on the desk's: a command it runs, an
+address, another file, any part of its input that is not the change itself. A
+command there is screened as any command on a card is, a path is said as in the
+next paragraph, a changed file outside the project included, and a request with
+anything cut short or hidden is allowed on the desk only.
+A request that is neither a command nor a change to files (to read a file, open
+an address, reach a folder or a site) is named on that card as it is on the
+desk's: its sentence, its facts, and the folders and sites it reaches. A path is
+said as in a command: from the project, `~/…` in the home folder, and as it is
+elsewhere. Keys, addresses of people, links with a password in them and the name
+of the person's home folder are left out, and then the request is allowed on the
+desk only. A notification about it says no path, as before.
 An MCP confirmation with no fields uses that same approval call. The phone and
 browser receive the server, tool and argument details if the whole request fits
 within 2,000 characters and passes the desk's secret and privacy checks. They
 can allow it once from the card or decline it. If any detail must be hidden, they
 can still decline and the allow decision stays on the desk.
+A question the person answered stays in the thread, on the step it was asked
+through: its words, the choices they picked and what they typed, scrubbed like
+transcript text. What they typed is left out when the question asks for a
+password, a key, a code somebody was sent, their login or the number of a card,
+an account or a paper, when it is four digits or more and nothing else (unless
+the question asks for a number such as a port, an issue or a line), or when the
+words may hold a secret.
+The desk keeps the newest 100 of a conversation with it, already scrubbed, and
+deletes them with the conversation's text: when it is deleted, or when it is
+removed and Undo is over.
+A thread read of a conversation in a linked worktree says that it is one, and
+the name of the branch the worktree was made on, scrubbed like transcript text
+and left out when that changes it. Never the worktree's folder.
 A thread read of an ordinary session carries the replies waiting in its queue:
 each one's id, its words scrubbed like transcript text and cut to 600
 characters (a photo is counted, never sent), its send time and whether it is
@@ -513,9 +559,12 @@ using the session and row IDs. The same JPEG count and size limits apply.
 The host never opens local files or fetches URLs for this request. Read also
 lets it open a session's change (`workspace/session/changes`): the desk reads
 Git in that session's checkout, as Review does, and sends each file's project
-path, counts and lines, scrubbed and cut to the limits of a turn's change. A
+path, counts and lines, marked and cut as a turn's change is. In both, a
 file that holds credentials (`.env`, a key, a token file) sends its path and
-counts only, and a hunk with a secret in it is left out.
+counts only, and a hunk with a secret in it is left out; such a file carries
+`hidden` too. A request to change files is shown line by line in the same way.
+One of a file that holds credentials, with a hidden part, or with more lines
+than are read for a device is allowed at the desk only.
 Answer permits
 a reply to a pending question through `workspace/question/answer`. The
 phone sends the session id, a card digest, selected indices and any requested
@@ -532,7 +581,12 @@ Permissions control that asks no confirmation and is not on Plan, including
 one already at its most careful value or frozen by another control, which
 lists its current value as its only choice: each control's id, the agent's
 scrubbed label and choice descriptions, the current value and the pickable
-values, and whether the current one is risky; no path or account. New sessions may choose a model and effort from the default
+values, and whether the current one is risky; no path or account. With Run it
+can also change such a session's model or effort (`workspace/session/model`:
+the session id, a listed model's id, one of four effort steps). Where that can
+be done, a thread read carries the model the session runs on, its effort, and
+the models its agent offers it, in the same fields as below and at most 32 KB
+of them. A paired browser is sent the same. New sessions may choose a model and effort from the default
 runtime's own catalogue; the phone receives its model names, descriptions,
 effort choices and fast-tier capability, never a hard-coded model list. It
 also receives up to eight agents a session can start on, default first. Each
@@ -545,12 +599,21 @@ the agent's accounts is refused with the name that account is signed in under. O
 the phone's sign-in list says "account 2" instead, and a paired browser is sent
 neither name. A snapshot never starts an agent
 for this. An agent other than the default shows the models the desk already
-holds, or none if the read is slow or fails. A start may name one of those
-agents; its model and effort are checked against that agent's own catalogue. A phone can also do six more things with what it is shown
+holds, or none if the read is slow or fails. When a person with Run picks an
+agent, the device asks about that one (`workspace/agent/models`, with the
+agent's id and at most a project's name). The desk then starts the agent, as
+its own window does, unless it waits for a sign-in, and sends the same row with
+what a start there begins with: model, effort and permission controls, or a
+sentence saying why it cannot start. An agent may open a draft of its own
+to say this; no message is sent, and no session is listed. A start may name one of those
+agents; its model, effort and permissions are checked against that agent's own
+catalogue and controls. A phone can also do six more things with what it is shown
 (`docs/phone-actions.md`). With Run it sends words to add to a running turn or
 to the Lead's worker, each with a key it made; the desk keeps, for 48 hours in
 `phone-acts.json` in its state directory, each such key with the device id
-that sent it, what it was for and its short answer, and never the words. With
+that sent it, what it was for and its short answer, and never the words. A
+phone or browser that lost Run and asks again with its key is still sent that
+short answer while it has Read. With
 Read it is sent a session's background tasks (each one's id, label, kind,
 state, command line, times and a one-line summary, never its output) and a
 review's findings (each one's title, text of at most 1,200 characters,
@@ -1255,6 +1318,24 @@ deleted from the agent's history after it answers, where the agent allows
 deletion (`deleteSession`). The answer is kept only in the caller's
 transcript; the audit log records which agent was asked, how the ask ended
 and its sizes in bytes, never the words.
+
+**Naming a chat.** After the first answer in a chat of yours that has no name,
+the desk asks that chat's own agent once for a few words to call it by, and a
+second time after a later answer if the first gave none. The question holds
+the start and the end of your first message and the start of the answer,
+which that agent has seen already, and goes over the agent's own sign-in to
+its own vendor and to nobody else. It goes out only by the very account the chat
+itself uses. A chat that may be running on something else, such as an API key, a
+key helper, a token or another vendor's address set in the environment, in the
+agent's or the project's settings or at the desk, is not asked about, and
+neither is one where the desk cannot tell, or where somebody else signed in to
+the agent after its answer. The question runs apart from your
+chats: no tools, an empty folder of its own, and nothing kept in the agent's
+history. A chat that changed agents is not asked about again, and an agent with
+less than 5% of a limit left is not asked. The name, how often the
+agent was asked and the tokens it used are kept in `chat-names.json` in the
+state folder. Only agents that can be held to this are asked. **Name chats
+automatically** in Settings › General turns it off.
 
 **Retention:** the vendor's, under the vendor's policy. Not ours to state.
 

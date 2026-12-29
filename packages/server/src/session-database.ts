@@ -245,6 +245,9 @@ export function openSessionDatabase(file: string): DatabaseSync {
   } catch (error) { db.close(); throw error }
 }
 
+/** The key the questions a person answered in a conversation are kept under. */
+export const answersKey = (runtime: string, id: string): string => `answers:${JSON.stringify([runtime, id])}`
+
 /** Caller holds the transaction; FTS triggers delete the search rows too. */
 export function dropSessionBody(db: DatabaseSync, runtime: string, id: string): void {
   for (const table of ['items', 'turns', 'bodies']) db.prepare(`DELETE FROM ${table} WHERE runtime=? AND id=?`).run(runtime, id)

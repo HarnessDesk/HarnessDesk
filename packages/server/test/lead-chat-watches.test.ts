@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { chmod, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { onFileSetAside } from '../src/home-file.js'
 
 const load = async () => {
   const module = '../src/lead/chat-watches.js'
@@ -78,4 +80,57 @@ test('one damaged list is left out and said; a file that cannot be read now is n
   await chmod(file, 0o000)
   t.after(() => chmod(file, 0o700).catch(() => {}))
   await assert.rejects(watches.watch(project, 'demo:c'))
+})
+
+/** A list of two good projects with one entry between them that cannot be read. */
+const partly = (project: string, other: string): string => JSON.stringify({ version: 2, projects: [{ project, ids: ['demo:a', 'demo:b'] }, { project: 'relative', ids: [] }, { project: other, ids: ['demo:c'] }] })
+
+test('a watch of the chat that is already newest leaves every good list standing, and the damaged file beside the new one', async t => {
+  const directory = await mkdtemp('/tmp/hd-chat-watch-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const project = await realpath(directory), other = join(project, 'other'), file = join(directory, 'chats.json')
+  await mkdir(other)
+  const { LeadChatWatches } = await load()
+  const damaged = partly(project, other), watches = new LeadChatWatches(file)
+  await writeFile(file, damaged)
+  const inPlace: boolean[] = []
+  t.after(onFileSetAside(directory, one => { inPlace.push(existsSync(one.file)) }))
+  await watches.watch(project, 'demo:b')
+  assert.deepEqual(inPlace, [true], 'there is never a moment without a file')
+  assert.deepEqual([await watches.read(project), await watches.read(other)], [['demo:a', 'demo:b'], ['demo:c']])
+  assert.deepEqual(await new LeadChatWatches(file).projects(), [other, project])
+  const kept = (await readdir(directory)).filter(name => name.includes('.damaged-'))
+  assert.equal(kept.length, 1); assert.equal(await readFile(join(directory, kept[0]!), 'utf8'), damaged)
+  await watches.watch(project, 'demo:b')
+  assert.equal((await readdir(directory)).filter(name => name.includes('.damaged-')).length, 1, 'the new one is whole, so nothing is put aside again')
+})
+
+test('a save that fails leaves the damaged file and its good lists where they are', async t => {
+  const directory = await mkdtemp('/tmp/hd-chat-watch-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const project = await realpath(directory), other = join(project, 'other')
+  await mkdir(other)
+  // The new file's name is longer than a disk takes, and the dated name of the old one is not.
+  const file = join(directory, `${'c'.repeat(215)}.json`)
+  const { LeadChatWatches } = await load()
+  const damaged = partly(project, other), watches = new LeadChatWatches(file)
+  await writeFile(file, damaged)
+  await assert.rejects(watches.watch(project, 'demo:new'))
+  assert.equal(await readFile(file, 'utf8'), damaged)
+  assert.deepEqual([await watches.read(project), await watches.read(other)], [['demo:a', 'demo:b'], ['demo:c']])
+})
+
+test('a damaged file behind a link is not written over', async t => {
+  const directory = await mkdtemp('/tmp/hd-chat-watch-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const project = await realpath(directory), other = join(project, 'other'), file = join(directory, 'chats.json'), real = join(directory, 'elsewhere.json')
+  await mkdir(other)
+  const { LeadChatWatches } = await load()
+  const damaged = partly(project, other), watches = new LeadChatWatches(file)
+  await writeFile(real, damaged); await symlink(real, file)
+  await watches.watch(project, 'demo:new')
+  assert.equal(await readFile(real, 'utf8'), damaged)
+  assert.deepEqual([await watches.read(project), await watches.read(other)], [['demo:a', 'demo:b', 'demo:new'], ['demo:c']])
+  const [kept] = (await readdir(directory)).filter(name => name.includes('.damaged-'))
+  assert.ok((await lstat(join(directory, kept!))).isSymbolicLink(), 'the link is what was put aside')
 })

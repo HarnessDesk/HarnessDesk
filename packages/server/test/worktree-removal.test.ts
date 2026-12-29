@@ -6,7 +6,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { delimiter, dirname, join } from 'node:path'
 import { mock, test } from 'node:test'
 
-import { bringHome, clearHalfRestored, list, putBack, remove, restore, Worktrees } from '../src/worktree.js'
+import { bringHome, clearHalfRestored, list, remove, restore, Worktrees } from '../src/worktree.js'
 import { finishRemovals, putBackAside, removalsSettled, setAsideOf, whileLooking, WorktreeAsideError } from '../src/worktree-removal.js'
 import { worktreeContents } from '../src/worktree-contents.js'
 import { inventory } from '../src/git-worktree.js'
@@ -633,20 +633,80 @@ test('what a cut-off put-back left stays once somebody worked in it', async t =>
   })
 })
 
-test('a failed put-back leaves a folder that a program made again', async t => {
-  const { repo, state, tree } = await fixture(t), notes = join(tree.path, 'notes.md')
+test('a switch that fails leaves a folder a program made again, and says where the worktree’s own is', async t => {
+  const { repo, state, tree, names } = await fixture(t), notes = join(tree.path, 'notes.md')
+  writeFileSync(join(tree.path, '.env'), PERSON)
   writeFileSync(join(tree.path, 'src', '1.txt'), 'on the branch\n'); git(tree.path, 'commit', '-qam', 'Work')
-  writeFileSync(join(repo, 'src', '1.txt'), 'an edit in the main checkout\n')
+  // Git cannot write the branch's file in the main checkout, where .git is a folder, and nobody can know that before.
+  mkdirSync(join(repo, '.git', 'info'), { recursive: true }); writeFileSync(join(repo, '.git', 'info', 'attributes'), 'src/1.txt filter=picky\n')
+  for (const [name, value] of [['clean', 'cat'], ['smudge', 'test -f .git && cat'], ['required', 'true']] as const) git(repo, 'config', `filter.picky.${name}`, value)
   let asked = 0
-  await assert.rejects(bringHome(tree.path, { stateDir: state, assertUnused: () => {
-    // The third time is the last: the folder is aside, and has been looked at.
+  const error = await bringHome(tree.path, { stateDir: state, assertUnused: () => {
+    // The third time is the last before the switch: the folder is aside, and has been looked at.
     if (++asked === 3) { mkdirSync(tree.path); writeFileSync(notes, PERSON) }
-  } }), new RegExp(`the worktree is gone; the branch keeps every commit\\. A folder stands at ${tree.path} and was left as it is\\.`))
-  assert.equal(asked, 3)
+  } }).then(() => assert.fail('brought home'), (error: unknown) => error as WorktreeAsideError)
+  const folder = join(dirname(tree.path), names().find(name => name.startsWith('.hd-checking-'))!)
+  assert.ok(error instanceof WorktreeAsideError, String(error))
+  assert.equal(error.folder, folder)
+  assert.match(error.message, /could not switch to .*picky.*All its files are in /)
   assert.equal(readFileSync(notes, 'utf8'), PERSON)
-  assert.equal(git(repo, 'show', `${tree.branch}:src/1.txt`), 'on the branch')
-  await assert.rejects(restore(repo, tree.path, tree.branch!, state), /already exists/)
-  assert.equal(readFileSync(notes, 'utf8'), PERSON)
+  assert.equal(readFileSync(join(folder, '.env'), 'utf8'), PERSON)
+  for (let start = 0; start < 2; start++) assert.deepEqual(await finishRemovals(state), { removed: [], restored: [] })
+  rmSync(tree.path, { recursive: true })
+  await putBackAside(tree.path)
+  assert.equal(readFileSync(join(tree.path, '.env'), 'utf8'), PERSON)
+  assert.equal(git(tree.path, 'branch', '--show-current'), tree.branch)
+  assert.equal(git(tree.path, 'status', '--porcelain'), '')
+})
+
+/** Brings the worktree home in a process of its own, that is killed at the switch in the main checkout: before Git has begun it, in the middle, or after. */
+const killedAtSwitch = (base: string, tree: string, state: string, when: 'before' | 'after'): NodeJS.Signals | null => {
+  const folder = join(base, 'killer')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'git'), `#!${process.execPath}
+const { spawnSync } = require('node:child_process')
+const args = process.argv.slice(2), git = () => spawnSync(${JSON.stringify(real)}, args, { stdio: 'inherit' }).status ?? 1
+if (!args.includes('checkout')) process.exit(git())
+${when === 'after' ? 'git()' : ''}
+process.kill(process.ppid, 'SIGKILL')
+`, { mode: 0o755 })
+  return spawnSync(process.execPath, ['--input-type=module', '--eval', `
+    import { bringHome } from '${new URL('../src/worktree.js', import.meta.url).href}'
+    await bringHome(${JSON.stringify(tree)}, { stateDir: ${JSON.stringify(state)} })`], { env: { ...process.env, PATH: `${folder}${delimiter}${process.env['PATH']}` }, encoding: 'utf8' }).signal
+}
+
+for (const [when, on] of [['before', 'main'], ['after', 'the branch']] as const) {
+  test(`killed ${when} the main checkout was switched: the worktree is back at the next start with every file, and no clean-up takes it before`, async t => {
+    const { base, repo, state, worktrees, tree, names, whole } = await fixture(t)
+    writeFileSync(join(tree.path, '.env'), PERSON); mkdirSync(join(tree.path, 'node_modules')); writeFileSync(join(tree.path, 'node_modules', 'local.db'), PERSON)
+    assert.equal(killedAtSwitch(base, tree.path, state, when), 'SIGKILL')
+    assert.equal(git(repo, 'branch', '--show-current'), when === 'after' ? tree.branch : 'main', on)
+    assert.match(names().join(), /^\.hd-checking-/, 'the folder is aside, and not one that may be deleted')
+    git(repo, 'worktree', 'prune', '--expire=now')
+    assert.equal(await setAsideOf(tree.path), join(dirname(tree.path), names()[0]!))
+
+    assert.deepEqual(await finishRemovals(state), { removed: [], restored: [tree.path] })
+    await removalsSettled()
+
+    assert.deepEqual(names(), ['task'])
+    whole()
+    assert.equal(readFileSync(join(tree.path, '.env'), 'utf8'), PERSON)
+    assert.equal(readFileSync(join(tree.path, 'node_modules', 'local.db'), 'utf8'), PERSON)
+    // Two checkouts cannot have one branch, and the main one has it by then.
+    assert.equal(git(tree.path, 'branch', '--show-current'), when === 'after' ? '' : tree.branch)
+    assert.equal(git(tree.path, 'rev-parse', 'HEAD'), git(repo, 'rev-parse', tree.branch!))
+    assert.doesNotMatch(git(repo, 'worktree', 'list', '--porcelain'), /locked|prunable/)
+    if (when === 'before') assert.equal((await worktrees.bringHome(tree.path)).warning, undefined, 'and it can be tried again')
+  })
+}
+
+test('after a cut-off switch a branch that moved since is not put under the old files', async t => {
+  const { base, repo, state, tree, whole } = await fixture(t)
+  assert.equal(killedAtSwitch(base, tree.path, state, 'before'), 'SIGKILL')
+  git(repo, 'update-ref', `refs/heads/${tree.branch}`, git(repo, 'commit-tree', '-p', 'HEAD', '-m', 'Moved', 'HEAD^{tree}'))
+  assert.deepEqual((await finishRemovals(state)).restored, [tree.path])
+  whole()
+  assert.equal(git(tree.path, 'branch', '--show-current'), '')
 })
 
 test('bringing a worktree back takes longer than an ordinary read may, and a slow one is not cut off', async t => {
@@ -674,17 +734,6 @@ test('a restore that is cut off leaves nothing, says one sentence, and can be tr
   }
   await restore(repo, tree.path, tree.branch!, state)
   whole()
-})
-
-test('a put-back that fails names Git’s reason without its progress', async t => {
-  const { base, repo, state, tree } = await fixture(t)
-  await remove(tree.path, { stateDir: state })
-  const failing = shim(base, 'add', `process.stderr.write('Updating files:  1% (4/400)\\rUpdating files: 66% (264/400)\\rfatal: No space left on device\\n'); process.exit(128)`)
-  await assert.rejects(withPath(failing, () => putBack(repo, tree.path, tree.branch!, new Error('refused'), state, [])), (error: Error) => {
-    assert.match(error.message, /fatal: No space left on device/)
-    assert.doesNotMatch(error.message, /Updating files/)
-    return true
-  })
 })
 
 test('bringing a worktree home removes it the same way', async t => {

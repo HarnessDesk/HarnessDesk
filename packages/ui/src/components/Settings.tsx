@@ -6,6 +6,7 @@ import { GitWriteSettings } from './GitRecord'
 import { LeadSettingsSection } from './LeadSettings'
 import { MachinesSettings } from './MachinesSettings'
 import { PhoneSettingsSection } from './PhoneSettings'
+import SettingsChatNames from './SettingsChatNames'
 import SettingsChatsFolder from './SettingsChatsFolder'
 import { projectWorkspaces } from '../lib/chats'
 import SettingsNewConversations from './SettingsNewConversations'
@@ -936,7 +937,7 @@ const ModelsSection = () => {
               variant="outline"
               disabled={snapshot.catalogRefreshing}
               title="Ask the runtime for its models again"
-              onClick={() => void store.refreshCatalog()}
+              onClick={() => void store.refreshCatalog(undefined, { pressed: true })}
             >
               <RetryIcon size={13} />
               {snapshot.catalogRefreshing ? 'Refreshing…' : 'Refresh'}
@@ -1319,6 +1320,7 @@ export const GeneralSectionRows = () => (
   <>
     <SettingsNewConversations />
     <Section title="Conversation folders"><SettingsChatsFolder /></Section>
+    <Section title="Conversation names"><SettingsChatNames /></Section>
     <PrivacyRows />
     <Section title="Backup"><BackupRows /></Section>
 

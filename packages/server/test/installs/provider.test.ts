@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 
 import { knownAgent } from '../../src/installs/known-agents.js'
 import { knowledgeOverlay } from '../../src/installs/overlay.js'
-import { providerReaderFor, type ProviderContext } from '../../src/installs/provider.js'
+import { providerReaderFor, signInReaderFor, type ProviderContext } from '../../src/installs/provider.js'
 
 /*
  * Which vendor an agent's models come from, read from the agent's own
@@ -334,4 +334,29 @@ test('the person’s own settings, linked to a device, are unknown and not read'
   const linked = tree(t, { 'dotfiles/settings.json': { model: 'opus' }, '.claude/.keep': '' })
   symlinkSync(join(linked, 'dotfiles', 'settings.json'), join(linked, '.claude', 'settings.json'))
   assert.equal(await read('claude-code', { home: linked, env: {}, managed: null }), 'anthropic', 'a dotfiles link of the person’s own is still read')
+})
+
+test('Claude Code runs on its sign-in alone only when no key, helper or token could take its place', async t => {
+  const clean = tree(t, { '.claude/settings.json': { model: 'opus', env: { DISABLE_TELEMETRY: '1', ANTHROPIC_MODEL: 'opus', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000' } } })
+  const project = tree(t, { '.claude/settings.json': { permissions: {} }, 'packages/app/.keep': '' })
+  mkdirSync(join(project, '.git'))
+  const only = (context: ProviderContext, cwd: string | null = project) => signInReaderFor(knownAgent('claude-code'), { managed: null, home: clean, env: {}, ...context })!(cwd)
+  assert.equal(await only({}), true)
+  assert.equal(await only({}, null), true)
+  assert.equal(await only({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'token-1' } }), true, 'the question is started with the same one')
+  for (const env of [{ ANTHROPIC_API_KEY: 'key-1' }, { ANTHROPIC_AUTH_TOKEN: 'token-1' }, { ANTHROPIC_CUSTOM_HEADERS: 'x: y' }, { CLAUDE_CODE_USE_BEDROCK: '1' }, { ANTHROPIC_BASE_URL: 'https://proxy.example.com' }, { CLAUDE_CODE_SESSION_ACCESS_TOKEN: 'token-1' }])
+    assert.equal(await only({ env }), false, Object.keys(env).join())
+  for (const settings of [{ apiKeyHelper: '/usr/local/bin/key' }, { awsAuthRefresh: 'aws sso login' }, { env: { ANTHROPIC_API_KEY: 'key-1' } }, { env: { ANTHROPIC_AUTH_TOKEN: 'token-1' } }, { env: { CLAUDE_CODE_OAUTH_TOKEN: 'token-1' } }, { env: { CLAUDE_CONFIG_DIR: '/elsewhere' } }, { env: 'broken' }, '{ not json']) {
+    const why = JSON.stringify(settings)
+    assert.equal(await only({ home: tree(t, { '.claude/settings.json': settings }) }), false, `the person’s own: ${why}`)
+    assert.equal(await only({ home: tree(t, { '.claude/remote-settings.json': settings }) }), false, `sent by the organization: ${why}`)
+    assert.equal(await only({ managed: join(tree(t, { 'managed.json': settings }), 'managed.json') }), false, `managed: ${why}`)
+    for (const file of ['.claude/settings.json', '.claude/settings.local.json']) {
+      const here = tree(t, { [file]: settings, 'packages/app/.keep': '' })
+      mkdirSync(join(here, '.git'))
+      assert.equal(await only({}, here), false, `${file}: ${why}`)
+      assert.equal(await only({}, join(here, 'packages/app')), false, `${file} at the top of the checkout: ${why}`)
+    }
+  }
+  assert.equal(signInReaderFor(knownAgent('gemini'), {}), undefined, 'nobody can say for an agent without a reader')
 })

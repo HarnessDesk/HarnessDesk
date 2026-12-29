@@ -255,6 +255,16 @@ test('twenty minutes of quiet triggers one alert that names the remaining work',
   assert.equal(rig.account.sent.length, 1)
 })
 
+test('a sub-agent that is also listed as a task is named once, as a helper', async t => {
+  const rig = await doneRig(t)
+  const run = await rig.start()
+  rig.sessions.set(rig.flow.sessionOf(run.rounds[0]!.seats[0]!).sessionId, quiet({ helpersWorking: true, tasks: [{ ...runningTask, kind: 'agent' }] }))
+  await rig.finish(run)
+  await rig.round()
+  await rig.advance(20 * MINUTE)
+  assert.deepEqual((await rig.read()).map(one => one.body), ['The run ended, but helpers are still running.'])
+})
+
 test('new task output extends the quiet deadline and identical task polls leave it alone', async t => {
   const rig = await doneRig(t)
   const run = await rig.start()

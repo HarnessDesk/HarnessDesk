@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { LeadSupervisor } from '@harnessdesk/lead/supervisor'
-import { createLeadMessages } from '@harnessdesk/lead'
+import { createLeadMessages, LeadProjectRefusedError } from '@harnessdesk/lead'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createLeadJournal, type LeadJournalRecord } from '@harnessdesk/lead'
 import { LeadBudgets } from '../src/lead/budgets.js'
 
 const key = 'sk-test-not-real-0000'
 const input = { messages: [{ role: 'user', content: [{ type: 'text', text: 'Inspect the plan' }] }], maxTokens: 32 } as const
-const rig = async (t: { after(fn: () => Promise<void>): void }, hooks: { available?: () => boolean; onManagementStopped?: (reason: string) => void; probeRuntime?: (runtime: any) => Promise<any>; onRuntimeUnavailable?: (reason: string) => void; resolveTool?: () => Promise<any>; stopOwned?: () => Promise<void>; messagesTransport?: any; seats?: unknown; onFailure?: (failure: unknown) => void } = {}) => {
+const rig = async (t: { after(fn: () => Promise<void>): void }, hooks: { target?: (call: any) => Promise<any>; available?: () => boolean; onManagementStopped?: (reason: string) => void; probeRuntime?: (runtime: any) => Promise<any>; onRuntimeUnavailable?: (reason: string) => void; resolveTool?: () => Promise<any>; stopOwned?: () => Promise<void>; messagesTransport?: any; seats?: unknown; onFailure?: (failure: unknown) => void } = {}) => {
   const home = await mkdtemp('/tmp/hd-ls-')
   t.after(() => rm(home, { recursive: true, force: true }))
   const records: LeadJournalRecord[] = []
@@ -32,7 +33,7 @@ const rig = async (t: { after(fn: () => Promise<void>): void }, hooks: { availab
     ...(hooks.onRuntimeUnavailable === undefined ? {} : { onRuntimeUnavailable: hooks.onRuntimeUnavailable }),
     ...(hooks.onFailure === undefined ? {} : { onFailure: hooks.onFailure }),
     onManagementStopped: hooks.onManagementStopped, messagesTransport: hooks.messagesTransport, ...(hooks.seats === undefined ? {} : { seats: hooks.seats }),
-    resolveTool: hooks.resolveTool ?? (async () => { throw new Error('unused') }), freezePlan: async (proposal: unknown) => proposal, readEvidence: async () => { throw new Error('unused') },
+    ...(hooks.target === undefined ? {} : { target: hooks.target }), resolveTool: hooks.resolveTool ?? (async () => { throw new Error('unused') }), freezePlan: async (proposal: unknown) => proposal, readEvidence: async () => { throw new Error('unused') },
     register: () => { events.push('register'); const close = budgets.register(journal); return { admission: {}, close: () => { events.push('unregister'); close() } } },
     childStarted: () => (budgets as any).childStarted(journal), recover: () => budgets.recover(),
     openDoor: async () => ({ descriptor: { home, pid: 123, startedAt: 1, hostVersion: 'test', protocolVersion: 1, socketPath: `${home}/test.sock` },
@@ -359,6 +360,35 @@ test('the host turns a chat handle into its id before it derives any scope, and 
   const before = seen.length
   await assert.rejects(s.options().resolveTool({ method: 'lead/chat/read', params: { id: 'demo-codex-2' } }), (error: any) => error.wireCode === 'lead-chat-unknown')
   assert.equal(seen.length, before, 'an unknown handle reaches no scope check')
+})
+
+test('what fails while the desk finds the project refuses that call by name, before any scope is derived', async t => {
+  let target: (call: any) => Promise<any> = async call => ({ project: { id: 'synthetic', path: '/nowhere' }, call }), scoped = 0
+  const s = await rig(t, { target: call => target(call), resolveTool: async () => { scoped++; return { project: null, runId: null, start: null, context: {} } } })
+  await s.service.setEnabled(true); await s.service.send(input)
+  const other = join(s.home, 'other'), call = { method: 'lead/chat/list', params: {} }
+  const refused = (code: string) => assert.rejects(s.options().resolveTool(call), (error: any) => error.wireCode === code, code)
+  await refused('lead-project-gone')
+  target = async () => null; await refused('lead-project-unknown')
+  target = async () => { throw Object.assign(new Error('synthetic'), { code: 'ENOENT' }) }; await refused('lead-project-unresolved')
+  target = async () => { throw new LeadProjectRefusedError('lead-project-not-open') }; await refused('lead-project-not-open')
+  target = async call => ({ project: { id: 'other', path: other }, call })
+  await mkdir(join(other, '.harnessdesk'), { recursive: true }); await writeFile(join(other, '.harnessdesk', 'lead.json'), '{'); await refused('lead-project-rules')
+  assert.equal(scoped, 0)
+  await rm(join(other, '.harnessdesk'), { recursive: true }); await s.options().resolveTool(call); assert.equal(scoped, 1)
+  // Its own rules are read before every call, whichever project the call is about.
+  await mkdir(join(s.home, '.harnessdesk')); await writeFile(join(s.home, '.harnessdesk', 'lead.json'), '{'); await refused('lead-own-rules')
+  assert.equal(scoped, 1)
+})
+
+test('a Lead that was turned off while the desk looked for the project is told that, not a reason about the project', async t => {
+  let entered!: () => void, release!: () => void
+  const looking = new Promise<void>(resolve => { entered = resolve }), wait = new Promise<void>(resolve => { release = resolve })
+  const s = await rig(t, { target: async () => { entered(); await wait; throw new Error('synthetic') } })
+  await s.service.setEnabled(true); await s.service.send(input)
+  const resolving = s.options().resolveTool({ method: 'lead/chat/list', params: {} })
+  await looking; await s.service.setEnabled(false); release()
+  await assert.rejects(resolving, (error: any) => /lead-(disabled|lifecycle-changed)/.test(error.message) && error.wireCode === undefined)
 })
 
 test('a widening repository policy blocks management before any child or door starts', async t => {

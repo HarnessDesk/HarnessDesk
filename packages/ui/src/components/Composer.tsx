@@ -15,7 +15,7 @@ import {
   type Ref,
 } from 'react'
 
-import { currentTurn, isBusy, isDueQueued, isStoppable, sessionKey, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
+import { currentTurn, isBusy, isDueQueued, isStoppable, runningTurnId, sessionKey, stoppableTurnId, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
 
 import {
   Button,
@@ -64,6 +64,7 @@ import { CARRY_LABEL } from '../lib/handoff'
 import { plainWords } from '../lib/health'
 import { brandOf } from '../lib/identity'
 import { READINESS_LABEL, unavailableReadiness } from '../lib/readiness'
+import { sessionLabel } from '../lib/sessions'
 import { PLAN_EDIT_SOURCE, planEditNote } from '../lib/plan-edits'
 import { sessionPlan } from '../lib/todos'
 import { cycle, detectTrigger, stripTrigger } from '../lib/triggers'
@@ -245,7 +246,7 @@ const useComposerItems = (
           // The runtime travels in the id: the menu hands back only the item,
           // and the id is the one place to put what picking it needs to know.
           id: `session:${entry.runtime}:${entry.id}`,
-          name: entry.title?.trim() || entry.preview?.trim() || 'Untitled session',
+          name: sessionLabel(entry.title, entry.preview),
           hint: entry.cwd.split('/').pop() ?? entry.cwd,
           badge: 'session',
         }))
@@ -422,6 +423,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     if (!stoppable && key !== null) settled(key)
     wasStoppable.current = { key, stoppable }
   }, [key, stoppable, settled])
+  // Stop and words added now are for the turn on the screen, never for one that took its place meanwhile.
+  const turn = runningTurnId(session), stopTurn = stoppableTurnId(session)
   const stop = useCallback(() => {
     if (!key) store.stopStart(draftId)
     if (!key || stopping) return
@@ -431,14 +434,14 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // turn ends, so the answer is not the end: Stopping lasts until the turn
     // is no longer stoppable (the effect above). A refusal ends it at once,
     // and a turn that ignores the cancel gets its Stop back for another try.
-    void store.interrupt(key).then(
+    void store.interrupt(key, stopTurn).then(
       (accepted) => {
         if (accepted === false) settled(key, ticket)
         else window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS)
       },
       () => settled(key, ticket),
     )
-  }, [draftId, key, settled, stopping, store])
+  }, [draftId, key, settled, stopping, store, stopTurn])
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
      the corner; any other key, letting go, or leaving the box ends it. */
@@ -456,7 +459,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   // nothing because the queue is held.
   const queue = useQueue()
   // A message timed for later is not in this one's way: Enter goes past it.
-  const waiting = queue?.messages.filter((message) => isDueQueued(message, Date.now())).length ?? 0
+  const ahead = queue?.messages.filter((message) => isDueQueued(message, Date.now())) ?? []
+  const waiting = ahead.length
   // No session yet is not a locked composer: typing is how a session starts.
   // A folder is chosen when sending; it never blocks typing.
   const ready = health?.state === 'ready' || health?.state === 'idle'
@@ -950,7 +954,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // decides when to bring it back, including when the host's reply was lost.
     if (sendAt === undefined && mode === 'now' && busy && canSteer) {
       let failure: string | undefined
-      const accepted = await store.steer(content, key, (message) => { failure = message })
+      const accepted = await store.steer(content, key, (message) => { failure = message }, turn)
       if (!accepted) recoverDraft(draft, key, failure)
       return
     }
@@ -1022,6 +1026,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     scope,
     store,
     text,
+    turn,
   ])
 
   /* Each message is sent once. What has to be read before a message goes — a
@@ -1259,6 +1264,11 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   // A running turn is the usual reason; a queue held behind a stopped turn
   // is the other, and both put this message behind something.
   const deferred = busy || waiting > 0
+  // Said on the button, since the placeholder is gone with the first letter. A
+  // held queue stays held by a send from here, so that is said with it: this
+  // press lets nothing go, the row's Send now does.
+  const behind = `Queue after ${waiting} waiting`
+  const queueHeld = queue?.status === 'paused' || ahead.some((message) => message.held)
   // Drafts keep their typing prompt. Runtime readiness earns a short fact
   // on the toolbar, with the full reason and remediation on Send.
   const draftReadiness = !session && !awaitingConversation
@@ -1277,7 +1287,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           ? 'Queue for after this turn. ⌘↵ adds it to this turn.'
           : 'Queue for after this turn'
         : waiting > 0
-          ? `Goes after the ${waiting} message${waiting === 1 ? '' : 's'} already waiting`
+          ? queueHeld ? `${behind}. It waits until you press Send now.` : behind
           : undefined)
 
   const menuTitle =
@@ -1550,18 +1560,18 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
             </Tooltip>
           )}
           {(!stoppable || canSend) && (
-            <Tooltip disabled={!busy || !canSend}>
+            <Tooltip disabled={!deferred || !canSend}>
               <TooltipTrigger data-slot="composer-send" render={<ComposerSend
                 type="button"
                 data-when={!canSend ? 'nothing' : steering ? 'steer' : deferred ? 'later' : 'now'}
                 disabled={!canSend}
                 onClick={(event) => void submit(steering || event.metaKey || event.ctrlKey ? 'now' : 'auto')}
-                aria-label={steering ? 'Add to this turn' : busy ? 'Queue for after this turn' : deferred ? 'Queue' : 'Send'}
+                aria-label={steering ? 'Add to this turn' : busy ? 'Queue for after this turn' : deferred ? behind : 'Send'}
                 {...(record ? { title: RECORD_REASON } : steering ? { title: 'Add to this turn' } : sendTitle ? { title: sendTitle } : {})}
               >
                 {steering ? <AddToTurnIcon size={15} /> : <SendIcon size={15} />}
               </ComposerSend>} />
-              <TooltipContent>{steering ? 'Add to this turn' : 'Queue for after this turn · ↵'}</TooltipContent>
+              <TooltipContent>{steering ? 'Add to this turn' : busy ? 'Queue for after this turn · ↵' : `${behind} · ↵`}</TooltipContent>
             </Tooltip>
           )}
           {/* Stopping is not new work. A turn can still be running in a

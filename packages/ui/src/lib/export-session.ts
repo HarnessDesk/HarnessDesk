@@ -1,4 +1,4 @@
-import { allItems, type Session } from '@harnessdesk/protocol'
+import { allItems, sessionLabel, type Session } from '@harnessdesk/protocol'
 
 import { splitContextContent } from './context-envelope'
 
@@ -44,7 +44,7 @@ const code = (text: string): string => {
 }
 
 const heading = (session: Session): string => {
-  const lines = [`# ${session.title?.trim() || session.preview?.trim() || 'Session'}`, '']
+  const lines = [`# ${sessionLabel(session.title, session.preview, 'Session')}`, '']
   lines.push(`- **Workspace:** ${code(session.cwd)}`)
   if (session.git?.branch) lines.push(`- **Branch:** ${code(session.git.branch)}`)
   if (session.settings?.model) lines.push(`- **Model:** ${session.settings.model}`)
@@ -165,7 +165,7 @@ export const downloadMarkdown = (filename: string, body: string): void => {
 }
 
 export const exportFilename = (session: Session): string => {
-  const base = (session.title?.trim() || session.preview?.trim() || 'session')
+  const base = sessionLabel(session.title, session.preview, 'session')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')

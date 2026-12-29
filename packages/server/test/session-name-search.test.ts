@@ -64,6 +64,16 @@ test('a conversation older than the first page is found by its name, exact name 
   assert.equal(page.complete, true)
 })
 
+test('a conversation nobody named is found by a word its short name leaves out', async t => {
+  const { search } = await desk(t, index => {
+    index.upsert(row('asked', 10, null, { preview: 'Can you please fix the checkout total, it rounds twice when a coupon and a gift card meet' }), { archived: false })
+    index.upsert(row('other', 11, null, { preview: 'Can you please fix the footer' }), { archived: false })
+  })
+  assert.deepEqual(names(await search('gift card')), ['fake/asked'])
+  assert.deepEqual(names(await search('fix the checkout total')), ['fake/asked'])
+  assert.deepEqual(names(await search('please')), ['fake/other', 'fake/asked'])
+})
+
 test('a name search lists what the sidebar would: nothing archived, removed, in a Team or of an agent that is gone', async t => {
   const { search } = await desk(t, index => {
     index.upsert(row('kept', 10, WANTED), { archived: false })

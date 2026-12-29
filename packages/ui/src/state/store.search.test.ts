@@ -60,6 +60,17 @@ describe('history search request ordering', () => {
     expect(store.getSnapshot().history.map(row => row.id)).toEqual([wanted.id])
   })
 
+  it('finds a conversation by a word its short name leaves out', async () => {
+    const asked = { ...summary('asked'), title: null, preview: 'Can you please fix the checkout total, it rounds twice when a coupon and a gift card meet' }
+    request.mockImplementation(((method: HostMethodName) => Promise.resolve(
+      method === 'transcripts/searchPage' ? { hits: [], named: [asked, summary('Refunds')], complete: true }
+        : { data: [], nextCursor: null })) as never)
+
+    await store.searchHistory('gift card')
+
+    expect(store.getSnapshot().history.map(row => row.id)).toEqual([asked.id])
+  })
+
   it('keeps filtering on a host that cannot search names', async () => {
     request.mockImplementation(((method: HostMethodName) => method === 'transcripts/searchPage'
       ? Promise.reject(Object.assign(new Error('Unknown method'), { code: 'badRequest' }))

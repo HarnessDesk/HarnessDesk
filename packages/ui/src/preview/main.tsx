@@ -4,6 +4,7 @@ import { GitGatewayFrames } from './frames-git-gateway'
 import { MergeBackFrames } from './frames-merge-back'
 import { WalkthroughFrames } from './frames-walkthrough'
 import { ConflictViewFrames } from './frames-conflict-view'
+import { PlaceQuestionFrames } from './frames-place-questions'
 import { SessionWorktreeFrames } from './frames-session-worktrees'
 import { LeadFrames } from './harness'
 import './update-bridge'
@@ -1607,6 +1608,7 @@ createRoot(container).render(
           ? <MergeBackFrames selected={new URLSearchParams(window.location.search).get('merge-back') || null} />
           : new URLSearchParams(window.location.search).has('conflict-view')
           ? <ConflictViewFrames selected={new URLSearchParams(window.location.search).get('conflict-view') || null} />
+          : new URLSearchParams(window.location.search).has('place-questions') ? <PlaceQuestionFrames />
           : new URLSearchParams(window.location.search).has('session-worktrees')
           ? <SessionWorktreeFrames selected={new URLSearchParams(window.location.search).get('session-worktrees') || null} />
           : new URLSearchParams(window.location.search).has('git-gateway')

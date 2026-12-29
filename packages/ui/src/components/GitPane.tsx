@@ -34,6 +34,7 @@ import { laneWindow, layoutGraph, type GraphRow, type LaneWindow } from '../lib/
 import { CommitProvenance, CommitSeatLabels, useProvenanceBatch } from './CommitProvenance'
 import { GitGraph } from './GitGraph'
 import { clampColumn, GIT_COLUMNS, type GitColumnName } from '../lib/git-columns'
+import { commitsLeft, type CommitsLeft } from '../lib/commits-left'
 import { branchTree, chipWords, commitDate, inFolder, refChips, shortSha, type RefChip as RefChipData } from '../lib/git-refs'
 import { openExternal } from '../lib/desktop'
 import { shortPath } from '../lib/paths'
@@ -86,6 +87,7 @@ import {
   MergeDialog,
   RenameBranchDialog,
   ResetDialog,
+  KeepCommitsDialog,
   StashDialog,
   TagDialog,
 } from './GitDialogs'
@@ -196,7 +198,10 @@ type DialogState =
       readonly act: () => Promise<string | null>
       /** Turns this dialog's refusal into something an agent can be handed. */
       readonly trouble?: (said: string) => GitTrouble
+      /** Takes a refusal that is asked or said somewhere else; true when it is. */
+      readonly instead?: (raised: unknown) => boolean
     }
+  | { readonly kind: 'keepCommits'; readonly left: CommitsLeft; readonly go: (leave?: string) => Promise<string> }
 
 /**
  * The bar's state. `merge` is whether the conflict is a merge's — a pull or
@@ -561,11 +566,24 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
     async (branch: string): Promise<void> => {
       if (!root) return
       setRailError(null)
-      const ok = await store.checkoutBranch(root, branch)
+      let asked = false
+      const ok = await store.checkoutBranch(root, branch, {
+        onLeft: (left) => {
+          asked = true
+          setDialog({
+            kind: 'keepCommits',
+            left,
+            go: async (leave) => {
+              await request('git/checkout', { root, branch, ...(leave ? { leave } : {}) })
+              return `Switched to ${branch}.`
+            },
+          })
+        },
+      })
       if (ok) setTick((value) => value + 1)
-      else setRailError(`Could not switch to ${branch}. The working tree may have uncommitted changes.`)
+      else if (!asked) setRailError(`Could not switch to ${branch}. The working tree may have uncommitted changes.`)
     },
-    [root, store],
+    [root, store, request],
   )
 
   // ----------------------------------------------------------------- verbs
@@ -650,6 +668,13 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
     [store, root, refsSummary],
   )
 
+  /** A stash is named by its commit, as another worktree may have stashed since. When that is refused, the list on screen is old: read it again. */
+  const orLookAgain = <T,>(asked: Promise<T>): Promise<T> =>
+    asked.catch((raised: unknown) => {
+      refresh()
+      throw raised
+    })
+
   const currentRef = refsSummary?.branches.find((branch) => branch.current) ?? null
   const branchName = refsSummary?.branch ?? null
   const headSha = refsSummary?.headSha ?? null
@@ -678,18 +703,27 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
         branch: branchName,
       }),
     })
-  const doDetachAt = (sha: string, label: string): void =>
+  /** A switch refused over commits it would leave on no branch: those are asked about, and `go` makes the switch after that. */
+  const askToKeep = (raised: unknown, go: (leave?: string) => Promise<string>): boolean => {
+    const left = commitsLeft(raised)
+    if (left) setDialog({ kind: 'keepCommits', left, go })
+    return left !== null
+  }
+  const doDetachAt = (sha: string, label: string): void => {
+    const go = async (leave?: string): Promise<string> => {
+      await request('git/checkoutCommit', { root: root!, sha, ...(leave ? { leave } : {}) })
+      return `Checked out ${label}; HEAD is detached.`
+    }
     setDialog({
       kind: 'confirm',
       title: `Check out ${label}`,
       icon: <BranchIcon size={16} />,
       body: 'This detaches HEAD — you are reading an old state of the tree, on no branch. Switch back to a branch to keep working.',
       confirmLabel: 'Check out',
-      act: async () => {
-        await request('git/checkoutCommit', { root: root!, sha })
-        return `Checked out ${label}; HEAD is detached.`
-      },
+      act: () => go(),
+      instead: (raised) => askToKeep(raised, go),
     })
+  }
   const doDiffAgainst = (to: string): void => setDialog({ kind: 'diffRange', from: 'HEAD', to })
   const doPullRequest = (branch: string): void =>
     verb('Opening the compare page…', async () => {
@@ -1522,7 +1556,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
                 verb('Applying the stash…', async () =>
                   settled(
                     'stash apply',
-                    await request('git/stashApply', { root, ref: railTarget.stash.ref }),
+                    await orLookAgain(request('git/stashApply', { root, ref: railTarget.stash.ref, sha: railTarget.stash.sha })),
                   ),
                 )
               }
@@ -1535,7 +1569,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
                 verb('Applying the stash…', async () =>
                   settled(
                     'stash apply',
-                    await request('git/stashApply', { root, ref: railTarget.stash.ref, pop: true }),
+                    await orLookAgain(request('git/stashApply', { root, ref: railTarget.stash.ref, sha: railTarget.stash.sha, pop: true })),
                   ),
                 )
               }
@@ -1554,8 +1588,14 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
                   body: `“${railTarget.stash.message || railTarget.stash.ref}” is discarded for good — the work it holds is nowhere else.`,
                   confirmLabel: 'Drop stash',
                   act: async () => {
-                    await request('git/stashDrop', { root, ref: railTarget.stash.ref })
+                    await orLookAgain(request('git/stashDrop', { root, ref: railTarget.stash.ref, sha: railTarget.stash.sha }))
                     return 'Dropped the stash.'
+                  },
+                  // Its question is about a list that has just been read again, so it does not stay over it.
+                  instead: (raised) => {
+                    setDialog(null)
+                    store.notice('error', raised instanceof Error ? raised.message : String(raised))
+                    return true
                   },
                 })
               }
@@ -1571,6 +1611,11 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
           onDone={(created) => {
             setBranchAt(null)
             if (created) refresh()
+          }}
+          instead={(raised, go) => {
+            const asked = askToKeep(raised, go)
+            if (asked) setBranchAt(null)
+            return asked
           }}
         />
       )}
@@ -1608,6 +1653,9 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
         <ResetDialog root={root} to={dialog.to} subject={dialog.subject} branch={branchName} onDone={closeDialog} />
       )}
       {dialog?.kind === 'stash' && <StashDialog root={root} onDone={closeDialog} />}
+      {dialog?.kind === 'keepCommits' && (
+        <KeepCommitsDialog root={root} left={dialog.left} go={dialog.go} onDone={closeDialog} />
+      )}
       {dialog?.kind === 'diffRange' && (
         <DiffRangeDialog root={root} from={dialog.from} to={dialog.to} onDone={() => setDialog(null)} />
       )}
@@ -1630,6 +1678,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
           icon={dialog.icon}
           act={dialog.act}
           {...(dialog.trouble ? { trouble: dialog.trouble } : {})}
+          {...(dialog.instead ? { instead: dialog.instead } : {})}
           onAsk={(raised) => {
             // One dialog at a time: the refusal hands over to the ask, it
             // does not sit behind it. Nothing is lost — the refusal's words
@@ -2447,10 +2496,13 @@ const CreateBranch = ({
   root,
   at,
   onDone,
+  instead,
 }: {
   root: string
   at: string
   onDone: (created: boolean) => void
+  /** Takes a refusal that is a question of its own, with what makes the branch after it; true when it is asked now. */
+  instead: (raised: unknown, go: (leave?: string) => Promise<string>) => boolean
 }) => {
   const store = useStore()
   const request = useMemo(() => store.transport.request.bind(store.transport), [store])
@@ -2459,14 +2511,19 @@ const CreateBranch = ({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const go = async (leave?: string): Promise<string> => {
+    await request('git/createBranch', { root, name: name.trim(), at, ...(checkout ? { checkout: true } : {}), ...(leave ? { leave } : {}) })
+    return `Created ${name.trim()}.`
+  }
   const create = async (): Promise<void> => {
     if (!name.trim()) return
     setBusy(true)
     setError(null)
     try {
-      await request('git/createBranch', { root, name: name.trim(), at, ...(checkout ? { checkout: true } : {}) })
+      await go()
       onDone(true)
     } catch (raised) {
+      if (instead(raised, go)) return
       setError(raised instanceof Error ? raised.message : String(raised))
       setBusy(false)
     }

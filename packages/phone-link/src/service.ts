@@ -18,6 +18,8 @@ export interface PhoneLinkOptions {
   readonly dir: string
   readonly policy: PhonePolicy
   readonly call: (method: string, params: unknown, device: Device) => Promise<unknown>
+  /** What this device's own earlier request came to, where a call is about to be refused (`EndpointDeps.earlier`). */
+  readonly earlier?: (method: string, params: unknown, device: Device) => Promise<{ readonly answer: unknown } | null>
   /** The table of each kind of device that is not a phone (`DeviceSurface`). A kind with none can ask for nothing. */
   readonly surfaces?: DeviceSurfaces
   /** The interface to listen on. The default reaches the local network; `127.0.0.1` keeps it on this machine. */
@@ -504,7 +506,7 @@ export class PhoneLinkService {
     const endpoint: PhoneEndpoint = new PhoneEndpoint({
       identity: this.identity, registry: this.registry, ring: this.ring, policy: this.options.policy,
       ...(this.options.surfaces ? { surfaces: this.options.surfaces } : {}),
-      call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }), ...(route === 'nearby' ? { nearby: true } : {}),
+      call: this.options.call, ...(this.options.earlier ? { earlier: this.options.earlier } : {}), now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }), ...(route === 'nearby' ? { nearby: true } : {}),
       ...(this.options.removedMs ? { removedMs: this.options.removedMs } : {}),
       ...this.#platform(),
       confirm: enrollment => this.#ask(enrollment, endpoint),

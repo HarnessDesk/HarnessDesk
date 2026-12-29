@@ -620,6 +620,16 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
+  // A sub-agent that outlives its turn and then needs the person: the question comes with no turn open.
+  if (text.includes('ask for leave after the turn')) {
+    setTimeout(() => void request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: { toolCallId: 'late-ask', title: 'Run the deploy script', kind: 'execute' },
+      options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+    }).catch(() => {}), 30)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.includes('ask outside a session')) {
     // A request-scoped form, as an agent sends one while signing in or being
     // set up: it names the client request it belongs to, not a session.
@@ -816,7 +826,9 @@ const runPrompt = async (id, params) => {
     }
     const { outcome } = await request('session/request_permission', {
       sessionId: state.id,
-      toolCall: { toolCallId, title: 'Run edit_file?', ...(text.includes('request only') ? changes : {}) },
+      toolCall: { toolCallId, title: 'Run edit_file?', ...(text.includes('request only') ? changes : {}),
+        // A change on a request that runs a command.
+        ...(text.includes('with a command') ? { title: 'Edit src/data.js', kind: 'execute', rawInput: { command: 'node tool.js' } } : {}) },
       options: [
         { optionId: 'edit/allow-once', name: 'Allow once', kind: 'allow_once' },
         { optionId: 'edit/decline', name: 'Decline', kind: 'reject_once' },
@@ -1262,7 +1274,8 @@ const runPrompt = async (id, params) => {
   // whose output count is still a streaming placeholder. `deleg refused` and
   // `deleg cancelled` report a running child and then end the turn some way
   // other than as asked: the row is there, and the turn is not a finished one.
-  // `deleg again` starts a second child, `d3`, after a stop ended the first.
+  // `deleg again` starts a second child, `d3`, after a stop ended the first,
+  // and `deleg child-<name>` one of any other name.
   if (text.startsWith('deleg ')) {
     const [, verb] = text.split(/\s+/)
     const one = (over) => ({
@@ -1292,6 +1305,12 @@ const runPrompt = async (id, params) => {
       notify('_harnessdesk/delegation/changed', {
         sessionId: state.id,
         delegations: [one({ id: 'd3', state: 'running' })],
+      })
+    }
+    if (verb?.startsWith('child-')) {
+      notify('_harnessdesk/delegation/changed', {
+        sessionId: state.id,
+        delegations: [one({ id: verb, state: 'running' })],
       })
     }
     if (verb === 'floor') {
@@ -1435,8 +1454,10 @@ const agyCall = ({ input, read, thinking, response }) =>
  * and the honest thing for them is to have no panel at all — that state needs
  * a fixture too, and it is this one with the flag unset.
  *
- * A prompt of `bg <command>` starts one, `endbg <id>` ends it. The whole list
- * is pushed on every change, and the three requests are served.
+ * A prompt of `bg <command>` starts one, `endbg <id>` ends it. `bghelper <name>`
+ * starts a sub-agent the agent keeps as a task, as Claude Code does; one named
+ * `stubborn` cannot be stopped, and a stop of `silent` is never answered. The whole list is pushed on every change, and
+ * the three requests are served.
  */
 const TASKS = process.env.FAKE_ACP_TASKS === '1'
 
@@ -1510,6 +1531,13 @@ const handleTaskPrompt = (state, text) => {
       startedAt: Date.now(),
       stoppable: true,
     })
+    pushTasks(state.id)
+    return true
+  }
+  const helping = /^bghelper\s+(.+)$/.exec(text)
+  if (helping) {
+    const id = `t${taskCounter += 1}`
+    tasks.set(id, { id, label: helping[1], kind: 'agent', state: 'running', startedAt: Date.now(), stoppable: true })
     pushTasks(state.id)
     return true
   }
@@ -2219,7 +2247,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (message.method === '_harnessdesk/tasks/stop') {
       const task = tasks.get(message.params?.taskId)
-      if (!task || task.state !== 'running') {
+      if (task?.label === 'silent') return
+      if (!task || task.state !== 'running' || task.label === 'stubborn') {
         reply(message.id, { stopped: false })
         return
       }

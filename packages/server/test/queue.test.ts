@@ -858,12 +858,13 @@ test('stopping a task holds a waiting message that “Send now” was adding to 
 
   const sending = client.call('turn/queue/now', { runtime: FAKE_RUNTIME_ID, sessionId: id, id: third! }).catch(() => null)
   await reached
-  await client.call('brief/stop', { run })
+  assert.equal('nothingStopped' in (await client.call('brief/stop', { run }) as object), false)
   refuse(new Error('No active turn.'))
   await sending
   assert.equal(queueOf(client)?.status, 'paused')
   assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
   assert.deepEqual(prompts(harness, id), started)
+  assert.equal((await client.call('brief/stop', { run }) as { nothingStopped?: true }).nothingStopped, true, 'its turn is over, so a second stop has nothing to end')
 })
 
 test('a second Send now cannot replace one waiting for the turn to end', async (t) => {
@@ -1076,6 +1077,26 @@ test('Send now keeps its choice while reopening a conversation', async t => {
   }
   assert.equal(prompts(harness, session.id).at(-1), 'First choice')
   assert.deepEqual(queueOf(client)?.messages.map(text), ['Second choice'])
+})
+
+// The composer's send button says this before the press: how many wait before it, and that nothing goes yet.
+test('a message sent from the window to a held queue waits behind the others, and lets none of them go', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  await live.interrupt()
+  await client.until(() => queueOf(client)?.status === 'paused')
+
+  const answer = await client.call('turn/queue', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'fourth' }] }) as { sent: boolean }
+  assert.equal(answer.sent, false)
+  await client.until(() => queueOf(client)?.messages.length === 3)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(queueOf(client)?.status, 'paused')
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third', 'fourth'])
+  assert.deepEqual(prompts(harness, session.id), ['the first thing'])
 })
 
 test('“Send now” on a held queue sends that message first and lets the rest follow', async (t) => {
