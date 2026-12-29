@@ -503,12 +503,25 @@ press; macOS may still be unpacking the new version, which takes minutes. The
 application menu's item and the button under **Settings › General › Updates**
 read the same, wherever the press was made: those three, or **Restart Now** in
 the dialog that offers it. A restart offer still open closes. The app can be used
-meanwhile. The restart does not ask about work going on, and quitting before it
-asks nothing either. If the install fails, the row offers the restart again and a
-dialog gives the reason; the next press tries again. It does the same after ten
-minutes with neither a restart nor a reason. If a quit question was already open
-at a press made while macOS is still unpacking, and the answer is Cancel, nothing
-is updating and the offer is back.
+meanwhile.
+
+The quit the install itself makes asks nothing about work going on. Until macOS
+has unpacked the version no restart has been asked for, so a quit of yours is an
+ordinary quit: it asks about work going on, and with **Keep agents running** on
+it finishes that work in the menu bar. Either way the press is withdrawn, nothing
+restarts on its own, and the row offers the restart again if you stay in the app
+or open it again. The update then installs when the app quits, without opening
+it again, if macOS has finished unpacking by then; if it has not, a later start
+downloads or finds it and offers it again. A quit question already open at the
+press that you answer with Cancel, while macOS is still unpacking, withdraws the
+press too. Once the restart is under way, an open question closes with its window
+and is not asked again.
+
+If the install fails, the row offers the restart again and a dialog gives the
+reason; the next press tries again. On macOS only the system's own updater says
+that an install failed, so an error beside it leaves the install going. The offer
+also comes back after ten minutes with neither a restart nor a reason, counted
+again from the moment the restart is asked for.
 
 Hide-sidebar, back and forward sit on the title-bar row beside the macOS
 traffic lights, and move into the header of whatever the middle shows — a

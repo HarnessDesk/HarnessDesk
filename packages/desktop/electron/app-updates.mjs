@@ -21,8 +21,10 @@
  * - From the press to the restart the item says it is updating and takes no
  *   second press. macOS unpacks the download only after electron-updater has
  *   called it downloaded, for minutes and with no word of progress, so the
- *   press waits here for Electron's own `update-downloaded`. An error, nothing
- *   to unpack, a declined quit or `GIVE_UP_AFTER_MS` brings the offer back.
+ *   press waits here for Electron's own `update-downloaded`. An error or
+ *   nothing to unpack, said by that updater, or `GIVE_UP_AFTER_MS` brings the
+ *   offer back. So does a quit of the person's while it waits: theirs is an
+ *   ordinary quit, and only the one the install makes asks nothing.
  * - `HARNESSDESK_UPDATE_FEED` points the updater somewhere else — a staging
  *   feed, or a local one in the verification rig — and is also the one door
  *   into checking from an unpackaged build.
@@ -148,6 +150,8 @@ export const attachAppUpdates = ({
   // answers a failed one with an `error` event, and nothing sets `interactive`
   // on the way to an install (review of #221, round 2).
   let installing = false
+  // Whether that install has asked the updater for the restart. From then the windows close for it.
+  let handedOver = false
   // Whether macOS has the update unpacked, or said it could not: it says either once.
   let staged = false
   let unpackFailed = false
@@ -202,8 +206,14 @@ export const attachAppUpdates = ({
   /** Nothing is updating any more, for whatever reason: the item is the offer again. */
   const settle = () => {
     installing = false
+    handedOver = false
     clearTimeout(deadline)
     publish()
+  }
+  const arm = () => {
+    clearTimeout(deadline)
+    deadline = setTimeout(giveUp, GIVE_UP_AFTER_MS)
+    deadline.unref?.()
   }
 
   /* The one way an update is installed, from the menu or from the offer. A
@@ -212,10 +222,11 @@ export const attachAppUpdates = ({
      most into an `error` event: `BaseUpdater.install` catches its installer's
      throw and emits it, and `MacUpdater` forwards the native updater's. The
      handler below answers those while `installing` is set (review of #221,
-     round 2). And `quitAndInstall` can still throw: from the menu nothing
-     caught that, the shell read it as a crash and relaunched, and a second
-     click inside a minute made the crash policy give up (#175, review of
-     #221, round 1). */
+     round 2), except where macOS unpacks: there its own updater is listened to,
+     since electron-updater can fail at something beside it. And
+     `quitAndInstall` can still throw: from the menu nothing caught that, the
+     shell read it as a crash and relaunched, and a second click inside a
+     minute made the crash policy give up (#175, review of #221, round 1). */
   const installFailed = (error) => {
     settle()
     const reason = String(error?.message ?? error)
@@ -223,6 +234,9 @@ export const attachAppUpdates = ({
     ask({ type: 'error', message: "The update couldn't be installed.", detail: reason, buttons: ['OK'] }, onInstallFailed, onInstallFailed)
   }
   const handOver = () => {
+    handedOver = true
+    // Its own ten minutes: the first may be nearly spent, and must not run out while the windows close.
+    arm()
     try {
       updater.quitAndInstall()
     } catch (error) {
@@ -239,9 +253,8 @@ export const attachAppUpdates = ({
     offer?.abort()
     // Said before anything is asked of the updater: a handover closes the windows.
     publish()
-    deadline = setTimeout(giveUp, GIVE_UP_AFTER_MS)
-    deadline.unref?.()
     if (!native || staged) return handOver()
+    arm()
     // Still unpacking: its `update-downloaded` hands over. Asked a second time, macOS would unpack it twice.
     if (!unpackFailed) return
     unpackFailed = false
@@ -251,18 +264,22 @@ export const attachAppUpdates = ({
       installFailed(error)
     }
   }
-  /** The person said no to the quit: nothing restarts on its own, and the offer is there to press again. */
+  /**
+   * A quit of the person's, or their no to one: a press still waiting on macOS is withdrawn, so nothing restarts
+   * over what they chose. Once the restart is asked for there is nothing to withdraw, and its closing windows end
+   * an open question with what reads as a no.
+   */
   const stay = () => {
-    if (installing) settle()
+    if (installing && !handedOver) settle()
   }
 
   native?.on('update-downloaded', () => {
     staged = true
-    if (installing) handOver()
+    if (installing && !handedOver) handOver()
   })
-  // electron-updater passes these on as its own `error`, which answers them; here only what a next press has to know.
-  native?.on('error', () => {
+  native?.on('error', (error) => {
     if (!staged) unpackFailed = true
+    if (installing) installFailed(error)
   })
   native?.on('update-not-available', () => {
     if (staged) return
@@ -459,7 +476,9 @@ export const attachAppUpdates = ({
   updater.on('error', (error) => {
     // An install that was asked for is answered as an install, not as a check.
     if (installing) {
-      installFailed(error)
+      // Where macOS unpacks, only its own updater says the install failed, and it is heard directly.
+      if (!native) installFailed(error)
+      else log('app update error during an install', { error: String(error?.message ?? error) })
       return
     }
     checkFailed(error)
@@ -477,8 +496,8 @@ export const attachAppUpdates = ({
     check,
     follow,
     menu,
-    /** An install was asked for: the quit that follows is not the person's to cancel. */
-    installing: () => installing,
+    /** The restart has been asked for: the quit that follows is the install's own, not the person's to cancel. */
+    installing: () => handedOver,
     stay,
     /** When a check last found nothing newer; null before one has. */
     checkedAt: () => checkedAt,
