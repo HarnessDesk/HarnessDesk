@@ -98,6 +98,8 @@ import type { PolicyRule, RouteInfo, StoredCredential } from '../state/store'
 import { HarnessDeskAccountSection } from './HarnessDeskAccount'
 import { GeneralSection, AppearanceSection, NotificationsSection, ShortcutsSection } from './SettingsYou'
 import { shortPath } from '../lib/paths'
+import { agentDefault, defaultsFolder, startKey } from '../lib/agent-default'
+import { useAskAgentStart } from '../lib/use-agent-start'
 import { NewSessionDefaults } from './SettingsAgents'
 import { ProjectPage } from './ProjectPage'
 import { useFolderWhereabouts } from './useFolderWhereabouts'
@@ -873,9 +875,13 @@ const ModelsSection = () => {
 
   const hidden = snapshot.hiddenModels[runtime.id] ?? []
   const needle = query.trim().toLowerCase()
+  const folder = defaultsFolder(snapshot, null)
+  useAskAgentStart(runtime.id, folder, useDestinationActive())
+  // No model is marked before the agent has said what it starts with.
+  const start = agentDefault(snapshot.startModels[startKey(runtime.id, folder)], snapshot.models)?.model
   const labels = new Map(snapshot.models.map(model => [model.id, model.displayName]))
   const models = snapshot.models.map(model => {
-    const label = model.aliasOf ? `Agent default (now ${labels.get(model.aliasOf) ?? model.displayName})` : model.displayName
+    const label = model.aliasOf ? `Recommended (now ${labels.get(model.aliasOf) ?? model.displayName})` : model.displayName
     const divider = model.aliasOf ? -1 : label.indexOf(' / ')
     return { model, label, provider: divider > 0 ? label.slice(0, divider) : '', name: divider > 0 ? label.slice(divider + 3) : label,
       effort: model.reasoningLevels.map(level => level.label.charAt(0).toUpperCase() + level.label.slice(1)).join(', ') }
@@ -969,9 +975,9 @@ const ModelsSection = () => {
             mark={<ModelMark model={`${model.id} ${model.displayName}`} agent={agentBrand} size={15} />}
             title={provider ? name : label}
             // No badge, no chip slot: an empty one still takes its gap from the title.
-            titleChip={model.isDefault || model.thinking ? (
+            titleChip={model.id === start || model.thinking ? (
               <>
-                {model.isDefault && <Chip tone="neutral" size="sm" >Default</Chip>}
+                {model.id === start && <Chip tone="neutral" size="sm" >Default</Chip>}
                 {model.thinking && <Chip tone="neutral" size="sm" >{model.thinking === 'always' ? 'Always thinks' : 'Thinking'}</Chip>}
               </>
             ) : undefined}

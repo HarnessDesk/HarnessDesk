@@ -1,4 +1,5 @@
 import { narrower, supportsWriteReviewCheck, withWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreviewSeat, type FlowProblem, type FlowSeat, type ModelInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
+import { agentDefault, type StartModel } from './agent-default'
 import { raceRoleId } from './flows'
 import { stepName } from './flow-model'
 import { hasEveryWord, meaningfulWords } from './search-words'
@@ -148,7 +149,7 @@ const sameSeat = (a: FlowSeat, b: FlowSeat): boolean =>
 
 /**
  * A seat as it will run: one that names no model runs the model its agent starts with, which the agent's own
- * configuration settles and the catalogue's default need not match. Without this, a seat left on "Default model"
+ * configuration settles and the catalogue's default need not match. Without this, a seat left on "Default"
  * and one naming that very model read as two setups (UX round 12-15).
  */
 export const seatAsRun = (seat: FlowSeat, startModel: string | null | undefined): FlowSeat =>
@@ -182,9 +183,9 @@ export const variedAttempt = (seat: FlowSeat, models: readonly ModelInfo[], star
   return current && effort ? { runtime: seat.runtime, model: current.id, effort: effort.id } : null
 }
 
-/** The model an agent's seat runs when it names none: what the agent starts with, else its catalogue's default. */
-export const startingModel = (start: { readonly model: string } | null | undefined, models: readonly ModelInfo[]): string | null =>
-  start?.model ?? models.find(one => one.isDefault)?.id ?? null
+/** The model an agent's seat runs when it names none: the agent's default (`lib/agent-default`), its catalogue's word where it cannot say. */
+export const startingModel = (start: StartModel | null | undefined, models: readonly ModelInfo[]): string | null =>
+  agentDefault(start ?? null, models)?.model ?? null
 
 /** The one runtime a race's attempts all share with nothing else told apart, if they do: the agent whose models to read. */
 export const sharedAttemptRuntime = (policy: FlowPolicy): string | null => {

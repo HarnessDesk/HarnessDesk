@@ -12,6 +12,7 @@ follow-ups rather than hidden behind the compatibility layer:
 
 - Prefer the standard native-subagent and async-task update types in the host protocol once their SDK types are stable; the current bridge also emits the existing HarnessDesk task/delegation extensions for older consumers.
 - Replace the pinned package patch once upstream offers a public v1 agent factory or equivalent extension hooks. The bridge uses the raw SDK-message callback (`emitRawSDKMessages`, read back as `_claude/sdkMessage` in `packages/claude-acp/src/bridge.ts`) for the existing task and delegation projections.
+- Drop the `dist/resumed-session.js` part of that patch once upstream links a compaction boundary whose `logicalParentUuid` is not in the transcript. Claude Code writes such a boundary now and then, and the replay then began at the summary and left out everything before it. The patch links it to the last message the compaction says it kept.
 - Add live-provider acceptance coverage for compaction, auth transitions, and interruption ordering. The repository tests cover the wire and state transitions with the credential-free fake peer; they do not claim vendor-account parity.
 
 ## Version check — 2026-12-01

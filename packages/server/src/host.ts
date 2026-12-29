@@ -423,7 +423,7 @@ import { carryCardWork } from './card-claims.js'
 import { declinedRequest, recoverTeamMail, Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
 import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } from './transcripts.js'
 import { conflictsWithRunningPrompt, reconcileProseReplay, replayDifferences } from './reconcile-prose.js'
-import { adoptNativeReplay, replayCoversPeople } from './adopt-replay.js'
+import { adoptNativeReplay, replayCoversPeople, summaryWasAnAsk } from './adopt-replay.js'
 import { HistoryImport } from './history-import.js'
 import { sessionSnapshots } from './session-snapshots.js'
 import { SESSION_REMOVE_UNDO_MS, SessionIndex, type SessionWorktreeRecord } from './session-index.js'
@@ -2163,6 +2163,16 @@ export class Host {
             runtime: runtimeId(scope.runtime), sessionId: makeSessionId(scope.sessionId), workspaceRoot: scope.cwd,
             ...(scope.activeTurn ? { turnId: scope.activeTurn } : {}),
           }))
+      },
+      unasked: async (scope, caller) => {
+        const live = this.registry.get(runtimeId(scope.runtime), makeSessionId(scope.sessionId))?.live
+        return !!live && live === scope.owner && await live.beforeFirstTool?.(caller) === true
+      },
+      audit: (runtime, sessionId, refusal) => {
+        // Empty for a caller no conversation is known by, as a plugin's call outside one is written.
+        const cwd = sessionId ? this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.session.cwd : undefined
+        this.#audit.append({ at: Date.now(), runtime: runtimeId(runtime), sessionId, ...(cwd ? { cwd } : {}),
+          kind: 'git/refused', name: refusal.command, detail: refusal.reason })
       },
       say: (scope, text, banner) => {
         if (!banner) this.#say(scope.runtime, scope.sessionId, text, 'git:steering')
@@ -17052,7 +17062,8 @@ export class Host {
       } else pendingConflict = true
       // The agent's complete record wins where the two cannot be reconciled
       // and no turn is running (decisions, 2026-12-12).
-      const adopted = (ambiguousProse || pendingConflict) && held.running.size === 0 ? this.#adoptableReplay(held, runtime, event.session) : undefined
+      const adopted = held.running.size === 0 && (ambiguousProse || pendingConflict || summaryWasAnAsk(event.session, held.session))
+        ? this.#adoptableReplay(held, runtime, event.session) : undefined
       if (adopted) { event = { ...event, session: adopted }; ambiguousProse = false; replaceReplayTurns = true; adoptedReplay = true }
     }
     if (held && event.type === 'session/started' && !ambiguousProse && !adoptedReplay) {
@@ -17155,14 +17166,14 @@ export class Host {
     // Decide before registry.apply can fold the replay into that base.
     if (wasUnloaded && held?.session.itemsLoaded && !held.transcriptIncomplete && held.running.size === 0 && event.type === 'session/started') {
       const candidate = reconcileProseReplay(event.session, held.session)
-      let adopted: Session | undefined
-      if (candidate.kind === 'reconciled') { event = { ...event, session: candidate.session }; replaceReplayTurns = candidate.replaceTurns === true; clearReplayUsage = candidate.advanced === true && !candidate.session.usage }
-      else if (candidate.kind === 'ordinary' && candidate.advanced) clearReplayUsage = !event.session.usage
-      else if (candidate.kind === 'ambiguous' && (adopted = this.#adoptableReplay(held, runtime, event.session))) {
+      const adopted = candidate.kind === 'ambiguous' || summaryWasAnAsk(event.session, held.session) ? this.#adoptableReplay(held, runtime, event.session) : undefined
+      if (adopted) {
         // The retained body was older than the agent's record: the record
         // wins, and is saved, so a restart shows it (decisions, 2026-12-12).
         event = { ...event, session: adopted }; replaceReplayTurns = true; adoptedReplay = true
-      } else if (candidate.kind === 'ambiguous') {
+      } else if (candidate.kind === 'reconciled') { event = { ...event, session: candidate.session }; replaceReplayTurns = candidate.replaceTurns === true; clearReplayUsage = candidate.advanced === true && !candidate.session.usage }
+      else if (candidate.kind === 'ordinary') { if (candidate.advanced) clearReplayUsage = !event.session.usage }
+      else {
         const conflict = this.#quarantineTranscriptReplay(held, runtime, event.session)
         conflict.capture.quarantine(event, conflict.owner)
         event = { ...event, session: { ...held.session, historyPending: true } }

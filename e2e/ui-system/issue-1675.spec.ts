@@ -38,7 +38,7 @@ for (const theme of ['light', 'dark']) {
             await configuration.getByRole('button', { name: `${field} for Writes`, exact: true }).click()
             await expect(page.getByRole('menu')).toBeVisible()
             if (phase && field === 'Model') await page.screenshot({ path: `/tmp/bugs-1675/frames/team-menu-${theme}-${phase}.png` })
-            if (field === 'Model') await expect(page.getByRole('menuitemradio').filter({ hasText: 'Default model' })).toBeVisible()
+            if (field === 'Model') await expect(page.getByRole('menuitemradio').filter({ hasText: /^Default( · |$)/ })).toBeVisible()
             await page.keyboard.press('Escape')
             await expect(page.getByRole('menu')).toHaveCount(0)
             await expect(configuration).toBeVisible()

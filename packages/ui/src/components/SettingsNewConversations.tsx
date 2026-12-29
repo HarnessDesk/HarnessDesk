@@ -69,9 +69,10 @@ export default function SettingsNewConversations() {
   // A signed-out default's refusal is what its banner already says (#1775).
   const shown = error !== null && runtime && explainedBySignIn(error, snapshot.accountsByRuntime[runtime]) ? null : error
   const defaults = [
-    { label: 'Default permission level', option: permission },
-    { label: 'Default model', option: model },
-    { label: 'Default reasoning effort', option: effort },
+    { label: 'Permission level', option: permission },
+    // Not "Default": that word is what the agent starts with by itself (`lib/agent-default`), and these are the person's picks.
+    { label: 'Model', option: model },
+    { label: 'Reasoning effort', option: effort },
   ]
   return <Section title="New conversations">
     {shown && <Banner tone="warning">{shown}</Banner>}

@@ -2,13 +2,15 @@
 export type GitSteerMode = 'ask' | 'redirect' | 'off'
 export type GitWriteProjectMode = 'inherit' | GitSteerMode
 export interface GitWritePreferences { readonly steer: GitSteerMode; readonly recordOutside: boolean; readonly projects?: Readonly<Record<string, GitWriteProjectMode>> }
+/** The two commands that read a forge credential, by the words that name them. */
+export type CredentialRead = 'gh auth token' | 'gh auth git-credential'
 export type GitWrite =
   | { readonly kind: 'push'; readonly remote?: string; readonly source?: string; readonly branch?: string; readonly upstream: boolean; readonly force: boolean }
   | { readonly kind: 'forge'; readonly tool: string; readonly args: Readonly<Record<string, string | number | boolean>>; readonly bodyFile?: string; readonly fill?: boolean }
-  | { readonly kind: 'unmappable'; readonly reason: string; readonly tool?: string; readonly credential?: true; readonly forge?: true }
+  | { readonly kind: 'unmappable'; readonly reason: string; readonly tool?: string; readonly credential?: CredentialRead; readonly forge?: true }
 /** The refusal of a command that would read a forge credential. It is neither a push nor a forge write, so the caller words it as its own kind. */
 export const CREDENTIAL_REFUSAL = 'HarnessDesk does not hand out forge credentials; use the pr_* tools for forge work.'
-const refuseCredential = (): GitWrite => ({ kind: 'unmappable', reason: CREDENTIAL_REFUSAL, credential: true })
+const refuseCredential = (read: CredentialRead): GitWrite => ({ kind: 'unmappable', reason: CREDENTIAL_REFUSAL, credential: read })
 const refuse = (reason: string, tool?: string): GitWrite => ({ kind: 'unmappable', reason: `${reason} Use git_push or the pr_* tools instead.`, ...(tool ? { tool } : {}) })
 export function gitWritePreferences(value: unknown): GitWritePreferences {
   const raw = value && typeof value === 'object' ? value as Record<string, unknown> : {}
@@ -95,7 +97,7 @@ export function parseGitWrite(binary: string, argv: readonly string[], alias?: G
     if (valueFlags.has(arg)) { i++; continue }
     if (arg === '-h' || arg === '--help') return null
   }
-  if (argv[0] === 'auth' && (argv[1] === 'token' || argv[1] === 'git-credential')) return refuseCredential()
+  if (argv[0] === 'auth' && (argv[1] === 'token' || argv[1] === 'git-credential')) return refuseCredential(`gh auth ${argv[1]}`)
   if (argv[0] === 'api') return argv.some(arg => arg.startsWith('-f') || arg.startsWith('-F') || /^(?:--field|--raw-field|--input)(?:=|$)/.test(arg)) || argv.some((arg, i) => (arg === '-X' || arg === '--method') && argv[i + 1]?.toUpperCase() !== 'GET' || /^(?:-X|--method=)(?!GET$).+/.test(arg)) ? refuseGh('Forge API writes cannot be translated safely.') : null
   if (!['pr', 'issue', 'release', 'repo', 'search', 'auth', 'version', 'help', 'status', 'browse', 'run', 'workflow', 'extension', 'label', 'project', 'cache', 'codespace', 'gist', 'gpg-key', 'ssh-key', 'ruleset'].includes(argv[0] ?? '')) return refuseGh('An unresolved forge alias cannot be translated safely.')
   const groupIndex = argv.findIndex(arg => arg === 'pr' || arg === 'issue')

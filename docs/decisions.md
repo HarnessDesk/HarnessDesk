@@ -16,7 +16,7 @@ The first fix filled the value into the seat as it was planned, so everything th
 - **The composer's question, not a second rule.** The window asks `newSessionDefaultsFor` for the model and effort, with the saved picks, remembering nothing: once per agent and folder while the dialog is open, again after a new pick, and waited for a few seconds. A failure is not kept: an agent signed out or still starting is asked again on a dry run a few seconds later, not on each letter typed. With nothing saved that is what the agent recommends, never a model the app ranks.
 - **Offered, never chosen.** The dry run takes the values by agent (`starts`) and plans and checks every seat without them. It notes them beside a candidate that names neither a model nor an effort (`SeatCandidate.starts`), only when the catalogue offers the model, it is not spent, and the effort is one of its levels. The token and the run keep what the winning candidates hold.
 - **What nobody chose never keeps a seat shut.** Opening tries the held model and effort, then the model alone, then the seat as its list has it, and goes straight to the next candidate when the failure was neither: a sign-in, another control, an agent that is gone. Only a model list that was read and leaves the model out, or says it is spent, is a no there; with no list the model is tried, where the dry run holds nothing. Nothing about them enters what a token compares, so a world that moved refuses no start.
-- **What is shown is what is held.** A button names a model nobody chose only from that note. Otherwise it says **Default model**: the agent's own. Add member and Just a Team have no dry run and no call that answers what the host would use for one seat, so they offer nothing: naming the window's own value named models the seat did not open on.
+- **What is shown is what is held.** Where a note is held, the closed button names its model and effort and no more, and the pickers' first row says **As in new conversations**. Where none is, everything reads as it does anywhere else: the button names what the agent starts with and the row says **Default**. That word keeps its one meaning (`lib/agent-default`), so a held value is never called it. Add member and Just a Team have no dry run and no call that answers what the host would use for one seat, so they offer nothing: naming the window's own value named models the seat did not open on.
 - **The effort only where the desk can set it.** A seat's effort is set on the control called `effort`. Under another name, none is sent.
 - **An automatic Seat stays automatic,** and a fallback agent opens as before: its list of agents and the file's text are unchanged.
 - **Only the window sends them.** A start from an assistant, the command line or a trigger is unchanged: nobody was shown a value there, and changing what unattended work costs is its own decision.
@@ -358,6 +358,45 @@ is cut at its end, as a name no other resembles always is.
 **The rule:** a row keeps its beginning, and shows what tells it from its
 neighbour as far as the room allows. A cut falls between words while a whole
 word can do that.
+
+---
+
+## A refusal nobody asked for is kept, not said — 2026-12-28
+
+Claude Code reads the forge token by itself as it starts, and the desk refuses
+it, so a new chat opened with a refusal row before the agent had said anything.
+The request carries nothing that says who asked: the program and a script the
+model runs send the same words from the same place.
+
+What can be known is that before its first tool the model has run nothing. The
+bridge marks that inside the hook the CLI already waits for before a tool, and
+the desk asks it at the moment it refuses. It is asked rather than told: a
+report that was lost or late would leave the desk believing no tool had run.
+Anything short of a plain yes is a row: no hook of the desk known to have run,
+no answer within two seconds, an agent that cannot be asked. The mark is per
+process, so it starts anew whenever the program does. The process answers only
+for the caller it was itself handed: a script the model started before the
+conversation was opened again keeps the earlier one, and the new program having
+asked for nothing says nothing about it.
+
+A refused credential read is written to the audit record, by the command's own
+words and never its arguments. The line is written before anything that can
+fail, such as a checkout that changed, a damaged pin file or a conversation
+that is no longer live. A caller the desk does not know, such as one left from
+before a restart, gets a line tied to no conversation. One limit: a read the
+stand-in refuses because it cannot reach the desk leaves no line, since nothing
+is there to write it. Until this, such a read was written nowhere: the git
+record keeps refusals of operations, and this is none.
+
+A Claude Code too old for the hook on a skill's shell lines, or of unknown
+version, is not offered this: a command could run there unmarked.
+
+This also quiets a person's own start-up hooks or MCP servers that ask before
+the first tool. A read the program makes later in a chat is still a row,
+because nothing tells it from a script the model ran.
+
+**The rule:** showing too much is the safe side, and nothing is quiet that is
+not recorded.
 
 ---
 
@@ -2300,6 +2339,27 @@ protection holds, and the next full replay after the turn ends is adopted. And
 a replay that is missing any person message the desk holds, in the held view, an
 unsaved body or the quarantine's capture, is not adopted at all; that conflict is
 quarantined as before.
+
+**What counts as the same message (2026-12-28).** A copy that is set aside no
+longer saves new turns, so a message that both records hold must never look
+like two. Four differences did that on a working desk, and a restart then lost
+the turns written since. A message is now compared by its words alone:
+
+- without the context the desk or a plugin wrote around them, which one record
+  holds in the text and the other beside it;
+- where the replay is complete, without regard to spacing, because an earlier
+  replay closed up runs of spaces and that copy may be the saved one (a replay
+  now keeps the typed spacing, and its words are the ones kept);
+- a standing order is found by its words before its ID, because a replay that
+  counts a stop as a turn gives one order's ID to the next. This holds for every
+  runtime, not only one with a complete replay;
+- an agent's summary of its compacted history is no person's message. A copy
+  that saved one as an ask takes the replay that names it, and only that one: a
+  message that opens in the same words is a person's until the replay says so.
+
+What came before a compaction is part of a complete replay, also when the
+compaction names a message that the agent's file does not hold: the last message
+it says it kept takes that place. With neither, the desk's copy stays.
 
 **The rule:** where a complete replay and the desk's copy disagree, the replay
 is the conversation and is saved; the desk keeps only what it alone knows, and
@@ -9390,7 +9450,7 @@ conversation of that id, which is its own.
 
 A reservation this host made and never handed to its transport is also settled at zero when its child goes away before settling, instead of being written off (`#handed`). The child's own claim is still worth nothing: a zero settlement is admitted only for a request the host reserved in this lifetime and never sent, or whose every send the host itself saw refused.
 
-A stored key has three ways to be unusable, and they are not the same. None stored is `missing`. One written under another protection than this host's cipher is `unreadable`, which is final and is decided without asking the cipher. One the cipher throws on is `locked`: a keystore locked or allowing no interaction after sleep throws once and then works, so the failure is never remembered (only a success is), the next call asks again, and the person is told to unlock the computer and try again, never to enter the key again over a good one. A keystore that keeps refusing a key this process has never read is called unreadable only after three of the person's own tries (a send, a Resume, or a request made for them) over a minute or more; reading the window never counts, and a key this process has read once is never called unreadable. While the keystore is locked the public scan fails closed, as it always did, but says so (`lead-key-locked`) instead of that key storage is unavailable.
+A stored key has three ways to be unusable, and they are not the same. None stored is `missing`. One written under another protection than this host's cipher is `unreadable`, which is final and is decided without asking the cipher. One the cipher throws on is asked about once more (2026-12-28, “A keystore that is open is not asked to be unlocked”): if the keystore still seals and opens a word of its own, the key was sealed with one it no longer has, and is `unreadable` too. Otherwise it is `locked`: a keystore locked or allowing no interaction after sleep throws once and then works, so the failure is never remembered (only a success is), the next call asks again, and the person is told to unlock the computer and try again, never to enter the key again over a good one. However often a locked keystore refuses, the key is not called unreadable, and a key this process has read once never is. While the keystore is locked the public scan fails closed, as it always did, but says so (`lead-key-locked`) instead of that key storage is unavailable.
 
 Each cause is its own wait and its own sentence (`LEAD_REQUEST_FAILURE_TEXT`): no model key, a key this computer cannot read, a keychain that did not release the key, a key the model service refused, a request it refused, a conversation too long, a provider error, a rate limit given up on (with the wait the service asked for), no connection, a timeout. The sentence says what the try cost: nothing, or unknown with the amount held for it counted. A cost of nothing is recorded as known, with no model turn, so the wake ledger says Cost unknown only when it is. The three key waits offer Settings › Lead in place of Resume, and a send or a Resume without a usable key is refused at once with the same reason. While a rate-limited request waits, the live line says so and for how long. The host logs one warning per failed request: the stage, a reason code and whether anything can have been spent, never the key, the body or a provider's words.
 
@@ -13062,6 +13122,33 @@ A request for approval comes up by itself, above the box a person is typing in o
 - **What it costs.** A card pushed from above, by something that is not the thread's own end, still takes no press until it holds still. A card that holds still beside or below streaming words is not held up. The cards are looked at ten times a second; ten of them measured about 3 ms of work a second and no extra layout.
 - **Not covered:** the Lead's quick replies, and composer lines that are not one of the questions above (taking a chat over or handing it back, for one).
 
+## A keystore that is open is not asked to be unlocked — 2026-12-28
+
+A person's keychain worked, but its item had been made anew after the desk saved their sign-in and Dex's key. Neither opens again, and both messages sent them to unlock or restore a store that was open.
+
+- **The store is asked, not guessed at.** When a saved blob does not open, the desk has the store seal one fixed word and open it again (`openSealed`, `credentials.ts`). If the word comes back, the store is open and only the old blob is lost to it. The blob is tried once more first, since the store may have been unlocked in between: calling a good key lost would have the person replace it.
+- **The account says that sign-in can no longer be read and names Settings › Account**, where **Set aside and sign in…** is. The sentence also shows in the sidebar, which had no way on. Nothing is set aside before the press.
+- **Anything less than the word coming back keeps the old sentence**: a locked keychain, no store, one that seals and does not open, one that gives back something else.
+- **A slow store gets no second question, unless the person pressed.** The keystore is asked synchronously, so a waiting answer cannot be cut short. One that took half a second to refuse is waiting for a prompt or a bus, and what the desk asks by itself would wait as long again: it reads as locked. A person who presses Sign in…, Set aside and sign in, Send or Resume waits for the answer, however long it takes. Without that a slow store could never be told from a locked one, and its lost sign-in never set aside. What the press found stands for the slow reads after it, for the same blob, until a press or a quick answer says otherwise.
+- **The three tries are gone.** A key the keystore kept refusing was called unreadable after three presses over a minute. That was a guess at an open store that had lost this one key, which is now asked. What was left for the rule was a store that opens not even its own word: a computer that stays locked, whose key may be good, and where a key entered again could not be sealed either.
+- **A wait recorded earlier is shown by what is known now.** Older builds wrote "the keychain did not release the key" in Dex's journal, and that outlives the update. While the key is known to be unreadable, the wait is shown as that, with the way to Settings and no Resume. The journal is not rewritten.
+- **Saved sign-ins ask the same question**, without a press of their own: an agent asks for them. One that is lost is to be removed and added again; replacing its password would leave its one-time-code key as lost as before.
+- **On Settings › Account the sentence leaves out the way there.**
+- **Known limit.** A store that refuses twice in a row and then recovers has a good blob called lost for that one read. Nothing is written, and the next good read opens it.
+- **Rejected:** Electron's asynchronous availability question as the test. It says yes once it has started, whether or not it holds a key.
+
+## A pressed update says so until it restarts, or gives up — 2026-12-28
+
+electron-updater calls an update downloaded before macOS has unpacked it. A press in between only left a listener, so the row still offered the restart for the two minutes of one real update (377 MB), and each further press asked for one more restart.
+
+- **The press waits on Electron's own updater.** Its `update-downloaded` is the one sign that the unpacking ended; there is no progress to show. The row says it is updating from the press and hands over once. electron-updater is not asked while macOS is still at work, so it holds no listener that could restart the app after we gave up.
+- **A failure said before the press is remembered.** macOS says it once, and electron-updater's later `quitAndInstall` asks for nothing again: that press would wait for ever. The next press asks macOS to unpack once more. “No update” from it at this point is the same failure.
+- **Ten minutes, from the press and again from the handover.** One real update was downloaded at 19:43:07 and its installer began at 19:45:09: about two minutes. Ten is five times that, for a slower or busy Mac. Giving up early is cheap: the offer returns, an unpacking still under way is not begun again, and the next press waits for it or restarts at once. A quit already under way is never given up on, however long saving takes. The handover starts the ten minutes anew, or they could run out while the windows close.
+- **Only the install's own quit asks nothing.** While macOS unpacks, a quit is the person's: it asks about work, or finishes it in the menu bar, and withdraws the press, so nothing restarts over that choice. After the handover nothing withdraws it: closing the windows ends an open question with what reads as Cancel.
+- **On macOS only its own updater fails an install.** electron-updater can fail beside a healthy one, for one on a full disk while it copies its block map after macOS has the file.
+- **Limit:** a restart macOS refuses stays armed in Electron, so closing the last window later asks macOS to restart again.
+- **Rejected:** a percentage or a spinner timed by guess, since macOS reports nothing; and a short deadline, which would call a slow unpacking a failure.
+
 ## The host says what can be built again — 2026-12-28
 
 Before a worktree's folder goes, the question names what Git ignores in it. The window told what is made again from what is lost by the slash at the end of a name, so `uploads/` was said to be built again like `node_modules/`, in all three questions (Remove, Discard, Bring it back).
@@ -13071,6 +13158,15 @@ Before a worktree's folder goes, the question names what Git ignores in it. The 
 - **It does not see everything, and the sentence says so.** Of `node_modules` it reads the top only, and a script somebody wrote into `dist/` looks like a built one. So what can be built again is said to be, "except for files you put there yourself".
 - **Sorted before it is cut.** Remove and Discard read the worktree before they ask, and that reading was cut to forty names in Git's order: sixty `dist/` folders left `uploads/` unnamed. They now take the whole list, and what is left out is counted on the side it belongs to.
 - **Two seconds, then the careful words.** On a worktree of 1.3 GB the look took 0.3 s. That it gave up is not held against the disk: the removal's own check would have been refused on its word. When it is late, fails or is not sent, nothing is said to be built again. The removal itself is held to its own checks, as before: this only changes what is said.
+
+## Restart to Update asks before it stops chats — 2026-12-28
+
+The press was taken as consent, so the restart stopped working chats without a word, minutes later.
+
+- **Quit's own question, asked at the press.** The same count, sentence and facts, with the button named Restart to Update, so there is one wording to keep true. Cancel changes nothing. A yes is the only asking: not again at the handover, nor for a chat that starts while macOS unpacks, since the row says what will happen.
+- **With agents kept running it asks the same.** Quit asks nothing about working chats there because it stops none. The install's quit is forced and stops them, so what Quit asks under that setting would promise they go on.
+- **One question at a time.** A quit waits for the open restart question as it does for its own, and a press while a quit question stands does nothing.
+- This replaces “Installing an update … ask nothing” in the entry on new chats a window is starting.
 
 ## A task that asks is told in its wait, once — 2026-12-28
 
@@ -13088,4 +13184,3 @@ An assistant hands out a task and waits on it. When the agent asked to be allowe
 - **Nothing here answers.** No method, scope or permission is new. The words are read where the task is read, and the answer stays the person's, in the app.
 - **`waiting` still lists Teams only.** It shows a conversation's requests to whoever reads it only where that conversation is a Team's Seat, which is what keeps the person's own chats out. A task is followed by its wait, and both help texts now say so. Listing tasks there is a separate change to what `waiting` covers.
 - **What it does not do.** The window's own line for such a task, and an agent asking several times where once would do, are untouched.
-

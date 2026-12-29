@@ -12,10 +12,10 @@ import {
   webDeskLinkProofMessage, webDeskProofMessage, type SigningIdentity,
 } from '@harnessdesk/crypto'
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
-import { accountUserActor, type HarnessDeskAccountStatus, type HostParams } from '@harnessdesk/protocol'
+import { ACCOUNT_SIGN_IN_LOST, accountUserActor, type HarnessDeskAccountStatus, type HostParams } from '@harnessdesk/protocol'
 import { accountCloudUrl, accountRecordFile, accountSecretsFile } from './cloud-origin.js'
 import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
-import type { CredentialCipher } from './credentials.js'
+import { openSealed, type CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
 
 /**
@@ -160,6 +160,8 @@ export class HarnessDeskAccount {
   #recordWrites: Promise<unknown> = Promise.resolve()
   #storageBlocked = false
   #unreadableFile: string | undefined
+  /** The sealed bytes the open keystore was found to have lost. They answer only for a store too slow to be asked again. */
+  #lostBytes: Buffer | undefined
   #loaded: Promise<void> | undefined
   #identity: SigningIdentity | undefined
   #secrets: Secrets | undefined
@@ -239,7 +241,8 @@ export class HarnessDeskAccount {
     this.#writes = writing
     await writing
   }
-  #load(remote = true) {
+  /** `pressed`: the person asked for this and waits, so a slow keystore is asked all it takes (`openSealed`). */
+  #load(remote = true, pressed = false) {
     return this.#loaded ??= (async () => {
       await this.#options.state.load()
       this.#snapshot = this.#signedOut()
@@ -265,14 +268,19 @@ export class HarnessDeskAccount {
         try { bytes = await readFile(join(this.#options.state.directory, 'account.sealed')); legacy = true }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.#blockStorage(); return }
       }
-      let validated = false
+      // Lost: the store is open and this file is not a sign-in it can read. Only then may the person set the file aside.
+      let lost = false
       try {
-        const data = JSON.parse(this.#encrypted().decrypt(bytes)) as Secrets
+        const opened = openSealed(this.#encrypted(), bytes, pressed)
+        if (!('problem' in opened) || opened.problem !== 'slow') this.#lostBytes = 'problem' in opened && opened.problem === 'lost' ? bytes : undefined
+        lost = !('problem' in opened) || !!this.#lostBytes?.equals(bytes)
+        if ('problem' in opened) throw new Error('sealed identity did not open')
+        const data = JSON.parse(opened.value) as Secrets
         // A readable legacy identity belonging to another origin is left for that origin to migrate.
         if (legacy && typeof data?.origin === 'string' && data.origin !== this.#base.origin) return
         if (data.version !== 1 || data.origin !== this.#base.origin || typeof data.key !== 'string') throw new Error('invalid sealed identity')
         this.#identity = await signingIdentityFromPkcs8(fromB64u(data.key))
-        validated = true
+        lost = false
         this.#secrets = { version: 1, origin: data.origin, key: data.key,
           ...(DeskId.safeParse(data.deskId).success ? { deskId: data.deskId } : {}),
           ...(data.session && typeof data.session.token === 'string' && Number.isSafeInteger(data.session.expiresAt)
@@ -297,7 +305,7 @@ export class HarnessDeskAccount {
         }
       } catch {
         this.#identity = undefined; this.#secrets = undefined
-        if (!validated && this.#storageAnswers()) this.#unreadableFile = legacy ? join(this.#options.state.directory, 'account.sealed') : this.#file
+        if (lost) this.#unreadableFile = legacy ? join(this.#options.state.directory, 'account.sealed') : this.#file
         this.#blockStorage(); return
       }
       if (!legacy) await this.#removeLegacyDuplicate()
@@ -421,36 +429,18 @@ export class HarnessDeskAccount {
     this.#storageBlocked = true
     this.#emit(this.#signedOut(this.#blocked()))
   }
-  #storageAnswers(): boolean {
-    try {
-      const cipher = this.#encrypted()
-      const probe = randomUUID()
-      return cipher.decrypt(cipher.encrypt(probe)) === probe
-    } catch { return false }
-  }
-  async #retryStorage() {
+  async #retryStorage(pressed: boolean) {
     if (!this.#storageBlocked) return
     this.#storageBlocked = false; this.#unreadableFile = undefined; this.#loaded = undefined
-    await this.#load()
+    await this.#load(true, pressed)
   }
-  /** Recheck both the keystore and the file before preserving it under a unique name. */
+  /** One read for the press asks both the file and the keystore again; only a file it finds lost is kept under a unique name. */
   recoverStorage(): Promise<HarnessDeskAccountStatus> {
     return this.#serialize(async () => {
-      await this.#retryStorage()
+      await this.#retryStorage(true)
       const file = this.#unreadableFile
       if (!this.#storageBlocked) return this.#snapshot
-      if (!file || !this.#storageAnswers()) {
-        this.#unreadableFile = undefined
-        this.#blockStorage()
-        throw new Error('Secure storage is not ready. Try again when it is available.')
-      }
-      // A previously locked keystore may now open this file. Reload it before moving anything.
-      this.#storageBlocked = false; this.#unreadableFile = undefined; this.#loaded = undefined
-      await this.#load()
-      if (this.#unreadableFile !== file || !this.#storageAnswers()) {
-        if (this.#storageBlocked) throw new Error('Secure storage is not ready. Try again when it is available.')
-        return this.#snapshot
-      }
+      if (!file) throw new Error('Secure storage is not ready. Try again when it is available.')
       try { await rename(file, `${file}.preserved-${randomUUID()}`) }
       catch { throw new Error('The saved account file could not be set aside. It was kept.') }
       this.#unreadableFile = undefined; this.#storageBlocked = false; this.#loaded = undefined
@@ -462,13 +452,13 @@ export class HarnessDeskAccount {
   /** Why the saved account cannot be opened, read when it is said: a keystore's reason can change while the app runs. */
   #blocked(): string | undefined {
     if (!this.#storageBlocked) return undefined
-    if (this.#unreadableFile) return 'The saved account file cannot be read on this computer. It was kept.'
+    if (this.#unreadableFile) return ACCOUNT_SIGN_IN_LOST
     const unavailable = this.#options.cipher?.unavailable
     return unavailable
       ? `Your encrypted account could not be opened, and the saved file was kept. ${unavailable}`
       : 'Your encrypted account could not be opened. The saved file was kept; restore access to secure storage before signing in again.'
   }
-  async status(): Promise<HarnessDeskAccountStatus> { await this.#load(); if (this.#storageBlocked) return this.#serialize(async () => { await this.#retryStorage(); return this.#snapshot }, false); return this.#snapshot }
+  async status(): Promise<HarnessDeskAccountStatus> { await this.#load(); if (this.#storageBlocked) return this.#serialize(async () => { await this.#retryStorage(false); return this.#snapshot }, false); return this.#snapshot }
   /**
    * Mobile on reads the account once, within a second, so the phone list starts current, and lets a failed read try
    * again. Nothing reads it on a timer after that: each read wakes the account's database, so the phone link asks for
@@ -558,7 +548,7 @@ export class HarnessDeskAccount {
   signIn(): Promise<HarnessDeskAccountStatus> {
     const requestedGeneration = this.#generation
     return this.#serialize(async () => {
-      await this.#retryStorage()
+      await this.#retryStorage(true)
       if (requestedGeneration !== this.#generation) return this.#snapshot
       if (this.#snapshot.status === 'signedIn' || this.#pending || this.#secrets?.session) return this.#snapshot
       if (!this.#options.openExternal) throw new Error('Sign in is available in the desktop app.')

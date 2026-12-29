@@ -432,7 +432,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           // The first attempt names no model, so it runs what a new conversation would: the other is varied from that.
           const [models, starts] = await Promise.all([store.modelsFor(runtimeId(shared)).catch(() => []), store.startsFor([shared], root)])
           if (mine !== sequence.current) return
-          defaultsPolicy = varySharedAttempts(defaultsPolicy, models, startingModel(starts[shared], models))
+          defaultsPolicy = varySharedAttempts(defaultsPolicy, models, starts[shared]?.model ?? startingModel(null, models))
         }
         const inputs = learn.flow.compiled.document.format === 'agents' ? learn.flow.compiled.document.flow.inputs : []
         const primary = inputs.find(input => input.id !== 'brief' && (!policy || !boundInputValues(policy).has(input.id)))

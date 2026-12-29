@@ -19,6 +19,7 @@ import {
   type SeatPlan,
 } from '@harnessdesk/protocol'
 
+import { defaultsFolder, startKey } from '../lib/agent-default'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { AgentPage } from './AgentPage'
@@ -891,6 +892,40 @@ it('primary runtime choice prefills the first local seat and replaces it while p
   expect(store.setSeating).toHaveBeenCalledWith('judge', [{ runtime: 'runtime-b' }, seats[1], seats[2]], seats)
   expect(store.customizeAgent).not.toHaveBeenCalled()
   expect(store.previewAgentEdit).not.toHaveBeenCalled()
+})
+
+it('names what a seat with nothing chosen gets, and offers the efforts of that model', async () => {
+  const models: readonly ModelInfo[] = [
+    { id: 'model-a', displayName: 'Model A', isDefault: true, reasoningLevels: [{ id: 'low', label: 'Low' }], supportsImages: false },
+    { id: 'model-b', displayName: 'Model B', reasoningLevels: [{ id: 'high', label: 'High' }], supportsImages: false },
+  ]
+  const snapshot = { ...snapshotFor({ ...SEATING, entries: [{ id: 'judge', seats: [{ runtime: 'runtime-a' }] }] }), runtimes: CHOICE_RUNTIMES }
+  const startModelFor = vi.fn(async () => null)
+  const folder = defaultsFolder(snapshot, null)
+  renderChoicePage({ ...snapshot, startModels: { [startKey('runtime-a', folder)]: { model: 'model-b', note: null, effort: 'high', effortLabel: 'High' } } },
+    { modelsFor: vi.fn(async () => models), startModelFor })
+  await act(async () => button('Choose runtime…').click())
+  const offered = (label: string): (string | null)[] => {
+    const tag = [...document.body.querySelectorAll('label')].find(one => one.textContent === label)!
+    return [...(document.getElementById(tag.htmlFor) as HTMLSelectElement).options].map(one => one.textContent)
+  }
+  expect(offered('Model')).toEqual(['Default · Model B', 'Model A', 'Model B'])
+  expect(offered('Effort')).toEqual(['Default · High', 'High'])
+  expect(startModelFor).not.toHaveBeenCalled()
+  // Another model's default effort is not known here, so it is not named.
+  choose('Model', 'model-a')
+  expect(offered('Effort')).toEqual(['Default', 'Low'])
+})
+
+it('lists one row called Default for a seat saved with the effort its agent calls Default, and keeps what it saved', async () => {
+  const seats = [{ runtime: 'runtime-a', model: 'model-a', effort: 'default' }]
+  const store = renderChoicePage({ ...snapshotFor({ ...SEATING, entries: [{ id: 'judge', seats }] }), runtimes: CHOICE_RUNTIMES })
+  await act(async () => button('Choose runtime…').click())
+  const tag = [...document.body.querySelectorAll('label')].find(one => one.textContent === 'Effort')!
+  expect([...(document.getElementById(tag.htmlFor) as HTMLSelectElement).options].map(one => one.textContent)).toEqual(['Default', 'High'])
+  expect(fieldValue('Effort')).toBe('')
+  await act(async () => button('Save choice').click())
+  expect(store.setSeating).toHaveBeenCalledWith('judge', seats, seats)
 })
 
 it('primary runtime choice uses the actual winning preset seat and creates a local override', async () => {

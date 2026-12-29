@@ -1332,7 +1332,13 @@ key, session and cached account details are encrypted using the desktop's
 existing OS keystore cipher. Ordinary preferences retain the desk name and
 phone-access choice. The app cannot sign in when encrypted storage is
 unavailable. Each service origin uses a separate sealed file, excluded from app backups. An unreadable identity is kept and reported; a new sign-in
-cannot silently overwrite it. Beside it, `account-<origin hash>.desk.json`
+cannot silently overwrite it. When the file does not open, the desk asks the
+keystore to seal one fixed, harmless word and open it again. The word is written
+nowhere and nothing leaves this computer. If the keystore can, only the old
+file is lost to it (its key was made anew), and Settings › Account offers to set
+the file aside and sign in again; nothing is set aside before the person presses.
+If it cannot, the file is reported as closed for now. A keystore slow to refuse
+is asked for the word only after the person presses. Beside it, `account-<origin hash>.desk.json`
 (mode 0600, not encrypted, excluded from app backups) holds only the id of this
 computer's record on the account and a random secret made for it, so a desk
 that can no longer open its sealed file can still ask the account to reuse that

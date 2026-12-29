@@ -158,6 +158,21 @@ it('offers to keep the unreadable account file and sign in again', async () => {
   expect(signInToHarnessDesk).toHaveBeenCalledOnce()
 })
 
+it('says on Account itself only that the sign-in can no longer be read, whether read or refused', async () => {
+  const LOST = 'This sign-in can no longer be read. Open Settings › Account to sign in again. The old file is kept.'
+  mount({ status: 'signedOut', desk: { name: 'Demo desk', reachable: false }, phones: [], recoverableStorage: true, error: LOST })
+  expect(container.textContent).toContain('This sign-in can no longer be read. The old file is kept.')
+  expect(container.textContent).not.toContain('Open Settings › Account')
+  expect(button('Set aside and sign in…')).toBeDefined()
+  // Refused on the press, as from a store that was slow to answer.
+  act(() => root.unmount()); root = createRoot(container)
+  const { signInToHarnessDesk } = mount({ status: 'signedOut', desk: { name: 'Demo desk', reachable: false }, phones: [] })
+  signInToHarnessDesk.mockRejectedValueOnce(new Error(LOST))
+  await act(async () => button('Sign in…').click())
+  expect(container.textContent).toContain('This sign-in can no longer be read. The old file is kept.')
+  expect(container.textContent).not.toContain('Open Settings › Account')
+})
+
 it('explains account deletion and keeps the account when cancelled', () => {
   const { deleteHarnessDeskAccount } = mount()
   act(() => button('Delete account…').click())

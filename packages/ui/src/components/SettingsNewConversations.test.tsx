@@ -21,17 +21,17 @@ it('holds the default rows while choices load and lets unsupported choices go wh
   let resolve!: (options: readonly ConfigOption[]) => void
   vi.spyOn(store, 'newSessionDefaultsFor').mockReturnValue(new Promise(done => { resolve = done }))
   await act(async () => root.render(<StoreProvider store={store}><SettingsTestPage section="general" onSignIn={() => {}} /></StoreProvider>))
-  expect(host.textContent).toContain('Default permission level')
-  expect(host.textContent).toContain('Default reasoning effort')
+  expect(host.textContent).toContain('Permission level')
+  expect(host.textContent).toContain('Reasoning effort')
   expect(host.textContent).toContain('Loading…')
-  for (const label of ['Default permission level', 'Default model', 'Default reasoning effort']) {
+  for (const label of ['Permission level', 'Model', 'Reasoning effort']) {
     expect(host.querySelector<HTMLButtonElement>(`button[title="${label}"]`)?.disabled).toBe(true)
   }
   await act(async () => resolve([{ id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'small',
     choices: [{ value: 'small', label: 'Small' }] }]))
-  expect(host.textContent).not.toContain('Default reasoning effort')
+  expect(host.textContent).not.toContain('Reasoning effort')
   expect(host.textContent).not.toContain('Loading…')
-  expect(host.querySelector('button[title="Default model"]')).toBeTruthy()
+  expect(host.querySelector('button[title="Model"]')).toBeTruthy()
 })
 
 it('General exposes persisted runtime, permission and recommended model choices', async () => {
@@ -45,7 +45,7 @@ it('General exposes persisted runtime, permission and recommended model choices'
   const select = vi.spyOn(store, 'setNewSessionDefault').mockResolvedValue(options as never)
   await act(async () => root.render(<StoreProvider store={store}><SettingsTestPage section="general" onSignIn={() => {}} /></StoreProvider>))
   expect(host.textContent).toContain('New conversations')
-  const control = host.querySelector<HTMLButtonElement>('button[title="Default permission level"]')
+  const control = host.querySelector<HTMLButtonElement>('button[title="Permission level"]')
   expect(control).toBeTruthy()
   await act(async () => control!.click())
   const full = [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(node => node.textContent?.includes('Full access'))
@@ -72,7 +72,7 @@ it('shows the default agent’s saved picks while a draft runs another agent', a
   await act(async () => root.render(<StoreProvider store={store}><SettingsTestPage section="general" onSignIn={() => {}} /></StoreProvider>))
   expect(read).toHaveBeenCalledWith(alpha)
   expect(host.querySelector('button[title="Default runtime"]')?.textContent).toContain('Alpha runtime')
-  expect(host.querySelector('button[title="Default permission level"]')?.textContent).toContain('Full access')
+  expect(host.querySelector('button[title="Permission level"]')?.textContent).toContain('Full access')
 })
 
 it('keeps explicit choices reachable after a recommendation is refused, and starts with the recovered pick', async () => {
@@ -86,7 +86,7 @@ it('keeps explicit choices reachable after a recommendation is refused, and star
     return {}
   }) as never)
   await act(async () => root.render(<StoreProvider store={store}><SettingsTestPage section="general" onSignIn={() => {}} /></StoreProvider>))
-  const control = host.querySelector<HTMLButtonElement>('button[title="Default permission level"]')
+  const control = host.querySelector<HTMLButtonElement>('button[title="Permission level"]')
   expect(control).toBeTruthy()
   expect(host.textContent).toContain('The runtime did not accept its recommended Access.')
   await act(async () => store.newSession({ runtime, cwd: '/workspace' }))

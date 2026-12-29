@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionKey, turnId, type FileChange, type SessionId, type Turn } from '@harnessdesk/protocol'
+import { runtimeId, sessionKey, turnId, type FileChange, type GitCommitFile, type SessionId, type Turn } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore, type TurnUndo } from '../state/store'
@@ -520,4 +520,164 @@ it('shows Redo on a remounted card when the host remembers the undo', async () =
   await act(async () => button('Redo')!.click())
   expect(store.redoTurn).toHaveBeenCalledWith(TURN.id, KEY)
   expect(button('Undo')).toBeDefined()
+})
+
+/** A card whose turn is found in these commits, oldest first, each with the files `git/commit` answers. */
+const committedRig = async (
+  commits: Record<string, readonly GitCommitFile[]>,
+  { changes = CHANGES, turn = TURN, status = { root: '/work/storefront', ahead: 0, behind: 0, files: [] } }: {
+    changes?: readonly FileChange[]; turn?: Turn; status?: object
+  } = {},
+) => {
+  gitStatus = status
+  const made = await rig([], changes, turn)
+  const review = vi.fn()
+  ;(made.store as unknown as { reviewTurnChanges: typeof review }).reviewTurnChanges = review
+  const shas = Object.keys(commits)
+  let evidence: object = { sha: shas.at(-1), commits: shas }
+  let held = commits
+  vi.mocked(made.store.transport.request).mockImplementation((async (method: string, params: { sha: string }) => {
+    if (method === 'git/status') return gitStatus
+    if (method !== 'git/commit') return evidence
+    const files = held[params.sha]
+    if (!files) throw new Error('unknown revision')
+    return { sha: params.sha, files }
+  }) as never)
+  const observe = () => act(async () => { window.dispatchEvent(new Event('focus')) })
+  await observe()
+  return { ...made, review, answer: async (next: object, files = held) => { evidence = next; held = files; await observe() } }
+}
+const SHA = '5616410'.padEnd(40, '0')
+const NEXT = 'beef123'.padEnd(40, '0')
+const file = (path: string, added: number | null, removed: number | null, more: Partial<GitCommitFile> = {}): GitCommitFile =>
+  ({ path, status: 'modified', added, removed, ...more })
+const stats = () => container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent
+const rows = () => [...container.querySelectorAll('li')].map((row) => row.textContent)
+
+it('counts every file of the commit once the work is committed, and Review opens on all of them', async () => {
+  const turn: Turn = { ...SHELL_TURN, items: [{ ...(SHELL_TURN.items[0] as object), command: 'echo a > src/retry.test.ts; echo b > src/wait.test.ts' } as never] }
+  const { review } = await committedRig({ [SHA]: [
+    file('src/retry.test.ts', 25, 0, { status: 'added' }), file('src/retry.ts', 6, 2), file('src/wait.test.ts', 14, 0, { status: 'added' }),
+  ] }, { turn })
+  expect(container.textContent).toContain('Edited 3 files')
+  expect(stats()).toBe('+45−2this commit')
+  expect(container.textContent).toContain('Committed 5616410')
+  // Each of them was written by this turn: an edit, or a command that names the file.
+  expect(container.textContent).not.toContain('not among')
+  expect(rows()).toEqual(['src/retry.ts+6−2', 'src/retry.test.tsnew+25−0', 'src/wait.test.tsnew+14−0'])
+  expect(button('Undo')).toBeUndefined()
+  await act(async () => button('Review')!.click())
+  expect(review).toHaveBeenCalledWith(KEY, ['src/retry.ts', 'src/retry.test.ts', 'src/wait.test.ts'], true)
+})
+
+it('does not claim the turn edited what else the commit holds', async () => {
+  await committedRig({ [SHA]: [file('docs/notes.md', 3, 1), file('src/retry.ts', 1, 1)] })
+  expect(container.textContent).toContain('2 files')
+  expect(container.textContent).not.toContain('Edited')
+  expect(container.textContent).toContain('1 of these files is not among the edits this turn reported.')
+  expect(stats()).toBe('+4−2this commit')
+})
+
+it('adds up a turn committed in several commits, each file once', async () => {
+  const { review } = await committedRig({
+    [SHA]: [file('src/retry.ts', 6, 2), file('src/temp.ts', 9, 0, { status: 'added' }), file('src/old.ts', 0, 0, { status: 'renamed', oldPath: 'src/older.ts' })],
+    [NEXT]: [file('src/retry.ts', 1, 1), file('src/temp.ts', 0, 9, { status: 'deleted' }), file('src/new.ts', 2, 0, { status: 'renamed', oldPath: 'src/old.ts' })],
+  })
+  expect(container.textContent).toContain('Committed in 2 commits')
+  expect(container.querySelector('[title="5616410, beef123"]')).not.toBeNull()
+  // A file one of them made and the next removed is in none of the result.
+  expect(rows()).toEqual(['src/retry.ts+7−3', 'src/new.tsrenamed+2−0'])
+  expect(stats()).toBe('+9−3these commits')
+  expect(container.querySelector('button[title="Open src/new.ts, renamed from src/older.ts"]')).not.toBeNull()
+  await act(async () => button('Review')!.click())
+  expect(review).toHaveBeenCalledWith(KEY, ['src/retry.ts', 'src/new.ts'], true)
+})
+
+it('says what a partly committed turn left uncommitted, and offers no Undo', async () => {
+  const { answer } = await committedRig({ [SHA]: [file('src/retry.ts', 1, 1)] })
+  expect(container.textContent).not.toContain('not committed')
+  await answer({ sha: SHA, commits: [SHA], uncommitted: ['src/wait.ts'] })
+  expect(container.textContent).toContain('1 file this turn edited has edits that are not committed.')
+  expect(container.textContent).toContain('Edited retry.ts')
+  expect(button('Undo')).toBeUndefined()
+})
+
+it('names renames, deletions and binary files of a commit for what they are', async () => {
+  await committedRig({ [SHA]: [
+    file('logo.png', null, null), file('src/again.ts', 1, 1, { status: 'renamed', oldPath: 'src/retry.ts' }), file('src/gone.ts', 0, 8, { status: 'deleted' }),
+  ] })
+  // The turn's own file is found under the name the commit gave it, and comes first.
+  expect(rows()).toEqual(['src/again.tsrenamed+1−1', 'logo.pngbinary', 'src/gone.tsdeleted+0−8'])
+})
+
+it('draws a very large commit a part at a time and says the rest is in Review', async () => {
+  const { review } = await committedRig({ [SHA]: [file('src/retry.ts', 1, 1), ...Array.from({ length: 4000 }, (_, at) => file(`gen/${at}.ts`, 1, 0))] })
+  expect(container.textContent).toContain('4001 files')
+  expect(stats()).toBe('+4001−1this commit')
+  await act(async () => button('3998 more')!.click())
+  expect(container.querySelectorAll('li button').length).toBe(100)
+  expect(container.textContent).toContain('3901 more are listed in Review.')
+  await act(async () => button('Review')!.click())
+  expect(review.mock.calls[0]![1]).toHaveLength(4001)
+})
+
+it('names the files from the repository root when the conversation runs below it', async () => {
+  const { review, store } = await committedRig({ [SHA]: [file('docs/retry.md', 4, 0), file('storefront/src/retry.ts', 1, 1)] },
+    { status: { root: '/private/work', resolvedRoot: '/private/work/storefront', ahead: 0, behind: 0, files: [] } })
+  expect(rows()).toEqual(['storefront/src/retry.ts+1−1', 'docs/retry.md+4−0'])
+  // A file of the same commit above the conversation's folder is not an edit that strayed.
+  expect(container.textContent).not.toContain('Outside')
+  await act(async () => container.querySelector<HTMLButtonElement>('button[title="Open docs/retry.md"]')!.click())
+  expect(store.openFile).toHaveBeenCalledWith('/work/docs/retry.md')
+  await act(async () => button('Review')!.click())
+  expect(review).toHaveBeenCalledWith(KEY, ['storefront/src/retry.ts', 'docs/retry.md'], true)
+})
+
+it('follows an amended commit, and goes back to the edits of the turn when the commit is gone or cannot be read', async () => {
+  const files = [file('src/retry.test.ts', 25, 0, { status: 'added' }), file('src/retry.ts', 6, 2)]
+  const { answer, review } = await committedRig({ [SHA]: files })
+  expect(container.textContent).toContain('2 files')
+  await answer({ sha: NEXT, commits: [NEXT] }, { [NEXT]: [...files, file('README.md', 1, 0)] })
+  expect(container.textContent).toContain('3 files')
+  expect(container.textContent).toContain('Committed beef123')
+
+  // Known to be committed, but the commit itself cannot be read.
+  await answer({ sha: SHA, commits: [SHA] }, {})
+  expect(container.textContent).toContain('Edited retry.ts')
+  expect(container.textContent).toContain('Committed 5616410')
+  expect(stats()).toBe('+1−1reported edits')
+  await act(async () => button('Review')!.click())
+  expect(review).toHaveBeenLastCalledWith(KEY, ['src/retry.ts'])
+
+  await answer({ sha: null })
+  expect(container.textContent).not.toContain('Committed')
+  expect(button('Undo')).toBeDefined()
+})
+
+it('lists the edits of the turn, as Committed, when no commit is named whose files to list', async () => {
+  // Only a merge holds them, or the host is older: the commit itself holds far more.
+  const { answer, review } = await committedRig({ [SHA]: [file('src/retry.ts', 1, 1), file('theirs.ts', 90, 0)] })
+  await answer({ sha: SHA })
+  expect(container.textContent).toContain('Edited retry.ts')
+  expect(container.textContent).toContain('Committed 5616410')
+  expect(stats()).toBe('+1−1reported edits')
+  expect(button('Undo')).toBeUndefined()
+  await act(async () => button('Review')!.click())
+  expect(review).toHaveBeenCalledWith(KEY, ['src/retry.ts'])
+})
+
+it('never lists less than the edits of the turn: one in none of the commits keeps its own row and figures', async () => {
+  const changes: FileChange[] = [
+    ...CHANGES,
+    { path: '/work/storefront/src/wait.ts', kind: { type: 'update' }, diff: '@@ -1 +1,3 @@\n-a\n+b\n+c\n+d' },
+    { path: '/tmp/check.js', kind: { type: 'add' }, diff: 'x\n' },
+  ]
+  const { review } = await committedRig({ [SHA]: [file('README.md', 7, 0), file('src/retry.ts', 5, 2)] }, { changes })
+  expect(container.textContent).toContain('4 files')
+  await act(async () => button('1 more')!.click())
+  expect(rows()).toEqual(['src/retry.ts+5−2', 'src/wait.ts+3−1', '/tmp/check.jsnewOutside+1−0', 'README.md+7−0'])
+  // The figures are not all of the commit's, and do not say they are.
+  expect(stats()).toBe('+16−3')
+  await act(async () => button('Review')!.click())
+  expect(review).toHaveBeenCalledWith(KEY, ['src/retry.ts', 'src/wait.ts', '/tmp/check.js', 'README.md'], true)
 })

@@ -1,5 +1,5 @@
 import { WALKTHROUGH_FENCE, isWalkthroughPrompt, walkthroughChatText, cutOffByStop, effectiveItemStatus, formatWorkDuration, shellCommandOf, stepWasStopped, toolSentence, transcriptToolTitle, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
-import type { AgentItem, BackgroundTask, FileChange, Turn } from '@harnessdesk/protocol'
+import type { AgentItem, BackgroundTask, FileChange, GitCommitFile, Turn } from '@harnessdesk/protocol'
 
 import { changeLines, countChanges, isBinaryDiff, splitByFile } from '../editor'
 import { sanitizeText } from './sanitize'
@@ -409,6 +409,39 @@ export const totalsByFile = (
     merged.push({ path: absolute(file.path), kind, ...countOf(file.diff) })
   })
   return merged
+}
+
+/** One file of a turn's commits: its path from the repository's top, and where a renamed one came from. */
+export interface CommittedFile extends FileTotal {
+  readonly from?: string
+}
+
+/**
+ * The files of one commit, or of several taken together, oldest first: each
+ * file once, under the name the last of them gave it, its lines added up over
+ * the commits. A file one made and a later one removed is in none of it.
+ */
+export const committedTotals = (commits: readonly { readonly files: readonly GitCommitFile[] }[]): CommittedFile[] => {
+  const byPath = new Map<string, CommittedFile>()
+  for (const { files } of commits) {
+    for (const file of files) {
+      const old = file.status === 'renamed' ? file.oldPath : undefined
+      const held = byPath.get(old ?? file.path)
+      byPath.delete(old ?? file.path)
+      const deleted = file.status === 'deleted'
+      if (held?.kind === 'add' && deleted) continue
+      const from = held?.kind === 'add' ? undefined : held?.from ?? old
+      byPath.set(file.path, {
+        path: file.path,
+        kind: deleted ? 'delete' : held?.kind === 'add' || (!held && file.status === 'added') ? 'add' : 'update',
+        added: (held?.added ?? 0) + (file.added ?? 0),
+        removed: (held?.removed ?? 0) + (file.removed ?? 0),
+        ...(from && from !== file.path ? { from } : {}),
+        ...(file.added === null || held?.binary ? { binary: true as const } : {}),
+      })
+    }
+  }
+  return [...byPath.values()]
 }
 
 const countOf = (diff: string): { added: number; removed: number; binary?: true } =>

@@ -314,7 +314,9 @@ field.
 conversation, leaving the window's mode and the two sides where the person put
 them, and lands on the turn's first file wherever it now is: this turn's
 patch, the not-committed tree, or what has been committed in the
-conversation's checkout since it started. Changes names those three apart —
+conversation's checkout since it started. When the card counts commits, Review
+lands on the committed section instead and opens every file of them, or, past
+twenty, lists them all closed. Changes names those three apart —
 **This turn**, **Committed since this conversation started** (`git diff` from
 the conversation's review base to HEAD, read through `session/reviewBase` and
 `git/diffRange`) and **Not committed** — so an agent that commits its work
@@ -497,6 +499,37 @@ with five quiet seconds at startup and no notice while connected. A native
 update advisory is one action row above the seat. More carries Terminal and its
 Control-backtick toggle; the terminal stays at main's bottom.
 
+The update row reads **Restart to Update (x.y.z)** once an update is downloaded.
+From the press it reads **Updating, restarts by itself** and takes no second
+press; macOS may still be unpacking the new version, which takes minutes. The
+application menu's item and the button under **Settings › General › Updates**
+read the same, wherever the press was made: those three, or **Restart Now** in
+the dialog that offers it. A restart offer still open closes. The app can be used
+meanwhile.
+
+With a turn running or a message on its way, the press first asks what Quit
+asks, in the same words and with the button **Restart to Update**; new chats a
+window is still starting are counted as Quit counts them. **Cancel** changes
+nothing. **Restart to Update** goes on as above, and nothing is asked again, not
+when the restart comes and not for a chat that starts work meanwhile. It asks
+with **Keep agents running** on too: the restart stops the agents either way.
+With nothing at work the press goes at once. While this question or a quit's is
+open, another press does nothing.
+
+Until macOS has unpacked the version no restart has been asked for, so a quit of
+yours is an ordinary quit: it asks about work going on, and with **Keep agents
+running** on it finishes that work in the menu bar. Either way the press is
+withdrawn, nothing restarts on its own, and the row offers the restart again if
+you stay in the app or open it again. The update then installs when the app
+quits, without opening it again, if macOS has finished unpacking by then; if it
+has not, a later start downloads or finds it and offers it again.
+
+If the install fails, the row offers the restart again and a dialog gives the
+reason; the next press tries again. On macOS only the system's own updater says
+that an install failed, so an error beside it leaves the install going. The offer
+also comes back after ten minutes with neither a restart nor a reason, counted
+again from the moment the restart is asked for.
+
 Hide-sidebar, back and forward sit on the title-bar row beside the macOS
 traffic lights, and move into the header of whatever the middle shows — a
 conversation or a room — whenever the sidebar is not standing beside it: put
@@ -520,7 +553,12 @@ nothing, having no window buttons to clear.
 **⌘K** is the way through the app without more chrome: actions, projects
 (opened as the working folder, with their conversation count), Agents to
 start as, runtimes, sessions, files (through the runtime's own search), and
-slash commands, grouped in a fixed order and scored within each group. A
+slash commands, grouped and scored within each group. In a group, the entry
+whose title is exactly what was typed comes first, then titles that begin with
+it, then the rest, whatever a match inside a conversation adds; the same exact
+title twice is newest first. Case and spaces at the ends do not matter, and
+slash commands keep their own order. A chat found by its title opens as it was
+left; one found only inside opens on the words that were typed. A
 query of several words also finds an entry when each word that means something
 is somewhere in its label, keywords or hint, so a sentence of what the person
 wants reaches the command: *have another agent review the work* finds **Start
@@ -1838,11 +1876,32 @@ rides in the conversation: the agent is told, through its own instruction
 layer, to use the tools; the desk does the rest. Text a person writes
 themselves carries no signature.
 
-Once a turn's recorded edits are found in a commit, its changed-files card
-shows **Committed <short revision>** and hides Undo. Review remains available;
-undoing a commit belongs to the Repository pane. Edits without commit evidence
-keep the existing Undo and Redo actions. A workspace refresh rechecks each
-card's own checkout, including a conversation in another worktree.
+Once a turn's work is committed, its changed-files card counts the commits
+rather than the edits: every file of each, with Git's own added and removed
+lines, a file once however many commits touched it. It shows **Committed
+<short revision>**, or **Committed in 2 commits** with the revisions on hover,
+and hides Undo. The card may miss a commit but never claims somebody else's, so
+a commit counts only on proof (`session/turnCommit`, then `git/commit` for the
+files): it holds the recorded edits, or a step of the turn made it. A step made
+it when Git printed it there, or when the step ran a commit command that did
+not fail and names the commit's whole subject or shows its id, in that step's
+seconds. That a commit was made during the turn proves nothing, and neither does
+a log that shows one from before that step. A chat an agent replays without the
+times of its steps finds a commit by what Git printed for a commit command or by
+the subject the command names; without any times, that subject has to be the
+only one in the history. When only a merge holds the edits, the card says **Committed** and lists
+the turn's own edits, since the rest of a merge is other work.
+The turn's own files come first, and an edited file that is in none of the
+commits keeps its own row and figures. Files the turn neither reported nor named
+in a command are not called its edits: the title then drops **Edited**, and a
+line says how many there are. Another line says how many files the turn left
+with edits that are not committed, and not what anybody changed later; Changes is where those edits are discarded. A commit of
+more than a hundred files lists the first hundred and leaves the rest to Review.
+When a commit is amended the card follows it, and when it is gone, or cannot be
+read, the card goes back to the turn's own edits. Undoing a commit belongs to the
+Repository pane. Edits without commit evidence keep the existing Undo and Redo
+actions. A workspace refresh rechecks each card's own checkout, including a
+conversation in another worktree.
 
 **Under every finished turn, a summary**: files changed (Review → the Changes tool),
 commands run, tests passed or failed, what broke, and "waiting for your
@@ -2209,12 +2268,26 @@ Escape, Tab or a click outside leave it on the picker.
   a chip beside the model name in its menu. This status comes only from the
   runtime’s report; an effort level or model name never supplies it. Reports
   are observations and are left out of saved preset preferences.
-  An agent that offers its default as a row of its own beside the model that
-  row runs marks it as an alias (`aliasOf` on the choice), and the menu lists
-  the pair as one row with a **Default** chip. That row is whichever of the two
-  the conversation is on; on neither, it is the alias, so picking it follows the
-  agent's default when the agent changes it, not today's model. Rows that only
-  share a name are different models and are both listed.
+  **Default** beside a model or an effort always means one thing: what the agent
+  starts with in this project when nobody chooses. The agent says it itself
+  (`lib/agent-default`, from `runtime/sessionDefaults` with `fresh`), and the
+  model menu, Settings › Models, New Team and an Agent's seats all read that one
+  answer. It is asked for when the menu or the page opens and is not known yet,
+  once per agent and project, because asking can wake an idle agent; until it is
+  known no row is marked. An answer forgotten while the menu or page is open,
+  because the agent's models or account changed, is asked for once more. The default effort is marked only while the default
+  model is picked. Where the agent has an effort row of its own called
+  "Default", which sends no level, that row names the level it gives, **Default ·
+  *effort***, and no other row is marked; a list never has two rows called
+  Default. What the agent's maker recommends is another fact and is
+  called **Recommended**.
+  An agent that offers its recommended model as a row of its own beside the
+  model that row runs marks it as an alias (`aliasOf` on the choice), and the
+  menu lists the pair as one row, chipped **Recommended**, or **Default** when it
+  is also what the agent starts with. That row is whichever of the two the
+  conversation is on; on neither, it is the alias, so picking it follows the
+  recommendation when it changes, not today's model. Rows that only share a name
+  are different models and are both listed.
   A model's faster lane — a service tier, a fast mode, a wider window billed
   higher — is chosen in the model menu, below effort, because it belongs to the
   model it speeds up; adapters declare it with the `_speed` category. The model
@@ -2480,8 +2553,8 @@ cannot be overridden by a saved rule. Both themes have synthetic settings and
 approval specimens at `preview.html?computer-use&theme=light` and
 `preview.html?computer-use&theme=dark`.
 
-**General › New conversations** sets the default runtime, permission level,
-model and reasoning effort. Runtime names and choices come from the adapters.
+**General › New conversations** sets the default runtime and permission level,
+and the model and reasoning effort new conversations start on. Runtime names and choices come from the adapters.
 With no saved pick, the composer uses the adapter's workspace-editing access
 and recommended model and effort. **Recommended** clears a saved option so it
 follows the adapter again. Picks persist per runtime and are shared with the
@@ -2499,7 +2572,11 @@ successful restore. Older backups preserve this desk's feature choices.
 An export that had to leave something out begins with "This backup is not
 complete." and names each part, the file that could not be read and what to do.
 One project's unreadable records are named and leave the others in. The backup
-file carries the same list, and restoring it begins with the same words. Restore
+file carries the same list, and restoring it begins with the same words.
+After an export the sentence counts each main kind, a zero included, because a
+person relies on the file later. After a restore it names only what came back
+("Restored 3 preferences."), then what was left alone, refused or could not be
+written; when nothing came back it says "Nothing was restored." and why. Restore
 checks that the names, seat choices and runtime configurations it adds to can be
 read before it changes anything, and keeps the Inbox rows about this desk's own
 damaged files.
@@ -2525,7 +2602,8 @@ work still running. While the app saves before closing, the menu shows
 keeps the app in the menu bar until someone answers or chooses Quit Now.
 A paused reply stays with its conversation and, on its own, lets the app quit.
 Installing an update, a shutdown or logout, and SIGTERM or SIGINT stop the
-agents as Quit always did. With it on, a quit that will finish in the menu bar
+agents as Quit always did; **Restart to Update** asks first when work is going
+on. With it on, a quit that will finish in the menu bar
 does not ask the Quit / Cancel question, because it stops nothing; Quit Now can
 start shutdown without asking. The one thing it would stop is a new chat that a
 window is still starting, since the window closes: then it asks about those
@@ -3897,28 +3975,32 @@ Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
 A role nobody chose a model or an effort for starts on what a new conversation
 with that agent in the project would start on: the last ones you chose for the
-agent, else the agent's own default as it reports it. Its button names them
-before **Start Team**, the effort marked **(default)**; **Model** still says
-**Default model**. The dialog asks each agent once while it is open, again after
-you pick something else for it, and waits a few seconds at most. An agent that
-could not say is asked again a few seconds later, when the dry run next runs. Where it has no
-value to hold, the button reads **Default model**, names no effort, and the role
-starts on the agent's own default. That is what happens when the agent does not
-answer in time or the desk cannot use what it said. A value nobody chose never
-refuses a start: if the agent will not take it, the seat opens without it. A
-model is still tried when the agent's model list cannot be read as the seat
-opens. An
-effort is sent only to an agent whose effort control the desk can set; others
-take the model alone. A model or an effort the Flow's file names, or one you
-pick here, is what starts, and a role whose file names only an effort is left
-as it is. The agent's note on its configured model shows under **Model** when
-that is what the seat will run. The button keeps one line: a long name is cut
-and the effort stays whole. Just a
-Team and **Seat an Agent in this Team** have no dry run to say what a seat would
-open on, so their buttons read **Default model** and the seat starts on the
-agent's own default. A Team started
-from an assistant, the command line or a trigger, and **Run again**, leave such
-a role to the agent's own configuration.
+agent, else what the agent recommends, else its own setting. The dry run holds
+that value for the role, and it is what runs. The role's button names the model
+and the effort and nothing more, and in the two pickers the row that picks
+nothing reads **As in new conversations · *name***. **Default** is not used for
+it: beside a model or an effort that word means only what the agent starts with
+by itself. The dialog asks each agent once while it is open, again after you
+pick something else for it, and waits a few seconds at most. An agent that could
+not say is asked again a few seconds later, when the dry run next runs. A value
+nobody chose never refuses a start: if the agent will not take it, the seat opens
+without it. A model is still tried when the agent's model list cannot be read as
+the seat opens. An effort is sent only to an agent whose effort control the desk
+can set; others take the model alone. A model or an effort the Flow's file names,
+or one you pick here, is what starts, and a role whose file names only an effort
+is left as it is.
+
+Where nothing is held (the agent did not answer in time, or the desk cannot use
+what it said), the seat opens as its agent has it. The button names what the
+agent's own configuration starts it with in the project, read from the agent's
+new-session defaults, and the agent's note on that model shows under **Model**
+when it gives one. The two pickers then name what choosing nothing gives,
+**Default · *model*** and **Default · *effort***, and read just **Default** where
+that is not known. Just a Team and **Seat an Agent in this Team** have no dry run
+to hold a value, so they always read this way. A Team started from an assistant,
+the command line or a trigger, and **Run again**, leave such a role to the
+agent's own configuration. The button keeps one line: a long name is cut and the
+effort stays whole.
 **Runtime** also lists each agent installed on this Mac but not yet added, as
 **Add …**: choosing one registers it the way Settings › Runtimes › Add a
 runtime does and seats the role on it, with the rest of the draft kept, so a
@@ -4665,10 +4747,10 @@ unasked, each Off, Just note it or Do it) and **Always allowed**. Four rows open
 remembers, repeating work, its instructions, and limits and permissions. The chosen name saves immediately and changes
 no authority. Only the person can change who runs the Lead and who may work while they are away: the Lead can
 neither do it nor propose it, and a phone can only read it. The API key group is there once a key is stored or
-**Use an API key…** is chosen. A stored key written under another protection, or one the keychain
-has refused on repeated tries, reads **Can't be read on this computer** on the Key
-row, with **Enter again…**, never Configured; a keychain that refused once is not
-called that. The uncontrolled key input is emptied before its exclusive request,
+**Use an API key…** is chosen. A stored key written under another protection, or one an open keychain no longer has the key for, reads **Can't be read on this computer** on the Key
+row, with **Enter again…**, never Configured; a key a locked keychain holds is not
+called that, however often it is tried. A wait recorded as a locked keychain is shown as the unreadable key
+once that is known. The uncontrolled key input is emptied before its exclusive request,
 including refusal; removing a key asks for confirmation. Changed authority groups
 have a trailing Save. Tightening applies immediately; widening creates a decision
 message and shows Waiting for your approval in the conversation with an Open

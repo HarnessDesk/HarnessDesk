@@ -1352,7 +1352,8 @@ it('Just a Team names no model for an agent picked without one, and offers none 
   await click('button[aria-label="Configure Reviewer"]')
   await click('button[aria-label="Runtime for Reviewer"]')
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent === 'Alternate runtime')!.click())
-  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Alternate runtime · Default model')
+  // The agent cannot say what it starts with and lists no model, so none is named.
+  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Alternate runtime')
   await act(async () => button('Start Team').click())
   expect(seat).toHaveBeenCalledWith({ goal: 'team', agent: 'reviewer', expected: expectedAgent(reviewer), seats: [{ runtime: 'alternate' }] })
 })

@@ -179,6 +179,8 @@ it('says a stored key this computer cannot read is not Configured, and offers to
   expect(row.textContent).toContain("Can't be read on this computer")
   expect(row.textContent).not.toContain('Configured')
   expect(row.textContent).toContain('Nothing is sent until you enter it again.')
+  // The keychain may have been made anew under this same build, so the row names no cause it cannot know.
+  expect(row.textContent).not.toContain('Another build')
   expect(button('Enter again…')).toBeDefined(); expect(button('Replace…')).toBeUndefined()
   // A key this computer reads keeps the row it had.
   clean.splice(0).forEach(fn => fn())

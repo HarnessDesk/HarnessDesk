@@ -10,8 +10,8 @@ export const QUIT_WITHOUT_ASKING = 'HARNESSDESK_QUIT_WITHOUT_ASKING'
 /**
  * Whether this quit should ask. Not when nothing is working, not when the
  * question was already answered, a signal asked to quit (nobody is there to
- * answer one), or an update install is under way (the person already chose
- * Install and restart), and not when the environment says to quit without asking.
+ * answer one), or an update install has asked for its restart (the person
+ * already chose it), and not when the environment says to quit without asking.
  */
 export const shouldConfirmQuit = ({ working, answered = false, fromSignal = false, installing = false, env = {} }) =>
   Number.isInteger(working) && working > 0 && !answered && !fromSignal && !installing && !(env[QUIT_WITHOUT_ASKING] ?? '').trim().replace(/^0$/, '')
@@ -60,11 +60,17 @@ export const confirmStalledQuit = async (ask, signal) => quitChosen(await ask({
  * `starting` counts the new chats a window is still starting, `startsKept` says
  * whether the desk has saved their messages. A quit that lets
  * the agents finish closes that window all the same, so it asks about those.
+ *
+ * `onStay` hears of every quit that is not an install's own, and again when the
+ * person says no to it: an update still waiting to restart must stay where it is.
+ * `askToRestart` puts the same question before an install restarts the app.
  */
-export const attachQuitConfirmation = (app, { working, starting = () => 0, startsKept = () => true, env = {}, ask, installing = () => false, finishesInBackground = async () => false }) => {
+export const attachQuitConfirmation = (app, { working, starting = () => 0, startsKept = () => true, env = {}, ask, installing = () => false, finishesInBackground = async () => false, onStay = () => {} }) => {
   let answered = false, fromSignal = false, asking = false
   app.on('before-quit', (event) => {
-    if (!shouldConfirmQuit({ working: working(), answered, fromSignal, installing: installing(), env })) return
+    const forInstall = installing()
+    if (!forInstall) onStay()
+    if (!shouldConfirmQuit({ working: working(), answered, fromSignal, installing: forInstall, env })) return
     event.preventDefault()
     if (asking) return
     asking = true
@@ -88,6 +94,7 @@ export const attachQuitConfirmation = (app, { working, starting = () => 0, start
       const response = await ask(quitPrompt(count, starts, startsKept()))
       asking = false
       if (quitChosen(response)) quit()
+      else onStay()
     }).catch(() => { asking = false })
   })
   return {
@@ -99,5 +106,21 @@ export const attachQuitConfirmation = (app, { working, starting = () => 0, start
     skip: () => { answered = true },
     /** The app is open again after a quit that let the agents finish: the next quit asks again. */
     reset: () => { answered = false },
+    /**
+     * Before an install restarts the app: the question Quit asks over chats at work, with the button named for what
+     * it does. That restart stops them with "Keep agents running" on too, so the setting is not consulted.
+     * True at once when there is nothing to ask, false while a question already stands, else the answer to come.
+     */
+    askToRestart: () => {
+      if (asking) return false
+      const count = working()
+      if (!shouldConfirmQuit({ working: count, env })) return true
+      // Held like a quit's question, so a quit meanwhile waits for this answer and a signal does not.
+      asking = true
+      return Promise.resolve()
+        .then(() => ask({ ...quitPrompt(count, starting(), startsKept()), buttons: ['Restart to Update', 'Cancel'] }))
+        .then(quitChosen)
+        .finally(() => { asking = false })
+    },
   }
 }

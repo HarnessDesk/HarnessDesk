@@ -770,7 +770,8 @@ Like the other questions, the card stays up when the agent's client gives up
 on a call: the agent calls again to keep waiting, and an answer given in
 between is used by its next call. Other browser access waits while a sign-in
 is asked or under way. With no matching account, use `browser_handoff` or add
-one in Settings.
+one in Settings. If the keychain is open but no longer has the key an account was
+saved with, the agent is told that it can no longer be read: remove it and add it again.
 
 Only the built-in browser can use these accounts, on HTTPS or a local web
 site. Sign-in is refused while the conversation has developer access on that
