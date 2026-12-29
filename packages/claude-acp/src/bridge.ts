@@ -1489,7 +1489,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
           // It can hold a conversation to the tools it is handed. False for a Claude Code older than what that rests on.
           [MANAGER_CAPABILITY]: claudeCodeAtLeast(claudeCodeVersionFor(), MANAGER_MIN_CLAUDE_CODE),
           [TASKS_CAPABILITY]: true,
-          [FIRST_TOOL_CAPABILITY]: true,
+          // Only where a skill's shell lines are seen too: otherwise one could run, asked for by the model, unmarked.
+          [FIRST_TOOL_CAPABILITY]: this.#skillShellGuarded,
           [USAGE_CAPABILITY]: true,
           [SESSION_DELETE_CAPABILITY]: 'trash',
           readableHistory: true,

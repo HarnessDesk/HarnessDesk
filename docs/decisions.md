@@ -304,6 +304,9 @@ stand-in refuses because it cannot reach the desk leaves no line, since nothing
 is there to write it. Until this, such a read was written nowhere: the git
 record keeps refusals of operations, and this is none.
 
+A Claude Code too old for the hook on a skill's shell lines, or of unknown
+version, is not offered this: a command could run there unmarked.
+
 This also quiets a person's own start-up hooks or MCP servers that ask before
 the first tool. A read the program makes later in a chat is still a row,
 because nothing tells it from a script the model ran.

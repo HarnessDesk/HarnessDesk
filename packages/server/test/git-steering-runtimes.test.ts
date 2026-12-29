@@ -22,7 +22,7 @@ const until = async (predicate: () => boolean | Promise<boolean>, message: strin
   const end = Date.now() + 10_000
   while (!await predicate()) { assert.ok(Date.now() < end, message); await new Promise(resolve => setTimeout(resolve, 10)) }
 }
-async function fixture(t: { after(fn: () => void | Promise<void>): void }, kind: 'codex' | 'acp' | 'cursor' | 'claude', off: boolean | 'project' = false, approve = false) {
+async function fixture(t: { after(fn: () => void | Promise<void>): void }, kind: 'codex' | 'acp' | 'cursor' | 'claude', off: boolean | 'project' = false, approve = false, claude: string | null = '2.1.332') {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'hd-steer-runtime-'))), cwd = join(home, 'checkout'), stateDir = join(home, 'state'), remote = join(home, 'remote.git')
   mkdirSync(stateDir); git(home, 'init', '-q', '-b', 'x', cwd); git(home, 'init', '-q', '--bare', remote)
   git(cwd, 'config', 'user.name', 'Jane Doe'); git(cwd, 'config', 'user.email', 'dev@example.com')
@@ -38,7 +38,7 @@ async function fixture(t: { after(fn: () => void | Promise<void>): void }, kind:
   const launch = async (root: string, caller: string) => { const env = await host.gitSteering.environment(root, caller); return env ? { ...env, HD_TOOLS_SOCKET: socket } : undefined }
   const claim = (caller: string, session: string) => { callers.set(caller, session) }
   const runtime: AgentRuntime = kind === 'codex' ? new CodexRuntime({ id: runtimeId('fixture'), binaryPath: codex, clientName: 'test', env: { HOME: home, CODEX_HOME: home, FAKE_CODEX_GIT_APPROVAL: '1' }, gitEnvironment: launch, onGitSession: claim }) : new AcpRuntime({ id: 'fixture', name: 'Fixture Agent', command: process.execPath, args: [kind === 'cursor' ? cursor : kind === 'claude' ? fileURLToPath(new URL('../../../claude-acp/dist/src/main.js', import.meta.url)) : peer],
-    env: { HOME: home, ...(kind === 'claude' ? { CLAUDE_CODE_EXECUTABLE: fileURLToPath(new URL('../../../claude-acp/test/fixtures/fake-claude.mjs', import.meta.url)), CLAUDE_CONFIG_DIR: join(home, 'claude'), CLAUDE_ACP_STATE_DIR: join(home, 'claude-state'), CLAUDECODE: '' } : {}), ...(kind === 'cursor' ? { CURSOR_ACP_COMMAND: cursorFake, CURSOR_ACP_STATE_DIR: join(home, 'cursor'), CURSOR_CONFIG_DIR: join(home, 'cursor-config') } : {}) }, gitEnvironment: launch, onGitSession: claim })
+    env: { HOME: home, ...(kind === 'claude' ? { CLAUDE_CODE_EXECUTABLE: fileURLToPath(new URL('../../../claude-acp/test/fixtures/fake-claude.mjs', import.meta.url)), CLAUDE_CONFIG_DIR: join(home, 'claude'), CLAUDE_ACP_STATE_DIR: join(home, 'claude-state'), CLAUDECODE: '', ...(claude ? { CLAUDE_ACP_CLI_VERSION: claude } : {}) } : {}), ...(kind === 'cursor' ? { CURSOR_ACP_COMMAND: cursorFake, CURSOR_ACP_STATE_DIR: join(home, 'cursor'), CURSOR_CONFIG_DIR: join(home, 'cursor-config') } : {}) }, gitEnvironment: launch, onGitSession: claim })
   host.register(runtime)
   const gateway = new ToolGateway(socket, { listTools: () => [], invokeByName: async () => ({ ok: false, error: 'unused' }), steerGit: (caller, params, signal) => {
     const id = caller && callers.get(caller)
@@ -212,3 +212,11 @@ test('claude: a caller left from before the conversation was opened again is a r
   assert.equal(tokenRows(await run(TOKEN_READ)).length, 0, 'the new process’s own read')
   assert.equal(tokenRows(await run({ ...TOKEN_READ, env: { HD_GIT_CALLER: old } })).length, 1, 'the leftover’s read')
 })
+
+for (const [label, version] of [['older than the skill-shell hook', '2.1.331'], ['of unknown version', null]] as const) {
+  test(`claude: a Claude Code ${label} keeps the row, since its skill shell lines go unseen`, { timeout: 30_000 }, async t => {
+    const f = await fixture(t, 'claude', false, false, version)
+    const events = await f.turn('git-steer-run ' + JSON.stringify(TOKEN_READ))
+    assert.equal(tokenRows(events).length, 1, JSON.stringify(events))
+  })
+}
