@@ -384,7 +384,7 @@ The reasons, with their `cause`, whether anything was spent, and the way out:
 | --- | --- | --- | --- |
 | `lead-request-key-missing` | `auth` | nothing | `null`, `fix: model-key` |
 | `lead-request-key-unreadable` | `auth` | nothing | `null`, `fix: model-key` |
-| `lead-request-key-locked` | `auth` | nothing | `resume` (no `fix`: the keychain did not release the key; unlock and try again) |
+| `lead-request-key-locked` | `auth` | nothing | `resume` (no `fix`: the keychain did not release the key; unlock and try again). While the key is known to be unreadable, a wait recorded so is sent as `lead-request-key-unreadable` |
 | `lead-request-key-refused` | `auth` | nothing | `null`, `fix: model-key` |
 | `lead-request-rejected` | `request` | nothing | `resume` |
 | `lead-request-too-long` | `request` | nothing | `resume` |

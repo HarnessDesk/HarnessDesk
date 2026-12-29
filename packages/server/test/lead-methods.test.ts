@@ -790,6 +790,41 @@ test('a keychain that did not release the key refuses a send and a Resume by tha
   assert.equal(parked.waitReason, 'lead-request-key-locked'); assert.equal(parked.wayOut, 'resume'); assert.equal(parked.failure?.fix, undefined)
 })
 
+// An earlier build called a key sealed with an older key locked, and wrote that wait in the journal, where it outlives the update.
+test('a wait recorded as a locked keychain is shown as the unreadable key it is known to be, with the way to Settings', async () => {
+  let standing: Record<string, unknown> = { readable: false }
+  const s = await rig({ configured: true, service: { async status() { return { configured: true, protection: 'synthetic cipher', ...standing } } } })
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-key-locked')
+  const before = s.journal.state.seq, wait = await s.controls.readThread()
+  assert.equal(wait.waitReason, 'lead-request-key-unreadable'); assert.equal(wait.wayOut, null); assert.equal(wait.stage, 'you-blocked')
+  const { at, ...failure } = wait.failure!
+  assert.deepEqual(failure, { reason: 'lead-request-key-unreadable', cause: 'auth', fix: 'model-key', detail: "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead." })
+  assert.equal(at, s.journal.state.managementAt ?? undefined)
+  assert.equal(s.journal.state.seq, before, 'reading rewrites nothing'); assert.equal(s.journal.state.managementReason, 'lead-request-key-locked')
+  // Known no longer: the wait is what was recorded, and Resume can work.
+  for (const now of [{ locked: true }, {}, { readable: true, agent: { name: 'Codex' } }]) {
+    standing = now
+    const locked = await s.controls.readThread()
+    assert.equal(locked.waitReason, 'lead-request-key-locked'); assert.equal(locked.wayOut, 'resume')
+  }
+})
+
+test('a press that finds the key unreadable is refused by name, and the open card changes with it', async () => {
+  for (const press of ['resume', 'send'] as const) {
+    // A slow store: what the desk asks by itself stays locked until the person's press has the answer.
+    let known = false
+    const s = await rig({ configured: true, service: { async status(_provider: string, pressed = false) { known ||= pressed; return { configured: true, protection: 'synthetic cipher', ...(known ? { readable: false } : { locked: true }) } } } })
+    await s.journal.setManagementPhase('waiting-for-user', 'lead-request-key-locked')
+    assert.equal((await s.controls.readThread()).waitReason, 'lead-request-key-locked')
+    await s.controls.idle(); const pushed = s.notifications.length
+    await assert.rejects(press === 'resume' ? s.controls.resume({ expectedRevision: s.journal.state.seq }) : s.controls.send({ idempotencyKey: 'press', text: 'Inspect' }), code('lead-key-unreadable'))
+    await s.controls.idle()
+    const latest = s.notifications.slice(pushed).at(-1) as any
+    assert.equal(latest?.params.waitReason, 'lead-request-key-unreadable', press); assert.equal(latest.params.wayOut, null)
+    assert.equal(s.sends.length, 0)
+  }
+})
+
 test('a Lead that cannot start for want of a key waits under that cause, with the key as the fix and no Resume', async () => {
   for (const [wireCode, reason, words] of [
     ['lead-key-unreadable', 'lead-request-key-unreadable', "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead."],

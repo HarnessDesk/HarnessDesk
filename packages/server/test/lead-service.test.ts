@@ -1649,25 +1649,22 @@ test('a keystore that does not release the stored key ends as not sent: settled 
   assert.equal(s.failures.at(-1).reason, 'lead-key-missing'); assert.equal(k.state.calls, 1)
 })
 
-test('a key stored under another protection is unreadable at once, and one the keystore never releases only after repeated tries', async t => {
+test('a key stored under another protection is unreadable at once, and one a locked keystore holds never is, however often it is tried', async t => {
   // Another protection wrote the blob: final, decided without a single decrypt, and the thread stays readable.
   const other = await keystoreRig(t, 'another keystore')
   const mismatch = await recordedRig(t, async () => reply, { resolveLead: async () => key, leadStatus: () => other.broker.leadStatus('anthropic') })
   assert.equal((await mismatch.service.status('anthropic')).readable, false)
   await mismatch.service.assertPublic({ text: 'A thread the person can still read' })
 
-  // The same protection, and a keystore that never gives this key up (another build's item): this process has never
-  // read it. One refusal is "unlock and try again"; passive reads never count; three tries over a minute are final.
+  // The same protection, and a keystore that does not open even a word of its own: nothing is known of the key, and it
+  // could not be entered again either. A computer that stays locked does not make a good key a lost one.
   const k = await keystoreRig(t)
   k.state.refuses = true
   const s = await recordedRig(t, async () => reply, { resolveLead: async () => key, leadStatus: () => k.broker.leadStatus('anthropic'), now: () => k.state.now })
   const standing = async (attempt = false) => { const { configured, readable, locked } = await s.service.status('anthropic', attempt) as any; return { configured, readable, locked } }
   assert.deepEqual(await standing(), { configured: true, readable: true, locked: true })
-  for (let read = 0; read < 10; read++) { k.state.now += 60_000; await standing() }
-  assert.deepEqual(await standing(), { configured: true, readable: true, locked: true }, 'reading the window is not a try')
-  assert.deepEqual(await standing(true), { configured: true, readable: true, locked: true })
-  assert.deepEqual(await standing(true), { configured: true, readable: true, locked: true })
-  assert.deepEqual(await standing(true), { configured: true, readable: true, locked: true }, 'three tries in one moment are not yet repeated failures')
+  for (let press = 0; press < 10; press++) { k.state.now += 60_000; assert.deepEqual(await standing(true), { configured: true, readable: true, locked: true }) }
+  assert.deepEqual(await standing(), { configured: true, readable: true, locked: true })
   await assert.rejects(s.service.assertPublic({ text: 'A thread' }), (error: any) => error.wireCode === 'lead-key-locked')
   // On a signed-in agent this key is not in use, so it holds nothing up; a secret is still kept out.
   let on = false
@@ -1675,10 +1672,7 @@ test('a key stored under another protection is unreadable at once, and one the k
   on = true
   await agent.service.assertPublic({ text: 'A thread' })
   await assert.rejects(agent.service.assertPublic({ text: 'sk-ant-oat01-' + 'EXAMPLE'.repeat(3) }), (error: any) => error.wireCode === 'lead-secret-refused')
-  k.state.now += 60_000
-  assert.deepEqual(await standing(), { configured: true, readable: false, locked: undefined }, 'now the key is one to enter again')
-  await s.service.assertPublic({ text: 'A thread the person can read, to reach Settings' })
-  // Had the keystore opened instead, nothing would have been called unreadable.
+  // Unlocked: the key is the good one it always was.
   k.state.refuses = false
   assert.deepEqual(await standing(), { configured: true, readable: true, locked: undefined })
   k.state.refuses = true

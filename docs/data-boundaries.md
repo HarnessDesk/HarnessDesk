@@ -1329,7 +1329,8 @@ keystore to seal one fixed, harmless word and open it again. The word is written
 nowhere and nothing leaves this computer. If the keystore can, only the old
 file is lost to it (its key was made anew), and Settings › Account offers to set
 the file aside and sign in again; nothing is set aside before the person presses.
-If it cannot, or took long to refuse, the file is reported as closed for now. Beside it, `account-<origin hash>.desk.json`
+If it cannot, the file is reported as closed for now. A keystore slow to refuse
+is asked for the word only after the person presses. Beside it, `account-<origin hash>.desk.json`
 (mode 0600, not encrypted, excluded from app backups) holds only the id of this
 computer's record on the account and a random secret made for it, so a desk
 that can no longer open its sealed file can still ask the account to reuse that

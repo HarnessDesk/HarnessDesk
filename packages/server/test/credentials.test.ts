@@ -391,6 +391,55 @@ test('a Lead key sealed with an older key is unreadable at once; a store that do
   assert.equal(asked, 0, 'a store that hung is not asked a second question')
 })
 
+const pause = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+const refused = (): never => { throw new Error('refused') }
+/** Another key than `leadCipher`'s under the same name, slow to refuse what it cannot open. */
+const slowNewer = (state: { locked: boolean }) => ({
+  protection: leadCipher.protection,
+  encrypt: (value: string) => state.locked ? refused() : Buffer.from(`newer:${value}`),
+  decrypt: (blob: Buffer) => { if (!state.locked && blob.toString().startsWith('newer:')) return blob.toString().slice(6); pause(520); return refused() },
+})
+test('a store slow to refuse a Lead key is asked again when the person pressed, and what it said then stands', async t => {
+  const { leadKeyProblem } = await import('../src/credentials.js')
+  const dir = await mkdtemp(join(tmpdir(), 'hd-lead-keys-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'credentials.json')
+  await new CredentialBroker(path, leadCipher).storeLead('anthropic', 'sk-test-not-real-0000')
+  const store = { locked: false }, broker = new CredentialBroker(path, slowNewer(store))
+  const standing = async (pressed = false) => { const { readable, locked } = await broker.leadStatus('anthropic', pressed); return { readable, locked } }
+  const locked = { readable: true, locked: true }, unreadable = { readable: false, locked: undefined }
+  assert.deepEqual(await standing(), locked, 'by itself the desk asks a slow store nothing more')
+  assert.deepEqual(await standing(true), unreadable)
+  assert.deepEqual(await standing(), unreadable, 'a slow read after the press does not take the answer back')
+  assert.equal(leadKeyProblem(await broker.resolveLead('anthropic').then(() => null, error => error)), 'unreadable')
+  // A press that meets a store that does not answer is told so, and the earlier answer goes.
+  store.locked = true
+  assert.deepEqual(await standing(true), locked); assert.deepEqual(await standing(), locked)
+})
+
+test('a saved sign-in sealed with an older key says it can no longer be read; a locked store keeps its words', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-sign-ins-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'credentials.json')
+  const item = (await new CredentialBroker(path, leadCipher).addSignIn({ site: 'https://acme.dev', username: 'jane@acme.dev', password: 'fake password', seed: 'JBSWY3DPEHPK3PXP' })).items[0]!
+  const saved = await readFile(path, 'utf8')
+  const newer = { protection: leadCipher.protection, encrypt: (value: string) => Buffer.from(`newer:${value}`), decrypt: (blob: Buffer) => blob.toString().startsWith('newer:') ? blob.toString().slice(6) : refused() }
+  const lost = 'This saved sign-in can no longer be read on this computer. Ask the person to remove it in Settings › Browser › Saved sign-ins and add it again, or use browser_handoff.'
+  const said = (cipher: typeof newer) => new CredentialBroker(path, cipher).resolveSignIn(item.id).then(() => null, (error: Error) => error.message)
+  assert.equal(await said(newer), lost)
+  assert.equal(await said({ ...newer, protection: 'another keystore' }), lost, 'and so does one another protection wrote')
+  assert.equal(await said({ ...newer, encrypt: refused, decrypt: refused }), 'Secure storage could not unlock this sign-in.')
+  assert.equal(await said(slowNewer({ locked: false })), 'Secure storage could not unlock this sign-in.')
+  assert.equal(await readFile(path, 'utf8'), saved)
+  // The password entered again leaves the one-time-code key as lost as it was: the same words, and what they say works.
+  const broker = new CredentialBroker(path, newer)
+  await broker.replaceSignIn(item.id, 'new fake password')
+  assert.equal(await broker.resolveSignIn(item.id).then(() => null, (error: Error) => error.message), lost)
+  await broker.removeSignIn(item.id)
+  const again = (await broker.addSignIn({ site: 'https://acme.dev', username: 'jane@acme.dev', password: 'new fake password' })).items[0]!
+  assert.deepEqual(await broker.resolveSignIn(again.id), { password: 'new fake password', seed: undefined })
+})
+
 test('Lead keys replace and delete by provider, and generic credential doors cannot resolve or delete them', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-lead-keys-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

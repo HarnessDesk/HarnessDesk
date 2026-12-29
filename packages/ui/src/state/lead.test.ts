@@ -211,6 +211,17 @@ it('applies live worker approval changes without advancing the journal revision'
   expect(facade.state.thread.cards).toEqual([])
 })
 
+it('applies a wait shown under another cause, and what the key is known to be, without the journal moving', async () => {
+  const { createLeadState } = await load()
+  const facade = createLeadState({ request: vi.fn() }, () => true)
+  const waiting = (waitReason: string, wayOut: string | null, unreadable?: true) => ({ ...projection(5, 'waiting-for-user'), stage: 'you-blocked', stageReason: 'you-blocked', waitReason, wayOut,
+    settings: { ...settings, key: { configured: true, protection: 'encrypted', ...(unreadable ? { unreadable } : {}) } } })
+  facade.changed({ method: 'lead/changed', params: waiting('lead-request-key-locked', 'resume') })
+  facade.changed({ method: 'lead/changed', params: waiting('lead-request-key-unreadable', null, true) })
+  expect(facade.state.waitReason).toBe('lead-request-key-unreadable'); expect(facade.state.wayOut).toBeNull()
+  facade.changed({ method: 'lead/changed', params: waiting('lead-request-key-unreadable', null) })
+  expect(facade.state.settings.key.unreadable).toBeUndefined()
+})
 it('a delayed read cannot undo a newer live approval projection at the same journal revision', async () => {
   const { createLeadState } = await load()
   let resolve!: (value: unknown) => void

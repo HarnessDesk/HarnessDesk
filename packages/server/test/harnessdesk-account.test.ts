@@ -890,6 +890,34 @@ test('a store that hung before it refused is not asked a second question', async
   assert.equal(asked, 0)
   service.close()
 })
+test('a store slow to refuse the old file is asked again when the person pressed, and then the file can be set aside', async () => {
+  const r = await savedSignIn()
+  const newer = keystoreWith(randomBytes(32))
+  let locked = false
+  const service = r.reopen({ ...newer, encrypt(text: string) { return locked ? refuse() : newer.encrypt(text) }, decrypt(blob: Buffer) {
+    try { if (locked) refuse(); return newer.decrypt(blob) }
+    catch (error) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 520); throw error }
+  } }, r.request)
+  // By itself the desk asks nothing more: the words are today's, and Sign in… is what there is to press.
+  const before = await service.status()
+  assert.equal(before.error, storageClosed); assert.equal(before.recoverableStorage, undefined)
+  // The press waits for the answer, and the offer is there after it.
+  await assert.rejects(service.signIn(), (error: Error) => error.message === signInLost)
+  const offered = await service.status()
+  assert.equal(offered.error, signInLost); assert.equal(offered.recoverableStorage, true, 'a slow read after the press does not take the offer back')
+  assert.deepEqual(await readFile(r.file), r.blob)
+  // Locked by the time of the next press: nothing is moved, and the offer goes.
+  locked = true
+  await assert.rejects(service.recoverStorage(), /Secure storage is not ready/)
+  assert.equal((await service.status()).recoverableStorage, undefined)
+  assert.deepEqual(await readFile(r.file), r.blob)
+  locked = false
+  await service.recoverStorage()
+  const kept = (await readdir(r.dir)).find(name => name.includes('.preserved-'))!
+  assert.deepEqual(await readFile(join(r.dir, kept)), r.blob)
+  assert.equal((await service.signIn()).status, 'pending')
+  service.close()
+})
 test('a keychain unlocked right after it refused opens the sign-in instead of calling it lost', async () => {
   const r = await savedSignIn()
   let refusals = 1

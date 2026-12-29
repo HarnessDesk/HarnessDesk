@@ -49,31 +49,39 @@ export const unavailableCipher: CredentialCipher = {
 const STORE_WORD = 'keystore check'
 /**
  * A keystore that takes this long over one answer is waiting for something: a prompt, or a bus that does not reply. The
- * keystore is asked synchronously, so nothing can cut an answer short; what a slow one gets is no second question.
+ * keystore is asked synchronously, so nothing can cut an answer short. What the desk asks by itself gets no second
+ * question after a slow one; a person who pressed waits for the answer, however long it takes.
  */
 const STORE_SLOW_MS = 500
 
 /** Whether the store can seal a word and give the same word back now: it is open, whatever it says of one old blob. */
-export const storeAnswers = (cipher: CredentialCipher): boolean => {
-  if (cipher.unavailable !== undefined) return false
+const askStore = (cipher: CredentialCipher, pressed: boolean): 'open' | 'closed' | 'slow' => {
+  if (cipher.unavailable !== undefined) return 'closed'
   const began = performance.now()
   try {
     const sealed = cipher.encrypt(STORE_WORD)
-    return performance.now() - began < STORE_SLOW_MS && cipher.decrypt(sealed) === STORE_WORD
-  } catch { return false }
+    if (!pressed && performance.now() - began >= STORE_SLOW_MS) return 'slow'
+    return cipher.decrypt(sealed) === STORE_WORD ? 'open' : 'closed'
+  } catch { return 'closed' }
 }
+/** The same question for a press of its own. */
+export const storeAnswers = (cipher: CredentialCipher): boolean => askStore(cipher, true) === 'open'
 
 /**
- * A sealed blob as its value, or why there is none. `locked`: the store did not open it and does not answer otherwise
- * either, which may pass. `lost`: the store is open and this blob alone stays closed, sealed with a key it no longer
- * has. The blob is tried once more before it is called lost, since the store may have been unlocked in between.
+ * Why a sealed blob gave no value. `locked`: the store does not open a word of its own either, which may pass. `lost`:
+ * the store is open and this blob alone stays closed, sealed with a key it no longer has. `slow`: the store took too
+ * long to be asked which of the two it is; only a press asks on.
  */
-export const openSealed = (cipher: CredentialCipher, blob: Buffer): { readonly value: string } | { readonly problem: 'lost' | 'locked' } => {
+export type SealedProblem = 'lost' | 'locked' | 'slow'
+/** `pressed`: the person asked for this and waits. A blob is tried once more before it is called lost, since the store may have been unlocked in between. */
+export const openSealed = (cipher: CredentialCipher, blob: Buffer, pressed = false): { readonly value: string } | { readonly problem: SealedProblem } => {
   const open = () => { try { return cipher.decrypt(blob) } catch { return '' } }
   const began = performance.now()
   let value = open()
   if (value) return { value }
-  if (performance.now() - began >= STORE_SLOW_MS || !storeAnswers(cipher)) return { problem: 'locked' }
+  if (!pressed && performance.now() - began >= STORE_SLOW_MS) return { problem: 'slow' }
+  const store = askStore(cipher, pressed)
+  if (store !== 'open') return { problem: store === 'slow' ? 'slow' : 'locked' }
   value = open()
   return value ? { value } : { problem: 'lost' }
 }
@@ -357,11 +365,13 @@ export class CredentialBroker {
     if (!this.#canSaveSignIns) throw this.#cannotSeal(this.protection)
     const entries = await this.#load()
     const { entry, record } = this.#signIn(entries, id)
-    const password = this.#read(entry)
-    const code = record.codeRef && entries.get(record.codeRef)
-    const seed = code && code.writer === 'signIn' && !code.signIn ? this.#read(code) : undefined
-    if (!password || (record.codeRef && !seed)) throw new Error('Secure storage could not unlock this sign-in.')
-    return { password, seed }
+    const code = record.codeRef ? entries.get(record.codeRef) : undefined
+    const password = this.#open(entry), seed = code && code.writer === 'signIn' && !code.signIn ? this.#open(code) : undefined
+    // Replacing the password leaves a one-time-code key as it is, so the way out that always works is to add it again.
+    if ('problem' in password && password.problem === 'lost' || seed && 'problem' in seed && seed.problem === 'lost')
+      throw new Error('This saved sign-in can no longer be read on this computer. Ask the person to remove it in Settings › Browser › Saved sign-ins and add it again, or use browser_handoff.')
+    if ('problem' in password || (record.codeRef && (!seed || 'problem' in seed))) throw new Error('Secure storage could not unlock this sign-in.')
+    return { password: password.value, seed: seed && 'value' in seed ? seed.value : undefined }
   }
 
   // --------------------------------------------------------- plugin secrets
@@ -486,30 +496,32 @@ export class CredentialBroker {
     if (this.#cipher.protection === plainCipher.protection) throw new Error('Lead key protection is unavailable. Configure the credential cipher.')
   }
 
-  /** Renderer-safe projection: no key, reference, name, or decrypted value. */
-  async leadStatus(provider: LeadCredentialProvider): Promise<LeadCredentialStatus> {
+  /** Renderer-safe projection: no key, reference, name, or decrypted value. `pressed`: the person asked, and waits for a slow keystore. */
+  async leadStatus(provider: LeadCredentialProvider, pressed = false): Promise<LeadCredentialStatus> {
     this.#leadProvider(provider)
     const entry = [...(await this.#load()).values()].find(one => one.writer === 'lead' && one.provider === provider)
-    const problem = entry === undefined ? null : this.#leadProblem(entry)
+    const problem = entry === undefined ? null : this.#leadProblem(entry, pressed)
     return { configured: entry !== undefined, protection: entry?.protection ?? this.#cipher.protection, readable: problem !== 'unreadable', ...(problem === 'locked' ? { locked: true as const } : {}) }
   }
 
   /** Entries this host has decrypted. Only success is remembered: a failure is asked about again on the next call. */
   readonly #leadDecrypted = new WeakSet<StoredEntry>()
+  /** Entries the open keystore was found to have lost. It answers only for a store too slow to be asked again. */
+  readonly #leadLost = new WeakSet<StoredEntry>()
   /**
    * A stored Lead key as its value, or why it cannot be had: lost to this host, or not released now. A key this host
    * has decrypted once is never called lost.
    */
-  #leadValue(entry: StoredEntry): { readonly value: string } | { readonly problem: 'unreadable' | 'locked' } {
-    if ((entry.protection ?? plainCipher.protection) !== this.#cipher.protection) { this.#read(entry); return { problem: 'unreadable' } }
-    const opened = openSealed(this.#cipher, Buffer.from(entry.blob, 'base64'))
-    if ('problem' in opened) return { problem: opened.problem === 'lost' && !this.#leadDecrypted.has(entry) ? 'unreadable' : 'locked' }
-    this.#leadDecrypted.add(entry)
-    return opened
+  #leadValue(entry: StoredEntry, pressed = false): { readonly value: string } | { readonly problem: 'unreadable' | 'locked' } {
+    const opened = this.#open(entry, pressed)
+    if ('value' in opened) { this.#leadDecrypted.add(entry); return opened }
+    if (opened.problem === 'lost' && !this.#leadDecrypted.has(entry)) this.#leadLost.add(entry)
+    else if (opened.problem !== 'slow') this.#leadLost.delete(entry)
+    return { problem: this.#leadLost.has(entry) ? 'unreadable' : 'locked' }
   }
-  #leadProblem(entry: StoredEntry): 'unreadable' | 'locked' | null {
+  #leadProblem(entry: StoredEntry, pressed: boolean): 'unreadable' | 'locked' | null {
     if (this.#leadDecrypted.has(entry)) return null
-    const read = this.#leadValue(entry)
+    const read = this.#leadValue(entry, pressed)
     return 'problem' in read ? read.problem : null
   }
 
@@ -627,6 +639,12 @@ export class CredentialBroker {
     } catch {
       return undefined
     }
+  }
+
+  /** The same blob with the reason when there is no value. One another protection wrote is lost to this host. */
+  #open(entry: StoredEntry, pressed = false): ReturnType<typeof openSealed> {
+    if ((entry.protection ?? plainCipher.protection) !== this.#cipher.protection) { this.#read(entry); return { problem: 'lost' } }
+    return openSealed(this.#cipher, Buffer.from(entry.blob, 'base64'), pressed)
   }
 
   readonly #warned = new Set<string>()

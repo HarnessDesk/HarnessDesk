@@ -314,6 +314,8 @@ export class LeadControls {
       state = latest
     }
     if (this.#failedRevision === state.seq) throw leadRefusal('lead-projection-failed')
+    // The journal keeps why a wait began. A key known by now to be unreadable is shown as that: no unlocking ends it, and its way out is Settings.
+    if (settings.key.unreadable && state.managementReason === 'lead-request-key-locked') state = { ...state, managementReason: 'lead-request-key-unreadable' }
     try { thread = leadWindowThread(state, this.options.project, settings, this.options.now(), [
       ...(this.options.readWorkerApprovals?.() ?? []), ...leadApprovalCards(personActions, state.contract?.digest ?? '')]) }
     catch { this.#failedRevision = state.seq; throw leadRefusal('lead-projection-failed') }
@@ -367,6 +369,11 @@ export class LeadControls {
     if (leadWaitNeedsChange(state.managementReason)) return null
     if (state.managementReason === 'lead-predecessor-unavailable' || state.managementReason === 'lead-predecessor-unverifiable') return null
     return this.#resumable(state, true) ? 'resume' : null
+  }
+  /** A press may be what found the key unreadable, and the journal does not move: the open window is told, so its card changes too. */
+  #refuseUnreadable(): never {
+    void this.#notify(true)
+    throw leadRefusal('lead-key-unreadable')
   }
   #publicFailure(error: unknown): never {
     const code = (error as { wireCode?: unknown })?.wireCode
@@ -447,7 +454,7 @@ export class LeadControls {
     refuseForAgent(status)
     if (!configured) throw leadRefusal('lead-key-missing')
     // A key this build cannot read sends nothing either: say so now, where the person can act, never after a request.
-    if (status.readable === false) throw leadRefusal('lead-key-unreadable')
+    if (status.readable === false) this.#refuseUnreadable()
     // A keystore that did not release the key this time may release it the next: unlock and try again, never enter it again.
     if (status.locked) throw leadRefusal('lead-key-locked')
     try { await service.assertPublic(input) } catch (error) { this.#publicFailure(error) }
@@ -1047,7 +1054,7 @@ export class LeadControls {
     } catch { throw new LeadSteerUnsure() }
   }) }
   resume(input: { readonly expectedRevision: number }): Promise<LeadWindowProjection> { return this.#queue(async () => {
-    const status = await this.options.service.status('anthropic')
+    const status = await this.options.service.status('anthropic', true)
     if (status.unavailable) throw leadRefusal('lead-runtime-unsupported')
     const parsed = parseLeadResume(input)
     this.#expectRevision(parsed.expectedRevision)
@@ -1061,10 +1068,8 @@ export class LeadControls {
     // is recorded, and the wait stands as it was.
     refuseForAgent(status)
     if (!status.configured) throw leadRefusal('lead-key-missing')
-    // This press is one of the person's tries: asked again, and counted, here.
-    const now = await this.options.service.status('anthropic', true)
-    if (now.readable === false) throw leadRefusal('lead-key-unreadable')
-    if (now.locked) throw leadRefusal('lead-key-locked')
+    if (status.readable === false) this.#refuseUnreadable()
+    if (status.locked) throw leadRefusal('lead-key-locked')
     // The line the thread stood on is written first, so the journal's position is read again for the resume itself.
     const kept = await this.#keepStanding()
     await this.#commitRequest(committed => this.options.journal.resume(kept ? this.options.journal.state.seq : parsed.expectedRevision, this.#unanswered(), committed), false, reason, false)
