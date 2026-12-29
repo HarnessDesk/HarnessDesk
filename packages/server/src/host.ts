@@ -2162,9 +2162,9 @@ export class Host {
             ...(scope.activeTurn ? { turnId: scope.activeTurn } : {}),
           }))
       },
-      unasked: async (scope) => {
+      unasked: async (scope, caller) => {
         const live = this.registry.get(runtimeId(scope.runtime), makeSessionId(scope.sessionId))?.live
-        return !!live && live === scope.owner && await live.beforeFirstTool?.() === true
+        return !!live && live === scope.owner && await live.beforeFirstTool?.(caller) === true
       },
       audit: (runtime, sessionId, refusal) => {
         const id = makeSessionId(sessionId), cwd = this.registry.get(runtimeId(runtime), id)?.session.cwd

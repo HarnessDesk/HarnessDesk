@@ -26,14 +26,14 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }) {
   const scope: SteerScope = { runtime: 'fixture', sessionId: 's1', cwd, root: cwd, turn: 't1', name: 'Test Agent' }
   const questions: HeldQuestion[] = [], rows: string[] = [], tools: { name: string; args: unknown }[] = []
   const audited: { runtime: string; sessionId: string; command: string; reason: string }[] = []
-  let unasked: () => Promise<boolean> = async () => false
+  let unasked: (caller?: string) => Promise<boolean> = async () => false
   let admitted = true
   let choice: 'allowed' | 'standing' | 'refused' | 'unanswered' = 'allowed'
   const plane = new ForgePlane({ gitGateway: gateway, checkoutOf: async () => ({ cwd, root: cwd }), admitWrite: async () => {}, askPerson: async (_scope, question) => { questions.push(question); return 'allowed' }, agentOf: () => ({ name: 'Test Agent', version: null }), optionsOf: () => [], toolsOffered: () => true, record: () => true })
   const steer = new GitSteering(state, gateway, { preferences: () => prefs, projectOf: async () => cwd, scope: async () => scope,
     admit: async () => { if (!admitted) throw new Error('Read ceiling refused') },
     ask: async (_scope, question) => { questions.push(question); return choice }, say: (_scope, text) => { rows.push(text) },
-    unasked: () => unasked(), audit: (runtime, sessionId, refusal) => { audited.push({ runtime, sessionId, ...refusal }) },
+    unasked: (_scope, caller) => unasked(caller), audit: (runtime, sessionId, refusal) => { audited.push({ runtime, sessionId, ...refusal }) },
     invoke: async (_scope, name, input) => {
       tools.push({ name, args: input })
       if (name !== 'git_push') return { ok: true, content: [{ type: 'text', text: 'Forge write' }] }
@@ -453,4 +453,14 @@ test('every refused credential read is audited, also the ones that never had a r
   f.prefs['gitWrites'] = { steer: 'off' }
   assert.deepEqual(await f.steer.handle('fixture', 's1', { modeOnly: true, credential: 'gh auth token' }), { action: 'own' })
   assert.equal(f.audited.length, count); assert.equal(f.rows.length, 0)
+})
+
+test('the agent is asked about the very caller that asked', async t => {
+  const f = await rig(t), asked: unknown[] = []
+  f.unasked(async (...args: unknown[]) => { asked.push(args.at(-1)); return true })
+  await f.command('gh', ['auth', 'token'])
+  assert.deepEqual(asked, ['token'])
+  // A call that names no caller is nobody's process: it cannot be quiet.
+  await f.steer.handle('fixture', 's1', { binary: 'gh', argv: ['auth', 'token'], cwd: f.cwd })
+  assert.deepEqual(asked, ['token']); assert.equal(f.rows.length, 1)
 })

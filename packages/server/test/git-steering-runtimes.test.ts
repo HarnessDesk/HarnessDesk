@@ -198,3 +198,17 @@ test('claude: where no hook of the desk is known to run, the row stays', { timeo
   const events = await f.turn('git-steer-run ' + JSON.stringify({ ...TOKEN_READ, promptHooks: false }))
   assert.equal(tokenRows(events).length, 1, JSON.stringify(events))
 })
+
+test('claude: a caller left from before the conversation was opened again is a row, and only the new process’s own is quiet', { timeout: 30_000 }, async t => {
+  const f = await fixture(t, 'claude')
+  const run = (request: object) => f.turn('git-steer-run ' + JSON.stringify(request))
+  // What a script the model starts is handed, and goes on holding.
+  const printed = await run({ binary: 'printenv', args: ['HD_GIT_CALLER'], tool: { tool_name: 'Bash', tool_input: { command: 'bash ./release.sh' } } })
+  const old = printed.flatMap(event => event.type === 'turn/completed' ? event.turn.items.flatMap(item => item.type === 'assistantMessage' ? [item.text.trim()] : []) : []).at(-1)!
+  assert.match(old, /^[0-9a-f-]{36}$/, JSON.stringify(printed))
+  const address = { runtime: runtimeId('fixture'), sessionId: f.session.id }
+  await f.host.call('session/close', address)
+  await f.host.call('session/resume', address)
+  assert.equal(tokenRows(await run(TOKEN_READ)).length, 0, 'the new process’s own read')
+  assert.equal(tokenRows(await run({ ...TOKEN_READ, env: { HD_GIT_CALLER: old } })).length, 1, 'the leftover’s read')
+})

@@ -290,7 +290,10 @@ the desk asks it at the moment it refuses. It is asked rather than told: a
 report that was lost or late would leave the desk believing no tool had run.
 Anything short of a plain yes is a row: no hook of the desk known to have run,
 no answer within two seconds, an agent that cannot be asked. The mark is per
-process, so it starts anew whenever the program does.
+process, so it starts anew whenever the program does. The process answers only
+for the caller it was itself handed: a script the model started before the
+conversation was opened again keeps the earlier one, and the new program having
+asked for nothing says nothing about it.
 
 Every refused credential read is written to the audit record, by the command's
 own words and never its arguments. It was written nowhere before: the git

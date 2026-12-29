@@ -1953,7 +1953,12 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
   }
   async extMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (method === FIRST_TOOL) return { beforeFirstTool: this.#firstTool.beforeFirstTool }
+    if (method === FIRST_TOOL) {
+      // Only for the caller this process was handed. A program left from an earlier one keeps that one's,
+      // and what this process has or has not asked for says nothing about who started it.
+      const own = typeof params['caller'] === 'string' && params['caller'] !== '' && params['caller'] === process.env['HD_GIT_CALLER']
+      return { beforeFirstTool: own && this.#firstTool.beforeFirstTool }
+    }
     if (method === USAGE_READ) {
       const live = Object.values(this.sessions).flatMap(session => session.query && !session.queryClosed ? [session.query] : [])
       return { limits: await this.#usageReader.read(live, params['refresh'] === true) }

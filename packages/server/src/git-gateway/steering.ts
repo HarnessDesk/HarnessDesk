@@ -18,10 +18,11 @@ export interface SteeringPort {
   scope(runtime: string, sessionId: string): Promise<SteerScope | null>
   available?(scope: SteerScope): boolean
   /**
-   * Whether the model in this conversation is known to have asked for nothing
-   * yet. False where the agent cannot say: the refusal is then a row.
+   * Whether `caller` is the running program's own, and the model in this
+   * conversation is known to have asked for nothing yet. False where the agent
+   * cannot say: the refusal is then a row.
    */
-  unasked?(scope: SteerScope): Promise<boolean>
+  unasked?(scope: SteerScope, caller: string): Promise<boolean>
   /** A refused credential read, for the audit record: the command's own words, never its arguments or output. */
   audit?(runtime: string, sessionId: string, refusal: { readonly command: CredentialRead; readonly reason: string }): void
   ask(scope: SteerScope, question: HeldQuestion, signal?: AbortSignal): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'>
@@ -171,7 +172,7 @@ export class GitSteering {
     const command = gitCommandText(params['binary'], params['argv']), write = parseGitWrite(params['binary'], params['argv'], (verb, globals) => this.#aliases(verb, ['-C', cwd, ...globals]))
     if (!write) return { action: 'own' }
     if (!await this.sameCheckout(scope.cwd, cwd)) return { action: 'done', ok: false, output: 'HarnessDesk: this command is in a different repository; use its own conversation.' }
-    return this.steer(scope, command, write, true, signal, cwd)
+    return this.steer(scope, command, write, true, signal, cwd, typeof params['caller'] === 'string' ? params['caller'] : undefined)
   }
   async inside(root: string, cwd: string): Promise<boolean> {
     try { const path = relative(await realpath(root), await realpath(cwd)); return path === '' || !path.startsWith('../') && path !== '..' && !isAbsolute(path) } catch { return false }
@@ -190,7 +191,7 @@ export class GitSteering {
     await this.gateway.refuse(op, { repository, requester: { kind: 'session', id: `${scope.runtime}/${scope.sessionId}`, conversation: { runtime: scope.runtime, sessionId: scope.sessionId } },
       steeredFrom: command, ...(write.kind === 'push' && write.branch ? { branch: write.branch } : {}), ...(write.kind === 'forge' && typeof write.args['number'] === 'number' ? { number: write.args['number'] } : {}) }, reason)
   }
-  async steer(scope: SteerScope, command: string, write = this.parseCommand(command, scope.cwd), allowOwn = true, signal?: AbortSignal, cwd = scope.cwd): Promise<SteerReply> {
+  async steer(scope: SteerScope, command: string, write = this.parseCommand(command, scope.cwd), allowOwn = true, signal?: AbortSignal, cwd = scope.cwd, caller?: string): Promise<SteerReply> {
     if (this.port.available?.(scope) === false) return { action: 'done', ok: false, output: 'HarnessDesk: this caller has no live conversation.' }
     this.#expireTickets()
     const mode = this.steerFor(scope.root)
@@ -254,7 +255,7 @@ export class GitSteering {
       if (write.kind === 'unmappable' && write.credential) {
         // An agent's program reads one by itself as it starts. Before its model has asked for anything,
         // that is nobody's act in the conversation: the audit record has it and no row does.
-        if (!await this.port.unasked?.(scope).catch(() => false)) this.port.say(scope, `Refused · ${command} · ${reason}`)
+        if (!caller || !await this.port.unasked?.(scope, caller).catch(() => false)) this.port.say(scope, `Refused · ${command} · ${reason}`)
         return { action: 'done', ok: false, output: `HarnessDesk: refused — ${reason}` }
       }
       if (forgeKind) { this.port.say(scope, `Forge change refused · ${command} · ${reason}`); return { action: 'done', ok: false, output: `HarnessDesk: forge change refused — ${reason}` } }

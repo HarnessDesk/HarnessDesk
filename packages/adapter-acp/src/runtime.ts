@@ -7529,10 +7529,10 @@ class AcpSession implements AgentSession {
   }
 
   /** Asked of the process this conversation runs in. No answer, or none it can give, is false. */
-  async beforeFirstTool(): Promise<boolean> {
+  async beforeFirstTool(caller: string): Promise<boolean> {
     if (!this.#host.tellsFirstTool) return false
     try {
-      const answer = await this.#host.connectionFor(this.id).request<{ beforeFirstTool?: unknown }>(ACP_FIRST_TOOL, {}, FIRST_TOOL_WAIT_MS)
+      const answer = await this.#host.connectionFor(this.id).request<{ beforeFirstTool?: unknown }>(ACP_FIRST_TOOL, { caller }, FIRST_TOOL_WAIT_MS)
       return answer.beforeFirstTool === true
     } catch {
       return false

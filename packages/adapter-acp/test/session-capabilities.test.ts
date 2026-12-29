@@ -566,6 +566,8 @@ test('a peer is before its first tool only when it says so: not saying, and not 
     t.after(() => runtime.dispose())
     await runtime.start()
     const session = await runtime.createSession({ cwd: tmpdir() })
-    assert.equal(await session.beforeFirstTool?.(), expected, String(said))
+    assert.equal(await session.beforeFirstTool?.('asking'), expected, String(said))
+    // The peer is told who asked, and answers for no other.
+    assert.equal(await session.beforeFirstTool?.('another'), false, String(said))
   }
 })

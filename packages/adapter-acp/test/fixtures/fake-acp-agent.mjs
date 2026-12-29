@@ -1957,8 +1957,8 @@ const handlers = {
     reply(id, { sessionId: state.id, configOptions: configOptionsOf(state) })
   },
   // Whether the model has asked for a tool yet: `yes` says it has not, `no` that it has, `silent` never answers.
-  '_harnessdesk/before_first_tool': (id) => {
-    if (process.env.FAKE_ACP_FIRST_TOOL !== 'silent') reply(id, { beforeFirstTool: process.env.FAKE_ACP_FIRST_TOOL === 'yes' })
+  '_harnessdesk/before_first_tool': (id, params) => {
+    if (process.env.FAKE_ACP_FIRST_TOOL !== 'silent') reply(id, { beforeFirstTool: process.env.FAKE_ACP_FIRST_TOOL === 'yes' && params.caller === 'asking' })
   },
   '_session/steering': (id, params) => {
     const state = sessions.get(params.sessionId)

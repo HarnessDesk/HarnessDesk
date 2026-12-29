@@ -768,7 +768,8 @@ const onLine = (line) => {
           input: { session_id: sessionId, cwd: process.cwd(), transcript_path: '/tmp/fake-transcript', ...input } })
         if (request.promptHooks !== false) for (const id of promptHooks) await hook(id, { hook_event_name: 'UserPromptSubmit', prompt: 'fixture' })
         if (request.tool) for (const id of preToolHooks) await hook(id, { hook_event_name: 'PreToolUse', tool_use_id: 'tool-asked', ...request.tool })
-        const child = spawnShell('/bin/zsh', ['-lc', [request.binary, ...request.args].map(quote).join(' ')], { cwd: process.cwd(), env: process.env })
+        // `env` stands for a program left over from an earlier process, which keeps what that one was handed.
+        const child = spawnShell('/bin/zsh', ['-lc', [request.binary, ...request.args].map(quote).join(' ')], { cwd: process.cwd(), env: { ...process.env, ...request.env } })
         let output = ''
         child.stdout.on('data', data => { output += data }); child.stderr.on('data', data => { output += data })
         child.on('close', () => reply(output))
