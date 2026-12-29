@@ -145,20 +145,57 @@ it('answers a key pressed inside the dialog itself, whatever pane has the focus 
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
 })
 
-it('numbers the answers for this once in the order they are drawn, and none that lasts (#2388)', async () => {
-  const store = mount(plan, null)
-  const buttons = [...card()!.querySelectorAll('button')]
-  const numbered = buttons.filter(button => button.querySelector('[data-slot="keycap"]'))
+/** What a card of each kind asks, with the agent's own words and in an order of its own. */
+const asks = {
+  'a command': { ...command, options: [
+    { id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'always', label: 'Allow for this session', intent: 'approveAlways' }, { id: 'no', label: 'Deny', intent: 'deny' },
+  ] },
+  'a command with no lasting answer': { ...command, options: [{ id: 'yes', label: 'Yes', intent: 'approve' }, { id: 'no', label: 'No', intent: 'deny' }] },
+  'a command whose turn can be ended': { ...command, options: [
+    { id: 'end', label: 'Cancel turn', intent: 'cancel' }, { id: 'no', label: 'Deny', intent: 'deny' }, { id: 'yes', label: 'Allow', intent: 'approve' },
+  ] },
+  'a push': { ...command, options: [
+    { id: 'yes', label: 'Push through HarnessDesk', intent: 'approve' }, { id: 'own', label: 'Let it use its own git', intent: 'alternative' }, { id: 'no', label: "Don't push", intent: 'deny' },
+  ] },
+  'a refusal that asks for words': { ...command, options: [
+    { id: 'never', label: 'No, never', intent: 'deny', once: false }, { id: 'no', label: 'No', intent: 'deny' },
+    { id: 'words', label: 'No, and tell it what to do', intent: 'deny', wantsReason: true }, { id: 'yes', label: 'Yes, proceed', intent: 'approve' },
+  ] },
+} as unknown as Record<string, Approval>
+
+it.each(Object.keys(asks))('one key has one meaning on every card: 1 is the plain no and 2 is yes, this once (%s)', async (name) => {
+  const store = mount(asks[name]!, null)
+  const numbered = [...card()!.querySelectorAll('button')].filter(button => button.querySelector('[data-slot="keycap"]'))
   expect(numbered.map(button => button.querySelector('[data-slot="keycap"]')?.textContent)).toEqual(['1', '2'])
-  expect(numbered[0]).toBe(buttons[0])
-  expect(numbered[0]?.textContent).toContain('No, keep planning')
-  expect(numbered[1]).toBe(buttons.at(-1))
-  expect(numbered[1]?.textContent).toContain('Yes, manually approve edits')
+  await settled()
+  for (const digit of ['3', '4', '5']) press(digit)
+  expect(store.respondToApproval).not.toHaveBeenCalled()
   await settled()
   press('1')
-  expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'plan-1', { type: 'option', optionId: 'plan' })
+  expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
   press('2')
-  expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'plan-1', { type: 'option', optionId: 'default' })
+  expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'yes' })
+})
+
+it('keeps yes on 2 where there is no plain no, and gives no key to the one that ends the turn', async () => {
+  const store = mount({ ...command, options: [{ id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'end', label: 'Cancel turn', intent: 'cancel' }] } as unknown as Approval, null)
+  await settled()
+  press('1')
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  await settled()
+  press('2')
+  expect(store.respondToApproval).toHaveBeenCalledExactlyOnceWith(KEY, 'ask-1', { type: 'option', optionId: 'yes' })
+})
+
+it.each([
+  { type: 'userInput', questions: [{ id: 'q', question: 'Where?', options: [{ id: 'x', label: 'Here' }] }] },
+  { type: 'elicitation', message: 'Continue?', schema: {} },
+])('has no number on a card that is not a yes or no ($type)', async (asked) => {
+  const store = mount({ id: 'ask-1', sessionId: SESSION, requestedAt: 0, ...asked } as unknown as Approval, null)
+  expect(card()!.querySelector('[data-slot="keycap"]')).toBeNull()
+  await settled()
+  for (const digit of ['1', '2']) { press(digit); await settled() }
+  expect(store.respondToApproval).not.toHaveBeenCalled()
 })
 
 it('titles a plan to approve as one, not as a grant of access (#2383)', () => {

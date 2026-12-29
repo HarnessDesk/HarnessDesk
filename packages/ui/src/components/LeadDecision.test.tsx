@@ -56,26 +56,18 @@ it.each(['focusin', 'timeout'])('consumes a pointer press at the following %s', 
   expect(approve).not.toHaveBeenCalled()
 })
 
-it('guards the fourth shortcut against typed-through input, then invokes the explicit PR action once deliberately focused', () => {
+it('opens a pull request by its own button only, once that has been shown', () => {
   vi.useFakeTimers()
   nothingTyped()
   const box = document.createElement('div'), root = createRoot(box), openPr = vi.fn()
   document.body.append(box)
   act(() => root.render(<LeadDecision type="result" id="result" title="Accept these changes?" pending={false} link={{ label: 'Open changes', run: vi.fn() }} onApprove={vi.fn()} onDecline={vi.fn()} onOpenPr={openPr} />))
   clean.push(() => { act(() => root.unmount()); box.remove() })
-  const surface = box.querySelector<HTMLElement>('[data-slot="approval-card"]')!
-  act(() => { surface.focus(); surface.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })) })
-  expect(openPr).not.toHaveBeenCalled()
-  act(() => vi.advanceTimersByTime(700))
-  act(() => { surface.dispatchEvent(new Event('pointerdown', { bubbles: true })); surface.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })) })
-  expect(openPr).not.toHaveBeenCalled()
-  const show = surface.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!
-  act(() => show.click())
-  // The answer has only just come up.
-  act(() => surface.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })))
-  expect(openPr).not.toHaveBeenCalled()
-  act(() => vi.advanceTimersByTime(1_100))
-  act(() => surface.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })))
+  const named = () => box.querySelector<HTMLButtonElement>('button[aria-label="Accept and open PR"]')
+  expect(named()).toBeNull()
+  act(() => box.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click())
+  expect(named()!.querySelector('[data-slot="keycap"]')).toBeNull()
+  act(() => named()!.click())
   expect(openPr).toHaveBeenCalledOnce()
 })
 
@@ -108,4 +100,22 @@ it('keeps a typed-through digit guarded through a press it did not take', () => 
   act(() => { target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, detail: 1 })) })
   digit()
   expect(approve).not.toHaveBeenCalled()
+})
+
+it.each([undefined, { label: 'Open changes', run: vi.fn() }])('has no on 1 and yes on 2, with or without something to open', link => {
+  vi.useFakeTimers()
+  nothingTyped()
+  const box = document.createElement('div'), root = createRoot(box), said: string[] = []
+  document.body.append(box)
+  act(() => root.render(<LeadDecision type="result" id="result" title="Accept these changes?" pending={false} {...(link ? { link: { ...link, run: () => said.push('open') } } : {})} onApprove={() => said.push('yes')} onDecline={() => said.push('no')} onOpenPr={() => said.push('pr')} />))
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  const surface = box.querySelector<HTMLElement>('[data-slot="approval-card"]')!
+  const show = surface.querySelector<HTMLButtonElement>('[aria-expanded="false"]')
+  act(() => show?.click())
+  act(() => surface.focus())
+  for (const key of ['1', '2', '3', '4']) {
+    act(() => vi.advanceTimersByTime(1_100))
+    act(() => surface.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+  }
+  expect(said).toEqual(['no', 'yes'])
 })

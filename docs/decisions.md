@@ -13604,3 +13604,17 @@ A request opened while a person was typing. Its card took the keyboard at once, 
 - **Not covered.** With an input method, the first letter handed back arrives as a plain letter. The first letter meant for a page in the Browser pane is lost. Something pasted onto the card is not handed back.
 
 **The rule:** a card that comes up by itself never takes the keyboard from a sentence, and gives back what it was typed by mistake.
+
+## 1 is no and 2 is yes, on every card — 2026-12-29
+
+The numbers followed the order the answers were drawn in. So 2 was Yes on one card and "don't ask again" on the next, 3 was Yes there, and 1 was No on a request and Cancel on a question. On Lead's card 1 opened the changes and No was 2. Fingers learn a key once and press it on every card after.
+
+- **1 is the plain no**, with which the work goes on, and **2 is yes, this once**. The same on a command, an edit, a permission, a plan, a tool, a push and Lead's own questions (`answerKeys` in `lib/approval-order.ts`).
+- **A missing answer leaves its digit unused.** Where an agent offers no plain no, 1 does nothing. It is never lent to the next answer in the row.
+- **Nothing else has a digit.** An answer that lasts, another way of doing the work, the one that ends the turn, "Deny with a reason…", and on Lead's card opening the changes or a pull request. They take a press, or Tab and Enter.
+- **A question and a form have none.** Send and Cancel are not a yes and a no, and a digit on a card of choices reads as one of the choices.
+- **Why no is 1.** It is drawn first, and it was 1 on most cards already. A 1 from habit then refuses, which can be asked again; it never allows.
+- **Rejected:** Y and N. A letter on a card is the start of a sentence, and goes back to the message box.
+- **Not changed:** which button is the filled one. For a write outside the project that is still Yes.
+
+**The rule:** a new card with a yes and a no takes its digits from `answerKeys`, or `NO_KEY` and `YES_KEY`. A card without them has no digits.

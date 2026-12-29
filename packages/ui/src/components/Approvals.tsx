@@ -550,16 +550,13 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused }: Requir
     [approval, key, store, request, answerDraft, imageInput, steerAnswer],
   )
 
-  /* The choices are numbered in the order they are drawn (#2388): the card puts
-     refusals first and the plain yes last, so a number the runtime gave in its
-     own order would read 5, 2, 3, 4, 1 across the row. */
   const placementOf = useCallback((option: ApprovalOption): ApprovalDialogAction['placement'] =>
     // When the card explains a board-tool request, a permanent grant is shown quiet and apart from the plain
     // "Allow", so granting it is a deliberate click and never the filled, default-looking choice.
     explainBoardTool
       ? boardToolPlacement(option)
       : option.intent === 'deny' || option.intent === 'cancel' ? 'safe' : 'proceed', [explainBoardTool])
-  /* The dialog draws its safe choices before its proceeding ones, so that is the order the numbers follow too. */
+  /* The dialog draws its safe choices before its proceeding ones; this is that order. */
   const actionOptions = useMemo(() => {
     const ordered = approvalChoiceOrder(options)
     return [...ordered.filter(option => placementOf(option) === 'safe'), ...ordered.filter(option => placementOf(option) === 'proceed')]
@@ -608,7 +605,8 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused }: Requir
     else choose(option)
   }, [asksReason, denyOption, choose, reasoning, submitReason])
 
-  const keys = useMemo(() => answerKeys(actionOptions), [actionOptions])
+  // Send and Cancel are not a yes and a no, so a question and a form have no digits.
+  const keys = useMemo(() => answerKeys(approval && 'options' in approval ? actionOptions : []), [approval, actionOptions])
   const keyActions = useMemo(
     () => actionOptions.flatMap(option => keys.has(option.id) ? [{ shortcut: keys.get(option.id), onSelect: () => pick(option) }] : []),
     [actionOptions, keys, pick],

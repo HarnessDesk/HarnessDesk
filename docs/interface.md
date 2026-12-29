@@ -2028,8 +2028,8 @@ and **Send** to answer. When the agent takes an answer of the person's own, a
 field sits under the choices, **Type your own answer**, or **Type your answer**
 on a question with no choices. For a question with one answer, typing and
 choosing replace each other; for one with several, the typed answer goes
-after the chosen ones. A blank field sends nothing. Number keys answer the
-card only from outside a field, so digits typed into one stay text. A card
+after the chosen ones. A blank field sends nothing. **Send** and
+**Cancel** have no number key. A card
 that opens while a sentence is being typed waits for a pause before it takes
 the keyboard, and words typed on it go back to the box they were for. Enter in
 the field sends a card of one question once something is typed, and does
@@ -2551,8 +2551,10 @@ Escape, Tab or a click outside leave it on the picker.
   sentence before it takes the keyboard: a second, or three where the message
   box still has words in it. Anything else typed on the card goes back to the
   box the person was in, first letter included. The numbers show only while the
-  card has the keyboard. An answer that lasts (for this session, always) has no
-  number. Enter and the space bar press the button that has the focus, once the
+  card has the keyboard. **1** is the plain no and **2** is yes, this once, on
+  every card that asks for a yes or a no, Lead's too. Nothing else has a number:
+  not an answer that lasts (for this session, always), not **Cancel turn**, not
+  **Open changes** or **Accept and open PR**. Enter and the space bar press the button that has the focus, once the
   card has stood.
 - A tool confirmation reads **Run this tool?**, with the server, tool and
   arguments, and offers **Allow once** and **Decline**. A phone or browser

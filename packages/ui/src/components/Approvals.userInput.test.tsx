@@ -442,13 +442,13 @@ it('a digit, or Enter on a card of several questions, typed into the field is pa
     expect(press.defaultPrevented).toBe(false)
   }
   expect(store.respondToApproval).not.toHaveBeenCalled()
-  // Outside the field, the number still answers, once the typing has paused.
+  // Nor outside it: Send and Cancel are not a yes and a no.
   act(() => field.blur())
   await settled(1_100)
   act(() => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
   })
-  expect(store.respondToApproval).toHaveBeenCalledOnce()
+  expect(store.respondToApproval).not.toHaveBeenCalled()
 })
 
 const oneTyped = (): Approval => {
