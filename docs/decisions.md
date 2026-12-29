@@ -7,6 +7,30 @@ the rule is the last line of its section.
 
 ---
 
+## The first Resume after a move to an agent failed once: looked for, not found — 2026-12-29
+
+On a real desk the Lead was moved from a model key to a signed-in agent. The first Resume ended in `lead-agent-failed` after 3.5 seconds with nothing spent, and the next message worked. The cause was not found, so nothing was changed.
+
+**What it looks like.** With the scripted agents, one thing gave the same picture: the agent starts, and its session fails twice within the one request. A cold start and two failed sessions took 3.3 seconds, with nothing spent. After the second failure the desk leaves the agent alone for five minutes (`LEFT_ALONE`), and a message sent at once is refused the same way without asking it. It works after the five minutes, or when the agent is chosen again.
+
+**Ruled out by running it**, each time from a key thread that had stopped on refused tools, then the move, then Resume:
+
+- The move itself, to either kind of scripted agent: Resume answers.
+- An agent that had never been started on that desk: it is started first, and Resume answers in 3.1 seconds.
+
+**Ruled out by reading:**
+
+- The old process taking the new session with it. The transport is reset only for a process that ran on an agent, and the next request waits until the old one is gone.
+- A request that was called off. It gets the same code in the log, but only when the Lead's process ends, and the thread then says that instead.
+- An agent that is taken for started because the desk remembers it. What is remembered does not say that it can manage, so it is started.
+- Something in the Lead's own empty folder. That would have failed the next message too.
+
+**What is left** is why a real agent fails twice right after its first start. One candidate is a bridge whose tools are not all listed yet: that fails the session as `tools`, and the second try follows at once. The scripted agent shows that this gives the same picture, not that it happened.
+
+**Where to look next time:** the desk's log has a line for each failure, "the agent that runs the Lead did not answer", with `failure` and `what`, right before "Lead request failed".
+
+---
+
 ## The Lead asks for its project folder, not for permissions — 2026-12-28
 
 After a disk was replaced, the Lead's project was no longer an open folder. Reading the thread still worked, so the Lead looked ready. Every tool of its chats was refused in words without a code, so the model read "could not complete", tried three times, and the thread stopped on "Your computer refused the requested operation. Check its permissions." The permissions had nothing to do with it, Resume repeated it, and the log had no reason. Opening the folder put it right at once.
