@@ -213,3 +213,42 @@ test('an agent that goes away in a turn after its worktree was put right does no
   runtime().setHealth({ state: 'ready' })
   await settled(async () => !(run().reason ?? '').includes('it is on elsewhere'), 'the stop is looked at again')
 })
+
+/* Commits thrown away on purpose do not hold their card for good, and are never left out without a word to the person. */
+for (const [who, stopped] of [['the person, while the Run is stopped', true], ['the agent, in the turn it made them in', false]] as const) {
+  test(`commits thrown away hold the card once, and the Run says so: ${who}`, LIMIT, async (t) => {
+    const { repo, restart, team } = await openDesk(t)
+    const { lane, branch, board, handed, endTurn, commit, finish, run, sent, tell } = await team()
+    await handed()
+    await git(lane, 'switch', '-q', '-c', 'elsewhere')
+    await writeFile(join(lane, 'one.md'), '1\n')
+    assert.match(await commit('Part one'), /^Refused: /)
+    await git(lane, 'add', '.')
+    await git(lane, 'commit', '-q', '-m', 'Part one')
+    assert.match(await finish(), /^Refused: /)
+    if (stopped) {
+      endTurn()
+      await settled(async () => run().state !== 'running', 'the Run stops')
+    }
+    await git(lane, 'switch', '-q', branch)
+    if (stopped) await tell('Go on without it.')
+    assert.match(await finish(), /without 1 commit/, 'while the other branch has it, the card is held')
+    await repo.git('branch', '-D', 'elsewhere')
+
+    const gone = '1 commit it had when it was not is on no branch any more: it will not be part of the result'
+    for (let tries = 2; tries; tries--) {
+      const refused = await finish()
+      assert.ok(refused.startsWith('Refused: ') && refused.includes(gone), refused)
+    }
+    endTurn()
+    await settled(async () => run().state === 'stalled' && (run().reason ?? '').includes(gone), 'the Run says it')
+    assert.deepEqual([sent(), (await board()).board.intents.length], [1, 1])
+    assert.match(run().reason ?? '', /tell it to go on/)
+
+    if (stopped) await restart()
+    await tell('Go on.')
+    assert.match(await finish(), /^Completed #1/)
+    await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
+    assert.equal(run().state, 'running')
+  })
+}

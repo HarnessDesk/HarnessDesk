@@ -152,6 +152,8 @@ export type StoredFlowExecution = FlowExecution & {
   personAdditions?: Readonly<Record<string, readonly PersonAddition[]>>
   /** Each card refused or stopped because its Seat was on another branch, with the commits its own branch lacked then: it is not finished without them. */
   lacked?: Readonly<Record<string, readonly string[]>>
+  /** Those of them that another branch had then: the card is let off one only when it was on a branch and nothing has it any more. */
+  lackedNamed?: Readonly<Record<string, readonly string[]>>
 }
 
 interface PersonAddition { readonly round: number; readonly text: string }
@@ -581,9 +583,9 @@ export interface FlowExecutionPort {
   >
   /**
    * Why a Seat's folder is not the checkout and branch the desk recorded for it, with what puts it right; null when it is.
-   * `left` are commits that branch lacked before: it is not right without them.
+   * `left` are commits that branch lacked before: it is not right without them. `named` are those another branch had then.
    */
-  strayed?(seat: SeatRecord, left?: readonly string[]): Promise<Strayed | null>
+  strayed?(seat: SeatRecord, left?: readonly string[], named?: readonly string[]): Promise<Strayed | null>
   /**
    * Runs a flow's check command through the bounded runner, and records its
    * result as that card's check evidence, awaited before this resolves — a
@@ -1101,12 +1103,17 @@ const strayedStall = (card: number, { why, back }: Strayed, files: number): stri
   `Card #${card} is waiting for you: ${why}. ${files > 0 ? `${uncommittedWork(files)}. ` : ''}${back}. ${GO_ON}`
 const stoppedStrayed = (run: StoredFlowExecution, card: number): boolean =>
   run.state === 'stalled' && !!run.reason?.startsWith(`Card #${card} is waiting for you: `) && run.reason.endsWith(GO_ON)
-/** The Run with what a card refused for its branch leaves on it: the commits that branch lacks, and a stop on it that says what is so now. */
-const withStrayed = (run: StoredFlowExecution, card: number, strayed: Strayed, files: number): StoredFlowExecution => {
-  const had = run.lacked?.[card], lacks = [...new Set([...had ?? [], ...strayed.lacks])]
+/**
+ * The Run with what a card refused for its branch leaves on it: the commits that branch lacks, and a stop on it that says what is so
+ * now. `told`: the Run stops on those words, so commits that somebody threw away hold the card no longer.
+ */
+const withStrayed = (run: StoredFlowExecution, card: number, strayed: Strayed, files: number, told = false): StoredFlowExecution => {
+  const had = run.lacked?.[card], lacks = told && strayed.gone ? [] : [...new Set([...had ?? [], ...strayed.lacks])]
+  const named = run.lackedNamed?.[card] ?? []
   return {
     ...run,
     ...(lacks.length !== had?.length ? { lacked: { ...run.lacked, [card]: lacks } } : {}),
+    ...(strayed.named && !named.includes(strayed.named) ? { lackedNamed: { ...run.lackedNamed, [card]: [...named, strayed.named] } } : {}),
     ...(stoppedStrayed(run, card) ? { reason: strayedStall(card, strayed, files) } : {}),
   }
 }
@@ -2644,7 +2651,7 @@ export class FlowExecutions {
     // commit_work would refuse these files: the same answer here, never each tool naming the other. With none, a card that was
     // refused for its branch is still held to the commits its own branch lacks.
     const lacked = added.length === 0 ? this.#get(run.id).lacked?.[card] : []
-    const strayed = lacked ? await this.#port.strayed?.(seat, lacked) ?? null : null
+    const strayed = lacked ? await this.#port.strayed?.(seat, lacked, this.#get(run.id).lackedNamed?.[card]) ?? null : null
     if (strayed && added.length + strayed.lacks.length > 0) {
       await this.#keepStrayed(run.id, card, strayed, added.length)
       return `Refused: ${strayed.why}, so #${card} is not finished${added.length > 0 ? `: ${uncommittedWork(added.length)}` : ''}. ${strayedAdvice(strayed)}`
@@ -2750,8 +2757,8 @@ export class FlowExecutions {
 
   /** What is wrong with where this card's worktree is now, and how many files of its work are not committed. Null when it is right. */
   async #strayedNow(id: string, card: number, seat: SeatRecord): Promise<{ readonly strayed: Strayed; readonly files: number } | null> {
-    const { goal, lacked } = this.#get(id)
-    const strayed = await this.#port.strayed?.(seat, lacked?.[card]) ?? null
+    const { goal, lacked, lackedNamed } = this.#get(id)
+    const strayed = await this.#port.strayed?.(seat, lacked?.[card], lackedNamed?.[card]) ?? null
     if (!strayed) return null
     const before = this.#team.dirtyPathsBefore(goal, card)
     return { strayed, files: before ? (await this.#uncommittedOf(goal, card, seat, before))?.length ?? 0 : 0 }
@@ -2768,8 +2775,8 @@ export class FlowExecutions {
       const finished = done(this.#team.stateFor(run.goal).intents.find((one) => one.id === card))
       const now = finished ? null : await this.#strayedNow(id, card, seat)
       if (now) {
-        const left = this.#get(id), next = withStrayed(left, card, now.strayed, now.files)
-        if (next.reason !== left.reason || next.lacked !== left.lacked) await this.#put(next)
+        const left = this.#get(id), next = withStrayed(left, card, now.strayed, now.files, true)
+        if (next.reason !== left.reason || next.lacked !== left.lacked || next.lackedNamed !== left.lackedNamed) await this.#put(next)
         return
       }
       // A folder Git cannot read says nothing about its branch.
@@ -7162,6 +7169,7 @@ export class FlowExecutions {
       const { strayed, files } = away
       await this.#put(withStrayed(this.#get(id), card.id, strayed, files))
       await this.#stall(id, strayedStall(card.id, strayed, files))
+      if (strayed.gone && stoppedStrayed(this.#get(id), card.id)) await this.#put(withStrayed(this.#get(id), card.id, strayed, files, true))
       return
     }
     if (blockedByCaller(card, seat.session) && card.blockedByAgent?.forPerson) {

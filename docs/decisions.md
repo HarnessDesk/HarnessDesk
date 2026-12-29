@@ -3044,6 +3044,15 @@ keeps the name it was made with, for good.
   the next card opened without the work. The Run keeps which commits the branch
   lacked, and `complete_claim` refuses until they are there, also after a restart. A
   person can still finish the card by hand.
+- **Commits somebody threw away hold it once.** With their branch deleted on purpose the
+  card could never be finished. They count as thrown away only when another branch had
+  them at the refusal and now no ref, no stash and no worktree has any of them: a history
+  that names one does not count. Commits made on no branch are nowhere as soon as the
+  worktree goes back, which throws nothing away, so they are held until they are there. So
+  are all of them where Git does not answer. The finish is still refused, for the whole of that
+  turn, and when it ends the Run stops and says how many will not be part of the result,
+  with the command that brings them back. Only from that stop on do they hold nothing, so
+  an agent cannot delete a branch and finish without the person hearing of it.
 - **The same Run then goes on.** The next commit on the right branch, or a finish with
   nothing left to commit, puts it back to running. So does a turn that ends once the
   worktree is right: the stop would otherwise go on naming a branch it is no longer on.

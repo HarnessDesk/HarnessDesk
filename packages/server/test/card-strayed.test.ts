@@ -29,8 +29,8 @@ const lane = async (_t: TestContext) => {
     await git(at, 'commit', '-q', '-m', name)
     return git(at, 'rev-parse', 'HEAD')
   }
-  const told = async (left: readonly string[] = []) => {
-    const found = await strayed(at, { project: repo.dir, lane: true, branches: [OWN] }, left)
+  const told = async (left: readonly string[] = [], named: readonly string[] = []) => {
+    const found = await strayed(at, { project: repo.dir, lane: true, branches: [OWN] }, left, named)
     assert.ok(found, 'it is on another branch')
     return found
   }
@@ -114,6 +114,7 @@ test('back on its branch, it is held to the commits that were left behind until 
   const { repo, at, commit, told, follow, files } = await lane(t)
   await git(at, 'switch', '-q', '--detach')
   const tip = await commit('one.md')
+  assert.equal((await told()).named, undefined, 'no branch ever had it, so going back does not throw it away')
   await git(at, 'switch', '-q', OWN)
   const { why, back } = await told([tip])
   assert.match(why, /back on harnessdesk\/lane-1, without 1 commit/)
@@ -133,4 +134,68 @@ test('in the middle of a rebase it says so, and keeps no commit of it', LIMIT, a
   assert.match(back, /in the middle of a rebase/)
   assert.deepEqual(lacks, [])
   await follow(back)
+})
+
+/* A person may throw those commits away on purpose. That is only so when nothing has them any more, whoever's it is. */
+const thrownAway = async (t: TestContext) => {
+  const x = await lane(t)
+  await git(x.at, 'switch', '-q', '-c', 'other')
+  await x.commit('one.md')
+  const tip = await x.commit('two.md')
+  assert.equal((await x.told()).named, tip, 'another branch has them')
+  await git(x.at, 'switch', '-q', OWN)
+  await x.repo.git('branch', '-D', 'other')
+  return { ...x, tip }
+}
+
+test('commits that nothing has any more are said to be gone, with what brings them back all the same', LIMIT, async (t) => {
+  const { told, follow, files, tip } = await thrownAway(t)
+  const { why, back, gone } = await told([tip], [tip])
+  assert.match(why, /back on harnessdesk\/lane-1, and 2 commits it had when it was not are on no branch any more: they will not be part of the result$/)
+  assert.equal(gone, true)
+  await follow(back)
+  assert.ok((await files()).includes('one.md'))
+})
+
+for (const [what, keep] of [
+  ['a branch further on', (x, tip) => x.repo.git('branch', 'later', tip)],
+  ['a branch with a part of them', (x, tip) => x.repo.git('branch', 'part', `${tip}~1`)],
+  ['a tag', (x, tip) => x.repo.git('tag', '-a', '-m', 'Kept', 'kept', tip)],
+  ['a remote branch', (x, tip) => x.repo.git('update-ref', 'refs/remotes/origin/other', tip)],
+  ['a stash that is not the latest', async (x, tip) => {
+    const at = join(tempDir('hd-strayed-stash-'), 'tree')
+    await x.repo.git('worktree', 'add', '-q', '--detach', at, tip)
+    for (const on of [tip, OWN]) {
+      await git(at, 'switch', '-q', '--detach', on)
+      await writeFile(join(at, 'README.md'), `on ${on}\n`)
+      await git(at, 'stash')
+    }
+    await x.repo.git('worktree', 'remove', '--force', at)
+  }],
+  ['a worktree on no branch', (x, tip) => x.repo.git('worktree', 'add', '-q', '--detach', join(tempDir('hd-strayed-away-'), 'tree'), tip)],
+  // Git stops at a branch whose commit it does not have.
+  ['nobody can say what', (x) => writeFile(join(x.repo.dir, '.git', 'refs', 'heads', 'broken'), `${'1'.repeat(40)}\n`)],
+] as readonly (readonly [string, (x: Awaited<ReturnType<typeof thrownAway>>, tip: string) => Promise<unknown>])[]) {
+  test(`it is held to commits that are still somewhere: ${what}`, LIMIT, async (t) => {
+    const x = await thrownAway(t)
+    await keep(x, x.tip)
+    const { why, gone } = await x.told([x.tip], [x.tip])
+    assert.match(why, /back on harnessdesk\/lane-1, without 2 commits it had when it was not$/)
+    assert.equal(gone, undefined)
+  })
+}
+
+test('one commit made again is only asked for as it is now', LIMIT, async (t) => {
+  const { at, commit, told, follow } = await lane(t)
+  await git(at, 'switch', '-q', '-c', 'other')
+  const first = await commit('one.md', 'first\n')
+  await writeFile(join(at, 'one.md'), 'better\n')
+  await git(at, 'commit', '-q', '-a', '--amend', '-m', 'one.md')
+  const now = await git(at, 'rev-parse', 'HEAD')
+  await git(at, 'switch', '-q', OWN)
+  const { why, back, lacks } = await told([first, now], [first, now])
+  assert.match(why, /without 1 commit it had/)
+  assert.deepEqual(lacks, [now])
+  await follow(back)
+  assert.match((await told([first, now], [first, now])).why, /1 commit it had when it was not is on no branch any more: it will not be part of the result$/)
 })
