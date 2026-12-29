@@ -151,7 +151,7 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
       <Rows>
         <Row title="Key" titleChip={<Chip tone={keyUnreadable ? 'warning' : 'neutral'}>{keyUnreadable ? "Can't be read on this computer" : keyStored ? 'Configured' : 'Not set'}</Chip>}
           // A consequence the chip cannot carry: nothing is sent until the key is entered again.
-          desc={keyUnreadable ? 'Another build saved this key. Nothing is sent until you enter it again.' : undefined} control={<InlineParts>
+          desc={keyUnreadable ? 'Nothing is sent until you enter it again.' : undefined} control={<InlineParts>
           {editingKey ? <><Input ref={key} aria-label="Provider key" type="password" autoComplete="new-password" disabled={pending} /><Button disabled={pending || settings.key.protection !== 'encrypted'} aria-busy={pending} onClick={credential}>Save</Button><Button variant="quiet" disabled={pending} onClick={() => { if (key.current) key.current.value = ''; setEditingKey(false) }}>Cancel</Button></>
             : <Button variant="outline" disabled={pending} onClick={() => setEditingKey(true)}>{keyUnreadable ? 'Enter again…' : keyStored ? 'Replace…' : 'Add…'}</Button>}
           {keyStored && <Button variant="destructive" disabled={pending} onClick={() => setRemove(true)}>Remove</Button>}

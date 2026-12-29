@@ -101,20 +101,22 @@ export interface LeadCredentialStatus {
   readonly configured: boolean
   readonly protection: string
   /**
-   * False only when a key is stored under another protection than this host's cipher: a blob one cipher wrote means
-   * nothing to another, so entering the key again is the one fix. True whenever there is no key; a status without the
+   * False only when the stored key cannot be read here again: it is under another protection than this host's cipher,
+   * or the keystore is open and this key alone stays closed (sealed with a key the keystore no longer has). Entering
+   * it again is the one fix. True whenever there is no key; a status without the
    * field (a test's stand-in broker) is read as readable.
    */
   readonly readable?: boolean
   /**
-   * The cipher threw when asked for the key just now: a locked keystore, or one that allows no interaction after
-   * sleep. Nothing is known about the key itself, so this is never remembered: the next call asks again.
+   * The cipher threw when asked for the key just now, and does not answer otherwise either: a locked keystore, or one
+   * that allows no interaction after sleep. Nothing is known about the key itself, so this is never remembered: the next call asks again.
    */
   readonly locked?: true
 }
 /**
  * Why `resolveLead` has no key to give. `missing`: none is stored. `unreadable`: it was stored under another
- * protection, which is final. `locked`: the cipher would not decrypt it this time, which may pass. A code, never a value.
+ * protection, or sealed with a key the open keystore no longer has, which is final. `locked`: the cipher would not
+ * decrypt it this time, which may pass. A code, never a value.
  */
 export type LeadKeyProblem = 'missing' | 'unreadable' | 'locked'
 const leadKeyError = (problem: LeadKeyProblem, message: string) => Object.assign(new Error(message), { leadKey: problem })
@@ -494,14 +496,16 @@ export class CredentialBroker {
 
   /** Entries this host has decrypted. Only success is remembered: a failure is asked about again on the next call. */
   readonly #leadDecrypted = new WeakSet<StoredEntry>()
-  /** A stored Lead key as its value, or why it cannot be had: written under another protection, or not released now. */
+  /**
+   * A stored Lead key as its value, or why it cannot be had: lost to this host, or not released now. A key this host
+   * has decrypted once is never called lost.
+   */
   #leadValue(entry: StoredEntry): { readonly value: string } | { readonly problem: 'unreadable' | 'locked' } {
     if ((entry.protection ?? plainCipher.protection) !== this.#cipher.protection) { this.#read(entry); return { problem: 'unreadable' } }
-    let value: string
-    try { value = this.#cipher.decrypt(Buffer.from(entry.blob, 'base64')) } catch { return { problem: 'locked' } }
-    if (!value) return { problem: 'locked' }
+    const opened = openSealed(this.#cipher, Buffer.from(entry.blob, 'base64'))
+    if ('problem' in opened) return { problem: opened.problem === 'lost' && !this.#leadDecrypted.has(entry) ? 'unreadable' : 'locked' }
     this.#leadDecrypted.add(entry)
-    return { value }
+    return opened
   }
   #leadProblem(entry: StoredEntry): 'unreadable' | 'locked' | null {
     if (this.#leadDecrypted.has(entry)) return null

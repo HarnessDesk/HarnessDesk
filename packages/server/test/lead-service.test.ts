@@ -1615,7 +1615,7 @@ const keystoreRig = async (t: any, protection = 'synthetic keystore') => {
   const path = `${home}/credentials.json`
   await new CredentialBroker(path, cipher('synthetic keystore')).storeLead('anthropic', key)
   const broker = new CredentialBroker(path, cipher(protection))
-  return { state, broker }
+  return { state, broker, path }
 }
 
 test('a keystore that does not release the stored key ends as not sent: settled at zero, named, logged once, and the key never leaves', async t => {
@@ -1683,6 +1683,35 @@ test('a key stored under another protection is unreadable at once, and one the k
   assert.deepEqual(await standing(), { configured: true, readable: true, locked: undefined })
   k.state.refuses = true
   assert.deepEqual(await standing(), { configured: true, readable: true, locked: undefined }, 'a key read once stays known')
+})
+
+test('a key sealed before the keychain item was made anew is asked for again on the first try; a locked keychain is not', async t => {
+  const k = await keystoreRig(t)
+  const { CredentialBroker } = await import('../src/credentials.js')
+  let locked = false
+  const refuse = (): never => { throw new Error(`cannot decrypt ${key}`) }
+  const broker = new CredentialBroker(k.path, { protection: 'synthetic keystore',
+    encrypt: value => locked ? refuse() : Buffer.from(`newer:${value}`),
+    decrypt: blob => locked || !blob.toString().startsWith('newer:') ? refuse() : blob.toString().slice(6) })
+  // The rig starts a child of its own, which needs a key; everything after that asks the store.
+  let started = false
+  const s = await recordedRig(t, async () => { k.state.calls++; return reply }, { resolveLead: async () => started ? broker.resolveLead('anthropic') : key, leadStatus: () => broker.leadStatus('anthropic') })
+  started = true
+  const standing = async () => { const { readable, locked } = await s.service.status('anthropic', true) as any; return { readable, locked } }
+  assert.deepEqual(await standing(), { readable: false, locked: undefined })
+  await s.service.assertPublic({ text: 'A thread the person can still read' })
+  assert.deepEqual(await ask(s), { status: 'failed', reason: 'lead-messages-key-unreadable', unbilled: true })
+  assert.equal(s.failures.at(-1).reason, 'lead-key-unreadable'); assert.equal(k.state.calls, 0)
+  locked = true
+  assert.deepEqual(await standing(), { readable: true, locked: true })
+  await assert.rejects(s.service.assertPublic({ text: 'A thread' }), (error: any) => error.wireCode === 'lead-key-locked')
+  assert.deepEqual(await ask(s), { status: 'failed', reason: 'lead-messages-key-locked', unbilled: true })
+  // A Lead that starts anew says the same two causes apart.
+  for (const [closed, code] of [[true, 'lead-key-locked'], [false, 'lead-key-unreadable']] as const) {
+    locked = closed
+    await s.service.setEnabled(false); await s.service.setEnabled(true)
+    await assert.rejects(s.service.send(input as any), (error: any) => error.wireCode === code && !String(error.message).includes(key))
+  }
 })
 
 test('a Lead that cannot start for want of a key says which, and nothing is reserved', async t => {
