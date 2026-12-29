@@ -1012,8 +1012,16 @@ export interface PhoneWorkFileChange {
   readonly path: string
   readonly added: number
   readonly removed: number
-  /** Scrubbed hunks: 400 lines per file, 1,500 per turn, 300 characters per line. */
+  /**
+   * 400 lines per file, 1,500 per turn, 300 characters per line. A line is the file's own, character by character, or
+   * has `‹hidden here›` where something was taken out and `‹line goes on›` where it is longer than a device is sent.
+   */
   readonly hunks: readonly PhoneDiffHunk[]
+  /**
+   * Part of this file's change is hidden here: a line has the mark, or lines were kept back. A device says so on the
+   * file, and that the computer shows it whole. Left out by a desk older than this field, whose lines have no mark.
+   */
+  readonly hidden?: true
 }
 
 /** A session's change as Review shows it at the desk: what is committed since it began, and what is not yet. */

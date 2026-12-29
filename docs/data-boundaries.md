@@ -413,9 +413,16 @@ it), so the one it has open is read again as steps and output arrive. Only
 the person's own conversations, the ones the phone can open, are named.
 Command output tails are limited to 40 lines, 300 characters per line and 8 KB
 per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
-300 characters per line; totals remain complete. Both are scrubbed like
+300 characters per line; totals remain complete. Output is scrubbed like
 transcript text, with absolute paths rewritten to project paths and
-key-shaped strings and addresses redacted. A serialized thread is capped at
+key-shaped strings and addresses redacted. A line of a diff is sent as it is in
+the file, with `‹hidden here›` in place of what is kept back: a key, a value
+its name says is secret, who signs in to a link, a person's address, and a
+folder of this computer (the home, the project, a temporary one or another that
+is found on it). A path's last name is kept, and a path in the project keeps
+what follows the project's folder. Its file then carries `hidden`. A longer
+line ends in `‹line goes on›`. A route, an import and a system's own place such
+as `/usr/bin/env` are sent as written. A serialized thread is capped at
 512 KB, retaining recent entries and bounded recent hunks so it fits the relay.
 Conversation row IDs and phone approval aliases are full SHA-256 digests of
 tagged identifiers; predictable inputs can still be guessed. An approval alias
@@ -446,9 +453,11 @@ using the session and row IDs. The same JPEG count and size limits apply.
 The host never opens local files or fetches URLs for this request. Read also
 lets it open a session's change (`workspace/session/changes`): the desk reads
 Git in that session's checkout, as Review does, and sends each file's project
-path, counts and lines, scrubbed and cut to the limits of a turn's change. A
+path, counts and lines, marked and cut as a turn's change is. A
 file that holds credentials (`.env`, a key, a token file) sends its path and
-counts only, and a hunk with a secret in it is left out.
+counts only, and a hunk with a secret in it is left out; such a file carries
+`hidden` too. A request to change files is shown the same way, and one with a
+hidden part is allowed at the desk only.
 Answer permits
 a reply to a pending question through `workspace/question/answer`. The
 phone sends the session id, a card digest, selected indices and any requested

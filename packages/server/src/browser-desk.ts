@@ -116,7 +116,7 @@ const sessionsPage = shape<BrowserSessionsPage>({ items: list(deskItem), nextCur
 const hunk = shape<PhoneWorkFileChange['hunks'][number]>({
   header: str, lines: list(shape<PhoneWorkFileChange['hunks'][number]['lines'][number]>({ kind: word('context', 'add', 'remove'), number: num, text: str })),
 })
-const change = shape<PhoneWorkFileChange>({ path: str, added: num, removed: num, hunks: list(hunk) })
+const change = shape<PhoneWorkFileChange>({ path: str, added: num, removed: num, hunks: list(hunk), hidden: maybe(yes) })
 const step = shape<PhoneWorkStep>({
   id: str, kind: word('thought', 'read', 'todo', 'edit', 'run', 'search', 'agent'), title: str, detail: maybe(str), files: list(str), added: maybe(num), removed: maybe(num), failed: bool,
   command: maybe(str), output: list(str), exitCode: maybe(num), seconds: maybe(num), todos: list(shape<PhoneWorkStep['todos'][number]>({ text: str, done: bool, active: bool })),
