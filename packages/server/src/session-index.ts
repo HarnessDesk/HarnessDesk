@@ -90,6 +90,9 @@ export type CachedSessionRepo = { folder?: WorkspaceFolderBinding; repo: RepoInf
 interface PendingFacts { title?: string | null; archived?: boolean | null; teamId?: string | null }
 const pendingKey = (runtime: RuntimeId, id: SessionId): string => `pending:${JSON.stringify([runtime, id])}`
 const startCommitKey = (runtime: RuntimeId, id: SessionId): string => `start-commit:${JSON.stringify([runtime, id])}`
+const placeKey = (runtime: RuntimeId, id: SessionId): string => `worktree-place:${JSON.stringify([runtime, id])}`
+/** A conversation that went on without its own worktree: what its window says of that, and what its agent has still to be told. */
+export interface WorktreePlace { readonly warning: string | null; readonly tell: string | null }
 const removalOriginKey = (runtime: RuntimeId, id: SessionId): string => `removed-origin:${JSON.stringify([runtime, id])}`
 export const SESSION_REMOVE_UNDO_MS = 8_000
 // Windows spells one folder with either separator and any letter case (#2595, #2601).
@@ -779,6 +782,7 @@ export class SessionIndex {
         this.#db.prepare('DELETE FROM sessions WHERE runtime=? AND id=?').run(row.runtime, row.id)
         this.#clearFacts(row.runtime, row.id)
         this.forgetStartCommit(row.runtime, row.id)
+        this.setWorktreePlace(row.runtime, row.id, null)
       }
       this.#db.prepare('DELETE FROM imports WHERE runtime=?').run(runtime)
       return rows
@@ -875,6 +879,7 @@ export class SessionIndex {
     this.#db.prepare('DELETE FROM simulator_claims WHERE runtime=? AND id=?').run(runtime, id)
     this.setPinned(runtime, id, false)
     this.forgetStartCommit(runtime, id)
+    this.setWorktreePlace(runtime, id, null)
     this.#db.prepare('DELETE FROM brief_runs WHERE runtime=? AND id=?').run(runtime, id)
     // What limited the conversation, and the helpers it started, are gone with it: a removal keeps them, as it can be undone.
     return this.conversations.forget(runtime, id, carry)
@@ -1076,6 +1081,16 @@ export class SessionIndex {
   /** The conversation is gone for good (or its Undo window ended): so is the commit kept for it. */
   forgetStartCommit(runtime: RuntimeId, id: SessionId): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(startCommitKey(runtime, id))
+  }
+
+  worktreePlace(runtime: RuntimeId, id: SessionId): WorktreePlace | null {
+    const row = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(placeKey(runtime, id))
+    return row ? JSON.parse(String(row.value)) as WorktreePlace : null
+  }
+
+  setWorktreePlace(runtime: RuntimeId, id: SessionId, place: WorktreePlace | null): void {
+    if (place) this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(placeKey(runtime, id), JSON.stringify(place))
+    else this.#db.prepare('DELETE FROM meta WHERE key=?').run(placeKey(runtime, id))
   }
 
   /** A run identifies one accepted turn. The brief and answer stay in the conversation transcript. */

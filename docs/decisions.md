@@ -1011,8 +1011,9 @@ characters of Git's progress.
   the way of a folder that stays. Then all the work is under our name for it, while
   Archive said it was kept, the list called it no worktree of this conversation, and
   Restore opened the program's empty folder and reported success. Now the notice, the row
-  in Archive, Storage and every start name the folder and open it, Restore refuses until
-  the place is free and then puts it back first, and Git's entry stays locked.
+  in Archive, Storage and every start name the folder and open it, Restore brings the
+  conversation back without it until the place is free and then puts it back first, and Git's
+  entry stays locked.
 - **What was cut off is settled at the next start**, before anything looks at
   these folders. Only a folder with the second name was judged, so only that one
   is ever deleted, and only when its entry is gone. Every other gets its own
@@ -2018,7 +2019,7 @@ conversation action.
 The index records the managed path, branch and whether the worktree is present,
 removed or kept. Its separate inventory survives even a deleted index row.
 Returning to a conversation recreates its checkout from the retained branch
-before resuming the agent. A missing branch opens the main checkout with one
+before resuming the agent. With its branch gone, Restore opens the main checkout with one
 line explaining why.
 
 Archive reads the local index, including archived Team members. A kept worktree
@@ -2152,6 +2153,104 @@ split two readings of the same lane.
 
 **The rule:** bound the reading and refuse on a miss; hold a person's work to
 its contents and what a tool makes again to its names, sizes and modes.
+
+## A file Git has only in part gets its own yes
+
+A filter can keep a notebook's results out of the commits, and Git then calls
+the file clean. The host found that out only as it removed the folder, and
+refused with "1 modified file. Commit or stash them", which nobody can do: there
+is nothing to commit. `force` was the only way on, and it said nothing about the
+file at all.
+
+The check a removal refuses by (`partlyInGit` in `worktree-written.ts`) now also
+answers the questions before it: Bring it back, Remove in the worktree's menu,
+Remove in History, and Discard. They name the files, and the answer carries an
+id made from those names and the files' own metadata. The host works it out again
+as its last look, in the folder that was moved aside. A folder of the person's own
+is not moved aside, and a comparison can take long, so there it goes before the
+last look: what is saved in the meantime is seen. `force` does not stand in
+for it, because the list `force` answers to never had these files in it. A file
+only a filter's own program could tell about goes as Git lets it, as before.
+The files are compared a piece at a time, because Node reads none of more than
+2 GiB at once. What a filter prints on the side, or that it is missing, is no answer
+to the question and does not take its place.
+
+**The rule:** a refusal says what a person can do about it, and a yes covers what
+it named and nothing that came later.
+
+## A worktree whose folder is not there: Git's record is never deleted, and the conversation always comes back — 2026-12-28
+
+Every test removed the worktree with `git worktree remove`, and people delete
+folders. Git then still has its record, makes nothing at that path and gives the
+branch to nobody, so Recreate and Restore failed in Git's words, the conversation
+stayed in the archive, and a kept worktree could never be cleared off the list.
+
+The first answer deleted the record once the folder was seen to be gone. That cannot
+be seen: a folder dragged elsewhere, or on a disk that is not plugged in while its
+mount folder stays, looks deleted. And the record alone can hold work.
+
+- **A record that holds something of its own stays as it is** (`worktree-gone.ts`):
+  commits of its submodules that they did not fetch, staged files whose content no
+  commit has, at its own index and at a submodule's, and commits on no branch. The
+  conversation opens in the main checkout and the sentence names them; Clear names
+  them and waits. What cannot be read counts as held.
+- **One that holds nothing is put aside whole, in one rename**, to
+  `harnessdesk-worktrees/<number>/<name>` in the repository's Git folder. Git does not look
+  there. Nothing deletes it. When the new worktree cannot be made, it is put back.
+- **Its name stays taken.** The `.git` file of an old folder leads to a name, and Git gives
+  a free name to the next worktree of that folder's name: a commit in one then moved the other.
+  A folder with only a `locked` file stands under the old name. Git neither lists
+  nor prunes it, and calls the next one `task1`. An old folder that turns up is then no
+  repository, and the text in that file says how to join the two again, in this order: archive
+  the conversation, put the record in its place, and run `git worktree repair` in the folder.
+  Archive comes first because the new worktree is on the same branch. With both there, a commit
+  in the old folder leaves the new one with the old content staged, and its next commit
+  takes the person's change out again. Restore says where that text is. A crash between
+  the two steps leaves the name's folder beside the record, and it is put in place before
+  the next worktree is made.
+- **Where Git's record says that the folder is at another place, and it is there, it is
+  not gone**, as after `git worktree move`. Neither Clear nor Restore does anything, and both say where.
+- `git worktree prune` is never used: it drops the record of every folder that is
+  out of reach at that moment. A folder whose parent cannot be read, a locked record and one
+  whose mark names another conversation are left alone as before.
+- **Restore never leaves a conversation in the archive because of its worktree.** What
+  cannot be put back is left as it is, and the conversation opens in the main checkout, as
+  it did for a branch that is gone. The same goes for a branch the main checkout has
+  after Bring it back. This is for Restore and for Undo, which a person presses to have the
+  conversation back. A test is the exception: it belongs to its commit, so it comes
+  back into the list and does not open elsewhere.
+- **Nothing else opens a conversation in the main checkout.** A message to an archived
+  one used to do it, without a word: "delete the old build folder and commit" ran among
+  the person's own files. Now the message is refused with the reason
+  (`SessionWorktrees.comeBack`, `mayOpenInMain`), what was put aside is put back, and the
+  conversation stays archived. Recreate is there to get the worktree, so it is refused
+  with the reason as well. Opened from the archive, the conversation is shown there with
+  the reason.
+- **Both sides are told.** The reason is in the desk's index (`WorktreePlace`) and not only
+  in memory, so the window says it after a restart. The agent is told with the next
+  message, in the envelope that a read-only test already uses, and again when the
+  conversation is back in its worktree. It counts as told once the agent has
+  taken the message. A slash command goes without it, because with words in front it
+  is no command any more; the message after it carries them.
+- **What is told is the folder the agent is in.** `prepare` always names that folder; an
+  agent that is given none goes by its own record, which can be the other one. Once the
+  worktree can be had again the reason is not given any more, but the conversation stays in the
+  main checkout until archive and Restore. An agent still at work there at Restore stays
+  too, with that as the reason: its turn cannot be moved. An idle one is closed and opens
+  where the conversation comes back.
+- **A hook that fails does not take the worktree away.** Git runs `post-checkout` after the
+  worktree is made, and then reports the hook's failure as its own. When nothing is
+  missing in it, it is the conversation's worktree, and the hook's words are said.
+- **Only Restore looks for the worktree again.** A conversation at work in the main
+  checkout that moved back by itself once the disk was there would change folders under
+  its agent.
+
+A project folder that was moved is left as it was: the conversation comes back and
+names the old place. To follow the project would mean to rewrite what is recorded for
+every conversation in it.
+
+**The rule:** a missing folder proves nothing, so nothing is deleted for it, and a
+conversation is worth more than its folder.
 
 ## The sidebar reads the desk's conversation index
 

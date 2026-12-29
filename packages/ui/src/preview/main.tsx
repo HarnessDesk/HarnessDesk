@@ -556,6 +556,10 @@ const WorktreeDialogs = ({ which, onClose }: { which: 'remove' | 'bring back'; o
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     transport: { request: async () => {
+      // `?partly`: files Git calls clean though it does not have all that is in them; `?partly=several` names more than one.
+      const partly = new URLSearchParams(location.search).get('partly')
+      if (partly !== null) return { ...DIALOG_CHANGES, ignored: [], ignoredCount: 0, rebuildable: [], rebuildableCount: 0, ownInside: [], ownInsideCount: 0,
+        partlyInGit: { files: partly === 'several' ? ['analysis/run.ipynb', 'analysis/compare.ipynb', 'notes/ends.txt'] : ['analysis/run.ipynb'], id: 'preview' } }
       if (which !== 'remove' || !new URLSearchParams(location.search).has('dirty-check')) return DIALOG_CHANGES
       await new Promise<void>(resolve => {
         window.addEventListener('preview:worktree-checked', () => resolve(), { once: true })

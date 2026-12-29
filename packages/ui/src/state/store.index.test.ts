@@ -264,18 +264,17 @@ it('says where a worktree stands that could not be put back, and opens it there'
   }
   const said = `The folder could not be put back at /desk/worktrees/repo/one: Something else stands there now. All its files are in ${folder}.`
   let known: unknown[] = []
-  request.mockImplementation((async (method: HostMethodName, params: { archived?: boolean }) => {
+  request.mockImplementation((async (method: HostMethodName) => {
     if (method === 'session/worktreesAside') return known
-    if (method === 'session/archive' && !params.archived) throw Object.assign(new Error(said), { code: 'worktreeAside' })
     return method === 'session/archive' ? { warning: said, aside: folder } : null
   }) as never)
   change([row('one'), row('two')])
   await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
   expect(store.getSnapshot().notices.at(-1)!.message).toContain(folder)
   opens()
-  // Restore says it instead of a success.
-  expect(await store.unarchiveSession(sessionId('one'), runtime)).toBe(false)
-  expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'error', message: expect.stringContaining(folder) })
+  // Restore brings the chat back without it, and says so.
+  expect(await store.unarchiveSession(sessionId('one'), runtime)).toBe(true)
+  expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'info', message: expect.stringContaining(folder) })
   opens()
   await store.archiveSessions([row('one')])
   expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'warning', message: said })

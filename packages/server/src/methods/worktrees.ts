@@ -90,6 +90,7 @@ export const worktreeMethods = {
     assertUnused(target)
     const removed = await ctx.worktrees.remove(target, {
       force: params.force,
+      ...(params.partlyInGit === undefined ? {} : { partlyInGit: params.partlyInGit }),
       assertUnused,
       reviewedInventory: async ({ folder, entry }) => {
         const held = await inventory(folder, { allChanges: true, entry })
@@ -118,7 +119,7 @@ export const worktreeMethods = {
     }
     const target = canonicalPath(params.path)
     assertUnused(target)
-    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused)
+    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused, params.partlyInGit)
   },
 
   'worktree/mergeState': async (ctx, params) => {

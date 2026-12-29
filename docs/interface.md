@@ -1362,9 +1362,22 @@ and no other conversation is recorded there. A switched branch or a restored
 folder makes no difference. If it cannot be shown, nothing is deleted and the
 message points to Remove in History's worktree list; after the project folder
 was moved, it points to Git's worktree repair, which joins the two again.
-Returning to the conversation puts the worktree back from its branch; if the
-branch is gone, it opens in the main checkout and says so. A return that is cut
-off leaves nothing half there, says why in one sentence and can be tried again.
+Returning to the conversation puts the worktree back from its branch, also when
+its folder was deleted in the Finder. Restore always brings the conversation
+back. When its worktree cannot come along, it opens in the main checkout and says why
+in one sentence, over the conversation too: the branch is gone, the main checkout is on
+it after Bring it back, the disk is not there, Git has the worktree locked. It stays in
+the main checkout until you archive and restore it again, also after a restart. Once
+the reason is over, the sentence says that nothing keeps its worktree away any more. While
+its agent is still at work in the main checkout, Restore leaves it there and says so. Its
+agent is told with your next message which folder it works in now and why, unless that is
+a command, which stays as you typed it. **Only Restore and
+Undo open it there.** A message sent to an archived conversation whose worktree cannot
+come back is refused with the reason and stays in the box, and **Recreate worktree**
+says the reason too: the agent would otherwise begin to work among your own files. When a
+hook of the project fails after Git has made the worktree, the worktree is used and the
+notice says what the hook said. A put-back that is cut
+off leaves nothing half there and can be tried again.
 When the computer went down in the middle, the next return clears what was left
 first. If somebody has put something in that folder since, it stays, and the
 message names what is in it.
@@ -1382,15 +1395,35 @@ or puts the folder back.
 When something else has taken its place meanwhile, such as a folder a program
 made again, the notice names where the folder with your files is, with **Open
 folder**. Its row in Archive and in Storage says **Could not be put back** and
-opens it too, and so does a notice after the next start. Restore is refused with
-the same words until the place is free, and then puts the folder back first.
+opens it too, and so does a notice after the next start. Until the place is free,
+Restore opens the conversation in the main checkout; after that it puts the folder back first.
+
+A kept worktree whose folder was deleted without Git says **Folder is gone**, and
+**Clear** takes it off the list; the branch is kept. Git's record of the worktree is not deleted:
+it is put aside whole, in `harnessdesk-worktrees` in the project's Git folder. If the
+folder was only moved elsewhere, Git says "not a git repository" in it until that record is
+put back. Restore names the file that says how: `locked`, in the folder of its name in
+Git's `worktrees`. Archive the conversation before you follow it, because its new worktree is
+on the same branch. While something is only in
+that record (a commit on no branch, a commit or staged file of a submodule, a staged file), it
+stays where it is, the row names what is there and Clear waits; Restore names it too
+and opens the conversation in the main checkout. When the folder may only be
+out of reach (its disk, a folder that cannot be read, a lock), or Git knows it at another
+place where it stands, the row says that and stays.
 
 A file that Git calls clean is still named when a checkout would write it another
 way, such as a notebook whose results a filter keeps out of the commits. So is a
 commit that no branch, tag or remote has, as "commit" and the start of its number.
+There is nothing to commit or stash in such a file, so **Remove**, **Bring it back**
+and **Discard** say it in a sentence of its own before anything goes, "Git has run.ipynb,
+but not all that is in it", and the button is the yes to that: **Remove and lose that
+part**. It covers the files it named as they were then. When one of them is written
+again or another one comes, nothing goes and the question is asked again. The clean-up
+of inactive conversations in Storage does not name such files, so it leaves the worktree.
 
 **Only a person takes a conversation out of the archive**: Unarchive, choosing
-it to go on in it, typing in it, or a message sent to it. A window that comes
+it to go on in it, typing in it, or a message sent to it. The last three leave it there
+when its worktree cannot come back, and say why. A window that comes
 back with it on screen, a Team that draws it as a member, a preview and Back or
 Forward read it where it is, and its worktree stays as the archive left it.
 Reloading the window or losing the connection does not list it again either,
@@ -1412,8 +1445,9 @@ while its conversation stays is different: opening the conversation does not
 undo that removal. The conversation stays under the project it came from, and
 while its branch is recorded it offers **Recreate worktree** in place of the
 composer. Recreate puts the worktree back from the branch, the same way
-Unarchive does, and the conversation carries on there; if the branch was
-deleted outside the app, it says so in words and the copy and Archive stay.
+Unarchive does, and the conversation carries on there. When the branch was
+deleted outside the app, or the main checkout has it after Bring it back, it says so in
+words, and the copy and Archive stay.
 Archiving it instead records the worktree as removed, so a later Unarchive
 recreates it.
 

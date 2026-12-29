@@ -77,6 +77,24 @@ test('archiving a test conversation leaves the checkout that holds the tested co
   assert.equal(git(tree.path, 'rev-parse', 'HEAD'), head)
 })
 
+test('Discard names a file Git has only in part, and asks again when it was written since', async t => {
+  const { host, pointer, repo, tree } = await fixture(t), file = join(tree.path, 'tracked.txt')
+  await writeFile(join(repo, '.git', 'info', 'attributes'), 'tracked.txt filter=strip\n')
+  git(repo, 'config', 'filter.strip.clean', `sed -e 's/OUTPUT:.*/OUTPUT:/'`); git(repo, 'config', 'filter.strip.smudge', 'cat')
+  // Saved a while before it is added: in the same second Git would have to ask the filter again, which the desk never runs.
+  const save = async (text: string) => { const past = new Date(Date.now() - 60_000); await writeFile(file, text); await utimes(file, past, past); git(tree.path, 'add', '-A') }
+  await save('code\nOUTPUT: six hours of results\n'); git(tree.path, 'commit', '-qm', 'Work')
+  await host.call('session/archive', { ...pointer, archived: true })
+  const first = await host.call('session/worktreePreview', pointer)
+  assert.deepEqual(first.changes.partlyInGit?.files, ['tracked.txt'])
+  await save('code\nOUTPUT: twelve hours of results\n')
+  const refused = await host.call('session/discardWorktree', { ...pointer, stamp: first.stamp })
+  assert.equal(refused.discarded, false)
+  assert.match(await readFile(file, 'utf8'), /twelve hours/)
+  assert.equal((await host.call('session/discardWorktree', { ...pointer, stamp: refused.preview!.stamp })).discarded, true)
+  assert.equal(await exists(tree.path), false)
+})
+
 test('deleting a test conversation takes its checkout along', async t => {
   const { host, repo, runtime } = await fixture(t, false, false, new HoldFake())
   await host.call('workspace/open', { path: repo })
@@ -99,9 +117,12 @@ test('Undo keeps a folder that a cut-off put-back left and the person has worked
     await writeFile(locked, 'initializing'); await utimes(locked, past, past)
     if (!repaired) await rm(join(entry, 'index'))
     await writeFile(join(tree.path, 'tracked.txt'), 'an afternoon of work\n'); await writeFile(join(tree.path, 'notes.md'), 'mine')
-    const answer = host.call('session/archive', { ...pointer, archived: false })
-    if (repaired) await answer
-    else await assert.rejects(answer, /was put back only in part, and it stays as it is, because it has changes that are not committed: notes\.md and tracked\.txt\./)
+    const answer = await host.call('session/archive', { ...pointer, archived: false })
+    if (repaired) assert.equal(answer, null)
+    else {
+      assert.match(answer?.warning ?? '', /opens in the main checkout, because .* was put back only in part, and stays as it is because it has changes that are not committed: notes\.md and tracked\.txt; /)
+      assert.equal((await host.call('session/read', pointer)).cwd, repo)
+    }
     assert.equal(await readFile(join(tree.path, 'tracked.txt'), 'utf8'), 'an afternoon of work\n')
     assert.equal(await readFile(join(tree.path, 'notes.md'), 'utf8'), 'mine')
   })
@@ -262,10 +283,12 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     assert.equal(await exists(own), true)
   })
 
-  test('a missing retained branch reopens in the main checkout with an explanation', async t => {
+  test('with its retained branch gone, only Restore opens it, in the main checkout and with an explanation', async t => {
     const { host, pointer, tree, repo, runtime } = await fixture(t)
     await host.call('session/archive', { ...pointer, archived: true })
     git(repo, 'branch', '-m', tree.branch!, 'retained-under-another-name')
+    await assert.rejects(host.call('session/resume', pointer), /stays in the archive, because its branch .* is gone/)
+    await host.call('session/archive', { ...pointer, archived: false })
     const restored = await host.call('session/resume', pointer)
     assert.equal(restored.cwd, repo)
     assert.match(restored.worktreeWarning ?? '', /branch is gone.*main checkout/)

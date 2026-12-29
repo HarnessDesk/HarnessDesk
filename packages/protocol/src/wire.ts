@@ -621,6 +621,8 @@ export interface GitWorktreeInventory {
   readonly stateId: string
   /** Why this checkout cannot be removed, even after confirming its files. */
   readonly removalBlocked?: string
+  /** Files Git calls clean though it does not have all that is in them. The removal needs its `id` back. */
+  readonly partlyInGit?: PartlyInGit
 }
 
 /** What a new worktree checks out: a fresh branch, an existing one, or a commit. */
@@ -769,6 +771,20 @@ export interface WorktreeChanges {
   readonly commits?: readonly string[]
   /** Why it cannot be told whether such commits go, as the end of "because …". */
   readonly commitsUnread?: string
+  /** For the questions before a removal: files Git calls clean though it does not have all that is in them. */
+  readonly partlyInGit?: PartlyInGit
+}
+
+/**
+ * Files Git has, but not all that is in them: a checkout would write them
+ * another way (a filter that keeps a notebook's results out of the commits, a
+ * rule for line ends). They cannot be committed or stashed, so a removal names
+ * them and takes a yes of its own.
+ */
+export interface PartlyInGit {
+  readonly files: readonly string[]
+  /** Stands for these files as they are now. Sent back, it is the person's yes to losing that part of them, and of no other. */
+  readonly id: string
 }
 
 /** The commit that a worktree on no branch is at. */
@@ -786,6 +802,8 @@ export interface SessionWorktreePreview {
   readonly changes: WorktreeChanges
   readonly stamp: string
   readonly holdsRepository: boolean
+  /** Its folder is gone already. To discard it only takes it off the list. */
+  readonly gone?: true
 }
 
 /**
@@ -2276,7 +2294,8 @@ export interface HostMethods {
   /**
    * A conversation's messages. Reading takes nothing out of the archive. With
    * `reopen`, a person went back to it: an archived one is listed again, with
-   * the worktree its archive removed. `keptArchived` says it is still archived.
+   * the worktree its archive removed. `keptArchived` says it is still archived,
+   * as one is whose worktree cannot come back; `worktreeWarning` then says why.
    */
   'session/read': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly reopen?: true }
@@ -2339,7 +2358,7 @@ export interface HostMethods {
     /** `stop`: end what still runs for it, then do with its worktree what Archive does. It never archives: one that is out of the archive by then is only stopped. */
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly archived: boolean; readonly stop?: boolean }
     /**
-     * Sentences for the notice. `warning`: why its worktree stays. `went`: what went with its worktree. `running`: what
+     * Sentences for the notice. `warning`: why its worktree stays, or why it is not back. `went`: what went with its worktree. `running`: what
      * goes on unseen, which Stop ends, and `runs` what kind of thing that is. `aside`: where its folder stands, when it
      * could not be put back.
      */
@@ -2375,6 +2394,8 @@ export interface HostMethods {
       readonly otherDisk?: true
       /** Where the folder stands instead, when it could not be put back at its own path. */
       readonly aside?: string
+      /** Its folder is not there. `own` names what only Git's record of it has (commits, staged files, both also of a submodule); without any, its stamp takes it off the list. */
+      readonly gone?: true
       readonly holdsRepository: boolean
       readonly detached: boolean
       /** With `detached`. */
@@ -2405,7 +2426,7 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: null
   }
-  /** Discards one the batch may take. One that is gone already is answered as done. */
+  /** Discards one the batch may take, or takes one whose folder is gone off the list. One that is off it already is answered as done. */
   'session/discardIgnoredWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
     result: null
@@ -2420,8 +2441,9 @@ export interface HostMethods {
    * conversation stayed — History › Worktrees › Remove, or a merged
    * worktree's Remove — from the branch git kept, at the same path. Only on
    * the person's word: reading or reopening such a conversation does not
-   * recreate it. Refused, in words, when the worktree is still there or its
-   * branch is gone, and while the conversation is working.
+   * recreate it. Refused, in words, when the worktree is still there, when its
+   * branch is gone or the main checkout has it, as after Bring it back, and
+   * while the conversation is working.
    */
   'session/restoreWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
@@ -2983,12 +3005,14 @@ export interface HostMethods {
   /**
    * Send the removal preview's stateId as `expect`. Any changed inventory
    * calls for a fresh review, including after a clean preview. `force`
-   * authorizes discarding tracked and untracked changes. Only for a worktree
+   * authorizes discarding tracked and untracked changes, and `partlyInGit`
+   * (the `id` the preview gave) losing what Git does not have of the files it
+   * calls clean; with others there it is refused. Only for a worktree
    * HarnessDesk made, of a repository opened here. A detached commit must
    * remain reachable after removal.
    */
   'worktree/remove': {
-    params: { readonly path: string; readonly force?: boolean; readonly expect?: string }
+    params: { readonly path: string; readonly force?: boolean; readonly expect?: string; readonly partlyInGit?: string }
     result: { readonly branch: string | null }
   }
   /**
@@ -2996,7 +3020,8 @@ export interface HostMethods {
    * checkout and the side checkout goes, with anything git ignores in it.
    * Only for a worktree HarnessDesk made, of a repository opened here,
    * and not while a conversation in it is working. Refused — with the same list `worktree/remove` refuses on — while
-   * anything there is uncommitted, and refused in git's own words when the
+   * anything there is uncommitted, or a file is only partly in Git and
+   * `partlyInGit` is not the `id` that `worktree/changes` gave for it, and refused in git's own words when the
    * main tree will not take the switch; the worktree is then put back from its
    * branch, the refusal naming what git ignored there, or, when git will not
    * allow even that, the refusal says the folder is gone.
@@ -3007,7 +3032,7 @@ export interface HostMethods {
    * hook exits non-zero once the branch is already out.
    */
   'worktree/bringHome': {
-    params: { readonly path: string }
+    params: { readonly path: string; readonly partlyInGit?: string }
     result: { readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }
   }
   /** Where the worktree's work stands against the branch it merges into. Only for a worktree HarnessDesk made. */
@@ -3943,7 +3968,7 @@ export interface HostMethods {
    * deletes both — must carry `expect`, the `stateId` of the inventory the
    * caller was shown. A stale one is refused rather than obeyed: `force` is
    * authority over work someone saw, not over whatever is there by the time
-   * the call lands.
+   * the call lands. `partlyInGit` is the same for that part of the inventory.
    */
   'git/worktreeRemove': {
     params: {
@@ -3951,6 +3976,7 @@ export interface HostMethods {
       readonly path: string
       readonly force?: boolean
       readonly expect?: string
+      readonly partlyInGit?: string
     }
     result: { readonly branch: string | null }
   }
@@ -4744,7 +4770,10 @@ export type WireNotification =
       readonly params: { readonly room: string; readonly evidence: BoardEvidence }
     }
   | {
-      /** What a deferred Remove sweep did with the conversation's worktree: kept it, or removed it with its packages. */
+      /**
+       * What was done with the conversation's worktree while nobody waited for an answer: a deferred Remove sweep kept it, or
+       * removed it with its packages; it was put back, and a hook of the project failed after that.
+       */
       readonly method: 'session/worktreeKept'
       readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly message: string; readonly aside?: string }
     }

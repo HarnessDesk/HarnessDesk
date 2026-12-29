@@ -12,7 +12,7 @@ import { isRevisionName } from './git-revision.js'
 
 import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@harnessdesk/protocol'
 
-import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, mainEntryFolder, readGitWorktreeList, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, samePath, worktreeRemovalBlock } from './worktree.js'
+import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, mainEntryFolder, partlyInGitAt, readGitWorktreeList, readyToAdd, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
 
 import { gitReason } from './git-reason.js'
 import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
@@ -689,7 +689,8 @@ export const inventoryOf = async (
     ? { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'gone' }
     : await inventory(target)
   const removalBlocked = entry.isMain ? undefined : await worktreeRemovalBlock(root, target, stateDir)
-  return { ...held, removalBlocked }
+  const partly = entry.isMain || entry.bare || entry.prunable ? null : await partlyInGitAt(await worktreeEntryOf(target))
+  return { ...held, removalBlocked, ...(partly ? { partlyInGit: partly } : {}) }
 }
 
 // ------------------------------------------------------------- destinations
@@ -831,6 +832,7 @@ export const add = async (
   if (!samePath(await canonicalDestination(target), target)) {
     throw new Error(`${target} moved while it was being checked; nothing was created.`)
   }
+  await readyToAdd(root)
   try {
     await personGit(root, args, SLOW)
   } catch (error) {
@@ -854,7 +856,11 @@ const said = (held: GitWorktreeInventory): string => {
 // ------------------------------------------------------------------ remove
 
 /** `assertUnused` throws while something runs in the folder. It is asked with nothing between it and the removal. */
-interface RemoveOptions extends InventoryOptions { readonly assertUnused?: (path: string) => void }
+interface RemoveOptions extends InventoryOptions {
+  readonly assertUnused?: (path: string) => void
+  /** The `id` of the files Git has only in part that the person said may go. */
+  readonly partlyInGit?: string
+}
 
 /**
  * Removes a worktree. The main checkout refuses always; a worktree holding
@@ -879,7 +885,7 @@ const removeInRepository = async (
   force: boolean,
   expect: string | undefined,
   stateDir: string,
-  { assertUnused, ...inventoryOptions }: RemoveOptions,
+  { assertUnused, partlyInGit, ...inventoryOptions }: RemoveOptions,
 ): Promise<{ branch: string | null }> => {
   assertWorktreeInPlace(path)
   const worktrees = await list(root, stateDir)
@@ -928,7 +934,7 @@ const removeInRepository = async (
     // Asked once where it stands, so that a refusal moves nothing, and again as the last look.
     const lookWhole = async (at: Checkout): Promise<void> => {
       await look(at)
-      if (!force) await assertGitWouldRemove(target, at)
+      await assertGitWouldRemove(target, at, { force, ...(partlyInGit === undefined ? {} : { partlyInGit }) })
       await assertRetained()
       await assertHead(entry, at)
     }
@@ -948,8 +954,12 @@ const removeInRepository = async (
   if (!entry.prunable) {
     await assertNoOtherDisk(target)
     await assertClean()
+    const here = await worktreeEntryOf(target)
+    // Git looks at the rest itself, but it calls these clean. Comparing them can take long, so it is not the last look.
+    const partly = await partlyInGitAt(here)
+    if (partly && partly.id !== partlyInGit) throw new WorktreePartlyInGitError(partly.files)
     await look(null)
-    await assertHead(entry, await worktreeEntryOf(target))
+    await assertHead(entry, here)
   }
   assertUnused?.(target)
   assertWorktreeInPlace(path, target)

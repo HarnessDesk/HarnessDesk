@@ -213,6 +213,8 @@ export interface HostContext {
     archived(runtime: RuntimeId, id: SessionId): boolean
     /** What a conversation is called in the list. */
     title(runtime: RuntimeId, id: SessionId): string | null
+    /** Writes what still waits to be written of its row. */
+    flush(runtime: RuntimeId, id: SessionId): void
     setArchived(runtime: RuntimeId, id: SessionId, archived: boolean): void
     /** What the agent's own archive says about a conversation already on the list. */
     confirmArchived(runtime: RuntimeId, id: SessionId, archived: boolean): void

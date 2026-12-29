@@ -988,6 +988,17 @@ describe('bringing a worktree back', () => {
     expect(store.getSnapshot().draftHandoff).toBeNull()
   })
 
+  it('asks again, and closes nothing, when a file came that the question did not name', async () => {
+    await openIn(TREE)
+    vi.mocked(store.transport.request).mockRejectedValueOnce(Object.assign(new Error('Git has run.ipynb, but not all that is in it, so nothing was deleted.'), { code: 'worktreeChanged' }))
+
+    expect(await store.bringWorktreeHome(TREE, 'one')).toBe('changed')
+
+    expect(store.transport.request).toHaveBeenLastCalledWith('worktree/bringHome', { path: TREE, partlyInGit: 'one' })
+    expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, sessionId('s-1')))
+    expect(store.getSnapshot().notices.at(-1)?.message).toContain('Git has run.ipynb')
+  })
+
   it('reads the worktree list again after a refusal, so a folder git could not put back is not offered', async () => {
     await openIn(TREE)
     answers['worktree/list'] = [{ path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }]
