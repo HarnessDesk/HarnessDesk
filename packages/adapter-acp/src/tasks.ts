@@ -87,6 +87,11 @@ export class AcpTasks implements RuntimeTasks {
     return (this.#lists.get(session) ?? []).filter((task) => task.kind === 'agent' && task.state === 'running' && task.stoppable)
   }
 
+  /** The names of what the agent last said still runs. */
+  running(session: SessionId): readonly string[] {
+    return (this.#lists.get(session) ?? []).filter((task) => task.state === 'running').map((task) => task.label)
+  }
+
   async stop(session: SessionId, taskId: string): Promise<boolean> {
     try {
       const response = await this.#connectionFor(session).request<{ stopped?: boolean }>(ACP_TASKS_STOP, {

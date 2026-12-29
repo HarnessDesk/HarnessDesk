@@ -12,7 +12,7 @@ import { isRevisionName } from './git-revision.js'
 
 import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@harnessdesk/protocol'
 
-import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, mainEntryFolder, partlyInGitAt, readGitWorktreeList, readyToAdd, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
+import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, commitsOnlyAt, mainEntryFolder, partlyInGitAt, readGitWorktreeList, readyToAdd, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
 
 import { gitReason } from './git-reason.js'
 import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
@@ -564,7 +564,18 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
     }
     return found
   })
-  return { ...held, changes: options.allChanges ? held.changes : held.changes.slice(0, SHOWN), ignored: options.allIgnored ? held.ignored : held.ignored.slice(0, SHOWN) }
+  const shown = { ...held, changes: options.allChanges ? held.changes : held.changes.slice(0, SHOWN), ignored: options.allIgnored ? held.ignored : held.ignored.slice(0, SHOWN) }
+  if (!entry) return shown
+  // What only Git's entry for the worktree names goes with it as the files do, and no status lists it: a yes covers those that were shown.
+  // One Git cannot read keeps this way out, and the question says so.
+  const { commits, unread } = await commitsOnlyAt({ folder: path, entry }).catch(() => ({ commits: [], unread: 'Git could not read its history' }))
+  if (!commits.length && unread === undefined) return shown
+  return {
+    ...shown,
+    ...(commits.length ? { commits } : {}),
+    ...(unread === undefined ? {} : { commitsUnread: unread }),
+    stateId: createHash('sha256').update(JSON.stringify([held.stateId, commits, unread ?? null])).digest('hex'),
+  }
 }
 
 /** Our own deletions wait for it, as for every other look with a time limit. */
@@ -850,6 +861,9 @@ const said = (held: GitWorktreeInventory): string => {
   if (held.ignoredCount > 0) {
     parts.push(`${held.ignoredCount} ignored file${held.ignoredCount === 1 ? '' : 's'} or folder${held.ignoredCount === 1 ? '' : 's'}`)
   }
+  const commits = held.commits?.length ?? 0
+  if (commits > 0) parts.push(`${commits} commit${commits === 1 ? '' : 's'} no branch has`)
+  if (held.commitsUnread !== undefined) parts.push('commits that could not be looked for')
   return parts.join(' and ')
 }
 
@@ -902,13 +916,13 @@ const removeInRepository = async (
 
   const target = await canonical(entry.path)
   /** Everything that would be lost, against what the person was shown. `at` is where the folder stands now. */
-  const look = async (at: Checkout | null): Promise<void> => {
+  const look = async (at: Checkout | null): Promise<GitWorktreeInventory> => {
     const held = await inventory(at?.folder ?? target, at ? { ...inventoryOptions, entry: at.entry } : inventoryOptions)
     // Anything worth losing has to be confirmed against the inventory the
     // caller actually saw. `force` says "discard tracked work"; this says
     // "and here is exactly what I was shown" — without it, a boolean minted
     // from a stale count is standing authority over whatever is there now.
-    if (held.changeCount === 0 && held.ignoredCount === 0) return
+    if (held.changeCount === 0 && held.ignoredCount === 0 && !held.commits && held.commitsUnread === undefined) return held
     if (!expect) {
       throw new Error(
         `${target} has ${said(held)} in it. Read what is there and confirm the removal against it.`,
@@ -919,6 +933,7 @@ const removeInRepository = async (
         `${target} changed since you looked — it now has ${said(held)}. Check again before removing it.`,
       )
     }
+    return held
   }
   const assertRetained = async (): Promise<void> => {
     const blocked = await worktreeRemovalBlock(root, target, stateDir)
@@ -933,8 +948,9 @@ const removeInRepository = async (
     const removeFolder = await prepareRemoval(worktrees.find(tree => tree.isMain)?.path ?? root, target)
     // Asked once where it stands, so that a refusal moves nothing, and again as the last look.
     const lookWhole = async (at: Checkout): Promise<void> => {
-      await look(at)
-      await assertGitWouldRemove(target, at, { force, ...(partlyInGit === undefined ? {} : { partlyInGit }) })
+      const held = await look(at)
+      // The yes to the commits covers no more than them.
+      await assertGitWouldRemove(target, at, { force: force && held.changeCount > 0, commits: force, ...(partlyInGit === undefined ? {} : { partlyInGit }) })
       await assertRetained()
       await assertHead(entry, at)
     }

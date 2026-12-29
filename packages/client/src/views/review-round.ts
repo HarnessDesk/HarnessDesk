@@ -74,6 +74,12 @@ export const reviewRound = (execution: FlowExecution, limit: number | null, upTo
   return { now: Math.min(now, of), of }
 }
 
+/** The round a Run is in, as its Run card says it: its review round, or in a Flow with no review loop its own latest one. Null before the first. */
+export const runRound = (execution: FlowExecution): { readonly now: number; readonly of: number | null } | null => {
+  const latest = execution.rounds.at(-1)?.n, limit = recordedRoundLimit(execution)
+  return latest === undefined ? null : reviewRound(execution, limit) ?? { now: latest, of: limit }
+}
+
 /**
  * An engine round (one step the Run took) named as the review round it
  * belongs to, the way the Run card counts: "Round 2". A Flow with no review

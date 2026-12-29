@@ -28,7 +28,7 @@ real keystrokes and mouse clicks.
 | --- | --- |
 | Enter, nothing running | Sent now, exactly as before ✓ |
 | Enter **while a turn runs** | Queued. The strip appears, the composer clears ✓ |
-| Enter while the queue is **held** | Joins the back of the queue. The composer says *"Adds to the 1 message already waiting"* (or *N messages*) — never a silent no-op ✓ |
+| Enter while the queue is **held** | Joins the back of the queue. The composer says *"Adds to the 1 message already waiting"* (or *N messages*) — never a silent no-op ✓. With something typed, the send button says *Queue after 1 waiting*, and its hover that it waits until you press **Send now**: from the window, this press lets none of them go |
 | **⌘↵** / **Ctrl+↵** where the agent can steer | Steers into the running turn: no new turn, nothing queued ✓ (Codex) |
 | **⌘↵** / **Ctrl+↵** where it cannot | Queues, exactly like Enter. The placeholder never offers what the runtime refuses ✓ |
 | Holding **⌘** / **Ctrl** for 150 ms where the agent can steer | The queue button becomes **Add to this turn**; releasing the key turns it back. ⌘-clicking it steers ✓ |
@@ -61,12 +61,14 @@ real keystrokes and mouse clicks.
 | Click **✕** on the last row | The strip disappears unless there is an unconfirmed send to review. The removed message is never sent. |
 | **Send now** on a held queue | The chosen reply goes out and the queue resumes, every held reply with it. One timed for later still waits for its time. An unconfirmed delivery keeps the queue held for review. |
 | **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. If delivery could not be confirmed, the reply stays held for review and cannot send at its scheduled time. |
+| The disk is full, or refuses for another reason, as a waiting message is to go | It does not go. It keeps its place and its time, and the queue is held with *HarnessDesk could not write to the disk.* **Send now** tries again |
 | **Send now** or **Remove** comes just after the message was changed on another device | It is neither sent nor removed, and says so: *That message was changed meanwhile.* It waits as it now reads |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |
-| **Quit**, **Restart to Update**, or the system ends the app | What you had waiting is held and saved. When the app opens again it is there, with *Stopped when HarnessDesk quit.*, and goes when you press **Send now**. A held queue comes back as it was held |
-| The app or the computer goes down without warning | A held queue comes back. One that was still waiting for its turn to end does not |
+| **Quit**, **Restart to Update**, or the system ends the app | What you had waiting is held and saved. When the app opens again it is there, with *Stopped when HarnessDesk quit.*, and goes when you press **Send now**. A held queue comes back as it was held. A message timed for later comes back with its time ([below](#sending-later)) |
+| The app goes down without warning | The same. Only a message that was just on its way to the agent is not there again: it may have arrived |
+| The computer loses its power | As good as the same, but not promised: the last change before it can be missing. A message sent early in that moment can then be there again with its time |
 
 A held queue puts its conversation in the sidebar's **Needs you** band, because
 that is exactly what it is.
@@ -113,7 +115,10 @@ individual replies the person wrote.
 | A send of a timed message fails | Put back where it was, behind any timed messages it had overtaken, and the queue is held |
 | Edit, move or remove a timed row | As any row; an edit keeps the time |
 | The conversation is deleted | Its timed messages go with it |
-| The host stops | A message timed for later goes with it, so the composer's menu says *Sent only while HarnessDesk is running.* One whose queue is held, by a Stop or because a reply beside it was waiting as the app quit, is kept with that queue and goes nowhere before you let the queue go |
+| The app is closed, and opens again before the time | The message is there with its time and goes then, as it does for a closed conversation |
+| The app is closed at the time | It does not go by itself afterwards. When the app opens again the queue is held with *The time to send passed while HarnessDesk was closed.*, and **Send now**, Edit and Remove are there as for any held message. The composer's menu says *Sent only while HarnessDesk is running.* |
+| The message came from a paired phone or browser, or one let it go on, and the app was closed since | It is held at its time: what the device may do was settled with the desk that ran then. **Send now** sends it |
+| Its queue is held as the app closes, by a Stop or because a reply beside it was waiting | It is kept with that queue and goes nowhere before you let the queue go |
 
 **Ordering rule.** The drain sends the first message in queue order that is
 *due*: an untimed message is always due, a timed one from its `sendAt` on.
@@ -127,7 +132,8 @@ other message is due.
 **One alarm.** The host keeps a single timer (`SendLaterAlarm`) for the
 earliest future `sendAt` across every conversation, set again whenever any
 queue changes (every change passes through the host's queue push) and when a
-conversation is deleted; it is cleared on shutdown. Its timer never waits more
+conversation is deleted; it is cleared on shutdown and set again at the next
+start, for what was kept. Its timer never waits more
 than a minute (`SEND_LATER_CHECK_MS`): a timer's clock stands still while the
 computer sleeps, so the alarm rings to compare the wall clock with the earliest
 time and arms itself again. When it rings, each idle, unheld conversation with
@@ -157,15 +163,23 @@ It sits **beside** the conversation rather than inside it — the way approvals
 do — because agent adapters re-emit whole sessions on a resume or a re-read,
 and one of those must never be able to erase what you have waiting.
 
-A queue that waits lives in memory; one that is held is also on disk, with its
-conversation (`paused_replies` in `sessions.sqlite`). The difference is who acts
-next. A waiting message would have to fire by itself after a restart, perhaps the
-next day, into a conversation that has no live agent. A held one waits for a
-person, so it can wait across a restart too. An orderly end of the host therefore
-holds what waits, as Stop does, before it cuts the running turns. Only a person's
+What waits is also on disk, with its conversation (`paused_replies` in
+`sessions.sqlite`), written at each change, so a crash of the app loses none of
+it. The system is asked to write each change out, but on a Mac it answers before
+the drive has it for good, so a power cut can take the last one. A picture of more
+than 16 KB is written once, beside its queue (`paused_pictures`): a move or a
+removal then writes the short row alone, about 5 ms where five pictures of 2 MB
+took 90. How it comes back depends on who acts next. A reply that waits for a turn would have to
+fire by itself after a restart, perhaps the next day, into a conversation that has
+no live agent, so it comes back held and waits for the person. A timed one was
+given its moment by the person: while that is still ahead it goes on waiting for
+it, and once it has passed only the person can say that it is still wanted. An
+orderly end of the host therefore holds what is due, as Stop does, before it cuts
+the running turns, and a start after a crash does the same. Only a person's
 own replies are kept: a message with a Team's or the Lead's admission belongs to
 the process that gave it, and one already handed to the agent may have arrived.
-One picked up and not yet handed over is put back first, and from then on the
+It is taken off the disk before it is handed over, so a crash in that moment never
+sends it twice; where the disk refuses that, it is not handed over at all. One picked up and not yet handed over is put back first, and from then on the
 host hands nothing over.
 Composer drafts and refused messages use a
 separate, tab-scoped `sessionStorage` mirror: they survive a window reload but
@@ -354,10 +368,19 @@ and editing never changes the composer or its draft.
   then means it: the drain reopens the conversation itself where the agent can
   be resumed, rather than finding no handle and holding again with the same
   sentence.
-- **Nothing goes by itself after a host restart.** A stale message that fires
-  later is worse than one that waits, so what waited comes back held. Saving
-  every waiting message as it is typed was not done: it would cover a crash, and
-  cost a write for each change to a queue that is usually gone in minutes.
+- **After a host restart only a message whose time is still ahead goes by
+  itself.** A stale message that fires later is worse than one that waits, so what
+  waited comes back held, and so does a timed message once its time has passed,
+  even by a minute: the app cannot know whether it is still wanted.
+- **What waits is saved at each change, not only at the quit.** A crash lost it
+  before. It costs a write as a message is queued, one as it goes, and one for each
+  edit, move or removal in between. Nothing is written while the person types, and
+  a message that goes straight out is never written here.
+- **An older version, and back again.** 0.8.0-beta.7 and before read only a queue
+  that is held and has no large picture. They show none of the others and leave
+  them on the disk, unless that conversation gets a held queue of its own. The next
+  newer version puts such an old row back as it lies there: held, or timed, and
+  then it goes at its time.
 - Refused drafts remain in memory until restored or removed, and are mirrored
   to `sessionStorage` when available; reload recovery needs working browser
   storage, and an app restart loses them.

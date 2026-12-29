@@ -264,7 +264,13 @@ const declaredOptionsOf = (state) => [
       { value: 'default', name: 'Default' },
       { value: 'auto_edit', name: 'Auto Edit' },
       { value: 'yolo', name: 'YOLO' },
+      // FAKE_ACP_MODE_PLAN=1 adds a planning mode, which the control names as one (`collaboration`).
+      ...(process.env.FAKE_ACP_MODE_PLAN === '1' ? [{ value: 'plan', name: 'Plan' }] : []),
     ],
+    ...(process.env.FAKE_ACP_MODE_PLAN === '1' ? { _meta: { harnessdesk: { collaboration: { planValue: 'plan', actValue: 'default' } } } } : {}),
+    // FAKE_ACP_MODE_RISKS=1 ranks the three from careful to wide and marks the two that widen, as a bridge that vouches
+    // for its permission list does.
+    ...(process.env.FAKE_ACP_MODE_RISKS === '1' ? { _meta: { harnessdesk: { carefulOrder: ['default', 'auto_edit', 'yolo'], risks: { auto_edit: 'elevated', yolo: 'high' } } } } : {}),
   }] : []),
   ...(GROUPED_MODELS ? [{
     id: 'model',
@@ -611,6 +617,16 @@ const runPrompt = async (id, params) => {
         if (process.env.FAKE_ACP_IDLE_FORM_RESULT) writeFileSync(process.env.FAKE_ACP_IDLE_FORM_RESULT, JSON.stringify(response))
       })
     }, 30)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
+  // A sub-agent that outlives its turn and then needs the person: the question comes with no turn open.
+  if (text.includes('ask for leave after the turn')) {
+    setTimeout(() => void request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: { toolCallId: 'late-ask', title: 'Run the deploy script', kind: 'execute' },
+      options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+    }).catch(() => {}), 30)
     return reply(id, { stopReason: 'end_turn' })
   }
 
@@ -1908,7 +1924,7 @@ const handlers = {
     const state = sessions.get(params.sessionId)
     if (!state) return fail(id, 'no such session')
     if (process.env.FAKE_ACP_CONFIG_MODE === '1' && params.configId === 'mode') {
-      if (!['default', 'auto_edit', 'yolo'].includes(params.value)) return fail(id, `no mode ${params.value}`)
+      if (!['default', 'auto_edit', 'yolo', ...(process.env.FAKE_ACP_MODE_PLAN === '1' ? ['plan'] : [])].includes(params.value)) return fail(id, `no mode ${params.value}`)
       state.options.mode = params.value
       reply(id, { configOptions: configOptionsOf(state) })
       update(state.id, { sessionUpdate: 'config_option_update', configOptions: configOptionsOf(state) })
@@ -2027,6 +2043,12 @@ const handlers = {
   },
   'session/prompt': (id, params) => {
     if (process.env.FAKE_ACP_PROMPT_REQUESTS) appendFileSync(process.env.FAKE_ACP_PROMPT_REQUESTS, `${JSON.stringify({ text: params.prompt.map(block => block.text ?? '').join(' '), _meta: params._meta ?? null })}\n`)
+    // FAKE_ACP_RAN_ON=<file> writes down what each message really ran on: the model, the mode and the controls the
+    // session held when the prompt reached it, whatever any client was told.
+    if (process.env.FAKE_ACP_RAN_ON) {
+      const state = sessions.get(params.sessionId)
+      appendFileSync(process.env.FAKE_ACP_RAN_ON, `${JSON.stringify({ sessionId: params.sessionId, pid: process.pid, text: params.prompt.map(block => block.text ?? '').join(' '), model: state?.modelId ?? null, mode: state?.modeId ?? null, options: state?.options ?? null })}\n`)
+    }
     void runPrompt(id, params)
   },
   'session/list': async (id, params) => {
@@ -2125,6 +2147,9 @@ const handlers = {
       return fail(id, 'Internal error', { details: 'the transcript could not be read' })
     }
     const state = newSession(entry.sessionId, entry.cwd)
+    // FAKE_ACP_LOAD_MODE=<value> is the permission mode (the config control of FAKE_ACP_CONFIG_MODE) a stored conversation
+    // comes back on, as an agent that restores it from its own record does: wider or more careful than the client left it.
+    if (process.env.FAKE_ACP_LOAD_MODE) state.options.mode = process.env.FAKE_ACP_LOAD_MODE
     if (process.env.FAKE_ACP_LOAD_APPROVAL_FILE) {
       const output = process.env.FAKE_ACP_LOAD_APPROVAL_FILE
       appendFileSync(output, 'requested\n')
