@@ -829,8 +829,9 @@ before a damaged `sessions.sqlite` as long as its copy is there),
 folders when no project is chosen), `logs/` (`host.ndjson`, set aside at 10 MB as `host.1.ndjson` and `host.2.ndjson`),
 `audit.ndjson`, `run/` (`tools.sock`), `accounts.json`, `account-links.json` (what the last look for conversations of removed accounts saw),
 `archive.json`,
-`names.json`, `session-picks.json` (the model and effort each conversation's
-last turn ran on), `team/`, `acp-registry.json`, `downloads/`,
+`names.json`, `session-picks.json` (the model, effort and permission mode each
+conversation was last on; while a model changed from a phone is watched, its
+permissions as they stood before), `team/`, `acp-registry.json`, `downloads/`,
 `attachment-trust.json` and `attachments/seats/` (a person's local approvals
 and every Seat's frozen attachment history), and `goals/memory-archive/`
 (retained citation snapshots, beside `goals/` itself).
@@ -1562,7 +1563,8 @@ the change. `workspace/session/model` {`id`, `model`?, `effort`?} needs Run too 
 changes what the thread lists as `model` (`changeModel` in the snapshot), through the same
 option change. `CarefulChanges` (`packages/server/src/careful-change.ts`) keeps the session's
 controls as they stood before it, puts back what the agent loosened, then and with the first
-turn on the new model, and holds back a message while something stays loosened. A new session uses the desk's selected runtime, or one of the ready
+turn on the new model, and holds back a message while something stays loosened. Until then
+`session-picks.json` keeps those permissions, so the open after a restart puts them back. A new session uses the desk's selected runtime, or one of the ready
 agents the snapshot lists in `agents` (default first, each with its own
 models), and may select a model and effort from that agent's reported
 catalogue. The snapshot's `startDefaults` names what a start on the default

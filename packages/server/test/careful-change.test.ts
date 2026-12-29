@@ -17,6 +17,12 @@ test('what counts as more without asking', () => {
   assert.deepEqual(named([asks('plan')], [asks('all')]), ['approvals'], 'planning no longer')
   // A list whose agent does not say which choice asks more: any other one may ask less.
   assert.deepEqual(named([mode('default')], [mode('code')]), ['mode'])
+  // Judged as the desk judges a permission it kept: by the order, then by the marks where they differ, and what cannot be told counts.
+  const marked = (value: string) => ({ ...mode(value), choices: ['default', 'code', 'yolo'].map(one => ({ value: one, label: one, ...(one === 'default' ? {} : { risk: one === 'code' ? 'elevated' as const : 'high' as const }) })) }) as ConfigOption
+  assert.deepEqual([named([marked('yolo')], [marked('code')]), named([marked('code')], [marked('yolo')]), named([marked('default')], [marked('code')])], [[], ['mode'], ['mode']])
+  // The value it was on is not in the new list, or its mark is only in the old one.
+  const other = list('mode', 'mode', 'auto', ['auto', 'yolo'])
+  assert.deepEqual([named([mode('code')], [other]), named([mode('yolo')], [other])], [['mode'], []])
   // The control is gone, or another came: nothing says how the agent asks now.
   assert.deepEqual(named([asks('some')], []), ['approvals'])
   assert.deepEqual(named([asks('never')], []), [], 'it could not do more than it did')
@@ -39,7 +45,10 @@ const rig = (own: Record<string, OptionValue> = {}) => {
   const at = { runtime: runtimeId('tuned'), sessionId: sessionId('s1') }
   const live = { options: () => [list('model', 'model', String(values['model']), ['one', 'two']), asks(String(values['approvals']))],
     setOption: async (id: string, value: OptionValue) => { state.set.push(`${id}=${String(value)}`); if (state.takes) values[id] = value } } as unknown as AgentSession
-  const careful = new CarefulChanges(() => live, () => state.now)
+  const saved: string[] = []
+  const careful: CarefulChanges = new CarefulChanges(() => live, () => state.now, () => { saved.push(written()) })
+  /** What the desk's file is given for the conversation's permissions. */
+  const written = () => careful.kept(at)?.map(option => `${option.id}=${String(option.currentValue)}`).join(' ') ?? 'as it stands'
   const says = async (approvals: string) => { values['approvals'] = approvals; careful.heard(at.runtime, { type: 'session/options', sessionId: at.sessionId, options: live.options() }); await pause(1) }
   const turn = () => careful.heard(at.runtime, { type: 'turn/started', sessionId: at.sessionId, turn: { id: turnId('t1'), items: [], status: 'inProgress' } })
   const change = async () => { const hold = careful.hold(at)!; await hold.change('model', 'two', async () => { values['model'] = 'two' }); return hold }
@@ -52,7 +61,7 @@ const rig = (own: Record<string, OptionValue> = {}) => {
     careful.answering(at, approval, decision)
     careful.heard(at.runtime, { type: 'approval/resolved', sessionId: at.sessionId, approvalId: approval.id, resolution: { outcome: 'decided', decision } })
   }
-  return { answer, at, careful, change, choose, done, live, says, state, turn, values }
+  return { answer, at, careful, change, choose, done, live, saved, says, state, turn, values, written }
 }
 
 test('what the agent loosens with the first turn on the new model is put back; what it changes long after is its own', async () => {
@@ -243,4 +252,78 @@ test('a message waits for a choice on its way, and the last look asks without wa
   assert.throws(() => second.careful.assertReady(second.at), /since its model changed: Approvals is on “never”/)
   await second.careful.ready(second.at)
   assert.doesNotThrow(() => second.careful.assertReady(second.at))
+})
+
+test('the file keeps what the chat asked before the change until its first turn is under way, never what the change loosened', async () => {
+  const { change, saved, says, state, turn, values, written } = rig()
+  assert.equal(written(), 'as it stands')
+  const hold = await change()
+  assert.deepEqual(saved, ['approvals=some'], 'written before the model is sent')
+  state.takes = false
+  await says('never')
+  await hold.keep()
+  assert.deepEqual([values['approvals'], written()], ['never', 'approvals=some'], 'it would not go back')
+  state.takes = true
+  await says('all')
+  assert.equal(written(), 'approvals=all', 'one that asks more is kept as it stands')
+  await hold.keep()
+  turn()
+  state.now = 60_000
+  assert.equal(written(), 'as it stands')
+  assert.ok(saved.every(one => one !== 'approvals=never'))
+})
+
+test('the file follows what the person chose or granted meanwhile, once the agent took it', async () => {
+  const { answer, change, choose, saved, says, written } = rig({ approvals: 'all' })
+  await (await change()).keep()
+  answer({ type: 'fileChange', changes: [{ path: 'a', kind: { type: 'update' }, diff: '' }], options: [{ id: 'always', label: 'Always', intent: 'approveAlways' }] }, 'always')
+  await says('some')
+  assert.deepEqual([written(), saved.at(-1)], ['approvals=some', 'approvals=some'])
+  await choose('approvals', 'never')
+  assert.deepEqual([written(), saved.at(-1)], ['approvals=never', 'approvals=never'])
+})
+
+test('a permission that went with the model is kept, and one that came with it is kept as careful as it goes, or not at all', async () => {
+  const { change, live, says, written } = rig()
+  await change()
+  for (const [shown, kept] of [
+    [[], 'approvals=some'],
+    [[asks('some'), list('sandbox', '_permissions', 'open', ['shut', 'open'], { carefulOrder: ['shut', 'open'] })], 'approvals=some sandbox=shut'],
+    [[asks('some'), { id: 'free', label: 'Free', category: '_permissions', type: 'boolean', currentValue: true } as ConfigOption], 'approvals=some free=false'],
+    [[asks('some'), mode('code')], 'approvals=some'],
+  ] as const) {
+    Object.assign(live, { options: () => shown, setOption: async () => {} })
+    await says('some')
+    assert.equal(written(), kept)
+  }
+})
+
+test('a model from away from the desk is watched again each time the desk opens the chat, until one is chosen at the desk', async () => {
+  const { at, careful, change, choose, live, says, state, turn, values } = rig()
+  careful.opened(at, live, false)
+  await says('never')
+  assert.deepEqual([values['approvals'], careful.away(at)], ['never', false], 'nothing was changed away from the desk')
+  values['approvals'] = 'some'
+  await (await change()).keep()
+  for (let i = 0; i < 2; i++) {
+    turn()
+    state.now += 60_000
+    careful.opened(at, live, false)
+    await says('never')
+    assert.equal(values['approvals'], 'some', 'its first turn was over, and the chat is opened again')
+  }
+  // Not over yet, and what the agent loosened as it was opened is no measure.
+  values['approvals'] = 'never'
+  careful.opened(at, live, false)
+  await careful.ready(at)
+  assert.equal(values['approvals'], 'some')
+  await choose('model', 'one')
+  careful.opened(at, live, false)
+  await says('never')
+  assert.deepEqual([values['approvals'], careful.away(at)], ['never', false])
+  // As the file says it after a restart.
+  values['approvals'] = 'some'
+  careful.opened(at, live, true)
+  await says('never')
+  assert.deepEqual([values['approvals'], careful.away(at)], ['some', true])
 })

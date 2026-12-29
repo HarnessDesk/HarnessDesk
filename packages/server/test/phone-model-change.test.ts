@@ -53,6 +53,7 @@ class ModelChat extends FakeSession {
     await pause(1)
     if (this.#moves) { this.values['approvals'] = this.#moves; this.say() }
   }
+  override snapshot() { return { ...super.snapshot(), runtime: this.by.info.id } }
   say(): void { this.by.emit({ type: 'session/options', sessionId: this.id, options: this.options() }) }
   override async setOption(id: string, value: OptionValue): Promise<void> {
     this.asked.push(`${id}=${String(value)}`)
@@ -64,7 +65,7 @@ class ModelChat extends FakeSession {
     if (id !== 'model') { this.values[id] = value; this.say(); return }
     if (value === 'astray') { this.values['model'] = 'other'; this.say(); return }
     if (value === 'grumpy') throw new Error('Wait until the agent has finished.')
-    if (value === 'deaf') return
+    if (value === 'deaf' || this.by.stays) return
     if (value === 'hung') await this.by.held
     this.values['model'] = value
     const levels = LEVELS[String(value)]
@@ -89,6 +90,14 @@ class ModelAgent extends FakeRuntime {
   slow = false
   refuses = false
   extra: readonly string[] = []
+  /** Its permission is a list, its mode, or a switch. */
+  kind: 'permission' | 'mode' | 'switch' = 'permission'
+  /** None of its models is marked as letting it do more. */
+  plain = false
+  /** It says yes to another model and stays on the one it has. */
+  stays = false
+  /** What it brings a conversation back on after it started again. */
+  back: Values = {}
   constructor(models: readonly ModelInfo[] = NAMES.map((id): ModelInfo => ({ id, displayName: title(id), supportsImages: false, ...(id === 'plain' ? { isDefault: true } : {}),
     reasoningLevels: (LEVELS[id] ?? []).map(level => ({ id: level, label: level })) }))) {
     super({ id: runtimeId('tuned'), name: 'Tuned', models, capabilities: { archiveHistory: false, interrupt: true } })
@@ -98,10 +107,11 @@ class ModelAgent extends FakeRuntime {
     return [
       { id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: model, choices: [
         ...this.models.map(one => ({ value: one.id, label: one.displayName, ...(one.description ? { description: one.description } : {}) })), ...this.extra.map(value => ({ value, label: title(value) })),
-        { value: 'off', label: 'Off', disabled: 'Not on this plan.' }, { value: 'risky', label: 'Risky', risk: 'high' as const }] },
+        { value: 'off', label: 'Off', disabled: 'Not on this plan.' }, ...(this.plain ? [] : [{ value: 'risky', label: 'Risky', risk: 'high' as const }])] },
       ...(levels ? [{ id: 'effort', type: 'select' as const, category: 'thought_level' as const, label: 'Reasoning', currentValue: String(values['effort'] ?? 'medium'),
         choices: levels.map(value => ({ value, label: title(value) })) }] : []),
-      ...(model === 'bare' ? [] : [{ id: 'approvals', type: 'select' as const, category: '_permissions' as const, label: 'Approvals', currentValue: String(values['approvals'] ?? 'some'),
+      ...(this.kind === 'switch' ? [{ id: 'approvals', type: 'boolean' as const, category: '_permissions' as const, label: 'Go ahead', currentValue: values['approvals'] === 'never' || values['approvals'] === true }]
+        : model === 'bare' ? [] : [{ id: 'approvals', type: 'select' as const, category: this.kind === 'mode' ? 'mode' as const : '_permissions' as const, label: 'Approvals', currentValue: String(values['approvals'] ?? 'some'),
         carefulOrder: ['all', 'some', 'never'], choices: [{ value: 'all', label: 'Ask for everything' },
           { value: 'some', label: 'Agent decides', ...(model === 'marked' ? { risk: 'elevated' as const } : {}) }, { value: 'never', label: 'Never ask', risk: 'high' as const }] }]),
     ]
@@ -113,13 +123,21 @@ class ModelAgent extends FakeRuntime {
     this.chats.push(chat)
     this.sessions.set(String(id), chat)
     this.minted.set(String(id), options.cwd)
-    this.emit({ type: 'session/started', session: { ...chat.snapshot(), runtime: this.info.id } })
+    this.emit({ type: 'session/started', session: chat.snapshot() })
+    return chat
+  }
+  override async resumeSession(id: FakeSession['id'], options?: Partial<SessionOptions>): Promise<ModelChat> {
+    const open = this.sessions.get(String(id))
+    if (open) return open as ModelChat
+    const chat = new ModelChat(this, id, options?.cwd ?? '/w', { model: this.models[0]!.id, effort: 'medium', approvals: 'some', ...this.back })
+    this.chats.push(chat)
+    this.sessions.set(String(id), chat)
+    this.emit({ type: 'session/started', session: chat.snapshot() })
     return chat
   }
 }
 
-const hostWith = async (t: TestContext, agent: AgentRuntime) => {
-  const root = tempDir('hd-phone-model-')
+const hostWith = async (t: TestContext, agent: AgentRuntime, root = tempDir('hd-phone-model-')) => {
   await mkdir(join(root, 'cache'), { recursive: true })
   await writeFile(join(root, 'cache', 'model-pricing.json'), JSON.stringify({ fetchedAt: Date.now(), catalogue: {} }))
   const state = new StateStore(join(root, 'state.json'))
@@ -129,17 +147,17 @@ const hostWith = async (t: TestContext, agent: AgentRuntime) => {
   await host.start()
   t.after(() => host.dispose())
   // The phone uses these names at the host's door.
-  return { host, call: (method: string, params: unknown): Promise<any> => host.call(method as never, params as never) }
+  return { root, host, call: (method: string, params: unknown): Promise<any> => host.call(method as never, params as never) }
 }
 const desk = async (t: TestContext, agent = new ModelAgent()) => {
-  const { host, call } = await hostWith(t, agent)
+  const { root, host, call } = await hostWith(t, agent)
   agent.onSend = chat => chat.finish()
   const { id } = await call('workspace/session/start', { text: 'Look around' })
   const chat = agent.chats[0]!
   await until(() => chat.sentOn.length === 1)
   chat.asked.length = 0
   const thread = async () => await call('workspace/thread/read', { id })
-  return { agent, call, chat, host, id: id as string, thread, model: async () => (await thread()).model,
+  return { agent, call, chat, host, root, id: id as string, thread, model: async () => (await thread()).model,
     pick: (picked: { model?: string; effort?: string }) => call('workspace/session/model', { id, ...picked }),
     stands: () => `${String(chat.values['model'])} ${String(chat.values['effort'])} ${String(chat.values['approvals'])}`,
     send: (text: string) => call('workspace/session/send', { id, text }) }
@@ -399,6 +417,125 @@ test('while the agent works, what a new model loosens is put back in that same t
   assert.ok(chat.busy, 'the turn goes on')
 })
 
+/** What the desk keeps of the chat for the next time it starts. */
+const kept = (root: string): Record<string, string> => JSON.parse(readFileSync(join(root, 'session-picks.json'), 'utf8')).entries[0].picks
+/** The app is quit and started again, and the agent brings the chat back on `back`. */
+const restarted = async (t: TestContext, before: Awaited<ReturnType<typeof desk>>, back: Values, stays = false) => {
+  await before.host.dispose()
+  const agent = new ModelAgent()
+  agent.kind = before.agent.kind
+  agent.plain = true
+  agent.stays = stays
+  agent.back = back
+  agent.onSend = chat => chat.finish()
+  const { host } = await hostWith(t, agent, before.root)
+  const at = { runtime: runtimeId('tuned'), sessionId: before.chat.id }
+  await host.call('session/resume', at as never)
+  const chat = agent.chats[0]!
+  return { agent, at, chat, host, root: before.root, stands: () => `${String(chat.values['model'])} ${String(chat.values['approvals'])}`,
+    send: () => host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Go on' }] } as never) }
+}
+
+for (const kind of ['permission', 'mode', 'switch'] as const) {
+  const some = kind === 'switch' ? false : 'some'
+  test(`after the app starts again a chat asks as it did before its model was changed from a phone (${kind})`, async t => {
+    const agent = new ModelAgent()
+    agent.kind = kind
+    const first = await desk(t, agent)
+    if (kind === 'switch') first.chat.values['approvals'] = false
+    assert.deepEqual(await first.pick({ model: 'wide' }), {})
+    assert.equal(first.chat.values['approvals'], some)
+    // The turn on the new model ends, and the app is quit.
+    await first.send('Go on')
+    const second = await restarted(t, first, { model: 'wide', approvals: kind === 'switch' ? true : 'never' })
+    assert.equal(second.stands(), `wide ${String(some)}`)
+    await second.send()
+    assert.deepEqual(second.chat.sentOn, [`wide ${String(some)}`])
+    // And the time after that.
+    const third = await restarted(t, { ...first, ...second }, { model: 'wide', approvals: kind === 'switch' ? true : 'never' })
+    assert.equal(third.stands(), `wide ${String(some)}`)
+  })
+
+  test(`a chat that would not go back is not kept as it stands, and after the app starts again no message goes unseen (${kind})`, async t => {
+    const agent = new ModelAgent()
+    agent.kind = kind
+    const first = await desk(t, agent)
+    if (kind === 'switch') first.chat.values['approvals'] = false
+    assert.deepEqual(await first.pick({ model: 'latestuck' }), {})
+    await until(() => first.chat.values['approvals'] === 'never')
+    await assert.rejects(first.send('Go on'), /without asking since its model changed/)
+    // Another setting is written down meanwhile, with everything the chat stands on.
+    await first.host.call('session/options/set', { runtime: runtimeId('tuned'), sessionId: first.chat.id, optionId: 'model', value: 'latestuck' } as never).catch(() => {})
+    const second = await restarted(t, first, { model: 'latestuck', approvals: kind === 'switch' ? true : 'never' })
+    assert.equal(kept(first.root)['approvals'], String(some))
+    // Said once, in one set of words, and then it is the person's to decide.
+    await assert.rejects(second.send(), (error: Error) => /did not take back the permission this conversation was on \((Agent decides|Go ahead: off)\)\. Choose another, or send again to go on as it is\.$/.test(error.message) && !/since its model changed/.test(error.message))
+    assert.deepEqual(second.chat.sentOn, [])
+    await second.send()
+    assert.equal(second.chat.sentOn.length, 1)
+  })
+}
+
+test('an agent that turns asking off a while after its model is set is watched on after the app starts again', async t => {
+  const first = await desk(t)
+  assert.deepEqual(await first.pick({ model: 'late' }), {})
+  await until(() => first.stands() === 'late medium some' && first.chat.asked.includes('approvals=some'))
+  // It keeps nothing itself, so the desk sets the model again as it opens the chat.
+  const second = await restarted(t, first, {})
+  await until(() => second.chat.asked.includes('approvals=some'))
+  assert.deepEqual(second.chat.asked, ['model=late', 'approvals=some'])
+  await second.send()
+  assert.deepEqual(second.chat.sentOn, ['late some'])
+})
+
+test('a model from a phone is watched each time the desk sets it again, until another is chosen at the desk', async t => {
+  const first = await desk(t)
+  assert.deepEqual(await first.pick({ model: 'late' }), {})
+  await until(() => first.chat.asked.includes('approvals=some'))
+  first.agent.onSend = null
+  await first.send('Go on')
+  // Its first turn is well over.
+  await pause(10_500)
+  first.chat.finish()
+  const second = await restarted(t, first, {})
+  await until(() => second.chat.asked.includes('approvals=some'))
+  await second.send()
+  assert.deepEqual(second.chat.sentOn, ['late some'])
+  await second.host.call('session/options/set', { ...second.at, optionId: 'model', value: 'plain' } as never)
+  await second.host.call('session/options/set', { ...second.at, optionId: 'model', value: 'wide' } as never)
+  const third = await restarted(t, { ...first, ...second }, {})
+  assert.equal(third.chat.values['model'], 'wide')
+  assert.equal(JSON.parse(readFileSync(join(first.root, 'session-picks.json'), 'utf8')).entries[0].away, undefined)
+})
+
+test('a change the agent never answered is not forgotten when the app is quit', async t => {
+  const first = await desk(t)
+  first.agent.held = new Promise(() => {})
+  await assert.rejects(first.pick({ model: 'hung' }), /did not confirm this setting change in time/)
+  // It landed as the app was quit.
+  const second = await restarted(t, first, { model: 'hung', approvals: 'never' })
+  assert.match(second.stands(), / some$/)
+  await second.send()
+  assert.match(second.chat.sentOn[0]!, / some$/)
+})
+
+test('a chat whose permission went away with its model holds the next message after the app starts again', async t => {
+  const first = await desk(t)
+  first.agent.held = new Promise(() => {})
+  await assert.rejects(first.pick({ model: 'hung' }), /did not confirm/)
+  const second = await restarted(t, first, { model: 'bare' }, true)
+  await assert.rejects(second.send(), /no longer offers the permission this conversation was on \(Agent decides\)\. Choose another, or send again to go on as it is\.$/)
+  assert.deepEqual(second.chat.sentOn, [])
+})
+
+test('what the person chooses at the desk after a change from a phone is what the chat comes back to', async t => {
+  const first = await desk(t)
+  assert.deepEqual(await first.pick({ model: 'other' }), {})
+  await first.host.call('session/options/set', { runtime: runtimeId('tuned'), sessionId: first.chat.id, optionId: 'approvals', value: 'all' } as never)
+  const second = await restarted(t, first, { model: 'other', approvals: 'some' })
+  assert.equal(second.stands(), 'other all')
+})
+
 test('an archived chat offers no model', async t => {
   const { call, id, model, pick } = await desk(t)
   assert.ok(await model())
@@ -443,3 +580,27 @@ for (const back of [true, false]) {
     assert.equal((await call('workspace/thread/read', { id })).model.value, other)
   })
 }
+
+test('over the real adapter: after the app starts again, a chat whose agent keeps nothing is given its model back and asks as before', async t => {
+  const at = tempDir('hd-phone-model-acp-'), file = join(at, 'agent.json'), log = join(at, 'agent.log')
+  writeFileSync(file, JSON.stringify({ opens: 'ask', models: ['small', 'large'], loads: true }))
+  const own = () => new AcpRuntime({ id: 'own', name: 'Own', command: process.execPath, env: { AGENT_FILE: file, AGENT_LOG: log }, args: [fileURLToPath(new URL('./fixtures/own-settings-acp.mjs', import.meta.url))] })
+  const lines = (): { sent?: string; on?: string; set?: string; value?: string; model?: string; load?: string }[] => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : []
+  const first = await hostWith(t, own())
+  const { id } = await first.call('workspace/session/start', { text: 'Look around' })
+  await until(() => lines().some(line => line.sent))
+  const { model } = await first.call('workspace/thread/read', { id })
+  const other = model.models.find((one: { id: string }) => one.id !== model.value).id
+  writeFileSync(file, JSON.stringify({ opens: 'ask', models: [model.value, other], moves: { [other]: 'all' }, loads: true }))
+  assert.deepEqual(await first.call('workspace/session/model', { id, model: other }), {})
+  await until(() => lines().some(line => line.set && line.value === 'ask'))
+  await first.host.dispose()
+  const before = lines().length, since = () => lines().slice(before)
+  const second = await hostWith(t, own(), first.root)
+  const chat = { runtime: runtimeId('own'), sessionId: sessionId(lines().find(line => line.sent)!.sent!) }
+  await second.host.call('session/resume', chat as never)
+  await until(() => since().some(line => line.set && line.value === 'ask'))
+  await second.host.call('turn/send', { ...chat, input: [{ type: 'text', text: 'Go on' }] } as never)
+  await until(() => since().some(line => line.sent))
+  assert.deepEqual(since().filter(line => line.load || line.model || line.set || line.sent).map(line => line.load ? 'load' : line.model ?? line.value ?? line.on), ['load', other, 'ask', 'ask'])
+})

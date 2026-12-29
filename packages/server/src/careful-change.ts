@@ -3,6 +3,7 @@ import { findOption, HOST_APPROVALS_OPTION_ID, sessionKey, type AgentEvent, type
 import { called, freer } from './careful-start.js'
 import { HOLD_WAIT_MS, setAndReadBack } from './ceilings/hold.js'
 import { SETTABLE, within } from './client-agents.js'
+import { widening } from './kept-picks.js'
 
 /**
  * A model changed away from the desk never lets the agent do more without asking.
@@ -14,6 +15,10 @@ import { SETTABLE, within } from './client-agents.js'
  *
  * A change at the desk is never this one's to judge, and neither is a permission the person grants for good when the
  * agent asks. A yes to one command or one edit grants nothing beyond it.
+ *
+ * All of it is in memory. What outlives the app is the file of what a conversation was last on (`SessionPicks`), so
+ * while a change is watched that file holds the permissions as careful as they stood before it (`kept`). The open that
+ * comes after a restart puts them back, and holds the message where the agent will not have it.
  */
 
 type Address = { readonly runtime: RuntimeId; readonly sessionId: SessionId }
@@ -72,17 +77,30 @@ interface Held {
   tries: number
 }
 
+const watching = (before: readonly ConfigOption[]): Held => ({ before, waiting: new Set(), changed: new Set(), choosing: new Set(), asking: false, turned: false, until: null, grant: null, putting: null, stuck: false, tries: 0 })
+
 const SETTLES_MS = 10_000, ANSWER_MS = 10_000
 /** An agent that loosens its controls each time they are put back is not asked for ever. */
 const TRIES = 5
 
-const permits = (option: ConfigOption): boolean => option.category === '_permissions' || option.category === 'mode'
+const permits = (option: ConfigOption): boolean => option.category === '_permissions' || option.category === 'mode' || option.id === 'mode'
 /** On the value that lets the agent do most, so nothing that comes after it asks less. */
 const widest = (option: ConfigOption): boolean => option.type === 'boolean' ? option.currentValue : option.choices.find(choice => choice.value === option.currentValue)?.risk === 'high'
 /** Known to ask as much as the control can. */
 const asksMost = (option: ConfigOption): boolean => option.type === 'boolean' ? !option.currentValue
   : option.currentValue === option.carefulOrder?.[0] || option.currentValue === option.collaboration?.planValue
 const planning = (option: ConfigOption): boolean => option.type === 'select' && option.collaboration?.planValue === option.currentValue
+
+/** Whether a permission that moved lets the agent do more, judged as the desk judges one it kept. What cannot be told counts as more. */
+const widens = (was: ConfigOption, option: ConfigOption): boolean => {
+  if (option.type !== was.type) return !asksMost(option)
+  if (planning(was)) return true
+  // The value it was on may not be in the new list: its mark is in the old one.
+  const from = option.type === 'select' && was.type === 'select'
+    ? { ...option, currentValue: was.currentValue, choices: [...option.choices, ...was.choices.filter(one => !option.choices.some(choice => choice.value === one.value))] }
+    : { ...option, currentValue: was.currentValue } as ConfigOption
+  return widening(from, option.currentValue, true) !== 'notWider'
+}
 
 /**
  * The controls that let the agent do more than they did. One that went away, or came, with nothing to compare it with
@@ -93,8 +111,13 @@ export const loosened = (before: readonly ConfigOption[], now: readonly ConfigOp
   // The desk's own Approvals stand in for an agent that has not said it has permissions of its own. Once it says so
   // they show how it stood all along, so those are judged by what they are known to do, as a start judges them.
   const declared = !!findOption(before, HOST_APPROVALS_OPTION_ID) && !findOption(now, HOST_APPROVALS_OPTION_ID)
+  const more = new Set(freer(before, now))
   return [...new Set([
-    ...freer(before, now).filter(option => !SETTABLE.has(option.category ?? '') && !planning(option)),
+    ...now.filter(option => {
+      const was = findOption(before, option.id)
+      if (was && was.currentValue !== option.currentValue && (permits(option) || permits(was))) return widens(was, option)
+      return more.has(option) && !SETTABLE.has(option.category ?? '') && !planning(option)
+    }),
     ...now.filter(option => permits(option) && !declared && !findOption(before, option.id) && !asksMost(option)),
     ...before.filter(option => permits(option) && option.id !== HOST_APPROVALS_OPTION_ID && !findOption(now, option.id) && !widest(option)),
   ])]
@@ -138,10 +161,38 @@ const refusal = (why: string): Error => new Error(`This agent may do more withou
 
 export class CarefulChanges {
   readonly #held = new Map<string, Held>()
+  /** Conversations whose model was last changed away from the desk. */
+  readonly #away = new Set<string>()
   readonly #live: (at: Address) => AgentSession | null
   readonly #now: () => number
+  readonly #save: (at: Address) => Promise<void> | void
 
-  constructor(live: (at: Address) => AgentSession | null, now: () => number = Date.now) { this.#live = live; this.#now = now }
+  /** `save` writes down what the conversation is on, with `kept` for its permissions. */
+  constructor(live: (at: Address) => AgentSession | null, now: () => number = Date.now, save: (at: Address) => Promise<void> | void = () => {}) {
+    this.#live = live
+    this.#now = now
+    this.#save = save
+  }
+
+  /**
+   * The conversation's permissions as the next start of the app is to find them: as they stand, but for one that lets
+   * the agent do more since the change, which stays what it was before. Null once no change is watched any more.
+   */
+  kept(at: Address): readonly ConfigOption[] | null {
+    const held = this.#held.get(String(sessionKey(at.runtime, at.sessionId)))
+    if (!held || this.#ended(at, held)) return null
+    const live = this.#live(at), now = live ? standing(live) : held.before, left = new Set(loosened(held.before, now).map(option => option.id))
+    const own = (option: ConfigOption): boolean => permits(option) && option.id !== HOST_APPROVALS_OPTION_ID
+    return [
+      ...now.filter(option => own(option) && !left.has(option.id)),
+      ...held.before.filter(option => own(option) && left.has(option.id)),
+      // One that came with the model stood on nothing before: kept as careful as it is known to go, or not at all.
+      ...now.filter(option => own(option) && left.has(option.id) && !findOption(held.before, option.id)).flatMap(option => {
+        const careful = option.type === 'boolean' ? false : option.carefulOrder?.[0]
+        return careful === undefined ? [] : [{ ...option, currentValue: careful } as ConfigOption]
+      }),
+    ]
+  }
 
   /** Undefined for a conversation that is not open. */
   hold(at: Address): CarefulHold | undefined {
@@ -152,9 +203,13 @@ export class CarefulChanges {
       answered: () => answered,
       options: () => (this.#live(at) ?? live).options(),
       change: async (id, value, set) => {
-        const mine = held ??= this.#begin(at, live), sent: Sent = { id, value, from: current(standing(live), id), at: this.#now() }
-        if (mine.waiting.size === 0) mine.turned = false
+        const mine = held ??= this.#begin(at, live)
+        this.#away.add(String(sessionKey(at.runtime, at.sessionId)))
         mine.asking = true
+        // On the disk before it is sent: the app can be quit before the agent answers.
+        await this.#save(at)
+        const sent: Sent = { id, value, from: current(standing(live), id), at: this.#now() }
+        if (mine.waiting.size === 0) mine.turned = false
         mine.waiting.add(sent)
         const landed = (): void => { if (mine.waiting.delete(sent)) this.#landed(mine, id) }
         try { await set(); landed() } catch (error) {
@@ -175,6 +230,24 @@ export class CarefulChanges {
         return why
       },
     }
+  }
+
+  /** Whether its model was last changed away from the desk. The file of what it was last on says so too. */
+  away(at: Address): boolean { return this.#away.has(String(sessionKey(at.runtime, at.sessionId))) }
+
+  /**
+   * The desk opened the conversation again, and set what it was last on. A model that was changed away from the desk
+   * can loosen as much as it did the first time, so it is watched the same way, from how the conversation stands now,
+   * or from the measure of a change that is not over yet.
+   */
+  opened(at: Address, live: AgentSession, away: boolean): void {
+    const key = String(sessionKey(at.runtime, at.sessionId))
+    if (away) this.#away.add(key)
+    if (!this.#away.has(key)) return
+    const earlier = this.#held.get(key), held = earlier && !this.#ended(at, earlier) ? earlier : watching(standing(live))
+    held.changed.add('model')
+    held.until = null
+    this.#held.set(key, held)
   }
 
   /** Told of every event of an agent. */
@@ -206,8 +279,10 @@ export class CarefulChanges {
    * desk's own, with everything it brings: once the agent took it, the conversation is measured from there.
    */
   choosing(at: Address, id: string, value: OptionValue, settled: Promise<unknown>): void {
-    const held = this.#held.get(String(sessionKey(at.runtime, at.sessionId))), live = held && this.#live(at)
-    if (!held || !live || [...held.waiting].some(sent => sent.id === id && sent.value === value)) return
+    const key = String(sessionKey(at.runtime, at.sessionId)), held = this.#held.get(key), live = this.#live(at)
+    if (!live || held && [...held.waiting].some(sent => sent.id === id && sent.value === value)) return
+    if (this.#away.has(key) && (id === 'model' || findOption(standing(live), id)?.category === 'model')) void settled.then(() => { this.#away.delete(key); return this.#save(at) }).catch(() => {})
+    if (!held) return
     const stood = new Set(loosened(held.before, standing(live)).map(option => option.id))
     const choice: Sent = { id, value, from: current(standing(live), id), at: this.#now(), settled }
     held.choosing.add(choice)
@@ -239,9 +314,9 @@ export class CarefulChanges {
       earlier.tries = 0
       return earlier
     }
-    const held: Held = { before: now, waiting: new Set(), changed: new Set(), choosing: new Set(), asking: false, turned: false, until: null, grant: null, putting: null, stuck: false, tries: 0 }
-    this.#held.set(key, held)
-    return held
+    const fresh = watching(now)
+    this.#held.set(key, fresh)
+    return fresh
   }
 
   #landed(held: Held, id: string): void {
@@ -266,6 +341,7 @@ export class CarefulChanges {
     else held.changed.delete(choice.id)
     held.stuck = left.length > 0
     held.tries = 0
+    void this.#save(at)
   }
 
   /** The agent said where its controls stand. */
@@ -276,12 +352,12 @@ export class CarefulChanges {
     for (const sent of [...held.waiting]) if (current(now, sent.id) !== sent.from) { held.waiting.delete(sent); this.#landed(held, sent.id) }
     // What comes with a choice at the desk is the desk's: it is looked at when the agent has answered that one.
     if ([...held.choosing].some(choice => this.#now() - choice.at < SETTLES_MS) || this.#ended(at, held)) return
-    this.#granted(held, now)
+    this.#granted(at, held, now)
     if (!held.putting && more(held, now).length > 0) void this.#putBack(at, held)
   }
 
   /** What the agent changes on the person's own standing yes is the measure from then on. */
-  #granted(held: Held, now: readonly ConfigOption[]): void {
+  #granted(at: Address, held: Held, now: readonly ConfigOption[]): void {
     const grant = held.grant, given = grant?.given
     if (!grant || !given) return
     if (this.#now() >= given.until) { held.grant = null; return }
@@ -289,6 +365,7 @@ export class CarefulChanges {
     if (moved.length === 0) return
     held.before = [...held.before.filter(one => !moved.some(option => option.id === one.id)), ...moved]
     held.grant = null
+    void this.#save(at)
   }
 
   /** Over once nothing is on its way and either nothing of the phone's change is left or its first turn is well under way. */
@@ -301,7 +378,7 @@ export class CarefulChanges {
   }
 
   #putBack(at: Address, held: Held): Promise<string | null> {
-    return held.putting ??= this.#tryBack(at, held).finally(() => { held.putting = null })
+    return held.putting ??= this.#tryBack(at, held).finally(() => { held.putting = null; void this.#save(at) })
   }
 
   async #tryBack(at: Address, held: Held): Promise<string | null> {

@@ -35,6 +35,10 @@ export const widening = (option: ConfigOption, value: OptionValue, permission: b
   return risk(value) > risk(option.currentValue) ? 'wider' : risk(value) < risk(option.currentValue) ? 'notWider' : 'unknown'
 }
 
+/** A kept pick as its control takes it: the file holds words, and a switch is on or off. */
+export const keptValue = (option: ConfigOption | undefined, value: unknown): unknown =>
+  option?.type === 'boolean' && (value === 'true' || value === 'false') ? value === 'true' : value
+
 /**
  * A conversation read while the desk holds no handle of it, said as its next
  * message will run.
@@ -62,7 +66,7 @@ export const withKeptPicks = <S extends Pick<Session, 'settings' | 'options'>>(
   if (!kept || !session.options) return session
   const place = (option: ConfigOption): OptionValue | undefined => {
     if (!Object.hasOwn(kept, option.id)) return undefined
-    const value = kept[option.id] as OptionValue
+    const value = keptValue(option, kept[option.id]) as OptionValue
     return value === option.currentValue || refused(option, value) || refuseOptionValue(option, value) ? undefined : value
   }
   const isModel = (option: ConfigOption): boolean => option.id === 'model' || option.category === 'model'

@@ -11,6 +11,7 @@ import { createInterface } from 'node:readline'
 //            for which it says where it stands each time it is told
 //   models   what each next conversation runs, for an agent that lists its models
 //   moves    what its permissions go to with a model, which it says only a while after it said yes
+//   loads    it can open a conversation again, on what a new one opens on: it keeps nothing of it
 const agent = () => JSON.parse(readFileSync(process.env.AGENT_FILE, 'utf8'))
 const log = entry => appendFileSync(process.env.AGENT_LOG, `${JSON.stringify(entry)}\n`)
 const reply = (id, result) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`)
@@ -31,7 +32,7 @@ const optionsOf = value => value === null ? [] : agent().plain === 'switch' ? sw
 }]
 createInterface({ input: process.stdin }).on('line', line => {
   const { id, method, params } = JSON.parse(line)
-  if (method === 'initialize') reply(id, { protocolVersion: 1, agentInfo: { name: 'Own settings', version: '1' }, agentCapabilities: { sessionCapabilities: { close: {} } }, authMethods: [] })
+  if (method === 'initialize') reply(id, { protocolVersion: 1, agentInfo: { name: 'Own settings', version: '1' }, agentCapabilities: { ...(agent().loads ? { loadSession: true } : {}), sessionCapabilities: { close: {} } }, authMethods: [] })
   else if (method === 'session/new') {
     const sessionId = `own-${sessions.size + 1}`
     const { opens: elsewhere, home, plain, models } = agent(), opens = params.cwd === homedir() ? home ?? elsewhere : elsewhere
@@ -40,6 +41,11 @@ createInterface({ input: process.stdin }).on('line', line => {
     if (plain === 'native') return reply(id, { sessionId, modes: { currentModeId: opens, availableModes: modes } })
     reply(id, { sessionId, configOptions: optionsOf(opens), ...(models ? { models: { currentModelId: models[opened++ % models.length],
       availableModels: [...new Set(models)].map(modelId => ({ modelId, name: modelId })) } } : {}) })
+  } else if (method === 'session/load') {
+    const { opens, models } = agent()
+    sessions.set(params.sessionId, opens)
+    log({ load: params.sessionId })
+    reply(id, { configOptions: optionsOf(opens), models: { currentModelId: models[0], availableModels: [...new Set(models)].map(modelId => ({ modelId, name: modelId })) } })
   } else if (method === 'session/set_config_option') {
     const takes = ignored >= (agent().ignores ?? 0)
     if (takes) sessions.set(params.sessionId, params.value === true ? 'up' : params.value); else ignored++
