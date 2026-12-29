@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import {
-  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, isSignInRefusal, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges, type ConfigOption,
+  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, isSignInRefusal, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type Approval, type BriefMode, type BriefRequest, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges, type ConfigOption,
   type HostParams, type RuntimeInfo, type Session,
 } from '@harnessdesk/protocol'
 import { availableModels, openedOtherwise, runningOf } from '../agent-seating.js'
@@ -25,6 +25,9 @@ import { sessionCheckout } from './walkthrough.js'
 const NAME_MS = 3_000
 /** What a program reads in one answer. A phone draws ten times this; a model has to read every line of it. */
 const CHANGES_BYTES = 96 * 1024
+/** How much of one request's words a program is told, and of how many requests at once. */
+const REQUEST_CHARS = 500
+const REQUESTS_TOLD = 32
 
 function refused(message: string): never {
   throw Object.assign(new Error(message), { wireCode: 'refused' })
@@ -161,21 +164,54 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   return receipt
 }
 
+/** A request's own words, as the agent put them. Null when they are the person's alone. */
+function requestWords(request: Approval): string | null {
+  switch (request.type) {
+    case 'command': return request.kind === 'stdin' ? `${request.input ?? ''}\ntyped into: ${request.command}` : request.command
+    case 'fileChange': return request.changes.map(change => change.path).join('\n') || (request.grantRoot ?? request.reason ?? null)
+    // A saved sign-in's card names the account it signs in as.
+    case 'permission': return request.browser?.kind === 'signIn' ? null
+      : [request.command ?? request.summary, ...(request.changes ?? []).map(change => change.path)].join('\n')
+    case 'userInput': return request.questions.map(({ question, options }) =>
+      options.length ? `${question} (${options.map(option => option.label).join(' / ')})` : question).join('\n')
+    case 'elicitation': return request.message
+  }
+}
+
+/**
+ * One request as it is told. The words come from an agent, so they are cleaned, and the whole of them is checked
+ * before they are cut. The id is the desk's own, of this one asking: an agent may use a request's id again.
+ */
+function toldRequest(request: Approval): BriefRequest {
+  const id = createHash('sha256').update(JSON.stringify([request.id, request.requestedAt])).digest('hex').slice(0, 16)
+  const words = requestWords(request) ?? ''
+  const clean = terminalText(words, true).trim()
+  if (!clean || holdsSecret(words) || holdsSecret(clean)) return { id, kind: request.type }
+  const letters = [...clean]
+  return { id, kind: request.type, text: letters.length > REQUEST_CHARS ? `${letters.slice(0, REQUEST_CHARS - 1).join('')}…` : clean }
+}
+
 async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise<BriefResult> {
   const { turn: id, ...receipt } = lookup(ctx, params.run)
   const { runtime, sessionId } = receipt
   const current = () => ctx.registry.get(runtime, sessionId)
   const retained = current()?.session.turns.some(turn => turn.id === id) ? undefined : await ctx.transcripts.recover(runtime, sessionId)
+  // What this caller has been told of already: it ends no wait of theirs again.
+  const seen = new Set(params.seen)
   const snapshot = (expired = false): BriefResult => {
     const record = current()
     const session: Session | null | undefined = record?.session.turns.some(turn => turn.id === id) ? record.session : retained
     const turn = session?.turns.find(one => one.id === id)
-    const requests = [...(record?.approvals.values() ?? [])].filter(request =>
-      request.turnId ? request.turnId === id : turn && record?.running.has(turn.id))
+    const open = [...(record?.approvals.values() ?? [])].filter(request =>
+      request.turnId ? request.turnId === id : turn && record?.running.has(turn.id)).slice(0, REQUESTS_TOLD)
+    const requests = open.map(toldRequest)
+    const untold = open.filter((_request, index) => !seen.has(requests[index]!.id))
     const outcome = turn && turnWasStopped(turn) ? 'stopped' : turn?.status === 'failed' ? 'failed'
       : turn?.status === 'completed' ? 'finished'
-      : requests.some(request => request.type === 'userInput' || request.type === 'elicitation') ? 'asked'
-      : requests.length ? 'blocked' : !record?.live ? 'stopped' : expired ? 'timedOut' : null
+      : untold.some(request => request.type === 'userInput' || request.type === 'elicitation') ? 'asked'
+      : untold.length ? 'blocked' : !record?.live ? 'stopped' : expired ? 'timedOut' : null
+    // A turn that has ended asks for nothing more, whatever is still on the person's screen.
+    const stands = outcome !== 'finished' && outcome !== 'failed' && outcome !== 'stopped'
     const message = turn?.items.findLast(item => item.type === 'assistantMessage')
     const paths = turn?.items.flatMap(item => {
       // A write that reported failure still left its files (#2525); a pending or declined one did not.
@@ -187,7 +223,7 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
     }) ?? []
     const agent = turn?.error?.code === 'auth' ? ctx.runtimes.get(runtime) : null
     return {
-      findings: [], ...receipt, outcome, lastMessage: message ? terminalText(message.text, true) : null,
+      findings: [], ...receipt, outcome, ...(stands && requests.length ? { requests } : {}), lastMessage: message ? terminalText(message.text, true) : null,
       filesChanged: [...new Set(paths)],
       servers: ctx.servers.merge(receipt, []).flatMap(task => task.state === 'running' && task.server ? [task.server] : []),
       ...(session?.usage ? { usage: session.usage } : {}),

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { asSignInRefusal, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
+import { approvalId, asSignInRefusal, type Approval, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 
 import { openClientDoor } from '../src/client-door.js'
 import { refuseAssistantOption, signedInOf, standsWide } from '../src/client-agents.js'
@@ -552,4 +552,92 @@ test('the day’s number holds for tasks', async t => {
   const peer = await assistant({ start: true })
   ok(await peer.call('brief/start', { brief: 'One', cwd: work }))
   assert.equal((await peer.call('brief/start', { brief: 'Two', cwd: work })).error?.code, 'mcpDailyCap')
+})
+
+/** A task an assistant handed out, with a second connection to wait on: a waiting call holds its own connection. */
+const handedOut = async (t: TestContext) => {
+  const r = await rig(t)
+  await r.host.call('workspace/open', { path: r.work })
+  const peer = await r.assistant({ start: true }), reader = await r.assistant()
+  const { run } = ok(await peer.call('brief/start', { brief: 'Fix it', cwd: r.work }))
+  const { session } = r.agent.opened[0]!
+  const read = async (more: object = {}, on = reader) => ok(await on.call('brief/read', { run, ...more }))
+  /** A wait that has to be seen still waiting: a window that proves nothing arrives stays short. */
+  const waiting = async (seen: readonly string[], on = reader) => {
+    let done: any
+    const answer = read({ wait: true, seen }, on).then(result => done = result)
+    await new Promise(resolve => setTimeout(resolve, 150))
+    assert.equal(done, undefined, `the wait ended with nothing new: ${JSON.stringify(done)}`)
+    return { answer }
+  }
+  return { ...r, run, session, read, waiting, other: peer }
+}
+const told = (result: any) => (result.requests ?? []).map((one: any) => [one.kind, one.text])
+
+test('a task that asks says what it asks, and a wait that was told of it waits for something new', async t => {
+  const { session, read, waiting, assistant } = await handedOut(t)
+  void session.askApproval(approvalId('ask-1')).catch(() => {})
+  const first = await read({ wait: true })
+  assert.equal(first.outcome, 'blocked')
+  assert.deepEqual(told(first), [['command', 'rm -rf build']])
+  const seen = first.requests.map((one: any) => one.id)
+
+  // Told once: the next wait does not end on it again, and at its time limit still says it stands.
+  const timed = await read({ wait: true, seen, timeoutMs: 100 })
+  assert.equal(timed.outcome, 'timedOut')
+  assert.deepEqual(told(timed), [['command', 'rm -rf build']])
+  // Another caller has been told nothing, so nothing is hidden from it.
+  const second = await assistant()
+  assert.equal((await read({ wait: true }, second)).outcome, 'blocked')
+
+  // A request this caller has not been told of ends its wait, with every one still open.
+  const held = await waiting(seen)
+  void session.askQuestion(approvalId('ask-2'), 'Which one?', [{ id: 'a', label: 'The first' }, { id: 'b', label: 'The second' }]).catch(() => {})
+  const next = await held.answer
+  assert.equal(next.outcome, 'asked')
+  assert.deepEqual(told(next), [['command', 'rm -rf build'], ['userInput', 'Which one? (The first / The second)']])
+
+  // Answered, the request is gone and the turn goes on: the wait ends with the turn.
+  const both = next.requests.map((one: any) => one.id)
+  const rest = await waiting(both)
+  await session.respondToApproval(approvalId('ask-2'), { type: 'cancel' })
+  session.answer('Done.')
+  const done = await rest.answer
+  assert.deepEqual([done.outcome, done.lastMessage, done.requests], ['finished', 'Done.', undefined])
+})
+
+test('a task whose agent goes on while a request stands ends when its turn ends', async t => {
+  const { session, read, waiting } = await handedOut(t)
+  void session.askApproval(approvalId('ask-1')).catch(() => {})
+  const first = await read({ wait: true })
+  const held = await waiting(first.requests.map((one: any) => one.id))
+  session.answer('Went another way.')
+  const done = await held.answer
+  assert.deepEqual([done.outcome, done.lastMessage], ['finished', 'Went another way.'])
+})
+
+test('what a request says is cleaned, cut and checked for a secret, and one that may not be told is named by its kind', async t => {
+  const { agent, session, read } = await handedOut(t)
+  const base = { sessionId: session.id, requestedAt: 1, options: [] }
+  const ask = (id: string, approval: object) => agent.emit({ type: 'approval/requested', approval: { ...base, id: approvalId(id), ...approval } as unknown as Approval })
+  ask('dirty', { type: 'command', command: '\u001b]0;title\u0007echo \u001b[31mred\u001b[0m\u0000', cwd: '/w', actions: [] })
+  ask('long', { type: 'permission', summary: 'a'.repeat(5_000) })
+  ask('key', { type: 'command', command: 'API_KEY=abcd1234efgh ./send', cwd: '/w', actions: [] })
+  // A secret past the cut is still one: the whole of the words is checked.
+  ask('late', { type: 'permission', summary: `${'a '.repeat(1_000)}API_KEY=abcd1234efgh` })
+  // A saved sign-in's card names the person's account.
+  ask('account', { type: 'permission', summary: 'Sign in to example.com as dev@example.com?', browser: { kind: 'signIn', site: 'example.com', username: 'dev@example.com' } })
+  ask('files', { type: 'fileChange', changes: [{ path: '/w/a.txt', diff: '', kind: { type: 'update' } }, { path: '/w/b.txt', diff: '', kind: { type: 'add' } }] })
+  const result = await read()
+  assert.deepEqual(told(result), [
+    ['command', 'echo red'], ['permission', `${'a'.repeat(499)}…`], ['command', undefined], ['permission', undefined], ['permission', undefined],
+    ['fileChange', '/w/a.txt\n/w/b.txt'],
+  ])
+  assert.doesNotMatch(JSON.stringify(result), /abcd1234efgh|dev@example\.com/)
+  // The ids are the desk's own, never the agent's words.
+  for (const { id } of result.requests) assert.match(id, /^[0-9a-f]{16}$/)
+
+  // Withdrawn or run out, a request is gone from the next answer.
+  agent.emit({ type: 'approval/resolved', sessionId: session.id, approvalId: approvalId('dirty'), resolution: { outcome: 'expired' } })
+  assert.equal((await read()).requests.length, 5)
 })

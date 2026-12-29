@@ -2935,6 +2935,15 @@ the source filled in and a line saying an assistant asked. Nothing is read until
 Continue, and the person installs it or not. A plugin an assistant turns on or
 off changes in Settings › Plugins at once.
 
+**A task an assistant handed out asks you something.** Nothing new is drawn:
+the request is the usual card in that task's conversation. The assistant's wait
+is told what it asks (the command, the files, the question with its choices, in
+the agent's own words, cut to 500 characters) so it can tell you, and only you
+can answer, in HarnessDesk. Words that look like they hold a password, a key or
+a token are left out, and so is a saved sign-in's card, which names your
+account: the assistant then has the kind of request alone. It waits on and is
+not told the same request twice, so it is still there when the work ends.
+
 **Settings › Permissions › Local clients** has one switch, **Let command-line
 clients answer for me**, off by default. Its hover title includes other local
 clients. The per-desk preference `clientsMayAnswer` grants the `answer` tier

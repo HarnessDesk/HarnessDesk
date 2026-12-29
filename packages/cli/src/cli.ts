@@ -27,6 +27,8 @@ interface Arguments {
   brief?: string
   task?: string
   set?: string[]
+  /** `run wait` only: ids of a task's requests this caller has been told of. */
+  seen?: string[]
   briefSeat?: FlowSeat
   cwd?: string
   mode?: BriefMode
@@ -336,7 +338,7 @@ export const COMMANDS = [
       { flag: '--timeout', value: 'SECONDS', description: 'Limit the wait as in `run wait`. The turn keeps running if the wait expires. Requires `--wait`.' },
       YES_OPTION,
     ],
-    json: 'Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (the paths the agent reported; `run changes` has what changed), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.',
+    json: 'Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (the paths the agent reported; `run changes` has what changed), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`; `requests` then says what is asked, each with an `id`, its `kind` and, unless it is not to be passed on, `text`, the agent’s own words cleaned and cut short. Tell the person what is asked: the answer is theirs, in HarnessDesk. Message wording never determines the outcome.',
     exits: { 0: 'Started, or finished with `--wait`.', 2: 'Invalid flags or no terminal and no `--yes`.', 4: 'You declined or the desk refused the start.', 5: '`asked` or `blocked`.', 7: '`stopped` or `failed`.', 8: '`timedOut`.' },
   },
   {
@@ -371,12 +373,13 @@ export const COMMANDS = [
     },
   },
   {
-    name: 'run wait', tier: 'read', methods: ['brief/read', 'client/subscribe', 'flow/execution'], flags: ['target', 'timeout'], execute: waitRun,
-    usage: 'run wait <run> [--timeout SECONDS]',
-    description: 'Waits for a run to end and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, the command asks the desk to look once before deciding. A script can push the named branch, open its pull request and call `run wait` again. If the desk sees the required pull request state at the reviewed revision, the command keeps waiting until the next stop. If the run still needs you after the look, it exits 5. The desk also checks pull request waits on its own about once a minute. CI waits for a result and keeps the command waiting.',
+    name: 'run wait', tier: 'read', methods: ['brief/read', 'client/subscribe', 'flow/execution'], flags: ['target', 'timeout', 'seen'], execute: waitRun,
+    usage: 'run wait <run> [--timeout SECONDS] [--seen ID]',
+    description: 'Waits for a run to end and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. After telling the person what a brief asks, call `run wait` again right away with `--seen` and each id in `requests`: it then waits until something new happens, which is a request you have not been told of, the end of the turn or the time limit. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, the command asks the desk to look once before deciding. A script can push the named branch, open its pull request and call `run wait` again. If the desk sees the required pull request state at the reviewed revision, the command keeps waiting until the next stop. If the run still needs you after the look, it exits 5. The desk also checks pull request waits on its own about once a minute. CI waits for a result and keeps the command waiting.',
     arguments: [RUN_ARGUMENT],
-    options: [{ flag: '--timeout', value: 'SECONDS', description: 'Give up after this many seconds, counted from when the command starts, and exit 8. Accepts finite numbers from 0 through 2147483.647; leave it out to wait without a deadline.' }],
-    json: 'For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none. A run that was stopped also has `end`, which says who stopped it, as `run show` prints it.',
+    options: [{ flag: '--timeout', value: 'SECONDS', description: 'Give up after this many seconds, counted from when the command starts, and exit 8. Accepts finite numbers from 0 through 2147483.647; leave it out to wait without a deadline.' },
+      { flag: '--seen', value: 'ID', description: 'A brief only. The id of a request in `requests` that you have been told of, so that it does not end this wait again. Repeat it for each one. It answers nothing and changes nothing for anyone else.' }],
+    json: 'For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first with nothing asked. If a request still stands at the deadline, the result has `outcome` `timedOut` and `requests`. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none. A run that was stopped also has `end`, which says who stopped it, as `run show` prints it.',
     exits: {
       0: 'The run settled.',
       5: 'The run needs a person to act on a card, question, tool approval or evidence.',
@@ -454,7 +457,7 @@ export const COMMANDS = [
   {
     name: 'waiting', tier: 'read', methods: ['client/subscribe', 'flow/person-card'], flags: ['watch'], execute: waiting,
     usage: 'waiting [--watch]',
-    description: 'Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. Person cards show the same choices and answer instructions as `card show`. Answer approvals and questions in the app. Each item has an id that stays the same, and clears under the same id.',
+    description: 'Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. Person cards show the same choices and answer instructions as `card show`. Answer approvals and questions in the app. What a brief asks is not listed here: `run wait` says it. Each item has an id that stays the same, and clears under the same id.',
     arguments: [],
     options: [{ flag: '--watch', description: 'Keep going: print `waiting` and `waiting.cleared` events, between `hello` and `end`, until interrupted.' }],
     json: 'A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`card`, `question`, `approval` or `run`), `card` or `seat`, and `summary`. Evidence waits include `run` and person cards include `decision`. With `--watch`, one event per line.',
@@ -588,10 +591,10 @@ function usage(reason: string): never { throw new UsageError(`Usage: ${sanitizeH
 const OPTIONAL_TARGET = new Set(['plugin check', 'plugin pack', 'plugin dev', 'plugin inspect'])
 export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
 /** Flags that may be given more than once. */
-const repeated = new Set(['input', 'seat', 'set'])
+const repeated = new Set(['input', 'seat', 'set', 'seen'])
 const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats', 'start', 'settings'])
 /** Every flag's spelling, and the key the parser stores it under. */
-export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--folder': 'folder', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings', '--arguments': 'arguments' }
+export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--folder': 'folder', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings', '--arguments': 'arguments', '--seen': 'seen' }
 
 /** `--set model=x --set effort=high` as the settings it names. */
 function settingsOf(pairs: readonly string[]): Record<string, string> {
@@ -1780,6 +1783,8 @@ function parsedSeat(spec: string): FlowSeat {
   return seat
 }
 
+/** How long past a wait's own time limit the desk has to say how it stands. */
+const DESK_ANSWER_MS = 2_000
 const briefExit = { finished: 0, asked: 5, blocked: 5, stopped: 7, failed: 7, timedOut: 8 } as const
 
 function briefUsage(usage: SessionUsage): string {
@@ -1792,6 +1797,7 @@ function briefUsage(usage: SessionUsage): string {
 async function printBrief(args: Arguments, io: CommandIo, result: HostResult<'brief/start'> | BriefResult | { run: string; outcome: 'timedOut' }) {
   output(io, args, result, () => {
     line(io, [result.run, 'outcome' in result ? result.outcome ?? 'running' : undefined, 'commit' in result ? result.commit : undefined])
+    if ('requests' in result) for (const request of result.requests ?? []) line(io, ['Asks', request.id, request.kind, request.text?.replaceAll('\n', ' · ')])
     if ('lastMessage' in result) {
       if (result.lastMessage) io.out(terminalText(result.lastMessage, true) + '\n')
       if (result.error) line(io, ['Error', result.error])
@@ -1818,14 +1824,18 @@ async function readBrief(args: Arguments, io: CommandIo, run: string, wait: bool
   }
   const release = onInterrupt(io, () => cancel(130), () => cancel(143))
   const timeoutMs = wait && args.timeout !== undefined ? Number(args.timeout) * 1000 : undefined
-  const timeout = timeoutMs === undefined ? undefined : setTimeout(() => cancel(8), timeoutMs)
+  const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs
+  let timeout = timeoutMs === undefined ? undefined : setTimeout(() => cancel(8), timeoutMs)
   const read = async () => {
     client ??= await open(args, io, undefined, undefined, transport => {
       pending = transport
       if (ended !== undefined) transport.close()
     }, { signal: connection.signal })
     if (ended !== undefined) { if (!started) client.close(); return ended }
-    return await client.call('brief/read', { run, wait }, { deadlineMs: 2_147_483_647 })
+    // The desk ends the wait itself, so that its answer says what still stands; this timer is then for a desk that does not answer.
+    const left = deadline === undefined ? undefined : Math.max(0, deadline - Date.now())
+    if (left !== undefined) { clearTimeout(timeout); timeout = setTimeout(() => cancel(8), Math.min(left + DESK_ANSWER_MS, 2_147_483_647)) }
+    return await client.call('brief/read', { run, wait, ...(left === undefined ? {} : { timeoutMs: left }), ...(args.seen ? { seen: args.seen } : {}) }, { deadlineMs: 2_147_483_647 })
   }
   try {
     const result = await Promise.race([boundary, read()])
@@ -1833,7 +1843,8 @@ async function readBrief(args: Arguments, io: CommandIo, run: string, wait: bool
       if (result === 8) await printBrief(args, io, { run, outcome: 'timedOut' })
       return result
     }
-    await printBrief(args, io, result)
+    // A wait that ran out with nothing asked says no more than that it did.
+    await printBrief(args, io, result.outcome === 'timedOut' && !result.requests ? { run, outcome: 'timedOut' } : result)
     return wait && result.outcome ? briefExit[result.outcome] : 0
   } finally {
     clearTimeout(timeout)

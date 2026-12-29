@@ -28,7 +28,7 @@ const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: re
   ['run_show', 'read', ['run'], ['run']],
   ['run_changes', 'read', ['run'], ['run']],
   ['run_stop', 'run', ['run', 'reason'], ['run', 'reason']],
-  ['run_wait', 'read', ['run', 'timeout'], ['run']],
+  ['run_wait', 'read', ['run', 'timeout', 'seen'], ['run']],
   ['library_list', 'read', ['project', 'kind', 'issues'], []],
   ['library_show', 'read', ['name', 'project', 'kind', 'text'], ['name']],
   ['card_show', 'read', ['team', 'card'], ['team', 'card']],

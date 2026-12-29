@@ -134,8 +134,18 @@ test('an assistant finds an agent, sets its model, hands it a task, reads what c
   const asks = await answered('run_start', { task: 'And another', cwd: project.path, seat: 'tuned' })
   void agent.opened[1]!.session.askApproval(approvalId('ask-1')).catch(() => {})
   const held = await answered('run_wait', { run: asks.run, timeout: 60 })
-  assert.deepEqual([held.ended, held.outcome, held.next], ['needsPerson', 'blocked',
-    'The agent asks to be allowed something. Ask the person to answer it in HarnessDesk, then call run_wait again.'])
+  assert.deepEqual([held.ended, held.outcome], ['needsPerson', 'blocked'])
+  assert.deepEqual(held.requests.map((one: any) => [one.kind, one.text]), [['command', 'rm -rf build']])
+  const seen = held.requests.map((one: any) => one.id)
+  assert.equal(held.next, `The agent asks to be allowed something. Tell the person what requests says is asked, and that they answer it in HarnessDesk. Then call run_wait again right away with seen ${JSON.stringify(seen)}: it waits until something new happens.`)
+  // Told once, the next wait waits: it ends at its time limit, and still says the request stands.
+  const still = await answered('run_wait', { run: asks.run, timeout: 1, seen })
+  assert.deepEqual([still.ended, still.requests.map((one: any) => one.id)], ['timeout', seen])
+  assert.equal(still.next, `It has not ended yet, and it still waits for the person to answer what requests says. Call run_wait again with seen ${JSON.stringify(seen)}.`)
+  // The agent goes on without the answer: the same kind of wait ends when its turn does.
+  const after = answered('run_wait', { run: asks.run, timeout: 60, seen })
+  agent.opened[1]!.session.answer('Went another way.')
+  assert.deepEqual([(await after).ended, (await after).lastMessage], ['settled', 'Went another way.'])
   assert.equal((await h.host.call('app/mcpStarts/get', {}) as McpStartsView).started, 2)
 
   assert.deepEqual((await answered('plugins')).plugins.map((one: any) => [one.id, one.enabled, one.tools]), [['counter', true, 1]])

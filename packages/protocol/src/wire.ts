@@ -21,7 +21,7 @@ import type { ClientAgent, ClientAgentDetail, ClientProject, ClientRunChanges } 
 import type { ClientPlugin, ClientPluginAnswer, ClientPluginDetail } from './client-plugins.js'
 import type { ClientTier, ClientTopic, FlowExecutionSummary, McpStartsView } from './client-surface.js'
 import type { AgentEntry, AgentEntrySelection, AgentOrigin, CeilingUpdate, MachineSeating, SeatPlan } from './agent.js'
-import type { ApprovalDecision } from './approval.js'
+import type { ApprovalDecision, ApprovalType } from './approval.js'
 import type { CapabilityGrant, GrantView } from './grant.js'
 import type {
   AgentFieldEdit,
@@ -1148,10 +1148,21 @@ export interface BriefRunSummary {
   readonly startedAt: number
 }
 
+/** One open request of a task's turn, as whoever reads the task is told of it. Answering it stays the person's. */
+export interface BriefRequest {
+  /** The desk's own name for this one asking: handed back in `seen`, so that a wait does not end on it again. */
+  readonly id: string
+  readonly kind: ApprovalType
+  /** The agent's own words, cleaned and cut short. Absent when they are not to be passed on. */
+  readonly text?: string
+}
+
 export interface BriefResult extends BriefRun {
   readonly findings: readonly import('./findings.js').PlayFinding[]
   /** Null only for an observation of a turn still in progress. */
   readonly outcome: 'finished' | 'blocked' | 'asked' | 'failed' | 'timedOut' | 'stopped' | null
+  /** What the turn is asking the person for while it has not ended. Absent when it asks for nothing. */
+  readonly requests?: readonly BriefRequest[]
   readonly lastMessage: string | null
   readonly filesChanged: readonly string[]
   readonly servers: readonly NonNullable<BackgroundTask['server']>[]
@@ -1178,7 +1189,11 @@ export interface HostMethods {
   'brief/stop': { params: { readonly run: string }; result: BriefResult }
   /** What changed in the brief's folder since it began, cut to a size a program can read. */
   'brief/changes': { params: { readonly run: string }; result: ClientRunChanges }
-  'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number }; result: BriefResult }
+  /**
+   * With `wait`, a request named in `seen` does not end the wait: it ends for one that is not, or when the turn
+   * ends. The desk keeps nothing about who was told what, so one caller's `seen` hides nothing from another.
+   */
+  'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number; readonly seen?: readonly string[] }; result: BriefResult }
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/recoverStorage': { params: Record<string, never>; result: HarnessDeskAccountStatus }

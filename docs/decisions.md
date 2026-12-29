@@ -13014,3 +13014,15 @@ A request for approval comes up by itself, above the box a person is typing in o
 - **Declining and Cancel wait like allowing.** They answer too, and so do a question's choices. What only opens something to read or a question of its own does not answer and does not wait.
 - **What it costs.** An answer that keeps moving takes no press until it holds still: the Lead's result card in its thread, while something under it is still arriving. A card that holds still beside or below streaming words is not held up. The cards are looked at ten times a second; ten of them measured about 3 ms of work a second and no extra layout.
 - **Not covered:** the Lead's quick replies, and composer lines that are not one of the questions above (taking a chat over or handing it back, for one).
+
+## A task that asks is told in its wait, once — 2026-12-28
+
+An assistant hands out a task and waits on it. When the agent asked to be allowed something, `run_wait` said only that it asked, and every further wait answered the same at once, for as long as the request stood. So the assistant stopped and asked the person to report back, and when the work then finished nobody told them: what was handed out was dropped by the one who was to follow it (#2976, #2977).
+
+- **The wait says what is asked.** `brief/read` answers with `requests`: each open request of that turn, its kind and the agent's own words. They are cleaned as a last message is, checked for a secret as a task's changes are, whole and before they are cut to 500 characters, and left out when they fail: the kind alone is then named. A saved sign-in's card names the account, so it is always the kind alone.
+- **The caller says what it was told.** Each request has an id, and a wait that is handed it back in `seen` does not end on it again. It ends for a request not in the list, for the end of the turn, or at its time limit, which still lists what stands. The desk keeps nothing about who was told what, so one caller cannot hide a request from another, and a caller that sends no `seen` is answered as before. Rejected: the desk remembering what each connection was told (the command line opens one for every call, and two helpers of one assistant share a name), and the MCP server remembering it (two waits through one server would hide from each other).
+- **The id is the desk's own**, of one asking: the agent's id and the time it asked, digested. An agent's id is its own words, and it may use one again.
+- **Nothing here answers.** No method, scope or permission is new. The words are read where the task is read, and the answer stays the person's, in the app.
+- **`waiting` still lists Teams only.** It shows a conversation's requests to whoever reads it only where that conversation is a Team's Seat, which is what keeps the person's own chats out. A task is followed by its wait, and both help texts now say so. Listing tasks there is a separate change to what `waiting` covers.
+- **What it does not do.** The window's own line for such a task, and an agent asking several times where once would do, are untouched.
+

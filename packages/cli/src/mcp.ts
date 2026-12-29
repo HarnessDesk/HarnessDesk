@@ -58,11 +58,18 @@ const WAIT_ENDINGS: Readonly<Record<number, string>> = { 0: 'settled', 5: 'needs
 
 /** What to do after a wait that ended before the work did. The answer to an agent is the person's, never the caller's. */
 function afterWait(ended: string, value: Readonly<Record<string, unknown>> | null): string | undefined {
-  if (ended === 'timeout') return 'It has not ended yet. Call run_wait again.'
+  // What a task asks, to be handed back so that the next wait does not end on it again.
+  const asked = Array.isArray(value?.['requests']) ? (value['requests'] as readonly { readonly id: string }[]).map(one => one.id) : []
+  const seen = asked.length ? `seen ${JSON.stringify(asked)}` : null
+  if (ended === 'timeout') {
+    return seen ? `It has not ended yet, and it still waits for the person to answer what requests says. Call run_wait again with ${seen}.`
+      : 'It has not ended yet. Call run_wait again.'
+  }
   if (ended !== 'needsPerson') return undefined
   const what = value?.['outcome'] === 'asked' ? 'The agent has a question.' : value?.['outcome'] === 'blocked' ? 'The agent asks to be allowed something.' : null
-  return what ? `${what} Ask the person to answer it in HarnessDesk, then call run_wait again.`
-    : 'The Flow needs the person: reason says what for. Tell them, and call run_wait again once it is done.'
+  if (!what) return 'The Flow needs the person: reason says what for. Tell them, and call run_wait again once it is done.'
+  return seen ? `${what} Tell the person what requests says is asked, and that they answer it in HarnessDesk. Then call run_wait again right away with ${seen}: it waits until something new happens.`
+    : `${what} Ask the person to answer it in HarnessDesk, then call run_wait again.`
 }
 
 interface Message { readonly id?: string | number | null; readonly method?: string; readonly params?: Record<string, unknown> }
