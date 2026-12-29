@@ -388,7 +388,7 @@ import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey, type CarryOnAccount } from './carry-on/incidents.js'
 import { asksThePerson, isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
-import { widens, withKeptPicks } from './kept-picks.js'
+import { widens, withKeptPicks, type UnplacedPicks } from './kept-picks.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
@@ -5209,6 +5209,13 @@ export class Host {
       const label = option.choices.find(choice => choice.value === option.currentValue)?.label
       if (label) labels[option.id] = label
     }
+    // A permission that could not be put back is still the one the conversation was left on, until the person settles it.
+    for (const [optionId, held] of this.#unplacedPicks.get(recordKey(record))?.permissions ?? []) {
+      picks[optionId] = held.value
+      categories[optionId] = 'mode'
+      if (held.label) labels[optionId] = held.label
+      else delete labels[optionId]
+    }
     void this.#lastPicks.set(record.runtime, record.session.id, { picks, labels, categories }).catch(error =>
       this.#logger.warn('the picks a turn ran on could not be saved', { runtime: record.runtime, error: String(error) }))
   }
@@ -9134,7 +9141,7 @@ export class Host {
           // A choice made after the last turn is the conversation's after a restart too, and it settles a kept one that had no place.
           const set = this.registry.get(runtime, params.sessionId)
           const chose = set?.live?.options().find(one => one.id === params.optionId)
-          if (chose && (chose.id === 'model' || chose.category === 'model' || isSwitchPermission(chose))) this.#unplacedPicks.delete(recordKey(set!))
+          if (chose && set) this.#settleUnplaced(recordKey(set), chose)
           if (set?.live && params.optionId !== HOST_APPROVALS_OPTION_ID) this.#rememberPicks(set)
           // A permission that is changed may be one the hold read the limits back with: where the conversation stores limits and has
           // been held, they are held again on its handle, and every window is told how they are held now.
@@ -14289,18 +14296,32 @@ export class Host {
   }
 
   /**
-   * Conversations whose kept permission had no place when they were opened again, with the words for it. The next
-   * message does not go out on something else in silence: it is refused once with these words, and the person chooses, or
-   * sends again to go on as the conversation stands.
+   * Conversations whose kept model or permission had no place when they were opened again. The next message does not go out
+   * on something else in silence: it is refused once with the words, and goes when the person sends again, which is their
+   * word that the conversation may go on as it stands. Until then the hold stands, whatever else is set meanwhile:
+   * - a model that had no place is settled only by a choice of a model;
+   * - a permission is settled only by a choice of that same control, or of any permission where its control is gone;
+   * - the permission the desk kept stays the one in its file (`#rememberPicks`), so that quitting before the next message
+   *   cannot make the agent's own, perhaps wider, permission the remembered one with nobody told.
    */
-  readonly #unplacedPicks = new Map<string, string>()
+  readonly #unplacedPicks = new Map<string, UnplacedPicks>()
 
-  /** Refuses a message once where the conversation is not on what was chosen for it (`#unplacedPicks`). The Lead's own workers are not held: nobody is there to choose. */
+  /** A choice the person made of `chose` settles the part of a hold it answers, and nothing else of it. */
+  #settleUnplaced(key: string, chose: ConfigOption): void {
+    const held = this.#unplacedPicks.get(key)
+    if (!held) return
+    if (chose.id === 'model' || chose.category === 'model') delete held.model
+    if (isSwitchPermission(chose)) for (const [optionId, one] of held.permissions) if (optionId === chose.id || one.gone) held.permissions.delete(optionId)
+    if (held.model === undefined && held.permissions.size === 0) this.#unplacedPicks.delete(key)
+  }
+
+  /** Refuses a message once where the conversation is not on what was chosen for it (`#unplacedPicks`); the next one goes. The Lead's own workers are not held: nobody is there to choose. */
   #refuseUnplacedPick(record: SessionRecord): void {
-    const key = recordKey(record), words = this.#unplacedPicks.get(key)
-    if (words === undefined) return
-    this.#unplacedPicks.delete(key)
-    if (this.#leadOwnsWorker?.(String(record.runtime), String(record.session.id), false)) return
+    const key = recordKey(record), held = this.#unplacedPicks.get(key)
+    if (!held) return
+    if (held.said || this.#leadOwnsWorker?.(String(record.runtime), String(record.session.id), false)) { this.#unplacedPicks.delete(key); return }
+    held.said = true
+    const words = [...(held.model !== undefined ? [held.model] : []), ...[...held.permissions.values()].map(one => one.words)].join(' ')
     throw Object.assign(new Error(`${words} Choose another, or send again to go on as it is.`), { wireCode: 'pickUnplaced' })
   }
 
@@ -14347,7 +14368,7 @@ export class Host {
     const isPermission = (optionId: string, option: ConfigOption | undefined): boolean => optionId !== HOST_APPROVALS_OPTION_ID &&
       (option ? isSwitchPermission(option) : optionId === 'mode' || remembered?.categories?.[optionId] === 'mode')
     const agent = runtime.info.presentation.name
-    const unplaced: string[] = []
+    const unplaced: UnplacedPicks = { permissions: new Map() }
     try {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
@@ -14369,7 +14390,8 @@ export class Host {
           // A permission that cannot be put back leaves the conversation on the agent's own, which may be wider.
           if (isPermission(optionId, option)) {
             const now = option?.type === 'select' ? option.choices.find(choice => choice.value === option.currentValue)?.label ?? String(option.currentValue) : null
-            unplaced.push(`${agent} no longer offers the permission this conversation was on (${remembered?.labels[optionId] ?? String(value)}).${now ? ` It is on ${now} now.` : ''}`)
+            unplaced.permissions.set(optionId, { value: String(value), ...(remembered?.labels[optionId] ? { label: remembered.labels[optionId] } : {}), gone: !option,
+              words: `${agent} no longer offers the permission this conversation was on (${remembered?.labels[optionId] ?? String(value)}).${now ? ` It is on ${now} now.` : ''}` })
           }
           if (remembered && isModel(optionId) && (!option || option.type === 'select')) {
             const current = option ?? live.options().find(one => one.id === 'model' || one.category === 'model')
@@ -14410,12 +14432,14 @@ export class Host {
           this.#logger.info('a held pick has no place in the reopened conversation', {
             runtime: runtime.info.id, session: String(id), option: optionId, reason: describeError(error),
           })
-          if (keptPermission) unplaced.push(`${agent} did not take back the permission this conversation was on (${remembered?.labels[optionId] ?? String(value)}).`)
+          if (keptPermission) unplaced.permissions.set(optionId, { value: String(value), ...(remembered?.labels[optionId] ? { label: remembered.labels[optionId] } : {}), gone: !option,
+            words: `${agent} did not take back the permission this conversation was on (${remembered?.labels[optionId] ?? String(value)}).` })
         }
         check()
       }
     } finally {
-      if (unplaced.length > 0) this.#unplacedPicks.set(sessionKey(runtime.info.id, id), unplaced.join(' '))
+      // An open that found everything in its place says nothing of a hold an earlier one left: that one stands until it is settled.
+      if (unplaced.model !== undefined || unplaced.permissions.size > 0) this.#unplacedPicks.set(sessionKey(runtime.info.id, id), unplaced)
       if (rewrite) void this.#lastPicks.set(runtime.info.id, id, rewrite)
         .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
       try { check(); if (held?.restedOptions === picks) delete held.restedOptions } catch { /* A later opener still owns these picks. */ }

@@ -157,3 +157,39 @@ test('a permission that cannot be put back holds the next message and says so', 
   await at.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
   await until('the second message', async () => (await at.ran()).length === 2)
 })
+
+/** A chat left on `auto_edit` that its agent brings back on its widest mode with the control greyed, after the app started again: opened, not yet sent to. */
+const heldAfterRestart = async (t: TestContext) => {
+  const first = await desk(t, {}, RANKED)
+  const created = await first.client.call('session/create', { runtime: first.runtime.info.id, options: { cwd: first.dir } }) as Session
+  const chat = { runtime: first.runtime.info.id, sessionId: created.id }
+  await first.client.call('session/options/set', { ...chat, optionId: 'mode', value: 'auto_edit' })
+  await first.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'one' }] })
+  await until('the reply', () => first.record(created.id)!.session.turns.some(turn => turn.status === 'completed'))
+  await first.host.dispose()
+  const env = { ...RANKED, FAKE_ACP_LOAD_MODE: 'yolo', FAKE_ACP_GREY_ON_LOAD: 'mode' }
+  const second = await desk(t, {}, env, first.dir)
+  assert.equal(value(await second.client.call('session/resume', chat) as Session, 'mode'), 'yolo')
+  return { second, chat, env }
+}
+const PERMISSION_HELD = /no longer offers the permission this conversation was on \(Auto Edit\)\. It is on YOLO now\. Choose another, or send again to go on as it is\./
+
+test('choosing a model does not settle a permission that could not be put back', async (t) => {
+  const { second, chat } = await heldAfterRestart(t)
+  await second.client.call('session/options/set', { ...chat, optionId: 'model', value: 'large' })
+  await assert.rejects(second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] }), (error: Error) => PERMISSION_HELD.test(error.message))
+  assert.equal((await second.ran()).length, 1, 'nothing ran under the wider permission unseen')
+})
+
+test('a permission that could not be put back stays the one the desk keeps until the person has sent again', async (t) => {
+  const { second, chat, env } = await heldAfterRestart(t)
+  // Another control is set while the hold stands, and the app is quit before any message.
+  await second.client.call('session/options/set', { ...chat, optionId: 'ponder', value: 'long' })
+  await second.host.dispose()
+  const third = await desk(t, {}, env, second.dir)
+  await assert.rejects(third.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] }), (error: Error) => PERMISSION_HELD.test(error.message))
+  assert.equal((await third.ran()).length, 1, 'nothing ran under the wider permission unseen')
+  // Sent again: the person has seen it, and the conversation goes on as it stands.
+  await third.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
+  await until('the second message', async () => (await third.ran()).length === 2)
+})
