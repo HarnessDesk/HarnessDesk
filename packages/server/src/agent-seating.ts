@@ -21,7 +21,7 @@ import {
   type StandingOrder,
 } from '@harnessdesk/protocol'
 
-import { effortWord } from '@harnessdesk/protocol'
+import { effortWord, leftToChoose } from '@harnessdesk/protocol'
 
 import { renderFlowTemplate, seatSpec } from './flow.js'
 
@@ -58,9 +58,9 @@ import { renderFlowTemplate, seatSpec } from './flow.js'
  */
 
 /**
- * A seat nobody chose a model or an effort for, on what the window said a new conversation on its agent starts on:
- * not a model that is spent or that a list which was read leaves out, and with the effort unless the model's own levels
- * leave it out. Otherwise the seat itself. A seat that names either is a choice, and is never changed.
+ * A seat left to choose (`leftToChoose`), on what the window said a new conversation on its agent starts on: not a
+ * model that is spent or that a list which was read leaves out, and with the effort unless the model's own levels
+ * leave it out. Otherwise the seat itself. A seat that names a model, an effort or thinking is never changed.
  *
  * With no list there is nothing to say no with. A dry run holds nothing then (`leave`): it names only what it could
  * check. Opening tries it (`try`), since a try that fails falls back, and dropping it would open another model than the
@@ -68,7 +68,7 @@ import { renderFlowTemplate, seatSpec } from './flow.js'
  */
 export const startingSeat = (seat: FlowSeat, starts: SeatStarts | undefined, offers: readonly SeatOffer[], unread: 'try' | 'leave' = 'leave'): FlowSeat => {
   const start = starts?.[seat.runtime]
-  if (!start || seat.model || seat.effort) return seat
+  if (!start || !leftToChoose(seat)) return seat
   const offer = offers.find((one) => one.runtime === seat.runtime)
   if (!offer || offer.spentModels?.includes(start.model)) return seat
   if (offer.models === null ? unread === 'leave' : !offer.models.includes(start.model)) return seat

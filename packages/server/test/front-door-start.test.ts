@@ -323,20 +323,38 @@ test('durability failure closes provisional seat', async () => {
 })
 
 /** `HoldFake` with an effort control, and the ways an agent can fail to take what nobody chose. */
+/**
+ * How a thinking switch goes with the model: `second-cannot`, only the agent's own model can think; `second-stuck`, the
+ * other model comes up thinking and will not stop.
+ */
+type Thinking = 'second-cannot' | 'second-stuck'
+
+const thinkingSwitch = (mode: Thinking, model: string, on: boolean) => ({
+  type: 'boolean' as const, id: 'thinking', category: 'other' as const, label: 'Thinking',
+  currentValue: model === 'fake-2' ? mode === 'second-stuck' : on,
+  ...(model === 'fake-2' && mode === 'second-cannot' ? { disabled: 'This model cannot think' } : {}),
+})
+
 class EffortSession extends HoldSession {
   effort = 'max'
   control = 'effort'
+  thinks: Thinking | null = null
+  thinking = false
+  model = 'fake-1'
 
   override options() {
     return [...super.options(), {
       type: 'select' as const, id: this.control, category: 'thought_level' as const, label: 'Effort', currentValue: this.effort,
       choices: ['low', 'max'].map((value) => ({ value, label: value })),
-    }]
+    }, ...(this.thinks ? [thinkingSwitch(this.thinks, this.model, this.thinking)] : [])]
   }
 
   override async setOption(id: string, value: OptionValue): Promise<void> {
     if (id === this.control) this.effort = String(value)
-    else await super.setOption(id, value)
+    else if (id === 'thinking') {
+      if (this.model === 'fake-2') throw new Error('this model always thinks')
+      this.thinking = value === true
+    } else await super.setOption(id, value)
   }
 }
 
@@ -351,6 +369,7 @@ class EffortFake extends HoldFake {
   unlisted = false
   /** What every conversation it is asked to open fails with. */
   opensWith: Error | null = null
+  thinks: Thinking | null = null
 
   override async listModels() {
     if (this.unlisted) throw new Error('the model list did not answer')
@@ -359,11 +378,11 @@ class EffortFake extends HoldFake {
 
   override async defaultSessionOptions(cwd?: string, values: Readonly<Record<string, OptionValue>> = {}) {
     if (this.silentOptions) return new Promise<never>(() => {})
-    const { [this.control]: effort, ...others } = values
+    const { [this.control]: effort, thinking, ...others } = values
     return [...await super.defaultSessionOptions(cwd, others), {
       type: 'select' as const, id: this.control, category: 'thought_level' as const, label: 'Effort', currentValue: String(effort ?? 'max'),
       choices: ['low', 'max'].map((value) => ({ value, label: value })),
-    }]
+    }, ...(this.thinks ? [thinkingSwitch(this.thinks, String(values['model'] ?? 'fake-1'), thinking === true)] : [])]
   }
 
   override async createSession(options: SessionOptions) {
@@ -374,6 +393,9 @@ class EffortFake extends HoldFake {
     const model = options.model ?? 'fake-1'
     const session = new EffortSession(this, id, { cwd: options.cwd, model }, { model, tone: 'plain', uppercase: false }, this)
     session.control = this.control
+    session.thinks = this.thinks
+    session.model = model
+    session.thinking = options.options?.['thinking'] === true
     session.effort = String(options.options?.[this.control] ?? 'max')
     this.sessions.set(String(id), session)
     this.minted.set(String(id), options.cwd)
@@ -390,7 +412,7 @@ const chosen = async (
   t: TestContext, source: string,
   given: {
     readonly starts?: Readonly<Record<string, { model: string; effort?: string }>>
-    readonly agent?: Partial<Pick<EffortFake, 'control' | 'wontOpen' | 'silentOptions' | 'opensWith'>>
+    readonly agent?: Partial<Pick<EffortFake, 'control' | 'wontOpen' | 'silentOptions' | 'opensWith' | 'thinks'>>
     readonly deadline?: number
     /** Between the dry run and Start. */
     readonly meanwhile?: (agent: EffortFake) => void
@@ -470,7 +492,8 @@ test('a role whose Flow names only an effort opens as before', async (t) => {
 
 test('a model the desk cannot check is left out, and the seat opens as before', async (t) => {
   const { winner, opened, seat } = await chosen(t, SHAPE, { starts: { holdfake: { model: 'gone', effort: 'low' } } })
-  assert.equal(winner.starts, undefined)
+  // Offered and not usable, which a surface says apart from never offered.
+  assert.equal(winner.starts, null)
   assert.deepEqual(opened, { model: undefined, options: {} })
   assert.deepEqual(seat, { runtime: 'holdfake' })
 })
@@ -478,6 +501,21 @@ test('a model the desk cannot check is left out, and the seat opens as before', 
 test('a model nobody chose that will not open never keeps the seat shut', async (t) => {
   const { opened, seat } = await chosen(t, SHAPE, { agent: { wontOpen: 'fake-2' } })
   assert.deepEqual(opened, { model: undefined, options: {} })
+  assert.deepEqual(seat, { runtime: 'holdfake' })
+})
+
+test('a seat that asks for thinking and names no model holds nothing, and opens at once on the agent’s own', async (t) => {
+  const thinks = SHAPE.replace('grant: read }', 'grant: read, seats: [{ runtime: holdfake, thinking: true }] }')
+  const { holds, winner, opened, seat } = await chosen(t, thinks, { agent: { thinks: 'second-cannot' } })
+  assert.equal(winner.starts, undefined)
+  assert.equal(holds.createOptions.length, 1)
+  assert.deepEqual(opened, { model: undefined, options: { thinking: true } })
+  assert.deepEqual(seat, { runtime: 'holdfake', thinking: true })
+})
+
+test('a held model that will not stop thinking does not keep the seat shut', async (t) => {
+  const { opened, seat } = await chosen(t, SHAPE, { agent: { thinks: 'second-stuck' } })
+  assert.equal(opened.model, undefined)
   assert.deepEqual(seat, { runtime: 'holdfake' })
 })
 

@@ -3973,7 +3973,8 @@ reviews the work — so *have another agent review the work* finds **Write and
 review** without knowing its name. Choosing one replaces the picker with a compact selected
 Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
-A role nobody chose a model or an effort for starts on what a new conversation
+A role nobody chose a model or an effort for, and that says nothing of thinking,
+starts on what a new conversation
 with that agent in the project would start on: the last ones you chose for the
 agent, else what the agent recommends, else its own setting. The dry run holds
 that value for the role, and it is what runs. The role's button names the model
@@ -3981,9 +3982,10 @@ and the effort and nothing more, and in the two pickers the row that picks
 nothing reads **As in new conversations · *name***. After a choice
 that row still says what picking it gives: the name held for that seat before,
 remembered while the dialog is open; **Default** where nothing was held; and no
-name where the choice came before any dry run without one. A model you or the
-Flow chose stays when the effort goes back, so its effort row reads **Default**. **Default** is not used for
-it: beside a model or an effort that word means only what the agent starts with
+name where the choice came before any dry run without one, or the last read of
+the agent was late or failed. A model you or the Flow chose stays when the
+effort goes back, so its effort row reads **Default**. **Default** is not used
+for it: beside a model or an effort that word means only what the agent starts with
 by itself. The dialog asks each agent once while it is open, again after you
 pick something else for it, and waits a few seconds at most. An agent that could
 not say is asked again a few seconds later, when the dry run next runs. A value

@@ -20,7 +20,7 @@ import { draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApproval
 import { isGitNotInstalled } from '../lib/git-view'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
-import { browserProfileSession, sameWorkspaceFolderIdentity, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
+import { browserProfileSession, sameWorkspaceFolderIdentity, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, leftToChoose, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
 import { createAssistantsState } from './assistants'
 import { createPhoneState } from './phone'
@@ -10692,7 +10692,7 @@ export class AppStore {
     const preview = await ask(starts)
     const wanted = [...new Set(preview.flow.seats.flatMap(({ plan }) => {
       const seat = plan.winner === null ? undefined : plan.candidates[plan.winner]?.seat
-      return seat && !seat.model && !seat.effort && !starts[seat.runtime] ? [seat.runtime] : []
+      return seat && leftToChoose(seat) && !starts[seat.runtime] ? [seat.runtime] : []
     }))]
     if (wanted.length === 0) return preview
     const heard = await this.startsFor(wanted, cwd)

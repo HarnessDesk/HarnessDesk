@@ -1,7 +1,7 @@
 import { readPluginFlow, providerChanged } from '../lib/plugin-flow'
 import { Fragment, useId, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate, type SeatStart, effortWord } from '@harnessdesk/protocol'
+import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate, type SeatStart, effortWord, leftToChoose } from '@harnessdesk/protocol'
 
 import { FlowHostPreview, ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, Input, NativeSelect, Menu, MenuItem, MenuNote, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, SubRows, Switch, Text, Textarea } from '../design'
 import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, passedOver, reasonWords, seatNeeds, seatTaken, unheldChoice, ceilingUnknown } from '../lib/agents'
@@ -935,9 +935,10 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     // Taking the judge away is an edit to the steps.
     const optional = hasJudge && role.id === 'judge' && !editingDisabled
     const memory = memoryOf(role.id, seat.index, picked)
-    // A dry run of this seat with nothing chosen says what it holds for it, or that it holds nothing.
-    if (memory && picked && !picked.model && !picked.effort && automatic && !automatic.seat.model && !automatic.seat.effort && automatic.seat.runtime === picked.runtime) {
-      memory.held = automatic.starts ?? null
+    // The last dry run of this seat with nothing chosen: what it holds, that it holds nothing (null), or, where the
+    // read of the agent was late or failed, that it cannot say.
+    if (memory && picked && leftToChoose(picked) && automatic && leftToChoose(automatic.seat) && automatic.seat.runtime === picked.runtime) {
+      memory.held = automatic.starts
     }
     const controls = { label, root, optional, memory, start: heldFor(configured, automatic), seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster), passed: passedOver(seat.plan, preview.seats.map(one => one.plan)) }
     const mark = picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />
@@ -965,7 +966,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
   const raceSeats = raceRole?.kind === 'agent' ? raceSlots.map(one => {
     const taken = seatTaken(one.plan)
     const seat = raceRole.seats[one.index] ?? raceRole.seats[0] ?? taken?.seat
-    return seat && !seat.model && !seat.effort && taken?.starts && taken.seat.runtime === seat.runtime ? { ...seat, model: taken.starts.model } : seat
+    return seat && leftToChoose(seat) && taken?.starts && taken.seat.runtime === seat.runtime ? { ...seat, model: taken.starts.model } : seat
   }) : []
   // A seat left on "Default" runs what its agent starts with: read per agent, as the seat's own control does.
   const startModels = useStartModels(root, raceSeats.flatMap(one => one && !one.model ? [one.runtime] : []))
@@ -1075,7 +1076,7 @@ const useStartModels = (root: string | undefined, runtimes: readonly string[]): 
 
 /** What the dry run holds for a seat: its taken candidate's, unless the seat has since moved to another agent. */
 const heldFor = (seat: FlowSeat | undefined, taken: SeatCandidate | null | undefined): SeatStart | undefined =>
-  !seat || seat.runtime === taken?.seat.runtime ? taken?.starts : undefined
+  !seat || seat.runtime === taken?.seat.runtime ? taken?.starts ?? undefined : undefined
 
 const SAME_RACE = 'Both attempts run the same agent with the same model, so this compares two samples of one setup.'
 
@@ -1164,8 +1165,8 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
   }).choices
   const modelNames = new Map<string, number>()
   for (const one of listedModels) modelNames.set(one.label, (modelNames.get(one.label) ?? 0) + 1)
-  // What the dry run holds for a seat that names neither: it is what will run (#2979).
-  const held = effectiveSeat && !effectiveSeat.model && !effectiveSeat.effort ? offered : undefined
+  // What the dry run holds for a seat left to choose: it is what will run (#2979).
+  const held = effectiveSeat && leftToChoose(effectiveSeat) ? offered : undefined
   // Only an agent that cannot say what it starts with is taken at its catalogue's word. A Seat that names its model
   // asks nothing, and says what the default is only where that is known already.
   const byDefault = agentDefault(started ? started.value : runtime ? snapshot.startModels?.[startKeyOf(runtime, root)] : undefined, models)
@@ -1240,8 +1241,11 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
   /* The row that picks nothing says what picking it gives. With a choice made the dry run holds nothing any more, so
      it is what the dry run held before: null where that was nothing, undefined where it never ran without a choice. */
   const before = memory?.held
-  const goesBack = Boolean(memory && (effectiveSeat?.model || effectiveSeat?.effort)) && before !== null
-  const modelBack = held ?? (goesBack ? before : undefined)
+  // A seat that says something of thinking keeps saying it, so nothing is ever held for it.
+  const goesBack = Boolean(memory && effectiveSeat && effectiveSeat.thinking === undefined && (effectiveSeat.model || effectiveSeat.effort)) && before !== null
+  // An effort and no model holds nothing, and its model is the agent's own.
+  const modelGoesBack = goesBack && Boolean(effectiveSeat?.model)
+  const modelBack = held ?? (modelGoesBack ? before : undefined)
   // The effort goes back only if the model does too: a model the person or the Flow chose stays, and its effort is the agent's.
   const effortGoesBack = goesBack && (!effectiveSeat?.model || effectiveSeat.model === memory?.pinned)
     && !leavesEffortToAgent(effectiveSeat?.effort) && (before === undefined || Boolean(before?.effort))
@@ -1250,6 +1254,8 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
   // not offer is dropped, and the Effort row says so until the next change.
   const [effortDropped, setEffortDropped] = useState<string | null>(null)
   const changeModel = (value: string) => {
+    // With no model named, the row that picks none is the one already selected: it changes nothing.
+    if (memory && !value && !effectiveSeat!.model) return
     const effort = pickedEffort
     if (memory) memory.pinned = undefined
     // "Default" runs what the agent starts with, which a seat that named
@@ -1260,7 +1266,7 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
     const was = model?.reasoningLevels.find(one => one.id === effort)?.label ?? effort
     setEffortDropped(effort && !keeps ? next
       ? `${was} is not offered by ${next.displayName}, so the effort went back to its default.`
-      : !value && goesBack ? `The model new conversations use may not offer ${was}, so the effort was cleared.`
+      : !value && modelGoesBack ? `The model new conversations use may not offer ${was}, so the effort was cleared.`
       : `The default model may not offer ${was}, so the effort went back to its default.` : null)
     onChange({ ...effectiveSeat!, model: value || undefined, effort: keeps ? effort : undefined })
   }
@@ -1286,7 +1292,7 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
           onChange={chooseRuntime} onOpenChange={checkUnknown} />} />
         {effectiveSeat && <>
           <Row layout="aligned-control" title="Model" desc={held && held.model !== defaults?.model ? undefined : defaults?.note ?? undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
-            choices={[{ value: '', ...(held || goesBack ? { label: asNewConversations(modelLabel(modelBack?.model)), sentence: true } : { label: defaultNamed(modelLabel(byDefault?.model)) }) },
+            choices={[{ value: '', ...(held || modelGoesBack ? { label: asNewConversations(modelLabel(modelBack?.model)), sentence: true } : { label: defaultNamed(modelLabel(byDefault?.model)) }) },
               ...(effectiveSeat.model && !models.some(one => one.id === effectiveSeat.model) ? [{ value: effectiveSeat.model, label: effectiveSeat.model }] : []),
               ...listedModels.map(one => ({ value: one.value, label: one.label, hint: (modelNames.get(one.label) ?? 0) > 1 ? one.value : undefined }))]}
             onChange={changeModel} />} />

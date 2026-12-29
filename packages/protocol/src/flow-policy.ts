@@ -653,8 +653,14 @@ export interface FlowPreview {
 }
 
 /**
+ * A seat that leaves its model to be chosen for it: it names no model and no effort, and says nothing of thinking.
+ * Whether an agent can think, and how hard, depends on the model, so a seat that asks for either is opened as listed.
+ */
+export const leftToChoose = (seat: FlowSeat): boolean => !seat.model && !seat.effort && seat.thinking === undefined
+
+/**
  * What a new conversation with an agent in the project would start on, as the window that asked resolved it: offered
- * to a Seat that names no model and no effort, and left out wherever it cannot be used.
+ * to a Seat left to choose (`leftToChoose`), and left out wherever it cannot be used.
  */
 export type SeatStart = { readonly model: string; readonly effort?: string }
 

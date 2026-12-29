@@ -382,12 +382,15 @@ const afterwards = () => {
   Object.assign(theStore.getSnapshot(), { startModels: { [JSON.stringify(['gamma', '/repo'])]: configured } })
   const onPolicy = vi.fn()
   const base = TEAM_START_POLICIES['fix-and-review']
-  /** The same open dialog, after a dry run of this seat: chosen or not, holding a start or not. */
-  const show = async (chosen: { model?: string; effort?: string }, starts?: { model: string; effort?: string }) => {
+  /**
+   * The same open dialog, after a dry run of this seat: chosen or not, and holding a start, holding nothing (null), or
+   * not told of one because the window's read of the agent was late or failed (left out).
+   */
+  const show = async (chosen: { model?: string; effort?: string; thinking?: boolean }, starts?: { model: string; effort?: string } | null) => {
     const spec = { runtime: 'gamma', ...chosen }
     const policy: FlowPolicy = { ...base, roles: base.roles.map(role => role.id === 'writer' && role.kind === 'agent' ? { ...role, seats: [spec] } : role) }
     const one = seat('writer', false)
-    const writer = { ...one, plan: { ...one.plan, candidates: one.plan.candidates.map(candidate => ({ ...candidate, seat: spec, ...(starts ? { starts: { ...starts, label: 'Gamma' } } : {}) })) } }
+    const writer = { ...one, plan: { ...one.plan, candidates: one.plan.candidates.map(candidate => ({ ...candidate, seat: spec, ...(starts === undefined ? {} : { starts: starts && { ...starts, label: 'Gamma' } }) })) } }
     await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
       preview: { ...emptyPreview(), seats: [writer] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
     }} /></StoreProvider>))
@@ -425,12 +428,41 @@ it('names what the dry run held on the row that goes back to it, after a choice 
 
 it('says Default after a choice where the dry run showed it holds nothing (#2979)', async () => {
   const { show, row } = afterwards()
-  await show({})
+  await show({}, null)
   await openConfiguration('Writes')
   await show({ model: 'picked' })
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Model for Writes"]')!.click())
   expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('Default · Picked')
   expect(row('Effort')).toBe('Default · High')
+})
+
+it.each([
+  ['an effort and no model', { effort: 'high' }],
+  ['a thinking switch beside its model', { model: 'picked', thinking: true }],
+] as const)('says the agent’s default for the model of a seat that names %s, whatever was held before (#2979)', async (_name, spec) => {
+  const { show, pick, row, seats } = afterwards()
+  await show({}, { model: 'usual', effort: 'medium' })
+  await openConfiguration('Writes')
+  await show(spec)
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Model for Writes"]')!.click())
+  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('Default · Picked')
+  if (!('model' in spec)) {
+    expect(row('Model')).toBe('Default · Picked')
+    // The row that is already selected changes nothing, so what it says stays true.
+    await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"]')!.click())
+    expect(seats()).toBeUndefined()
+  }
+})
+
+it('gives no name after a choice where the last read of the agent was late or failed (#2979)', async () => {
+  const { show } = afterwards()
+  await show({}, { model: 'usual', effort: 'medium' })
+  await openConfiguration('Writes')
+  // Picks moved, and the new read has not answered: that is not "nothing held".
+  await show({})
+  await show({ model: 'picked' })
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Model for Writes"]')!.click())
+  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('As in new conversations')
 })
 
 it('names nothing where the choice was made before any dry run of the seat without one (#2979)', async () => {

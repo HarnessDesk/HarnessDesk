@@ -10,6 +10,7 @@ import {
   isNarrowed,
   OptionRefusedError,
   isSignInRefusal,
+  leftToChoose,
   parseGrant,
   SeatRefusedError,
   UNREADABLE_GRANT,
@@ -1226,7 +1227,8 @@ const openAsAsked = async (
     // run-on one, and `sentenceOf`'s own `openedOtherwise` phrase carries none.
     return { seat, why: `${sentenceOf(seat.runtime, reason)}.`, reason, fatal: true as const, left, about: 'effort' as const }
   }
-  const about = found.some(one => one.field === 'model') ? 'model' as const : found.some(one => one.field === 'effort') ? 'effort' as const : 'else' as const
+  // What runs differently goes with the model, a thinking switch included: the seat is worth opening again without it.
+  const about = found.some(one => one.field === 'effort') && !found.some(one => one.field === 'model') ? 'effort' as const : 'model' as const
   return { ...passedFor(seat, { kind: 'openedOtherwise', differences: found }), left, about }
 }
 
@@ -1543,8 +1545,11 @@ export const previewAgent = async (
   })
   // Planned without it, so nothing nobody chose can pass a candidate over: it is only noted beside the ones that can use it.
   return { ...plan, candidates: plan.candidates.map((candidate) => {
+    const offered = options.starts?.[candidate.seat.runtime]
+    // With no list read there is nothing to say either way: neither held nor refused.
+    if (!offered || !leftToChoose(candidate.seat) || !offers.find(one => one.runtime === candidate.seat.runtime)?.models) return candidate
     const start = startingSeat(candidate.seat, options.starts, offers)
-    return start === candidate.seat ? candidate
-      : { ...candidate, starts: { model: start.model!, ...(start.effort ? { effort: start.effort } : {}), label: describeSeat(start, words) } }
+    return { ...candidate, starts: start === candidate.seat ? null
+      : { model: start.model!, ...(start.effort ? { effort: start.effort } : {}), label: describeSeat(start, words) } }
   }) }
 }

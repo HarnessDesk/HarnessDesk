@@ -172,7 +172,7 @@ const agentDesk = (given: { readonly effortId?: string; readonly silent?: readon
     { id: effortId, label: 'Effort', category: 'thought_level', type: 'select', currentValue: String(values[effortId] ?? 'max'), recommendedValue: 'medium',
       choices: ['medium', 'high', 'max'].map(value => ({ value, label: value })) },
   ]
-  const seat = (role: string, spec: { runtime: string; model?: string }) => ({
+  const seat = (role: string, spec: { runtime: string; model?: string; thinking?: boolean }) => ({
     role, index: 0, agent: role, isolate: false, reviews: false,
     plan: { candidates: [{ seat: spec, label: spec.runtime, state: 'taken' }], winner: 0, from: 'prefer', ceiling: null, blocked: null },
   })
@@ -290,4 +290,13 @@ it('keeps no failure: a failing agent is asked again, a few seconds later and no
     expect(desk.reads['alpha']).toBeGreaterThan(asked)
     expect(desk.asked.at(-1)?.starts).toEqual({ alpha: { model: 'usual', effort: 'medium' } })
   } finally { vi.useRealTimers() }
+})
+
+it('reads no agent for a seat that says something of thinking: it opens as listed', async () => {
+  const desk = agentDesk()
+  desk.seats = [desk.seat('writer', { runtime: 'alpha', thinking: true }), desk.seat('reviewer', { runtime: 'beta', thinking: false })]
+  store.openFrontDoor(CONTEXT)
+  await dryRun()
+  expect(desk.reads).toEqual({})
+  expect(desk.asked.at(-1)?.starts).toBeUndefined()
 })

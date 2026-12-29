@@ -297,11 +297,12 @@ export interface SeatCandidate {
   /** How it reads: "Claude · Opus 5 · High". The runtime's name and the runtime's own labels, never the spec. */
   readonly label: string
   /**
-   * Only on a candidate that names no model and no effort, where the window that asked said what a new conversation
-   * on its agent starts on and this desk can use it: what it will be opened on, and how that reads. A surface names a
-   * model nobody chose only from here.
+   * Only on a candidate left to choose (`leftToChoose`), where the window that asked said what a new conversation on
+   * its agent starts on: what it will be opened on, and how that reads, or null where this desk will not use it.
+   * Absent: nothing was offered for it, or the agent's model list could not be read, so nothing is known either way.
+   * A surface names a model nobody chose only from here.
    */
-  readonly starts?: SeatStart & { readonly label: string }
+  readonly starts?: (SeatStart & { readonly label: string }) | null
   /** The runtime as the desk calls it, even when nothing by that id is added here. */
   readonly runtimeName: string
   /** Would be taken, was passed over, or was never reached because one above it would be taken. */
