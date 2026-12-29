@@ -1588,13 +1588,14 @@ const handlers = {
             { id: 'device', name: 'Sign in on the agent side', description: 'Run the agent login.' },
           ],
       ...(TASKS || DELETES || ATTACHMENTS || process.env.FAKE_ACP_LOADOUT_FILE || process.env.FAKE_ACP_READ_CEILING === '1' || process.env.FAKE_ACP_STEER || process.env.FAKE_ACP_GOALS || process.env.FAKE_ACP_ENVIRONMENT
-        || ['1', 'silent', 'new-only'].includes(process.env.FAKE_ACP_WRITE_ROOTS ?? '')
+        || ['1', 'silent', 'new-only'].includes(process.env.FAKE_ACP_WRITE_ROOTS ?? '') || process.env.FAKE_ACP_FIRST_TOOL
         ? {
             _meta: {
               ...(process.env.FAKE_ACP_STEER ? { steering: { supported: true } } : {}),
               ...(process.env.FAKE_ACP_GOALS ? { jetbrains: { air: { goal: { version: 1, controlMethod: '_session/goal', actions: ['set', 'clear'] } } } } : {}),
               harnessdesk: {
                 ...(process.env.FAKE_ACP_ENVIRONMENT ? { sessionEnvironment: true } : {}),
+                ...(process.env.FAKE_ACP_FIRST_TOOL ? { firstTool: true } : {}),
                 ...(process.env.FAKE_ACP_LOADOUT_FILE ? { sessionLoadout: true } : {}),
                 // Handshake only; the bundled bridge tests native enforcement.
                 ...(process.env.FAKE_ACP_READ_CEILING === '1' ? { readCeiling: true } : {}),
@@ -1954,6 +1955,10 @@ const handlers = {
     // A disk gate gives the test control without consuming a native watcher.
     while (gate && !existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 10))
     reply(id, { sessionId: state.id, configOptions: configOptionsOf(state) })
+  },
+  // Whether the model has asked for a tool yet: `yes` says it has not, `no` that it has, `silent` never answers.
+  '_harnessdesk/before_first_tool': (id) => {
+    if (process.env.FAKE_ACP_FIRST_TOOL !== 'silent') reply(id, { beforeFirstTool: process.env.FAKE_ACP_FIRST_TOOL === 'yes' })
   },
   '_session/steering': (id, params) => {
     const state = sessions.get(params.sessionId)

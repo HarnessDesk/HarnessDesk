@@ -48,6 +48,11 @@ export interface SessionAuditEntry {
      * asked or answered.
      */
     | 'plugin/call'
+    /**
+     * A read of a forge credential was refused: `name` is the command, by the words that name it and never what was typed
+     * after them, and `detail` why. Never a token, and nothing the command printed.
+     */
+    | 'git/refused'
   /** turn/completed; for library writes, the op's outcome. */
   readonly status?: string
   readonly steps?: number

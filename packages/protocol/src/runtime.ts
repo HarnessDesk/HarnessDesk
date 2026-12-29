@@ -1573,6 +1573,11 @@ export interface AgentSession {
   readonly id: SessionId
   readonly runtime: RuntimeId
   settings(): SessionSettings
+  /**
+   * True only when the agent knows its model has asked for no tool since its program started, so
+   * nothing the model did can have run a command yet. Absent or false where it cannot say.
+   */
+  beforeFirstTool?(): Promise<boolean>
   /** Reserve history identities retained by the host but possibly omitted by a replay. */
   reserveTurnIds?(ids: readonly TurnId[]): void
   /**

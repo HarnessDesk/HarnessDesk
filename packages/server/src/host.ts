@@ -2162,6 +2162,15 @@ export class Host {
             ...(scope.activeTurn ? { turnId: scope.activeTurn } : {}),
           }))
       },
+      unasked: async (scope) => {
+        const live = this.registry.get(runtimeId(scope.runtime), makeSessionId(scope.sessionId))?.live
+        return !!live && live === scope.owner && await live.beforeFirstTool?.() === true
+      },
+      audit: (runtime, sessionId, refusal) => {
+        const id = makeSessionId(sessionId), cwd = this.registry.get(runtimeId(runtime), id)?.session.cwd
+        this.#audit.append({ at: Date.now(), runtime: runtimeId(runtime), sessionId: id, ...(cwd ? { cwd } : {}),
+          kind: 'git/refused', name: refusal.command, detail: refusal.reason })
+      },
       say: (scope, text, banner) => {
         if (!banner) this.#say(scope.runtime, scope.sessionId, text, 'git:steering')
         if (banner) this.#onEvent(runtimeId(scope.runtime), { type: 'notice', class: 'conversation', kind: 'git:outside', sessionId: makeSessionId(scope.sessionId), level: 'warning', message: text })

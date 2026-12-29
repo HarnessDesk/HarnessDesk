@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync, readFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -149,4 +149,52 @@ test('Never leaves native git unchanged while a pinned outside push is still obs
   await until(async () => (await f.engine.record({ repository: 'acme/widgets', limit: 10 })).some(row => row.op === 'observed'), 'outside record with Never')
   assert.equal(events.some(event => event.type === 'approval/requested' || event.type === 'notice' && event.message.includes('went around')), false)
   assert.equal(await f.host.call('git/record/attribute', { root: f.cwd, branch: 'x', sha: git(f.cwd, 'rev-parse', 'HEAD') }), 'outside')
+})
+
+type Fixture = Awaited<ReturnType<typeof fixture>>
+const TOKEN_READ = { binary: 'gh', args: ['auth', 'token', '--hostname', 'github.com'] }
+const tokenRows = (events: readonly unknown[]) => (events as { type: string; item?: { type: string; text?: string } }[])
+  .filter(event => event.type === 'item/completed' && event.item?.type === 'notice' && event.item.text?.startsWith('Refused · gh auth token'))
+/** The audit log's lines for refused credential reads, once there are `count` of them. */
+const audited = async (f: Fixture, count: number) => {
+  const path = join(f.home, 'state', 'audit.ndjson')
+  const read = () => existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(line => line.includes('"git/refused"')).map(line => JSON.parse(line) as Record<string, unknown>) : []
+  await until(() => read().length >= count, `${count} audit lines`)
+  return read()
+}
+
+for (const kind of ['codex', 'acp', 'cursor'] as const) test(`${kind}: a refused credential read is a row, as before, and an audit line`, { timeout: 30_000 }, async t => {
+  const f = await fixture(t, kind)
+  const events = await f.turn('git-steer-run ' + JSON.stringify(TOKEN_READ))
+  assert.equal(tokenRows(events).length, 1, JSON.stringify(events))
+  const [line] = await audited(f, 1)
+  assert.deepEqual({ ...line, at: 0 }, { at: 0, runtime: 'fixture', sessionId: String(f.session.id), cwd: f.cwd, kind: 'git/refused', name: 'gh auth token',
+    detail: 'HarnessDesk does not hand out forge credentials; use the pr_* tools for forge work.' })
+})
+
+test('claude: what its program asks before the model has used a tool is audited and not a row; afterwards it is both', { timeout: 30_000 }, async t => {
+  const f = await fixture(t, 'claude')
+  const ask = (more: object = {}) => f.turn('git-steer-run ' + JSON.stringify({ ...TOKEN_READ, ...more }))
+  const first = await ask()
+  assert.ok(JSON.stringify(first).includes('refused — HarnessDesk does not hand out forge credentials'), JSON.stringify(first))
+  assert.equal(tokenRows(first).length, 0, JSON.stringify(first))
+  await audited(f, 1)
+  // A script the model runs asks for it.
+  assert.equal(tokenRows(await ask({ tool: { tool_name: 'Bash', tool_input: { command: 'bash ./release.sh' } } })).length, 1)
+  assert.equal(tokenRows(await ask()).length, 1, 'once the model has asked for a tool, every later one is said')
+  const lines = await audited(f, 3)
+  assert.ok(lines.every(line => line['name'] === 'gh auth token'), JSON.stringify(lines))
+
+  // Opened again, the program starts anew.
+  const address = { runtime: runtimeId('fixture'), sessionId: f.session.id }
+  await f.host.call('session/close', address)
+  await f.host.call('session/resume', address)
+  assert.equal(tokenRows(await ask()).length, 0, 'quiet again after the conversation is opened again')
+  await audited(f, 4)
+})
+
+test('claude: where no hook of the desk is known to run, the row stays', { timeout: 30_000 }, async t => {
+  const f = await fixture(t, 'claude')
+  const events = await f.turn('git-steer-run ' + JSON.stringify({ ...TOKEN_READ, promptHooks: false }))
+  assert.equal(tokenRows(events).length, 1, JSON.stringify(events))
 })

@@ -25,12 +25,15 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }) {
     gh: async (_cwd, args) => ({ stdout: args.some(arg => arg.includes('/branches/')) ? '{"protected":false}' : '{"defaultBranchRef":{"name":"main"}}', stderr: '', exitCode: 0 }) })
   const scope: SteerScope = { runtime: 'fixture', sessionId: 's1', cwd, root: cwd, turn: 't1', name: 'Test Agent' }
   const questions: HeldQuestion[] = [], rows: string[] = [], tools: { name: string; args: unknown }[] = []
+  const audited: { runtime: string; sessionId: string; command: string; reason: string }[] = []
+  let unasked: () => Promise<boolean> = async () => false
   let admitted = true
   let choice: 'allowed' | 'standing' | 'refused' | 'unanswered' = 'allowed'
   const plane = new ForgePlane({ gitGateway: gateway, checkoutOf: async () => ({ cwd, root: cwd }), admitWrite: async () => {}, askPerson: async (_scope, question) => { questions.push(question); return 'allowed' }, agentOf: () => ({ name: 'Test Agent', version: null }), optionsOf: () => [], toolsOffered: () => true, record: () => true })
   const steer = new GitSteering(state, gateway, { preferences: () => prefs, projectOf: async () => cwd, scope: async () => scope,
     admit: async () => { if (!admitted) throw new Error('Read ceiling refused') },
     ask: async (_scope, question) => { questions.push(question); return choice }, say: (_scope, text) => { rows.push(text) },
+    unasked: () => unasked(), audit: (runtime, sessionId, refusal) => { audited.push({ runtime, sessionId, ...refusal }) },
     invoke: async (_scope, name, input) => {
       tools.push({ name, args: input })
       if (name !== 'git_push') return { ok: true, content: [{ type: 'text', text: 'Forge write' }] }
@@ -49,7 +52,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }) {
     try { const out = await run(join(steer.directory, binary), args, { cwd, env: { ...env, ...override } }); return { code: 0, ...out } }
     catch (error) { const failure = error as { code: number; stdout: string; stderr: string }; return { code: failure.code, stdout: failure.stdout, stderr: failure.stderr } }
   }
-  return { home, cwd, state, remote, gateway, plane, prefs, scope, steer, env, command, rows, questions, tools, admit: (value: boolean) => { admitted = value }, choose: (value: typeof choice) => { choice = value } }
+  return { home, cwd, state, remote, gateway, plane, prefs, scope, steer, env, command, rows, questions, tools, audited, unasked: (value: typeof unasked) => { unasked = value }, admit: (value: boolean) => { admitted = value }, choose: (value: typeof choice) => { choice = value } }
 }
 
 test('PATH reads preserve stdout and exit code without a socket round trip', async t => {
@@ -394,4 +397,60 @@ test('final zsh profiles see their original ZDOTDIR and keep history outside the
     process.env['HD_GIT_USER_ZDOTDIR'] = user
     assert.equal((await f.steer.environment(f.cwd, 'nested'))?.['HD_GIT_USER_ZDOTDIR'], user)
   } finally { if (original === undefined) delete process.env['HD_GIT_USER_ZDOTDIR']; else process.env['HD_GIT_USER_ZDOTDIR'] = original }
+})
+
+const CREDENTIAL = 'HarnessDesk does not hand out forge credentials; use the pr_* tools for forge work.'
+/** A stand-in for the real gh that would print a token, were anything let through to it. */
+const tokenPrinter = (home: string): string => {
+  const path = join(home, 'real-gh'); writeFileSync(path, '#!/bin/sh\necho fixture-token-not-real\n', { mode: 0o700 }); return path
+}
+
+test('a credential read is quiet only when the agent says it has asked for nothing, and is refused the same either way', async t => {
+  const f = await rig(t), real = tokenPrinter(f.home), replies: string[] = []
+  const states: [string, () => Promise<boolean>, number][] = [
+    ['the agent cannot say', async () => false, 1],
+    ['the model has asked for nothing', async () => true, 0],
+    ['no answer', async () => { throw new Error('The agent exited.') }, 1],
+  ]
+  for (const [state, unasked, rows] of states) {
+    f.unasked(unasked); f.rows.length = 0; f.audited.length = 0
+    for (const args of [['auth', 'token', '--hostname', 'github.com', 'not-a-token-123'], ['auth', 'git-credential', 'get']]) {
+      const result = await f.command('gh', args, { HD_GIT_REAL_GH: real })
+      assert.equal(result.code, 1, state); assert.doesNotMatch(result.stdout + result.stderr, /fixture-token/, state)
+      replies.push(result.stdout)
+    }
+    assert.equal(f.rows.length, rows * 2, `${state}: ${JSON.stringify(f.rows)}`)
+    // The command's own words, never its arguments: whatever was typed after it could be anything.
+    assert.deepEqual(f.audited, [
+      { runtime: 'fixture', sessionId: 's1', command: 'gh auth token', reason: CREDENTIAL },
+      { runtime: 'fixture', sessionId: 's1', command: 'gh auth git-credential', reason: CREDENTIAL },
+    ], state)
+  }
+  assert.equal(new Set(replies).size, 1, JSON.stringify(replies))
+  assert.match(replies[0]!, /^HarnessDesk: refused — /)
+})
+
+test('only a credential read is ever quiet: every other refusal stays a row, and none of them writes this audit line', async t => {
+  const f = await rig(t); f.unasked(async () => true)
+  await f.command('git', ['push', '--tags']); await f.command('gh', ['release', 'create', 'v1'])
+  f.admit(false); await f.command('git', ['push', 'origin', 'x']); f.admit(true)
+  assert.deepEqual(f.rows.map(row => row.split(' · ')[0]), ['Not pushed', 'Forge change refused', 'Not pushed'])
+  assert.deepEqual(f.audited, [])
+})
+
+test('every refused credential read is audited, also the ones that never had a row', async t => {
+  const f = await rig(t); f.unasked(async () => true)
+  const outside = await f.steer.handle('fixture', 's1', { binary: 'gh', argv: ['auth', 'token'], cwd: f.home })
+  assert.equal(outside.ok, false); assert.match(outside.output!, /outside the conversation checkout/)
+  assert.equal(f.audited.at(-1)?.command, 'gh auth token'); assert.match(f.audited.at(-1)!.reason, /outside the conversation checkout/)
+  // The bridge's hook denied one the model typed, before it ran: it names which.
+  const told = await f.steer.handle('fixture', 's1', { modeOnly: true, credential: 'gh auth git-credential' })
+  assert.deepEqual(told, { action: 'done' })
+  assert.deepEqual(f.audited.at(-1), { runtime: 'fixture', sessionId: 's1', command: 'gh auth git-credential', reason: CREDENTIAL })
+  const count = f.audited.length
+  await f.steer.handle('fixture', 's1', { modeOnly: true, credential: 'anything else' })
+  await f.steer.handle('fixture', 's1', { modeOnly: true })
+  f.prefs['gitWrites'] = { steer: 'off' }
+  assert.deepEqual(await f.steer.handle('fixture', 's1', { modeOnly: true, credential: 'gh auth token' }), { action: 'own' })
+  assert.equal(f.audited.length, count); assert.equal(f.rows.length, 0)
 })

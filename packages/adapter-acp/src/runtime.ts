@@ -1627,6 +1627,11 @@ export class AcpRuntime implements AgentRuntime {
     this.#trashOwners.set(connection, sessions)
   }
 
+  /** Whether this agent's bridge says it can tell that its model has asked for nothing yet. */
+  get tellsFirstTool(): boolean {
+    return (this.#initialized?._meta?.['harnessdesk'] as Record<string, unknown> | undefined)?.[ACP_FIRST_TOOL_CAPABILITY] === true
+  }
+
   get info(): RuntimeInfo {
     if (this.#health.state !== 'ready' && this.#idleInfo) return this.#idleInfo
     const tagline = this.#transportChanged ? TRANSPORT_RESTART
@@ -6566,6 +6571,12 @@ const modelIn = (options: readonly AcpConfigOption[]): string | null => {
   return typeof control?.currentValue === 'string' && control.currentValue.trim() ? control.currentValue : null
 }
 
+/** The bridge's answer to "has the model asked for a tool yet", and where it says it can give one. */
+const ACP_FIRST_TOOL = '_harnessdesk/before_first_tool'
+const ACP_FIRST_TOOL_CAPABILITY = 'firstTool'
+/** The bridge is a local process answering from memory: longer than this is no answer. */
+const FIRST_TOOL_WAIT_MS = 2000
+
 class AcpSession implements AgentSession {
   readonly id: SessionId
   readonly runtime
@@ -7515,6 +7526,17 @@ class AcpSession implements AgentSession {
 
   async steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean; readonly joinOnly?: boolean }): Promise<void> {
     return this.#steer(input, 'user', opts?.relayed === true, opts?.joinOnly === true)
+  }
+
+  /** Asked of the process this conversation runs in. No answer, or none it can give, is false. */
+  async beforeFirstTool(): Promise<boolean> {
+    if (!this.#host.tellsFirstTool) return false
+    try {
+      const answer = await this.#host.connectionFor(this.id).request<{ beforeFirstTool?: unknown }>(ACP_FIRST_TOOL, {}, FIRST_TOOL_WAIT_MS)
+      return answer.beforeFirstTool === true
+    } catch {
+      return false
+    }
   }
 
   /**

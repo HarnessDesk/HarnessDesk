@@ -4,7 +4,7 @@ import { accessSync, constants, mkdirSync, writeFileSync, readFileSync, realpath
 import { open, realpath, lstat } from 'node:fs/promises'
 import { delimiter, join, resolve, relative, isAbsolute, dirname } from 'node:path'
 import { promisify } from 'node:util'
-import { gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type GitSteerMode, type GitWrite, type ToolResult, type TurnId } from '@harnessdesk/protocol'
+import { CREDENTIAL_REFUSAL, gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type CredentialRead, type GitSteerMode, type GitWrite, type ToolResult, type TurnId } from '@harnessdesk/protocol'
 import type { HeldQuestion } from '../ceilings/gate.js'
 import type { GitGateway, GitRecordEntry } from './index.js'
 import { gitSteerContext } from './steer-context.js'
@@ -17,6 +17,13 @@ export interface SteeringPort {
   projectOf(cwd: string): Promise<string>
   scope(runtime: string, sessionId: string): Promise<SteerScope | null>
   available?(scope: SteerScope): boolean
+  /**
+   * Whether the model in this conversation is known to have asked for nothing
+   * yet. False where the agent cannot say: the refusal is then a row.
+   */
+  unasked?(scope: SteerScope): Promise<boolean>
+  /** A refused credential read, for the audit record: the command's own words, never its arguments or output. */
+  audit?(runtime: string, sessionId: string, refusal: { readonly command: CredentialRead; readonly reason: string }): void
   ask(scope: SteerScope, question: HeldQuestion, signal?: AbortSignal): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'>
   admit(scope: SteerScope, tool: string, args: unknown): Promise<void>
   invoke(scope: SteerScope, tool: string, args: unknown): Promise<ToolResult>
@@ -32,6 +39,13 @@ const find = (name: string, path: string): string => {
   return ''
 }
 /** The single settings resolver, host environment installer and steering path. */
+/** What the stand-in was asked to run, when it is a read of a forge credential. */
+const credentialRead = (params: Record<string, unknown>): CredentialRead | undefined => {
+  const argv = params['argv']
+  if (params['binary'] !== 'gh' || !Array.isArray(argv) || !argv.every(value => typeof value === 'string')) return undefined
+  const write = parseGitWrite('gh', argv)
+  return write?.kind === 'unmappable' ? write.credential : undefined
+}
 export class GitSteering {
   readonly #seen = new Map<string, Set<string>>()
   readonly #tickets = new Map<string, { expiresAt: number; scope: SteerScope; command: string; op: GitRecordEntry['op']; number?: number; branch?: string; sha?: string; repository: string | null }>()
@@ -133,9 +147,22 @@ export class GitSteering {
     return { tool: write.tool, args }
   }
   async handle(runtime: string, sessionId: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<SteerReply> {
+    const reply = await this.#answer(runtime, sessionId, params, signal)
+    // Whatever it was refused for, and whether or not it became a row, the audit record keeps every one.
+    const read = credentialRead(params)
+    if (read && reply.ok === false) this.port.audit?.(runtime, sessionId, { command: read, reason: (reply.output ?? '').replace(/^HarnessDesk: (refused — )?/, '') })
+    return reply
+  }
+  async #answer(runtime: string, sessionId: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<SteerReply> {
     const scope = await this.port.scope(runtime, sessionId)
     if (!scope || this.port.available?.(scope) === false) return { action: 'done', ok: false, output: 'HarnessDesk: this caller has no live conversation.' }
-    if (params['modeOnly'] === true) return { action: this.steerFor(scope.root) === 'off' ? 'own' : 'done' }
+    if (params['modeOnly'] === true) {
+      if (this.steerFor(scope.root) === 'off') return { action: 'own' }
+      // The bridge's hook denied a credential read the model typed, before it ran; this is its only call here.
+      const denied = params['credential']
+      if (denied === 'gh auth token' || denied === 'gh auth git-credential') this.port.audit?.(runtime, sessionId, { command: denied, reason: CREDENTIAL_REFUSAL })
+      return { action: 'done' }
+    }
     if (typeof params['ticket'] === 'string') return this.#finishOwn(scope, params['ticket'], params['exitCode'])
     if (params['binary'] !== 'git' && params['binary'] !== 'gh' || !Array.isArray(params['argv']) || !params['argv'].every(value => typeof value === 'string')) return { action: 'done', ok: false, output: 'HarnessDesk: invalid steering request.' }
     if (typeof params['cwd'] === 'string' && !await this.inside(scope.cwd, params['cwd'])) return { action: 'done', ok: false, output: 'HarnessDesk: this command is outside the conversation checkout; use the git_push tool.' }
@@ -224,7 +251,12 @@ export class GitSteering {
       // Say what the command was: a credential read, a forge change, or a push; one that ran and failed is a failure, not a refusal.
       const forgeKind = write.kind === 'forge' || write.kind === 'unmappable' && (write.tool || write.forge)
       if (invoked && forgeKind) { this.port.say(scope, `Forge change failed · ${command} · ${reason}`); return { action: 'done', ok: false, output: `HarnessDesk: forge change failed — ${reason}` } }
-      if (write.kind === 'unmappable' && write.credential) { this.port.say(scope, `Refused · ${command} · ${reason}`); return { action: 'done', ok: false, output: `HarnessDesk: refused — ${reason}` } }
+      if (write.kind === 'unmappable' && write.credential) {
+        // An agent's program reads one by itself as it starts. Before its model has asked for anything,
+        // that is nobody's act in the conversation: the audit record has it and no row does.
+        if (!await this.port.unasked?.(scope).catch(() => false)) this.port.say(scope, `Refused · ${command} · ${reason}`)
+        return { action: 'done', ok: false, output: `HarnessDesk: refused — ${reason}` }
+      }
       if (forgeKind) { this.port.say(scope, `Forge change refused · ${command} · ${reason}`); return { action: 'done', ok: false, output: `HarnessDesk: forge change refused — ${reason}` } }
       this.port.say(scope, `Not pushed · ${command} · ${reason}`)
       return { action: 'done', ok: false, output: `HarnessDesk: not pushed — ${reason}` }
