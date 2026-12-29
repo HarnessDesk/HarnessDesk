@@ -94,7 +94,8 @@ export interface LeadChatsPorts {
    * hears that the Lead is stopping a chat, so the stop is said to be the Lead's and not the person's. */
   readonly ledger?: Pick<LeadWorkLedger, 'claim' | 'started' | 'release'> & Partial<Pick<LeadWorkLedger, 'stopping' | 'assertRetry' | 'current' | 'releaseRetry'>>
 }
-const refuse = (message: string): never => { throw new Error(message) }
+/** A refusal with a code is one the person decided: the Lead hears which (`TOOL_ERROR` in `@harnessdesk/lead`), so it can tell them. */
+const refuse = (message: string, wireCode?: 'leadChatDeclined' | 'leadAnswerNeeded' | 'leadPlanNotApproved'): never => { throw Object.assign(new Error(message), wireCode ? { wireCode } : {}) }
 const MUTATIONS = new Set(['lead/chat/start', 'lead/chat/send', 'lead/chat/stop'])
 /** The longest move text, in characters; carry-on caps its handoff packet at the same size. */
 export const MOVE_TEXT_CHARS = 48 * 1024
@@ -362,7 +363,7 @@ export class LeadChats {
         refuse('Lead management is stopped pending recovery or user action.')
       // Checked again here, at dispatch: a request from an issue or pull request starts and sends nothing unapproved,
       // nor once that approval has run out. Stops are not in this branch, so they still go through.
-      if (leadRequestFenced(state, now)) refuse('This request waits for the person to approve its plan.')
+      if (leadRequestFenced(state, now)) refuse('This request waits for the person to approve its plan.', 'leadPlanNotApproved')
     }
     const approved = state.contract && state.consent ? { contract: state.contract, consent: state.consent,
       runIds: state.runs.map(run => run.runId), teamIds: state.teams } : null
@@ -503,7 +504,7 @@ export class LeadChats {
   /** Nothing goes on with a chat the person said no to, on its own agent or on another. */
   #notDeclined(id: string): void {
     const no = this.#saidNo(id)
-    if (no) refuse(`The person answered your question ${quoteLeadWorkText(no.question, 200)} with ${quoteLeadWorkText(no.label, 60)}, so this chat does not go on. Stop it if they asked for that. If they want it to go on after all, ask them again.`)
+    if (no) refuse(`The person answered your question ${quoteLeadWorkText(no.question, 200)} with ${quoteLeadWorkText(no.label, 60)}, so this chat does not go on. Stop it if they asked for that. If they want it to go on after all, ask them again.`, 'leadChatDeclined')
   }
   /** The person's newest message before `end`, with the Lead's question just before it and the option of it that they picked, if any. */
   #personsLast(end = Infinity) {
@@ -575,7 +576,7 @@ export class LeadChats {
     await this.#target(id, false); await this.#notHeld(id)
     if (await this.ports.control?.holder(this.ports.project.path, id) !== 'lead' || this.incidents?.get(id)?.state !== 'asked')
       refuse('That incident is no longer waiting for a move, or was already moved.')
-    if (!this.incidents?.hasPersonAnswer(id)) refuse('Wait for the person’s answer before moving this chat.')
+    if (!this.incidents?.hasPersonAnswer(id)) refuse('Wait for the person’s answer before moving this chat.', 'leadAnswerNeeded')
     this.#notDeclined(id)
     if (!params.agent) refuse('Choose an available agent for the move.')
     const brief = this.#startText(params)
@@ -692,7 +693,7 @@ export class LeadChats {
           await admit(id)
           if (params.moveFrom) {
             await this.#target(params.moveFrom, false); await this.#notHeld(params.moveFrom)
-            if (!this.incidents?.hasPersonAnswer(params.moveFrom)) refuse('Wait for the person’s answer before moving this chat.')
+            if (!this.incidents?.hasPersonAnswer(params.moveFrom)) refuse('Wait for the person’s answer before moving this chat.', 'leadAnswerNeeded')
             this.#notDeclined(params.moveFrom)
             if (this.incidents?.get(params.moveFrom)?.state !== (moveClaimed ? 'moved' : 'asked')) refuse('That incident was already moved or stopped.')
           }
@@ -781,7 +782,7 @@ export class LeadChats {
       if (params.retryAt === 'reset') {
         await admit(); await this.#notHeld(params.id); this.#notDeclined(params.id)
         if (!this.incidents) refuse('Chat recovery is unavailable.')
-        if (!await this.incidents!.beginRetry(params.id, true)) refuse('A reset retry needs the person’s answer first.')
+        if (!await this.incidents!.beginRetry(params.id, true)) refuse('A reset retry needs the person’s answer first.', 'leadAnswerNeeded')
         effectStarted(); return { queued: true }
       }
       let beganRetry = false, started = false, dispatched = false
@@ -868,7 +869,7 @@ export class LeadChats {
       const away = automatic ? await this.ports.away?.(id!.slice(0, Math.max(0, id!.indexOf(':')))) ?? null : null
       if (away) refuse(away)
       const source = (call.params as { moveFrom?: string }).moveFrom
-      if (source) { await this.#target(source, false); await this.#notHeld(source); if (!this.incidents?.hasPersonAnswer(source)) refuse('Wait for the person’s answer before moving this chat.') }
+      if (source) { await this.#target(source, false); await this.#notHeld(source); if (!this.incidents?.hasPersonAnswer(source)) refuse('Wait for the person’s answer before moving this chat.', 'leadAnswerNeeded') }
       assertCurrentRequest()
     }, { assertDispatch: () => {
       assertCurrentRequest()

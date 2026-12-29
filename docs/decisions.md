@@ -79,6 +79,21 @@ Asked where the projects were, the Lead looked at one whose folder had been dele
 
 ---
 
+## The Lead says why it was refused, in one last reply — 2026-12-29
+
+The person asked for something, the Lead wrote "Verify now", its one call was refused, and the turn ended there. The reason had been written for the model, and the model never got to speak again. The person read that the computer had refused an operation. Stopping after a refused start, stop or message was the intended behaviour, and it still is: what must not happen is a second try. But a second try and a word to the person are different things, and the stop had taken both.
+
+- **One more request, in which nothing can run.** The desk does not rely on the model to hold back: a tool call in that reply is never resolved, judged or sent. So the refusal is exactly as hard as before.
+- **It cannot repeat.** The request is part of the step that was refused, not a new turn, and the turn stops after it whatever it says. If it fails, the wait for the refusal stands.
+- **It costs little.** It is the same conversation with a few lines more, read from the cache, and an agent that runs the Lead is only given the answer its call was waiting for. It counts in the budget like any request, and none is made when the budget is held.
+- **The Lead's words, not a sentence of the desk's.** The desk's own would need one for every refusal on every screen, and a phone that is already installed would not have them. The Lead's reply is a message, which every device shows. The sentence of the wait stays where it was.
+- **Not after three rounds without progress.** There the Lead had two replies in which to say what was wrong.
+- **What the person decided has a code of its own.** That they took the chat over, said no, or have not answered yet reached the model as "could not complete", so it could not have told them.
+
+**The rule:** a turn may end on a refusal, never on one that only the model was told the reason for.
+
+---
+
 ## The Lead asks for its project folder, not for permissions — 2026-12-28
 
 After a disk was replaced, the Lead's project was no longer an open folder. Reading the thread still worked, so the Lead looked ready. Every tool of its chats was refused in words without a code, so the model read "could not complete", tried three times, and the thread stopped on "Your computer refused the requested operation. Check its permissions." The permissions had nothing to do with it, Resume repeated it, and the log had no reason. Opening the folder put it right at once.

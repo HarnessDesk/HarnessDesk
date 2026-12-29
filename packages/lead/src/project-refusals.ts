@@ -32,6 +32,9 @@ export const leadProjectRefusalAbout = (code: LeadProjectRefusal, input: unknown
   const named = [moveFrom, id, project].find(one => typeof one === 'string')
   return ABOUT_ONE.includes(code) && typeof named === 'string' ? `${code} ${named.trim().toLowerCase().replace(/\s+/g, ' ')}` : null
 }
+/** The words for a refused call. A chat the Lead cannot stop from here goes on, so there the person is told where they can. */
+export const leadProjectRefusalText = (code: LeadProjectRefusal, tool: string): string =>
+  LEAD_PROJECT_REFUSALS[code] + (tool === 'chat_stop' && ABOUT_ONE.includes(code) ? ' The chat may still be running: the person can stop it in the chat itself.' : '')
 /** The refusal an error carries, on either side of the child's pipe. Null for any other failure. */
 export const leadProjectRefusalOf = (error: unknown): LeadProjectRefusal | null => {
   const code = (error as { wireCode?: unknown } | null | undefined)?.wireCode

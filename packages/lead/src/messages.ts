@@ -1,7 +1,7 @@
 import { WireCallError } from '@harnessdesk/client'
 import { leadToolDefinitions, parseLeadToolCall, LeadToolFencedError, LeadToolRefusedError, leadToolMayTryAgain } from './tools.js'
 import { LeadChatUnknownError, leadChatUnknownText } from './chat-handles.js'
-import { LEAD_PROJECT_REFUSALS, leadProjectRefusalAbout, leadProjectRefusalOf, type LeadProjectRefusal } from './project-refusals.js'
+import { isLeadProjectRefusal, LEAD_PROJECT_REFUSALS, leadProjectRefusalAbout, leadProjectRefusalOf, leadProjectRefusalText, type LeadProjectRefusal } from './project-refusals.js'
 import { LEAD_LIMITS, clientTierFor, parseLeadAcceptanceContract, parseLeadCard,
   type LeadAsk, type LeadProactive, type LeadMessageRef, LEAD_MESSAGE_REFS_MAX, parseLeadMessageRef, parseLeadAsk, parseLeadProactiveOutput, type LeadBudgetEvent, type LeadAcceptanceContract, type LeadCard } from '@harnessdesk/protocol'
 import type { LeadMessageSurface } from '@harnessdesk/protocol'
@@ -36,6 +36,11 @@ const TOOL_ERROR = Object.freeze({
   cap: 'Tool refused: runs started without the person asking are limited, the account may be near its limit, or the Lead is still loading after a restart, so the person\'s next follow-up keeps its room. Wait for a run to finish, then try again.',
   away: 'Tool refused: nobody is at the desk, and the person has not let this agent work while they are away. Nothing was started or sent. Offer it when they are back.',
   ask: 'Tool refused: your question to the person is still open and they have not picked an option. Do not act on what it decides; point the person to the question.',
+  // The person's own decisions. Each says what they can do, because the Lead has one reply left to tell them.
+  held: 'Tool refused: the person has taken this chat over, so nothing of yours goes into it. Nothing was done. Tell them; they can hand it back to you in that chat.',
+  declined: 'Tool refused: the person answered that this chat does not go on. Nothing was sent. Tell them so; it goes on only once they say that it should.',
+  answer: 'Tool refused: this needs the person\'s answer first. Nothing was done. Tell them what you need them to decide.',
+  plan: 'Tool refused: the person has not approved the plan for this yet. Nothing was started or sent. Point them to the plan.',
   failed: 'Tool failed: the desk request could not complete.',
   overflow: 'Tool failed: its result exceeded the conversation limit.',
 })
@@ -448,13 +453,15 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
   }
   return { async request(input, signal): Promise<LeadMessagesResult> {
     if (signal.aborted) return { status: 'cancelled' }
-    let requestId: string, body: string, messages: MessagesTurn[], maxTokens: number, compaction = false, withheld = false, pieces: LeadWithheldPiece[] = []
+    let requestId: string, body: string, messages: MessagesTurn[], maxTokens: number, compaction = false, wordsOnly = false, withheld = false, pieces: LeadWithheldPiece[] = []
     try {
       const captured = JSON.parse(safeJson(input)) as unknown
-      const source = object(captured, ['messages', 'system', 'maxTokens', 'proactive', 'conversation', 'wakeSource', 'stable', 'compaction', 'workerCompletions'])
+      const source = object(captured, ['messages', 'system', 'maxTokens', 'proactive', 'conversation', 'wakeSource', 'stable', 'compaction', 'wordsOnly', 'workerCompletions'])
       if (source.conversation !== undefined && typeof source.conversation !== 'boolean') fail()
       if (source.compaction !== undefined && source.compaction !== true) fail()
       compaction = source.compaction === true
+      if (source.wordsOnly !== undefined && source.wordsOnly !== true) fail()
+      wordsOnly = source.wordsOnly === true
       // What the host would refuse to send is put aside here, before the body is built, sized and reserved: the body the
       // host checks is then exactly the one counted, and one credential-shaped line never refuses every request after it.
       ;({ messages, withheld: pieces } = leadWithholdCredentialsReport(history(source.messages)))
@@ -579,7 +586,8 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
     const extraSpace = (texts: readonly string[]) => Math.max(0, ...texts.map(text => bytes(json(text)) - bytes(json(TOOL_ERROR.refused))))
     const errorSpace = extraSpace([...Object.values(TOOL_ERROR), policyRefusal('desk'), policyRefusal('project'), leadChatUnknownText('x'.repeat(32)), ...Object.values(LEAD_PROJECT_REFUSALS)])
     const refusalSpace = extraSpace([predecessorRefusal(LEAD_LIMITS.steps), terminalRefusal(LEAD_LIMITS.steps, 'lead-predecessor-unavailable'), terminalRefusal(LEAD_LIMITS.steps, 'lead-predecessor-unverifiable')])
-    const reserved = uses.map(({ use }) => Math.max(errorSpace, use.name === 'flow_start_goal' ? refusalSpace : 0))
+    const stopSpace = extraSpace(Object.keys(LEAD_PROJECT_REFUSALS).filter(isLeadProjectRefusal).map(code => leadProjectRefusalText(code, 'chat_stop')))
+    const reserved = uses.map(({ use }) => Math.max(errorSpace, use.name === 'flow_start_goal' ? refusalSpace : use.name === 'chat_stop' ? stopSpace : 0))
     let available: number
     try {
       // Leave room for the next request's fixed tools/model/system wrapper too.
@@ -597,7 +605,7 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
     }
     for (const [position, { use, index }] of uses.entries()) {
       available += reserved[position]!
-      if (!signal.aborted && parsed.stop_reason !== 'max_tokens') {
+      if (!signal.aborted && !wordsOnly && parsed.stop_reason !== 'max_tokens') {
         try {
           const asked = parseLeadToolCall(use)
           safeJson(asked, LIMIT.text)
@@ -625,7 +633,7 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
             ? executed.decision.rule ? policyRefusal(executed.decision.rule.layer) : `Tool was not permitted: ${executed.decision.reason.slice(0, 240)}`
             : executed.outcome === 'uncertain'
               ? TOOL_ERROR.uncertain
-            : refusal ? LEAD_PROJECT_REFUSALS[refusal]
+            : refusal ? leadProjectRefusalText(refusal, use.name)
             : dispatchError instanceof LeadToolFencedError
               ? TOOL_ERROR.changed
               : dispatchError instanceof WireCallError && dispatchError.code === 'leadScope'
@@ -640,6 +648,14 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
                 ? TOOL_ERROR.away
               : dispatchError instanceof WireCallError && dispatchError.code === 'leadRunCap'
                 ? TOOL_ERROR.cap
+              : dispatchError instanceof WireCallError && dispatchError.code === 'leadChatHeld'
+                ? TOOL_ERROR.held
+              : dispatchError instanceof WireCallError && dispatchError.code === 'leadChatDeclined'
+                ? TOOL_ERROR.declined
+              : dispatchError instanceof WireCallError && dispatchError.code === 'leadAnswerNeeded'
+                ? TOOL_ERROR.answer
+              : dispatchError instanceof WireCallError && dispatchError.code === 'leadPlanNotApproved'
+                ? TOOL_ERROR.plan
                 : TOOL_ERROR.failed
           if (executed.outcome !== 'succeeded') {
             const result = { ...results[position]!, content: errorText }
@@ -704,7 +720,7 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
             ? TOOL_ERROR.refused
             : error instanceof LeadChatUnknownError
               ? leadChatUnknownText(input?.id ?? input?.moveFrom)
-              : refusal ? LEAD_PROJECT_REFUSALS[refusal]
+              : refusal ? leadProjectRefusalText(refusal, use.name)
               : TOOL_ERROR.failed }
           available -= bytes(json(result)) - bytes(json(results[position]))
           results[position] = result

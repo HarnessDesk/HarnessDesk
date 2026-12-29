@@ -351,8 +351,10 @@ export class StartRefused extends PhoneWorkRefusal {
 
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
 
-/** Wire codes a phone acts on that survive the phone's refusal wrapper; everything else stays `methodFailed`. */
-const PHONE_KEPT_CODES: ReadonlySet<string> = new Set(['historyUnavailable', 'sessionBusy', NO_MODELS_AVAILABLE])
+/** Wire codes that survive the phone's refusal wrapper: the ones a phone acts on, and the ones that tell the Lead, whose
+ * chats go through here too, what the person decided. Everything else stays `methodFailed`. */
+const PHONE_KEPT_CODES: ReadonlySet<string> = new Set(['historyUnavailable', 'sessionBusy', NO_MODELS_AVAILABLE,
+  'leadChatHeld', 'leadChatDeclined', 'leadAnswerNeeded', 'leadPlanNotApproved'])
 
 /** A refusal with a code the phone can act on, its sentence already in product words. */
 const refuseWith = (code: string, message: string): never => { throw Object.assign(new PhoneWorkRefusal(message), { wireCode: code }) }

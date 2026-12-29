@@ -164,5 +164,11 @@ test('each reason a call is not taken to a project has its own words, with no co
     assert.ok(text.length <= 235, `${code} is short: ${text.length}`)
     assert.equal(lead.leadProjectRefusalOf(new lead.LeadProjectRefusedError(code as lead.LeadProjectRefusal)), code)
   }
+  const stop = (code: lead.LeadProjectRefusal) => lead.leadProjectRefusalText(code, 'chat_stop')
+  for (const code of ['lead-project-gone', 'lead-project-not-open', 'lead-project-silent', 'lead-project-rules'] as const) {
+    assert.match(stop(code), /the person can stop it in the chat itself\.$/, code)
+    assert.equal(lead.leadProjectRefusalText(code, 'chat_read'), lead.LEAD_PROJECT_REFUSALS[code])
+  }
+  assert.equal(stop('lead-project-unknown'), lead.LEAD_PROJECT_REFUSALS['lead-project-unknown'], 'a wrong name is corrected, not passed on')
   for (const other of [new Error('lead-project-gone'), { wireCode: 'lead-closed' }, { wireCode: 'toString' }, null, 'lead-project-gone']) assert.equal(lead.leadProjectRefusalOf(other), null)
 })

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as lead from '../src/index.js'
 import * as protocol from '@harnessdesk/protocol'
+import { WireCallError } from '@harnessdesk/client'
 import { contract, evidence, exported, fixture, input } from './fixtures/loop.js'
 import { message, tool } from './fixtures/fake-messages.js'
 
@@ -316,7 +317,7 @@ test('untrusted result proposals and worker-answer tools cannot create acceptanc
   assert.equal(loop.state.phase, 'waiting-for-user')
   assert.equal(loop.state.reason, 'lead-tools-refused')
   await s.tick(); await loop.idle()
-  assert.equal(s.fake.requests.length, 1)
+  assert.equal(s.fake.requests.length, 2, 'the turn and its one word on why')
   await loop.close()
 })
 
@@ -893,9 +894,10 @@ test('a proactive turn one block under the cap keeps its automatic-wake instruct
 })
 
 for (const variant of ['expired consent', 'wrong recipe', 'unknown tool', 'malformed arguments', 'host scope', 'dispatch scope']) {
-  // A look, or words that fit no tool, did nothing: the model hears why and answers. A refused start ends the turn.
+  // A look, or words that fit no tool, did nothing: the model hears why and answers. A refused start ends the turn, after
+  // one more reply for the reason, where no tool runs.
   const goesOn = ['malformed arguments', 'host scope', 'dispatch scope'].includes(variant)
-  test(`${variant} ${goesOn ? 'is told to the model, which goes on' : 'parks after one refused tool turn'}`, async () => {
+  test(`${variant} ${goesOn ? 'is told to the model, which goes on' : 'parks after one refused tool turn and the word on why'}`, async () => {
     const use = variant === 'unknown tool' ? tool('refused', 'approval_answer', {})
       : variant === 'malformed arguments' ? tool('refused', 'flow_catalog', { root: 3 })
       : variant === 'host scope' || variant === 'dispatch scope' ? tool('refused', 'flow_catalog', { root: contract.project.path })
@@ -915,12 +917,58 @@ for (const variant of ['expired consent', 'wrong recipe', 'unknown tool', 'malfo
       assert.equal(loop.state.reason, 'lead-tools-refused')
     }
     await s.tick(); await loop.idle()
-    assert.equal(s.fake.requests.length, goesOn ? 2 : 1)
+    assert.equal(s.fake.requests.length, 2)
     if (goesOn) assert.notEqual(loop.state.reason, 'lead-tools-refused')
     assert.equal(s.calls.filter(call => call.method === 'flow/start-goal' || call.method === 'flow/catalog').length, 0)
     await loop.close()
   })
 }
+
+for (const next of ['says why', 'tries again', 'says nothing', 'fails'] as const) test(`after a refused start the Lead has one reply for the reason: it ${next}`, async () => {
+  const start = (id: string) => tool(id, 'flow_start_goal', startCall().params)
+  const words = 'It was not started: the plan has not been approved for this. Approve it, then tell me to go on.'
+  const s = await fixture([message([{ type: 'text', text: 'Starting it now.' }, start('refused')], { stop_reason: 'tool_use' }),
+    next === 'says why' ? message([{ type: 'text', text: words }])
+      : next === 'tries again' ? message([{ type: 'text', text: words }, start('again')], { stop_reason: 'tool_use' })
+      : next === 'says nothing' ? message([{ type: 'text', text: '[quiet]' }]) : { status: 401, body: '', processing: 'not-started' as const }, message()])
+  await s.approve(); s.setNow(2000)
+  const resolve = s.options.resolveTool
+  let asked = 0
+  s.options.resolveTool = async (call: any) => { if (call.method === 'flow/start-goal') asked++; return resolve(call) }
+  const loop = exported('createLeadLoop')(s.options); await loop.request(input)
+  for (let i = 0; i < 4; i++) { await s.tick(); await loop.idle() }
+  assert.equal(s.fake.requests.length, 2, 'one reply, whatever it does with it')
+  const [first, second] = s.fake.requests.map((request: any) => JSON.parse(request.body))
+  assert.deepEqual(second.tools, first.tools, 'the same request so far, so what was read is not paid for again')
+  const last = second.messages.at(-1).content
+  assert.equal(last[0].type, 'tool_result'); assert.match(last[0].content, /^Tool was not permitted/)
+  assert.match(last.map((block: any) => block.text ?? '').join('\n'), /was refused, and this turn ends here.*why.*what they can do/s)
+  assert.deepEqual(s.journal.state.messages.filter((one: any) => one.role === 'assistant').map((one: any) => one.text),
+    ['Starting it now.', ...(next === 'says why' || next === 'tries again' ? [words] : [])])
+  assert.equal(s.calls.filter(call => call.method === 'flow/start-goal').length, 0, 'what was refused stays refused')
+  assert.equal(asked, 1, 'and is not even asked for again')
+  assert.deepEqual([loop.state.phase, loop.state.reason], ['waiting-for-user', 'lead-tools-refused'])
+  await loop.close()
+})
+
+test('why a chat call was refused reaches the model in words, for each reason the desk names', async () => {
+  for (const [code, said] of [['leadChatHeld', /taken this chat over/], ['leadChatDeclined', /does not go on/], ['leadAnswerNeeded', /answer first/], ['leadPlanNotApproved', /not approved the plan/], ['leadAskOpen', /still open/]] as const) {
+    const s = await fixture([message([tool('send', 'chat_send', { id: 'demo:one', text: 'Go on' })], { stop_reason: 'tool_use' }), message([{ type: 'text', text: 'It was not sent.' }])])
+    await s.journal.setPolicy({ version: 1, revision: 2, mode: 'manage', rules: [] })
+    const call = s.options.desk.call
+    s.options.desk.call = async (method: string, params: unknown) => {
+      if (method !== 'lead/chat/send') return call(method, params)
+      // As the host does for every refusal before the message could have gone.
+      for (const one of s.journal.state.attempts.values()) if (one.phase === 'started') s.journal.noteDispatchNotStarted(one.id)
+      throw new WireCallError(code, 'synthetic detail')
+    }
+    const loop = exported('createLeadLoop')(s.options); await loop.request(input)
+    const told = JSON.parse(s.fake.requests[1].body).messages.at(-1).content[0]
+    assert.match(told.content, said, code); assert.match(told.content, /^Tool refused: /); assert.doesNotMatch(told.content, /synthetic/)
+    assert.equal(told.is_error, true); assert.equal(loop.state.reason, 'lead-tools-refused')
+    await loop.close()
+  }
+})
 
 test('a reply nobody can read is asked for once more, and only once', async () => {
   const broken = message([{ type: 'text', text: JSON.stringify({ version: 1, type: 'lead-output', text: 'Ready.', surprise: true }) }])

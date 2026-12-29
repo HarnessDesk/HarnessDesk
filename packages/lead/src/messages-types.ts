@@ -34,6 +34,8 @@ export interface LeadMessagesRequest {
   readonly stable?: { readonly turns: number; readonly blocks: number }
   /** A checkpoint request: words only, no tool is dispatched, nothing is said to the person. */
   readonly compaction?: true
+  /** The Lead's one reply about a refusal: the tools stay in the request, which keeps its cached prefix, and none runs. */
+  readonly wordsOnly?: true
   /** The stored conversation's epoch `messages` came from. The child keeps its standing instructions for the epoch,
    * and reads the stored conversation again when the desk has moved to another. Never sent to the provider. */
   readonly epoch?: number

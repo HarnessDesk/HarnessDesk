@@ -3065,6 +3065,23 @@ test('a message written after a turn that stopped or was left unanswered is answ
   }
 })
 
+test('a quick question beside a request the Lead is at work on does not put that request down', async t => {
+  for (const working of [true, false]) {
+    const sends: any[] = []
+    let turn = 0
+    const s = await rig({ configured: true, controls: { context: { compacting: false, due: () => null, async request() {
+      const words = s.journal.state.messages.map((message: any) => ({ role: message.role, content: [{ type: 'text', text: message.text }, { type: 'text', text: `Desk reference for the preceding person message: ${message.id}` }] }))
+      const at: any[] = working && turn > 0 ? [{ role: 'assistant', content: [{ type: 'tool_use', id: 'look', name: 'chat_list', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'look', content: '[]', is_error: false }] }] : []
+      return { messages: [words[0], ...at, ...words.slice(1)], persons: [], epoch: 1 }
+    } } as never }, service: { async send(value: any) { sends.push(value); return ++turn > 1 ? { status: 'completed', text: 'Four.' } : { status: 'refused' } } } })
+    t.after(() => s.controls.close())
+    await s.controls.send({ idempotencyKey: 'older', text: 'Archive the old ones' }); await s.controls.idle()
+    await s.controls.send({ idempotencyKey: 'newer', text: 'How many are there' }); await s.controls.idle()
+    assert.equal(NEWEST_FIRST.test(turnTexts(sends)[1]!.join('\n')), !working, working ? 'it has begun, so it goes on beside the question' : 'nothing was begun, so the question is first')
+  }
+})
+
 test('an answer to the Lead, a Resume and an automatic turn are not told that something else comes first', async t => {
   const sends: any[] = []
   let next: () => Promise<unknown> = async () => ({ status: 'completed', text: 'Which one?' })

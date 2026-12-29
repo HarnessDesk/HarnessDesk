@@ -143,3 +143,28 @@ test('a message written after the Lead stopped on an older one is answered first
   assert.match(told[1]!, /This has just come in. Answer it:.*how many chats do you have/, 'the new message is what the turn is about, not an aside to the older one')
   assert.equal(heard.filter(one => one.event === 'thread').length, 2, 'the older turn was put down once, and the new one ran through its own calls')
 })
+
+test('a message into a chat the person took over is refused, and the Lead says why before its turn ends', { timeout: 180_000 }, async () => {
+  const { out, heard, log } = await leadAgentDesk({
+    // It works for longer than the scene takes, so no news of it wakes the Lead in between.
+    workers: [{ steps: [{ wait: 120_000 }, { say: 'Counted: 3 files.' }] }],
+    turns: [[{ call: 'chat_start', input: { text: 'Count the files' } }, { say: 'A chat is counting.' }]],
+    script: `${FOLDERS}
+      await ask('Count the files, please')
+      const [{ id }] = (await desk.call('lead/chats/control', {})).chats
+      await desk.call('lead/chat/takeOver', { id })
+      const before = turns()
+      play({ turns: [...Array.from({ length: before }, () => []), [{ call: 'chat_send', input: { id, text: 'Count them again' } }, { say: 'You took that chat over, so I sent nothing. Hand it back and I will ask it.' }]] })
+      const window = await ask('Ask it to count again', one => one.waitReason !== null)
+      out.said = words(window).at(-1); out.wait = window.waitReason
+      out.holder = (await desk.call('lead/chats/control', {})).chats.map(one => one.holder)
+      out.asked = turns() - before
+    `,
+  })
+  assert.deepEqual(stopped(log), [])
+  assert.match(answers(heard).at(-1)!, /the person has taken this chat over/)
+  assert.equal(out['said'], 'You took that chat over, so I sent nothing. Hand it back and I will ask it.')
+  assert.equal(out['wait'], 'lead-tools-refused', 'and it still waits: nothing was let through')
+  assert.deepEqual(out['holder'], ['person'])
+  assert.equal(out['asked'], 1, 'the agent\'s turn ended in words, in one turn')
+})

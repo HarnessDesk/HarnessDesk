@@ -751,7 +751,7 @@ test('a move requires a newer person answer on the Lead thread', async t => {
   await r.service.incidents.ended('fixture:own', 'one', { code: 'credits', message: 'No credit' })
   const params = { text: 'Finish the helper', agent: 'Agent Two', moveFrom: 'fixture:own' }
   r.authorize('lead/chat/start', params)
-  await assert.rejects(r.service.start(params), /person.*answer/i)
+  await assert.rejects(r.service.start(params), (error: any) => /person.*answer/i.test(error.message) && error.wireCode === 'leadAnswerNeeded')
   assert.equal(r.calls.filter(call => call.method === 'start').length, 0)
 })
 
@@ -1147,7 +1147,7 @@ test('the host gate holds every chat start and send for a request until its plan
   // A journal-admitted call still meets the host's own check: manage mode, no contract, a request's origin.
   r.setState({ origin: { source: 'pull-request', event: 'mentioned', subject: 'acme/widgets#7', url: 'https://github.com/acme/widgets/pull/7#issuecomment-1' } })
   r.authorize('lead/chat/start', { text: 'Do work' })
-  await assert.rejects(r.service.start({ text: 'Do work' }), /approve its plan/i)
+  await assert.rejects(r.service.start({ text: 'Do work' }), (error: any) => /approve its plan/i.test(error.message) && error.wireCode === 'leadPlanNotApproved')
   const params = { id: 'fixture:own', text: 'Continue' }
   r.authorize('lead/chat/send', params)
   await assert.rejects(r.service.send(params), /approve its plan/i)

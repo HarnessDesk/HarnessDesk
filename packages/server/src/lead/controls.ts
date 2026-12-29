@@ -6,7 +6,7 @@ import {
   parseLeadBudgetRaise, parseLeadSpendLimitSet, leadNoSpendLimit, leadStoppedAtCeiling, type LeadBudgetRaise, type LeadSpendLimitSet, type LeadScheduledTask, type LeadAcceptanceContract, type LeadCard, type LeadCardDecision, type LeadWindowProjection, type LeadControlRefusal, type LeadProject,
   type LeadSettingsProjection, type LeadSettingsUpdate, type LeadNameReceipt, type LeadThreadSend, type WireNotification, type LeadPresence,
 } from '@harnessdesk/protocol'
-import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetWorkHeld, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, LEAD_NEWEST_FIRST, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
+import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetWorkHeld, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, LEAD_NEWEST_FIRST, LEAD_PERSON_REFERENCE, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
 import type { LeadService, LeadServiceStatus } from './service.js'
 import { admitLeadCard, leadApprovalCards, leadProgress, leadRunTeam, leadWindowThread } from './projection.js'
 import { leadContainsSecret } from './secrets.js'
@@ -457,11 +457,17 @@ export class LeadControls {
     const last = state.messages.findLast(message => message.role === 'user' || message.role === 'assistant')
     return !this.#continuation && last?.role === 'user' && !last.wake
   }
-  /** Whether the person wrote more than once since the Lead last answered. */
-  #leftUnanswered(): boolean {
+  /**
+   * Whether the person wrote more than once since the Lead last answered, and it had not begun on the earlier message:
+   * one it has called a tool for is under way in `conversation`, and goes on beside the new one.
+   */
+  #leftUnanswered(conversation: readonly MessagesTurn[]): boolean {
     const { messages } = this.options.journal.state
     const answered = messages.findLastIndex(message => message.role === 'assistant' && message.reminded === undefined)
-    return messages.slice(answered + 1).filter(message => message.role === 'user' && !message.wake && (message.source ?? 'person') === 'person').length > 1
+    const waiting = messages.slice(answered + 1).filter(message => message.role === 'user' && !message.wake && (message.source ?? 'person') === 'person')
+    if (waiting.length < 2) return false
+    const from = conversation.findLastIndex(turn => turn.content.some(block => block.type === 'text' && block.text === `${LEAD_PERSON_REFERENCE}${waiting[0]!.id}`))
+    return !conversation.slice(from + 1).some(turn => turn.content.some(block => block.type === 'tool_use'))
   }
   /**
    * What became of the wake sent under `key`: `pending` while a request (the host's or the Lead's own tool loop) or a
@@ -681,7 +687,7 @@ export class LeadControls {
         if (memory) desk.push({ type: 'text', text: memory })
         // The conversation still holds the older request, so a Lead that stopped on it goes back to that and never says a
         // word about the new one. Only for a message just written: Resume and the desk's own turns are for the older one.
-        if (person && this.#requestConversation && (cutShort(waitReason) || this.#leftUnanswered())) desk.push({ type: 'text', text: LEAD_NEWEST_FIRST })
+        if (person && this.#requestConversation && (cutShort(waitReason) || this.#leftUnanswered(messages))) desk.push({ type: 'text', text: LEAD_NEWEST_FIRST })
         // One user turn: the person's words, the plan and the desk's context of this moment are never two turns in a row.
         messages = leadAppendUser(messages, desk)
         return { maxTokens: LEAD_OUTPUT_TOKENS, messages, conversation: this.#requestConversation,
