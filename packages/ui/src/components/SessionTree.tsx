@@ -10,7 +10,7 @@ import { selectOnFocus } from '../lib/select-on-focus'
 import { teamsInput } from '../lib/teams-snapshot'
 import { goneProjectFolders, roomsByProjectFor } from '../lib/room-folders'
 import { MiddleTruncate, ROW_STATE_TITLE, SidebarMenuState } from '../design'
-import { teamInSidebar, teamListRow, type TeamListState } from '../lib/teams-list'
+import { teamInSidebar, teamListRow, type TeamListRow, type TeamListState } from '../lib/teams-list'
 import {
   Button,
   ConfirmDialog,
@@ -554,6 +554,7 @@ export const SessionListControls = ({ searching = false }: { searching?: boolean
 const GroupHead = ({
   group,
   open,
+  waits,
   pinned,
   holdsOpen,
   teamHere,
@@ -564,6 +565,8 @@ const GroupHead = ({
 }: {
   group: ProjectGroup
   open: boolean
+  /** It is folded, and something in it waits for the person. */
+  waits: boolean
   /** Read through the groups, so a pin recorded under a clone is the project's. */
   pinned: boolean
   /** The folder the app has open is this project's: its home, or a clone of it. */
@@ -626,7 +629,7 @@ const GroupHead = ({
         badge={absent ? <Chip tone="warning" variant="quiet" size="sm" label={absentFolderChip(absent)} />
           : linked > 1 ? <Chip tone="neutral" variant="quiet" size="sm" count={linked} label="repos" /> : undefined}
         trailing={stopped ? { kind: 'mark', icon: <Dot variant="navigation" />, label: `${stopped.reason} ${stopped.nextStep}` }
-          : undefined}
+          : waits ? WAITS_INSIDE : undefined}
         action={verified && !absent && !requiresWorkspaceOpen(snapshot, actualRoot) ? { kind: 'new', label: `New session in ${group.name}`,
           onClick: () => { void store.startSessionIn(current ? newSessionRootOf(snapshot.workspace, actualRoot) : actualRoot) } } : undefined} />
       <WorkspaceMenu
@@ -1101,25 +1104,55 @@ const knownProject = (group: ProjectGroup) => group.sessions.length === 0 || gro
 
 /**
  * The projects shown without opening "Other projects": the one you are in, the
- * pinned ones, and every verified one while there are two or fewer. A project
- * that only chats that changed agents hold, with no Team row, is not one of the
- * two: it waits under "Other projects" however few there are. The list and the
- * keys that walk it both ask here.
+ * pinned ones, those where something waits for you, and every verified one
+ * while there are two or fewer. A project that only chats that changed agents
+ * hold, with no Team row, is not one of the two: it waits under "Other
+ * projects" however few there are. The list and the keys that walk it both ask
+ * here.
  */
 const nearProjects = (
   groups: readonly ProjectGroup[],
-  { current, pinnedRoots, saved, hasTeam }: {
+  { current, pinnedRoots, saved, hasTeam, waits }: {
     readonly current: ProjectGroup | undefined
     readonly pinnedRoots: readonly string[]
     readonly saved: readonly (WorkspaceEntry | null)[]
     readonly hasTeam: (group: ProjectGroup) => boolean
+    readonly waits: (group: ProjectGroup) => boolean
   },
 ): ReadonlySet<ProjectGroup> => {
   const left = new Set(groups.filter(group => onlyChangedAgentsHold(group, saved) && !hasTeam(group)))
   const counts = (group: ProjectGroup): boolean => knownProject(group) && !left.has(group)
   const few = groups.filter(counts).length <= 2
-  return new Set(groups.filter(group => group === current || pinnedRoots.includes(group.root) || (few && counts(group))))
+  return new Set(groups.filter(group => group === current || pinnedRoots.includes(group.root) || (few && counts(group)) || waits(group)))
 }
+
+/**
+ * Whether something in a project waits for the person: a conversation of its
+ * own, or a Team. One in Pinned is in sight there. Read from what waits, never
+ * from every row.
+ */
+const projectWaits = (snapshot: AppSnapshot, { teamKeys, lifted, roomsOf, teamRows }: {
+  readonly teamKeys: ReadonlySet<string>
+  readonly lifted: ReadonlySet<string>
+  readonly roomsOf: (group: ProjectGroup) => readonly TeamState[]
+  readonly teamRows: ReadonlyMap<string, TeamListRow>
+}): (group: ProjectGroup) => boolean => {
+  const waiting = new Set([...snapshot.approvals.map(one => one.key), ...snapshot.queues.keys(), ...snapshot.sessions.keys()]
+    .map(key => rowSegmentKey(snapshot.conversationLineages, key)).filter(key => sessionActivity(snapshot, key).needsYou).map(String))
+  const teamWaits = (room: TeamState): boolean => {
+    const row = teamRows.get(room.id), goal = snapshot.goals.get(room.id)
+    return teamInSidebar(row) && (row?.state === 'needs-you' || (waiting.size > 0 &&
+      teamSeats(goal, room, goalRunOf(room.id, goal, snapshot.flowExecutions)).some(seat => seat.key && waiting.has(String(seat.key)))))
+  }
+  return group => (waiting.size > 0 && group.sessions.some(summary => {
+    const key = String(sessionKey(summary.runtime, summary.id))
+    return waiting.has(key) && !teamKeys.has(key) && !lifted.has(key)
+  })) || roomsOf(group).some(teamWaits)
+}
+
+/** What a closed group's row says when something in it waits. */
+const WAITS_INSIDE = { kind: 'mark', label: 'Needs you', title: ROW_STATE_TITLE.needsYou,
+  icon: <SidebarMenuState label="Needs you" title={ROW_STATE_TITLE.needsYou} tone="warning" state="limit" compact /> } as const satisfies LeftColumnTrail
 
 export interface ProjectList {
   readonly groups: ProjectGroup[]
@@ -1368,7 +1401,8 @@ export const useConversationOrder = (): readonly string[] => {
     const current = groupHolding(groups, snapshot.workspace)
     const historyByKey = new Map(snapshot.history.map(summary => [String(sessionKey(summary.runtime, summary.id)), summary]))
     const roomsByProject = roomsByProjectFor(snapshot.teams, snapshot.foldersGone, [snapshot.workspace, ...snapshot.workspaces], false)
-    const shownTeams = new Set(teamsInput(snapshot).filter(input => teamInSidebar(teamListRow(input))).map(input => input.team.id))
+    const teamRows = new Map(teamsInput(snapshot).map(input => [input.team.id, teamListRow(input)]))
+    const shownTeams = new Set([...teamRows].filter(([, row]) => teamInSidebar(row)).map(([id]) => id))
     const teamsIn = (roots: readonly string[]) => roots.flatMap(root => roomsByProject.get(root) ?? [])
       .filter(room => shownTeams.has(room.id))
       .map(room => ({ updatedAt: room.updatedAt, sessions: roomMembers(room, [], snapshot, lifted, historyByKey, {
@@ -1377,7 +1411,8 @@ export const useConversationOrder = (): readonly string[] => {
         keepGone: snapshot.listPrefs.agent === null,
       }) }))
     const near = nearProjects(groups, { current, pinnedRoots, saved: [snapshot.workspace, ...snapshot.workspaces],
-      hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => shownTeams.has(room.id))) })
+      hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => shownTeams.has(room.id))),
+      waits: projectWaits(snapshot, { teamKeys, lifted, teamRows, roomsOf: group => projectRoots(group).flatMap(root => roomsByProject.get(root) ?? []) }) })
     return conversationOrder({
       pinned,
       // As drawn: the near ones first, then what "Other projects" holds.
@@ -1828,10 +1863,13 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const teamInputs = teamsInput(snapshot)
   const teamInputsById = new Map(teamInputs.map(input => [input.team.id, input]))
   const teamRows = new Map(teamInputs.map(input => [input.team.id, teamListRow(input)]))
+  const waits = projectWaits(snapshot, { teamKeys, lifted: liftedKeys, teamRows,
+    roomsOf: group => (group === noFolderGroup ? chatFolders : projectRoots(group)).flatMap(root => roomsByProject.get(root) ?? []) })
   const nearSet = nearProjects(groups, { current: currentGroup, pinnedRoots, saved: [snapshot.workspace, ...snapshot.workspaces],
-    hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => teamInSidebar(teamRows.get(room.id)))) })
-  const near = groups.filter((group) => nearSet.has(group))
-  const far = groups.filter((group) => !nearSet.has(group))
+    hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => teamInSidebar(teamRows.get(room.id)))), waits })
+  // Under the pointer a project stays where it is; its fold says that something in it waits.
+  const near = hold.fold('projects', groups, group => group.root, group => nearSet.has(group))
+  const far = groups.filter((group) => !near.includes(group))
   // A fold hides matches without removing them from the search results.
   const hasChatRooms = chatFolders.some(root => (roomsByProject.get(root) ?? []).some(room => teamInSidebar(teamRows.get(room.id))))
   const hasSearchRows = hasChatRooms || pinnedRows.length > 0 || noFolder.some(summary => !teamKeys.has(String(sessionKey(summary.runtime, summary.id)))) || groups.some((group) =>
@@ -2053,9 +2091,10 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     return (
       <div key={group.root} data-navigation-root={group.root} data-project-root={folderless ? undefined : group.root} data-no-folder={folderless ? '' : undefined}>
         {folderless ? <LeftColumnRow label="Chats"
-          expanded={open} onClick={() => setNoFolderOpen(value => !value)} /> : <GroupHead
+          expanded={open} trailing={!open && waits(group) ? WAITS_INSIDE : undefined} onClick={() => setNoFolderOpen(value => !value)} /> : <GroupHead
           group={group}
           open={open}
+          waits={!open && waits(group)}
           pinned={pinnedRoots.includes(group.root)}
           holdsOpen={group === currentGroup}
           teamHere={rooms.length > 0}
@@ -2210,7 +2249,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
           <LeftColumnRow label="Other projects" expanded={othersOpen}
             onClick={() => setOthersOpen(!othersOpen)} title={dragging ? 'Drop here to let this project sort itself again' : 'Other projects'}
             insertion={dragging && !far.some(group => group.root === dragging) ? 'into' : undefined}
-            trailing={{ kind: 'count', value: far.length, label: `${far.length} other projects` }}
+            trailing={!othersOpen && far.some(waits) ? { ...WAITS_INSIDE, prefix: far.length }
+              : { kind: 'count', value: far.length, label: `${far.length} other ${far.length === 1 ? 'project' : 'projects'}` }}
             buttonProps={{ onDragOver: event => {
               if (!dragging) return
               event.preventDefault(); event.dataTransfer.dropEffect = 'move'

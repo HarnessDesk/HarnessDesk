@@ -1,0 +1,114 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { runtimeId, sessionId, sessionKey, type RuntimeInfo, type SessionSummary } from '@harnessdesk/protocol'
+
+import { StoreProvider } from '../state/context'
+import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { SessionTree, useConversationOrder } from './SessionTree'
+
+/**
+ * A chat that waited for the person in another project than the open one was
+ * folded away under "Other projects" with no sign of it (found in use,
+ * 2026-12-29).
+ */
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+const runtime = runtimeId('demo')
+const info = { id: runtime, presentation: { name: 'Demo' }, capabilities: {} } as RuntimeInfo
+const chat = (id: string, cwd: string, updatedAt = 5) =>
+  ({ id: sessionId(id), runtime, title: id, preview: null, cwd, status: { type: 'idle' }, createdAt: 1, updatedAt, archived: false }) as SessionSummary
+const folder = (path: string) => ({ path, name: path.slice(1), lastOpenedAt: 1 })
+const waitsIn = (...ids: string[]) => ids.map(id => ({ key: sessionKey(runtime, sessionId(id)), approval: { id: `ask-${id}`, type: 'command' } })) as unknown as AppSnapshot['approvals']
+const THREE = [chat('note', '/notes', 9), chat('price', '/shop', 7), chat('snake', '/game', 5)]
+const stateWith = (history: readonly SessionSummary[], extra: Partial<AppSnapshot> = {}): AppSnapshot => ({
+  ...emptySnapshot(), status: 'open', activeRuntime: runtime, runtimes: [info], history, historyIdentity: history,
+  workspace: folder('/notes'), workspaces: [folder('/notes')], ...extra,
+}) as unknown as AppSnapshot
+const prefs = (extra: Partial<AppSnapshot['listPrefs']>) => ({ listPrefs: { ...emptySnapshot().listPrefs, ...extra } })
+
+let walked: readonly string[] = []
+const Walk = () => { walked = useConversationOrder(); return null }
+
+const draw = async (first: AppSnapshot) => {
+  let state = first
+  const listeners = new Set<() => void>()
+  const store = {
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+    getSnapshot: () => state, setListPrefs: vi.fn(),
+  } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><SessionTree now={20} /><Walk /></StoreProvider>))
+  return (next: AppSnapshot) => act(() => { state = next; listeners.forEach(listener => listener()) })
+}
+const projects = () => [...container.querySelectorAll<HTMLElement>('[data-project-root]')].map(one => one.dataset.projectRoot)
+const line = (label: string) => container.querySelector(`button[aria-label="${label}"]`)?.closest('[data-left-row]') ?? null
+const mark = (label: string) => line(label)?.querySelector('[data-left-mark]')?.getAttribute('aria-label') ?? null
+
+it('keeps a chat that waits for the person in sight, whatever its project', async () => {
+  await draw(stateWith(THREE, { approvals: waitsIn('snake') }))
+  expect(projects()).toEqual(['/notes', '/game'])
+  expect(mark('snake')).toBe('Waiting for your approval')
+  // The other one has nothing to say, so it stays where it was.
+  expect(line('price')).toBeNull()
+  expect(mark('Other projects')).toBe('1 other project')
+  expect(walked).toEqual(['note', 'snake'].map(id => sessionKey(runtime, sessionId(id))))
+})
+
+it('keeps a Team that waits in sight too, and needs no second place for a pinned chat', async () => {
+  const seat = { ...chat('seat', '/game'), title: 'Seat' }
+  const team = { id: 'build', name: 'Build the game', root: '/game', updatedAt: 5, messaging: true, intents: [], channel: [],
+    members: [sessionKey(runtime, sessionId('seat'))] }
+  await draw(stateWith([...THREE.slice(0, 2), seat, chat('tax', '/tax')], {
+    teams: new Map([['build', team]]) as unknown as AppSnapshot['teams'], approvals: waitsIn('seat', 'price'),
+    ...prefs({ pinnedSessions: [sessionKey(runtime, sessionId('price'))] }),
+  }))
+  expect(projects()).toEqual(['/notes', '/game'])
+  expect(mark('Room Build the game')).toBe('Needs you')
+  expect(line('price')?.closest('[data-sidebar-band="pinned"]')).toBeTruthy()
+  expect(mark('Other projects')).toBe('2 other projects')
+})
+
+it('says on the folded group that something in it waits while the pointer holds the list, and shows it after', async () => {
+  const publish = await draw(stateWith(THREE))
+  const tree = container.querySelector<HTMLElement>('[data-region="session-tree"]')!
+  act(() => { tree.dispatchEvent(new MouseEvent('pointerover', { bubbles: true, relatedTarget: null })) })
+  publish(stateWith(THREE, { approvals: waitsIn('snake') }))
+  expect(projects()).toEqual(['/notes'])
+  expect(mark('Other projects')).toBe('Needs you')
+  expect(line('Other projects')?.textContent).toContain('2')
+  act(() => { tree.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })) })
+  expect(projects()).toEqual(['/notes', '/game'])
+  expect(mark('Other projects')).toBe('1 other project')
+})
+
+it('says it on a project the person folded, and on Chats', async () => {
+  const history = [...THREE, chat('loose', '/chats/one')]
+  await draw(stateWith(history, { approvals: waitsIn('snake', 'loose'), chatsFolderRoots: ['/chats'], ...prefs({ collapsed: ['/game', '/notes'] }) }))
+  expect(line('snake')).toBeNull()
+  expect(mark('game')).toBe('Needs you')
+  expect(mark('notes')).toBeNull()
+  expect(mark('Chats')).toBe('Needs you')
+})
+
+it('stays as quiet as it was with one project and nothing waiting', async () => {
+  await draw(stateWith([chat('note', '/notes')]))
+  expect(projects()).toEqual(['/notes'])
+  expect(container.querySelector('[data-left-mark]')).toBeNull()
+  expect(line('Other projects')).toBeNull()
+})

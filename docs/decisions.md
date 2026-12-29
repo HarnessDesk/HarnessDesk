@@ -581,6 +581,31 @@ worktree only when it is known to be done.
 
 ---
 
+## A fold never hides what waits for the person — 2026-12-29
+
+**Other projects** folds every project but the open one, so that the list is
+about the work in front of the person. It folded the ones with a question or an
+approval in them as well, and said nothing: three agents waited, one was in the
+list, and the row read "Other projects 2". An agent that waits is work in front
+of the person, wherever it runs.
+
+- A project where a conversation or a Team waits stands beside the open one, as
+  a pinned one does, and folds again when nothing in it waits. What waits is
+  what the rows already mark **Needs you**; a failed turn or an unread reply
+  folds as before.
+- It comes into view when the pointer leaves the list, by the rule above. Until
+  then the folded row has the mark, beside its count.
+- A project the person folded, and **Chats**, stay folded and carry the mark. A
+  fold made by hand is theirs.
+- A conversation in Pinned is in sight there and brings no project with it.
+
+Rejected: showing only the waiting rows under a closed **Other projects**. They
+would stand there without their project, under a fold that says it is closed.
+
+With one project, or nothing waiting, the list is what it was.
+
+---
+
 ## Going through conversations does not start their agents — 2026-12-22
 
 A conversation clicked in the sidebar, picked in the palette or stepped to
