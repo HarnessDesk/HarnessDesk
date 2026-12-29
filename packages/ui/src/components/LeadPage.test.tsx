@@ -973,6 +973,19 @@ it('explains a repair recovery refusal separately from publication', async () =>
   expect(box.textContent).not.toContain('could not be published')
 })
 
+it('greets on the first visit too, and offers its name there with what it is for', async () => {
+  const base = leadProjection(), { box, request, update } = await mount({ ...base, settings: { ...base.settings, nameChosen: false }, thread: { ...base.thread, messages: [], cards: [] } })
+  const greeting = box.querySelector('[data-slot="lead-greeting"]')!
+  expect(greeting?.textContent).toContain("Hi, I'm Dex")
+  expect(greeting.textContent).toContain('I put your agents on it and tell you how it went.')
+  expect(greeting.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Name')
+  await act(async () => [...greeting.querySelectorAll('button')].find(node => node.textContent === 'Lex')!.click())
+  expect(request.mock.calls.find(([method]) => method === 'lead/settings/update')?.[1]).toMatchObject({ name: 'lex' })
+  await update({ settings: { ...base.settings, nameChosen: true, name: 'lex' } })
+  expect(box.querySelector('[data-slot="lead-greeting"]')?.textContent).toContain("Hi, I'm Lex")
+  expect(box.querySelector('[data-slot="lead-greeting"] [role="group"]')).toBeNull()
+})
+
 it("an opening suggestion appends to the unfinished draft and waits for Send", async () => {
   const { store, box } = await mount()
   Object.assign(store.getSnapshot(), { goals: new Map([['team-1', { goal: { id: 'team-1', root: '/workspace/demo', state: 'open', sentence: 'Keyboard focus' } }]]),

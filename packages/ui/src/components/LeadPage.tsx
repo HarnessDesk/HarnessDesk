@@ -1,11 +1,11 @@
 import { leadActivityLabel } from './lead-permission-labels'
 import { PullRequestRecord } from './GitRecord'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { LEAD_REQUEST_FAILURE_TEXT, leadHasGoal, leadNoSpendLimit, leadStopLine, leadStoppedAtCeiling, leadWaitNeedsAgent, leadWaitNeedsChange, leadWaitNeedsKey, leadWaitUnsent, type LeadMemoryCandidate, type LeadSettingsProposal, type LeadWorkCard, type LeadMessageRef, type LeadWaitingChange, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { LEAD_REQUEST_FAILURE_TEXT, leadHasGoal, leadNoSpendLimit, leadStopLine, leadStoppedAtCeiling, leadWaitNeedsAgent, leadWaitNeedsChange, leadWaitNeedsKey, leadWaitUnsent, type LeadMemoryCandidate, type LeadName, type LeadSettingsProposal, type LeadWorkCard, type LeadMessageRef, type LeadWaitingChange, type LeadWindowProjection } from '@harnessdesk/protocol'
 import { ActionError, Banner, Button, Chip, ConfirmDialog, LeadSlot, LeadTurn, LeadWorking, ConversationComposerFrame, ComposerNoticeStack, ComposerText, ComposerTools, ComposerGap, ComposerSend, ComposerTrack, ConversationShell, ConversationThread, ConversationDock, ConversationEmptyState, scrollThreadToEnd, threadFollowsEnd, LeadAvatar, LeadGreeting, Menu, MenuItem, Page, Popover, Spinner, Text, Marker, MarkerContent, TurnWorkLive, useComposerHeightVar } from '../design'
 import { openExternal } from '../lib/desktop'
 import { leadWakeLine } from '../lib/lead-presence'
-import { LeadNameIntro } from './LeadNameIntro'
+import { LeadNameAsk, LeadNameIntro } from './LeadNameIntro'
 import { WindowControls } from './WindowControls'
 import { LeadOpening } from './LeadOpening'
 import { leadOpeningJobs } from '../lib/lead-opening'
@@ -379,16 +379,17 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     onChanges: openChanges,
     onApprovals: (runId: string) => { void (async () => { try { const run = snapshot.flowExecutions.get(runId) ?? await store.readFlowExecution(runId); store.openGoal(run.goal) } catch (error) { refusal(error) } })() },
   }
+  const nameAsk = { pending: choosingName || !!state.error || state.revision < 0, onChoose: async (name: LeadName) => {
+    if (choosingName) return
+    setChoosingName(true)
+    try { await store.lead.updateSettings({ name }) } catch (error) { refusal(error) } finally { setChoosingName(false) }
+  } }
   /** The page holds something of the Lead's; until it does, its greeting stands there. */
-  const started = Boolean(entries.length || working || live || pr || name && state.settings?.nameChosen !== true || origin || state.thread?.olderMessages || state.savedApprovals?.length || state.revokedApprovals?.length || state.waitReason === 'lead-handback-limit' || state.waitReason === 'lead-repair-recovery-failed')
+  const started = Boolean(entries.length || working || live || pr || origin || state.thread?.olderMessages || state.savedApprovals?.length || state.revokedApprovals?.length || state.waitReason === 'lead-handback-limit' || state.waitReason === 'lead-repair-recovery-failed')
   return <ConversationShell ref={shell}>
     <ConversationThread ref={thread} keepEnd role="region" aria-label={`${label} thread`}>
       {started ? <Page width="reading" gutter="none">
-        {name && <LeadNameIntro name={name} chosen={state.settings?.nameChosen === true} pending={choosingName || !!state.error || state.revision < 0} onChoose={async name => {
-          if (choosingName) return
-          setChoosingName(true)
-          try { await store.lead.updateSettings({ name }) } catch (error) { refusal(error) } finally { setChoosingName(false) }
-        }} />}
+        {name && <LeadNameIntro name={name} chosen={state.settings?.nameChosen === true} {...nameAsk} />}
         {state.thread?.olderMessages ? <Text as="p" role="muted">{state.thread.olderMessages} older messages remain in the journal.</Text> : null}
         {origin && !originShown && <Text as="p" role="meta" data-slot="lead-origin">{origin.url && /^https?:\/\//i.test(origin.url) ? <Button variant="link" size="inline-link" onClick={() => openExternal(origin.url!)}>{leadOriginText(origin)}</Button> : leadOriginText(origin)}</Text>}
         {entries.map(entry => entry.kind === 'message'
@@ -417,9 +418,10 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
         {working ? null : live}
       </Page> : <ConversationEmptyState><LeadGreeting avatar={<LeadAvatar name={face} size="picker" mood={presence.mood} />} title={needsAgent ? `${label} needs an agent` : face ? `Hi, I'm ${label}` : 'Hi there'}
         action={needsAgent ? <LeadSignIns agents={needsAgent} onSettings={controls.openSettings} />
-          : state.projectMissing ? <Button variant="outline" onClick={() => shellActions.chooseProject()}><FolderOpenIcon size={16} />Open folder…</Button> : undefined}>
+          : state.projectMissing ? <Button variant="outline" onClick={() => shellActions.chooseProject()}><FolderOpenIcon size={16} />Open folder…</Button>
+          : name && state.settings?.nameChosen !== true ? <LeadNameAsk {...nameAsk} /> : undefined}>
         {needsAgent ? needsAgent.length ? 'Sign in to one you already use.' : 'Add one you already use.'
-          : state.projectMissing ? 'Open a folder first. Then tell me what you want done.' : unavailable ? "I can't start on this desk yet. The note below says why." : 'Tell me what you want done.'}
+          : state.projectMissing ? 'Open a folder first. Then tell me what you want done.' : unavailable ? "I can't start on this desk yet. The note below says why." : 'Tell me what you want done. I put your agents on it and tell you how it went.'}
       </LeadGreeting></ConversationEmptyState>}
     </ConversationThread>
     {active && <ConversationDock ref={dock}>

@@ -4785,7 +4785,8 @@ composer as a session. Its name occupies the session title slot; the top bar
 carries the rail toggle and the settings glyph, titled Lead settings, which opens
 Settings › Lead. There is no body heading. A single LeadAvatar slot shows the chosen name's artwork and expression.
 An empty conversation is one LeadGreeting: the face, "Hi, I'm Dex" (or Lex), and
-"Tell me what you want done." Until settings arrive the name reads Lead, the disc is
+"Tell me what you want done. I put your agents on it and tell you how it went."
+Until its name is chosen it asks **Call me** Dex or Lex there, and after that at the head of the thread. Until settings arrive the name reads Lead, the disc is
 empty and the greeting says "Hi there". With no folder open the host has no Lead
 journal yet, so the page shows the name a journal starts with, Dex: the greeting
 says the Lead works inside one project folder and offers **Open folder…**, the
