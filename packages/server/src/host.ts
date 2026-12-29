@@ -4951,6 +4951,8 @@ export class Host {
       try {
         await this.#trackHandleRelease(key, live, async () => {
           if (!this.#seatIsResting(seat) || record.live !== live) return
+          // A Seat rests as a conversation does: with the picks its handle held, for the open that brings it back.
+          this.#holdPicks(record, live)
           await live.close()
           if (record.live === live) {
             this.#handleLife(live).abort()
@@ -17849,8 +17851,13 @@ export class Host {
     // The turn's tool calls are over with it: a plugin step still asking the person is withdrawn.
     if (event.type === 'turn/completed') this.#turnSignals.complete(String(runtime), String(event.sessionId), String(event.turn.id), event.turn.status === 'interrupted')
     if (event.type === 'session/closed' || event.type === 'session/detached') {
-      const live = this.registry.get(runtime, event.sessionId)?.live
+      const leaving = this.registry.get(runtime, event.sessionId), live = leaving?.live
       if (live) this.#unfinalizedApprovals.delete(live)
+      // The agent's process went from under an open conversation: replaced by a refresh, or lost. The handle still says what
+      // was picked in it, and that is held as a quiet release holds it, or the next open would stand on the agent's own.
+      if (event.type === 'session/detached' && leaving && live && this.#runtimes.get(runtime)?.info.capabilities.resume) {
+        try { this.#holdPicks(leaving, live) } catch { /* A handle that cannot say leaves what the file keeps. */ }
+      }
       this.#clearPersonTurnMarkers(String(runtime), String(event.sessionId))
     }
     // The host's permission policy runs before the backend's own
@@ -19402,6 +19409,12 @@ export class Host {
       if (health.state === 'starting') {
         const current = this.#startingRuntimes.get(id)
         for (const waiting of this.#admissionStarts.values()) if (current && waiting.promise === current) preserve.add(waiting.admission)
+      }
+      // The process is going from under every conversation it had open (a refresh replaces it while they are quiet): what
+      // was picked in each is held as a quiet release holds it, or the next open would stand on the agent's own.
+      if (this.#runtimes.get(runtime)?.info.capabilities.resume) for (const record of this.registry.all()) {
+        if (record.runtime !== runtime || !record.live) continue
+        try { this.#holdPicks(record, record.live) } catch { /* A handle that cannot say leaves what the file keeps. */ }
       }
       const stoppedIn = this.#openIn(runtime, this.registry.all())
       for (const record of this.registry.detachAll(runtime, undefined, preserve)) {

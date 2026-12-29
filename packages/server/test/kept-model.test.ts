@@ -229,3 +229,17 @@ test('a mode the agent ranks nowhere is asked about, both ways, and a chat left 
   // Going to it counts as not wider: a chat left planning comes back planning.
   assert.deepEqual(await back('plan', 'auto_edit'), { read: 'plan', refusal: null, ran: 'plan' })
 })
+
+test('a refresh that replaces the agent keeps every pick of a chat that was open', async (t) => {
+  const at = await desk(t)
+  const chat = await chosen(at)
+  // Chosen after the last message, and nothing the desk writes to its file.
+  await at.client.call('session/options/set', { ...chat, optionId: 'voice', value: 'pirate' })
+  const answer = await at.client.call('runtime/refreshCatalog', { runtime: at.runtime.info.id }) as { refreshed: boolean; reason?: string }
+  assert.equal(answer.refreshed, true, answer.reason ?? '')
+  assert.equal(at.record(chat.sessionId)?.live ?? null, null, 'the handle went with the old process')
+  await at.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
+  await until('the second message', async () => (await at.ran()).length === 2)
+  const ran = (await at.ran()).at(-1)!
+  assert.deepEqual({ model: ran.model, mode: ran.mode, effort: ran.options['ponder'], voice: ran.options['voice'] }, { model: 'large', mode: 'terse', effort: 'long', voice: 'pirate' })
+})
