@@ -54,8 +54,8 @@ export interface PhoneRunFacts {
   readonly asks: readonly PhoneRunNeed[]
   /** The ids of the seats that wait for the person, whether they asked or not, so the step such a seat works on reads as waiting. */
   readonly waiting?: ReadonlySet<string>
-  /** What holds up a seat that waits with no request open, by the seat's id: its replies are held, its agent is at its limit or not added. */
-  readonly holds?: ReadonlyMap<string, string>
+  /** What holds up the seat an open card is with, by the card: its replies are held, its agent is at its limit or not added. */
+  readonly holds?: ReadonlyMap<number, string>
   /** The cards of plugin steps whose question to the person is open now. That one was once asked says nothing of now. */
   readonly consents?: ReadonlySet<number>
   /** What of the Run's own is already on the branch the person's open step would merge into (#2932). */
@@ -414,11 +414,19 @@ const whyItStands = ({ execution, cards, holds }: PhoneRunFacts): string | null 
   // Its seat stands still while the Run goes on: the card's own words first, as on the seat's row in the window.
   for (const round of execution.rounds) {
     const left = round.state === 'running' ? cards.filter(card => round.cards.includes(card.id) && card.state !== 'done' && card.state !== 'abandoned') : []
-    const held = left.find(card => card.blockedBy === 'hand' && card.blockedReason?.trim())?.blockedReason ?? (left.length ? round.seats.map(seat => holds?.get(seat)).find(Boolean) : null)
+    const held = left.find(card => card.blockedBy === 'hand' && card.blockedReason?.trim())?.blockedReason ?? left.map(card => holds?.get(card.id)).find(Boolean)
     if (held) return `${stepName(round.role)}: ${held}`
   }
   return null
 }
+
+/** How the desk's own sentences send their reader to Run again, or to wrap the Team. */
+const RUN_AGAIN = /\bchoose Run again\b|\bor Run again\b|^Run again from the first step\b|^Wrap the Team\b/i
+/** `why` for a device that is not offered Run again: whole but for the sentence that sends its person there. */
+export const withoutRunAgain = (why: string): string => why.split('\n').flatMap(line => {
+  const said = line.split(/(?<=[.!?][”"’)]?)\s+/), left = said.filter(one => !RUN_AGAIN.test(one))
+  return left.length === said.length ? [line] : left.length ? [left.join(' ')] : []
+}).join('\n')
 
 /** The light form a Team's item carries in the snapshot: the same derivation, so the list and the page agree. */
 export const phoneTeamRunLight = (run: PhoneTeamRun): PhoneTeamRunLight =>

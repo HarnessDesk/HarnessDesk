@@ -14,6 +14,7 @@ import { PhoneStarts } from '../src/phone-starts.js'
 import { phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
+import { HoldFake } from './fixtures/hold-runtime.js'
 import { tempDir } from './scratch.js'
 
 /*
@@ -338,6 +339,59 @@ test('a Run that ended short of its end can be run again from a phone, as a new 
   assert.deepEqual((await page(second.id)).again, { project, flow, task: goal })
   await writeFile(join(work, '.harnessdesk', 'flows', 'fix-and-check.yml'), FLOW.replace('wait: 240', 'wait: 120'))
   assert.equal((await page(second.id)).canRunAgain, undefined)
+})
+
+test('a Run started at the computer with choices of its own is not offered again: a phone’s start would not make them', async (t) => {
+  const { host, runtime, work, project, allow } = await desk(t)
+  await allow(true)
+  // With nobody there, a step opens only on an agent that holds it to what it may do.
+  const holding = new HoldFake('held')
+  host.register(holding)
+  await holding.start()
+  const vars = { task: 'Fix the banner' }
+  const second = FLOW.replace('rules:', 'rules:\n  - { id: to-second, on: verify, then: { role: second, title: Look at the fix } }')
+    .replace('seed:', '  second: { kind: agent, uses: [implementer], isolate: true, grant: read, independentOf: [fixer] }\nseed:')
+  const looks = ['version: 2', 'name: Look', 'inputs:', '  task: { label: Task }', 'roles:', '  reader: { kind: agent, uses: [implementer], seats: [{ runtime: held }], isolate: true, grant: read, independentOf: [] }',
+    '  owner: { kind: person }', 'seed: { role: reader, title: "{{task}}" }', 'rules:', '  - { id: to-owner, on: reader, then: { role: owner, title: Read it } }', 'messaging: board-only', ''].join('\n')
+  await writeFile(join(work, '.harnessdesk', 'flows', 'fix-and-second.yml'), second)
+  await writeFile(join(work, '.harnessdesk', 'flows', 'look.yml'), looks)
+  const ended = async (source: string, choice: object) => {
+    const preview = await host.call('flow/preview', { root: work, source, vars, ...choice })
+    assert.ok(preview.token, JSON.stringify(preview.problems))
+    const run = await host.call('flow/start-goal', { root: work, source, vars, token: preview.token, sentence: 'Fix the banner', ...choice }) as FlowExecution
+    await host.call('flow/execution/stop', { run: run.id, reason: 'Stopped by you' })
+    return { run, again: (await host.call('workspace/team/run/read', { id: run.goal, ...PHONE })).again }
+  }
+  for (const [what, flow, source, choice, kept] of [
+    ['other seats', 'fix-and-check', FLOW, { seats: { fixer: [{ runtime: runtime.info.id }] } }, (run: FlowExecution) => run.overrides],
+    ['nobody there to answer', 'look', looks, { attended: false }, (run: FlowExecution) => run.attended === false],
+    ['a word on who is independent', 'fix-and-second', second, { independent: ['second'] }, (run: FlowExecution) => run.independent],
+  ] as const) {
+    assert.deepEqual((await ended(source, { seats: {}, attended: true })).again, { project, flow, task: 'Fix the banner' }, `${what}: offered where nothing was chosen`)
+    const { run, again } = await ended(source, choice)
+    assert.ok(kept(run), `${what}: the Run keeps it`)
+    assert.equal(again, undefined, what)
+  }
+})
+
+test('a seat whose work is in does not explain a Run that another seat of its step moves', async (t) => {
+  const { host, work, allow } = await desk(t)
+  await allow(true)
+  const source = FLOW.replace('isolate: true,', 'isolate: true, count: 2,'), vars = { task: 'Fix the banner' }
+  const preview = await host.call('flow/preview', { root: work, source, vars })
+  assert.ok(preview.token, JSON.stringify(preview.problems))
+  const run = await host.call('flow/start-goal', { root: work, source, vars, token: preview.token, sentence: 'Fix the banner' }) as FlowExecution
+  const cards = await until(async () => {
+    const { intents } = ((await host.call('goal/read', { goal: run.goal })) as GoalView).board
+    return intents.length === 2 && intents.every(one => one.claim) ? intents : null
+  }, 'two seats at work')
+  const seats = cards.map(one => host.registry.get(one.claim!.runtime as never, one.claim!.sessionId as never)!)
+  const why = async () => (await host.call('workspace/team/run/read', { id: run.goal, ...PHONE })).why
+  await host.call('team/intent', { room: run.goal, id: cards[0]!.id, action: 'done', outcome: 'committed' } as never)
+  seats[0]!.queue = { ...seats[0]!.queue, status: 'paused' }
+  assert.equal(await why(), undefined, 'the other goes on')
+  seats[1]!.queue = { ...seats[1]!.queue, status: 'paused' }
+  assert.equal(await why(), 'Fixer: Queued work is paused')
 })
 
 test('a Run whose seat holds its waiting replies says so on its page', async (t) => {

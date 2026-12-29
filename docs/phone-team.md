@@ -323,14 +323,17 @@ and cleaned as other text for a phone is. These have one:
 - a Run that is still running and waits: for findings to be resolved, for a
   checkout or a pull request to be put right, for any other evidence, or for a
   trigger that is on hold;
-- a Run that is still running while the seat at work is held up, with the step's
-  name in front: its card was blocked by hand, its waiting replies are held, its
-  agent is at a usage limit and asks where the work goes next, or its agent is
-  not added.
+- a Run that is still running while the seat an open card is with is held up,
+  with the step's name in front: its card was blocked by hand, its waiting
+  replies are held, its agent is at a usage limit and asks where the work goes
+  next, or its agent is not added. A seat whose work is in holds nothing up.
 
 A Run that is moving, is ready, was merged or is complete has none, nor has one
 the person stopped (`stoppedBy` says so) or one that waits for something listed
 in `needs`, which has its own words.
+
+A sentence of it that sends the person to Run again, or to wrap the Team, is
+left out for a device that is not offered `again`. The window keeps it.
 
 `canStop` is there while the Run is going or stalled and the device that asks
 may run things here: `workspace/team/stop` would then stop it. The link says
@@ -349,11 +352,13 @@ to a device that may start Flows and has a start left today, when
   as it is: one with a path of this computer, an address or a key in it, or
   over 2,000 characters, does not;
 - the Run is not a trigger's or the Lead's, is not of a plugin's Flow or on a
-  pull request, and its Team is not wrapped.
+  pull request, and its Team is not wrapped;
+- it was started on the Flow's own seats, with a person there to answer and no
+  word of theirs on which steps count as independent. A device's start makes
+  none of these choices, so it could be another agent, on another account.
 
-Agents picked by hand for that one Run are not carried over: the look says who
-would take each seat. A Run whose Flow was changed for that one start is run
-again at the computer.
+A Run that had any of these, or whose Flow was changed for that one start, is
+run again at the computer.
 
 `round` is the round the Run
 is in and how many it may take, counted as the window's Run card counts them: a

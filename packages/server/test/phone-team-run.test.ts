@@ -9,7 +9,7 @@ import { assistantResult } from '../src/assistant-device.js'
 import { browserDeskResult } from '../src/browser-desk.js'
 import { browserTeamRun } from '../src/browser-device.js'
 import { parseFlowPolicy } from '../src/flow-policy.js'
-import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from '../src/phone-team-run.js'
+import { phoneTeamRun, phoneTeamRunLight, withoutRunAgain, type PhoneRunFacts } from '../src/phone-team-run.js'
 
 /*
  * What a phone is told of a Run is derived from what the desk recorded: a check's exit status and the commit it ran
@@ -933,9 +933,27 @@ const answered = (outcome: string) => [card(1, 'writer', 'done', 'committed'), c
 const held = (heldFor: string) => ({ intake: { trigger: 'trigger-1', dispatchHeld: true, heldFor } }) as unknown as Partial<FlowExecution>
 const byAssistant = { kind: 'stopped', by: 'person', via: { via: 'mcp', client: 'Builder@1.0' } } as const
 
+test('for a device with no Run again, why ends before the sentence that sends its person there', () => {
+  const stalled = (reason: string) => phoneTeamRun(atReviewer({ state: 'stalled', end: { kind: 'stalled' }, reason }))!.why!
+  for (const [why, left] of [
+    [stalled('The Seat for card #3 could not be opened: src/a.ts is locked.\nA round’s cards start together, so card #4 was not started either.\nNext: fix what stopped card #3, then choose Run again.'),
+      'The Seat for card #3 could not be opened: src/a.ts is locked.\nA round’s cards start together, so card #4 was not started either.'],
+    [stalled('The agent stopped before it had begun card #3. Any earlier work is kept. Check the agent in Settings › Runtimes, then choose Run again.'), 'The agent stopped before it had begun card #3. Any earlier work is kept.'],
+    [stalled('It could not go on. Choose Run again to go on.'), 'It could not go on.'],
+    [stalled('The 2 “review” cards were not opened: no split.\nNext: choose Run again. The “plan” card needs to record its split of the files when it finishes.'),
+      'The 2 “review” cards were not opened: no split.\nThe “plan” card needs to record its split of the files when it finishes.'],
+    ['You answered Not now. The Run stopped at your answer on Merge. Wrap the Team, or Run again from the first step.', 'You answered Not now. The Run stopped at your answer on Merge.'],
+    ['Nothing in Fix follows “blocked”. Run again from the first step, or decide the task yourself on the Board.\nto-verify wants committed', 'Nothing in Fix follows “blocked”.\nto-verify wants committed'],
+    ['The Seat would not take your answer. Send it again, or Run again.', 'The Seat would not take your answer.'],
+    ['Card #3: its checkout has changes. Commit them. If the Run stays waiting, stop it and choose Run again.', 'Card #3: its checkout has changes. Commit them.'],
+  ] as const) assert.equal(withoutRunAgain(why), left)
+  // Everything else is left as it is, a check that was run again too.
+  for (const why of ['The check was run again.\n\nIt failed twice. Run again it did not pass.', 'Writer: Which key do I use?']) assert.equal(withoutRunAgain(why), why)
+})
+
 test('a Run that goes on while its seat stands still says what holds the seat, and on which step', () => {
   const at = (over: Partial<PhoneRunFacts>) => { const run = phoneTeamRun({ ...atReferee([]), execution: execution([round(1, 'writer', 'running', ['seat-writer'])]), cards: [card(1, 'writer', 'claimed')], ...over })!; return [run.state, run.path?.[0]?.state, run.why] }
-  const held = (seat: string, why: string): Partial<PhoneRunFacts> => ({ waiting: new Set([seat]), holds: new Map([[seat, why]]) })
+  const held = (seat: string, why: string): Partial<PhoneRunFacts> => ({ waiting: new Set([seat]), holds: new Map([[seat === 'seat-writer' ? 1 : 3, why]]) })
   assert.deepEqual(at({}), ['running', 'working', undefined])
   assert.deepEqual(at(held('seat-writer', 'Agent A reached its usage limit')), ['running', 'waiting', 'Writer: Agent A reached its usage limit'])
   assert.deepEqual(at(held('seat-reviewer', 'Queued work is paused')), ['running', 'working', undefined], 'a seat of another step holds nothing up')

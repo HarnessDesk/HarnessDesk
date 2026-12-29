@@ -838,11 +838,12 @@ test('a phone reads a Team’s Run at Read and stops it at Run, once per key, wi
   } finally { await d.done() }
 })
 
+const STALLED = 'The Seat for card #1 could not be opened: The model is not available.', NEXT = 'Next: choose an available model, then choose Run again.'
 /** That Run once it stalled, with what the host says it was made of. */
 const stalledRun = (over: Partial<FlowExecution> = {}, ran: Partial<NonNullable<PhoneTeamRunSource['ran']>> = {}): PhoneTeamRunSource => {
   const held = teamRun()
   return { ...held, ran: { root: CWD, source: SOURCE, vars: { work: GOAL }, ...ran },
-    facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stalled', end: { kind: 'stalled' }, reason: 'The Seat for card #1 could not be opened.', ...over } } }
+    facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stalled', end: { kind: 'stalled' }, reason: `${STALLED}\n${NEXT}`, ...over } } }
 }
 
 test('a Team that stands still says what a phone may do about it, and Run again starts the same Flow on the same task after a look', async () => {
@@ -853,7 +854,7 @@ test('a Team that stands still says what a phone may do about it, and Run again 
     const phone = await d.pair()
     const read = async (from = phone) => (await from.request('workspace/team/run/read', { id: TEAM })).result
     const run = await read()
-    assert.deepEqual([run.why, run.canStop, run.canRunAgain, run.again], ['The Seat for card #1 could not be opened.', true, true, { project: PROJECT, flow: FLOW, task: GOAL }])
+    assert.deepEqual([run.why, run.canStop, run.canRunAgain, run.again], [`${STALLED}\n${NEXT}`, true, true, { project: PROJECT, flow: FLOW, task: GOAL }])
     // What `again` names is what the calls take, as it stands: the list for the revision, the look, the start.
     const { project, flow, task } = run.again
     const listed = (await phone.request('workspace/team/flows', { project })).result.flows.find((one: { id: string }) => one.id === flow)
@@ -890,9 +891,9 @@ test('a Team that stands still says what a phone may do about it, and Run again 
     // Only for a device a start would be taken from.
     const reader = await d.pair(['read'])
     d.state.team = stalledRun()
-    assert.deepEqual([(await read(reader)).canStop, (await read(reader)).canRunAgain, (await read(reader)).why], [undefined, undefined, 'The Seat for card #1 could not be opened.'])
+    assert.deepEqual([(await read(reader)).canStop, (await read(reader)).canRunAgain, (await read(reader)).why], [undefined, undefined, STALLED], 'and nobody is sent to a button that is not there')
     await d.allowStarts(false)
-    assert.deepEqual([(await read()).canStop, (await read()).canRunAgain], [true, undefined], 'the switch is off')
+    assert.deepEqual([(await read()).canStop, (await read()).canRunAgain, (await read()).why], [true, undefined, STALLED], 'the switch is off')
     await d.allowStarts(true, 1)
     assert.equal((await read()).canRunAgain, undefined, 'the day’s starts are used')
     reader.close(); phone.close()

@@ -26,7 +26,7 @@ import type { AssistantProjects } from './assistant-device.js'
 import type { StateStore } from './state.js'
 import type { PhoneCallerDevice, PhoneFlowDoor } from './phone-flow-door.js'
 import { PhoneActUnsettled } from './phone-acts.js'
-import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from './phone-team-run.js'
+import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts, withoutRunAgain } from './phone-team-run.js'
 import type { PhoneWorkspace } from './phone-workspace.js'
 import type { TranscriptStore } from './transcripts.js'
 
@@ -1376,12 +1376,13 @@ export class PhoneWork {
   /** The Team's latest Flow run, every state derived from what the host recorded. */
   async teamRunRead(params: HostParams<'workspace/team/run/read'>): Promise<HostResult<'workspace/team/run/read'>> {
     const { run, source } = await this.#teamRun(params.id), { phone } = params
-    const door = phone ? this.#ports.flowDoorOf?.(phone) ?? this.#ports.flowDoor : null
-    if (!phone || !door || this.#ports.deviceKind?.(phone) === 'assistant') return run
+    if (!phone || this.#ports.deviceKind?.(phone) === 'assistant') return run
+    const door = this.#ports.flowDoorOf?.(phone) ?? this.#ports.flowDoor
     // What `teamStop` would do for this device now, and nothing it would refuse.
-    const canStop = !!this.#ports.stopTeamRun && this.#ports.runOf?.(run.run)?.state === 'running' && door.mayRun(phone)
-    const again = await this.#again(phone, door, run, source)
-    return { ...run, ...(canStop ? { canStop } : {}), ...(again ? { canRunAgain: true, again } : {}) }
+    const canStop = !!this.#ports.stopTeamRun && this.#ports.runOf?.(run.run)?.state === 'running' && door?.mayRun(phone) === true
+    const again = door ? await this.#again(phone, door, run, source) : null
+    const { why: said, ...rest } = run, why = said && !again ? withoutRunAgain(said) : said
+    return { ...rest, ...(why ? { why } : {}), ...(canStop ? { canStop } : {}), ...(again ? { canRunAgain: true, again } : {}) }
   }
 
   /** The start that does a Run's work again, for one that stands still or ended short of its end, as this device would name it. */

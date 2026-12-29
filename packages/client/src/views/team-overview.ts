@@ -269,6 +269,15 @@ export function seatsBlockedByHand<Seat extends { readonly record: Pick<SeatReco
   }))
 }
 
+/** What holds up the seat an open card is with, by the card: a seat whose work is in holds nothing up. `holds` is by seat. */
+export function heldCards<Seat extends { readonly record: Pick<SeatRecord, 'id' | 'session'> }>(cards: readonly Intent[], facts: CardOwnerFacts<Seat>, holds: ReadonlyMap<string, string>): ReadonlyMap<number, string> {
+  return new Map(cards.flatMap((card): [number, string][] => {
+    if (!holds.size || card.state === 'done' || card.state === 'abandoned') return []
+    const why = holds.get(String(cardOwner(card, facts)?.record.id))
+    return why ? [[card.id, why]] : []
+  }))
+}
+
 export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; needsYou: NeedsYouItem[]; seats: SeatRow[] } {
   const execution = input.run?.execution.goal === input.team ? input.run.execution : null
   const rounds = execution?.rounds ?? []
