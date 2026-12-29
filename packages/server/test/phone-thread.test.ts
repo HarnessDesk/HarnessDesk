@@ -952,6 +952,15 @@ test('the warning mark is narrower than the one-tap rule: it names what to look 
     assert.deepEqual([ask(listed).highRisk, ask(listed).caution], [true, false], listed)
   for (const marked of ['ls /Users/jane', 'ls /Users/jane/other', `ls ${cwd}-old`, `ls ${cwd}/..`, 'cd /Users/jane/other && ls', `rm -rf ${cwd}`, `find ${cwd} -delete`, `mv ${cwd} old`])
     assert.deepEqual([ask(marked).highRisk, ask(marked).caution], [true, true], marked)
+  // An option before what a tool is told to do, or after the place it is done in, changes nothing about the mark.
+  for (const [marked, plainly] of [['git -C . push', 'git push'], [`git -C ${cwd} reset --hard`, 'git reset --hard'], ['git -C src checkout -- .', 'git checkout -- .'],
+    ['git --no-pager --git-dir .git clean -fd', 'git clean -fd'], ['git --git-dir=.git push', 'git push'], ['find . -delete', 'rm -r .'], ['find src -name notes.txt -delete', 'rm src/notes.txt'],
+    ['find . -type f -exec node tool.js notes.txt +', 'sh tool.js'], ['pnpm -C web install', 'pnpm install'], ['pnpm --filter web add left-pad', 'pnpm add left-pad'],
+    ['npm --prefix web --silent install', 'npm install'], ['yarn --cwd=web add left-pad', 'yarn add left-pad'], ['git -C /Users/jane/other status', 'ls /Users/jane/other'],
+    ['git -c core.fsmonitor=tool.js status', 'git config core.fsmonitor tool.js']] as const)
+    assert.deepEqual([ask(marked), ask(plainly)].map(({ highRisk, caution }) => [highRisk, caution]), [[true, true], [true, true]], marked)
+  for (const plain of ['git -C src status', `git -C ${cwd} log --oneline`, 'git --no-pager diff config', 'git -C src commit -m push', 'pnpm -C web start', 'pnpm --filter web run dev', 'npm --silent start -- add'])
+    assert.deepEqual([ask(plain).highRisk, ask(plain).caution], [true, false], plain)
   // A write: inside the project it is neither; a deletion and a file outside it are both.
   const write = (changes: unknown[]) => assessApproval({ id: approvalId('w'), type: 'fileChange', changes, options: [] } as never, cwd, { home: '/Users/jane', seat: 'Agent' })!.turn as { highRisk: boolean; caution?: boolean }
   assert.deepEqual([write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).highRisk, write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).caution], [false, false])

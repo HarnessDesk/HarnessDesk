@@ -425,6 +425,12 @@ const CAUTION_GIT = new Set(['push', 'pull', 'fetch', 'clone', 'remote', 'submod
 /** What a package tool does beyond running the project's own scripts: fetches code, or publishes it. */
 const CAUTION_PACKAGES = new Set(['install', 'i', 'ci', 'add', 'remove', 'rm', 'uninstall', 'update', 'up', 'upgrade', 'publish', 'dlx', 'exec', 'create', 'link', 'login', 'get'])
 const PACKAGE_TOOLS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'pip', 'pip3', 'gem', 'cargo', 'go', 'uv', 'poetry'])
+/** Git's own options that take the next word, given before what it is told to do. */
+const GIT_TAKES = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source'])
+/** Options that set how Git works for this one command, as `git config` does for all, the programs it starts included. */
+const GIT_SETS = /^(?:-c|--config-env|--exec-path)(?:=|$)/
+/** What `find` does with a file beyond naming it: deletes it, hands it to a program, or writes a list. */
+const FIND_ACTS = /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/
 
 /**
  * Whether a command earns the warning mark, which is narrower than "cannot be allowed with one tap". The one-tap
@@ -446,11 +452,21 @@ export const commandNeedsCaution = (command: string, cwd: string | null | undefi
     const name = program.split('/').at(-1) ?? program
     if (program.includes('/') && !staysPut(program, cwd)) return true
     if (CAUTION_PROGRAMS.has(name)) return true
-    if (name === 'git') return CAUTION_GIT.has(given.find(word => !word.startsWith('-')) ?? '')
-    if (PACKAGE_TOOLS.has(name) && CAUTION_PACKAGES.has(given.find(word => !word.startsWith('-')) ?? '')) return true
-    if (given.every(word => staysPut(word, cwd))) return false
-    // The project's own folder written whole is `.` said the long way: a command that only reads there earns no mark.
+    // The project's own folder written whole is `.` said the long way.
     const said = given.map(word => cwd && isAbsolute(word) && relative(cwd, word) === '' ? '.' : word)
+    if (name === 'git') {
+      const told = given.findIndex((word, at) => !word.startsWith('-') && !GIT_TAKES.has(given[at - 1] ?? ''))
+      const before = told < 0 ? said : said.slice(0, told)
+      return CAUTION_GIT.has(given[told] ?? '') || before.some(word => GIT_SETS.test(word) || !staysPut(word, cwd))
+    }
+    if (name === 'find' && given.some(word => FIND_ACTS.test(word))) return true
+    if (PACKAGE_TOOLS.has(name)) {
+      // Which options take the next word differs from tool to tool: a word after one may be its value or the task itself.
+      const end = given.findIndex((word, at) => word === '--' || (!word.startsWith('-') && !/^-[^=]*$/.test(given[at - 1] ?? '')))
+      if (given.slice(0, end < 0 ? undefined : end + 1).some(word => CAUTION_PACKAGES.has(word))) return true
+    }
+    if (given.every(word => staysPut(word, cwd))) return false
+    // A command that only reads in the project's own folder earns no mark.
     return !(program === 'cd' && said.join(' ') === '.') && lowRiskPlainKind([program, ...said], cwd) !== 'read'
   })
 }

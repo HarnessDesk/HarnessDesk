@@ -9856,6 +9856,8 @@ Rejected: opening a temporary file in the app (which file type, and a file left 
 
 *The project's own folder, 2026-12-29.* `ls` and `git status` never carried the mark, but agents often write the folder in full (`ls /the/project`, `cd /the/project && ls`), and that read as a place outside the project, since only what lies inside the folder counted. A command that only reads there now goes without the mark, as it does with `.`. One that deletes, moves or runs something there keeps it, and so does a folder that really is outside. The one-tap rule reads the folder as it did.
 
+*Options around what a command does, 2026-12-29.* The mark is decided by what a tool is told to do, and that is now found past the options in front of it: `git -C web push` and `pnpm --filter web add left-pad` are marked as `git push` and `pnpm add left-pad` are. A setting given to Git for one command counts as `git config`, a folder given to it counts as a place, and `find` with an action (`-delete`, `-exec`) is marked for that action.
+
 **Rule:** the mark never loosens what may be allowed. It only says which of the cards that need the closer look are the ones to read twice.
 
 ## A phone is told whether a notification can reach it — 2026-12-10
