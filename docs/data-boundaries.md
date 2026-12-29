@@ -425,6 +425,11 @@ reason (`reason`, up to 10,000 characters); after the refusal the desk sends it
 to that session as the person's own message, in the running turn where the agent
 takes one and otherwise next, the way a deny with a reason on the desk's own
 card does, and refuses one on a Team seat's request.
+A request that names a change to files shows what else it asks for under them, on
+the phone's and the browser's card as on the desk's: a command it runs, an
+address, a wish for wider access. A command there is screened as any command on
+a card is, the rest like transcript text, and a request with anything cut short
+or hidden is allowed on the desk only.
 An MCP confirmation with no fields uses that same approval call. The phone and
 browser receive the server, tool and argument details if the whole request fits
 within 2,000 characters and passes the desk's secret and privacy checks. They

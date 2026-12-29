@@ -445,7 +445,10 @@ test('what a request asks for beside its change to a file is named', () => {
   assert.deepEqual(beside({}, undefined, { kind: 'execute', rawInput: { command: 'node tool.js' } }), [['Command', 'node tool.js']])
   const call = { id: itemId('item'), type: 'toolCall', tool: 'run', source: { kind: 'builtin' }, status: 'inProgress', args: { command: 'node tool.js' } } as const
   assert.deepEqual(beside({}, projectToolItem(call, { toolCallId: 'item', kind: 'execute' }, undefined, cwd)), [['Command', 'node tool.js']])
-  // A long one is cut for the card, and whole behind it.
-  const [long] = permissionBeside({ toolCallId: 'item', kind: 'execute', content, rawInput: { command: 'node tool.js ' + 'a '.repeat(2000) } } as never, undefined)
-  assert.ok(long!.value.length < 600 && long!.full!.length > 4000)
+  // A long value is cut for the card, and whole behind it. A command is shown whole, as on its own card.
+  const [command, address] = permissionBeside({ toolCallId: 'item', kind: 'execute', content, rawInput: { url: 'https://example.com/' + 'a'.repeat(4000), command: 'node tool.js ' + 'a '.repeat(2000) } } as never, undefined)
+  assert.deepEqual([command!.value.length, command!.full], ['node tool.js '.length + 3999, undefined])
+  assert.ok(address!.value.length < 600 && address!.full!.length > 4000)
+  const [huge] = permissionBeside({ toolCallId: 'item', kind: 'execute', content, rawInput: { command: 'a'.repeat(70_000) } } as never, undefined)
+  assert.deepEqual([huge!.label, huge!.value.length < 600, huge!.full], ['Command', true, 'a'.repeat(70_000)])
 })

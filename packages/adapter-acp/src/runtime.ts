@@ -170,7 +170,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { commandFolder, foldToolNotice, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
+import { commandFolder, foldToolNotice, COMMAND_SHOWN_CHARS, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -6293,9 +6293,6 @@ const readLocalImageBlock = (
 
   return { type: 'resource_link', uri, name: fileName }
 }
-
-/** The longest command line a permission card shows; a longer one keeps the card's title and summary only. */
-const COMMAND_SHOWN_CHARS = 65_536
 
 const userContentOf = (block: AcpContentBlock): UserContent => {
   switch (block.type) {

@@ -143,7 +143,9 @@ const COMMAND_INPUT = /^(?:command|cmd|script)$/i
 /** What an edit's input holds when it asks for more than the edit. */
 const MORE_INPUT = new RegExp(`${ESCALATION.source}|^(?:justification|reason)$`, 'i')
 const KIND_SAID: Readonly<Record<string, string>> = { execute: 'Runs a command', fetch: 'Reads from the web' }
-/** The longest value a card shows at once; the whole of it opens behind. */
+/** The longest command line a permission card shows; a longer one keeps the card's title and summary only, or opens behind the start of it. */
+export const COMMAND_SHOWN_CHARS = 65_536
+/** The longest other value a card shows at once; the whole of it opens behind. */
 const BESIDE_CHARS = 500
 const BESIDE_MAX = 12
 
@@ -168,7 +170,7 @@ export const permissionBeside = (update: AcpToolCallUpdate, previous: ToolItemSt
     if (!text) continue
     const label = command ? 'Command' : /^(?:url|uri|href)$/i.test(key) ? 'Address'
       : key.replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim().toLowerCase().replace(/^./, first => first.toUpperCase())
-    facts.push({ label, ...(text.length > BESIDE_CHARS ? { value: `${text.slice(0, BESIDE_CHARS)}\u2026`, full: text } : { value: text }) })
+    facts.push({ label, ...(text.length > (command ? COMMAND_SHOWN_CHARS : BESIDE_CHARS) ? { value: `${text.slice(0, BESIDE_CHARS)}\u2026`, full: text } : { value: text }) })
   }
   if (facts.length > BESIDE_MAX) return [...facts.slice(0, BESIDE_MAX), { label: 'Also', value: `${facts.length - BESIDE_MAX} more` }]
   return facts.length || edits || !kind || kind === 'other' ? facts : [{ label: 'Also', value: KIND_SAID[kind] ?? 'Uses another tool' }]
