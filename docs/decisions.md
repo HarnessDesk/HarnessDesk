@@ -7,6 +7,22 @@ the rule is the last line of its section.
 
 ---
 
+## A phone that drops off comes back to the same question — 2026-12-28
+
+A person looked at another app while the desk asked **Allow this phone?**. The phone's link dropped, the code was spent, and the phone's next try with it was refused as "already used". The dialog stayed for as long as the ended link had not said goodbye, and Allow in it paired nothing and said nothing.
+
+- **The code stays good for the key that used it, while the desk asks.** Same phone means the same key, with its signature over the new link's handshake, checked before the code is looked at, as a first pairing's is. Everything else about a code stands: any other key is refused in the same words, one code has one wait, Not now ends it, and the wait and the code keep the ends they had. It is kept in memory, so a restart ends it as it ends every code.
+- **The newest link has the place.** A desk can take a phone's old link for open long after the phone left it, so a second link is that phone coming back. The older one is closed, never asked about apart.
+- **A link the desk ended is over at once.** The question no longer waits for the far end to confirm the close, which a phone in a pocket may not do for half a minute.
+- **Allow is off while the phone is away.** Rejected: taking the yes and letting the phone in when it returns. The dialog would have to say "allowed, not paired yet", and the two codes could no longer be compared.
+- **When it cannot come back, the dialog says so and offers a new code.** It stays until it is read, unless a newer code has been made. A phone that comes too late is noted as late (`code-expired`), not as one whose code was taken.
+- **Phones only.** A browser's or an assistant's request still ends with its link.
+- **Limit:** a phone that vanishes without its link ending looks connected, so Allow pairs it. It is in the list then, and signs in with its key.
+
+**The rule:** a dialog that waits for a device offers its yes only while the device is there to be let in.
+
+---
+
 ## Git writes over a person's file only when they have read its name — 2026-12-28
 
 A hard reset to a commit that held an `.env` replaced the person's own ignored `.env` and reported success. The dialog said it erases uncommitted work, and an ignored file is in no list of changes, so nothing had told them. The first answer compared the names in `git status` with the names Git would write, and still lost files: a name composed another way, a folder where a file goes, a repository inside the checkout, an ignore rule that changes halfway through a rebase.
@@ -8617,6 +8633,9 @@ is now on the page while its code is live.
 
 Rule: the window shows a pairing code only while the host has not listed it as
 used and its `expiresAt` has not passed.
+
+What "spent" means for the phone that spent it was narrowed on 2026-12-28 (see
+"A phone that drops off comes back to the same question").
 
 ## A turn the quit cut is recorded as cut, and Quit asks first
 

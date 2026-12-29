@@ -281,6 +281,30 @@ test('a browser and an assistant are listed as what they are, and only a phone m
   assert.ok(called.includes('phone/device/update'))
 })
 
+test('a phone that is away is not said to be allowed, and one that is gone is not listed as waiting', async () => {
+  const pending = [{ id: 'ask-1', deviceId: 'aB3dEf9hIjK', name: 'Jane Doe’s phone', requestedAt: 1, code: 'code-1', left: 'away' },
+    { id: 'gone-1', deviceId: 'cD4eFg0iJkL', name: 'Jane Doe’s tablet', requestedAt: 1, code: 'code-0', left: 'gone' }]
+  const state = { enabled: true, port: 4100, relay: 'off', usedCodes: ['code-1'], replacedCodes: [], refusals: [], devices: [], pending } as unknown as Parameters<typeof phoneSummary>[0]
+  const listed = phoneSummary(state)
+  assert.match(listed, /ask-1\n {4}Jane Doe’s phone\. Its screen shows aB3d Ef9h\. It is not connected now\.\n/)
+  assert.doesNotMatch(listed, /tablet/)
+  const called: string[] = []
+  let said = ''
+  // The desk answers an Allow for a phone that is away with the question still there.
+  const host = { onNotification: () => () => {}, call: async (method: string) => {
+    called.push(method)
+    return method === 'phone/pairing' ? { id: 'code-1', url: 'harnessdesk://pair?c=example', expiresAt: Date.now() + 60_000, addresses: [], away: false } : state
+  } } as unknown as HostConnection
+  const io = (answer: string): CommandIo => ({ interactive: true, write: text => { said += text }, ask: async () => answer })
+  await assert.rejects(phoneCommand(host, ['allow', 'ask-1'], io('')), /not connected now, so it was not allowed/)
+  assert.doesNotMatch(said, /Allowed/)
+  await assert.rejects(phoneCommand(host, ['allow', 'gone-1'], io('')), /No phone with that id is waiting/)
+  called.length = 0
+  assert.equal(await phoneCommand(host, ['pair'], io('y')), 1)
+  assert.match(said, /That phone stopped waiting\. Make a new code/)
+  assert.ok(!called.includes('phone/allow'))
+})
+
 test('a person with no window lets paired phones start a saved Flow, and takes it back', { timeout: 60_000 }, async t => {
   const { home, cli, ok } = rig(t)
   await ok('start')

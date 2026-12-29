@@ -51,6 +51,8 @@ export interface Enrollment {
   readonly kind: DeviceKind
   /** The pairing code it showed, by `PairingCode.id`. */
   readonly code: string
+  /** When that code expires, in epoch milliseconds. */
+  readonly codeExpiresAt: number
 }
 
 export interface EndpointDeps {
@@ -358,13 +360,17 @@ export class PhoneEndpoint {
       const why = registry.whyNotOffered(parsed.data.secret)
       return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', why === 'used' ? 'code-used' : why === 'unknown' ? 'code-unknown' : 'code-expired', why === 'unknown' ? null : parsed.data.name)
     }
-    this.deps.onCodeUsed?.()
-    if (registry.full) return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most devices it allows', 'desk-full', parsed.data.name)
+    if (!taken.again) this.deps.onCodeUsed?.()
+    if (registry.full) {
+      // Nobody is asked about a phone turned away here, so there is no wait for it to come back to.
+      if (!taken.again) registry.endWait(taken.id)
+      return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most devices it allows', 'desk-full', parsed.data.name)
+    }
     const kind = taken.kind
     // Waiting here is the point: the phone has shown a valid code, and a person decides whether it is theirs.
     this.#disarm()
     this.#confirming = true
-    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId, kind, code: taken.id })
+    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId, kind, code: taken.id, codeExpiresAt: taken.expiresAt })
     this.#confirming = false
     if (this.closed) return
     if (tiers === null) return this.#refuse(CloseCode.UNAUTHORIZED, 'the person at the desk said no')

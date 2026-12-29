@@ -137,8 +137,10 @@ export const phoneSummary = (state: PhoneLinkState, starts?: PhoneStartsView): s
   if (!state.enabled) return 'Phone access is off. Turn it on with "harnessdesk-host phone on".\n'
   let text = `Phone access is on, port ${state.port ?? 'unknown'}. Away from this network: ${RELAY_WORDS[state.relay]}.\n`
   if (starts) text += `Starting a saved Flow from a phone: ${starts.mayStart ? `on, ${startsLeft(starts)}` : 'off'}.\n`
-  if (state.pending.length > 0) {
-    text += 'Waiting for your answer:\n' + state.pending.map(one => `  ${one.id}\n    ${called(one)}${kindOf(one) === 'phone' ? '' : ` (${KIND_WORDS[kindOf(one)].one.toLowerCase()})`}${shows(one) && `.${shows(one)}`}\n`).join('')
+  // One that is gone asks nothing any more; the window's dialog is where that is read and closed.
+  const waiting = state.pending.filter(one => one.left !== 'gone')
+  if (waiting.length > 0) {
+    text += 'Waiting for your answer:\n' + waiting.map(one => `  ${one.id}\n    ${called(one)}${kindOf(one) === 'phone' ? '' : ` (${KIND_WORDS[kindOf(one)].one.toLowerCase()})`}${shows(one) && `.${shows(one)}`}${one.left ? ' It is not connected now.' : ''}\n`).join('')
   }
   // Each kind under its own head: a browser or an assistant is not a phone, and holds less than one.
   const listed = (kind: PhoneDeviceKind) => state.devices.filter(device => kindOf(device) === kind)
@@ -217,13 +219,14 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
       }
       if (allowed !== null && now() - allowed.at > PAIRED_WITHIN_MS) throw new Error('The phone went away before it was paired. Make a new code and try again.')
       // Only the phone that showed this code: the person is looking at that one, and another may be waiting too.
-      const asking: PhoneLinkState['pending'][number] | undefined = state.pending.find(one => one.code === code.id && !answered.has(one.id))
+      const asking: PhoneLinkState['pending'][number] | undefined = state.pending.find(one => one.code === code.id && one.left !== 'gone' && !answered.has(one.id))
       if (asking) {
         answered.add(asking.id)
         const again = known.has(asking.deviceId) ? ' again' : ''
         const agreed = yes(await io.ask(`Allow "${printable(asking.name) || 'Phone'}"${again}?${shows(asking)} It can read, run and answer what agents do here. [y/N] `))
-        // The phone's own wait may have ended while the question stood.
-        if (!state.pending.some(one => one.id === asking.id)) { io.write('That phone stopped waiting. Make a new code and try again.\n'); return 1 }
+        // The phone's own wait may have ended while the question stood, or its link: it cannot be let in then.
+        const still = state.pending.find(one => one.id === asking.id)
+        if (!still || (agreed && still.left)) { io.write('That phone stopped waiting. Make a new code and try again.\n'); return 1 }
         const before = state.devices.find(device => device.id === asking.deviceId)?.createdAt
         state = await host.call(agreed ? 'phone/allow' : 'phone/deny', { id: asking.id })
         if (!agreed) { io.write('Not allowed.\n'); return 1 }
@@ -273,8 +276,9 @@ export const phoneCommand = async (host: HostConnection, args: readonly string[]
       return 0
     case 'pair': return pair(host, io)
     case 'allow': case 'deny': {
-      const waiting = pick((await state()).pending, id, 'No phone with that id is waiting. "harnessdesk-host phone list" shows them.')
-      await host.call(verb === 'allow' ? 'phone/allow' : 'phone/deny', { id: waiting.id })
+      const waiting = pick((await state()).pending.filter(one => one.left !== 'gone'), id, 'No phone with that id is waiting. "harnessdesk-host phone list" shows them.')
+      const after = await host.call(verb === 'allow' ? 'phone/allow' : 'phone/deny', { id: waiting.id })
+      if (after.pending.some(one => one.id === waiting.id)) throw new Error('That phone is not connected now, so it was not allowed. Try again once it is back, or make a new code.')
       io.write(`${verb === 'allow' ? 'Allowed' : 'Not allowed'}: "${called(waiting)}".\n`)
       return 0
     }

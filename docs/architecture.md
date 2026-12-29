@@ -1325,7 +1325,15 @@ moment a phone shows it, before Allow this phone? and whatever the answer, and
 `phone/pairing` gave each, so the window drops a used code on the host's word
 rather than guessing it from the question. Making a code retires every other live
 one, and `replacedCodes` lists the latest eight of those the same way (a phone
-already asking to be allowed is not affected). `refusals` lists the last few
+already asking to be allowed is not affected). While the desk still asks, and
+before the code expires, the phone that used it may show it again on a new link,
+proving the same key: `redeemOffer` puts it back into the same wait, which gets
+no more time, and closes a link it still had. Any other key stays refused, and
+so does that phone once it was answered. Meanwhile its `pending` entry carries
+`left`: `away` while it may come back, when `phone/allow` pairs nothing and
+leaves the entry; `gone` once it may not, until the entry is denied or a new code
+is made. A browser's or an assistant's request ends with its link, as before.
+`refusals` lists the last few
 connection attempts the desk turned away (at most five, none older than ten
 minutes, memory only, no code, key or address), each with its reason and the
 name the phone claimed; Settings › Mobile shows them as one notice until they

@@ -182,7 +182,8 @@ The phone app is in testing and is not in the App Store yet.
 2. On the phone, choose **Pair a computer** and scan the code, or paste its link.
    The phone has to be on the same network. A code works once, for ten minutes.
 3. The computer asks **Allow this phone?** Check that both screens show the same
-   code, then choose **Allow**.
+   code, then choose **Allow**. Keep the app open until then. If the phone drops
+   off, open the app and use the same code again within two minutes.
 
 No HarnessDesk account is needed for that. To reach the computer from another
 network, sign in under [your HarnessDesk account](#your-harnessdesk-account) on

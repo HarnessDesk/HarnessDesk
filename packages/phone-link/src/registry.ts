@@ -153,6 +153,11 @@ export class DeviceRegistry {
   #replaced: string[] = []
   /** Digests of secrets that no longer work, newest last: only to tell "used" from "expired" from "never issued". */
   #spent = new Map<string, SpentKind>()
+  /**
+   * Used codes whose phone is still being asked about, by the secret's digest, with the one key that may show that code
+   * again. In memory only, like the codes: a restart ends every wait.
+   */
+  #asked = new Map<string, { readonly id: string; readonly expiresAt: number; readonly kind: DeviceKind; readonly device: string }>()
   #write: Promise<void> = Promise.resolve()
 
   private constructor(private readonly path: string) {}
@@ -360,23 +365,41 @@ export class DeviceRegistry {
    * unspent: `nearby`, when it came in on this network, where only a phone pairs (every other kind's one way in is
    * the account's relay); and `device`, its id, when a device already paired here as another kind shows it. A kind
    * never changes after pairing: the device is removed first, then paired again.
+   *
+   * A phone's code that is used stays good for that phone alone, by its key, until the person has answered
+   * (`endWait`) or the code expires: `again` says that this is that phone, back on a new link.
    */
-  redeemOffer(secret: string, now: number, claim?: string, from: { readonly device?: string; readonly nearby?: boolean } = {}): { readonly id: string; readonly kind: DeviceKind } | 'wrong-kind' | null {
+  redeemOffer(secret: string, now: number, claim?: string, from: { readonly device?: string; readonly nearby?: boolean } = {}): { readonly id: string; readonly kind: DeviceKind; readonly expiresAt: number; readonly again?: true } | 'wrong-kind' | null {
     this.#sweepOffers(now)
     let found: string | null = null
     for (const known of this.#offers.keys()) {
       const a = Buffer.from(known), b = Buffer.from(secret)
       if (a.length === b.length && timingSafeEqual(a, b)) found = known
     }
-    if (found === null) return null
-    const { id, kind } = this.#offers.get(found)!
+    const asked = found === null ? this.#asked.get(digest(secret)) : undefined
+    if (found === null && (!asked || asked.device !== from.device)) return null
+    const { id, kind, expiresAt } = asked ?? this.#offers.get(found!)!
     if (claim !== undefined && claim !== kind) return 'wrong-kind'
     if (from.nearby && kind !== 'phone') return 'wrong-kind'
     if (from.device !== undefined && this.#otherKind(this.#devices.get(from.device), from.device, kind)) return 'wrong-kind'
+    if (found === null) return { id, kind, expiresAt, again: true }
     this.#offers.delete(found)
     this.#spend(found, 'used')
     this.#used = [...this.#used, id].slice(-USED_OFFERS_KEPT)
-    return { id, kind }
+    if (kind === 'phone' && from.device !== undefined) this.#asked.set(digest(found), { id, kind, expiresAt, device: from.device })
+    return { id, kind, expiresAt }
+  }
+
+  /**
+   * The desk no longer asks about the phone that used this code, so the code is over for that phone too. `ranOut`: nobody
+   * answered in time, so a phone that still shows it is told of as late (`expired`), not as one whose code was taken.
+   */
+  endWait(id: string, ranOut = false): void {
+    for (const [secret, asked] of this.#asked) {
+      if (asked.id !== id) continue
+      this.#asked.delete(secret)
+      if (ranOut && this.#spent.has(secret)) this.#spent.set(secret, 'expired')
+    }
   }
 
   /**
@@ -400,6 +423,8 @@ export class DeviceRegistry {
 
   #sweepOffers(now: number): void {
     for (const [secret, { expiresAt }] of this.#offers) if (expiresAt <= now) { this.#offers.delete(secret); this.#spend(secret, 'expired') }
+    // Here too, not only on the service's timer: a computer that slept past the end hears from the phone first.
+    for (const { id, expiresAt } of this.#asked.values()) if (expiresAt <= now) this.endWait(id, true)
   }
 
   #mutate<T>(change: (devices: Map<string, Device>, revoked: Map<string, number>) => T): Promise<T> {

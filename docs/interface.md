@@ -1120,7 +1120,12 @@ records no name. Past five lines the notice ends with "and N more" (the count st
 its ten minutes are up or a phone pairs.
 Then choose Allow or Not now on the desk, in the one **Allow this phone?**
 dialog, which appears whatever page is open; Settings › Mobile does not ask a
-second time. Phones lists the name,
+second time. If the phone's link drops while the desk asks (its person looked at
+another app), the dialog says that it is not connected now and **Allow** is off
+until the same phone is back with the same code; **Not now** still ends it. Once
+it cannot come back, because two minutes or the code's own time are over, the
+dialog says **This phone has gone** and offers **New code**, which opens
+Settings › Mobile with one. Phones lists the name,
 Read/Run/Answer grants (and Use apps, below), and **Connected on this network**,
 **Connected through your account** or the last-seen time. Remove asks for
 confirmation, disconnects the device and requires a new pairing to return;
