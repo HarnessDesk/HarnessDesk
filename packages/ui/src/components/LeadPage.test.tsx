@@ -979,7 +979,7 @@ it("an opening suggestion appends to the unfinished draft and waits for Send", a
     flowExecutions: new Map([['run-1', { id: 'run-1', goal: 'team-1', state: 'stalled', rounds: [] }]]) })
   await input(box.querySelector('textarea')!, 'Keep this unfinished goal')
   const send = vi.spyOn(store.lead, 'send')
-  const start = box.querySelector<HTMLButtonElement>('button[aria-label="Add to draft: Unblock Keyboard focus"]')!
+  const start = box.querySelector<HTMLButtonElement>('button[aria-label="Add to draft: Unblock “Keyboard focus”"]')!
   expect(start).not.toBeNull()
   await act(async () => start.click())
   expect(box.querySelector('textarea')!.value).toMatch(/^Keep this unfinished goal\n\nDraft a plan to investigate stalled run run-1/)
