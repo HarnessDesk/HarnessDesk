@@ -16,7 +16,7 @@ import {
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
-import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText, tidyText } from './phone-redact.js'
+import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubBrief, scrubText, scrubWords, tidyText } from './phone-redact.js'
 import { HomeFileReadError } from './home-file.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
@@ -1134,7 +1134,8 @@ export class PhoneWork {
     const queue = live.queue ? phoneQueue(live.queue, now, seat) : null
     const thread = buildThread({
       ...(onMessage ? { onMessage } : {}),
-      ...(showAnswerRoutes ? { projectAnswer: text => scrubAnswer(text, [read.cwd, summary?.repo?.root, this.#ports.home]) } : {}),
+      // A Team seat is briefed in the person's place by the desk, which can hand it a diff: those words stay short and closely hidden.
+      ...(showAnswerRoutes ? { projectAnswer: (text, own) => own && seat ? scrubBrief(text) : (own ? scrubWords : scrubAnswer)(text, [read.cwd, summary?.repo?.root, this.#ports.home]) } : {}),
       ...(control ? { leadControl: control } : {}),
       ...(permissions.length ? { permissions } : {}),
       ...(model ? { model } : {}),

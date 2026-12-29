@@ -1009,13 +1009,26 @@ export interface PhoneSessionChanges {
 export type PhoneApprovalState = 'pending' | 'allowed' | 'allowedForSession' | 'denied' | 'answered'
 
 export type PhoneWorkTurn =
-  | { readonly type: 'you'; readonly id: string; readonly text: string; readonly attachments: readonly string[]; readonly lead?: { readonly name: string } }
+  | {
+      readonly type: 'you'
+      readonly id: string
+      readonly text: string
+      readonly attachments: readonly string[]
+      readonly lead?: { readonly name: string }
+      /**
+       * The text goes on at the desk: what is here ends at the end of a paragraph, a table or a code block. Left out
+       * for a text that is whole, and by a desk older than this field, which cut at 4,000 characters with an ellipsis.
+       */
+      readonly cut?: true
+    }
   | {
       readonly type: 'agent'
       readonly id: string
       readonly markdown: string
       /** A desk note. Older phones ignore the flag and still show the text. */
       readonly notice?: true
+      /** The answer goes on at the desk, as `cut` says on the person's own words. */
+      readonly cut?: true
     }
   | {
       readonly type: 'work'

@@ -7,6 +7,18 @@ the rule is the last line of its section.
 
 ---
 
+## A phone reads what was said, whole — 2026-12-29
+
+A phone and a browser got the first 4,000 characters of an answer and of the person's own message, cut inside a table or a code block with an ellipsis, and nothing said there was more. A log pasted from the phone itself came back without its last lines, which held the error, and without its request paths: `GET /v1/orders/97566` was `GET …`, since a route looks like a place on the computer.
+
+- **As much as may be sent.** Both are whole up to 32,000 characters, what one message from a phone may hold. A longer one ends where a reader would end it, after a whole paragraph, table or code block, and the turn says so (`cut`), so the page can say the rest is on the computer.
+- **Only what was said.** A title, a step's detail, a note and a waiting reply stay as short as they were. So does the message the desk writes to a Team seat in the person's place: it can carry a diff, and a diff leaves only through the change view, which holds credentials back. The Lead's own view of a conversation is unchanged: it goes to a model.
+- **One rule for a route.** The person's words are held to the rule an answer's inline routes had: the first folder is none a computer usually has and is not on this one, and the path is not in the project or the home folder. In their words it is looked for everywhere, since a log is not inline code. The disk is asked about first folders only, so a log with hundreds of paths under one is one question. Keys, tokens and addresses are looked for first and win.
+- **A chat past 512 KB shortens before it forgets.** The newest long text is whole, the older ones are short and say so, and the room left makes them whole again, newest first. Only then is the oldest turn left out. Rejected: dropping turns as soon as whole texts filled the room, which took turns off the screen that had been there.
+- **Not more often.** The phone asks for a thread as often as it did, and gets it whole each time, as it did. What one read weighs grows with what was said: a 24,000-character log adds about 20 KB.
+
+**The rule:** what a person or an agent said leaves whole and marked where it ends; what the desk wrote in their place does not.
+
 ## A role nobody chose a model for starts as a new conversation would — 2026-12-28
 
 New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.

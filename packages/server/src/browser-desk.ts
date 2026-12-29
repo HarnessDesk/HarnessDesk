@@ -119,8 +119,8 @@ const approvalTurn = shape<Turn<'approval'>>({
   allowAtDesk: maybe(yes), denyLabel: maybe(str), files: maybe(every(change)), requestedAt: maybe(num), decidedAt: maybe(num),
 })
 const turn = oneOf<BrowserTurn>('type', {
-  you: shape<Turn<'you'>>({ type: word('you'), id: str, text: str, attachments: list(str), lead: maybe(shape<{ readonly name: string }>({ name: str })) }),
-  agent: shape<Turn<'agent'>>({ type: word('agent'), id: str, markdown: str, notice: maybe(yes) }),
+  you: shape<Turn<'you'>>({ type: word('you'), id: str, text: str, attachments: list(str), lead: maybe(shape<{ readonly name: string }>({ name: str })), cut: maybe(yes) }),
+  agent: shape<Turn<'agent'>>({ type: word('agent'), id: str, markdown: str, notice: maybe(yes), cut: maybe(yes) }),
   work: shape<Turn<'work'>>({ type: word('work'), id: str, seconds: num, summary: str, steps: list(step), running: maybe(yes) }),
   changes: shape<Turn<'changes'>>({ type: word('changes'), id: str, files: list(change) }),
   // What is asked is read whole here or the request is not offered at all: `command` and `why` are never shortened.

@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs'
 import { homedir } from 'node:os'
 import type { LeadSettingsChange } from '@harnessdesk/protocol'
 import { LEAD_SETTINGS_PROPOSAL_LIMITS } from '@harnessdesk/protocol'
-import { parser } from '@lezer/markdown'
+import { parser, Table } from '@lezer/markdown'
 import { basename, isAbsolute, relative, resolve, win32 } from 'node:path'
 
 /**
@@ -15,7 +15,10 @@ import { basename, isAbsolute, relative, resolve, win32 } from 'node:path'
  */
 
 const TITLE_LIMIT = 120
-const TEXT_LIMIT = 4000
+/** Any other text: a note, a brief the desk wrote, and what the Lead reads of a conversation. */
+export const TEXT_LIMIT = 4000
+/** What a person said and what an agent answered, in their conversation: as much as a phone may send in one message. */
+export const THREAD_TEXT_LIMIT = 32_000
 
 /** One character of an address, on either side of its `@`. */
 const ADDRESS_CHAR = /[^\s@<>()"']/
@@ -309,8 +312,10 @@ const withoutLinkRests = (text: string): string => text.replace(URL_WITH_REST, l
 interface TextRange { readonly from: number; readonly to: number }
 interface RouteSpan extends TextRange { readonly content: string; readonly path: string; readonly root: string }
 const INLINE_ROUTE = /^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?(\/([A-Za-z0-9._~{}:-]+)(?:\/[A-Za-z0-9._~{}:-]+)*\/?)$/
+const ROUTE = /^\/([A-Za-z0-9._~{}:-]+)(?:\/[A-Za-z0-9._~{}:-]+)*\/?$/
 const DOT_SEGMENT = /\/\.{1,2}(?:\/|$)/
 type MarkdownTree = ReturnType<typeof parser.parse>
+type MarkdownNode = MarkdownTree['topNode']
 
 const routeSpans = (text: string, markdown?: MarkdownTree, localPaths?: TextRange[]): RouteSpan[] => {
   const spans: RouteSpan[] = []
@@ -384,8 +389,12 @@ interface RouteProjection {
   readonly restored: Map<number, RouteSpan>
 }
 
-/** Preserve source syntax while redacting actual paths, credentialed URLs and named secret values. */
-const redact = (text: string, cwd?: string, projection?: RouteProjection): string => {
+/**
+ * Preserve source syntax while redacting actual paths, credentialed URLs and named secret values. `isRoute` tells a
+ * path that is not one of this computer's wherever it stands (`scrubWords`); what follows its `?` or `#` is hidden, as
+ * a link's is.
+ */
+const redact = (text: string, cwd?: string, projection?: RouteProjection, isRoute?: (path: string) => boolean): string => {
   const markdown = text.includes('](') || text.includes(']:') ? parser.parse(text) : undefined
   const localPaths = markdown ? localDestinations(text, markdown) : []
   const routes = projection ? routeSpans(text, markdown, localPaths) : []
@@ -421,7 +430,10 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection): strin
     } else {
       const punctuation = /[.,;:!?”]+$/.exec(token)?.[0] ?? ''
       const bare = punctuation ? token.slice(0, -punctuation.length) : token
-      result += `${cwd ? projectPath(bare, cwd) : '…'}${punctuation}`
+      const query = isRoute ? bare.search(/[?#]/) : -1
+      const path = query < 0 ? bare : bare.slice(0, query)
+      const shown = isRoute?.(path) ? path + (query < 0 ? '' : `${bare[query]}…`) : cwd ? projectPath(bare, cwd) : '…'
+      result += `${shown}${punctuation}`
     }
     at = end
   }
@@ -492,8 +504,12 @@ const ROUTE_PROBE_LIMIT = 64
 export type AnswerLstat = (path: string) => unknown
 const folderPrefix = (path: string): string => `${path.replaceAll('\\', '/').replace(/\/$/, '').toLowerCase()}/`
 
-/** The phone's answer Markdown. Only whole inline routes can opt out of path redaction. */
-export const scrubAnswer = (text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync): { markdown: string; truncated: boolean } => {
+/**
+ * Tells an API route from a place on this computer, for one text: its first folder is not one a computer usually has,
+ * was never seen on this one and is not on it now, and it is not in the project or the home folder. `absent` asks the
+ * disk for one path, at most `ROUTE_PROBE_LIMIT` times a text; what could not be asked is not absent.
+ */
+const routeRule = (localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat) => {
   const probes = new Map<string, 'present' | 'absent' | 'unknown'>()
   const probe = (path: string) => {
     const cached = probes.get(path)
@@ -509,18 +525,78 @@ export const scrubAnswer = (text: string, localFolders: readonly (string | null 
   }
 
   const folders = localFolders.filter((path): path is string => !!path).map(path => folderPrefix(resolve(path)))
-  const keep: KeepRoute = ({ path, root }) => {
+  const elsewhere = (path: string, root: string): boolean => {
     const lower = root.toLowerCase()
-    if (WELL_KNOWN_ROOTS.has(lower) || seenRoots.has(lower)) return false
+    // Two paths written as one (`/data/app:/Users/…`) and a drive letter (`/c/Users/…`) are a computer's, not an API's.
+    if (WELL_KNOWN_ROOTS.has(lower) || seenRoots.has(lower) || path.includes(':/') || root.length === 1) return false
     const spelling = probe(`/${root}`)
     const folded = root === lower || spelling === 'present' ? spelling : probe(`/${lower}`)
     if (spelling === 'present' || folded === 'present') seenRoots.add(lower)
     if (spelling !== 'absent' || folded !== 'absent') return false
     const raw = folderPrefix(path)
     const normalized = folderPrefix(resolve(path))
-    if (folders.some(folder => raw.startsWith(folder) || normalized.startsWith(folder))) return false
-    return probe(path) === 'absent'
+    // Anywhere in it: a route that serves files carries the place of the file.
+    return !folders.some(folder => raw.includes(folder) || normalized.includes(folder))
   }
+  return { elsewhere, absent: (path: string): boolean => probe(path) === 'absent' }
+}
+
+/** Blocks that hold other blocks. Every other block of the tree has text of its own. */
+const CONTAINERS = new Set(['Document', 'BulletList', 'OrderedList', 'ListItem', 'Blockquote'])
+const NO_END = /Heading|Mark$|Rule$/
+const blockParser = parser.configure(Table)
+
+/**
+ * A text too long for a phone, ended where a reader would end it: after the last whole paragraph, list item, table or
+ * code block that fits. A long paragraph (a pasted log is one) ends at a line, or at a word when it is all one line,
+ * never inside a link or inline code. A table or a code block is ended inside only when the text begins with it and it
+ * does not fit: at a line, and the code block is closed. A heading with nothing under it is no end.
+ */
+export const endAtBlock = (text: string, limit: number): string => {
+  if (text.length <= limit) return text
+  let end = 0
+  let crossing: MarkdownNode | undefined
+  // Read past the limit, so that a block going on after it is seen to.
+  blockParser.parse(text.slice(0, limit * 2)).iterate({ enter(node) {
+    if (crossing) return false
+    if (CONTAINERS.has(node.name)) return
+    if (node.to > limit) crossing = node.node
+    else if (!NO_END.test(node.name)) end = node.to
+    return false
+  } })
+  const paragraph = crossing?.name === 'Paragraph'
+  const block = text.slice(0, end).trimEnd()
+  if (block && (!paragraph || end >= limit / 2)) return block
+
+  const from = crossing?.from ?? 0
+  const fence = crossing?.name === 'FencedCode' && crossing.parent?.name === 'Document' ? crossing.getChild('CodeMark') : null
+  const closing = fence ? `\n${text.slice(fence.from, fence.to)}` : ''
+  // The links, code and emphasis of the paragraph, in order: none is cut through.
+  const whole: TextRange[] = []
+  if (paragraph) for (let one = crossing!.firstChild; one && one.from < limit; one = one.nextSibling) if (one.name !== 'HardBreak') whole.push({ from: one.from, to: one.to })
+  /** The last place before `at` that is in none of them. */
+  const outside = (at: number, index = whole.findLastIndex(one => one.from < at)): number => index >= 0 && whole[index]!.to > at ? whole[index]!.from : at
+  for (const mark of ['\n', ' ']) {
+    let at = text.lastIndexOf(mark, limit - closing.length - 1), index = whole.length - 1
+    for (; at > from; at = text.lastIndexOf(mark, at - 1)) {
+      while (index >= 0 && whole[index]!.from > at) index--
+      const free = outside(at, index)
+      if (free === at) return text.slice(0, at).trimEnd() + (closing || (mark === ' ' ? '…' : ''))
+      at = free
+    }
+  }
+  // One line without a space. A word or a link longer than all of it is cut where the room ends.
+  const last = outside(limit - 1)
+  if (last <= from && block) return block
+  const at = last > from ? last : limit - 1
+  return `${text.slice(0, /[\uD800-\uDBFF]/.test(text[at - 1]!) ? at - 1 : at)}…`
+}
+
+/** The phone's answer Markdown. Only whole inline routes can opt out of path redaction. */
+export const scrubAnswer = (text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync, limit = THREAD_TEXT_LIMIT): { markdown: string; truncated: boolean } => {
+  const rule = routeRule(localFolders, lstat)
+  const keep: KeepRoute = ({ path, root }) => rule.elsewhere(path, root) && rule.absent(path)
+  const ended = (whole: string) => ({ markdown: endAtBlock(whole, limit), truncated: whole.length > limit })
   const project = (skip?: ReadonlySet<number>) => {
     const restored = new Map<number, RouteSpan>()
     const redacted = redact(text, undefined, { keep: span => !skip?.has(span.from) && keep(span), restored })
@@ -536,13 +612,30 @@ export const scrubAnswer = (text: string, localFolders: readonly (string | null 
   }
   let projected = project()
   if (projected.rejected.size) projected = project(projected.rejected)
-  if (projected.rejected.size) {
-    const whole = tidyText(redact(text, undefined, { keep: () => false, restored: new Map() }))
-    return { markdown: shorten(whole, TEXT_LIMIT), truncated: whole.length > TEXT_LIMIT }
+  if (projected.rejected.size) return ended(tidyText(redact(text, undefined, { keep: () => false, restored: new Map() })))
+  return ended(projected.text)
+}
+
+/**
+ * What the person wrote, as their phone shows it back. A path is theirs to read unless it is one of this computer's,
+ * by the rule an answer's routes are held to; it is looked for wherever it stands, since a pasted log is no inline
+ * code. The first folder settles it: what is under a folder this computer does not have is not on it either. Only a
+ * first folder with a dot in front is asked for whole, since a system can answer under a hidden name it says it does not have.
+ */
+export const scrubWords = (text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync, limit = THREAD_TEXT_LIMIT): { markdown: string; truncated: boolean } => {
+  const rule = routeRule(localFolders, lstat)
+  const isRoute = (path: string): boolean => {
+    const root = ROUTE.exec(path)?.[1]
+    return root !== undefined && !DOT_SEGMENT.test(path) && withoutIdentities(path) === path && rule.elsewhere(path, root) && (!root.startsWith('.') || rule.absent(path))
   }
-  if (projected.text.length <= TEXT_LIMIT) return { markdown: projected.text, truncated: false }
-  const clipped = projected.spans.find(span => span.from < TEXT_LIMIT - 1 && span.to > TEXT_LIMIT - 1)
-  return { markdown: shorten(projected.text, clipped ? clipped.from + 1 : TEXT_LIMIT), truncated: true }
+  const whole = tidyText(redact(text, undefined, undefined, isRoute))
+  return { markdown: endAtBlock(whole, limit), truncated: whole.length > limit }
+}
+
+/** What stands in the person's place in a Team seat's conversation: short, and every path hidden, as before. */
+export const scrubBrief = (text: string): { markdown: string; truncated: boolean } => {
+  const whole = scrubText(text, Infinity)
+  return { markdown: endAtBlock(whole, TEXT_LIMIT), truncated: whole.length > TEXT_LIMIT }
 }
 
 /** Transcript scrubbing with in-project absolute paths rewritten to project paths first. */

@@ -411,12 +411,25 @@ While a conversation is working, a phone with Read is also told which
 conversation moved (its id, at most once a second for each, never a word of
 it), so the one it has open is read again as steps and output arrive. Only
 the person's own conversations, the ones the phone can open, are named.
+An answer, and what the person wrote themselves, are sent whole up to 32,000
+characters each, as much as a phone may send in one message; a longer one ends
+at the end of a paragraph, a table or a code block, and its turn says it was
+cut (`cut`). Every other text of a thread is short, 4,000 characters at most:
+among them the message that starts or continues a Team seat's work, which the
+desk writes and which can carry a diff. In an answer's inline code, and
+anywhere in the person's own words, a path is sent as written when it cannot be
+a place on this computer: its first folder is not one a computer usually has
+and is not on this one, and no part of it is the project, its main checkout or
+the home folder. What follows its `?` or `#` is not sent. Every other path,
+key-shaped string, named secret and address stays redacted in both.
 Command output tails are limited to 40 lines, 300 characters per line and 8 KB
 per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
 300 characters per line; totals remain complete. Both are scrubbed like
 transcript text, with absolute paths rewritten to project paths and
 key-shaped strings and addresses redacted. A serialized thread is capped at
-512 KB, retaining recent entries and bounded recent hunks so it fits the relay.
+512 KB, retaining recent entries and bounded recent hunks so it fits the relay;
+past that the older long texts are cut to 4,000 characters, and marked, before
+an entry is left out.
 Conversation row IDs and phone approval aliases are full SHA-256 digests of
 tagged identifiers; predictable inputs can still be guessed. An approval alias
 is matched against the target session’s pending requests on the desk, and an
