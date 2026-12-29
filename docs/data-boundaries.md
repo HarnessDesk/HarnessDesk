@@ -430,6 +430,12 @@ browser receive the server, tool and argument details if the whole request fits
 within 2,000 characters and passes the desk's secret and privacy checks. They
 can allow it once from the card or decline it. If any detail must be hidden, they
 can still decline and the allow decision stays on the desk.
+A question the person answered stays in the thread, on the step it was asked
+through: its words, the choices they picked and what they typed, scrubbed like
+transcript text. What they typed is left out when the question asks for a
+password, a key or a code, or when the words may hold a secret. The desk keeps
+the newest 100 of a conversation with it, already scrubbed, and deletes them
+with it.
 A thread read of an ordinary session carries the replies waiting in its queue:
 each one's id, its words scrubbed like transcript text and cut to 600
 characters (a photo is counted, never sent), its send time and whether it is

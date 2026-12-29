@@ -7,6 +7,17 @@ the rule is the last line of its section.
 
 ---
 
+## A question the person answered stays in the conversation — 2026-12-29
+
+On a phone and in a browser, a question's card left once it was answered, and its step read "Used a tool". A week later nobody could tell that anything had been asked, or what the person had picked.
+
+- **The step it already had says it:** "Asked: …" and "You chose: …". Not a new kind of step, which an older phone would refuse. A question asked without a step of its own gets one in the work around the moment it was asked.
+- **The desk keeps the answer itself, with the conversation,** the newest 100, cleaned before they are written, and deletes them with it. The agent's history has them only in the agent's own words, which no surface should read an answer out of, and an answer kept in memory is gone at the next update.
+- **What the person typed is shown only when nothing says it is a secret.** It is left out when the question asks for a password, a key or a code, or when the words may hold one, and the step says that. A field an agent marks as secret takes no words here at all.
+- **Without a kept answer** (a chat from before this, or a fork) the step says what was asked, from the call's own arguments, and nothing about a choice.
+
+**Rule:** what a person decided in a conversation can be read in it afterwards.
+
 ## A role nobody chose a model for starts as a new conversation would — 2026-12-28
 
 New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.

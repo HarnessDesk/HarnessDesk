@@ -7345,7 +7345,7 @@ export class Host {
       }
       if (answering && answered) {
         // Bookkeeping for the phone after the answer went: a failure here never fails an answer that was given.
-        try { this.#phoneWork?.answeredElsewhere(answered.runtime, answered.sessionId, answering) }
+        try { this.#phoneWork?.answeredElsewhere(answered.runtime, answered.sessionId, answering, answered.decision) }
         catch (error) { this.#logger.warn('a phone could not be told an approval was answered', { error: error instanceof Error ? error.name : 'error' }) }
       }
       if (answered && reason !== undefined) {
@@ -20362,6 +20362,7 @@ export class Host {
         const known = this.#runtimes.get(runtime)
         return known ? brandForRuntime(this.#infoOf(known)) : null
       },
+      answers: { of: (runtime, id) => this.#sessionIndex.answers(runtime, id), add: (runtime, id, answer) => this.#sessionIndex.addAnswer(runtime, id, answer) },
       isSeat: (runtime, id) => this.#phoneSeat(runtime, id),
       isOwn: (runtime, id, includeArchived) => this.#sessionIndex.isOwn(runtime, id, includeArchived),
       summary: (runtime, id) => {

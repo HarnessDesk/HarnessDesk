@@ -11,10 +11,10 @@ import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, FindingD
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, LeadWorkCard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
-  findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, sessionKey, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneActProblem, type PhoneApprovalState, type PhoneDeviceKind, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
+  findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, sessionKey, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type ApprovalDecision, type HostParams, type HostResult, type PhoneActProblem, type PhoneApprovalState, type PhoneDeviceKind, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionKey, type SessionSummary,
 } from '@harnessdesk/protocol'
-import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
+import { answeredQuestion, assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, type AnsweredQuestion, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText, tidyText } from './phone-redact.js'
 import { HomeFileReadError } from './home-file.js'
@@ -284,6 +284,8 @@ export interface PhoneWorkPorts {
   readonly leadHolds?: (runtime: RuntimeId, id: SessionId) => boolean
   /** Whether a piece of text could hold a secret. */
   readonly hasSecret: (text: string) => boolean
+  /** The questions the person answered in a conversation, which the desk keeps with it. */
+  readonly answers?: { readonly of: (runtime: RuntimeId, id: SessionId) => readonly AnsweredQuestion[]; readonly add: (runtime: RuntimeId, id: SessionId, answer: AnsweredQuestion) => void }
   /** The folder the desk's index ties a conversation to: a kept transcript may not carry it. */
   readonly folder?: (runtime: RuntimeId, id: SessionId) => Pick<Session, 'cwd' | 'folderBinding'> | null
   readonly now: () => number
@@ -1138,7 +1140,7 @@ export class PhoneWork {
       ...(model ? { model } : {}),
       ...(queue ? { queue } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
-      project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), title: summary?.title, opening: summary?.preview, decided,
+      project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), title: summary?.title, opening: summary?.preview, decided, answers: this.#ports.answers?.of(runtime, session),
     }, this.#context(runtime))
     return seat ? { ...thread, teamSeat: true, seatReplies: true } : thread
   }
@@ -2113,8 +2115,16 @@ export class PhoneWork {
    * An approval of one of the person's own sessions was answered on the desk (the window, the Lead, anything but this
    * phone's own answer). The thread keeps it as answered, with no word of which way: the step under it says what ran.
    * Without this the card a phone had open simply left, and nothing said the question had been dealt with.
+   *
+   * A question the agent asked is kept with what the person chose, whichever door the answer came through.
    */
-  answeredElsewhere(runtime: RuntimeId, session: SessionId, approval: Approval): void {
+  answeredElsewhere(runtime: RuntimeId, session: SessionId, approval: Approval, decision?: ApprovalDecision): void {
+    if (approval.type === 'userInput') {
+      if (!decision || !(this.#ports.isOwn(runtime, session, true) || this.#ports.isSeat?.(runtime, session))) return
+      const answer = answeredQuestion(approval, decision, this.#ports.now(), this.#ports.hasSecret)
+      if (answer) this.#ports.answers?.add(runtime, session, answer)
+      return
+    }
     const key = `${runtime}:${session}`
     if (this.#answering.has(`${key}\u0000${String(approval.id)}`) || !this.#ports.isOwn(runtime, session, true)) return
     const assessed = assessApproval(approval, this.#ports.live(runtime, session).cwd, this.#context(runtime), 'answered')

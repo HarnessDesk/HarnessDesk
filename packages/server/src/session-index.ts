@@ -6,6 +6,7 @@ import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optiona
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
 
 import { ConversationSegments, type CarriedGrant } from './conversation-segments.js'
+import type { AnsweredQuestion } from './phone-thread.js'
 import { seedSummaries } from './session-index-seed.js'
 import { worktreePathKey, worktreePathWithin } from './path-identity.js'
 
@@ -91,6 +92,9 @@ interface PendingFacts { title?: string | null; archived?: boolean | null; teamI
 const pendingKey = (runtime: RuntimeId, id: SessionId): string => `pending:${JSON.stringify([runtime, id])}`
 const startCommitKey = (runtime: RuntimeId, id: SessionId): string => `start-commit:${JSON.stringify([runtime, id])}`
 const placeKey = (runtime: RuntimeId, id: SessionId): string => `worktree-place:${JSON.stringify([runtime, id])}`
+const answersKey = (runtime: RuntimeId, id: SessionId): string => `answers:${JSON.stringify([runtime, id])}`
+/** How many answered questions are kept with a conversation, the newest. */
+const ANSWERS_KEPT = 100
 /** A conversation that went on without its own worktree: what its window says of that, and what its agent has still to be told. */
 export interface WorktreePlace { readonly warning: string | null; readonly tell: string | null }
 const removalOriginKey = (runtime: RuntimeId, id: SessionId): string => `removed-origin:${JSON.stringify([runtime, id])}`
@@ -819,6 +823,7 @@ export class SessionIndex {
         this.#clearFacts(row.runtime, row.id)
         this.forgetStartCommit(row.runtime, row.id)
         this.setWorktreePlace(row.runtime, row.id, null)
+        this.#forgetAnswers(row.runtime, row.id)
       }
       this.#db.prepare('DELETE FROM imports WHERE runtime=?').run(runtime)
       return rows
@@ -916,6 +921,7 @@ export class SessionIndex {
     this.setPinned(runtime, id, false)
     this.forgetStartCommit(runtime, id)
     this.setWorktreePlace(runtime, id, null)
+    this.#forgetAnswers(runtime, id)
     this.#db.prepare('DELETE FROM brief_runs WHERE runtime=? AND id=?').run(runtime, id)
     // What limited the conversation, and the helpers it started, are gone with it: a removal keeps them, as it can be undone.
     return this.conversations.forget(runtime, id, carry)
@@ -1133,6 +1139,21 @@ export class SessionIndex {
   setWorktreePlace(runtime: RuntimeId, id: SessionId, place: WorktreePlace | null): void {
     if (place) this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(placeKey(runtime, id), JSON.stringify(place))
     else this.#db.prepare('DELETE FROM meta WHERE key=?').run(placeKey(runtime, id))
+  }
+
+  /** The questions the person answered in a conversation, oldest first: what the agent's own history says of them is the agent's to word. */
+  answers(runtime: RuntimeId, id: SessionId): readonly AnsweredQuestion[] {
+    const row = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(answersKey(runtime, id))
+    return row ? JSON.parse(String(row.value)) as AnsweredQuestion[] : []
+  }
+
+  addAnswer(runtime: RuntimeId, id: SessionId, answer: AnsweredQuestion): void {
+    this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .run(answersKey(runtime, id), JSON.stringify([...this.answers(runtime, id), answer].slice(-ANSWERS_KEPT)))
+  }
+
+  #forgetAnswers(runtime: RuntimeId, id: SessionId): void {
+    this.#db.prepare('DELETE FROM meta WHERE key=?').run(answersKey(runtime, id))
   }
 
   /** A run identifies one accepted turn. The brief and answer stay in the conversation transcript. */

@@ -7,7 +7,7 @@ import {
 import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phonePermissionControls, phoneSessionValues, phoneStartDefaults, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
 import type { StateStore } from '../src/state.js'
-import { assessApproval, isLowRiskCommand, lowRiskCommandKind, phoneApprovalId } from '../src/phone-thread.js'
+import { assessApproval, isLowRiskCommand, lowRiskCommandKind, phoneApprovalId, type AnsweredQuestion } from '../src/phone-thread.js'
 import { browserDeskResult, browserRefusal } from '../src/browser-desk.js'
 
 const RT = runtimeId('agent-a')
@@ -2211,6 +2211,24 @@ test('a phone answer is bound to the pending question, session and options', asy
   assert.deepEqual(r.responded[0].decision.answers.q, ['blue'])
   await assert.rejects(r.work.questionAnswer(answer))
   assert.equal(r.responded.length, 1)
+})
+
+test('an answered question is kept with its conversation, whichever door the answer came through', async () => {
+  const kept: AnsweredQuestion[] = []
+  const r = rig({ answers: { of: () => kept, add: (runtime, id, answer) => { assert.deepEqual([runtime, id], [RT, SID]); kept.push(answer) } } })
+  const ask: Approval = { id: approvalId('question'), sessionId: SID, turnId: turnId('t'), itemId: itemId('call'), requestedAt: 2, type: 'userInput', tool: 'Ask',
+    questions: [{ id: 'q', question: 'Which color?', multiSelect: false, options: [{ id: 'blue', label: 'Blue' }] }] }
+  r.setSession(session([{ id: turnId('t'), status: 'completed', items: [
+    { id: itemId('you'), type: 'userMessage', content: [{ type: 'text', text: 'Go' }] },
+    { id: itemId('call'), type: 'toolCall', tool: 'Which color?', source: { kind: 'builtin' }, args: {}, status: 'completed' },
+  ] }]))
+  r.work.answeredElsewhere(RT, SID, ask, { type: 'answers', answers: { q: ['blue'] } })
+  assert.equal(kept.length, 1)
+  const steps = (await r.work.threadRead({ id: key })).turns.flatMap(row => row.type === 'work' ? row.steps : [])
+  assert.deepEqual(steps.map(step => [step.title, step.detail]), [['Asked: Which color?', 'You chose: Blue']])
+  // Nothing is kept of a conversation no phone may read.
+  r.work.answeredElsewhere(RT, sessionId('someone-else'), ask, { type: 'answers', answers: { q: ['blue'] } })
+  assert.equal(kept.length, 1)
 })
 
 test('a failed turn and an error without a turn both explain a sign-in failure', async () => {

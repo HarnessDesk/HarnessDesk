@@ -3,7 +3,7 @@ import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, stepWasStopped, trans
 import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
-  AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
+  AgentItem, Approval, ApprovalDecision, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
   PhoneQuestionCard, PhoneTeamAsk, PlanStep, Session, SessionQueue, SplitText, ToolCallItem, Turn, UserContent,
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
@@ -48,6 +48,39 @@ export const questionCard = (ask: Approval): PhoneQuestionCard | null => {
       q.options.some(o => !o) || new Set(q.options).size !== q.options.length ||
       new Set(ask.questions[i]!.options.map(o => o.id)).size !== q.options.length)) return null
   return { id: phoneRowId(['question', String(ask.id), ask.requestedAt, JSON.stringify(ask.questions)]), questions }
+}
+
+/** A question the person was asked, once it was answered or put away: its words and theirs, already cleaned. */
+export interface AnsweredQuestion {
+  readonly turnId?: string
+  /** The tool call it was asked through. One call can ask several, each under an id of its own (`<call>#q2`). */
+  readonly itemId?: string
+  readonly requestedAt: number
+  readonly decidedAt: number
+  /** Each question, and what the person chose, as a sentence. */
+  readonly asked: readonly { readonly question: string; readonly answer: string }[]
+}
+
+const QUESTION_SHOWN = 300, ANSWER_SHOWN = 1_000
+/** What a person may be asked to type that is a secret, in more words and languages than a command names one in. */
+const TYPED_SECRET = /\b(?:pin|passcode|passkey|passwort|otp|2fa|mfa|one[- ]time|verification|seed phrase|mot de passe|contraseña|senha)\b|\b(?:api|private|access|signing|encryption|recovery|deploy|ssh|licen[cs]e) keys?\b|密[码碼钥鑰]|口令|令牌|[验驗][证證][码碼]|パスワード|비밀번호/i
+
+/**
+ * What a question's step says of it. The choices are the agent's own words. What the person typed is theirs, and is
+ * left out where the question asks for a secret or the words may hold one; an agent's secret field takes no words here
+ * at all, and words given to a question that takes none were never handed over, so neither is an answer.
+ */
+export const answeredQuestion = (ask: Approval, decision: ApprovalDecision, decidedAt: number, hasSecret: (text: string) => boolean): AnsweredQuestion | null => {
+  if (ask.type !== 'userInput' || ask.questions.length === 0) return null
+  const asked = ask.questions.map(({ id, question, header, options, text }) => {
+    const chosen = decision.type !== 'answers' ? [] : (decision.answers[id] ?? []).flatMap(one => options.find(option => option.id === one)?.label ?? [])
+    const typed = decision.type === 'answers' && text ? decision.text?.[id]?.trim() : undefined
+    const secret = !!typed && ([question, header ?? '', id].some(words => CREDENTIAL_WORD.test(words) || TYPED_SECRET.test(words)) || hasSecret(typed))
+    const words = [...chosen, ...typed && !secret ? [typed] : []]
+    const answer = [words.length ? `You chose: ${scrubText(words.join(', '), ANSWER_SHOWN)}` : '', secret ? 'What you typed may hold a secret, so it is not shown.' : ''].filter(Boolean).join('\n')
+    return { question: scrub(question, QUESTION_SHOWN) || 'A question', answer: answer || 'You gave no answer.' }
+  })
+  return { ...(ask.turnId !== undefined ? { turnId: String(ask.turnId) } : {}), ...(ask.itemId !== undefined ? { itemId: String(ask.itemId) } : {}), requestedAt: ask.requestedAt, decidedAt, asked }
 }
 
 export const phoneApprovalId = (raw: string, occurrence = 0): string => phoneRowId(['approval', raw, occurrence])
@@ -903,7 +936,20 @@ const toolTitle = (item: ToolCallItem, hasSecret: (text: string) => boolean): st
   return transcriptToolTitle(item)
 }
 
-const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string>, turn: Turn, shown: CommandShown, hasSecret: (text: string) => boolean): PhoneWorkStep | null => {
+/** A question's step: what was asked, and what the person chose where the desk knows it. */
+const questionStep = (id: string, asked: readonly { readonly question: string; readonly answer?: string }[]): PhoneWorkStep => {
+  const detail = asked.length === 1 ? asked[0]!.answer : asked.map(one => [one.question, one.answer].filter(Boolean).join(' ')).join('\n')
+  return step(id, 'run', asked.length === 1 ? `Asked: ${asked[0]!.question}` : `Asked: ${plural(asked.length, 'question')}`, detail ? { detail } : {})
+}
+
+/** The questions an agent's own question tool was called with, for a call whose answer the desk did not keep; none for any other tool. */
+const questionsIn = (item: ToolCallItem): { question: string }[] => {
+  const questions = item.source.kind === 'builtin' ? (item.args as { questions?: unknown } | null | undefined)?.questions : undefined
+  if (!Array.isArray(questions) || !questions.every(one => typeof one?.question === 'string' && Array.isArray(one.options))) return []
+  return questions.map(one => ({ question: scrub(one.question, QUESTION_SHOWN) || 'A question' }))
+}
+
+const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string>, turn: Turn, shown: CommandShown, hasSecret: (text: string) => boolean, answers: readonly AnsweredQuestion[]): PhoneWorkStep | null => {
   const id = String(item.id)
   switch (item.type) {
     // A command still waiting on its approval has not run: the approval's own line ("Wants to run") and card say it, so
@@ -930,6 +976,9 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
     case 'toolCall': {
       if (waiting.has(id)) return null
       const row = phoneRowId(['tool', id])
+      if (answers.length) return questionStep(row, answers.flatMap(one => one.asked))
+      const questions = questionsIn(item)
+      if (questions.length) return questionStep(row, cutOffByStop(item, turn) ? questions.map(one => ({ ...one, answer: 'Stopped before an answer.' })) : questions)
       const title = toolTitle(item, hasSecret)
       if (stepWasStopped(item, turn)) return step(row, 'run', `Stopped · ${title}`)
       return step(row, 'run', title, {
@@ -1101,8 +1150,22 @@ const waitedIn = (waits: readonly Wait[], from: number, to: number): number =>
 const endedAfter = (waits: readonly Wait[], from: number, ran: number): number =>
   waits.reduce((end, wait) => wait.from < end && wait.to > from ? end + wait.to - Math.max(from, wait.from) : end, from + ran)
 
-/** What the person was asked in one turn: the answered asks to show in it, in order, and every time it waited for them. */
-interface TurnAsks { readonly rows: readonly { readonly row: PhoneWorkTurn; readonly when?: number; readonly itemId?: string }[]; readonly waits: readonly Wait[] }
+/** What the person was asked in one turn, in order: the answered asks and questions to show in it, and every time it waited for them. */
+interface TurnAsks {
+  readonly rows: readonly { readonly row: PhoneWorkTurn; readonly when?: number; readonly itemId?: string }[]
+  readonly questions: readonly AnsweredQuestion[]
+  readonly waits: readonly Wait[]
+}
+
+/**
+ * How many of a turn's items had begun when something was asked in it, the item it is about among them. Whatever comes
+ * before the first item with a time counts: those are the person's own words. Null in a turn kept without times.
+ */
+const begunBy = (items: readonly AgentItem[], when: number | undefined, itemId?: string): number | null => {
+  const timed = items.findIndex(item => item.startedAt !== undefined)
+  if (timed < 0 || when === undefined) return null
+  return 1 + Math.max(timed - 1, items.findLastIndex(item => item.startedAt !== undefined && item.startedAt <= when), items.findIndex(item => String(item.id) === itemId))
+}
 
 /**
  * The rows with each answered ask after the last thing that had begun when it was asked, so it stands above the words
@@ -1111,14 +1174,10 @@ interface TurnAsks { readonly rows: readonly { readonly row: PhoneWorkTurn; read
  */
 const withAsks = (rows: readonly PhoneWorkTurn[], items: readonly AgentItem[], held: readonly number[], asks: TurnAsks['rows']): PhoneWorkTurn[] => {
   if (asks.length === 0) return [...rows]
-  const timed = items.findIndex(item => item.startedAt !== undefined)
   const before = new Map<number, PhoneWorkTurn[]>()
   for (const { row, when, itemId } of asks) {
-    let at = rows.length
-    if (timed >= 0 && when !== undefined) {
-      const begun = Math.max(timed - 1, items.findLastIndex(item => item.startedAt !== undefined && item.startedAt <= when), items.findIndex(item => String(item.id) === itemId))
-      at = held[begun + 1]!
-    }
+    const begun = begunBy(items, when, itemId)
+    const at = begun === null ? rows.length : held[begun]!
     before.set(at, [...before.get(at) ?? [], row])
   }
   return [...rows.flatMap((row, at) => [...before.get(at) ?? [], row]), ...before.get(rows.length) ?? []]
@@ -1165,8 +1224,18 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     fold.spent += Math.round((item.durationMs ?? 0) / 1000)
   }
   const stoppedTurn = turnWasStopped(turn)
+  // An answered question belongs to the step it was asked through. One with no step of its own gets one, in the work
+  // around the moment it was asked; in a turn kept without times that is its last work, never under the answer.
+  const itemIds = new Set(turn.items.map(item => String(item.id)))
+  const callOf = (one: AnsweredQuestion): string | undefined => one.itemId === undefined || itemIds.has(one.itemId) ? one.itemId : one.itemId.replace(/#q\d+$/, '')
+  const lastWork = turn.items.findLastIndex(item => item.type !== 'userMessage' && item.type !== 'assistantMessage')
+  const ownStep = asks.questions.filter(one => !itemIds.has(callOf(one) ?? '')).map(one => ({ one, at: begunBy(turn.items, one.requestedAt) ?? (lastWork < 0 ? 1 : lastWork + 1) }))
+  const askedBefore = (position: number): void => {
+    for (const { one, at } of ownStep) if (at === position) into({ id: '' }, questionStep(phoneRowId(['question', String(turn.id), one.requestedAt, position]), one.asked), false, position)
+  }
   for (const [position, item] of turn.items.entries()) {
     held.push(turns.length + (fold ? 1 : 0))
+    askedBefore(position)
     if (item.type === 'userMessage') {
       close()
       const split = splitContextContent(item.content)
@@ -1211,7 +1280,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (item.type === 'error') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: `Something went wrong: ${phoneError(item.message)}` }); continue }
     // A change of account, agent or model is never folded into the work: it stands as its own plain line, as the desk's marker does.
     if (item.type === 'carryOn') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: scrub(carryOnMarkerLine(item, resetTime), 300) }); continue }
-    const one = stepOf(item, cwd, noteTruncated, waiting, turn, shown, hasSecret)
+    const one = stepOf(item, cwd, noteTruncated, waiting, turn, shown, hasSecret, asks.questions.filter(one => callOf(one) === String(item.id)))
     // The same rule that names the step Thinking.
     const silent = item.type === 'reasoning' && scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) === ''
     // A stopped command or tool call has no completed work to count.
@@ -1220,6 +1289,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position, counted)
   }
   held.push(turns.length + (fold ? 1 : 0))
+  askedBefore(turn.items.length)
   close()
   if (plan) { into({ id: `${turn.id}:plan` }, plan); close() }
   // A finished turn that is one fold of work is timed as the desk times it: the turn's own duration, not its steps'.
@@ -1407,6 +1477,8 @@ export interface ThreadInput {
   readonly pending: readonly Approval[]
   /** Approvals answered lately, in the order they were, already projected: the last ones are shown, and none of them was work. */
   readonly decided: readonly DecidedAsk[]
+  /** The questions the person answered in this conversation, as the desk kept them (`answeredQuestion`), oldest first. */
+  readonly answers?: readonly AnsweredQuestion[]
 }
 
 /** An answered approval, with the source turn it was asked in and the item it was about, when the agent named them. */
@@ -1425,13 +1497,20 @@ const askedIn = (turns: readonly Turn[], turnId: string | undefined, when: numbe
  * What was asked in each source turn. An answered ask whose turn is not known stays after the conversation; one of a
  * turn before the first shown is left out with that turn. A request still waiting is time waited, up to now.
  */
-const placeAsks = (turns: readonly Turn[], first: number, decided: readonly DecidedAsk[], pending: readonly Approval[]): { readonly at: (index: number) => TurnAsks; readonly rest: PhoneWorkTurn[] } => {
-  const rows = new Map<number, TurnAsks['rows'][number][]>(), waits = new Map<number, Wait[]>(), rest: PhoneWorkTurn[] = []
+const placeAsks = (turns: readonly Turn[], first: number, decided: readonly DecidedAsk[], answers: readonly AnsweredQuestion[], pending: readonly Approval[]): { readonly at: (index: number) => TurnAsks; readonly rest: PhoneWorkTurn[] } => {
+  const rows = new Map<number, TurnAsks['rows'][number][]>(), waits = new Map<number, Wait[]>(), questions = new Map<number, AnsweredQuestion[]>(), rest: PhoneWorkTurn[] = []
   const waited = (index: number, from: number | undefined, to: number | undefined): void => {
     if (index >= first && from !== undefined && to !== undefined) waits.set(index, [...waits.get(index) ?? [], { from, to }])
   }
   const asked = (ask: DecidedAsk): number => ask.turn.requestedAt ?? ask.turn.decidedAt ?? 0
   for (const ask of decided) waited(askedIn(turns, ask.turnId, ask.turn.requestedAt), ask.turn.requestedAt, ask.turn.decidedAt)
+  // The call a question was asked through is in the agent's own history too, whatever that names the turn.
+  const calls = new Map(answers.length ? turns.flatMap((turn, index) => turn.items.flatMap(item => item.type === 'toolCall' ? [[String(item.id), index] as const] : [])) : [])
+  for (const one of answers) {
+    const index = calls.get(one.itemId ?? '') ?? calls.get(one.itemId?.replace(/#q\d+$/, '') ?? '') ?? askedIn(turns, one.turnId, one.requestedAt)
+    questions.set(index, [...questions.get(index) ?? [], one])
+    waited(index, one.requestedAt, one.decidedAt)
+  }
   for (const one of pending) waited(askedIn(turns, one.turnId === undefined ? undefined : String(one.turnId), one.requestedAt), one.requestedAt, Date.now())
   for (const ask of decided.slice(-SHOW_DECISIONS).sort((a, b) => asked(a) - asked(b))) {
     const row = { ...ask.turn, id: phoneApprovalId(ask.turn.id) }
@@ -1439,7 +1518,7 @@ const placeAsks = (turns: readonly Turn[], first: number, decided: readonly Deci
     if (index < 0) rest.push(row)
     else if (index >= first) rows.set(index, [...rows.get(index) ?? [], { row, when: ask.turn.requestedAt, itemId: ask.itemId }])
   }
-  return { at: index => ({ rows: rows.get(index) ?? [], waits: waits.get(index) ?? [] }), rest }
+  return { at: index => ({ rows: rows.get(index) ?? [], questions: questions.get(index) ?? [], waits: waits.get(index) ?? [] }), rest }
 }
 
 export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWorkThread => {
@@ -1452,7 +1531,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
   // The items a pending approval belongs to, matched as the desk's rows match them.
   // An item whose own run waits on an approval. A stdin approval asks to type into a command that is already running,
   // so that command has run and keeps its step.
-  const asked = placeAsks(session.turns, omittedSourceTurns, input.decided, input.pending)
+  const asked = placeAsks(session.turns, omittedSourceTurns, input.decided, input.answers ?? [], input.pending)
   // A step is a record of what ran, not a question someone must decide: unlike an approval it holds back any line
   // that names a credential or sets a variable, where a secret's value would sit in plain words.
   const shown: CommandShown = (command, cwd) => {

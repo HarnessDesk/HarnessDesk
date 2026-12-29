@@ -1266,6 +1266,9 @@ test('phone and browser can reply to a seated Team member while its Team stands'
   const answered = await answer
   assert.equal(answered.type, 'answers')
   assert.deepEqual(answered.answers.q, ['ok'])
+  // What was asked and chosen stays in the conversation, in the words the phone was asked in.
+  const kept = (await host.call('workspace/thread/read', { id })).turns.flatMap(row => row.type === 'work' ? row.steps : []).filter(step => step.title.startsWith('Asked: '))
+  assert.deepEqual(kept.map(step => [step.title, step.detail]), [['Asked: Review … with …', 'You chose: Yes']])
 
   // The conversation cannot show a question with no offered answers.
   void live.askQuestion(approvalId('qu-desk'), 'Ask on desktop', [])

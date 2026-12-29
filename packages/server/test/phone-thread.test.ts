@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type LeadChatControl, type PhoneWorkTurn, type Session, type Turn } from '@harnessdesk/protocol'
+import { deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type Approval, type ApprovalDecision, type LeadChatControl, type PhoneWorkTurn, type Session, type Turn } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE } from '../src/job-notices.js'
-import { assessApproval, buildThread, threadProjection } from '../src/phone-thread.js'
+import { answeredQuestion, assessApproval, buildThread, threadProjection, type AnsweredQuestion } from '../src/phone-thread.js'
 import { browserDeskResult } from '../src/browser-desk.js'
 import { scrubAnswer, type AnswerLstat } from '../src/phone-redact.js'
 
@@ -808,6 +808,92 @@ test('time spent waiting for the person is in no stretch of work', () => {
     { running: true, pending: [{ id: approvalId('waiting'), sessionId: sessionId('chat'), turnId: turnId('turn'), requestedAt: now - 49_000, type: 'command', command: 'ls', cwd, actions: [], options: [] }] })
   const [spent] = times(waiting)
   assert.ok(spent! >= 10 && spent! <= 12, `got ${spent}`)
+})
+
+type Question = Extract<Approval, { type: 'userInput' }>
+const asksFor = (questions: readonly { question: string; header?: string; options?: string[]; text?: true; multiSelect?: boolean }[], over: Partial<Question> = {}): Question => ({
+  id: approvalId('ask'), sessionId: sessionId('chat'), turnId: turnId('turn'), itemId: itemId('ask-call'), requestedAt: 10_000, type: 'userInput', tool: 'question', ...over,
+  questions: questions.map(({ question, header, options = [], text, multiSelect }, at) => ({ id: `q${at}`, question, multiSelect: multiSelect === true, ...(header ? { header } : {}), ...(text ? { text } : {}),
+    options: options.map((label, index) => ({ id: `${at}-${index}`, label })) })),
+})
+const answers = (chosen: Record<string, readonly string[]>, text?: Record<string, string>): ApprovalDecision => ({ type: 'answers', answers: chosen, ...(text ? { text } : {}) })
+const holdsToken = (text: string): boolean => /sk-[A-Za-z0-9]{10,}/.test(text)
+const answeredAt = (ask: Question, decision: ApprovalDecision, decidedAt = 50_000): AnsweredQuestion => answeredQuestion(ask, decision, decidedAt, holdsToken)!
+/** The tool call an agent asks through: its name is the question itself, its arguments the whole form. */
+const askCall = (questions: readonly { question: string; options: string[] }[], over: Partial<Extract<AgentItem, { type: 'toolCall' }>> = {}): AgentItem => used('ask-call', 9_000, { tool: questions[0]!.question,
+  args: { questions: questions.map(({ question, options }) => ({ question, header: '', multiSelect: false, options: options.map(label => ({ label })) })) }, completedAt: 51_000, ...over })
+const stepsOf = (result: ReturnType<typeof buildThread>) => result.turns.flatMap(row => row.type === 'work' ? row.steps : [])
+
+test('a question the person answered keeps what was asked and what they chose, on the step it already had', () => {
+  const items = [told('Go', 1_000), used('look', 2_000, { completedAt: 5_000 }), askCall([{ question: 'Which color?', options: ['Blue', 'Green'] }]), wrote('Blue it is', 52_000)]
+  const before = stepsOf(askedThread(items.map(item => item.id === 'ask-call' ? { ...item, args: {} } as AgentItem : item), []))[1]!
+  assert.equal(before.title, 'Used a tool')
+  const asked = askedThread(items, [], {}, { answers: [answeredAt(asksFor([{ question: 'Which color?', options: ['Blue', 'Green'] }]), answers({ q0: ['0-0'] }))] })
+  const step = stepsOf(asked)[1]!
+  assert.deepEqual([step.id, step.kind, step.title, step.detail, step.failed], [before.id, before.kind, 'Asked: Which color?', 'You chose: Blue', false])
+  const browser = browserDeskResult('workspace/thread/read', asked, ['read']) as typeof asked
+  assert.deepEqual([stepsOf(browser)[1]!.title, stepsOf(browser)[1]!.detail], ['Asked: Which color?', 'You chose: Blue'])
+  // The wait for the answer was no work: 100 seconds of a turn, 40 of them the person's.
+  assert.deepEqual(asked.turns.flatMap(row => row.type === 'work' ? [row.seconds] : []), [60])
+  // Several choices, with words of one's own beside them, and a path in them cleaned as any text is.
+  const several = askedThread(items, [], {}, { answers: [answeredAt(asksFor([{ question: 'Which color?', options: ['Blue', 'Green'], multiSelect: true, text: true }]), answers({ q0: ['0-1', '0-0'] }, { q0: 'and see /Users/jane/colors.txt' }))] })
+  assert.equal(stepsOf(several)[1]!.detail, 'You chose: Green, Blue, and see …')
+})
+
+test('several questions in one call are one step, however they were asked', () => {
+  const both = [{ question: 'Which color?', options: ['Blue', 'Green'] }, { question: 'Which size?', options: ['Large', 'Small'] }]
+  const items = [told('Go', 1_000), askCall(both, { tool: 'Asking for your input' }), wrote('Done', 52_000)]
+  const detail = 'Which color? You chose: Green\nWhich size? You chose: Large'
+  const form = askedThread(items, [], {}, { answers: [answeredAt(asksFor(both), answers({ q0: ['0-1'], q1: ['1-0'] }))] })
+  assert.deepEqual(stepsOf(form).map(step => [step.title, step.detail]), [['Asked: 2 questions', detail]])
+  const oneByOne = askedThread(items, [], {}, { answers: both.map((one, at) => answeredAt(asksFor([one], { id: approvalId(`ask-${at}`), itemId: itemId(`ask-call#q${at + 1}`) }), answers({ q0: [at === 0 ? '0-1' : '0-0'] }))) })
+  assert.deepEqual(stepsOf(oneByOne).map(step => [step.title, step.detail]), [['Asked: 2 questions', detail]])
+})
+
+test('an answer that may hold a secret is never shown', () => {
+  const items = [told('Go', 1_000), askCall([{ question: 'Anything?', options: [] }]), wrote('Done', 52_000)]
+  const hidden = 'What you typed may hold a secret, so it is not shown.'
+  const said = (question: Parameters<typeof asksFor>[0][number], typed: string) => {
+    const result = askedThread(items, [], {}, { answers: [answeredAt(asksFor([question]), answers({}, { q0: typed }))] })
+    assert.ok(!JSON.stringify(result).includes(typed), JSON.stringify(result))
+    return stepsOf(result)[0]!.detail
+  }
+  assert.equal(said({ question: 'What is the database password?', text: true }, 'correct horse'), hidden)
+  assert.equal(said({ question: 'How do I sign in?', header: 'API key', text: true }, 'correct horse'), hidden)
+  assert.equal(said({ question: 'Which PIN does the test phone use?', text: true }, '4821'), hidden)
+  assert.equal(said({ question: '数据库密码是什么？', text: true }, 'correct horse'), hidden)
+  assert.equal(said({ question: 'Anything else?', text: true }, 'use sk-placeholderSecret123 for it'), hidden) // hd-secrets-ok: made up
+  assert.equal(said({ question: 'Which token store?', options: ['Keychain', 'File'], text: true, multiSelect: true }, 'correct horse'), hidden)
+  // Words for a question that takes none were never handed to the agent: they are no answer.
+  assert.equal(said({ question: 'Which color?', options: ['Blue'] }, 'correct horse'), 'You gave no answer.')
+})
+
+test('a question nobody answered says what was asked and no choice', () => {
+  const call = askCall([{ question: 'Which color?', options: ['Blue', 'Green'] }])
+  const steps = (item: AgentItem, over: Parameters<typeof askedThread>[3] = {}, turn: Partial<Turn> = {}) => stepsOf(askedThread([told('Go', 1_000), item, wrote('Done', 52_000)], [], turn, over)).map(step => [step.title, step.detail])
+  assert.deepEqual(steps(call, { answers: [answeredAt(asksFor([{ question: 'Which color?', options: ['Blue', 'Green'] }]), { type: 'cancel' })] }), [['Asked: Which color?', 'You gave no answer.']])
+  // The desk kept no answer: the call still says what it asked, and nothing about a choice.
+  assert.deepEqual(steps(call), [['Asked: Which color?', undefined]])
+  assert.deepEqual(steps({ ...call, status: 'inProgress', completedAt: undefined } as AgentItem, {}, { status: 'interrupted' }), [['Asked: Which color?', 'Stopped before an answer.']])
+  // A tool of the person's own that happens to take questions asks them nothing.
+  assert.deepEqual(steps({ ...call, tool: 'make_quiz', source: { kind: 'mcp', server: 'quiz' } } as AgentItem), [['quiz · Make quiz', undefined]])
+  // One still waiting has its card, and no step beside it.
+  assert.deepEqual(steps({ ...call, status: 'inProgress', completedAt: undefined } as AgentItem, { running: true, pending: [asksFor([{ question: 'Which color?', options: ['Blue'] }])] }, { status: 'inProgress', completedAt: undefined }), [])
+})
+
+test('a question asked without a step of its own is shown in the work it interrupted', () => {
+  const answer = answeredAt(asksFor([{ question: 'Which color?', options: ['Blue'] }], { itemId: undefined }), answers({ q0: ['0-0'] }))
+  const rows = (items: AgentItem[]) => askedThread(items, [], {}, { answers: [answer] })
+  const items = [told('Go', 1_000), used('look', 2_000, { completedAt: 5_000 }), used('edit', 51_000, { completedAt: 53_000 }), wrote('Done', 54_000)]
+  assert.deepEqual(stepsOf(rows(items)).map(step => step.title), ['Edit', 'Asked: Which color?', 'Edit'])
+  // After words, it opens the work that followed them, and that work keeps the id it has without it.
+  const spoke = [told('Go', 1_000), wrote('One thing first', 2_000), used('edit', 51_000, { completedAt: 53_000 }), wrote('Done', 54_000)]
+  assert.deepEqual(rowsOf(rows(spoke)), ['Go', 'One thing first', 'work', 'Done'])
+  assert.deepEqual(stepsOf(rows(spoke)).map(step => step.title), ['Asked: Which color?', 'Edit'])
+  assert.deepEqual(rows(spoke).turns.map(row => row.id), askedThread(spoke, []).turns.map(row => row.id))
+  // Kept without times, it is in the last work of the turn, never under the answer.
+  assert.deepEqual(rowsOf(rows([told('Go'), used('look'), wrote('First'), used('edit'), wrote('Done')])), ['Go', 'work', 'First', 'work', 'Done'])
+  assert.deepEqual(rowsOf(rows([told('Go'), wrote('Done')])), ['Go', 'work', 'Done'])
 })
 
 test('a running turn\'s fold is timed by the turn so far and says it is running, so it never reads "Worked for 8s" beside Stop (blind review, round 28)', () => {
