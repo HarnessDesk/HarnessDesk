@@ -19260,9 +19260,9 @@ export class Host {
         },
         isOwn: (runtime, id) => this.#sessionIndex.isOwn(runtime, id),
         counts: (keep) => this.#sessionIndex.phoneCounts(keep),
-        touchedSince: (since, keep) => this.#sessionIndex.touchedSince(since, keep),
-        isTouchedSince: (runtime, id, since, keep) => this.#sessionIndex.isTouchedSince(runtime, id, since, keep),
-        coldStoppedSince: (since, live, keep) => this.#sessionIndex.coldStoppedSince(since, live, keep),
+        touchedSince: (since) => this.#sessionIndex.touchedSince(since),
+        isTouchedSince: (runtime, id, since) => this.#sessionIndex.isTouchedSince(runtime, id, since),
+        coldStoppedSince: (since, live) => this.#sessionIndex.coldStoppedSince(since, live),
         costliestSince: (since, limit) => this.#sessionIndex.costliestSince(since, limit)
           .map(row => ({ ...row, summary: this.#phoneSummary(row.summary) })),
       },

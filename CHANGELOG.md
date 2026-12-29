@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **A phone's Sessions list no longer fills with chats whose folder is gone.** As in the desktop's sidebar, they are left out unless pinned, open with an agent, working or waiting for you. The counts match the list, and the archive and search still find them.
+- **A phone's Sessions list no longer fills with chats whose folder is gone.** As in the desktop's sidebar, they are left out unless pinned, open with an agent, working or waiting for you. The list's counts match it, the archive and search still find them, and the Dashboard still counts what they finished.
 - **You see that a branch moved after its review before you open the merge question.** The merge step's card and the Team's waiting line now read **Older version reviewed**, and the question names the two commits instead of a long branch name. After **Review again**, Details no longer reads Abandoned, and goes on to the new merge step when it opens.
 - **A step that sent the work back no longer reads Done.** After **Send back to the writer**, the merge step showed **Done** with its time while the writer was working again, so a glance took the change for merged. It now waits, as a step not reached, until it is asked again, and so do the checks and the review in between, on the Run's page, the Teams board and the phone's path. The Run's record keeps the first round and says it was sent back.
 - **What a chat may do is said in one word.** The details card read "Access · No extra limits" while the message box read "Auto" for the same chat. The card now says the message box's word. Where you have limited a chat further, the card says that as before.

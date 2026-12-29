@@ -146,7 +146,6 @@ const FOLDER_JOINS = `LEFT JOIN session_folders f ON f.runtime=s.runtime AND f.i
 const PHONE_LISTED = `((${FOLDER_EXISTS}) IS NOT 0
   OR EXISTS(SELECT 1 FROM session_pins p WHERE p.runtime=s.runtime AND p.id=s.id)
   OR s.runtime||':'||s.id IN (SELECT value FROM json_each(?)))`
-const PHONE_TOUCHED = `sessions s ${FOLDER_JOINS} WHERE ${TOUCHED_SINCE} AND ${PHONE_LISTED}`
 
 const SELECT = `SELECT s.*,
   (SELECT value FROM meta WHERE key='worktree-work:'||${worktreeKey}) AS worktree_work,
@@ -652,14 +651,14 @@ export class SessionIndex {
     return [...new Set(rows.flatMap(row => row.path === null ? [row.cwd] : [row.cwd, row.path]))]
   }
 
-  /** How many of the conversations a phone's open list has (by `keep`) were touched since a time. */
-  touchedSince(since: number, keep: readonly string[] = []): number {
-    return (this.#db.prepare(`SELECT COUNT(*) AS n FROM ${PHONE_TOUCHED}`).get(since, JSON.stringify(keep)) as unknown as { n: number }).n
+  /** How many of the person's own open conversations were touched since a time. */
+  touchedSince(since: number): number {
+    return (this.#db.prepare(`SELECT COUNT(*) AS n FROM sessions s WHERE ${TOUCHED_SINCE}`).get(since) as unknown as { n: number }).n
   }
 
   /** Whether this conversation is included in touchedSince. */
-  isTouchedSince(runtime: RuntimeId, id: SessionId, since: number, keep: readonly string[] = []): boolean {
-    return this.#db.prepare(`SELECT 1 FROM ${PHONE_TOUCHED} AND s.runtime=? AND s.id=?`).get(since, JSON.stringify(keep), runtime, id) !== undefined
+  isTouchedSince(runtime: RuntimeId, id: SessionId, since: number): boolean {
+    return this.#db.prepare(`SELECT 1 FROM sessions s WHERE ${TOUCHED_SINCE} AND s.runtime=? AND s.id=?`).get(since, runtime, id) !== undefined
   }
 
   /** Read only the terminal state for a cold conversation, without loading its transcript. */
@@ -671,11 +670,12 @@ export class SessionIndex {
   }
 
   /** Cold own conversations that stopped or failed in the window. */
-  coldStoppedSince(since: number, live: readonly { readonly runtime: RuntimeId; readonly id: SessionId }[], keep: readonly string[] = []): number {
+  coldStoppedSince(since: number, live: readonly { readonly runtime: RuntimeId; readonly id: SessionId }[]): number {
     const excluded = JSON.stringify(live.map(one => [one.runtime, one.id]))
-    const row = this.#db.prepare(`SELECT COUNT(*) AS n FROM ${PHONE_TOUCHED}
+    const row = this.#db.prepare(`SELECT COUNT(*) AS n FROM sessions s
+      WHERE ${TOUCHED_SINCE}
       AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE json_extract(x.value,'$[0]')=s.runtime AND json_extract(x.value,'$[1]')=s.id)
-      AND (SELECT ${LAST_OUTCOME} FROM turns t WHERE t.runtime=s.runtime AND t.id=s.id ORDER BY t.seq DESC LIMIT 1) IN ('interrupted','failed','no-reply')`).get(since, JSON.stringify(keep), excluded) as unknown as { n: number }
+      AND (SELECT ${LAST_OUTCOME} FROM turns t WHERE t.runtime=s.runtime AND t.id=s.id ORDER BY t.seq DESC LIMIT 1) IN ('interrupted','failed','no-reply')`).get(since, excluded) as unknown as { n: number }
     return row.n
   }
 

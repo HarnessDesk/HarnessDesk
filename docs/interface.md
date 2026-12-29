@@ -1208,9 +1208,10 @@ gone, since nobody can continue it. One stays if it is pinned, an agent has it
 open, or it is working, queued or waiting for you; merely reading one does not
 keep it. The sidebar also keeps a chat whose removed worktree it can put back
 from its branch; the phone has no way to do that and leaves it out. The list's
-counts, the Lead's desk summary and the Dashboard's finished figures count the
-same chats. The archive and search still find the rest, and spend and **Most
-expensive** still include them. A folder not yet measured counts as there, and
+counts and the Lead's desk summary count the same chats. The archive and
+search still find the rest. The Dashboard's finished figures, spend and **Most
+expensive** still include them, since they say what happened: tidying up a
+folder takes nothing off them. A folder not yet measured counts as there, and
 one put back brings its chats back on a later read.
 
 **Appearance › App icon** is one compact row with the current application

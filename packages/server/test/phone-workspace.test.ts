@@ -71,10 +71,10 @@ const fixture = async (): Promise<Fixture> => {
     sessions: {
       page: options => index.phoneList(options),
       isOwn: (runtime, id) => index.isOwn(runtime, id),
-      counts: (...args) => index.phoneCounts(...args),
-      touchedSince: (...args) => index.touchedSince(...args),
-      isTouchedSince: (...args) => index.isTouchedSince(...args),
-      coldStoppedSince: (...args) => index.coldStoppedSince(...args),
+      counts: keep => index.phoneCounts(keep),
+      touchedSince: since => index.touchedSince(since),
+      isTouchedSince: (runtime, id, since) => index.isTouchedSince(runtime, id, since),
+      coldStoppedSince: (since, live) => index.coldStoppedSince(since, live),
       costliestSince: (since, limit) => index.costliestSince(since, limit),
     },
     live: () => state.live,
@@ -368,22 +368,19 @@ test('what is left out neither makes a page short nor ends the list early, howev
   } finally { await f.done() }
 })
 
-test('the Dashboard counts as finished only what the list shows', async () => {
+test('a chat finished since the time given, its folder gone, still counts as finished and is not in the list', async () => {
   const f = await fixture()
   try {
     measured(f, GONE, false)
-    measured(f, HERE, true)
-    chat(f, 'done', HERE)
-    chat(f, 'busy', HERE)
-    for (const id of ['gone', 'gone-cut', 'gone-copy', 'gone-pinned']) chat(f, id, GONE)
-    f.index.setPinned(agent, sessionId('gone-pinned'), true)
-    // A turn the app's quit cut, on a chat nobody holds.
+    for (const id of ['tidied', 'cut', 'stopped']) chat(f, id, GONE)
+    // Neither of these two finished anything: the app's quit cut one, and the desk holds a stopped copy of the other.
     f.db.prepare('INSERT INTO turns(runtime,id,turn_id,seq,payload,fingerprint) VALUES(?,?,?,1,?,?)')
-      .run(agent, 'gone-cut', 'turn', JSON.stringify({ turn: { status: 'failed', error: { code: 'interrupted' } } }), 'x')
-    f.live = [at('busy', { running: true }), at('gone-copy', { stopped: true, unheld: true })]
+      .run(agent, 'cut', 'turn', JSON.stringify({ turn: { status: 'failed', error: { code: 'interrupted' } } }), 'x')
+    f.live = [at('stopped', { stopped: true, unheld: true })]
+    assert.deepEqual(listed(f), [])
     const dashboard = await f.workspace.dashboardRead({})
-    assert.equal(dashboard.counts.doneToday, 2, 'the finished chat and the pinned one')
-    assert.equal(dashboard.period.finished, 2)
+    assert.equal(dashboard.counts.doneToday, 1)
+    assert.equal(dashboard.period.finished, 1)
   } finally { await f.done() }
 })
 

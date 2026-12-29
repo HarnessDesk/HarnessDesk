@@ -85,16 +85,16 @@ export interface PhoneWorkspacePorts {
   readonly now: () => number
   readonly sessions: {
     /**
-     * The open list and the three counts below leave out a chat whose folder is gone, unless it is pinned or `keep`
-     * names it (`runtime:session`). The archive leaves nothing out.
+     * The open list and its counts leave out a chat whose folder is gone, unless it is pinned or `keep` names it
+     * (`runtime:session`). The archive leaves nothing out, and neither do the figures of what was finished or spent.
      */
     page(options: { archived: boolean; cursor?: string; pageSize: number; keep: readonly string[] }): { rows: { summary: SessionSummary; cost: number | null }[]; nextCursor: string | null }
     isOwn(runtime: RuntimeId, id: SessionId): boolean
     /** `byRuntime` lets a count leave out agents the desk cannot show, as the list does. */
     counts(keep: readonly string[]): { active: number; archived: number; byRuntime?: readonly { runtime: RuntimeId; active: number; archived: number }[] }
-    touchedSince(since: number, keep: readonly string[]): number
-    isTouchedSince(runtime: RuntimeId, id: SessionId, since: number, keep: readonly string[]): boolean
-    coldStoppedSince(since: number, live: readonly PhoneLiveSession[], keep: readonly string[]): number
+    touchedSince(since: number): number
+    isTouchedSince(runtime: RuntimeId, id: SessionId, since: number): boolean
+    coldStoppedSince(since: number, live: readonly PhoneLiveSession[]): number
     costliestSince(since: number, limit: number): { summary: SessionSummary; cost: number }[]
   }
   /** The person's own open conversations that are live in this host right now. */
@@ -594,15 +594,14 @@ export class PhoneWorkspace {
     }
   }
 
-  /** Listed conversations touched since a time that are no longer working or waiting, and Teams wrapped since then. */
+  /** Conversations touched since a time that are no longer working or waiting, and Teams wrapped since then. */
   #finishedSince(since: number, live: readonly PhoneLiveSession[], teams: readonly PhoneTeamInput[]): number {
-    const keep = this.#keep(live)
-    const touched = this.#ports.sessions.touchedSince(since, keep)
+    const touched = this.#ports.sessions.touchedSince(since)
     // A stopped conversation finished nothing, so it is not counted as finished either.
     const busy = live.filter(one => (one.running || one.waiting || one.failed || one.stopped || one.queued || one.unanswered) &&
-      this.#ports.sessions.isTouchedSince(one.runtime, one.id, since, keep)).length
+      this.#ports.sessions.isTouchedSince(one.runtime, one.id, since)).length
     const wrapped = teams.filter(({ view }) => view.goal.state === 'wrapped' && view.goal.updatedAt >= since).length
-    const coldStopped = this.#ports.sessions.coldStoppedSince(since, live, keep)
+    const coldStopped = this.#ports.sessions.coldStoppedSince(since, live)
     return Math.max(0, touched - busy - coldStopped) + wrapped
   }
 
