@@ -8,7 +8,9 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
 ## The rules
 
 - **A read is Read. Whatever makes an agent or a process do something is Run.**
-  The link refuses a phone without the tier before the desk reads the request.
+  The link refuses a phone without the tier and does nothing of what it asked.
+  The one thing it may say instead is what the same request came to before
+  (**Asked again after Run went off**, below).
 - **Only what the phone is shown.** A session, a Team, a check, a task and a
   finding are named by the id or name the desk listed, and the desk looks each
   one up. Nothing a phone sends is used as a path or a command.
@@ -42,6 +44,26 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   under a key, the phone is told so (`failed`), and the next use tries again. A
   damaged file is renamed beside itself (`phone-acts.json.damaged-…`), never
   deleted, with one line in the log; the keys that can be read in it still hold.
+- **Asked again after Run went off.** A device whose answer was lost asks again
+  with its key, and the person may have taken Run back in between. A bare
+  `tierNotGranted` would read as "never sent", and the words would go twice
+  later. So before it refuses, the link asks what the desk wrote down
+  (`PhoneWork.earlier`), and the device is told that. It is told only:
+  - what is kept under a key this same device used, since it was let in, for the
+    same call and the same session, project, check or findings. Everything else,
+    another device's key included, is `tierNotGranted` in the same words as ever;
+  - in the answer the call would give again: what it came to, or `keyUsed`,
+    "look before sending again". One that is still under way is waited for a few
+    seconds, and is `keyUsed` after that. One that was refused did nothing and is
+    not kept, so it reads as not allowed;
+  - while it may read, checked again as the answer leaves. The answer says that
+    words went, or the id of a conversation or a Run, and Read shows both. A
+    device that was removed by then is told that in its place.
+
+  Nothing is started or sent, and no key is taken. It holds for a new session, a
+  message, words for a turn, a copy, a check run again and decided findings. A
+  Team's start has its receipt, which is Read. Words for the Lead or its worker
+  are not looked up this way.
 
 ## Actions
 

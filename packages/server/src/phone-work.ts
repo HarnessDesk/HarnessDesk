@@ -767,6 +767,21 @@ export const phoneMemory = (memory: PhoneLeadMemory): PhoneLeadMemory => ({
 })
 
 const ONLY_A_PHONE = 'Only a paired phone does this.'
+/**
+ * What the key of each call is for: the action and what it is done to, written beside the key. A later call with the
+ * key is answered from the record only where both are the same, here and in `PhoneWork.earlier`.
+ */
+const KEY_IS_FOR: {
+  readonly [M in 'workspace/session/start' | 'workspace/session/send' | 'workspace/session/steer' | 'workspace/session/continueInCopy' | 'workspace/team/findings/decide' | 'workspace/team/check/retry']:
+    (params: Omit<HostParams<M>, 'key'>) => readonly [kind: string, target: string]
+} = {
+  'workspace/session/start': params => ['session-start', params.project ?? ''],
+  'workspace/session/send': params => ['session-send', params.id],
+  'workspace/session/steer': params => ['steer', params.id],
+  'workspace/session/continueInCopy': params => ['session-copy', params.id],
+  'workspace/team/findings/decide': params => ['findings-decide', JSON.stringify([params.id, params.stamp, [...params.back].sort(), [...params.dismiss].sort()])],
+  'workspace/team/check/retry': params => ['check-retry', `${params.id}\u0000${params.check}`],
+}
 const TURN_ENDED = 'The turn has ended. Send this as a reply.'
 const NOT_WAITING = 'That request is not waiting any more.'
 const REPLY_WAITS = 'This agent cannot take a reply while it works. It goes when the turn ends.'
@@ -1488,6 +1503,25 @@ export class PhoneWork {
   // ------------------------------------------------------------------ later actions (docs/phone-actions.md)
 
   /**
+   * What a request of this device's came to, in that call's own answer, for a device that may not make the call any
+   * more and asks again with the key it used. Only what `PhoneActs` wrote down for this device, this key, this action
+   * and this target, since it was let in (`since`); null for all else. Nothing is done and no agent is asked. Each of
+   * these answers says no more than Read shows: that words went, or the id of a conversation or a Run. A reply to the
+   * Lead's worker is not here: its answer is the Lead's window as it is now, which is not what was written down.
+   */
+  async earlier(device: string, since: number, method: string, params: unknown): Promise<{ readonly answer: unknown } | null> {
+    const acts = this.#ports.acts, isFor = Object.hasOwn(KEY_IS_FOR, method) ? KEY_IS_FOR[method as keyof typeof KEY_IS_FOR] : undefined
+    const key = (params as { readonly key?: string }).key
+    if (!acts || !isFor || key === undefined) return null
+    const came = await acts.kept(device, key, ...(isFor as (params: unknown) => readonly [string, string])(params), since)
+    if (!came) return null
+    // Dressed as each call dresses what it finds in the record.
+    if (method === 'workspace/team/check/retry') return { answer: { key, ...came } }
+    if (method === 'workspace/session/start' || method === 'workspace/session/continueInCopy') return { answer: 'id' in came ? came : { id: '', ...came } }
+    return { answer: came }
+  }
+
+  /**
    * Adds the person's words to the turn that is running in a session or Team seat, once per key. The session keeps
    * its present permissions. With no turn running, or an agent that cannot take words while it works, nothing is
    * sent and the device keeps the words.
@@ -1496,7 +1530,7 @@ export class PhoneWork {
     const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts, steer = this.#ports.steerTurn
     if (!acts || !steer) return refuse('Add to a running turn on the desk.')
     const held = this.#ports.heldDevice?.(device.id)
-    return guarded(() => acts.once<HostResult<'workspace/session/steer'>>(device.id, params.key, 'steer', params.id, async () => {
+    return guarded(() => acts.once<HostResult<'workspace/session/steer'>>(device.id, params.key, ...KEY_IS_FOR['workspace/session/steer'](params), async () => {
       // Looked for only when there is something to do: what a key came to is answered from the record, whatever has
       // become of the session since.
       const { runtime, session } = this.#target(params.id, false, true)
@@ -1618,10 +1652,9 @@ export class PhoneWork {
     const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
     if (!acts) return said('failed', 'Decide these findings on the computer.')
     const back = [...params.back].sort(), dismiss = [...params.dismiss].sort()
-    const target = JSON.stringify([params.id, params.stamp, back, dismiss])
     const changed = said('previewGone', 'The findings changed since you read them. Read them again.')
     const held = this.#ports.heldDevice?.(device.id)
-    return acts.once<{ readonly state: 'decided' }>(device.id, params.key, 'findings-decide', target, async () => {
+    return acts.once<{ readonly state: 'decided' }>(device.id, params.key, ...KEY_IS_FOR['workspace/team/findings/decide'](params), async () => {
       let began = false
       try {
         const run = identifier(params.id) ? desk.latest(params.id) : undefined
@@ -1689,7 +1722,7 @@ export class PhoneWork {
     if (!acts) return refuse('Run this check again on the desk.')
     const still = this.#ports.heldDevice?.(device.id)
     const slot = `${device.id}\u0000${key}`
-    const answer = await guarded(() => acts.once<{ readonly state: 'started'; readonly run: string }>(device.id, key, 'check-retry', `${params.id}\u0000${params.check}`, async () => {
+    const answer = await guarded(() => acts.once<{ readonly state: 'started'; readonly run: string }>(device.id, key, ...KEY_IS_FOR['workspace/team/check/retry'](params), async () => {
       const held = this.#checkLooks.get(slot)
       if (!held || held.expiresAt <= this.#ports.now() || held.team !== params.id || held.check !== params.check) return said('previewGone', LOOK_AGAIN)
       // Still that Team's latest Run and that check's card: a newer Run, or a later round of the check, is looked at again.
@@ -1758,7 +1791,7 @@ export class PhoneWork {
     const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
     if (!acts) return refuse('Start this on the desk.')
     const browser = this.#ports.deviceKind?.(device.id) === 'browser'
-    const answer = await acts.once<HostResult<'workspace/session/start'>>(device.id, key, 'session-start', start.project ?? '', async () => {
+    const answer = await acts.once<HostResult<'workspace/session/start'>>(device.id, key, ...KEY_IS_FOR['workspace/session/start'](start), async () => {
       // Once a session or its worktree may exist, a retry must never allocate a second one.
       let began = false, refused = false, made: HostResult<'workspace/session/start'>, may: (() => boolean) | undefined
       const first: AsksFirst = { now: () => { if (may && !may()) refuse(RUNS_WITHOUT_ASKING) }, whenDelivered: () => { if (may && !may()) refuse(WAITS_FOR_THE_PERSON) } }
@@ -1890,7 +1923,7 @@ export class PhoneWork {
     const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
     if (!acts) return refuse('Continue in a copy on the desk.')
     const held = this.#ports.heldSessionStart?.(device.id)
-    const answer = await guarded(() => acts.once<HostResult<'workspace/session/continueInCopy'>>(device.id, params.key, 'session-copy', params.id, async () => {
+    const answer = await guarded(() => acts.once<HostResult<'workspace/session/continueInCopy'>>(device.id, params.key, ...KEY_IS_FOR['workspace/session/continueInCopy'](params), async () => {
       const source = () => {
         const target = this.#target(params.id)
         if (target.seat) return refuse('Continue this Team seat on the desk.')
@@ -1952,7 +1985,7 @@ export class PhoneWork {
     const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
     if (!acts) return refuse('Send this on the desk.')
     const held = this.#ports.heldDevice?.(device.id)
-    return acts.once<{ readonly queued?: boolean }>(device.id, key, 'session-send', message.id, async () => {
+    return acts.once<{ readonly queued?: boolean }>(device.id, key, ...KEY_IS_FOR['workspace/session/send'](message), async () => {
       const { runtime, session } = this.#target(message.id, false, true)
       const asks = await guarded(() => this.#asksFirst(device.id, runtime, session))
       let began = false
