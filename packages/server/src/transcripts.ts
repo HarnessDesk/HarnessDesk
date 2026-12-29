@@ -112,7 +112,7 @@ const FORMAT = 1
  * the last moment the host could have known it was alive; a stopped one
  * stays stopped. Null when the host has nothing to correct.
  */
-const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean): Partial<Turn> | null => {
+export const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean): Partial<Turn> | null => {
   if (isCutOff(kept)) {
     return { status: 'failed', ...(kept.error ? { error: kept.error } : {}), interruptedItems: kept.interruptedItems ?? [],
       ...(kept.unstartedItems?.length ? { unstartedItems: kept.unstartedItems } : {}),
@@ -1116,10 +1116,15 @@ export class TranscriptStore {
    * no settings, no options. Null when the host never watched this session.
    */
   async recover(runtime: RuntimeId, id: SessionId): Promise<Session | null> {
+    return (await this.recoverSaved(runtime, id))?.session ?? null
+  }
+
+  /** The same, with when it was saved: the last moment a turn it holds as still running is known to have run. */
+  async recoverSaved(runtime: RuntimeId, id: SessionId): Promise<{ session: Session; savedAt: number } | null> {
     const stored = await this.#read(runtime, id)
     if (!stored || stored.turns.length === 0) return null
     const at = stored.updatedAt ?? stored.savedAt
-    return {
+    return { savedAt: stored.savedAt, session: {
       id,
       runtime,
       cwd: stored.cwd ?? '',
@@ -1131,7 +1136,7 @@ export class TranscriptStore {
       ...(stored.title !== undefined ? { title: stored.title } : {}),
       ...(stored.preview !== undefined ? { preview: stored.preview } : {}),
       ...(stored.usage != null ? { usage: stored.usage } : {}),
-    }
+    } }
   }
 
   /**

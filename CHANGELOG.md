@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **An answer that Quit or Stop cut off still says so after a restart.** In a chat with a file or a picture, the half answer looked finished when you opened it again: the line saying it was stopped was gone, and so was **Continue**. Both now stay, with the time it really ended, also after a crash. An answer the agent did finish later reads as finished. Chats already saved as finished stay that way.
 - **A branch a Team works on is not renamed under it.** Renaming it in the Git pane left the agent unable to commit and its card stuck. The rename is now refused, and says which Team works there and that you can rename the branch after you wrap it.
 - **A card whose worktree is on another branch asks for you.** The agent went back and forth between two refusals. Now both give the command that puts it right, and the card moves to Needs you with the same one. Commits made on the other branch are counted and brought along, and the card is not finished without them. Then the same Run goes on.
 - **Remove project works again after a chat changed agents.** **Remove** stayed grey for good. It now goes ahead: your files and that chat stay, and the question says before the press where the chat is afterwards, usually under **Other projects**.
