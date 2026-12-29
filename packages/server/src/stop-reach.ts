@@ -1,6 +1,6 @@
-import { stoppableTurnId, subagentsOutlastTurn, type TurnId } from '@harnessdesk/protocol'
+import { stoppableTurnId, subagentsOutlastTurn, type BackgroundTask, type TurnId } from '@harnessdesk/protocol'
 
-import { scrub } from './phone-redact.js'
+import { scrub, scrubStrict } from './phone-redact.js'
 import type { SessionRecord } from './registry.js'
 
 /**
@@ -19,11 +19,18 @@ import type { SessionRecord } from './registry.js'
 export const outlastedTurn = (record: SessionRecord, busy: boolean): TurnId | undefined =>
   !busy && record.running.size === 0 && subagentsOutlastTurn(record.session) ? stoppableTurnId(record.session) : undefined
 
-/** The names of what Stop leaves at work: what has a stop of its own, and what its agent cannot stop at all. */
+/**
+ * What Stop leaves at work, by names a phone may show: what has a stop of its own, a sub-agent that was told to stop and
+ * has not yet, and what its agent cannot stop at all.
+ */
 export interface LeftByStop {
   readonly own: readonly string[]
+  readonly late: readonly string[]
   readonly beyond: readonly string[]
 }
+
+/** A command keeps the strict rule for what looks like a key; a sub-agent's name is words. */
+const nameOf = (task: BackgroundTask): string => (task.kind === 'agent' ? scrub : scrubStrict)(task.label, 80)
 
 export const leftByStop = (record: SessionRecord): LeftByStop => {
   const tasks = record.tasks.filter(task => task.state === 'running')
@@ -32,20 +39,22 @@ export const leftByStop = (record: SessionRecord): LeftByStop => {
   // that is gone says nothing.
   const reported = record.live === null || subagentsOutlastTurn(record.session) || record.tasks.some(task => task.kind === 'agent') ? []
     : record.session.turns.filter(turn => turn.status === 'completed').flatMap(turn => turn.items)
-      .flatMap(item => item.type === 'subagent' && item.status === 'inProgress' ? [item.members[0]?.nickname || 'A sub-agent'] : [])
+      .flatMap(item => item.type === 'subagent' && item.status === 'inProgress' ? [scrub(item.members[0]?.nickname || 'A sub-agent', 80)] : [])
   return {
-    own: tasks.filter(task => task.kind !== 'agent' && task.stoppable).map(task => task.label),
-    beyond: [...tasks.filter(task => !task.stoppable).map(task => task.label), ...reported],
+    own: tasks.filter(task => task.kind !== 'agent' && task.stoppable).map(nameOf),
+    late: tasks.filter(task => task.kind === 'agent' && task.stoppable).map(nameOf),
+    beyond: [...tasks.filter(task => !task.stoppable).map(nameOf), ...reported],
   }
 }
 
 const named = (names: readonly string[]): string => {
-  const [first, second] = names.map(name => `“${scrub(name, 80)}”`)
+  const [first, second] = names.map(name => `“${name}”`)
   return names.length === 1 ? first! : names.length === 2 ? `${first} and ${second}` : `${first} and ${names.length - 1} more`
 }
 
 /** What still works after a Stop, and why, as a person and the Lead read it. Undefined when nothing does. */
-export const stillWorksLine = ({ own, beyond }: LeftByStop): string | undefined => [
+export const stillWorksLine = ({ own, late, beyond }: LeftByStop): string | undefined => [
   own.length ? `${named(own)} still ${own.length === 1 ? 'runs in the background. It has its' : 'run in the background. Each has its'} own Stop.` : '',
+  late.length ? `${named(late)} ${late.length === 1 ? 'has' : 'have'} not stopped yet.` : '',
   beyond.length ? `${named(beyond)} still ${beyond.length === 1 ? 'works. This agent cannot stop it.' : 'work. This agent cannot stop them.'}` : '',
 ].filter(Boolean).join(' ') || undefined

@@ -98,7 +98,15 @@ export class AcpTasks implements RuntimeTasks {
         sessionId: session,
         taskId,
       })
-      return response?.stopped === true
+      if (response?.stopped !== true) return false
+      // Its word that the task has ended, for a list that has yet to say so: the next one from the agent stands.
+      const held = this.#lists.get(session)
+      if (held?.some((task) => task.id === taskId && task.state === 'running')) {
+        const ended = held.map((task) => task.id === taskId && task.state === 'running' ? { ...task, state: 'stopped' as const, stoppable: false, endedAt: Date.now() } : task)
+        this.#lists.set(session, ended)
+        this.publish(session, ended)
+      }
+      return true
     } catch {
       return false
     }

@@ -858,12 +858,13 @@ test('stopping a task holds a waiting message that “Send now” was adding to 
 
   const sending = client.call('turn/queue/now', { runtime: FAKE_RUNTIME_ID, sessionId: id, id: third! }).catch(() => null)
   await reached
-  await client.call('brief/stop', { run })
+  assert.equal('nothingStopped' in (await client.call('brief/stop', { run }) as object), false)
   refuse(new Error('No active turn.'))
   await sending
   assert.equal(queueOf(client)?.status, 'paused')
   assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
   assert.deepEqual(prompts(harness, id), started)
+  assert.equal((await client.call('brief/stop', { run }) as { nothingStopped?: true }).nothingStopped, true, 'its turn is over, so a second stop has nothing to end')
 })
 
 test('a second Send now cannot replace one waiting for the turn to end', async (t) => {

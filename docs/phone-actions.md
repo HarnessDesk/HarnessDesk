@@ -147,8 +147,8 @@ told, and does nothing else in place of what is gone.
 - **A Stop answers with what it did**, and a device says no more than that.
   - `nothingStopped: true`: there was nothing for it to end.
   - `stillWorks`: what goes on and why, in sentences to show as they are. A
-    background command has a Stop of its own, in the session's tasks. Some
-    agents give no way to stop a sub-agent.
+    background command has a Stop of its own, in the session's tasks. A
+    sub-agent may not have stopped yet, and some agents give no way to stop one.
   - `queued: true`: replies wait, as before.
   - None of them: what worked was stopped, and nothing goes on.
 - **A waiting reply has a version.** Each one in `queue.replies` has `rev`.

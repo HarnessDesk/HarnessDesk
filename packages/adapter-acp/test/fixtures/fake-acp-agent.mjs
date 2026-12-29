@@ -1454,7 +1454,7 @@ const agyCall = ({ input, read, thinking, response }) =>
  *
  * A prompt of `bg <command>` starts one, `endbg <id>` ends it. `bghelper <name>`
  * starts a sub-agent the agent keeps as a task, as Claude Code does; one named
- * `stubborn` cannot be stopped. The whole list is pushed on every change, and
+ * `stubborn` cannot be stopped, and a stop of `silent` is never answered. The whole list is pushed on every change, and
  * the three requests are served.
  */
 const TASKS = process.env.FAKE_ACP_TASKS === '1'
@@ -2245,6 +2245,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (message.method === '_harnessdesk/tasks/stop') {
       const task = tasks.get(message.params?.taskId)
+      if (task?.label === 'silent') return
       if (!task || task.state !== 'running' || task.label === 'stubborn') {
         reply(message.id, { stopped: false })
         return

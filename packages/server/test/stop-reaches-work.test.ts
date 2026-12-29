@@ -13,6 +13,8 @@ import { isStoppable, sessionId } from '@harnessdesk/protocol'
 import { browserDeskResult } from '../src/browser-desk.js'
 import { Host, StateStore } from '../src/index.js'
 import { phoneTurnId } from '../src/phone-thread.js'
+import type { SessionRecord } from '../src/registry.js'
+import { leftByStop, stillWorksLine } from '../src/stop-reach.js'
 import { makeRepo, personLooks } from './fixtures/evidence-desk.js'
 import { silent, until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
@@ -99,6 +101,26 @@ for (const kind of ['closes', 'tasks', 'threads'] as const)
     }
   })
 
+test('what goes on is named by the rule for what it is: a command hides every long run, a sub-agent’s name is words', () => {
+  const long = 'look-through-every-setting-and-write-down-its-name'
+  const task = (kind: 'command' | 'agent', stoppable: boolean) => ({ id: kind, kind, state: 'running', label: `Run ${long}`, stoppable })
+  const line = (one: ReturnType<typeof task>) => stillWorksLine(leftByStop({ live: null, tasks: [one], session: { turns: [], status: { type: 'idle' } } } as unknown as SessionRecord))
+  assert.equal(line(task('command', true)), '“Run …” still runs in the background. It has its own Stop.')
+  assert.equal(line(task('agent', false)), `“Run ${long}” still works. This agent cannot stop it.`)
+})
+
+test('a Stop on a turn names the sub-agent beside it that has not stopped', async t => {
+  const d = await desk(t, 'tasks')
+  await d.says('bghelper stubborn')
+  for (const door of ['phone', 'browser', 'Dex'] as const) {
+    await d.call('turn/send', { ...d.at, input: [{ type: 'text', text: 'slow' }] })
+    await until(() => d.record.running.size === 1)
+    assert.deepEqual(await d.doors[door](), { stillWorks: '“stubborn” has not stopped yet.' }, door)
+    await until(() => d.record.running.size === 0)
+    assert.equal(d.works(), true, 'and Stop stays for it')
+  }
+})
+
 const COMMAND = '“Run npm run dev” still runs in the background. It has its own Stop.'
 
 test('a background command is not what Stop ends: every answer says it goes on, and that nothing was stopped', async t => {
@@ -174,8 +196,8 @@ test('a Stop for a turn that has just ended ends the sub-agents that turn left, 
 
   // Stopping the newer one stops the tree, as every Stop on a turn does.
   assert.deepEqual(await d.call('workspace/stop', { id: d.chat, turn: newer.phone }), {})
+  assert.deepEqual(d.tasks(), [], 'and answers once its sub-agents have ended')
   await until(() => d.record.running.size === 0 && !d.works())
-  assert.deepEqual(d.tasks(), [])
 
   // A newer turn came and went: what works now may be its own, so the older name stops nothing.
   const fourth = await leaves('Search')

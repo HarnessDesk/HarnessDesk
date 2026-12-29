@@ -1241,7 +1241,7 @@ export interface ChatStopResult {
   readonly queued?: boolean
   /** There was nothing for this Stop to end: whoever asked must not say that it stopped something. */
   readonly nothingStopped?: true
-  /** What still works and why Stop does not end it, as sentences to show: a background command, a sub-agent its agent cannot stop. */
+  /** What still works and why, as sentences to show: a background command, a sub-agent its agent cannot stop or that has not stopped yet. */
   readonly stillWorks?: string
 }
 
@@ -1252,7 +1252,8 @@ export interface HostMethods {
     result: BriefRun
   }
   'brief/list': { params: { readonly project?: string; readonly active?: boolean }; result: readonly BriefRunSummary[] }
-  'brief/stop': { params: { readonly run: string }; result: BriefResult }
+  /** `nothingStopped` when the brief's turn was over and no sub-agent of its own was left to stop. */
+  'brief/stop': { params: { readonly run: string }; result: BriefResult & { readonly nothingStopped?: true } }
   /** What changed in the brief's folder since it began, cut to a size a program can read. */
   'brief/changes': { params: { readonly run: string }; result: ClientRunChanges }
   /**

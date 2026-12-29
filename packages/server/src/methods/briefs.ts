@@ -429,8 +429,8 @@ export const briefMethods = {
   }),
   'brief/stop': async (ctx, params) => {
     const { runtime, sessionId, turn } = lookup(ctx, params.run)
-    await stopAsPerson(ctx, { runtime, sessionId }, turnId(turn))
-    return read(ctx, { run: params.run })
+    const stopped = await stopAsPerson(ctx, { runtime, sessionId }, turnId(turn))
+    return { ...await read(ctx, { run: params.run }), ...(stopped ? {} : { nothingStopped: true }) }
   },
   'brief/read': read,
 } satisfies MethodsUnder<'brief/'>

@@ -3556,10 +3556,16 @@ export class AcpRuntime implements AgentRuntime {
     return this.#tasks?.helpers(id) ?? []
   }
 
-  /** Ends them. One that ended by itself meanwhile is as good as stopped; one that still works is named. */
+  /**
+   * Ends them. One that ended by itself meanwhile is as good as stopped; one that still works is named, and so is one
+   * whose agent has not answered after as long as a cancelled turn is given to settle.
+   */
   async stopHelpers(id: SessionId): Promise<void> {
     const helpers = this.stoppableHelpers(id)
-    const stopped = await Promise.all(helpers.map((helper) => this.#tasks?.stop(id, helper.id)))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), this.cancelSettleMs) })
+    const stopped = await Promise.all(helpers.map((helper) => Promise.race([this.#tasks?.stop(id, helper.id), late])))
+    clearTimeout(timer)
     const still = new Set(this.stoppableHelpers(id).map((helper) => helper.id))
     const left = helpers.find((helper, index) => !stopped[index] && still.has(helper.id))
     if (left) throw new Error(`${this.#name} could not stop “${left.label}”.`)
@@ -7688,9 +7694,9 @@ class AcpSession implements AgentSession {
     }
     this.cancelOnly()
     if (turn && this.#host.cancelLeavesSubagents) await this.#reopenAfterCancel(turn)
-    // Beside a turn only the turn's own cancel answers the Stop: a sub-agent
-    // that goes on all the same keeps the conversation at work, and Stop with it.
-    else if (helpers) void this.#host.stopHelpers(this.id).catch(() => {})
+    // Beside a turn one that goes on all the same is no failed Stop, since the
+    // turn was stopped: it keeps the conversation at work, and Stop with it.
+    else if (helpers) await this.#host.stopHelpers(this.id).catch(() => {})
   }
 
   /** The agent's list of tasks changed, and with it perhaps what outlasts the turn. */
