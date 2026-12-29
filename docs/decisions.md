@@ -614,7 +614,7 @@ Ten folders opened one after the other left one row, the last, and the number on
 folder has added a project, and **Remove project…** is how it goes.
 
 - Every opened folder has a row until it is removed, under **Other projects**
-  like the rest. This changes *A project leaves the list with its last
+  like the rest. The desk remembers the fifty opened last. This changes *A project leaves the list with its last
   conversation* above: that is now so only where no opened folder names it.
 - An added project without conversations or a Team folds no other away. It is
   shown beside the open one only while there are two projects in all.
