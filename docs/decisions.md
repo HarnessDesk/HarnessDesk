@@ -570,7 +570,7 @@ when the conversation is so new that its worktree is not on record yet.
 Only one conversation speaks for a worktree while the one it was made for is
 listed, or every reviewer would be kept too.
 
-A project leaves the list with its last conversation. **Undo** brings the
+A project no opened folder names leaves the list with its last conversation. **Undo** brings the
 conversation back, and the project with it, and it could return folded or under a
 closed **Other projects**: a third project folds the far ones away again. Undo
 promises the person what they had on screen, so it opens what holds the
@@ -603,6 +603,26 @@ Rejected: showing only the waiting rows under a closed **Other projects**. They
 would stand there without their project, under a fold that says it is closed.
 
 With one project, or nothing waiting, the list is what it was.
+
+---
+
+## A project stays until it is removed — 2026-12-29
+
+A project's row came from its conversations, and the open folder had one besides.
+Ten folders opened one after the other left one row, the last, and the number on
+**Other projects** counted only projects with conversations. A person who opens a
+folder has added a project, and **Remove project…** is how it goes.
+
+- Every opened folder has a row until it is removed, under **Other projects**
+  like the rest. This changes *A project leaves the list with its last
+  conversation* above: that is now so only where no opened folder names it.
+- An added project without conversations or a Team folds no other away. It is
+  shown beside the open one only while there are two projects in all.
+- Two opened folders of one repository are one project, as they are once it has
+  conversations.
+- Not listed for this: a worktree, which is a checkout of a project; a folder
+  that is gone; and a folder saved before the desk measured what it opens, which
+  can be another name of a project that is there. Opening it once lists it.
 
 ---
 

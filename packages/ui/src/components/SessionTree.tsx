@@ -49,7 +49,7 @@ import { childrenOfSession } from '../lib/subagent-flow'
 
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
-import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, onlyChangedAgentsHold, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
+import { currentIsWorktree, folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, onlyChangedAgentsHold, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { backgroundFailureLabel } from '../lib/tasks'
 import { countOf, wentWithPackages } from '../lib/archived'
 import { whereNamesDiffer } from '../lib/name-cut'
@@ -1107,8 +1107,9 @@ const knownProject = (group: ProjectGroup) => group.sessions.length === 0 || gro
  * pinned ones, those where something waits for you, and every verified one
  * while there are two or fewer. A project that only chats that changed agents
  * hold, with no Team row, is not one of the two: it waits under "Other
- * projects" however few there are. The list and the keys that walk it both ask
- * here.
+ * projects" however few there are. Nor is one you added that holds nothing
+ * yet, which folds no project with work in it. The list and the keys that walk
+ * it both ask here.
  */
 const nearProjects = (
   groups: readonly ProjectGroup[],
@@ -1121,9 +1122,11 @@ const nearProjects = (
   },
 ): ReadonlySet<ProjectGroup> => {
   const left = new Set(groups.filter(group => onlyChangedAgentsHold(group, saved) && !hasTeam(group)))
-  const counts = (group: ProjectGroup): boolean => knownProject(group) && !left.has(group)
-  const few = groups.filter(counts).length <= 2
-  return new Set(groups.filter(group => group === current || pinnedRoots.includes(group.root) || (few && counts(group)) || waits(group)))
+  const counted = groups.filter(group => knownProject(group) && !left.has(group))
+  const bare = (group: ProjectGroup): boolean => group !== current && group.sessions.length === 0 && !group.hiddenSessions?.length && !hasTeam(group)
+  const working = counted.filter(group => !bare(group))
+  const few = new Set(counted.length <= 2 ? counted : working.length <= 2 ? working : [])
+  return new Set(groups.filter(group => group === current || pinnedRoots.includes(group.root) || few.has(group) || waits(group)))
 }
 
 /**
@@ -1290,8 +1293,26 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
     const currentGone = projectWorkspace?.realPath
       ? snapshot.unavailableWorkspaceFolder === projectWorkspace.realPath
       : projectWorkspace !== null && snapshot.foldersGone.has(projectWorkspace.path)
+    const emptyAt = new Map<string, number>()
     if (current && !snapshot.listPrefs.agent && !holding && (searching || !currentGone)) {
+      emptyAt.set(projectWorkspace?.repo?.root ?? current, list.length)
       list.push({ root: current, name: folderName(current), sessions: [], updatedAt: 0, folders: [current] })
+    }
+    // A folder the person opened is a project they added: it keeps its row, with
+    // no conversation in it, until they remove it. A worktree is a checkout of
+    // one, and a folder the desk has not measured yet may be another's alias.
+    if (!searching && !snapshot.listPrefs.agent) for (const workspace of snapshot.workspaces) {
+      const own = projectGroupRootOf(workspace)
+      if (own === null || workspace.requiresOpen || currentIsWorktree(workspace) || isChatFolder(workspace.path, snapshot.chatsFolderRoots)
+        || snapshot.foldersGone.has(workspace.path) || snapshot.foldersGone.has(own) || groupHolding(list, workspace)) continue
+      // Two folders of one repository are one project, as they are once it has conversations.
+      const repository = workspace.repo?.root ?? own, at = emptyAt.get(repository), row = at === undefined ? undefined : list[at]
+      if (at !== undefined && row) {
+        list[at] = { ...row, folders: [...row.folders, own] }
+        continue
+      }
+      emptyAt.set(repository, list.length)
+      list.push({ root: own, name: folderName(own), sessions: [], updatedAt: workspace.lastOpenedAt, folders: [own] })
     }
     /* And a room earns its project a row for the same reason, with more of a
        claim to one: nothing creates a room implicitly — somebody made it and
@@ -2104,7 +2125,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
           drag={drag}
         />}
         {open && !searching && allRooms.length === 0 && group.sessions.length === 0 && !group.hiddenSessions?.length && (
-          <LeftColumnEmpty>No conversations yet — ⌘N starts one here.</LeftColumnEmpty>
+          <LeftColumnEmpty>{group === currentGroup ? 'No conversations yet — ⌘N starts one here.' : 'No conversations yet.'}</LeftColumnEmpty>
         )}
         {open && (allRooms.length > 0 || loose.length > 0) && (
           <WindowedProjectRows

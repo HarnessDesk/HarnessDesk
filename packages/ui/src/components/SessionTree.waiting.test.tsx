@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionId, sessionKey, type RuntimeInfo, type SessionSummary } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type RuntimeInfo, type SessionSummary, type WorkspaceEntry } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -10,8 +10,8 @@ import { SessionTree, useConversationOrder } from './SessionTree'
 
 /**
  * A chat that waited for the person in another project than the open one was
- * folded away under "Other projects" with no sign of it (found in use,
- * 2026-12-29).
+ * folded away under "Other projects" with no sign of it, and a project just
+ * added was not in the list at all (found in use, 2026-12-29).
  */
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -34,7 +34,7 @@ const runtime = runtimeId('demo')
 const info = { id: runtime, presentation: { name: 'Demo' }, capabilities: {} } as RuntimeInfo
 const chat = (id: string, cwd: string, updatedAt = 5) =>
   ({ id: sessionId(id), runtime, title: id, preview: null, cwd, status: { type: 'idle' }, createdAt: 1, updatedAt, archived: false }) as SessionSummary
-const folder = (path: string) => ({ path, name: path.slice(1), lastOpenedAt: 1 })
+const folder = (path: string, extra: Partial<WorkspaceEntry> = {}) => ({ path, name: path.slice(1), lastOpenedAt: 1, ...extra }) as WorkspaceEntry
 const waitsIn = (...ids: string[]) => ids.map(id => ({ key: sessionKey(runtime, sessionId(id)), approval: { id: `ask-${id}`, type: 'command' } })) as unknown as AppSnapshot['approvals']
 const THREE = [chat('note', '/notes', 9), chat('price', '/shop', 7), chat('snake', '/game', 5)]
 const stateWith = (history: readonly SessionSummary[], extra: Partial<AppSnapshot> = {}): AppSnapshot => ({
@@ -111,4 +111,32 @@ it('stays as quiet as it was with one project and nothing waiting', async () => 
   expect(projects()).toEqual(['/notes'])
   expect(container.querySelector('[data-left-mark]')).toBeNull()
   expect(line('Other projects')).toBeNull()
+})
+
+it('lists a project the person added until they remove it, though it has no chat', async () => {
+  const saved = ['/notes', '/big', '/bookings', '/labels'].map(path => folder(path))
+  const publish = await draw(stateWith([chat('note', '/notes')], { workspaces: saved, ...prefs({ othersOpen: true }) }))
+  expect(projects().sort()).toEqual(['/big', '/bookings', '/labels', '/notes'])
+  expect(mark('Other projects')).toBe('3 other projects')
+  // ⌘N starts one in the open project, so only that one may say so.
+  expect(container.textContent).not.toContain('⌘N')
+  publish(stateWith([chat('note', '/notes')], { workspaces: saved.slice(0, 3), ...prefs({ othersOpen: true }) }))
+  expect(projects().sort()).toEqual(['/big', '/bookings', '/notes'])
+})
+
+it('lists a project with chats once, and no checkout, missing folder or chat folder as an added one', async () => {
+  const repo = { root: '/shop', worktree: false }
+  const saved = [folder('/notes'), folder('/shop', { repo }), folder('/shop-wt', { repo: { root: '/far', worktree: true } }), folder('/gone'),
+    folder('/old', { requiresOpen: true }), folder('/chats/one')]
+  await draw(stateWith([chat('note', '/notes'), { ...chat('price', '/shop'), repo }], {
+    workspaces: saved, foldersGone: new Map([['/gone', 'gone']]), chatsFolderRoots: ['/chats'], ...prefs({ othersOpen: true }),
+  }))
+  expect(projects()).toEqual(['/notes', '/shop'])
+  expect(line('Other projects')).toBeNull()
+})
+
+it('folds no project with chats because of added ones without any', async () => {
+  await draw(stateWith(THREE.slice(0, 2), { workspaces: ['/notes', '/big', '/labels'].map(path => folder(path)) }))
+  expect(projects()).toEqual(['/notes', '/shop'])
+  expect(mark('Other projects')).toBe('2 other projects')
 })

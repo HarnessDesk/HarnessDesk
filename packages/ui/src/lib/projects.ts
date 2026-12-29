@@ -434,7 +434,7 @@ export const groupByProject = (
   })
 }
 
-const currentIsWorktree = (workspace: WorkspaceEntry): boolean =>
+export const currentIsWorktree = (workspace: WorkspaceEntry): boolean =>
   workspace.repo ? workspace.repo.worktree : isWorktreePath(workspace.path)
 
 /**
