@@ -20,6 +20,7 @@ import {
   type FlowRunOptions,
   type FlowStartTarget,
   type SeatPlan,
+  type SeatStarts,
   type SeatReason,
   type StartContext,
 } from '@harnessdesk/protocol'
@@ -68,7 +69,7 @@ export interface FlowPreviewPort {
   readyRuntimes?(): readonly string[]
   catalog?(root: string): Promise<readonly FlowEntry[]>
   /** Weigh the same project roster entry that supplied the role's definition, with that role's seats and grant. */
-  previewAgent(entry: AgentEntry, seats: readonly FlowSeat[], grant: CeilingLevel, options?: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true }): Promise<SeatPlan>
+  previewAgent(entry: AgentEntry, seats: readonly FlowSeat[], grant: CeilingLevel, options?: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true; readonly starts?: SeatStarts }): Promise<SeatPlan>
   /** Dry attachment decisions for the final winning candidate, after independence has been checked. */
   preflightAttachments?(root: string, agent: AgentEntry, seat: FlowSeat, ceiling: CeilingLevel): Promise<NonNullable<FlowPreviewSeat['attachments']>>
   /** Reads the provider a runtime would use in this checkout; null means independence cannot be proven. */
@@ -155,6 +156,8 @@ export const CHANGED_CHECKOUT = 'The files here that are not committed have chan
 
 interface HeldPreview {
   readonly requireHeld?: true
+  /** What the winning seats nobody chose a model for are to be opened on; offered to the run, never part of what the token compares. */
+  readonly starts?: SeatStarts
   lead?: FlowLeadBinding
   readonly continuation?: { readonly run: string; readonly team: string; readonly cwd: string; readonly pinned?: true }
   readonly root: string
@@ -218,6 +221,15 @@ const fingerprint = (input: { compiled: CompiledFlow; seats: readonly FlowPrevie
       ceiling: seat.plan.ceiling,
     })),
   })
+
+/** By agent, what the winning candidates hold for the seats nobody chose a model for: see `SeatCandidate.starts`. */
+const startsOf = (seats: readonly FlowPreviewSeat[]): { readonly starts?: SeatStarts } => {
+  const starts = Object.fromEntries(seats.flatMap(({ plan }) => {
+    const winner = plan.winner === null ? undefined : plan.candidates[plan.winner]
+    return winner?.starts ? [[winner.seat.runtime, { model: winner.starts.model, ...(winner.starts.effort ? { effort: winner.starts.effort } : {}) }]] : []
+  }))
+  return Object.keys(starts).length ? { starts } : {}
+}
 
 /** Why an old-format flow's preview carries no start token: the one thing that makes it startable here. */
 export const LEGACY_START = 'This Flow uses the old format, so it cannot start a new Team. Update it from the project’s Flows list first.'
@@ -417,7 +429,7 @@ export class FlowPreviews {
     vars: Readonly<Record<string, string>> = {},
     retry?: { readonly run: string; readonly card: number },
     frontDoor?: FrontDoorBinding,
-    options: FlowRunOptions & { readonly pluginSource?: PluginFlowSource; readonly continues?: string | null; readonly requireHeld?: true; readonly independent?: readonly string[] } = {},
+    options: FlowRunOptions & { readonly pluginSource?: PluginFlowSource; readonly continues?: string | null; readonly requireHeld?: true; readonly independent?: readonly string[]; readonly starts?: SeatStarts } = {},
   ): Promise<FlowPreview> {
     this.#sweep()
     options = structuredClone(options)
@@ -454,7 +466,7 @@ export class FlowPreviews {
     }
     const { uncommitted, ...built }: Built = retryCheck && retryCompiled?.document.format === 'agents'
       ? { compiled: retryCompiled, seats: [], commands: [retryCheck.command], guards: [], messaging: retryCompiled.document.flow.messaging, problems: [] }
-      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent), actualVars, options.pluginSource, savedAnswers, pinnedToCommit(frontDoor, continuation))
+      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent), actualVars, options.pluginSource, savedAnswers, pinnedToCommit(frontDoor, continuation), options.starts)
     if (built.compiled.document.format === 'agents' && built.compiled.document.flow.base &&
       frontDoor && (frontDoor.goal || frontDoor.target.resolved)) {
       return { ...built, token: null, problems: [...built.problems, { level: 'error', at: 'base', text: 'A Flow with a remote base starts a new Team from the project. Remove base to review a target or use an existing Team.' }] }
@@ -473,6 +485,7 @@ export class FlowPreviews {
       const independent = [...new Set([...(options.independent ?? []), ...carried])].sort()
       this.#tokens.set(token, {
         ...(options.requireHeld ? { requireHeld: true as const } : {}),
+        ...startsOf(built.seats),
         root, source: actualSource, vars: structuredClone(actualVars), attended: options.attended !== false, overrides: options.seats ?? {},
         independent: options.independent || savedAnswers?.independent?.length ? independent : null,
         ...(independent.length ? { independentRuntimes: runtimes } : {}),
@@ -538,7 +551,7 @@ export class FlowPreviews {
    * which keeps warning and leaves the decision to the step; a person's dry
    * run passes the roles they confirmed, and asks about every other one.
    */
-  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null, vars: Readonly<Record<string, string>> = {}, pluginSource?: PluginFlowSource, savedAnswers: SavedRun | null = null, pinned = false): Promise<Built> {
+  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null, vars: Readonly<Record<string, string>> = {}, pluginSource?: PluginFlowSource, savedAnswers: SavedRun | null = null, pinned = false, starts?: SeatStarts): Promise<Built> {
     const problems: FlowProblem[] = []
     const parsed = parseFlowPolicy(source)
     problems.push(...parsed.problems)
@@ -613,6 +626,7 @@ export class FlowPreviews {
             ...(unattended ? { unattended: true } : {}),
             ...(requireHeld ? { requireHeld: true as const } : {}),
             includeCandidateCeilings: true,
+            ...(starts ? { starts } : {}),
           }))
           plans.set(key, pending)
         }
@@ -842,8 +856,9 @@ export class FlowPreviews {
           }
         }
         const selected = plan.winner === null ? null : plan.candidates[plan.winner]
-        if (!plan.blocked && selected && !selected.seat.model && this.#port.seatDefaultLabel) {
-          const label = await this.#port.seatDefaultLabel(selected.seat, cwd)
+        if (!plan.blocked && selected && !selected.seat.model && (selected.starts || this.#port.seatDefaultLabel)) {
+          // A seat the window said a model for reads as that one; only the others ask the agent what it starts on.
+          const label = selected.starts?.label ?? await this.#port.seatDefaultLabel!(selected.seat, cwd)
           if (label) plan = {
             ...plan,
             candidates: plan.candidates.map(candidate => candidate === selected ? { ...candidate, label } : candidate),
@@ -969,7 +984,7 @@ export class FlowPreviews {
    */
   async redeem(
     token: string, root: string, source: string, vars: Readonly<Record<string, string>>, options: FlowRunOptions & { readonly continues?: string | null } = {},
-  ): Promise<{ readonly lead?: FlowLeadBinding; readonly compiled: CompiledFlow; readonly commands: FlowPreview['commands']; readonly frontDoor: FrontDoorBinding | null; readonly attended: boolean; readonly overrides: NonNullable<FlowRunOptions['seats']>; readonly independent: readonly string[]; readonly independentRuntimes?: FlowIndependenceRuntimes; readonly continuation?: HeldPreview['continuation'] } | null> {
+  ): Promise<{ readonly lead?: FlowLeadBinding; readonly compiled: CompiledFlow; readonly commands: FlowPreview['commands']; readonly frontDoor: FrontDoorBinding | null; readonly attended: boolean; readonly overrides: NonNullable<FlowRunOptions['seats']>; readonly independent: readonly string[]; readonly independentRuntimes?: FlowIndependenceRuntimes; readonly continuation?: HeldPreview['continuation']; readonly starts?: SeatStarts } | null> {
     this.#sweep()
     const held = this.#tokens.get(token)
     if (!held || held.consumed) return null
@@ -1014,7 +1029,7 @@ export class FlowPreviews {
     }
     // Last, so this is said only when nothing else moved. Fewer files, none, or a read that fails hold up nothing.
     if (leavesOutUnsaid(held.uncommitted, fresh.uncommitted)) throw Object.assign(new Error(CHANGED_CHECKOUT), { wireCode: 'refused' })
-    return { ...(held.lead ? { lead: held.lead } : {}), compiled: held.compiled, commands: held.commands, frontDoor: held.frontDoor ?? null, attended: held.attended, overrides: held.overrides, independent: held.independent ?? [],
+    return { ...(held.lead ? { lead: held.lead } : {}), compiled: held.compiled, commands: held.commands, frontDoor: held.frontDoor ?? null, attended: held.attended, overrides: held.overrides, independent: held.independent ?? [], ...(held.starts ? { starts: held.starts } : {}),
       ...(held.independentRuntimes ? { independentRuntimes: held.independentRuntimes } : {}), ...(held.continuation ? { continuation: held.continuation } : {}) }
   }
 

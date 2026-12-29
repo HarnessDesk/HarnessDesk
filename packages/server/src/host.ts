@@ -3186,6 +3186,7 @@ export class Host {
           ...(input.grant === undefined ? {} : { grant: input.grant }),
           ...(policy.unattended ? { unattended: true } : {}),
           ...(policy.requireHeld ? { requireHeld: true as const } : {}),
+          ...(policy.starts ? { starts: policy.starts } : {}),
           ...(this.#flows?.offersAsk(goal.id, policy.role) ? { offersAsk: true as const } : {}),
           // A Flow's own seat is told about its card by the run, in the run's words; one a person seated is told here.
           ...(input.card !== undefined && policy.role === null ? { card: this.#seatCardOrder(goal.id, input.card) } : {}),

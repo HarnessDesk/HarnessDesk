@@ -1339,6 +1339,25 @@ it('Just a Team uses the runtime and model chosen for a checked role', async () 
     seats: [{ runtime: 'alternate', model: 'small' }] })
 })
 
+it('Just a Team names no model for an agent picked without one, and offers none (#2979)', async () => {
+  const reviewer = teamAgent('reviewer', 'Reviewer', 'one')
+  const { store, seat } = await plainSeats([reviewer])
+  Object.assign(store.getSnapshot(), { runtimes: [{ id: 'alternate', presentation: { name: 'Alternate runtime' }, capabilities: {} }] })
+  vi.spyOn(store, 'modelsFor').mockResolvedValue([])
+  vi.spyOn(store, 'startModelFor').mockResolvedValue(null)
+  // The window could say what a new conversation would start on; the host has no way here to say it would use it.
+  vi.spyOn(store, 'startsFor').mockResolvedValue({ alternate: { model: 'spent' } })
+  await act(async () => teamChoice('Reviewer')!.click())
+  const click = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click())
+  await click('button[aria-label="Configure Reviewer"]')
+  await click('button[aria-label="Runtime for Reviewer"]')
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent === 'Alternate runtime')!.click())
+  // The agent cannot say what it starts with and lists no model, so none is named.
+  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Alternate runtime')
+  await act(async () => button('Start Team').click())
+  expect(seat).toHaveBeenCalledWith({ goal: 'team', agent: 'reviewer', expected: expectedAgent(reviewer), seats: [{ runtime: 'alternate' }] })
+})
+
 it.each(['replacement', 'removal'] as const)('Just a Team requires an explicit choice after a checked Agent’s %s', async change => {
   const first = teamAgent('reviewer', 'Original reviewer', 'first')
   const second = teamAgent('reviewer', 'Second reviewer', 'second')

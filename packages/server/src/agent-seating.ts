@@ -16,11 +16,12 @@ import {
   type SeatLeft,
   type SeatPlan,
   type SeatReason,
+  type SeatStarts,
   type SessionSettings,
   type StandingOrder,
 } from '@harnessdesk/protocol'
 
-import { effortWord } from '@harnessdesk/protocol'
+import { effortWord, leftToChoose } from '@harnessdesk/protocol'
 
 import { renderFlowTemplate, seatSpec } from './flow.js'
 
@@ -55,6 +56,26 @@ import { renderFlowTemplate, seatSpec } from './flow.js'
  * that refuses an asked-for effort outright while opening, which stops the
  * whole seating there rather than trying the next candidate (`PassedOver.fatal`, #1013).
  */
+
+/**
+ * A seat left to choose (`leftToChoose`), on what the window said a new conversation on its agent starts on: not a
+ * model that is spent or that a list which was read leaves out, and with the effort unless the model's own levels
+ * leave it out. Otherwise the seat itself. A seat that names a model, an effort or thinking is never changed.
+ *
+ * With no list there is nothing to say no with. A dry run holds nothing then (`leave`): it names only what it could
+ * check. Opening tries it (`try`), since a try that fails falls back, and dropping it would open another model than the
+ * one the dry run held.
+ */
+export const startingSeat = (seat: FlowSeat, starts: SeatStarts | undefined, offers: readonly SeatOffer[], unread: 'try' | 'leave' = 'leave'): FlowSeat => {
+  const start = starts?.[seat.runtime]
+  if (!start || !leftToChoose(seat)) return seat
+  const offer = offers.find((one) => one.runtime === seat.runtime)
+  if (!offer || offer.spentModels?.includes(start.model)) return seat
+  if (offer.models === null ? unread === 'leave' : !offer.models.includes(start.model)) return seat
+  const levels = offer.modelEfforts?.get(start.model)
+  const effort = start.effort && (start.effort === 'default' || !levels?.length || levels.includes(start.effort)) ? start.effort : undefined
+  return { ...seat, model: start.model, ...(effort ? { effort } : {}) }
+}
 
 /**
  * What this machine can seat on one runtime, right now. One per runtime — the
