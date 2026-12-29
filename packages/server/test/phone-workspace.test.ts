@@ -1296,13 +1296,14 @@ for (const [verb, params] of [
     setPinned: (runtime, id, pinned) => f.index.setPinned(runtime, id, pinned),
     setTitle: (runtime, id, title) => f.index.setTitle(runtime, id, title),
     setArchived: (runtime, id, archived) => f.index.setArchived(runtime, id, archived),
-  } as HostContext['sessionIndex'], conversations: { read: at => f.index.conversations.read(at) } as HostContext['conversations'], runtimes: {
+    flush: () => {},
+  } as HostContext['sessionIndex'], registry: { get: () => undefined } as unknown as HostContext['registry'], conversations: { read: at => f.index.conversations.read(at) } as HostContext['conversations'], runtimes: {
     resolve: () => ({ info: { id: agent, capabilities: { deleteHistory: 'erase' }, presentation: { name: 'Agent' } } }),
     ensureStarted: async () => {},
   } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'],
     archive: { requireReadable: async () => {}, set: async () => {} } as unknown as HostContext['archive'],
     servers: { close: async () => {} } as unknown as HostContext['servers'], sessionWorktrees: {
-      remember: async () => {}, prepare: async () => ({}), endingFolder: () => null, cleanup: async () => ({}),
+      remember: async () => {}, prepare: async () => ({}), comeBack: async () => ({}), endingFolder: () => null, cleanup: async () => ({}),
     } as unknown as HostContext['sessionWorktrees'],
     // Archive says what still runs; here nothing is open.
     stillRunning: { of: async () => ({ terminals: [] }) } as unknown as HostContext['stillRunning'],
