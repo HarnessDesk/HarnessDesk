@@ -2091,6 +2091,16 @@ gets **A push went around HarnessDesk**, or **A forge write went around
 HarnessDesk**, in the conversation's existing warning notice placement.
 Mentioning git in prose and dry runs do not raise this warning.
 
+Notes on git and forge writes that follow each other in a turn and open with the
+same words fold to one line, those words and a number (**Forge change refused
+×3**), opened with a click like a fold of steps. One note alone is drawn as
+itself. A test run's pushes into throwaway repositories fold as **Not pushed in
+temporary folders ×213**. A push counts as one of those only when its own
+options aim it at a repository in a temporary folder that is neither the
+project's nor a copy of it; every other refused push stays a line of its own.
+Folding changes only what is drawn: each note is kept, and found by search, as
+itself.
+
 A pull request's hover card has a **Record** section, also present in the
 Lead's PR panel. `SectionHead`, `Rows`, `Row` and `RowMark` show each write's
 operation and who, where and when. An outside head has an **Outside** title

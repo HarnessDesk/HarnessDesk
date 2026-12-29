@@ -250,6 +250,25 @@ const writingWorktreeStore = SHOW_EMPTY ? previewStore({
   ...emptyConversationStore.getSnapshot(),
   firstSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add a dark mode toggle to the settings page.', writingWorktree: true }]]),
 }) : store
+/* A test run's hundreds of refused pushes into throwaway repositories, as one
+   line, and the one refused in the project itself on a line of its own. */
+const deskNote = (id: string, command: string, fold?: string) => ({ id, type: 'notice', kind: 'git:steering', ...(fold ? { fold } : {}),
+  text: `Not pushed · ${command} · ${command.includes(' -C ') ? 'Git global options' : 'Unsupported push option --tags'}${command.includes(' -C ') ? ' cannot be translated safely.' : '.'}` })
+const throwawayNotes = (from: number, count: number) => Array.from({ length: count }, (_, at) =>
+  deskNote(`note-${from + at}`, `git -C /tmp/test-repo-${from + at} push origin main`, 'Not pushed in temporary folders'))
+const foldedNotesStore = SHOW_EMPTY ? previewStore({
+  ...emptyConversationStore.getSnapshot(),
+  sessions: new Map([[PREVIEW_EMPTY_SESSION_KEY, {
+    ...emptyConversationStore.getSnapshot().sessions.get(PREVIEW_EMPTY_SESSION_KEY)!,
+    turns: [{ id: 'turn-notes' as never, status: 'completed', items: [
+      { id: 'ask' as never, type: 'userMessage', content: [{ type: 'text', text: 'Run the tests.' }] },
+      ...throwawayNotes(1, 213),
+      deskNote('note-own', 'git push --tags'),
+      ...throwawayNotes(214, 1),
+      { id: 'answer' as never, type: 'assistantMessage', phase: 'final', text: 'All 214 tests passed. The one push of your tags was not made.' },
+    ] }] as never,
+  }]]),
+}) : store
 const sidebarProjectsStore = previewStore(sidebarProjectsFixture(store.getSnapshot()))
 const sidebarFolderlessStore = previewStore(sidebarFolderlessFixture(store.getSnapshot()))
 const sidebarProjectsSearchStore = previewStore(sidebarProjectsUnloadedSearchFixture(store.getSnapshot()))
@@ -1082,6 +1101,28 @@ const PreviewContent = () => {
               <PaneProvider
                 scope={{
                   paneId: 'preview-starting-worktree' as never,
+                  view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
+                  sessionKey: PREVIEW_EMPTY_SESSION_KEY,
+                }}
+              >
+                <ConversationFrame><Conversation
+                  onChooseProject={() => {}}
+                  onSignIn={() => {}}
+                  onOpenUsage={() => {}}
+                  onOpenRuntimes={() => {}}
+                /></ConversationFrame>
+              </PaneProvider>
+            </StoreProvider>
+          </div>
+        </Frame>
+      )}
+      {SHOW_EMPTY && (
+        <Frame id="conversation-folded-notes" title="Conversation — a test run’s refused pushes, folded">
+          <div className="h-[560px]">
+            <StoreProvider store={foldedNotesStore}>
+              <PaneProvider
+                scope={{
+                  paneId: 'preview-folded-notes' as never,
                   view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
                   sessionKey: PREVIEW_EMPTY_SESSION_KEY,
                 }}

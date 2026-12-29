@@ -92,6 +92,7 @@ import {
 import { STATUS_LABEL, paneStatus, type PaneStatus } from '../lib/pane-status'
 import { carryOnAtBoundary, hasTurnFiles, splitTurn } from '../lib/turn-view'
 import { ItemView } from './Items'
+import { FoldedNotes } from './StepGroup'
 import { activeLineage, ConversationHistory } from './ConversationHistory'
 import { clearFlash, flashHighlight, useTranscriptFind } from './ConversationFind'
 import { PromptOutline, promptElement, usePromptSteps } from './PromptOutline'
@@ -1012,9 +1013,9 @@ export const Conversation = ({
                       ))}
                     </div>
                   )}
-                  {view.trailing.map((item) => (
-                    <ItemView key={item.id} item={item} root={session.cwd} />
-                  ))}
+                  <FoldedNotes items={view.trailing} root={session.cwd}>
+                    {(item) => <ItemView key={item.id} item={item} root={session.cwd} />}
+                  </FoldedNotes>
                   {hasTurnFiles(view.changes, turn) && <TurnFiles turn={turn} changes={view.changes} root={session.cwd} />}
                   {turn.status !== 'inProgress' && (
                     <TurnTail
