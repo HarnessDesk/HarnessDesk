@@ -71,10 +71,10 @@ const fixture = async (): Promise<Fixture> => {
     sessions: {
       page: options => index.phoneList(options),
       isOwn: (runtime, id) => index.isOwn(runtime, id),
-      counts: () => index.phoneCounts(),
-      touchedSince: since => index.touchedSince(since),
-      isTouchedSince: (runtime, id, since) => index.isTouchedSince(runtime, id, since),
-      coldStoppedSince: (since, live) => index.coldStoppedSince(since, live),
+      counts: (...args) => index.phoneCounts(...args),
+      touchedSince: (...args) => index.touchedSince(...args),
+      isTouchedSince: (...args) => index.isTouchedSince(...args),
+      coldStoppedSince: (...args) => index.coldStoppedSince(...args),
       costliestSince: (since, limit) => index.costliestSince(since, limit),
     },
     live: () => state.live,
@@ -260,6 +260,131 @@ test('free text loses paths, addresses and keys before it leaves the desk', () =
   assert.equal(scrub('  many   spaces\nand lines '), 'many spaces and lines')
   assert.equal(scrub('word '.repeat(80)).length, 120)
   assert.equal(scrub('x'.repeat(300)), '…', 'a long unbroken run is key-shaped, not prose')
+})
+
+// ------------------------------------------------------------ folders that are gone
+
+const GONE = '/gone/tree', HERE = '/kept/tree'
+/** What the index holds once a folder has been measured; a folder never measured has no row. */
+const measured = (f: Fixture, cwd: string, exists: boolean): void => f.index.putRepo(cwd, { repo: null, exists, checkedAt: NOW })
+const chat = (f: Fixture, id: string, cwd: string, updatedAt = NOW - HOUR, archived = false): void =>
+  f.index.upsert(summary(id, { cwd, updatedAt }), { archived })
+const at = (id: string, over: Partial<PhoneLiveSession> & { unheld?: true } = {}): PhoneLiveSession =>
+  ({ runtime: agent, id: sessionId(id), running: false, waiting: false, cost: null, ...over })
+const listed = (f: Fixture, params: Parameters<PhoneWorkspace['sessionsList']>[0] = {}): string[] =>
+  f.workspace.sessionsList({ limit: 100, ...params }).rows.map(row => row.id.slice(row.id.indexOf(':') + 1))
+
+test('a chat whose folder is gone is in no open list and no count, unless pinned, live or waiting for the person', async () => {
+  const f = await fixture()
+  try {
+    measured(f, GONE, false)
+    measured(f, HERE, true)
+    chat(f, 'here', HERE)
+    chat(f, 'unmeasured', '/never/measured')
+    for (const id of ['gone', 'gone-copy', 'gone-pinned', 'gone-running', 'gone-waiting', 'gone-queued', 'gone-failed', 'gone-held']) chat(f, id, GONE)
+    chat(f, 'gone-archived', GONE, NOW - HOUR, true)
+    f.index.setPinned(agent, sessionId('gone-pinned'), true)
+    f.live = [
+      at('gone-running', { running: true }), at('gone-waiting', { waiting: true }), at('gone-queued', { queued: true }),
+      at('gone-failed', { failed: true, unheld: true }),
+      // An agent has this one open; of `gone-copy` the desk only holds the transcript somebody read.
+      at('gone-held'), at('gone-copy', { unheld: true }),
+    ]
+    const open = ['gone-failed', 'gone-held', 'gone-pinned', 'gone-queued', 'gone-running', 'gone-waiting', 'here', 'unmeasured']
+    assert.deepEqual(listed(f).sort(), open)
+    assert.deepEqual(f.workspace.sessionsList({}).counts, { running: 1, needsYou: 2, done: 4, archived: 1 })
+    // A row's state says waiting or running; a failed or queued chat is drawn as done, as it was before.
+    assert.deepEqual(listed(f, { state: 'done' }).sort(), ['gone-failed', 'gone-held', 'gone-pinned', 'gone-queued', 'here', 'unmeasured'])
+    assert.deepEqual(listed(f, { state: 'archived' }), ['gone-archived'], 'the archive still has it')
+    for (const items of [f.workspace.workSessions({}).items, await f.workspace.workItems()])
+      assert.deepEqual(items.map(item => item.id.slice(item.id.indexOf(':') + 1)).sort(), open)
+    const desk = await f.workspace.deskSummary({ limit: 20 })
+    assert.deepEqual(desk.totals.chats, { running: 1, needsYou: 2, idle: 5 }, 'the Lead counts the same conversations')
+    assert.equal(desk.sessionsScanned, open.length)
+    assert.deepEqual(desk.recent.map(item => item.id.slice(item.id.indexOf(':') + 1)).sort(), open)
+    assert.equal(desk.olderCount, 0)
+  } finally { await f.done() }
+})
+
+test('a chat comes into the list when it is pinned, live or waiting, and leaves it when its folder is measured gone', async () => {
+  const f = await fixture()
+  try {
+    measured(f, GONE, false)
+    measured(f, HERE, true)
+    chat(f, 'old', GONE)
+    chat(f, 'new', HERE)
+    assert.deepEqual(listed(f), ['new'])
+    f.index.setPinned(agent, sessionId('old'), true)
+    assert.deepEqual(listed(f), ['new', 'old'])
+    f.index.setPinned(agent, sessionId('old'), false)
+    assert.deepEqual(listed(f), ['new'])
+    f.live = [at('old', { waiting: true })]
+    assert.deepEqual(listed(f), ['new', 'old'])
+    f.live = [at('old', { running: true })]
+    assert.deepEqual(listed(f), ['new', 'old'])
+    f.live = []
+    // A request the Lead is trying again is drawn as running, so it is listed.
+    f.lead = { name: 'Lex', ids: new Set(['fake-agent:old']), retrying: new Set(['fake-agent:old']) } as Fixture['lead']
+    assert.deepEqual(listed(f, { state: 'running' }), ['old'])
+    f.lead = null
+    measured(f, HERE, false)
+    assert.deepEqual(listed(f), [])
+    assert.deepEqual(f.workspace.sessionsList({}).counts, { running: 0, needsYou: 0, done: 0, archived: 0 })
+    measured(f, HERE, true)
+    assert.deepEqual(listed(f), ['new'])
+  } finally { await f.done() }
+})
+
+/** Many chats in one write, so that more of them than one read may scan costs the test no time. */
+const many = (f: Fixture, count: number, cwd: string, prefix: string, updatedAt: number): void => {
+  f.db.exec('BEGIN')
+  const insert = f.db.prepare(`INSERT INTO sessions(runtime,id,origin,cwd,created_at,updated_at,archived) VALUES(?,?,'desk',?,?,?,0)`)
+  for (let i = 0; i < count; i++) insert.run(agent, `${prefix}-${i}`, cwd, updatedAt, updatedAt)
+  f.db.exec('COMMIT')
+}
+
+test('what is left out neither makes a page short nor ends the list early, however much of it there is', async () => {
+  const f = await fixture()
+  try {
+    measured(f, GONE, false)
+    measured(f, HERE, true)
+    // More newer chats than one read may scan stand between the phone and the ones it can continue.
+    many(f, 2_100, GONE, 'newer', NOW - HOUR)
+    for (const [i, id] of ['a', 'b', 'c'].entries()) chat(f, id, HERE, NOW - (i + 2) * HOUR)
+    many(f, 250, GONE, 'between', NOW - 5 * HOUR)
+    for (const [i, id] of ['d', 'e', 'f'].entries()) chat(f, id, HERE, NOW - (i + 6) * HOUR)
+    many(f, 250, GONE, 'older', NOW - 20 * HOUR)
+    for (const state of [undefined, 'done'] as const) {
+      const first = f.workspace.sessionsList({ limit: 3, ...(state ? { state } : {}) })
+      assert.deepEqual(first.rows.map(row => row.id), ['fake-agent:a', 'fake-agent:b', 'fake-agent:c'], `first page, ${state ?? 'all'}`)
+      assert.ok(first.next)
+      const second = f.workspace.sessionsList({ limit: 3, cursor: first.next!, ...(state ? { state } : {}) })
+      assert.deepEqual(second.rows.map(row => row.id), ['fake-agent:d', 'fake-agent:e', 'fake-agent:f'], `second page, ${state ?? 'all'}`)
+      assert.equal(second.next, null, 'nothing that can be listed is left, so no empty page follows')
+    }
+    const desk = await f.workspace.deskSummary({})
+    assert.equal(desk.countsPartial, false)
+    assert.equal(desk.sessionsScanned, 6)
+  } finally { await f.done() }
+})
+
+test('the Dashboard counts as finished only what the list shows', async () => {
+  const f = await fixture()
+  try {
+    measured(f, GONE, false)
+    measured(f, HERE, true)
+    chat(f, 'done', HERE)
+    chat(f, 'busy', HERE)
+    for (const id of ['gone', 'gone-cut', 'gone-copy', 'gone-pinned']) chat(f, id, GONE)
+    f.index.setPinned(agent, sessionId('gone-pinned'), true)
+    // A turn the app's quit cut, on a chat nobody holds.
+    f.db.prepare('INSERT INTO turns(runtime,id,turn_id,seq,payload,fingerprint) VALUES(?,?,?,1,?,?)')
+      .run(agent, 'gone-cut', 'turn', JSON.stringify({ turn: { status: 'failed', error: { code: 'interrupted' } } }), 'x')
+    f.live = [at('busy', { running: true }), at('gone-copy', { stopped: true, unheld: true })]
+    const dashboard = await f.workspace.dashboardRead({})
+    assert.equal(dashboard.counts.doneToday, 2, 'the finished chat and the pinned one')
+    assert.equal(dashboard.period.finished, 2)
+  } finally { await f.done() }
 })
 
 // ---------------------------------------------------------------------- teams

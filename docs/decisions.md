@@ -13163,3 +13163,16 @@ The press was taken as consent, so the restart stopped working chats without a w
 - **With agents kept running it asks the same.** Quit asks nothing about working chats there because it stops none. The install's quit is forced and stops them, so what Quit asks under that setting would promise they go on.
 - **One question at a time.** A quit waits for the open restart question as it does for its own, and a press while a quit question stands does nothing.
 - This replaces “Installing an update … ask nothing” in the entry on new chats a window is starting.
+
+## A phone's list leaves out what nobody can continue — 2026-12-29
+
+The sidebar leaves out what ran in a folder that is gone; the phone's list did not, so one desk's phone showed hundreds of old chats that refuse every message.
+
+- **The host decides, with no new wire field.** A chat whose folder was measured gone is not in the open list, its counts, the desk summary or the finished figures. An unmeasured folder is not a gone one.
+- **The page is cut after, not before.** The index leaves them out in the query that pages, so a page is short only when nothing more is listed, and the scan ceiling is not spent on them.
+- **What is current stays.** Pinned, open with an agent, working, queued or waiting for the person. A transcript the desk holds only because somebody read it is none of these, so reading a chat does not list it.
+- **A removable worktree is no exception.** The sidebar keeps a chat whose worktree it can put back from its branch. A phone cannot put it back, so its list does not have it.
+- **History keeps them.** The archive, search, spend and Most expensive include them: they say what happened, not what can be continued.
+- **A folder put back is noticed.** A chat left out is on no page, so the phone's reads ask about those folders again, at most every half minute.
+
+**The rule:** a new list or count of open chats for a phone takes the same `keep` as the others (`PhoneWorkspace`), never a filter of its own.
