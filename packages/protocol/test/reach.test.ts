@@ -168,9 +168,9 @@ test('an operator carries over a new line, and a cd that may not have moved the 
 
 test('a chain put in the background moves only its own shell', table([
   ['cd /tmp/site && python3 -m http.server & sleep 2; cat package.json', []],
-  ['cd /opt/a && true & cat ../../../b', ['/Users/b']],
-  ['cd /opt/a && true &\ncat ../../../b', ['/Users/b']],
-  ['cd /opt/a & cat ../../../b', ['/Users/b']],
+  ['cd /opt/a && true & cat ../../../x', ['/Users/x']],
+  ['cd /opt/a && true &\ncat ../../../x', ['/Users/x']],
+  ['cd /opt/a & cat ../../../x', ['/Users/x']],
   ['cd /opt/a && cat b & cat c', ['/opt/a/b']],
   ['cd /opt/a; true & cat b', ['/opt/a/b']],
 ]))

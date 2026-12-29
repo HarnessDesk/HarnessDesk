@@ -13365,7 +13365,7 @@ A locked keystore refuses both of the Lead's reads, so the conversation is never
 
 ## A request says when it reaches past the project — 2026-12-28
 
-A person allowed a read of `../../outside/notes.txt`, an append to a file outside the project, or `curl https://example.com`, and the card showed only the path or the line (#2387).
+A person allowed a read of a file two folders above the project, an append to a file outside the project, or `curl https://example.com`, and the card showed only the path or the line (#2387).
 
 - **Marks, not a verdict.** The card names the path outside and the host, under the labels it already had for what an agent sends. It never says a request stays inside, and no mark says nothing. Which requests are asked, allowed or refused is untouched.
 - **A command line is read only for what a known program certainly does with its words.** The first form marked every word shaped like a path or an address. A review ran thirty ordinary commands: eight were marked and all eight marks were wrong (an API route given to `grep`, a `sed` address, a folder inside a container). A mark that is usually wrong is read as noise, and the right ones with it. So: redirect targets, the operands of a short list of file programs, and the addresses a few fetchers are given. Any other program, and any option whose shape is not known, gets nothing. This misses much (`find … -delete`, `python`, a build script), which silence already covers.
