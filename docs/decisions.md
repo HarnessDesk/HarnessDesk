@@ -2328,15 +2328,20 @@ written from then on was in memory only and the next restart lost it. Now:
   as many as can be, and of asks in the same words the one with the same work
   after it. An ask only the desk holds stays a turn of its own where it was, with
   what followed it. An ask told in two ways is one ask when the agent ran the same
-  step for it, when only marks, quotes or spacing differ, or when the same long
-  answer follows; the desk's words are the ones kept. An ID the replay uses for
-  another row is given up by the desk's. Joining a second time changes nothing.
+  step for it, when only the shape of quotes or spacing differs, or when the same
+  long answer follows. A short answer proves nothing: a limit or an error is said
+  to any ask. The desk's words are the ones kept. An ID the replay uses for
+  another row is given up by the desk's, a standing order's too. Joining a second
+  time changes nothing.
 - **It is joined also where nothing disagrees** but the replay is the thinner
   one: a message that never reached the agent used to vanish on a reopen.
+- **While a turn runs nothing is joined.** A record read or announced meanwhile
+  that lacks what the desk holds does not become the body; the next read joins it.
 - **In any other runtime the desk's copy stays the body** and goes on being
-  saved, and so it does during a turn. The chat says once, in a line of its own,
-  that the agent's own history of it is different. Neither record is changed to
-  make them agree.
+  saved, and so it does where two complete records are too long to compare. The
+  chat says once, in a line of its own, that the agent's own history of it is
+  different, unless only a time or a line of the desk's own differs. Neither
+  record is changed to make them agree.
 - **Set aside is the last resort**, only where an unsaved copy holds a row that
   neither the shown body nor the replay has.
 

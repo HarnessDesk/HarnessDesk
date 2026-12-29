@@ -30,7 +30,7 @@ test('active same-ID replay keeps the person prompt', async t => {
   const changed = { ...original, content: [{ type: 'text' as const, text: 'different request' }] }
   runtime.emit({ type: 'session/started', session: { ...held.session, turns: [{ id: tid, status: 'inProgress', items: [changed] }] } })
   assert.deepEqual(held.session.turns[0]!.items[0], original)
-  assert.equal(held.transcriptIncomplete, true, 'conflicting replay is protected')
+  assert.equal(held.transcriptIncomplete, false, 'and the chat goes on being saved')
   const db = new TranscriptDatabase(join(dir, 'sessions.sqlite'))
   try { assert.deepEqual(db.read(runtime.info.id, session.id)!.turns[0]!.items[0], original) } finally { db.close() }
 })
@@ -75,7 +75,7 @@ for (const turnIdentity of ['same turn', 'new turn'] as const) for (const textId
   const raw = { id: itemId('replacement-user'), type: 'userMessage' as const, content: [{ type: 'text' as const, text: textIdentity === 'same text' ? 'person request' : 'different request' }] }
   const replay = { ...held.session, turns: [{ id: turnIdentity === 'same turn' ? tid : turnId('other-turn'), status: 'inProgress' as const, items: [raw] }] }
   runtime.emit({ type: 'session/started', session: replay })
-  assert.equal(held.transcriptIncomplete, true, 'unproven active person identity is protected')
+  assert.equal(held.transcriptIncomplete, false, 'the desk\'s copy stands, and goes on being saved')
   assert.deepEqual(held.session.turns.flatMap(turn => turn.items.filter(item => item.type === 'userMessage')), [original])
   const view = await host.call('session/read', { runtime: runtime.info.id, sessionId: session.id }) as Session
   assert.deepEqual(view.turns.flatMap(turn => turn.items.filter(item => item.type === 'userMessage')), [original])
@@ -84,7 +84,7 @@ for (const turnIdentity of ['same turn', 'new turn'] as const) for (const textId
   runtime.emit({ type: 'turn/completed', sessionId: session.id, turn: { id: tid, status: 'completed', items: [original] } })
   const { historyPending: _pending, ...consistent } = structuredClone(held.session)
   runtime.emit({ type: 'session/started', session: consistent })
-  assert.equal(held.transcriptIncomplete, false, 'an exact idle replay can recover the protected body')
+  assert.equal(held.transcriptIncomplete, false)
   await store.flush()
   const recovered = new TranscriptDatabase(join(dir, 'sessions.sqlite'))
   try { assert.deepEqual(recovered.read(runtime.info.id, session.id)!.turns.flatMap(turn => turn.items.filter(item => item.type === 'userMessage')), [original]) } finally { recovered.close() }
@@ -105,7 +105,7 @@ test('a thinner active replay with no person item retains the watched prompt', a
   assert.deepEqual(held.session.turns[0]!.items, [user, answer])
 })
 
-test('a watched active prompt moved to another turn is protected', async t => {
+test('a watched active prompt moved to another turn stays where it is', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-active-moved-'))
   const runtime = new FakeRuntime(), host = new Host({ logger: silent, state: new StateStore(join(dir, 'state.json')), builtinAgents: dir, catalogRefreshMs: 0, idleStopMs: 0 })
   host.register(runtime); await host.start()
@@ -115,7 +115,7 @@ test('a watched active prompt moved to another turn is protected', async t => {
   runtime.emit({ type: 'turn/started', sessionId: session.id, turn: { id: tid, status: 'inProgress', items: [user] } })
   const held = host.registry.get(runtime.info.id, session.id)!
   runtime.emit({ type: 'session/started', session: { ...held.session, turns: [{ id: tid, status: 'inProgress', items: [] }, { id: turnId('other'), status: 'completed', items: [user] }] } })
-  assert.equal(held.transcriptIncomplete, true)
+  assert.equal(held.transcriptIncomplete, false)
   assert.deepEqual(held.session.turns.flatMap(turn => turn.items.filter(item => item.type === 'userMessage')), [user])
 })
 

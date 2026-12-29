@@ -14814,7 +14814,9 @@ export class Host {
   /** Check a silent read against the exact retained body before it can be saved. */
   async #gateReplayRead(runtime: AgentRuntime, raw: Session, check: () => void = () => {}): Promise<{ body: Session; proof?: { record: SessionRecord; revision: number; epoch: number } }> {
     const held = this.registry.get(runtime.info.id, raw.id)
-    if (!held || held.transcriptIncomplete || held.running.size > 0) return { body: raw }
+    if (!held || held.transcriptIncomplete) return { body: raw }
+    // A turn began while the agent answered: the two are joined once it is over.
+    if (held.running.size > 0) return { body: this.#lacksWhatTheDeskHolds(raw, held) ? held.session : raw }
     const revision = held.bodyRevision, epoch = held.bodyAuthorityEpoch
     const descriptor = this.#recoveryDescriptors.get(held.bodyGeneration)
     const turns = held.session.itemsLoaded ? held.session.turns : descriptor
@@ -16975,6 +16977,11 @@ export class Host {
     return this.#runtimes.get(runtime)?.info.capabilities.completeReplay === true && needsJoining(read, held)
   }
 
+  /** Whether a record read or announced while a turn runs lacks a message from before that turn. */
+  #lacksWhatTheDeskHolds(read: Session, held: SessionRecord): boolean {
+    return held.session.itemsLoaded && needsJoining(read, { turns: held.session.turns.filter(turn => !held.running.has(turn.id)) })
+  }
+
   /**
    * The agent's complete replay as this conversation's body, when the desk's
    * copy and the agent's record cannot be reconciled (decisions, 2026-12-12).
@@ -17000,17 +17007,21 @@ export class Host {
   /**
    * Where the agent tells a conversation otherwise and the two cannot be
    * joined, the desk's copy stays the body and goes on being saved, and the
-   * chat says so once (decisions, 2026-12-28). The agent keeps its own record.
+   * chat says so once (decisions, 2026-12-28), unless the two differ
+   * in a time or a line of the desk's own only, or a turn still runs. The agent keeps its own record.
    * Refused where an unsaved body holds what the held view does not: that is
    * protected as before.
    */
-  #keepsDeskBody(held: SessionRecord, runtime: RuntimeId, replay: Session): boolean {
-    if (!this.#transcripts.pendingBodies(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch).every(body => holdsRows(held.session, body))) return false
-    if (held.running.size > 0) return true
-    if (!held.session.turns.some(turn => turn.items.some(item => item.id === HISTORY_DIFFERS.id))) this.#logger.warn('The agent tells a conversation otherwise', {
-      reason: 'replay-conflict', runtime, sessionId: held.session.id, kept: 'desk', differences: replayDifferences(held.session.turns, replay.turns),
-    })
-    return true
+  #keepsDeskBody(held: SessionRecord, runtime: RuntimeId, replay: Session): 'differs' | 'agrees' | undefined {
+    if (!this.#transcripts.pendingBodies(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch).every(body => holdsRows(held.session, body))) return undefined
+    if (held.running.size > 0) return 'agrees'
+    if (held.session.turns.some(turn => turn.items.some(item => item.id === HISTORY_DIFFERS.id))) return 'differs'
+    const differences = replayDifferences(held.session.turns, replay.turns)
+    // The desk's own lines are never in the agent's record.
+    const { notice: _notice, publication: _publication, carryOn: _carryOn, ...ours } = differences.deskItems
+    if (!Object.keys(ours).length && !Object.keys(differences.replayItems).length) return 'agrees'
+    this.#logger.warn('The agent tells a conversation otherwise', { reason: 'replay-conflict', runtime, sessionId: held.session.id, kept: 'desk', differences })
+    return 'differs'
   }
 
   /** Keep the retained body and all pending observations until a replay is proven safe. */
@@ -17075,9 +17086,10 @@ export class Host {
       event.session.runtime === runtime && event.session.itemsLoaded && !event.session.partialHistory &&
       !this.#sessionIndex.isRemoved(runtime, event.session.id) && this.#transcripts.mayObserveInitialBase(event.session)
       ? this.#transcripts.observeBase(event.session, true) : undefined
-    let ambiguousProse = false, replaceReplayTurns = false, clearReplayUsage = false, adoptedReplay = false, pendingConflict = false, keptDesk = false
+    let ambiguousProse = false, replaceReplayTurns = false, clearReplayUsage = false, adoptedReplay = false, pendingConflict = false
+    let keptDesk: 'differs' | 'agrees' | undefined
     if (held && event.type === 'session/started' && held.session.itemsLoaded && !held.transcriptIncomplete) {
-      if (held.running.size > 0) ambiguousProse = conflictsWithRunningPrompt(event.session, held.session, held.running)
+      if (held.running.size > 0) ambiguousProse = conflictsWithRunningPrompt(event.session, held.session, held.running) || this.#lacksWhatTheDeskHolds(event.session, held)
       else if (!this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session)) {
         const candidate = reconcileProseReplay(event.session, held.session)
         ambiguousProse = candidate.kind === 'ambiguous'
@@ -17086,8 +17098,10 @@ export class Host {
       } else pendingConflict = true
       // The agent's complete record wins where the two cannot be reconciled
       // and no turn is running (decisions, 2026-12-12).
-      const adopted = held.running.size === 0 && (ambiguousProse || pendingConflict || this.#joinsReplay(runtime, event.session, held.session))
-        ? this.#adoptableReplay(held, runtime, event.session) : undefined
+      const joins = held.running.size === 0 && this.#joinsReplay(runtime, event.session, held.session)
+      const adopted = held.running.size === 0 && (ambiguousProse || pendingConflict || joins) ? this.#adoptableReplay(held, runtime, event.session) : undefined
+      // It lacks what the desk holds and cannot be joined: it does not become the body by itself either.
+      if (joins && !adopted) ambiguousProse = true
       if (adopted) { event = { ...event, session: adopted }; ambiguousProse = false; replaceReplayTurns = true; adoptedReplay = true }
     }
     if (held && event.type === 'session/started' && !ambiguousProse && !adoptedReplay) {
@@ -17143,9 +17157,9 @@ export class Host {
       if (!conflict && ((event.type === 'session/started' && !held.transcriptIncomplete && !adoptedReplay &&
           (ambiguousProse || this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session))) ||
           (held.transcriptIncomplete && hasOldConflict))) {
-        if (!hasOldConflict && event.type === 'session/started' && this.#keepsDeskBody(held, runtime, event.session)) {
-          event = { ...event, session: { ...held.session } }; keptDesk = true
-        } else conflict = this.#quarantineTranscriptReplay(held, runtime, !hasOldConflict && event.type === 'session/started' ? event.session : undefined)
+        if (!hasOldConflict && event.type === 'session/started') keptDesk = this.#keepsDeskBody(held, runtime, event.session)
+        if (keptDesk) event = { type: 'session/started', session: { ...held.session } }
+        else conflict = this.#quarantineTranscriptReplay(held, runtime, !hasOldConflict && event.type === 'session/started' ? event.session : undefined)
       }
       if (conflict) {
         if (event.type === 'session/started') conflict.capture.quarantine(event, conflict.owner)
@@ -17191,15 +17205,16 @@ export class Host {
     // A released body is only comparable after its exact base is hydrated.
     // Decide before registry.apply can fold the replay into that base.
     if (wasUnloaded && held?.session.itemsLoaded && !held.transcriptIncomplete && held.running.size === 0 && event.type === 'session/started') {
-      const candidate = reconcileProseReplay(event.session, held.session)
-      const adopted = candidate.kind === 'ambiguous' || this.#joinsReplay(runtime, event.session, held.session) ? this.#adoptableReplay(held, runtime, event.session) : undefined
+      const reconciled = reconcileProseReplay(event.session, held.session)
+      const candidate = this.#joinsReplay(runtime, event.session, held.session) ? { kind: 'ambiguous' as const } : reconciled
+      const adopted = candidate.kind === 'ambiguous' ? this.#adoptableReplay(held, runtime, event.session) : undefined
       if (adopted) {
         // The retained body was older than the agent's record: the record
         // wins, and is saved, so a restart shows it (decisions, 2026-12-12).
         event = { ...event, session: adopted }; replaceReplayTurns = true; adoptedReplay = true
       } else if (candidate.kind === 'reconciled') { event = { ...event, session: candidate.session }; replaceReplayTurns = candidate.replaceTurns === true; clearReplayUsage = candidate.advanced === true && !candidate.session.usage }
       else if (candidate.kind === 'ordinary') { if (candidate.advanced) clearReplayUsage = !event.session.usage }
-      else if (this.#keepsDeskBody(held, runtime, event.session)) { event = { ...event, session: { ...held.session } }; keptDesk = true }
+      else if ((keptDesk = this.#keepsDeskBody(held, runtime, event.session))) event = { ...event, session: { ...held.session } }
       else {
         const conflict = this.#quarantineTranscriptReplay(held, runtime, event.session)
         conflict.capture.quarantine(event, conflict.owner)
@@ -17245,7 +17260,7 @@ export class Host {
       this.#recoveryDescriptors.remove(held.bodyGeneration)
       this.#descriptorOwners.delete(held.bodyGeneration)
     }
-    if (keptDesk && held && held.running.size === 0) this.#onEvent(runtime, { type: 'notice', class: 'conversation', level: 'warning', sessionId: held.session.id, ...HISTORY_DIFFERS })
+    if (keptDesk === 'differs' && held) this.#onEvent(runtime, { type: 'notice', class: 'conversation', level: 'warning', sessionId: held.session.id, ...HISTORY_DIFFERS })
   }
 
   #invalidateTranscriptCache(record: SessionRecord): void {

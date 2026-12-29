@@ -39,6 +39,9 @@ export function holdsRows(held: Pick<Session, 'turns'>, body: Pick<Session, 'tur
   }))
 }
 
+/** A message the desk sent for the person: a standing order, a handover. */
+const isOrder = (item: AgentItem): item is Extract<AgentItem, { type: 'notice' }> => item.type === 'notice' && item.kind === 'agentBrief'
+
 const isHostRow = (item: AgentItem): boolean => item.type === 'notice' || item.type === 'publication' || item.type === 'carryOn'
 
 /**
@@ -70,11 +73,19 @@ const summariesNamed = (read: readonly Turn[], held: Pick<Session, 'turns'>): nu
 
 /**
  * Whether a complete record has to be joined with the desk's copy although
- * nothing in it disagrees: it lacks a message the desk holds, or names a
- * summary the desk shows as an ask.
+ * nothing in it disagrees: it lacks a message the desk holds, names a summary
+ * the desk shows as an ask, or has an ask under the number of an order.
  */
 export const needsJoining = (read: Session, held: Pick<Session, 'turns'>): boolean =>
-  read.itemsLoaded && !read.partialHistory && read.turns.length > 0 && (summaryWasAnAsk(read, held) || matchPeople(normalize(read, held), held) === null)
+  read.itemsLoaded && !read.partialHistory && read.turns.length > 0 && (summaryWasAnAsk(read, held) || askWasAnOrder(read, held) || matchPeople(normalize(read, held), held) === null)
+
+/** Whether the replay has an ask where the desk has an order it never got: merged by id, the order would hide it. */
+function askWasAnOrder(read: Session, held: Pick<Session, 'turns'>): boolean {
+  const orders = held.turns.flatMap(turn => turn.items.filter(isOrder))
+  if (!orders.length) return false
+  const words = new Map(read.turns.flatMap(turn => turn.items.flatMap(item => item.type === 'userMessage' ? [[String(item.id), messageWords(item)] as const] : [])))
+  return orders.some(item => takesTheNumberOf(item, words))
+}
 
 /** Whether the desk's copy shows such a summary as an ask where the replay names it. */
 function summaryWasAnAsk(read: Session, held: Pick<Session, 'turns'>): boolean {
@@ -148,8 +159,13 @@ function restoreOrders(items: readonly AgentItem[], stored: readonly AgentItem[]
     told.add(line)
     return item.type === 'userMessage' && line.type === 'notice' ? { ...line, id: item.id } : item
   })
-  return preserveNoticeItems(next, stored.filter(item => !told.has(item)))
+  // An order the agent never got leaves its number to the next ask: only the same words are the order again.
+  return preserveNoticeItems(next, stored.filter(item => !told.has(item) && !takesTheNumberOf(item, wordsById)))
 }
+
+/** Whether the replay has an ask of other words under this order's id. */
+const takesTheNumberOf = (item: AgentItem, words: ReadonlyMap<string, string | null>): boolean =>
+  isOrder(item) && (words.get(String(item.id)) ?? noticeWords(item.text)) !== noticeWords(item.text)
 
 /** Restore desk provenance and notice classification before comparing words. */
 function normalize(read: Session, held: Pick<Session, 'turns'>): readonly Turn[] {
@@ -244,19 +260,24 @@ const asksOf = (turns: readonly Turn[]): Ask[] => turns.flatMap((turn, t) => {
 
 const isStep = (item: AgentItem): boolean => item.type === 'command' || item.type === 'toolCall' || item.type === 'fileChange' || item.type === 'subagent'
 
-/** The letters and digits of an ask alone: what is left when marks, quotes and spacing were changed on the way. */
-const letters = (item: AgentItem): string => item.type === 'userMessage' ? messageWords(item).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') : ''
+/** An ask without what is changed on the way: the shape of its quotes, the three dots, and spacing. Every other mark can be its meaning. */
+const plain = (item: AgentItem): string => item.type === 'userMessage'
+  ? messageWords(item).normalize('NFC').replace(/[\u2018\u2019\u201a\u201b]/g, "'").replace(/[\u201c\u201d\u201e\u201f]/g, '"').replaceAll('\u2026', '...').replace(/[\s\p{Cf}]/gu, '') : ''
+
+/** From how many characters on an answer is the agent's work on one ask. Shorter ones, a limit or an error, are given to any. */
+const LONG_ANSWER = 200
 
 /** What tells one ask from another: its words, what the agent said after it, and the steps it ran. */
 const told = (ask: Ask) => {
   const said = ask.after.flatMap(item => item.type === 'assistantMessage' && item.text.trim() ? [item.text.trim()] : [])
-  return { key: personKey(ask.item), first: said[0] ?? '', said: said.join('\n'), steps: new Set(ask.after.filter(isStep).map(item => String(item.id))) }
+  return { key: personKey(ask.item), plain: plain(ask.item), first: said[0] ?? '', said: said.join('\n'), steps: new Set(ask.after.filter(isStep).map(item => String(item.id))) }
 }
 
-/** Where the agent's own line for a summary stands between two asks, or before the first or after the last. */
-const summariesBetween = (turns: readonly Turn[], from: Ask | undefined, to: Ask | undefined): Place[] => {
-  const past = (t: number, i: number, ask: Ask | undefined) => ask !== undefined && (t > ask.place.turn || (t === ask.place.turn && i > ask.place.item))
-  return turns.flatMap((turn, t) => turn.items.flatMap((item, i) => isNamedSummary(item) && (!from || past(t, i, from)) && !past(t, i, to) ? [{ turn: t, item: i }] : []))
+/** The places of each value, in order. */
+const placesOf = <T>(list: readonly T[], keysOf: (one: T) => Iterable<string>): ReadonlyMap<string, readonly number[]> => {
+  const places = new Map<string, number[]>()
+  list.forEach((one, i) => { for (const key of keysOf(one)) { const at = places.get(key); if (at) at.push(i); else places.set(key, [i]) } })
+  return places
 }
 
 /** The most asks compared pair by pair; past it the caller keeps the desk's copy. */
@@ -276,11 +297,17 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
   const pair = new Array<number>(ours.length).fill(-1), taken = new Set<number>()
   const join = (o: number, n: number) => { pair[o] = n; taken.add(n); matches.set(ours[o]!.item, theirs[n]!.place) }
   const our = ours.map(told), their = theirs.map(told)
-  const same = (o: number, n: number) => our[o]!.key === their[n]!.key
+  // Numbers for the words: they are compared many times.
+  const numbers = new Map<string | null, number>()
+  const numberOf = ({ key }: { key: string | null }): number => { const known = numbers.get(key) ?? numbers.size; numbers.set(key, known); return known }
+  const ourKeys = our.map(numberOf), theirKeys = their.map(numberOf)
+  const same = (o: number, n: number) => ourKeys[o] === theirKeys[n]
+  const ranBy = placesOf(their, one => one.steps)
+  const sameWork = our.map(one => new Set([...one.steps].flatMap(id => ranBy.get(id) ?? [])))
   // The same few words can be written many times: the same work after them says which one it is.
   const proven = (o: number, n: number) => {
     const one = our[o]!, other = their[n]!
-    return one.first === other.first && (one.first !== '' || one.steps.size === other.steps.size) || [...one.steps].some(id => other.steps.has(id))
+    return one.first === other.first && (one.first !== '' || one.steps.size === other.steps.size) || sameWork[o]!.has(n)
   }
   let start = 0, a = ours.length, b = theirs.length
   while (start < a && start < b && same(start, start) && proven(start, start)) { join(start, start); start++ }
@@ -303,9 +330,12 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
   // Between two asks both have, the desk's lines for a summary are the
   // record's, in order. One it shows as an ask is taken for one of them only
   // where the record names more of them than the desk does.
+  const lines = turns.flatMap((turn, t) => turn.items.flatMap((item, i): Place[] => isNamedSummary(item) ? [{ turn: t, item: i }] : []))
+  const past = (place: Place, ask: Ask | undefined) => ask !== undefined && (place.turn > ask.place.turn || (place.turn === ask.place.turn && place.item > ask.place.item))
   let from = -1, gap: AgentItem[] = []
   const settle = (to: number) => {
-    const places = summariesBetween(turns, theirs[pair[from]!], theirs[pair[to]!])
+    const before = theirs[pair[from]!], next = theirs[pair[to]!]
+    const places = gap.length ? lines.filter(place => (!before || past(place, before)) && !past(place, next)) : []
     let more = places.length - gap.filter(isNamedSummary).length, at = 0
     for (const item of gap) if (at < places.length && (isNamedSummary(item) || more-- > 0)) named.set(item, places[at++]!)
     from = to; gap = []
@@ -318,22 +348,26 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
   }
   settle(ours.length)
   // What is left on both sides can still be one turn told in two ways: the
-  // agent ran the same step for it, or only marks and spacing differ.
+  // agent ran the same step for it, only quotes and spacing differ, or it gave
+  // the same long answer, which can have grown since.
   const lone = new Set<AgentItem>()
   const nextOf = new Array<number>(ours.length).fill(theirs.length)
   for (let o = ours.length - 2; o >= 0; o--) nextOf[o] = pair[o + 1] === -1 ? nextOf[o + 1]! : pair[o + 1]!
+  const plainAt = placesOf(their, one => [one.plain]), firstAt = placesOf(their, one => [one.first]), keyAt = placesOf(theirKeys, key => [String(key)])
   let before = -1
   ours.forEach((one, o) => {
     if (pair[o] !== -1) { before = pair[o]!; return }
     if (named.has(one.item)) return
-    const next = nextOf[o]!
-    const free = theirs.flatMap((_other, n) => taken.has(n) ? [] : [n])
-    const between = free.filter(n => n > before && n < next)
-    const { said, steps } = our[o]!
-    const twin = free.find(n => [...steps].some(id => their[n]!.steps.has(id)))
-      ?? between.find(n => letters(one.item) !== '' && letters(one.item) === letters(theirs[n]!.item))
-      ?? between.find(n => said.length >= 40 && said === their[n]!.said)
-      ?? free.find(n => same(o, n) && said === their[n]!.said)
+    const next = nextOf[o]!, { said, first, plain } = our[o]!
+    const free = (places: Iterable<number> | undefined, fits: (n: number) => boolean = () => true): number | undefined => {
+      for (const n of places ?? []) if (!taken.has(n) && fits(n)) return n
+      return undefined
+    }
+    const between = (n: number) => n > before && n < next
+    const twin = free([...sameWork[o]!].sort((x, y) => x - y))
+      ?? (plain ? free(plainAt.get(plain), between) : undefined)
+      ?? (said.length >= LONG_ANSWER ? free(firstAt.get(first), n => between(n) && (their[n]!.said === said || their[n]!.said.startsWith(`${said}\n`))) : undefined)
+      ?? free(keyAt.get(String(ourKeys[o])), n => said === their[n]!.said)
     if (twin === undefined) lone.add(one.item); else join(o, twin)
   })
   return { matches, lone, named }
@@ -351,6 +385,8 @@ export function adoptNativeReplay(read: Session, held: Pick<Session, 'turns'>): 
   const { matches, lone, named } = paired
   const turns = inOwnWords(withSentContext(replayed, matches), matches)
   const readIds = new Set(turns.flatMap(turn => turn.items.map(item => String(item.id))))
+  /** An order the agent never got can have the number of an ask: the two are not one row. */
+  const askIds = new Set(turns.flatMap(turn => turn.items.flatMap(item => item.type === 'userMessage' ? [String(item.id)] : [])))
   // A line of the agent's own (what it went back to work for) is in both
   // records, and a replay numbered otherwise gives it another id, or its id to
   // another line. So one is matched by its words first: each the replay has
@@ -367,7 +403,7 @@ export function adoptNativeReplay(read: Session, held: Pick<Session, 'turns'>): 
       const left = elsewhere.get(item.text) ?? 0
       if (left > 0) { elsewhere.set(item.text, left - 1); return true }
     }
-    return readIds.has(String(item.id))
+    return readIds.has(String(item.id)) && !(isHostRow(item) && askIds.has(String(item.id)))
   }
   // An ID the desk gave a row of its own can be another row's in the replay.
   const takenIds = new Set([...readIds, ...turns.map(turn => String(turn.id))])
@@ -394,7 +430,10 @@ export function adoptNativeReplay(read: Session, held: Pick<Session, 'turns'>): 
   const facts = new Map<number, Partial<Turn>>()
   const tail = turns.length - 1
   const nextAskIn = (place: Place): number => turns[place.turn]!.items.findIndex((item, i) => i > place.item && personKey(item) !== null)
-  // The replay turn of the person message most recently passed in held order.
+  // Where the replay has the very same row: what places a line in a turn nobody asked for, such as one a standing order began.
+  const rowOf = (item: AgentItem): string | null => item.type === 'notice' || item.type === 'assistantMessage' ? JSON.stringify([item.type, item.id, item.text]) : isStep(item) ? String(item.id) : null
+  const rowAt = new Map(turns.flatMap((turn, t) => turn.items.flatMap((item, i) => { const row = rowOf(item); return row === null ? [] : [[row, { turn: t, item: i }] as const] })))
+  // The replay turn of the person message, or of such a row, most recently passed in held order.
   let last: Place | undefined
   for (const turn of held.turns) {
     const people = turn.items.filter(item => personKey(item) !== null)
@@ -406,33 +445,38 @@ export function adoptNativeReplay(read: Session, held: Pick<Session, 'turns'>): 
       continue
     }
     const first = people[0] ? matches.get(people[0]) : undefined
-    const whole = people.length > 0 && people.every(item => lone.has(item))
+    // An order the replay does not have is an ask of the desk's own too.
+    const orders = turn.items.filter(isOrder), unsent = new Set<AgentItem>(orders.filter(item => !inReplay(item)))
+    const whole = people.length + orders.length > 0 && people.every(item => lone.has(item)) && orders.every(item => unsent.has(item))
     let seenPerson = false, kept: AgentItem[] | undefined, keepWork = false
     if (whole) {
       // Nothing of this turn is in the replay: it stays as it is.
-      push(turnsAfter, last ? last.turn : -1, { ...turn, id: ownId(turn.id), items: turn.items.filter(item => !isHostRow(item) || !inReplay(item)).map(own) })
+      push(turnsAfter, last ? last.turn : -1, { ...turn, id: ownId(turn.id), items: turn.items.filter(item => !isHostRow(item) || unsent.has(item) || !inReplay(item)).map(own) })
       continue
     }
     for (const item of turn.items) {
+      if (!seenPerson && !people.length) last = rowAt.get(rowOf(item) ?? '') ?? last
       if (isHostRow(item) && named.has(item)) { last = named.get(item); inReplay(item); continue }
       const place = matches.get(item) ?? named.get(item)
       if (place) { last = place; seenPerson = true; kept = undefined; keepWork = onlyHere.has(item); continue }
-      if (lone.has(item)) {
+      if (lone.has(item) || unsent.has(item)) {
         // One ask of a turn the replay has otherwise: a turn of its own, with what followed it.
         kept = [own(item)]
         push(turnsAfter, last ? last.turn : -1, { id: ownId(turn.id), status: turn.status, items: kept })
         continue
       }
+      // An order the replay has: what follows it is there.
+      if (isOrder(item)) { kept = undefined; keepWork = false; continue }
       if (isHostRow(item) ? inReplay(item) : !kept && !keepWork) continue
       if (kept) kept.push(own(item))
       // Before the turn's first ask: it stays before that ask.
-      else if (!seenPerson && first) push(before, `${first.turn}:${first.item}`, item)
+      else if (!seenPerson && first) push(before, `${first.turn}:${first.item}`, own(item))
       // Under an ask the replay has no answer to: before the next ask of that turn, which may have one.
       else if (last && keepWork && nextAskIn(last) !== -1) push(before, `${last.turn}:${nextAskIn(last)}`, own(item))
       // After an ask: at the end of the replay turn that ask is in.
       else if (last) push(endOf, last.turn, own(item))
       // No ask to place it by: kept, at the end of the body.
-      else push(endOf, tail, item)
+      else push(endOf, tail, own(item))
     }
     // Facts only the desk measured fill a turn that starts with the same ask.
     if (first && first.item === turns[first.turn]!.items.findIndex(item => personKey(item) !== null)) {

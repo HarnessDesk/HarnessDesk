@@ -334,8 +334,9 @@ test('after a relaunch a replay that disagrees leaves the saved turns, and a new
   first.register(writer); await first.start()
   const created = await first.call('session/create', { runtime: writer.info.id, options: { cwd: root } })
   const address = { runtime: created.runtime, sessionId: created.id }
-  // The replay renumbers two identical exchanges. It cannot prove where the
-  // saved notice belongs, so the original turns must remain together.
+  // The replay renumbers two identical exchanges and tells one answer
+  // otherwise. It cannot prove where the saved notice belongs, so the original
+  // turns must remain together.
   const olderTurns = [1, 2].map(i => ({
     id: turnId(`old-${i}`), status: 'completed' as const, items: [
       { id: itemId(`old-question-${i}`), type: 'userMessage' as const, content: [{ type: 'text' as const, text: 'repeat' }] },
@@ -352,7 +353,7 @@ test('after a relaunch a replay that disagrees leaves the saved turns, and a new
   host.register(runtime); await host.start()
   t.after(() => host.dispose().catch(() => {}))
   const replay: Session = { ...saved, turns: olderTurns.map(turn => ({ ...turn,
-    id: turnId(`replay-${turn.id}`), items: turn.items.map(item => ({ ...item, id: itemId(`replay-${item.id}`) })) })) }
+    id: turnId(`replay-${turn.id}`), items: turn.items.map(item => ({ ...item, id: itemId(`replay-${item.id}`), ...(item.id === 'old-answer-2' ? { text: 'told otherwise' } : {}) })) })) }
   runtime.readSession = async () => {
     runtime.emit({ type: 'session/started', session: replay })
     return replay

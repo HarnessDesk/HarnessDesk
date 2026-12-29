@@ -7,7 +7,7 @@ import { COMPACTION_NOTICE, itemId, sessionId, turnId, type AgentItem, type Sess
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { TranscriptDatabase } from '../src/transcript-database.js'
-import { adoptNativeReplay } from '../src/adopt-replay.js'
+import { adoptNativeReplay, needsJoining } from '../src/adopt-replay.js'
 import { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 
@@ -148,6 +148,49 @@ test('whatever the two histories are, nothing written is missing, nothing is the
   }
 })
 
+test('a standing order the agent never got does not stand in for the ask that has its number there', () => {
+  const order = (id: string): AgentItem => ({ id: itemId(id), type: 'notice', kind: 'agentBrief', text: 'Standing order: do the review' })
+  const start = turn('turn-1', [ask('turn-1-user', 'first'), answer('a1', 'one')])
+  const record = [turn('turn-1', [ask('turn-1-user', 'first'), answer('b1', 'one')]), turn('turn-2', [ask('turn-2-user', 'my question'), answer('b2', 'my answer')])]
+  assert.deepEqual(words(joined(record, [start, turn('turn-2', [order('turn-2-user')]), turn('turn-r-2', [ask('turn-r-2-user', 'my question'), answer('a2', 'my answer')])])),
+    ['first', 'one', 'notice: Standing order: do the review', 'my question', 'my answer'])
+  // An ask typed in the agent's own window has that number: it is shown, and the order stays too.
+  const held = [start, turn('turn-2', [order('turn-2-user')])]
+  assert.ok(needsJoining({ ...base(), turns: record }, { turns: held }), 'nothing disagrees, and the ask would still be lost')
+  assert.deepEqual(words(joined(record, held)), ['first', 'one', 'notice: Standing order: do the review', 'my question', 'my answer'])
+  // What the desk saw the agent do for the order stays under it.
+  assert.deepEqual(words(joined(record, [start, turn('turn-2', [order('turn-2-user'), answer('a2', 'did it')])])), ['first', 'one', 'notice: Standing order: do the review', 'did it', 'my question', 'my answer'])
+  // Where the agent did get it, it comes back as an ask in the same words, and stays the order.
+  const got = [record[0]!, turn('turn-2', [ask('turn-2-user', 'Standing order: do the review'), answer('b2', 'did it')])]
+  assert.deepEqual(words(joined(got, held)), ['first', 'one', 'notice: Standing order: do the review', 'did it'])
+})
+
+test('two asks are not taken for one because their answers or their letters are the same', () => {
+  const start = (id: string) => turn('turn-1', [ask(`${id}1`, 'start'), answer(`${id}2`, 'ok')])
+  const both = (mine: string, theirs: string, my: string, their = my) => words(joined([start('n'), turn('turn-2', [ask('n3', theirs), answer('n4', their)])], [start('u'), turn('turn-2', [ask('u3', mine), answer('u4', my)])]))
+  const limit = 'You’ve hit your session limit · resets 11:30pm'
+  assert.deepEqual(both('delete the old exports', 'write the release notes', limit), ['start', 'ok', 'delete the old exports', limit, 'write the release notes', limit])
+  assert.deepEqual(both('is a < b', 'is a > b', 'No.', 'Yes.'), ['start', 'ok', 'is a < b', 'No.', 'is a > b', 'Yes.'])
+  assert.deepEqual(both('is 1.5 enough?', 'is 15 enough?', 'No.', 'Yes.'), ['start', 'ok', 'is 1.5 enough?', 'No.', 'is 15 enough?', 'Yes.'])
+})
+
+test('a turn known by its long answer stays one turn when the agent says more later', () => {
+  const long = 'The review found nothing that stops the release. '.repeat(6).trim()
+  const held = [turn('turn-1', [ask('u1', '/review'), answer('a1', long)])]
+  const record = [turn('turn-1', [ask('n1', 'Review the change on this branch.'), answer('b1', long)])]
+  const first = joined(record, held)
+  assert.deepEqual(words(first), ['/review', long])
+  assert.deepEqual(words(joined([turn('turn-1', [...record[0]!.items, answer('b2', 'And a report.')])], [...first])), ['/review', long, 'And a report.'])
+})
+
+test('two long chats with nothing in common are joined without holding up the desk', () => {
+  const long = (side: string) => Array.from({ length: 1_000 }, (_, i) => turn(`turn-${i + 1}`, [ask(`${side}u${i}`, `${side} ${i} ${'the quick “brown” fox jumps over it, again. '.repeat(20)}`), answer(`${side}a${i}`, `${side} answer ${i}`)]))
+  const record = long('r'), held = long('h'), began = performance.now()
+  assert.equal(adoptNativeReplay({ ...base(), turns: record }, { turns: held })?.turns.length, 2_000)
+  // It took 51 s; well under one now.
+  assert.ok(performance.now() - began < 10_000)
+})
+
 const hosts = new WeakMap<TestContext, Host[]>()
 async function makeHost(t: TestContext, dir: string, runtime: FakeRuntime): Promise<Host> {
   const host = new Host({ logger: silent, state: new StateStore(join(dir, 'state.json')), builtinAgents: dir, catalogRefreshMs: 0, idleStopMs: 0 })
@@ -230,4 +273,61 @@ for (const announces of [true, false]) test(`a message the complete record lacks
   assert.deepEqual(words(read.turns), ['first', 'one', 'never reached the agent'])
   await after.dispose()
   assert.deepEqual(words(stored(dir, sid)), ['first', 'one', 'never reached the agent'])
+})
+
+test('a turn that starts while the record is read costs nothing the desk holds', async t => {
+  const dir = await scratch(t), sid = sessionId('meanwhile')
+  const first = make(true), before = await makeHost(t, dir, first)
+  const start: Session = { ...new FakeSession(first, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
+  const known = turn('turn-1', [ask('turn-1-user', 'first'), answer('a1', 'one')])
+  first.emit({ type: 'session/started', session: { ...start, turns: [known, turn('turn-2', [ask('turn-2-user', 'only on the desk'), answer('a2', 'saw this')])] } })
+  await before.dispose()
+  const next = make(true), host = await makeHost(t, dir, next), runtime = next.info.id
+  let answerRead = (): void => {}
+  const slow = new Promise<void>(resolve => { answerRead = resolve })
+  let reads = 0
+  next.readSession = async () => { if (++reads === 1) await slow; return structuredClone({ ...start, turns: [known] }) }
+  const reading = host.call('session/read', { runtime, sessionId: sid }) as Promise<Session>
+  while (reads === 0) await new Promise(resolve => setTimeout(resolve, 5))
+  await host.call('session/resume', { runtime, sessionId: sid })
+  const third = turn('turn-r-2', [ask('turn-r-2-user', 'third'), answer('a3', 'done')])
+  next.emit({ type: 'turn/started', sessionId: sid, turn: { ...third, status: 'inProgress', items: [third.items[0]!] } })
+  answerRead()
+  const shown = ['first', 'one', 'only on the desk', 'saw this', 'third']
+  assert.deepEqual(words((await reading).turns), shown)
+  // The agent announces the chat again while the turn goes on.
+  next.emit({ type: 'session/started', session: structuredClone({ ...start, turns: [known, { ...third, status: 'inProgress', items: [third.items[0]!] }] }) })
+  assert.deepEqual(words(host.registry.get(runtime, sid)!.session.turns), shown)
+  next.emit({ type: 'item/completed', sessionId: sid, turnId: third.id, item: third.items[1]! })
+  next.emit({ type: 'turn/completed', sessionId: sid, turn: third })
+  await host.dispose()
+  assert.deepEqual(words(stored(dir, sid)), [...shown, 'done'])
+})
+
+test('two histories too long to compare keep the desk\'s copy, and the chat says so', async t => {
+  const dir = await scratch(t), sid = sessionId('too-long'), size = 3_001
+  const first = make(true), before = await makeHost(t, dir, first)
+  const start: Session = { ...new FakeSession(first, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
+  const many = (side: string) => Array.from({ length: size }, (_, i) => turn(`${side}${i}`, [ask(`${side}u${i}`, `${side} ask ${i}`)]))
+  first.emit({ type: 'session/started', session: { ...start, turns: many('desk') } })
+  await before.dispose()
+  const next = make(true), after = await makeHost(t, dir, next)
+  // Slow enough that nothing of the desk's copy is still waiting to be saved.
+  next.readSession = async () => { await new Promise(resolve => setTimeout(resolve, 2_000)); return { ...start, turns: many('agent') } }
+  const read = await after.call('session/read', { runtime: next.info.id, sessionId: sid }) as Session
+  const expected = [...words(many('desk')), `notice: ${DIFFERS}`]
+  assert.deepEqual(words(read.turns), expected)
+  await after.dispose()
+  assert.deepEqual(words(stored(dir, sid)), expected)
+})
+
+test('a record that differs in its timings only is not said to be different', async t => {
+  const dir = await scratch(t), runtime = make(false), host = await makeHost(t, dir, runtime)
+  const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: dir } }) as Session
+  const done = turn('t1', [ask('u1', 'first'), { ...command('c1', 'ls'), durationMs: 12, completedAt: 5 } as AgentItem, answer('a1', 'one')])
+  say(runtime, created.id, done)
+  runtime.emit({ type: 'session/started', session: { ...created, itemsLoaded: true, turns: [turn('t1', [ask('u1', 'first'), command('c1', 'ls'), answer('a1', 'one')])] } })
+  assert.deepEqual(words(host.registry.get(created.runtime, created.id)!.session.turns), ['first', '$ ls', 'one'])
+  await host.dispose()
+  assert.deepEqual(words(stored(dir, created.id)), ['first', '$ ls', 'one'])
 })
