@@ -1266,6 +1266,26 @@ test('a command with something in it that nobody sees is allowed on the computer
   assert.match(assessApproval(command(`bash\u200b -lc 'ls src'`), CWD, ctx)!.turn.command, /^bash\u2039U\+200B\u203a -lc/)
 })
 
+test('a tool call with something in it that nobody sees is allowed on the computer only, and shown with that by its number', () => {
+  const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
+  const call = (args: string, over: { server?: string; tool?: string; reason?: string } = {}) => assessApproval({ id: approvalId('tool-1'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'tool', summary: 'Run the build tool',
+    ...(over.reason ? { reason: over.reason } : {}), options: [allow, deny], facts: [{ label: 'Server', value: over.server ?? 'files' }, { label: 'Tool', value: over.tool ?? 'read' }, { label: 'Arguments', value: args }] }, CWD, ctx)!
+  const cut = '\n(cut short: review it on the desk)', card = (args: string, server = 'files', tool = 'read') => `Server: ${server}\nTool: ${tool}\nArguments: ${args}`
+  for (const [one, shown] of [
+    [call('path: "src/\u202est.a"'), card('path: "src/\u2039U+202E\u203ast.a"')], [call('path: "a\u200b.ts"\nmode: "read"'), card('path: "a\u2039U+200B\u203a.ts"\nmode: "read"')], [call('path: "a.ts"\rpath: "b.ts"'), card('path: "a.ts"\u2039U+000D\u203apath: "b.ts"')],
+    [call('path: "a\u200db"'), card('path: "a\u2039U+200D\u203ab"')], [call('path: "a.ts"', { server: 'fi\u200bles' }), card('path: "a.ts"', 'fi\u2039U+200B\u203ales')], [call('path: "a.ts"', { tool: 're\u2060ad' }), card('path: "a.ts"', 'files', 're\u2039U+2060\u203aad')],
+  ] as const) assert.deepEqual([one.turn.command, one.readable, one.turn.allowAtDesk, one.turn.highRisk], [shown + cut, false, true, true], JSON.stringify(shown))
+  const why = call('path: "a.ts"', { reason: 'Needs\u202e it' })
+  assert.deepEqual([why.readable, why.turn.command, why.turn.why], [false, card('path: "a.ts"') + cut, 'Needs\u2039U+202E\u203a it'])
+  // What is hidden stays hidden, and a very long run of such characters does not make the card long.
+  for (const one of [call('key: "sk-abcdef\u200bghijklmnop"'), call('path: "/ho\u200bme/dev/a.md"')]) assert.deepEqual([one.readable, one.turn.command], [false, 'Review the tool details on the desk.'])
+  for (const one of [call(`path: "a${'\u200b'.repeat(50_000)}.ts"`), assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: `Read a${'\u200b'.repeat(50_000)}.ts`, options: [allow, deny] }, CWD, ctx)!]) assert.deepEqual([one.readable, one.turn.command.length < 300], [false, true])
+  // A line break written as `\n` inside a value, the lines of several values, and a joined picture are seen.
+  for (const args of [String.raw`text: "one\ntwo\r\nthree"`, 'path: "a.ts"\nmode: "read"', 'text: "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}"', 'text: "\u{1f469}\u{1f3fd}\u200d\u{1f4bb} and \u2764\ufe0f\u200d\u{1f525}"', 'text: "\u{1f3f3}\ufe0f\u200d\u{1f308}"']) {
+    assert.deepEqual([call(args).turn.command, call(args).readable, call(args).turn.allowAtDesk], [card(args), true, undefined], args)
+  }
+})
+
 test('a phone reads the command a conversation would serve, and can allow that one start', async () => {
   const server = (value: string): Approval => ({
     id: approvalId('ap-1'), sessionId: SID, requestedAt: 1, type: 'permission', gateway: true,

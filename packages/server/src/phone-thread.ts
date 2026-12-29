@@ -826,6 +826,8 @@ const placed = (text: string, cwd: string | null | undefined, home: string | nul
   return path ? said.replace(new RegExp(`${BEFORE_PATH}${path.split(/[\\/]/).map(escaped).join(String.raw`[/\\]`)}${AFTER_PATH}`, flags), to) : said
 }, text)
 
+/** The longest text shown with such numbers in it: a long run of them would push the rest off the card. */
+const UNSEEN_SHOWN = 2_000
 const withoutNumbers = (shown: string): string => shown.replace(/\u2039U\+[0-9A-F]{4,6}\u203a/g, '')
 
 /**
@@ -834,7 +836,7 @@ const withoutNumbers = (shown: string): string => shown.replace(/\u2039U\+[0-9A-
  */
 const withUnseen = (text: string, clean: (text: string) => string, place: (text: string) => string = said => said): string => {
   const bare = withoutUnseen(text), said = clean(bare), shown = place(unseenByNumber(text))
-  return withoutNumbers(shown) === said ? shown : said
+  return shown.length <= UNSEEN_SHOWN && withoutNumbers(shown) === said ? shown : said
 }
 /** Whether a path in it has the name of the person's own folder. */
 const namesHome = (text: string, home: string | null): boolean => {
@@ -857,18 +859,21 @@ const namedLine = (given: string, cwd: string | null | undefined, home: string |
   return { line: hasSecret(text) ? shownCommand({ text: '', whole: false }) : scrubStrict(said, 200), whole: false }
 }
 
+/** A text of several lines, with `change` made between its own line ends and tabs, which are read as they are. */
+const betweenLines = (text: string, change: (part: string) => string): string =>
+  text.replace(/\r\n/g, '\n').split(/([\n\t])/).map((part, at) => at % 2 ? part : change(part)).join('')
+
 /**
  * A command to approve, whose own line ends and tabs are read as they are. With anything else in it that nobody sees, or
  * that makes a line read as another one, it is not whole: it is read without that first, as a sentence is, and shown
  * with it by its number.
  */
 const commandToApprove = (command: string, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): ReturnType<typeof commandForApproval> => {
-  const between = (change: (part: string) => string): string => command.replace(/\r\n/g, '\n').split(/([\n\t])/).map((part, at) => at % 2 ? part : change(part)).join('')
-  const bare = between(withoutUnseen)
-  if (bare === between(part => part)) return commandForApproval(command, cwd, home, hasSecret)
+  const bare = betweenLines(command, withoutUnseen)
+  if (bare === betweenLines(command, part => part)) return commandForApproval(command, cwd, home, hasSecret)
   const view = commandForApproval(bare, cwd, home, hasSecret)
   if (!view.whole) return view
-  const marked = commandForApproval(between(unseenByNumber), cwd, home, hasSecret), read = withoutNumbers(marked.text)
+  const marked = commandForApproval(betweenLines(command, unseenByNumber), cwd, home, hasSecret), read = withoutNumbers(marked.text)
   // One in the shell's own name keeps the line from being read as a shell's: it is shown as it came, without a home folder in it.
   return { text: read === view.text || marked.whole && !namesHome(read, home) ? marked.text : view.text, whole: false }
 }
@@ -945,18 +950,27 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     highRisk = true
   } else if (approval.type === 'permission' && approval.asks === 'tool') {
     title = TOOL_APPROVAL_TITLE
-    const facts = approval.facts ?? []
-    const details = facts.map(fact => `${fact.label}: ${fact.value}`).join('\n')
-    const reason = approval.reason ?? ''
+    // Read without what nobody sees in it. With such a character it is shown by its number, and decided on the desk.
+    const given = [...(approval.facts ?? []).flatMap(fact => [fact.label, fact.value]), approval.reason ?? '']
+    const unseen = given.some(text => betweenLines(text, withoutUnseen) !== betweenLines(text, part => part))
+    const as = (change: (part: string) => string) => {
+      const clean = (text: string): string => unseen ? betweenLines(text, change) : text
+      const facts = (approval.facts ?? []).map(fact => ({ ...fact, label: clean(fact.label), value: clean(fact.value) }))
+      return { facts, details: facts.map(fact => `${fact.label}: ${fact.value}`).join('\n'), reason: clean(approval.reason ?? '') }
+    }
+    const { facts, details, reason } = as(withoutUnseen)
     const whole = [details, reason].filter(Boolean).join('\n')
     // As with a command, the same assessment is used to draw the card and to take its answer.
     const [server, tool, args] = facts
-    readable = facts.length === 3 && server?.label === 'Server' && tool?.label === 'Tool' && args?.label === 'Arguments' &&
+    const fits = facts.length === 3 && server?.label === 'Server' && tool?.label === 'Tool' && args?.label === 'Arguments' &&
       /^[\w.-]+$/.test(server.value) && /^[\w.-]+$/.test(tool.value) && !!args.value &&
       facts.every(fact => fact.full === undefined) && whole.length <= TOOL_APPROVAL_LIMIT &&
       !TOOL_LOCAL_PATH.test(whole) && !hasSecret(whole) && scrubTextStrict(whole, TOOL_APPROVAL_LIMIT) === whole
-    command = readable ? details : 'Review the tool details on the desk.'
-    why = readable ? reason : ''
+    readable = fits && !unseen
+    const numbered = unseen ? as(unseenByNumber) : null
+    const shown = numbered && numbered.details.length + numbered.reason.length <= UNSEEN_SHOWN ? numbered : { details, reason }
+    command = readable ? details : fits ? `${shown.details}\n${CUT_SHORT}` : 'Review the tool details on the desk.'
+    why = fits ? shown.reason : ''
     highRisk = true
   } else if (approval.type === 'fileChange') {
     title = `Change ${plural(approval.changes.length, 'file')}`
