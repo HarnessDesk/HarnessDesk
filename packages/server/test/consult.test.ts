@@ -333,6 +333,26 @@ test('a timed-out open lets the runtime’s other conversations through one clea
   await whenChanged(a.d, () => (a.d.host.registry.get('holdfake' as never, late.id) === undefined ? true : null), 'the late consult is discarded')
 })
 
+test('a message set for later in a chat started while a consult opens is on the disk once the chat is', E2E, async (t) => {
+  const a = await asking(t)
+  answerWith(a.holds, '4')
+  let open!: () => void
+  a.holds.createGate = new Promise<void>((resolve) => { open = resolve })
+  const pending = a.d.host.consultPlane.ask({ agent: 'holdfake', question: 'q', context: null }, a.caller)
+  await whenChanged(a.d, () => (a.holds.createOptions.length > 0 ? true : null), 'the consult is opening')
+  a.holds.createGate = null
+  const { id } = await a.d.host.call('session/create', { runtime: 'holdfake' as never, options: { cwd: a.holds.createOptions[0]!.cwd } })
+  await a.d.host.call('turn/queue', { runtime: 'holdfake' as never, sessionId: id, sendAt: Date.now() + 3_600_000, input: [{ type: 'text', text: 'for later' }] })
+  const database = new DatabaseSync(join(a.d.stateDir, 'sessions.sqlite'), { readOnly: true })
+  t.after(() => database.close())
+  const kept = (): boolean => database.prepare('SELECT queue FROM paused_replies WHERE runtime=? AND id=?').get('holdfake', String(id)) !== undefined
+  assert.equal(kept(), false, 'the chat has no row to keep it with while the consult opens')
+  open()
+  await pending
+  // The row is written within a second of the opening's end. Nothing touches the queue meanwhile.
+  await until(() => kept() || null, 'the message is on the disk', 10_000)
+})
+
 const admitRead = (a: Asking, runtime: string, sessionId: string) => a.d.host.ceilingGate.admit({
   startedAt: Date.now(), tool: 'board_read', args: undefined, needs: 'read', scope: { runtime: runtime as never, sessionId: sessionId as never }, quiet: true,
 })

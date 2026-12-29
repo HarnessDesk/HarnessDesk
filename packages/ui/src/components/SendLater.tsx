@@ -12,8 +12,9 @@ import { ClockIcon } from './Icons'
  * sends it when the conversation can take it; until it goes it waits in the
  * queue strip like any queued message, editable and cancellable.
  *
- * The queue lives in the host's memory, so the one line here says what that
- * means for a person: the message goes only if HarnessDesk is running then.
+ * The host keeps it over a quit, but nobody is there to send it while the app
+ * is closed, so the one line here says it: the message goes only if
+ * HarnessDesk is running then. Past its time it waits for the person.
  */
 export const SendLater = ({ onSchedule, disabled = false }: { onSchedule(sendAt: number): void; disabled?: boolean }) => {
   const [picking, setPicking] = useState(false)

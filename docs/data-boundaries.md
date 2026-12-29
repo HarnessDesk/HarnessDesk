@@ -147,6 +147,15 @@ then goes to that agent's vendor (see [Vendor clouds](#vendor-clouds--already-ha
 this is on by default and is turned off with **Use other agents too** in
 Settings › Permissions.
 
+Messages that wait in a conversation (behind a turn, held, or set for later) are
+kept in `sessions.sqlite` in the desk's home from the moment they are queued:
+their words and what they carry, a pasted picture whole, the time they are set
+for, why they are held, and the id of the paired device a message came from.
+Nothing typed and not yet sent is in it. A message leaves the file as it goes to
+the agent, or is removed or discarded, and with its conversation when that is
+removed. The three daily copies of that file hold what waited when each was made,
+until newer copies take their place. None of it leaves the computer by this.
+
 `harnessdesk mcp` speaks only to the assistant that started it, over standard
 input and output, and to the desk's local socket. It makes no network request.
 What you allow is what it can hand that assistant, and what an assistant reads

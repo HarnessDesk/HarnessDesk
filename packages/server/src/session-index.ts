@@ -210,8 +210,8 @@ const summaryWithCost = (row: Row): { summary: SessionSummary; cost: number | nu
 export const phoneCursorOf = (summary: Pick<SessionSummary, 'runtime' | 'id' | 'updatedAt' | 'lastCompletedAt'>, archived: boolean): string =>
   sessionIndexCursorOf({ updatedAt: lastActivity(summary), runtime: summary.runtime, id: summary.id }, archived ? 'only' : 'exclude')
 
-const savedPausedQueue = shape({
-  status: literalUnion('paused'),
+const savedQueue = shape({
+  status: literalUnion('paused', 'waiting'),
   reason: optionalNullable(isString),
   unconfirmedSend: optional(isBoolean),
   messages: arrayOf(shape({
@@ -227,6 +227,10 @@ const savedPausedQueue = shape({
   })),
   held: optional(arrayOf(shape({ id: isString, sender: optional(isString) }))),
 })
+/** A picture longer than this is written once, beside its queue: a queue is written at each change of it. */
+const LARGE_PICTURE = 16_384
+const PICTURE_KEY = 'kept:'
+
 /** A reply a paired device sent, and which one: it alone may answer for it after a restart. */
 export interface HeldReply { readonly id: string; readonly sender?: string }
 
@@ -249,6 +253,9 @@ export class SessionIndex {
     this.#db.exec(`CREATE TABLE IF NOT EXISTS paused_replies (
       runtime TEXT NOT NULL, id TEXT NOT NULL, queue TEXT NOT NULL, PRIMARY KEY(runtime,id),
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS paused_pictures (
+      runtime TEXT NOT NULL, id TEXT NOT NULL, key TEXT NOT NULL, url TEXT NOT NULL, PRIMARY KEY(runtime,id,key),
+      FOREIGN KEY(runtime,id) REFERENCES paused_replies(runtime,id) ON DELETE CASCADE)`)
     this.#db.exec(`CREATE TABLE IF NOT EXISTS reverted_turns (
       runtime TEXT NOT NULL, id TEXT NOT NULL, turn TEXT NOT NULL, PRIMARY KEY(runtime,id,turn),
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
@@ -1029,26 +1036,67 @@ export class SessionIndex {
   together<T>(write: () => T): T { return this.#transaction(write) }
 
   /**
-   * Keep a person's held replies with their conversation. A queue that waits stays in memory: the host holds it as it ends
-   * (`#keepWaitingReplies`). `held` names those a device sent.
+   * Keep a person's waiting replies with their conversation (the host's `#saveReplies` says which). `held` names those a
+   * device sent. A version that kept only held queues leaves one that waits alone: it reads no row but a `paused` one.
    */
-  savePausedReplies(runtime: RuntimeId, id: SessionId, queue: SessionQueue, held: readonly HeldReply[] = []): void {
-    if (queue.status === 'paused' && queue.messages.length > 0) {
-      this.#db.prepare(`INSERT INTO paused_replies(runtime,id,queue) VALUES(?,?,?)
-        ON CONFLICT(runtime,id) DO UPDATE SET queue=excluded.queue`).run(runtime, id, JSON.stringify(held.length > 0 ? { ...queue, held } : queue))
-    } else {
+  saveReplies(runtime: RuntimeId, id: SessionId, queue: SessionQueue, held: readonly HeldReply[] = []): void {
+    if (queue.messages.length === 0) {
       this.#db.prepare('DELETE FROM paused_replies WHERE runtime=? AND id=?').run(runtime, id)
+      return
+    }
+    // `rev` counts every change of a message, so a picture under its key never changes.
+    const pictures = new Map<string, string>()
+    const messages = queue.messages.map(message => ({ ...message, input: message.input.map((part, at) => {
+      if (part.type !== 'image' || part.url.length <= LARGE_PICTURE) return part
+      const key = `${PICTURE_KEY}${message.id}:${message.rev ?? 0}:${at}`
+      pictures.set(key, part.url)
+      return { ...part, url: key }
+    }) }))
+    const kept = { ...queue, messages, ...(held.length > 0 ? { held } : {}) }
+    // A savepoint, because a quit writes every queue in one transaction (`together`).
+    this.#db.exec('SAVEPOINT replies')
+    try {
+      this.#db.prepare(`INSERT INTO paused_replies(runtime,id,queue) VALUES(?,?,?)
+        ON CONFLICT(runtime,id) DO UPDATE SET queue=excluded.queue`)
+        // Under a name of its own: a version that knows no pictures beside a queue reads none here, and leaves it alone.
+        .run(runtime, id, JSON.stringify(pictures.size > 0 ? { withPictures: kept } : kept))
+      const known = this.#db.prepare('SELECT key FROM paused_pictures WHERE runtime=? AND id=?').all(runtime, id).map(row => String(row['key']))
+      for (const key of known) if (!pictures.delete(key)) this.#db.prepare('DELETE FROM paused_pictures WHERE runtime=? AND id=? AND key=?').run(runtime, id, key)
+      for (const [key, url] of pictures) this.#db.prepare('INSERT INTO paused_pictures(runtime,id,key,url) VALUES(?,?,?,?)').run(runtime, id, key, url)
+      this.#db.exec('RELEASE replies')
+    } catch (error) {
+      this.#db.exec('ROLLBACK TO replies; RELEASE replies')
+      throw error
     }
   }
 
-  pausedReplies(): { runtime: RuntimeId; id: SessionId; queue: SessionQueue; held: readonly HeldReply[] }[] {
+  /** A kept queue with its pictures in their places again. One whose picture is gone is damaged. */
+  #withPictures(runtime: RuntimeId, id: SessionId, stored: unknown): unknown {
+    const kept = (stored as { readonly withPictures?: SessionQueue } | null)?.withPictures
+    if (!kept) return stored
+    const urls = new Map(this.#db.prepare('SELECT key,url FROM paused_pictures WHERE runtime=? AND id=?').all(runtime, id)
+      .map(row => [String(row['key']), String(row['url'])]))
+    return { ...kept, messages: kept.messages.map(message => ({ ...message, input: message.input.map(part => {
+      if (part.type !== 'image' || !part.url.startsWith(PICTURE_KEY)) return part
+      const url = urls.get(part.url)
+      if (url === undefined) throw new Error('A picture of a waiting reply is missing.')
+      return { ...part, url }
+    }) })) }
+  }
+
+  /** What is kept, for a start to put back. A conversation that was removed took its replies with it. */
+  savedReplies(): { runtime: RuntimeId; id: SessionId; queue: SessionQueue; held: readonly HeldReply[] }[] {
+    try {
+      this.#db.exec(`DELETE FROM paused_replies WHERE EXISTS(SELECT 1 FROM sessions s
+        WHERE s.runtime=paused_replies.runtime AND s.id=paused_replies.id AND s.removed_at IS NOT NULL)`)
+    } catch { /* Not read below either way; the next start takes them away. */ }
     const rows = this.#db.prepare(`SELECT p.runtime,p.id,p.queue FROM paused_replies p
       JOIN sessions s ON s.runtime=p.runtime AND s.id=p.id WHERE s.removed_at IS NULL`).all() as
       { runtime: RuntimeId; id: SessionId; queue: string }[]
     return rows.flatMap(({ runtime, id, queue }) => {
       try {
-        const raw: unknown = JSON.parse(queue)
-        const checked = tryParse(savedPausedQueue, raw)
+        const raw = this.#withPictures(runtime, id, JSON.parse(queue))
+        const checked = tryParse(savedQueue, raw)
         if (checked.ok && checked.value.unconfirmedSend !== false && checked.value.messages.length > 0 &&
             checked.value.messages.every(message => message.person && message.fixed === undefined)) {
           const { held = [], ...queue } = raw as SessionQueue & { held?: readonly HeldReply[] }

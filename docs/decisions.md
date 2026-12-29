@@ -13681,6 +13681,18 @@ A person pressed Stop on a phone. In the second it took to arrive the turn ended
 
 **The rule:** a control that acts on something that can be replaced sends which one it was for, and the desk does nothing when that one is gone.
 
+## A message set for later goes by itself after a restart too — 2026-12-29
+
+The rule was that nothing goes by itself after the host has started again: a message that fires late is worse than one that waits. A message set for tomorrow at nine was held in memory only, so a quit, or a restart to update, lost it and nothing said so. This turns the rule round on purpose, for one case.
+
+- **The time is the person's own word.** A reply that waits for a turn has no moment of its own, and after a restart nobody knows when its turn would have ended. One with a time does. While that is ahead, waiting for it is what the person asked for, whether the app was closed in between or not.
+- **Late is held, even by a minute.** Once the time has passed with the app closed, only the person can say that the message is still wanted. A computer that slept over the time is another case and stays as it was: the desk was running, and sends within a minute of waking.
+- **One that a device sent waits for the person.** What the device might do was checked by the desk that ran then.
+- **Off the disk first, then to the agent.** Kept messages could be sent twice: once now, and once by the next start. So the disk lets go of a message before the agent gets it, and when the disk refuses, the message is held and not sent. A message held for no good reason costs a press. One sent twice can do work twice.
+- **Rejected:** a mark that says "sent" beside the message, written afterwards. A crash between the two is the case that matters, and there the mark is missing.
+
+**The rule:** after a start only a message whose own time is still ahead goes by itself, and no message goes while the disk still says that it waits.
+
 ## Work that outlives a turn is work — 2026-12-29
 
 A dev server, a long test run or a sub-agent goes on after the turn that started it, in the agent's own process. The desk ends that process by itself to ask about models each half-hour, for a new install, for a changed key and after a quiet spell, and it counted only a turn as busy. So the work ended, its row went, and its report never came.
