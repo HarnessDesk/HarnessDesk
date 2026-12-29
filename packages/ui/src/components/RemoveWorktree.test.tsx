@@ -172,6 +172,7 @@ it('names what git ignores before it deletes the folder, and tells a file from a
     files: [],
     ignored: ['.env', 'node_modules/'],
     ignoredCount: 2,
+    rebuildable: ['node_modules/'],
   })
 
   const text = document.body.textContent ?? ''
@@ -186,6 +187,34 @@ it('names what git ignores before it deletes the folder, and tells a file from a
   expect(text).toContain('Nothing uncommitted.')
   await act(async () => button('Remove worktree')!.click())
   expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, false, 'reviewed')
+})
+
+const ignoredHere = (more: Partial<HostResult<'worktree/changes'>>) =>
+  rig({ modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0, ...more })
+
+it('never says that a folder can be built again only because it is one', async () => {
+  await ignoredHere({ ignored: ['data/', 'uploads/', 'node_modules/'], ignoredCount: 3, rebuildable: ['node_modules/'] })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('data/, uploads/ are not in git, so nothing can put them back')
+  expect(text).toContain('node_modules/ can be built again')
+  expect(text.indexOf('are not in git')).toBeLessThan(text.indexOf('can be built again'))
+})
+
+it('names a file of the person’s own inside a build folder, and does not call that folder rebuildable', async () => {
+  await ignoredHere({ ignored: ['dist/', 'node_modules/'], ignoredCount: 2, rebuildable: ['node_modules/'], ownInside: ['dist/notes.txt'] })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('This also deletes 1 file and 2 folders git ignores here')
+  expect(text).toContain('dist/notes.txt, dist/ are not in git')
+  expect(text).toMatch(/\. node_modules\/ can be built again/)
+})
+
+it('calls nothing rebuildable when the computer did not tell', async () => {
+  await ignoredHere({ ignored: ['.env', 'node_modules/', 'uploads/'], ignoredCount: 3 })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('.env, node_modules/, uploads/ are not in git')
+  expect(text).toContain('could not tell')
+  expect(text).not.toContain('can be built again')
+  expect(button('Remove worktree')?.disabled).toBe(false)
 })
 
 it('says nothing about ignored files when git ignores nothing here', async () => {

@@ -1089,6 +1089,62 @@ test('what git ignores is named before the folder goes, and a file is told from 
   await assert.rejects(() => stat(join(wt.path, '.env')))
 })
 
+/** A worktree whose project has a package, with these files put beside it. All of them are ignored. */
+const withIgnored = async (t: Parameters<typeof fixture>[0], files: readonly string[]) => {
+  const { repo, worktrees } = await fixture(t)
+  const wt = await worktrees.create(repo, { name: 'ignored-work' })
+  await writeFile(join(wt.path, 'package.json'), '{}\n')
+  await writeFile(join(wt.path, '.gitignore'), '.env\nnode_modules/\ndist/\nuploads/\ndata/\n')
+  await git(wt.path, 'add', '-A')
+  await git(wt.path, 'commit', '-q', '-m', 'ignore them')
+  for (const file of files) {
+    await mkdir(dirname(join(wt.path, file)), { recursive: true })
+    await writeFile(join(wt.path, file), 'made here\n')
+  }
+  return { path: wt.path, worktrees }
+}
+
+test('before the folder goes, only packages and build output are said to be made again', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['node_modules/pkg/index.js', 'uploads/photo.png', 'data/records.csv', 'dist/index.js'])
+  const asked = await worktrees.changes(path, undefined, { toAsk: true })
+  assert.deepEqual([...asked.rebuildable ?? []].sort(), ['dist/', 'node_modules/'])
+  assert.deepEqual([...asked.ignored.slice(0, 2)].sort(), ['data/', 'uploads/'], 'what is only here comes first')
+  assert.equal(asked.ignoredCount, 4)
+  assert.equal((await worktrees.changes(path)).rebuildable, undefined, 'nobody is asked, so nothing is looked at')
+})
+
+test('a file of the person’s own in a build folder is named, and the folder is not said to be made again', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['node_modules/pkg/index.js', 'dist/index.js', 'dist/notes.txt'])
+  const asked = await worktrees.changes(path, undefined, { toAsk: true })
+  assert.deepEqual(asked.rebuildable, ['node_modules/'])
+  assert.deepEqual(asked.ownInside, ['dist/notes.txt'])
+})
+
+test('what is only here is named though the list of what git ignores is cut', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['uploads/photo.png'])
+  const many = Array.from({ length: 60 }, (_, at) => `packages/p${String(at).padStart(2, '0')}`)
+  for (const folder of many) {
+    await mkdir(join(path, folder, 'dist'), { recursive: true })
+    await writeFile(join(path, folder, 'package.json'), '{}\n')
+    await writeFile(join(path, folder, 'dist', 'index.js'), '1\n')
+  }
+  await git(path, 'add', '-A')
+  await git(path, 'commit', '-q', '-m', 'packages')
+  const asked = await worktrees.changes(path, undefined, { toAsk: true })
+  assert.equal(asked.ignored[0], 'uploads/')
+  assert.equal(asked.ignoredCount, 61)
+  assert.ok(asked.ignored.length < 61)
+  assert.ok(asked.rebuildable?.every(entry => asked.ignored.includes(entry)))
+})
+
+test('when it cannot be told in time, nothing is said to be made again', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['node_modules/pkg/index.js', 'uploads/photo.png'])
+  const asked = await worktrees.changes(path, undefined, { toAsk: true, deadlineMs: 0 })
+  assert.equal(asked.rebuildable, undefined)
+  assert.equal(asked.ownInside, undefined)
+  assert.deepEqual([...asked.ignored].sort(), ['node_modules/', 'uploads/'])
+})
+
 test('the removal dialog names ignored files when Git hides untracked files', async (t) => {
   const { repo, worktrees } = await fixture(t)
   const wt = await worktrees.create(repo, { name: 'local-settings' })

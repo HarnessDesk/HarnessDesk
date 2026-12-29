@@ -13039,3 +13039,11 @@ A request for approval comes up by itself, above the box a person is typing in o
 - **Declining and Cancel wait like allowing.** They answer too, and so do a question's choices. What only opens something to read or a question of its own does not answer and does not wait.
 - **What it costs.** An answer that keeps moving takes no press until it holds still: the Lead's result card in its thread, while something under it is still arriving. A card that holds still beside or below streaming words is not held up. The cards are looked at ten times a second; ten of them measured about 3 ms of work a second and no extra layout.
 - **Not covered:** the Lead's quick replies, and composer lines that are not one of the questions above (taking a chat over or handing it back, for one).
+
+## The host says what can be built again — 2026-12-28
+
+Before a worktree's folder goes, the question names what Git ignores in it. The window told what is made again from what is lost by the slash at the end of a name, so `uploads/` was said to be built again like `node_modules/`, in all three questions (Remove, Discard, Bring it back).
+
+- **The host answers, from the look a removal nobody is asked about already takes** (`worktree-contents.ts`). It goes into the folders, so it also finds a file of the person's own inside build output. The window keeps no list of names of its own.
+- **What it does not know to be made again is only here**, and comes first, also where the list is cut.
+- **Two seconds, then the careful words.** On a worktree of 1.3 GB the look took 0.3 s. When it is late, fails or is not sent, nothing is said to be built again. The removal itself is held to its own checks, as before: this only changes what is said.

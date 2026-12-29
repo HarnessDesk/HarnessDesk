@@ -754,6 +754,10 @@ export interface WorktreeChanges {
    */
   readonly ignored: readonly string[]
   readonly ignoredCount: number
+  /** For the questions before a removal: which of `ignored` the host knows to be packages or build output with nothing of the person's own in them. Absent when it could not tell, and then nothing may be said to be made again. */
+  readonly rebuildable?: readonly string[]
+  /** With `rebuildable`: files of the person's own inside folders of `ignored`, capped as that is. */
+  readonly ownInside?: readonly string[]
   /** For the questions before a removal: the commits that go with the folder, because no branch, tag or remote has them. Each is its short id and first line, at most twenty. */
   readonly commits?: readonly string[]
   /** Why it cannot be told whether such commits go, as the end of "because …". */
