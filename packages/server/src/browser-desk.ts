@@ -4,7 +4,7 @@ import {
   RUNTIME_BRAND_KEY,
   type BrowserAgent, type BrowserAgentChoice, type BrowserAllowance, type BrowserCapabilities, type BrowserDeskItem, type BrowserDeskSnapshot, type BrowserDeskTeamRun,
   type BrowserFlowPreview, type BrowserFlowSeat, type BrowserGrants, type BrowserLead, type BrowserLeadAction, type BrowserLeadCard, type BrowserLeadMessage, type BrowserLeadPlan, type BrowserLeadSchedule, type BrowserSessionsPage,
-  type BrowserThread, type BrowserTurn, type LeadStage, type LeadThreadState, type PhoneApprovalState, type PhoneModelChoice, type PhonePermissionControl,
+  type BrowserTeamRun, type BrowserThread, type BrowserTurn, type LeadStage, type LeadThreadState, type PhoneApprovalState, type PhoneModelChoice, type PhonePermissionControl,
   type PhoneProjectChoice, type PhoneQuestionCard, type PhoneQueuedReply, type PhoneSessionPermission, type PhoneStartDefaults, type PhoneTeamAsk, type PhoneTier, type PhoneWorkFileChange, type PhoneWorkQueue, type PhoneWorkStep, type UsageStandingStatus,
 } from '@harnessdesk/protocol'
 import type { Device, DeviceSurface } from '@harnessdesk/phone-link'
@@ -150,16 +150,24 @@ const thread = shape<BrowserThread>({
 
 // ------------------------------------------------------------------- a Team
 
-/** The Run as a browser already reads it, and where each thing it waits for is answered. */
+/** What only this browser is told of a Run: why it stands still, and what may be done to it from here. */
+const runAdded = shape<Omit<BrowserDeskTeamRun, keyof BrowserTeamRun>>({
+  why: maybe(str), canStop: maybe(yes), round: maybe(shape<NonNullable<BrowserDeskTeamRun['round']>>({ now: num, of: num })),
+})
+/**
+ * The Run as a browser already reads it, with that, and with the conversations it may read here: each step's own, and
+ * the one each thing the Run waits for is answered in.
+ */
 const deskTeamRun = (page: unknown): BrowserDeskTeamRun => {
-  const run = browserTeamRun(page), needs = record(page)?.['needs']
+  const run = browserTeamRun(page), from = record(page)
   // The same rows in the same order, each cut on its own: one that cannot be read is in neither.
-  const where = (Array.isArray(needs) ? needs : []).flatMap(need => { const kept = browserTeamRun({ ...record(page), needs: [need] }).needs[0]; return kept ? [{ kept, from: record(need)! }] : [] })
-  const why = str(record(page)?.['why'])
-  return { ...run, ...(why ? { why } : {}), needs: where.map(({ kept, from }) => {
-    const session = str(from['session']), request = str(from['request'])
-    return { ...kept, ...(session && request && kept.kind !== 'desk' ? { session, request } : {}) }
+  const rows = <K extends 'needs' | 'steps'>(key: K) => { const given = from?.[key]; return (Array.isArray(given) ? given : []).flatMap(row => {
+    const kept = browserTeamRun({ ...from, needs: [], steps: [], checks: [], reviews: [], [key]: [row] })[key][0] as BrowserTeamRun[K][number] | undefined
+    return kept ? [{ kept, session: str(row['session']), request: str(row['request']) }] : []
   }) }
+  return { ...run, ...runAdded(page),
+    needs: rows('needs').map(({ kept, session, request }) => ({ ...kept, ...(session && request && kept.kind !== 'desk' ? { session, request } : {}) })),
+    steps: rows('steps').map(({ kept, session }) => ({ ...kept, ...(session ? { session } : {}) })) }
 }
 
 const flowSeat = shape<BrowserFlowSeat>({ role: str, kind: word('writer', 'reviewer', 'other'), independent: maybe(yes), grant: maybe(word('read', 'edit', 'publish', 'merge')), agent: maybe(agent('runs')) })

@@ -255,6 +255,9 @@ export class PhoneFlowDoor {
   /** Whether the person lets this device start work: the one switch of all phones, or an assistant's own permission. */
   enabled(device = ''): Promise<boolean> { return this.#ports.starts.enabled(device) }
 
+  /** Whether this device is paired here and may run things now: what a stop asks, whatever the switch for starting says. */
+  mayRun(device: string): boolean { return this.#ports.paired(device) }
+
   /** What an assistant's words for the saved Flows are made with. This desk's while it runs, and told to nobody. */
   readonly #words = randomBytes(32)
 

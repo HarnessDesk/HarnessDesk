@@ -1364,10 +1364,11 @@ export interface HostMethods {
   'workspace/team/receipt': { params: { readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneStartReceipt }
   /**
    * A Team's latest Flow run as a phone reads it (`id` is the Team's): what it needs, its steps, and its checks and
-   * reviews with the commit each was made of. Every state is derived by the host from what it recorded. Read tier.
+   * reviews with the commit each was made of. Every state is derived by the host from what it recorded, and what may be
+   * done to it is said for the paired device the link names. Read tier.
    * A paired browser is answered with less, cut by name: `BrowserTeamRun`.
    */
-  'workspace/team/run/read': { params: { readonly id: string }; result: import('./phone.js').PhoneTeamRun }
+  'workspace/team/run/read': { params: { readonly id: string } & PhoneCaller; result: import('./phone.js').PhoneTeamRun }
   /** The writing seat's change against where it began, in the shape `workspace/session/changes` answers. Read tier. */
   'workspace/team/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
   /**

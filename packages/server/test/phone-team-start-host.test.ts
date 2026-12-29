@@ -262,7 +262,7 @@ test('the phone reads what the desk recorded: a failed check on the writer’s c
 })
 
 test('a phone stops a Run it can see, once per key, and the Run records the phone as the reason', async (t) => {
-  const { host, project, allow } = await desk(t)
+  const { host, project, allow, setTiers, setPaired } = await desk(t)
   await allow(true)
   const choice = (await host.call('workspace/team/flows', { project })).flows.find(flow => flow.id === 'fix-and-check')!
   const params = { project, flow: 'fix-and-check', goal: 'Fix the banner', key: KEY, ...PHONE }
@@ -270,6 +270,18 @@ test('a phone stops a Run it can see, once per key, and the Run records the phon
   const started = await host.call('workspace/team/start', params)
   await until(async () => ((await host.call('goal/read', { goal: started.id })) as GoalView).members[0], 'a seated writer')
   assert.equal((await host.call('workspace/team/run/read', { id: started.id })).state, 'running')
+  // The page says whether the device that asks may stop it: one that may run things here, and nobody the link did not name.
+  const mayStop = async (who: object = PHONE) => (await host.call('workspace/team/run/read', { id: started.id, ...who })).canStop
+  assert.equal(await mayStop(), true)
+  assert.equal(await mayStop({}), undefined)
+  setTiers(['read', 'answer'])
+  assert.equal(await mayStop(), undefined)
+  setTiers(['read', 'run'])
+  setPaired(null)
+  assert.equal(await mayStop(), undefined)
+  setPaired(1)
+  await allow(false)
+  assert.equal(await mayStop(), true, 'the switch for starting Flows says nothing about a stop')
 
   const stopKey = '0b9d4c1e-3a7f-4e2b-8c55-91d2a6f7e003'
   assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: stopKey, ...PHONE }), { state: 'stopped' })
@@ -281,6 +293,7 @@ test('a phone stops a Run it can see, once per key, and the Run records the phon
   assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: `${stopKey}-2`, ...PHONE }), { state: 'not-running' })
   const read = await host.call('workspace/team/run/read', { id: started.id })
   assert.deepEqual([read.state, read.reason], ['stopped', 'Stopped from Jane’s phone'])
+  assert.equal(await mayStop(), undefined, 'stopped already')
   // The engine marks every round of a stopped Run closed, answered or not. The writer's card was never answered,
   // so the step reads as stopped and nothing reads as ready.
   assert.ok(run.rounds.length > 0 && run.rounds.every(round => round.state === 'closed'), JSON.stringify(run.rounds))

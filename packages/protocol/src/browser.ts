@@ -7,7 +7,7 @@ import type { CeilingLevel } from './evidence.js'
 import type { LeadStage } from './lead-stage.js'
 import type { LeadTaskRepeat, LeadThreadState } from './lead.js'
 import type {
-  BrowserRunNeed, BrowserTeamRun, BrowserWorkItem, BrowserWorkSnapshot, PhoneFlowPreview, PhoneFlowSeat, PhoneModelChoice, PhonePermissionControl, PhoneProjectChoice, PhoneStartDefaults, PhoneWorkCapabilities, PhoneWorkLane,
+  BrowserRunNeed, BrowserTeamRun, BrowserWorkItem, BrowserWorkSnapshot, PhoneFlowPreview, PhoneFlowSeat, PhoneModelChoice, PhonePermissionControl, PhoneProjectChoice, PhoneRunStep, PhoneStartDefaults, PhoneTeamRun, PhoneWorkCapabilities, PhoneWorkLane,
   PhoneWorkTeam, PhoneWorkThread, PhoneWorkTurn,
 } from './phone.js'
 import type { UsageStandingStatus } from './usage.js'
@@ -86,8 +86,12 @@ export interface BrowserDeskRunNeed extends BrowserRunNeed { readonly session?: 
 /** `workspace/team/run/read` for a browser that reads conversations. */
 export interface BrowserDeskTeamRun extends BrowserTeamRun {
   readonly needs: readonly BrowserDeskRunNeed[]
+  /** With the `session` of each step the phone has one for: this browser may read that conversation. */
+  readonly steps: readonly PhoneRunStep[]
   /** `PhoneTeamRun.why`, with each account called by its agent. */
   readonly why?: string
+  readonly canStop?: PhoneTeamRun['canStop']
+  readonly round?: PhoneTeamRun['round']
 }
 
 export interface BrowserFlowSeat extends Omit<PhoneFlowSeat, 'agent'> { readonly agent?: BrowserAgent }

@@ -7,6 +7,7 @@ import { encodeComparisonMerge } from '@harnessdesk/client/views'
 
 import { assistantResult } from '../src/assistant-device.js'
 import { browserDeskResult } from '../src/browser-desk.js'
+import { browserTeamRun } from '../src/browser-device.js'
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from '../src/phone-team-run.js'
 
@@ -122,8 +123,33 @@ test('each single-seat step carries its own card title and the readable conversa
     ['Write the reconnect card', 'agent:first'], ['Repair the reconnect card', 'agent:second'],
     ['writer card', undefined], ['referee card', undefined],
   ])
-  const browser = browserDeskResult('workspace/team/run/read', run, ['read']) as { steps: readonly Record<string, unknown>[] }
-  assert.ok(browser.steps.every(step => !Object.hasOwn(step, 'session')))
+  // A browser that may read this desk's conversations is told which one a step is, as the phone is. One that agreed to
+  // the list of work only is not, and neither is an assistant.
+  const read = ['read'] as const
+  const browser = browserDeskResult('workspace/team/run/read', run, read) as { steps: readonly { readonly n: number; readonly session?: string }[] }
+  assert.deepEqual(browser.steps.map(step => [step.n, step.session]), [[1, 'agent:first'], [2, 'agent:second'], [3, undefined], [4, undefined]])
+  // Cut row by row: one that cannot be read takes no other row's conversation, and a session of another kind is none.
+  const odd = browserDeskResult('workspace/team/run/read', { ...run, steps: [null, { n: 'one', session: 'agent:lost' }, { ...run.steps[1], session: 7 }, run.steps[0]] }, read) as typeof browser
+  assert.deepEqual(odd.steps.map(step => [step.n, step.session]), [[2, undefined], [1, 'agent:first']])
+  for (const told of [browserTeamRun(run), assistantResult('workspace/team/run/read', run, read)]) assert.ok(!JSON.stringify(told).includes('agent:first'))
+})
+
+test('the round a Run is in is counted as the window counts it', () => {
+  const budget = (rounds: number) => ({ findings: { budget: { rounds, withoutProgress: 2 }, closedRounds: [], idleRounds: 0 } }) as unknown as Partial<FlowExecution>
+  const twice = [round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed'), round(3, 'reviewer', 'closed', ['seat-reviewer']), round(4, 'writer', 'running', ['seat-writer'])]
+  const at = (rounds: FlowRoundState[], over: Partial<FlowExecution>, source?: string) => phoneTeamRun({ ...atReferee([]), execution: execution(rounds, over, source) })!.round
+  // A write, its check and its review are one round of the ten steps; the person's step after them opens none and takes one.
+  assert.deepEqual(at(twice, budget(10)), { now: 2, of: 3 })
+  assert.deepEqual(at(atReferee([]).execution.rounds as FlowRoundState[], budget(10)), { now: 1, of: 3 })
+  // A Flow that never goes back is counted in its own steps.
+  const straight = SOURCE.replace(/.*fix-again.*\n/, '')
+  assert.deepEqual(at(twice.slice(0, 3), budget(7), straight), { now: 3, of: 7 })
+  // With no limit on the record there is nothing to count towards, and before the first step nothing to count.
+  assert.equal(at(twice, {}), undefined)
+  assert.equal(at([], budget(10)), undefined)
+  const run = phoneTeamRun({ ...atReferee([]), execution: execution(twice, budget(10)) })!
+  assert.deepEqual((browserDeskResult('workspace/team/run/read', run, ['read']) as Record<string, unknown>)['round'], { now: 2, of: 3 })
+  assert.equal('round' in (browserDeskResult('workspace/team/run/read', { ...run, round: { now: 'two', of: 3 } }, ['read']) as object), false)
 })
 
 test('an unavailable seat keeps the masked card title without a chat address', () => {

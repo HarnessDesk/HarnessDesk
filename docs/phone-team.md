@@ -328,6 +328,12 @@ A Run that is moving, is ready, was merged or is complete has none, nor has one
 the person stopped (`stoppedBy` says so) or one that waits for something listed
 in `needs`, which has its own words.
 
+`canStop` is there while the Run is going or stalled and the device that asks
+may run things here: `workspace/team/stop` would then stop it. The link says
+which device asks, as it does for the stop itself. `round` is the round the Run
+is in and how many it may take, counted as the window's Run card counts them: a
+write and its review are one.
+
 What a seat asks comes first (`needs`), each with the conversation and the
 request id the phone's existing answer calls take. A Team seat takes allow once
 or deny from a phone, never a grant for the session. A Team that comes to need
@@ -347,7 +353,7 @@ its place in it in `at`.
 
 `steps[].title` is the masked title of the round's first recorded card for an
 agent or person step. `steps[].session` is present only for a single-seat agent
-round whose conversation the phone can read. Pass it as the `id` to
+round whose conversation the phone, or the browser, can read. Pass it as the `id` to
 `workspace/thread/read`.
 
 `plan` lists the Flow's steps in order with what leads to what, so the steps

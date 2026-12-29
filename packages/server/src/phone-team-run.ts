@@ -3,7 +3,7 @@ import type {
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunPathStep, PhoneRunPlan, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
 import { endedOnPersonAnswer, landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
-import { comparisonMergeOf, runReasonWords, runStopper, runStory, shownOutcome } from '@harnessdesk/client/views'
+import { comparisonMergeOf, runReasonWords, runRound, runStopper, runStory, shownOutcome } from '@harnessdesk/client/views'
 
 import { phoneTeamTitle, scrub, scrubText } from './phone-redact.js'
 
@@ -375,6 +375,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const reason = !running || state === 'needs-you' ? scrub(execution.reason ?? '', 240) : ''
   // What is ready or landed waits for its person or for nobody, and `landing` says so.
   const why = landing === 'not-ready' ? scrubText(whyItStands(facts) ?? '', WHY_LIMIT) : ''
+  const round = runRound(execution)
   const branch = subject.branch ? scrub(subject.branch, 120) : ''
   return {
     run: execution.id, team: execution.goal,
@@ -383,7 +384,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     ...(startedByName ? { startedByName } : {}),
     ...(execution.startedAt !== undefined ? { startedAt: execution.startedAt } : {}),
     ...(!running && execution.currentEndedAt ? { endedAt: execution.currentEndedAt } : {}),
-    state, ...(reason ? { reason } : {}), ...(why ? { why } : {}),
+    state, ...(reason ? { reason } : {}), ...(why ? { why } : {}), ...(round && round.of !== null ? { round: { now: round.now, of: round.of } } : {}),
     ...(stopper ? { stoppedBy: stopper.who, ...(stoppedByName ? { stoppedByName } : {}) } : {}),
     needs, path: pathOf(policy, facts), ...(plan ? { plan } : {}), steps,
     subject: { commit: subject.commit, ...(branch ? { branch } : {}), candidates: subject.candidates },

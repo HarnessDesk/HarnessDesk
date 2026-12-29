@@ -1700,6 +1700,13 @@ export interface PhoneTeamRun {
    */
   readonly why?: string
   /**
+   * `workspace/team/stop` stops this Run for the device that asks: it is going or stalled, and the device may run
+   * things here. Absent on older desks.
+   */
+  readonly canStop?: true
+  /** Which round it is in and how many it may take, counted as the window counts them. Absent before the first, where no limit is on record, and on older desks. */
+  readonly round?: { readonly now: number; readonly of: number }
+  /**
    * Who stopped it, for a Run that was stopped: the person, at the window, a command line or a phone; an assistant
    * working at the desk; the Lead; or the desk itself. Absent for a Run that is going or ended any other way.
    */

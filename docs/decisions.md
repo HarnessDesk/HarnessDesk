@@ -13033,7 +13033,8 @@ A Team that stalled told a browser to see to it at the computer, with no reason.
 - **One field, one source.** `why` on `workspace/team/run/read` is made from the window's own readers (`runStory`, `runReasonWords`), so the three surfaces cannot tell three stories. `reason` stays for phones that read it.
 - **Every way to stand still, not only a stall.** The list is in [phone-team.md](phone-team.md#what-a-runs-result-is-read-from). What `needs` or `landing` already says is not said twice.
 - **A browser is sent it because its words are now cleaned.** The reason was held back since it can name accounts. It goes through the place every refusal goes through, which calls an account by its agent. A name that begins with its agent's own used to keep its second half there; it goes whole now.
-- **A browser let in under the older words is not sent it.** Its person agreed to the list of work only.
+- **A browser let in under the older words is not sent it.** Its person agreed to the list of work only. Nor is it told which conversation a step is. One that may read conversations is, since it can list and open the same ones already.
+- **What may be done is said by the desk, for the device that asks.** `canStop` is there only when the stop would be taken. A page that guessed from the state offered a button to a browser that may only read.
 
 ## A browser may start work and answer — 2026-12-24
 

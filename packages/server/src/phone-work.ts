@@ -1373,7 +1373,12 @@ export class PhoneWork {
 
   /** The Team's latest Flow run, every state derived from what the host recorded. */
   async teamRunRead(params: HostParams<'workspace/team/run/read'>): Promise<HostResult<'workspace/team/run/read'>> {
-    return (await this.#teamRun(params.id)).run
+    const { run } = await this.#teamRun(params.id), { phone } = params
+    if (!phone) return run
+    // What `teamStop` would do for this device now, and nothing it would refuse.
+    const door = this.#ports.flowDoorOf?.(phone) ?? this.#ports.flowDoor
+    const canStop = !!this.#ports.stopTeamRun && this.#ports.runOf?.(run.run)?.state === 'running' && door?.mayRun(phone) === true
+    return { ...run, ...(canStop ? { canStop } : {}) }
   }
 
   /** The Run's change: the writing seat's, read by the desk from that seat's own checkout, as a session's change is. */
