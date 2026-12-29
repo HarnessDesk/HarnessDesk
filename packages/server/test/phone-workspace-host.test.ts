@@ -1302,8 +1302,8 @@ test('a Team queue only allows taking back a reply written by the person', async
   const browser = browserDeskResult('workspace/thread/read', thread, ['read', 'run']) as typeof thread
   for (const view of [thread, browser]) {
     assert.deepEqual(view.queue?.replies, [
-      { id: 'handover', text: 'Pick up from the previous seat' },
-      { id: thread.queue?.replies[1]?.id, text: 'Check the pause first', canDiscard: true },
+      { id: 'handover', rev: '0', text: 'Pick up from the previous seat' },
+      { id: thread.queue?.replies[1]?.id, rev: '0', text: 'Check the pause first', canDiscard: true },
     ])
   }
   await host.call('workspace/session/queue', { id, action: 'discard', reply: thread.queue!.replies[1]!.id })

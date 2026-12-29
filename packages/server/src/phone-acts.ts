@@ -20,7 +20,18 @@ import type { PhoneActProblem } from '@harnessdesk/protocol'
  */
 
 const KEPT_MS = 48 * 60 * 60 * 1000
+/**
+ * How long an answered key is kept whatever came after it. A phone whose answer was lost asks again when it is back,
+ * and by then a busy one may have sent many more: a key forgotten by their number would have its action done twice.
+ */
+const ALWAYS_MS = 2 * 60 * 60 * 1000
+/** Of the answered keys older than that, the newest this many of one phone are kept as well. */
 const KEPT_PER_DEVICE = 40
+/**
+ * The most keys one phone may hold. No person sends this many in two hours; a phone that never stops asking would fill
+ * the file. At this number its next new request is refused and nothing is done. No key is forgotten to make room.
+ */
+const HELD_PER_DEVICE = 500
 
 export const NOT_SETTLED = 'This may already have been done. Look before sending it again.'
 
@@ -32,6 +43,8 @@ export class PhoneActUnsettled extends Error {
   constructor() { super(NOT_SETTLED) }
 }
 const NOT_READ = 'The computer cannot read what it keeps of earlier requests, so nothing was sent. Try again in a moment.'
+const TOO_MANY = 'Too many requests came from this device. Nothing was done. Try again later.'
+class TooManyKeys extends Error {}
 const NOT_WRITTEN = 'The computer could not write this request down, so nothing was sent. Try again in a moment.'
 export const KEY_USED_ELSEWHERE = 'That key was already used for something else. Send this again as a new request.'
 
@@ -49,6 +62,9 @@ export const steerRejection = (error: unknown): 'ended' | { readonly refused: st
   if (/ended before it could take|no (running|active) turn|no turn is currently running/i.test(why)) return 'ended'
   return agentRefused(error) ? { refused: why } : null
 }
+
+/** What the desk says for the agent when the turn that words were for is over before they are handed on. */
+export const turnOver = (): Error => new Error('The turn ended before it could take the message.')
 
 /** Whether an error is the agent's own answer to the request, so that it did not do it (see `steerRejection`). */
 export const agentRefused = (error: unknown): boolean => {
@@ -130,13 +146,13 @@ export class PhoneActs {
   #kept(acts: readonly Act[]): Act[] {
     const fresh = acts.filter(act => act.at > this.now() - KEPT_MS)
     const seen = new Map<string, number>()
-    // Newest first per phone, so what is dropped is the oldest answered one. A key that is not settled is never
-    // dropped inside its two days, however many came after it: forgetting it would let its action happen twice.
+    // Newest first per phone, so what is dropped is the oldest answered one, and only once it is two hours old. A key
+    // that is not settled is never dropped inside its two days: forgetting it would let its action happen twice.
     return fresh.slice().reverse().filter(act => {
       if (act.state === 'pending') return true
       const count = (seen.get(act.device) ?? 0) + 1
       seen.set(act.device, count)
-      return count <= KEPT_PER_DEVICE
+      return count <= KEPT_PER_DEVICE || act.at > this.now() - ALWAYS_MS
     }).reverse()
   }
 
@@ -183,8 +199,14 @@ export class PhoneActs {
         return held.state === 'done' && held.answer ? held.answer as T : problem(NOT_SETTLED)
       }
       // Written before the action begins: a desk that stops in the middle still knows the key was taken.
-      try { await this.#save(now => [...now, { device, key, kind, target, at: this.now(), state: 'pending' }], false) } catch {
-        return { problem: NOT_WRITTEN, code: 'failed' }
+      try {
+        await this.#save(now => {
+          // Counted in the write's own turn, so requests that arrive together do not all pass on the same count.
+          if (this.#kept(now).filter(one => one.device === device).length >= HELD_PER_DEVICE) throw new TooManyKeys()
+          return [...now, { device, key, kind, target, at: this.now(), state: 'pending' }]
+        }, false)
+      } catch (error) {
+        return { problem: error instanceof TooManyKeys ? TOO_MANY : NOT_WRITTEN, code: 'failed' }
       }
       const freed = (): Promise<void> => this.#save(now => now.filter(one => !mine(one)), true).catch(() => {})
       let answer: T | PhoneActProblem

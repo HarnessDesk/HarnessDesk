@@ -227,6 +227,7 @@ const savedPausedQueue = shape({
     person: isBoolean,
     fixed: optional(isBoolean),
     held: optionalNullable(isString),
+    rev: optional(isNumber),
   })),
   held: optional(arrayOf(shape({ id: isString, sender: optional(isString) }))),
 })

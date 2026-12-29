@@ -356,12 +356,50 @@ test('a key is remembered across a restart, a key whose action never recorded an
     assert.equal(done, after)
     // However many keys come after it inside the two days, a key that is not settled is not the one forgotten.
     for (let n = 30; n < 80; n++) await third.once('phone-1', key(n), 'steer', 'agent-a:s1', async () => ({ state: 'added' }))
+    now += 2 * 60 * 60 * 1000
+    await third.once('phone-1', key(80), 'steer', 'agent-a:s1', async () => ({ state: 'added' }))
     const kept = JSON.parse(await readFile(path, 'utf8')).acts.filter((act: { device: string }) => act.device === 'phone-1')
     assert.deepEqual([kept.filter((act: { state: string }) => act.state === 'pending').map((act: { key: string }) => act.key).sort(), kept.filter((act: { state: string }) => act.state === 'done').length], [[key(2), key(4)], 40])
     assert.deepEqual(await third.once('phone-1', key(4), 'steer', 'agent-a:s1', async () => ({ state: 'added' })), { problem: NOT_SETTLED, code: 'keyUsed' })
     // Two days on, the key is forgotten.
     now += 49 * 60 * 60 * 1000
     assert.deepEqual(await third.once('phone-1', key(1), 'steer', 'agent-a:s2', async () => ({ state: 'added' })), { state: 'added' })
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('a key younger than two hours is remembered, however many came after it, and a phone that never stops is refused, not forgotten', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-phone-acts-many-'))
+  try {
+    const path = join(dir, 'phone-acts.json'), started = 1_798_000_000_000
+    let now = started, done = 0
+    let acts = new PhoneActs(path, () => now)
+    const long = (n: number): string => `6f1c2f0e-8d0a-4c57-9a43-${String(n).padStart(12, '0')}`
+    const act = async () => ({ state: 'added', n: ++done })
+    const once = (n: number, device = 'phone-1') => acts.once<{ state: string; n: number }>(device, long(n), 'steer', 'agent-a:s1', act)
+    // A busy hour. The answer to the first was lost, and the phone asks for it again.
+    for (let n = 1; n <= 60; n++) { now += 60_000; await once(n) }
+    assert.deepEqual(await once(1), { state: 'added', n: 1 })
+    assert.equal(done, 60, 'not done a second time')
+    // Past two hours only the newest 40 of the answered ones are kept, as before.
+    now = started + 61 * 60_000 + 2 * 60 * 60_000
+    await once(61)
+    const kept = () => readFile(path, 'utf8').then(text => (JSON.parse(text).acts as { device: string; key: string }[]).filter(one => one.device === 'phone-1').map(one => one.key))
+    assert.deepEqual(await kept(), Array.from({ length: 40 }, (_, n) => long(n + 22)))
+    // A phone that never stops asking. What it already did is still answered for; a new request is refused and not done.
+    const row = (n: number) => ({ device: 'phone-1', key: long(n), kind: 'steer', target: 'agent-a:s1', at: now, state: 'done', answer: { state: 'added', n } })
+    await writeFile(path, JSON.stringify({ version: 1, acts: Array.from({ length: 499 }, (_, n) => row(n + 1001)) }))
+    acts = new PhoneActs(path, () => now)
+    await once(1500)
+    assert.equal((await kept()).length, 500)
+    const before = done, refused = await once(9_000)
+    assert.deepEqual([(refused as { code?: string }).code, done], ['failed', before])
+    assert.match((refused as { problem: string }).problem, /Nothing was done/)
+    assert.deepEqual((await Promise.all([9_001, 9_002].map(n => once(n)))).map(one => (one as { code?: string }).code), ['failed', 'failed'])
+    assert.deepEqual([await once(1001), done], [{ state: 'added', n: 1001 }, before], 'the oldest of them still has its answer')
+    assert.equal(((await once(1, 'phone-2')) as { state: string }).state, 'added', 'another phone is not held up')
+    // Two hours on there is room again, and the refused key was never taken.
+    now += 2 * 60 * 60_000 + 1
+    assert.equal(((await once(9_000)) as { state: string }).state, 'added')
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 

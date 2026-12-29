@@ -271,7 +271,7 @@ export const TurnWork = ({
       {!open && running && activity && <TurnWorkLive settled={waiting} trail={stepFor}>{activity}</TurnWorkLive>}
       {active && quietSince !== undefined && <TurnWorkLive settled data-slot="conversation-quiet" role="group" aria-live="off" aria-label="Quiet conversation">
         <span>{quietDuration(quietSince, now)}</span>
-        <Button type="button" variant="ghost" size="xs" onClick={() => void store.interrupt(active)}>Stop</Button>
+        <Button type="button" variant="ghost" size="xs" onClick={() => void store.interrupt(active, turn.id)}>Stop</Button>
         <Button type="button" variant="ghost" size="xs" onClick={() => store.keepWaiting(active, quietSince)}>Keep waiting</Button>
       </TurnWorkLive>}
     </section>

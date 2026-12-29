@@ -315,6 +315,8 @@ test('Send now on a message set for later, cut off by the quit, keeps the messag
   const { desk, address, record } = await waitingBehind([{ text: 'for later', sendAt: Date.now() + 60_000 }], {}, { steer: false })
   let current = desk, stopped!: () => void
   t.after(() => stop(current))
+  await desk.host.call('turn/queue/update', { ...address, id: record.queue.messages[0]!.id, input: [{ type: 'text', text: 'for later' }] })
+  const before = record.queue.messages[0]!.rev
   const stopping = new Promise<void>(reached => { record.live!.interrupt = () => { reached(); return new Promise<void>(done => { stopped = done }) } })
   const now = desk.host.call('turn/queue/now', { ...address, id: record.queue.messages[0]!.id }).catch(() => {})
   await stopping
@@ -324,6 +326,7 @@ test('Send now on a message set for later, cut off by the quit, keeps the messag
   const again = await openAgain(desk.stateDir, address)
   current = again.desk
   assert.deepEqual([again.queue()?.status, again.words(), again.queue()?.messages[0]?.sendAt], ['paused', ['for later'], undefined])
+  assert.deepEqual([before, again.queue()?.messages[0]?.rev], [1, 2], 'its edits are counted on across the restart, and losing its time is one')
 })
 
 test('a quit with nothing left to save asks nothing of the database', async t => {

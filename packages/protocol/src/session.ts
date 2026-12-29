@@ -218,7 +218,12 @@ export interface QueuedMessage {
   readonly sendAt?: number
   /** Why it waits for the person: the agent refused the message it was behind. Null once the person has let it go. */
   readonly held?: string | null
+  /** How often what it says, carries or waits for was changed since it was written; absent, never. Set by the host. */
+  readonly rev?: number
 }
+
+/** A waiting message with something of it changed: another revision, so a press on the one shown before is not for it. */
+export const revisedQueued = (message: QueuedMessage): QueuedMessage => ({ ...message, rev: (message.rev ?? 0) + 1 })
 
 /** How far ahead a message can be timed: a week. */
 export const SEND_LATER_MAX_MS = 7 * 24 * 60 * 60_000

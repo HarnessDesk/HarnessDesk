@@ -29,8 +29,13 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   does one whose outcome is not known: the agent did not confirm it took the
   words, or went away. Only a refusal that is known to have done nothing frees
   its key. A key that is not settled is never forgotten inside its 48 hours,
-  however many came after it; of answered keys the newest 40 a phone are
-  kept. The file never holds the words. A new session and a message carry a key
+  however many came after it. An answered key is kept for two hours whatever
+  came after it, and past that while it is one of the device's newest 40: a
+  device whose answer was lost asks again once it is back, and may have sent
+  many others by then. One device holds at most 500 keys. No person reaches
+  that in two hours, and a device that never stops asking is then refused
+  (`failed`, "Nothing was done") until the oldest have gone. No key is
+  forgotten to make room. The file never holds the words. A new session and a message carry a key
   when the device sends one: a browser always does, a phone from before does not.
   A new session's key is freed by a refusal from before the session was made;
   once one may have been made, the key stays taken and no second is.
@@ -114,6 +119,38 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   that exited) stops there: no second seat is handed them, the key stays
   taken, and the phone is told to look before sending again, now and after a
   restart. So is any failure after the words have gone.
+
+## A press that comes too late
+
+What a person presses is for what they saw. By the time it reaches the desk
+the turn may be over and the next one running, or the agent may have stopped
+waiting. The desk compares once more at the last moment before the agent is
+told, and does nothing else in place of what is gone.
+
+- **A turn has a name.** While one runs, `workspace/thread/read` has `turn`.
+  Send it back with `workspace/stop` and `workspace/session/steer`. It is the
+  desk's own name for that turn, not the agent's id for it.
+  - A Stop for a turn that is over answers `{ "ended": true }`. The turn that
+    runs now goes on, what waits is not held, and the browser and the computer
+    stay with the new turn.
+  - Words for a turn that is over are refused as `notRunning` and go into no
+    other turn. The device keeps them, and their key is free.
+  - Without `turn` both do what they did before: they act on what runs.
+- **A waiting reply has a version.** Each one in `queue.replies` has `rev`.
+  Send it back with `workspace/session/queue`, with `now` or `discard` and the
+  `reply`. It is another one after every change to the reply's words, its
+  pictures or its time, also when it says again what it said before. A reply
+  that was changed since is refused as `replyChanged`: it was neither sent nor
+  removed, and the next thread read shows it as it is. `rev` counts the
+  changes and says nothing of what they were. A reply that is gone is no
+  error, as before: it was sent or taken back.
+- **A request that ran out is not answered.** `workspace/approval/decide`
+  answers `{ "expired": true }` when the agent had stopped waiting, before the
+  answer came or while it was on its way. Nothing was allowed and nothing was
+  declined, and the conversation shows no answer. With a reason,
+  `unsentReason` is there too, so the words are kept. A request that somebody
+  answered elsewhere is refused in words, "That request is not waiting any
+  more.", and a question that ran out on the way is refused the same way.
 
 ## Continue in a copy
 

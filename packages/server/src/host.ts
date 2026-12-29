@@ -162,6 +162,7 @@ import {
   isBusy,
   subagentsOutlastTurn,
   isDueQueued,
+  revisedQueued,
   isStoppable,
   isNoticeTurn,
   isSessionBusy,
@@ -301,7 +302,7 @@ import { Assistants } from './assistants.js'
 import { McpStarts } from './mcp-starts.js'
 import { PHONE_STARTS_OFF, PhoneStarts } from './phone-starts.js'
 import { browserRefusalWords } from './browser-desk.js'
-import { agentRefused, PhoneActs, steerRejection } from './phone-acts.js'
+import { agentRefused, PhoneActs, steerRejection, turnOver } from './phone-acts.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } from './linked-devices.js'
 import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
 import type { AssistantProjects } from './assistant-device.js'
@@ -5375,7 +5376,7 @@ export class Host {
       const messages = record.queue.messages.map((one): QueuedMessage => {
         if (this.#handedOver.has(one.id) || (one.state === 'queued' && one.id !== asked)) return one
         const { sendAt: _later, ...untimed } = one
-        return { ...(one.id === asked ? untimed : one), state: 'queued' }
+        return { ...(one.id === asked && one.sendAt !== undefined ? revisedQueued(untimed) : one), state: 'queued' }
       })
       const due = messages.filter(one => one.state === 'queued' && isDueQueued(one, now)), pauses = record.queue.status === 'waiting' && due.length > 0
       return pauses || messages.some((one, at) => one !== record.queue.messages[at])
@@ -7220,7 +7221,8 @@ export class Host {
       ...this.#context, ...(clientSignal ? { clientSignal } : {}), assistant: { ...assistant, projects: this.assistantGround.projects },
     })
     if (clientSignal && (method === 'brief/read' || isForFirstMessage(method, params))) return this.#call(method, params, { ...this.#context, clientSignal })
-    if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
+    // A Stop for one turn is looked at against what runs first, and stops the computer itself where that turn does.
+    if ((method === 'turn/interrupt' && (params as HostParams<'turn/interrupt'>).turn === undefined) || method === 'session/close' || method === 'session/delete') {
       const target = params as { runtime: RuntimeId; sessionId: SessionId }
       const conversation = JSON.stringify([String(target.runtime), String(target.sessionId)])
       this.options.computer?.engine.stop(conversation)
@@ -15572,7 +15574,7 @@ export class Host {
     record.queue = { ...record.queue, messages: record.queue.messages.map(message => {
       if (message.id !== id || message.sendAt === undefined) return message
       const { sendAt: _time, ...untimed } = message
-      return untimed
+      return revisedQueued(untimed)
     }) }
     this.#queuedNow.delete(record)
     this.registry.pauseQueue(record, `${QUEUED_SEND_UNCONFIRMED_MESSAGE} ${describeError(error)}`, { afterUnconfirmedSend: true })
@@ -20293,7 +20295,7 @@ export class Host {
       // A phone's once-only actions (docs/phone-actions.md): their keys, and the words for a turn in flight.
       acts: this.#phoneActs,
       steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
-      steerTurn: async ({ runtime, sessionId, text }, effectStarted) => {
+      steerTurn: async ({ runtime, sessionId, text, turn }, effectStarted) => {
         const at = { runtime, sessionId }
         const visible = () => this.#sessionIndex.isOwn(runtime, sessionId) || this.#phoneSeat(runtime, sessionId)
         const gone = { refused: 'That is not a session this desk can show.' }
@@ -20310,6 +20312,7 @@ export class Host {
             if (!visible()) return gone
             // Words for a working seat are kept for the later cards of its role, as the desk's own are.
             await this.#flows.withPersonSteer(runtime, sessionId, input, () => {
+              if (turn !== undefined && !this.registry.get(runtime, sessionId)?.running.has(turn as TurnId)) throw turnOver()
               effectStarted?.()
               return live.steer(input, { joinOnly: true })
             })
@@ -20396,11 +20399,12 @@ export class Host {
         const key = `${runtime}:${id}`
         const retrying = this.#leadChatControl?.directs(key) && this.#leadChats?.incidents?.waiting(key)
         const queueKey = record && recordKey(record)
-        return { running: (record?.running.size ?? 0) > 0 || (queueKey !== undefined && this.#sendingNow.has(queueKey)) || !!retrying,
+        return { turns: record ? [...record.running].map(String) : [], running: (record?.running.size ?? 0) > 0 || (queueKey !== undefined && this.#sendingNow.has(queueKey)) || !!retrying,
           deliveringReply: !!record && (this.#draining.has(recordKey(record)) || record.queue.messages.some(message => message.state === 'sending')),
           pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record && (record.queue.messages.length || record.queue.unconfirmedSend) ? { queue: record.queue } : {}) }
       },
       respond: (params, admitReason) => this.#call('approval/respond', params, this.#context, admitReason),
+      expired: (runtime, id) => this.registry.expiredApprovals(runtime, id),
       options: (runtime, id) => {
         const record = this.registry.get(runtime, id)
         return record ? record.live?.options() ?? record.session.options ?? null : null
@@ -20560,6 +20564,7 @@ export class Host {
           const reply = record.queue.messages.find(message => message.id === params.reply)
           // Gone or already going: nothing to send, and no error.
           if (!reply || reply.state === 'sending') return
+          this.registry.assertQueuedRevision(record, reply.id, params.rev, 'sent')
           if (reply.fixed) throw new Error('This message waits until the agent is done.')
           const steer = this.#runtimes.get(params.runtime)?.info.capabilities.steer === true
           const refused = (): never => { throw Object.assign(new Error('This agent cannot take a reply while it works.'), { wireCode: 'cannotSteer' }) }
@@ -20608,16 +20613,21 @@ export class Host {
           if (!reply) return
           if (seat && !reply.person) throw new Error('You can only take back your own replies to this Team seat.')
           if (reply.state === 'sending') throw new Error('That reply is already on its way to the agent.')
+          this.registry.assertQueuedRevision(record, reply.id, params.rev, 'removed')
           effectStarted?.()
           this.registry.cancelQueued(record, reply.id)
         }
         this.#pushQueue(record)
       },
       interrupt: async (params, effectStarted, admitCwd) => {
+        const over = () => params.turn !== undefined && !this.registry.get(params.runtime, params.sessionId)?.running.has(params.turn as TurnId)
+        if (over()) return 'ended'
         this.#noteReach(params)
         const live = await this.#live(params)
         const admission = this.#scopedLiveAdmission(params, admitCwd)
         await admission?.(live)
+        // The turn can have ended while this waited. From here to the interrupt nothing is waited for.
+        if (over()) return 'ended'
         admission?.assertDispatch?.()
         effectStarted?.()
         // A phone's Stop and the Lead's both arrive here, past the recovery-only path. Either holds the queue, as the

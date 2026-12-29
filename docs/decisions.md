@@ -13592,3 +13592,17 @@ A reply went from a browser, the computer took it, and the answer was lost. Star
 - **Rejected:** a receipt call of its own at Read, as a Team's start has. Every phone and page would have to learn it, and they already ask again with the same key.
 
 **The rule:** a refusal never hides what was already done for the one that asked for it.
+
+## A press is for what the person saw — 2026-12-29
+
+A person pressed Stop on a phone. In the second it took to arrive the turn ended and the next waiting reply began, so the desk stopped that one and held the rest. The window had the same gap, only shorter. Words added to a turn could join the one after it. An Allow for a request the agent had stopped waiting on read as given.
+
+- **The press names its target, and the desk looks last.** The thread names the turn that runs, and Stop and added words carry that name back. The desk compares it as the call comes in and once more right before the agent is told, with nothing waited for in between, since the turn can change while a call waits for its conversation. A Stop that is late touches nothing: not the queue, not the browser, not the computer.
+- **Late is an answer, not an error.** Stop answers that the turn had ended. Words come back to the person who wrote them. A request that ran out answers `expired`, which is neither yes nor no, and nothing in the conversation says it was answered.
+- **A waiting message counts its changes.** Send now and Remove acted on whatever the message said by then: words edited at the desk were sent, or thrown away, on a press that was for the old ones. The message now carries a number that goes up with every change to its words, its pictures or its time, and a press gives it back. It is saved with the queue, so it holds over a restart. Its place in the queue is not part of it. **Rejected:** a hash of the message. A phone is shown the words shortened and cleaned, and a hash of the whole would tell more than that.
+- **Optional in both directions.** A phone sends a name only when the desk gave one, and without one every call does what it did. The Lead, a Team and a Stop for several conversations at once name no turn: they mean whatever runs.
+- **The desk's own name for a turn.** A phone is not sent the agent's id for it, as it is not sent the agent's id for a request.
+- **A key is forgotten by its age, never by how many came after it.** The newest 40 were kept, so a phone that sent 40 more before it asked again had its words sent twice. An answered key now stays two hours in any case. The number that remains is a limit on what one device may hold, and past it a new request is refused with nothing done.
+- **Rejected:** a time limit on a press ("older than ten seconds is late"). A slow link would lose a Stop that was right, and a quick turn would still be hit by one that was wrong.
+
+**The rule:** a control that acts on something that can be replaced sends which one it was for, and the desk does nothing when that one is gone.

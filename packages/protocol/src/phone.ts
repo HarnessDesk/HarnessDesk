@@ -1111,6 +1111,11 @@ export interface PhoneWorkThread {
   readonly branch?: string
   readonly agent: PhoneAgentLabel
   readonly status: 'done' | 'running' | 'asksYou'
+  /**
+   * The turn that runs now, by a name of the desk's own: sent back with a Stop or with words for the turn, so that one
+   * that comes too late reaches no other turn. Left out while none runs, and by a desk older than this field.
+   */
+  readonly turn?: string
   readonly turns: readonly PhoneWorkTurn[]
   /**
    * The session's permission controls as the desk's composer shows them under its Permissions chip, with their current
@@ -1137,6 +1142,11 @@ export interface PhoneWorkQueue {
 /** One waiting reply: its scrubbed words (or what it carries, when it has none), and when it goes. */
 export interface PhoneQueuedReply {
   readonly id: string
+  /**
+   * Which version of the reply this is: another one after every change to its words, its pictures or its time. Given
+   * back with `workspace/session/queue`, it keeps a press from acting on a reply that was changed meanwhile.
+   */
+  readonly rev?: string
   readonly text: string
   /** Photos riding along. */
   readonly photos?: number
@@ -1414,6 +1424,8 @@ export type PhoneActRefusal =
   | 'cannotSteer'
   /** The Lead is managing this conversation. */
   | 'leadHolds'
+  /** The waiting reply was changed since it was shown: nothing was sent and nothing was removed. */
+  | 'replyChanged'
   /** The task under that id is not the one that was listed. */
   | 'taskChanged'
   /** This agent cannot stop that task. */

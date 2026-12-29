@@ -85,6 +85,9 @@ export const answeredQuestion = (ask: Approval, decision: ApprovalDecision, deci
 
 export const phoneApprovalId = (raw: string, occurrence = 0): string => phoneRowId(['approval', raw, occurrence])
 
+/** What a phone calls the turn that runs. It names one turn and says nothing of the agent's own id for it. */
+export const phoneTurnId = (raw: string): string => phoneRowId(['running', raw])
+
 /** The most turns of a conversation the phone is sent; the earlier ones stay on the desk. */
 const RECENT_TURNS = 40
 /** The most steps shown under one "worked for" fold. */
@@ -1473,7 +1476,7 @@ export const phoneQueue = (queue: SessionQueue, now: number, seat: boolean): Pho
       named.join(', ') ||
       (split.injections.some(block => isLeadMessageSource(block.label)) ? 'A message from the Lead' : 'Context only')
     return {
-      id: message.id, text,
+      id: message.id, rev: String(message.rev ?? 0), text,
       ...(photos > 0 ? { photos } : {}),
       ...(message.sendAt !== undefined && message.sendAt > now ? { sendAt: message.sendAt } : {}),
       ...(message.state === 'sending' ? { sending: true as const } : {}),
@@ -1500,6 +1503,8 @@ export interface ThreadInput {
   readonly id: string
   readonly session: Session
   readonly running: boolean
+  /** The turn that runs, already named for a phone (`phoneTurnId`). */
+  readonly turn?: string
   /** The project's folder name, as the sessions list says it. */
   readonly project: string | null
   /** The linked worktree of the project it works in (`worktreeFacts`), already projected. */
@@ -1631,6 +1636,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     ...input.place,
     agent: { name: context.seat, ...(context.agent ? { agent: context.agent } : {}), ...(input.model ? { model: input.model } : {}), ...(context.brand ? { brand: context.brand } : {}) },
     status: input.pending.length > 0 ? 'asksYou' : input.running ? 'running' : 'done',
+    ...(input.turn ? { turn: input.turn } : {}),
     turns: [
       ...turns,
       ...asked.rest,
