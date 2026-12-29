@@ -14396,8 +14396,12 @@ export class Host {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
       const standing = this.#evidence.seats.latestOf(runtime.info.id, String(id))?.standing
+      // A seat under a ceiling: nothing holds the ceiling's own settings again after this (`#holdOpenedNow` leaves at once for
+      // a conversation that takes no grant, which a Seat is), so a pick that names another value for one of them is not put back.
+      const ceiling = standing?.kind === 'ceiling' ? this.#infoOf(runtime).ceilings?.[standing.level]?.settings ?? [] : []
       for (const [optionId, value] of ordered) {
         check()
+        if (ceiling.some(setting => setting.option === optionId && setting.value !== value)) continue
         const option = live.options().find(one => one.id === optionId)
         if (option?.currentValue === value) continue
         // Kept in the file: put back only where that is known not to widen what the agent brought the conversation back on. A
@@ -14484,7 +14488,12 @@ export class Host {
         if (this.#evidence.seats.of(runtime.info.id, String(id)).some(seat => !seat.closed)) {
           this.#unplacedPicks.delete(sessionKey(runtime.info.id, id))
           this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', sessionId: id, level: 'warning', message: `${unplacedWords(unplaced)} It goes on as it is. Choose another to change it.` })
-        } else this.#unplacedPicks.set(sessionKey(runtime.info.id, id), unplaced)
+        } else {
+          this.#unplacedPicks.set(sessionKey(runtime.info.id, id), unplaced)
+          // A Resume pressed before this hold was set is no word about it.
+          const record = this.registry.get(runtime.info.id, id)
+          if (record) this.#ownResumes.delete(record)
+        }
       }
       if (rewrite) void this.#lastPicks.set(runtime.info.id, id, rewrite)
         .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
@@ -15886,6 +15895,8 @@ export class Host {
       }
     } finally {
       this.#draining.delete(key)
+      // The person's Resume was for this drain: a mark it did not use, having nothing to send, counts for no later one.
+      this.#ownResumes.delete(record)
       if (!this.#disposed) void this.#carryOn.reachable(String(record.runtime), String(record.session.id)).catch(() => {})
       const ended = accepted && record.session.turns.some(turn => turn.id === accepted && turn.status !== 'inProgress')
       // After a message taken back, the rest waits while the agent still reports work: its idle signal drains then.
