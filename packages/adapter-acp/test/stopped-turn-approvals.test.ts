@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import type { AgentEvent } from '@harnessdesk/protocol'
+import { NOT_RUN_BESIDE_DECLINE, type AgentEvent } from '@harnessdesk/protocol'
 
 import { AcpRuntime } from '../src/index.js'
 
@@ -163,6 +163,30 @@ test('a failed command expires its second request before turn end and ignores a 
   assert.ok(done.type === 'turn/completed' && done.turn.items.some(item => item.type === 'command' && item.status === 'failed'))
   await session.respondToApproval(site.id, { type: 'option', optionId: 'yes' })
   assert.equal(events.filter(event => event.type === 'approval/resolved' && event.approvalId === site.id).length, 1)
+})
+
+for (const [name, prompt, answer, wait, beside] of [
+  ['dropped as the edit beside it was declined', 'an edit beside a command', 'no', 0, true],
+  ['that ran out although the edit was allowed', 'an edit beside a command', 'yes', 0, false],
+  ['that ran out after the agent had gone on', 'an edit beside a command later', 'no', 0, false],
+  ['that ran out long after the edit was declined', 'an edit beside a command', 'no', 60_000, false],
+] as const) test(`a command's request ${name} says ${beside ? 'why the command was not run' : 'it expired'}`, async t => {
+  const { runtime, until } = await rig(t)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: prompt }])
+  const asked = (id: string) => until(event => event.type === 'approval/requested' && String(event.approval.itemId) === id).then(requested)
+  const [edit, command] = [await asked('tc-edit'), await asked('tc-beside')]
+  await session.respondToApproval(edit.id, { type: 'option', optionId: answer })
+  if (wait) t.mock.timers.enable({ apis: ['Date'], now: Date.now() + wait })
+  const resolved = await until(event => event.type === 'approval/resolved' && event.approvalId === command.id)
+  t.mock.timers.reset()
+  assert.deepEqual(resolved.type === 'approval/resolved' && resolved.resolution, { outcome: 'expired', ...(beside ? { besideDecline: true } : {}) })
+  const done = await until(event => event.type === 'turn/completed')
+  const row = done.type === 'turn/completed' ? done.turn.items.find(item => String(item.id) === 'tc-beside') : undefined
+  assert.ok(row && 'status' in row, JSON.stringify(row))
+  assert.equal(row.status, beside ? 'declined' : 'failed')
+  assert.equal(JSON.stringify(row).includes(NOT_RUN_BESIDE_DECLINE), beside, JSON.stringify(row))
+  assert.equal(JSON.stringify(row).includes('The tool use was cancelled.'), !beside)
 })
 
 test('a site request the Stop withdraws is recorded as stopped, not failed', async t => {

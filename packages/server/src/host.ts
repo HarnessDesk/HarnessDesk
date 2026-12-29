@@ -17791,7 +17791,8 @@ export class Host {
       if (denied) this.#team.noteDenial(runtime, String(event.sessionId))
     }
     // A scoped notice survives the turn summary and is visible even with work folded.
-    if (event.type === 'approval/resolved' && event.resolution.outcome === 'expired') {
+    // A request dropped beside one the person declined did not run out: its own step says why it was not run.
+    if (event.type === 'approval/resolved' && event.resolution.outcome === 'expired' && !event.resolution.besideDecline) {
       const pending = this.registry.get(runtime, event.sessionId)?.approvals.get(String(event.approvalId))
       if (pending) this.#onEvent(runtime, {
         type: 'notice', class: 'conversation', level: 'warning', sessionId: event.sessionId,

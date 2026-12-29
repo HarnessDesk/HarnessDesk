@@ -14933,7 +14933,8 @@ export class AppStore {
         if (this.#expiredApprovals.size > 2000) this.#expiredApprovals.delete(this.#expiredApprovals.values().next().value!)
         // Only a request the agent stopped waiting for says so in the Inbox: a
         // stop the person made, or an answer from another client, is not news.
-        if (event.resolution.outcome === 'expired') {
+        // Nor is one dropped beside a request they declined: its step says so.
+        if (event.resolution.outcome === 'expired' && !event.resolution.besideDecline) {
           const pending = this.#snapshot.approvals.find(entry => entry.key === key && entry.approval.id === event.approvalId)?.approval
           const title = pending?.type === 'permission' && pending.networkAccess
             ? `Expired · Access ${networkDestination(pending.networkAccess)}` : 'Approval expired'
