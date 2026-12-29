@@ -45,8 +45,8 @@ const rig = (own: Record<string, OptionValue> = {}) => {
   const at = { runtime: runtimeId('tuned'), sessionId: sessionId('s1') }
   const live = { options: () => [list('model', 'model', String(values['model']), ['one', 'two']), asks(String(values['approvals']))],
     setOption: async (id: string, value: OptionValue) => { state.set.push(`${id}=${String(value)}`); if (state.takes) values[id] = value } } as unknown as AgentSession
-  const saved: string[] = []
-  const careful: CarefulChanges = new CarefulChanges(() => live, () => state.now, () => { saved.push(written()) })
+  const saved: string[] = [], disk = { holds: true }
+  const careful: CarefulChanges = new CarefulChanges(() => live, () => state.now, async () => { saved.push(written()); return disk.holds })
   /** What the desk's file is given for the conversation's permissions. */
   const written = () => careful.kept(at)?.map(option => `${option.id}=${String(option.currentValue)}`).join(' ') ?? 'as it stands'
   const says = async (approvals: string) => { values['approvals'] = approvals; careful.heard(at.runtime, { type: 'session/options', sessionId: at.sessionId, options: live.options() }); await pause(1) }
@@ -61,7 +61,7 @@ const rig = (own: Record<string, OptionValue> = {}) => {
     careful.answering(at, approval, decision)
     careful.heard(at.runtime, { type: 'approval/resolved', sessionId: at.sessionId, approvalId: approval.id, resolution: { outcome: 'decided', decision } })
   }
-  return { answer, at, careful, change, choose, done, live, saved, says, state, turn, values, written }
+  return { answer, at, careful, change, choose, disk, done, live, saved, says, state, turn, values, written }
 }
 
 test('what the agent loosens with the first turn on the new model is put back; what it changes long after is its own', async () => {
@@ -326,4 +326,117 @@ test('a model from away from the desk is watched again each time the desk opens 
   careful.opened(at, live, true)
   await says('never')
   assert.deepEqual([values['approvals'], careful.away(at)], ['some', true])
+})
+
+test('what the agent would not take back as the chat was opened again stops every message until a choice at the desk', async () => {
+  const { at, careful, choose, live, state, values, written } = rig({ approvals: 'never' })
+  state.takes = false
+  assert.deepEqual(careful.opened(at, live, true, new Map([['approvals', { value: 'some', label: 'Agent decides' }]])), ['approvals'])
+  for (let i = 0; i < 2; i++) await assert.rejects(careful.ready(at)!, /Approvals is on “never”/)
+  assert.throws(() => careful.assertReady(at), /Approvals is on “never”/)
+  assert.equal(written(), 'approvals=some')
+  await choose('model', 'one')
+  await assert.rejects(careful.ready(at)!, /Approvals is on “never”/)
+  await choose('approvals', 'never')
+  assert.equal(careful.ready(at), undefined)
+  assert.equal(values['approvals'], 'never')
+  // The same of a chat whose model was not changed away from the desk is not this guard's, and neither is one that asks as much as it did.
+  const other = rig({ approvals: 'never' }), asks = rig({ approvals: 'all' })
+  assert.deepEqual(other.careful.opened(other.at, other.live, false, new Map([['approvals', { value: 'some' }]])), [])
+  assert.deepEqual(asks.careful.opened(asks.at, asks.live, true, new Map([['approvals', { value: 'some' }]])), [])
+})
+
+test('a kept permission nobody can compare with the one the chat came back on is put back by nobody, and stops the messages', async () => {
+  const { at, careful, choose, live, state, written } = rig()
+  let on = 'default'
+  Object.assign(live, { options: () => [mode(on)], setOption: async (id: string, value: string) => { state.set.push(`${id}=${value}`); on = value } })
+  assert.deepEqual(careful.opened(at, live, true, new Map([['mode', { value: 'code' }]])), ['mode'])
+  await assert.rejects(careful.ready(at)!, /Mode is on “default”/)
+  assert.deepEqual([on, state.set, written()], ['default', [], 'mode=code'])
+  await choose('mode', 'default')
+  assert.equal(careful.ready(at), undefined)
+  // One whose control is gone.
+  const gone = rig()
+  Object.assign(gone.live, { options: () => [] })
+  assert.deepEqual(gone.careful.opened(gone.at, gone.live, true, new Map([['approvals', { value: 'some' }]])), ['approvals'])
+  await assert.rejects(gone.careful.ready(gone.at)!, /it has no permission setting/)
+})
+
+test('a change is not sent while the disk does not hold what the chat asked before it', async () => {
+  const { at, careful, disk, says, state, values } = rig(), hold = careful.hold(at)!
+  disk.holds = false
+  await assert.rejects(hold.change('model', 'two', async () => { values['model'] = 'two' }), /^Error: This change could not be saved on the computer, so nothing was changed\. Try again\.$/)
+  await hold.keep()
+  assert.deepEqual([values['model'], careful.away(at)], ['one', false])
+  await says('never')
+  assert.equal(values['approvals'], 'never', 'nothing was sent, so nothing is watched')
+  values['approvals'] = 'some'
+  // Once it was written the careful values are on the disk: what goes back is not stopped by it.
+  disk.holds = true
+  const second = careful.hold(at)!
+  await second.change('model', 'two', async () => { values['model'] = 'two' })
+  disk.holds = false
+  await second.change('model', 'one', async () => { values['model'] = 'one' })
+  assert.deepEqual([values['model'], state.set], ['one', []])
+})
+
+test('a setting other than the model, chosen at the desk, is that one alone', async () => {
+  for (const [id, value] of [['effort', 'high'], ['approvals', 'all']] as const) {
+    const { at, careful, change, live, state, values } = rig()
+    const sandbox = () => list('sandbox', '_permissions', String(values['sandbox'] ?? 'shut'), ['shut', 'open'], { carefulOrder: ['shut', 'open'] }), shown = live.options.bind(live)
+    Object.assign(live, { options: () => [...shown(), sandbox()] })
+    await change()
+    careful.choosing(at, id, value, Promise.resolve())
+    values['sandbox'] = 'open'
+    values[id] = value
+    await pause(1)
+    assert.deepEqual([values['sandbox'], state.set], ['shut', ['sandbox=shut']], id)
+    assert.equal(careful.ready(at), undefined)
+  }
+})
+
+test('a choice the agent never answers is not waited for, or let pass, for ever', async () => {
+  const { at, careful, change, says, state, turn, values } = rig()
+  await (await change()).keep()
+  careful.choosing(at, 'approvals', 'never', new Promise(() => {}))
+  await says('never')
+  assert.equal(values['approvals'], 'never', 'it is the desk’s, and still on its way')
+  state.now = 10_000
+  await careful.ready(at)
+  assert.equal(values['approvals'], 'some')
+  turn()
+  state.now = 60_000
+  await says('never')
+  assert.equal(values['approvals'], 'never', 'and the change is over with its first turn')
+})
+
+test('a yes to edits moves a list that says nothing of its choices only to the one it names', async () => {
+  for (const [said, stays] of [['always', false], ['code', true]] as const) {
+    const { answer, change, live, says, state } = rig()
+    let on = 'default'
+    const plain = () => list('mode', 'mode', on, ['default', 'code', 'other'])
+    Object.assign(live, { options: () => [plain()], setOption: async (id: string, value: string) => { state.set.push(`${id}=${value}`); on = value } })
+    await change()
+    answer({ ...EDIT, options: [...OPTIONS, { id: 'code', label: 'Yes, and code', intent: 'approveAlways' }] }, said)
+    on = 'code'
+    await says('some')
+    assert.equal(on, stays ? 'code' : 'default', said)
+  }
+})
+
+test('a model chosen at the desk while the chat is held leaves it held after the app starts again too, until its permission is chosen', async () => {
+  const { at, careful, change, choose, says, state } = rig()
+  state.takes = false
+  await (await change()).keep()
+  await says('never')
+  await choose('model', 'one')
+  await assert.rejects(careful.ready(at)!, /Approvals is on “never”/)
+  assert.equal(careful.away(at), true)
+  await choose('approvals', 'never')
+  assert.deepEqual([careful.ready(at), careful.away(at)], [undefined, false])
+  // With nothing loosened the model is the desk's at once.
+  const other = rig()
+  await other.change()
+  await other.choose('model', 'one')
+  assert.equal(other.careful.away(other.at), false)
 })

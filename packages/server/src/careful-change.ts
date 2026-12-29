@@ -18,8 +18,9 @@ import { isSwitchPermission } from './switch-permissions.js'
  * agent asks. A yes to one command or one edit grants nothing beyond it.
  *
  * All of it is in memory. What outlives the app is the file of what a conversation was last on (`SessionPicks`), so
- * while a change is watched that file holds the permissions as careful as they stood before it (`kept`). The open that
- * comes after a restart puts them back, and holds the message where the agent will not have it.
+ * while a change is watched that file holds the permissions as careful as they stood before it (`kept`), and nothing is
+ * sent before it does. The open that comes after a restart puts them back, and what it cannot place is held here again,
+ * as it was before the restart (`opened`).
  */
 
 type Address = { readonly runtime: RuntimeId; readonly sessionId: SessionId }
@@ -75,10 +76,12 @@ interface Held {
   putting: Promise<string | null> | null
   /** It would not go back. */
   stuck: boolean
+  /** The ones an open found no place for. Nobody knows which asks more until the control says so: until then none is set. */
+  readonly unplaced: Set<string>
   tries: number
 }
 
-const watching = (before: readonly ConfigOption[]): Held => ({ before, waiting: new Set(), changed: new Set(), choosing: new Set(), asking: false, turned: false, until: null, grant: null, putting: null, stuck: false, tries: 0 })
+const watching = (before: readonly ConfigOption[]): Held => ({ before, waiting: new Set(), changed: new Set(), choosing: new Set(), asking: false, turned: false, until: null, grant: null, putting: null, stuck: false, unplaced: new Set(), tries: 0 })
 
 const SETTLES_MS = 10_000, ANSWER_MS = 10_000
 /** An agent that loosens its controls each time they are put back is not asked for ever. */
@@ -144,15 +147,14 @@ const covers = (grant: Grant, before: ConfigOption | undefined, option: ConfigOp
   if (!permits(option) || option.type !== 'select' || !before) return false
   const names = option.choices.some(choice => choice.value === grant.option)
   if (names && option.currentValue !== grant.option) return false
-  // Leaving a plan is a change of mode by its nature, so it can say even the widest one, by name.
-  if (grant.about === 'plan') return (option.category === 'mode' || !!option.collaboration) && (names || !widest(option))
   const order = option.carefulOrder ?? [], from = order.indexOf(String(before.currentValue))
-  return !widest(option) && (order.length === 0 || from >= 0 && order.indexOf(option.currentValue) === from + 1)
+  // A list that says nothing of its choices: only the answer itself can say which one it means.
+  const silent = order.length === 0 && option.choices.every(choice => choice.risk === undefined)
+  // Leaving a plan is a change of mode by its nature, so it can say even the widest one, by name.
+  if (grant.about === 'plan') return (option.category === 'mode' || !!option.collaboration) &&
+    (names || option.collaboration?.actValue === option.currentValue || !silent && !widest(option))
+  return !widest(option) && (order.length > 0 ? from >= 0 && order.indexOf(option.currentValue) === from + 1 : names || !silent)
 }
-
-/** What the conversation may do more than before, but for a choice at the desk that the agent has still to answer. */
-const more = (held: Held, now: readonly ConfigOption[]): readonly ConfigOption[] =>
-  loosened(held.before, now).filter(option => ![...held.choosing].some(choice => choice.id === option.id && choice.value === option.currentValue))
 
 const reason = (now: readonly ConfigOption[], option: ConfigOption): string => {
   const label = option.label.slice(0, 40)
@@ -166,10 +168,10 @@ export class CarefulChanges {
   readonly #away = new Set<string>()
   readonly #live: (at: Address) => AgentSession | null
   readonly #now: () => number
-  readonly #save: (at: Address) => Promise<void> | void
+  readonly #save: (at: Address) => Promise<boolean>
 
-  /** `save` writes down what the conversation is on, with `kept` for its permissions. */
-  constructor(live: (at: Address) => AgentSession | null, now: () => number = Date.now, save: (at: Address) => Promise<void> | void = () => {}) {
+  /** `save` writes down what the conversation is on, with `kept` for its permissions, and says whether the disk holds it. */
+  constructor(live: (at: Address) => AgentSession | null, now: () => number = Date.now, save: (at: Address) => Promise<boolean> = async () => true) {
     this.#live = live
     this.#now = now
     this.#save = save
@@ -200,16 +202,25 @@ export class CarefulChanges {
   hold(at: Address): CarefulHold | undefined {
     const live = this.#live(at)
     if (!live) return undefined
-    let held: Held | undefined, answered = true
+    const key = String(sessionKey(at.runtime, at.sessionId))
+    let held: Held | undefined, answered = true, saved = false
     return {
       answered: () => answered,
       options: () => (this.#live(at) ?? live).options(),
       change: async (id, value, set) => {
         const mine = held ??= this.#begin(at, live)
-        this.#away.add(String(sessionKey(at.runtime, at.sessionId)))
         mine.asking = true
-        // On the disk before it is sent: the app can be quit before the agent answers.
-        await this.#save(at)
+        // On the disk before it is sent: the app can be quit before the agent answers. Once is enough: the measure stays,
+        // and a change that puts an earlier one back must not wait for a disk.
+        if (!saved) {
+          const away = this.#away.has(key)
+          this.#away.add(key)
+          saved = await this.#save(at)
+          if (!saved) {
+            if (!away) this.#away.delete(key)
+            throw new Error('This change could not be saved on the computer, so nothing was changed. Try again.')
+          }
+        }
         const sent: Sent = { id, value, from: current(standing(live), id), at: this.#now() }
         if (mine.waiting.size === 0) mine.turned = false
         mine.waiting.add(sent)
@@ -241,15 +252,31 @@ export class CarefulChanges {
    * The desk opened the conversation again, and set what it was last on. A model that was changed away from the desk
    * can loosen as much as it did the first time, so it is watched the same way, from how the conversation stands now,
    * or from the measure of a change that is not over yet.
+   *
+   * `unplaced` are the permissions kept for it that the open could not put back. Where the agent does more than one of
+   * those let it, that one is the measure, and no message goes until it is back or the person chose: a restart settles
+   * nothing. Answers with the ones that are held so.
    */
-  opened(at: Address, live: AgentSession, away: boolean): void {
+  opened(at: Address, live: AgentSession, away: boolean, unplaced: ReadonlyMap<string, { readonly value: string; readonly label?: string }> = new Map()): readonly string[] {
     const key = String(sessionKey(at.runtime, at.sessionId))
     if (away) this.#away.add(key)
-    if (!this.#away.has(key)) return
-    const earlier = this.#held.get(key), held = earlier && !this.#ended(at, earlier) ? earlier : watching(standing(live))
+    if (!this.#away.has(key)) return []
+    const now = standing(live), earlier = this.#held.get(key), going = earlier && !this.#ended(at, earlier) ? earlier : undefined
+    const was = [...unplaced].map(([id, { value, label = value }]): ConfigOption => {
+      const option = findOption(now, id), choice = { value, label }
+      if (!option) return { id, type: 'select', category: '_permissions', label: 'permission', currentValue: value, choices: [choice] }
+      return option.type === 'boolean' ? { ...option, currentValue: value === 'true' }
+        : { ...option, currentValue: value, choices: option.choices.some(one => one.value === value) ? option.choices : [...option.choices, choice] }
+    })
+    const held = going ?? watching([...now.filter(option => !unplaced.has(option.id)), ...was])
+    const left = new Set(loosened(held.before, now).map(option => option.id)), kept = [...unplaced.keys()].filter(id => left.has(id))
+    for (const id of kept) held.unplaced.add(id)
     held.changed.add('model')
     held.until = null
+    held.stuck = left.size > 0
+    held.tries = 0
     this.#held.set(key, held)
+    return kept
   }
 
   /** Told of every event of an agent. */
@@ -278,13 +305,15 @@ export class CarefulChanges {
 
   /**
    * A setting leaves the desk for the agent. One the phone's change sends is known by its value. Any other is the
-   * desk's own, with everything it brings: once the agent took it, the conversation is measured from there.
+   * desk's own, and a model with everything it brings: once the agent took it, the conversation is measured from there.
    */
   choosing(at: Address, id: string, value: OptionValue, settled: Promise<unknown>): void {
-    const key = String(sessionKey(at.runtime, at.sessionId)), held = this.#held.get(key), live = this.#live(at)
+    const key = String(sessionKey(at.runtime, at.sessionId)), watched = this.#held.get(key), held = watched && !this.#ended(at, watched) ? watched : undefined, live = this.#live(at)
     if (!live || held && [...held.waiting].some(sent => sent.id === id && sent.value === value)) return
-    if (this.#away.has(key) && (id === 'model' || findOption(standing(live), id)?.category === 'model')) void settled.then(() => { this.#away.delete(key); return this.#save(at) }).catch(() => {})
-    if (!held) return
+    if (!held) {
+      if (this.#away.has(key) && (id === 'model' || findOption(standing(live), id)?.category === 'model')) void settled.then(async () => { this.#away.delete(key); await this.#save(at) }).catch(() => {})
+      return
+    }
     const stood = new Set(loosened(held.before, standing(live)).map(option => option.id))
     const choice: Sent = { id, value, from: current(standing(live), id), at: this.#now(), settled }
     held.choosing.add(choice)
@@ -295,7 +324,7 @@ export class CarefulChanges {
   ready(at: Address): Promise<void> | undefined {
     const held = this.#held.get(String(sessionKey(at.runtime, at.sessionId))), live = held && this.#live(at)
     if (!held || !live || this.#ended(at, held)) return undefined
-    if (held.choosing.size === 0 && !held.putting && more(held, standing(live)).length === 0) { held.stuck = false; return undefined }
+    if (this.#choosing(held).size === 0 && !held.putting && this.#more(held, standing(live)).length === 0) { held.stuck = false; return undefined }
     return within(() => Promise.allSettled([...held.choosing].map(choice => choice.settled)), null, HOLD_WAIT_MS)
       .then(() => this.#putBack(at, held)).then(why => { if (why) throw refusal(why) })
   }
@@ -304,7 +333,7 @@ export class CarefulChanges {
   assertReady(at: Address): void {
     const held = this.#held.get(String(sessionKey(at.runtime, at.sessionId))), live = held && this.#live(at)
     if (!held || !live || this.#ended(at, held)) return
-    const now = standing(live), left = more(held, now)[0]
+    const now = standing(live), left = this.#more(held, now)[0]
     if (left) throw refusal(reason(now, left))
   }
 
@@ -333,7 +362,8 @@ export class CarefulChanges {
     const now = standing(live), option = findOption(now, choice.id), permission = !!option && permits(option)
     // What the phone's change had loosened before the desk's is still that one's, unless the person chose just that. With a
     // permission chosen among those the agent has, one it no longer has is not waited for.
-    const left = loosened(held.before, now).filter(one => stood.has(one.id) && one.id !== choice.id && !(permission && !findOption(now, one.id)))
+    const left = loosened(held.before, now).filter(one => (option?.category !== 'model' || stood.has(one.id)) && one.id !== choice.id && !(permission && !findOption(now, one.id)))
+    held.unplaced.delete(choice.id)
     held.before = [
       ...now.flatMap(one => one.id === choice.id ? [{ ...one, currentValue: choice.value } as ConfigOption] : left.some(kept => kept.id === one.id) ? [] : [one]),
       ...left.flatMap(one => findOption(held.before, one.id) ?? []),
@@ -343,6 +373,8 @@ export class CarefulChanges {
     else held.changed.delete(choice.id)
     held.stuck = left.length > 0
     held.tries = 0
+    // The model is the desk's own from here, but for what the phone's had loosened: an open watches the chat until that is settled.
+    if (left.length === 0 && (option?.category === 'model' || held.changed.size === 0 && held.waiting.size === 0 && !held.asking)) this.#away.delete(String(sessionKey(at.runtime, at.sessionId)))
     void this.#save(at)
   }
 
@@ -353,9 +385,9 @@ export class CarefulChanges {
     const now = standing(live)
     for (const sent of [...held.waiting]) if (current(now, sent.id) !== sent.from) { held.waiting.delete(sent); this.#landed(held, sent.id) }
     // What comes with a choice at the desk is the desk's: it is looked at when the agent has answered that one.
-    if ([...held.choosing].some(choice => this.#now() - choice.at < SETTLES_MS) || this.#ended(at, held)) return
+    if (this.#choosing(held).size > 0 || this.#ended(at, held)) return
     this.#granted(at, held, now)
-    if (!held.putting && more(held, now).length > 0) void this.#putBack(at, held)
+    if (!held.putting && this.#more(held, now).length > 0) void this.#putBack(at, held)
   }
 
   /** What the agent changes on the person's own standing yes is the measure from then on. */
@@ -372,11 +404,23 @@ export class CarefulChanges {
 
   /** Over once nothing is on its way and either nothing of the phone's change is left or its first turn is well under way. */
   #ended(at: Address, held: Held): boolean {
-    if (held.asking || held.stuck || held.putting || held.waiting.size > 0 || held.choosing.size > 0) return false
+    if (held.asking || held.stuck || held.putting || held.waiting.size > 0 || this.#choosing(held).size > 0) return false
     if (held.changed.size > 0 && (held.until === null || this.#now() < held.until)) return false
     const key = String(sessionKey(at.runtime, at.sessionId))
     if (this.#held.get(key) === held) this.#held.delete(key)
     return true
+  }
+
+  /** What the desk chose and the agent has still to answer. One it never answers is not waited for for ever. */
+  #choosing(held: Held): ReadonlySet<Sent> {
+    for (const choice of held.choosing) if (this.#now() - choice.at >= SETTLES_MS) held.choosing.delete(choice)
+    return held.choosing
+  }
+
+  /** What the conversation may do more than before, but for a choice at the desk that is on its way. */
+  #more(held: Held, now: readonly ConfigOption[]): readonly ConfigOption[] {
+    const choosing = [...this.#choosing(held)]
+    return loosened(held.before, now).filter(option => !choosing.some(choice => choice.id === option.id && choice.value === option.currentValue))
   }
 
   #putBack(at: Address, held: Held): Promise<string | null> {
@@ -387,13 +431,14 @@ export class CarefulChanges {
     const live = this.#live(at)
     // Asleep it does nothing, and it is looked at again before the next message.
     if (!live) return null
-    const settings = more(held, standing(live)).flatMap(option => {
+    const settings = this.#more(held, standing(live)).flatMap(option => {
       const was = findOption(held.before, option.id)
+      if (was && held.unplaced.has(option.id) && widening(option, was.currentValue, true) !== 'notWider') return []
       return was && was.currentValue !== option.currentValue ? [{ option: option.id, value: was.currentValue }] : []
     })
     // Whatever became of it, the conversation is read again below and judged by that alone.
     if (settings.length > 0 && held.tries++ < TRIES) await within(() => setAndReadBack(live, settings), null, HOLD_WAIT_MS)
-    const now = standing(this.#live(at) ?? live), left = more(held, now)[0]
+    const now = standing(this.#live(at) ?? live), left = this.#more(held, now)[0]
     held.stuck = left !== undefined
     return left ? reason(now, left) : null
   }

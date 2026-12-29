@@ -5195,8 +5195,10 @@ export class Host {
    *
    * While a model changed from a phone is watched, its permissions are the ones that change may not loosen
    * (`CarefulChanges.kept`), of every kind the agent has. One written so is kept up to date from then on.
+   *
+   * Says whether the disk holds it.
    */
-  #rememberPicks(record: SessionRecord): Promise<void> {
+  async #rememberPicks(record: SessionRecord): Promise<boolean> {
     const picks: Record<string, string> = {}
     const labels: Record<string, string> = {}
     const categories: Record<string, PickCategory> = {}
@@ -5234,8 +5236,13 @@ export class Host {
       if (held.label) labels[optionId] = held.label
       else delete labels[optionId]
     }
-    return this.#lastPicks.set(record.runtime, record.session.id, { picks, labels, categories, ...(this.#carefulChanges.away({ runtime: record.runtime, sessionId: record.session.id }) ? { away: true } : {}) }).catch(error =>
-      this.#logger.warn('the picks a turn ran on could not be saved', { runtime: record.runtime, error: String(error) }))
+    try {
+      await this.#lastPicks.set(record.runtime, record.session.id, { picks, labels, categories, ...(this.#carefulChanges.away({ runtime: record.runtime, sessionId: record.session.id }) ? { away: true } : {}) })
+      return true
+    } catch (error) {
+      this.#logger.warn('the picks a turn ran on could not be saved', { runtime: record.runtime, error: String(error) })
+      return false
+    }
   }
 
   /**
@@ -7737,9 +7744,9 @@ export class Host {
   /** Runtime acceptance is work even before a turn/started event arrives. */
   readonly #dispatching = new Map<string, number>()
   /** Models changed from a phone or a browser, and what their agents may do without asking because of it: nothing more. */
-  readonly #carefulChanges = new CarefulChanges(at => this.registry.get(at.runtime, at.sessionId)?.live ?? null, Date.now, at => {
+  readonly #carefulChanges = new CarefulChanges(at => this.registry.get(at.runtime, at.sessionId)?.live ?? null, Date.now, async at => {
     const record = this.registry.get(at.runtime, at.sessionId)
-    return record?.live ? this.#rememberPicks(record) : undefined
+    return !!record?.live && await this.#rememberPicks(record)
   })
 
   async #dispatch<T>(params: { runtime: RuntimeId; sessionId: SessionId }, work: (live: AgentSession) => Promise<T>): Promise<T> {
@@ -14579,7 +14586,10 @@ export class Host {
         }
         check()
       }
-      this.#carefulChanges.opened({ runtime: runtime.info.id, sessionId: id }, live, remembered?.away === true)
+      // Its model came from away from the desk: what had no place is held as strictly as before the app started again, and by
+      // that guard alone. No message of a person's meets a hold in a Team's seat, so there it is only said, below.
+      const seated = this.#evidence.seats.of(runtime.info.id, String(id)).some(seat => !seat.closed)
+      for (const held of this.#carefulChanges.opened({ runtime: runtime.info.id, sessionId: id }, live, remembered?.away === true, seated ? undefined : unplaced.permissions)) unplaced.permissions.delete(held)
     } finally {
       // An open that found everything in its place says nothing of a hold an earlier one left: that one stands until it is settled.
       if (unplaced.permissions.size > 0) {

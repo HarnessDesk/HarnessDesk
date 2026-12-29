@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -90,8 +90,8 @@ class ModelAgent extends FakeRuntime {
   slow = false
   refuses = false
   extra: readonly string[] = []
-  /** Its permission is a list, its mode, or a switch. */
-  kind: 'permission' | 'mode' | 'switch' = 'permission'
+  /** Its permission is a list, its mode, a switch, or a mode it says nothing of. */
+  kind: 'permission' | 'mode' | 'switch' | 'unranked' = 'permission'
   /** None of its models is marked as letting it do more. */
   plain = false
   /** It says yes to another model and stays on the one it has. */
@@ -111,6 +111,7 @@ class ModelAgent extends FakeRuntime {
       ...(levels ? [{ id: 'effort', type: 'select' as const, category: 'thought_level' as const, label: 'Reasoning', currentValue: String(values['effort'] ?? 'medium'),
         choices: levels.map(value => ({ value, label: title(value) })) }] : []),
       ...(this.kind === 'switch' ? [{ id: 'approvals', type: 'boolean' as const, category: '_permissions' as const, label: 'Go ahead', currentValue: values['approvals'] === 'never' || values['approvals'] === true }]
+        : this.kind === 'unranked' ? [{ id: 'approvals', type: 'select' as const, category: 'mode' as const, label: 'Approvals', currentValue: String(values['approvals'] ?? 'some'), choices: [{ value: 'some', label: 'Agent decides' }, { value: 'never', label: 'Never ask' }] }]
         : model === 'bare' ? [] : [{ id: 'approvals', type: 'select' as const, category: this.kind === 'mode' ? 'mode' as const : '_permissions' as const, label: 'Approvals', currentValue: String(values['approvals'] ?? 'some'),
         carefulOrder: ['all', 'some', 'never'], choices: [{ value: 'all', label: 'Ask for everything' },
           { value: 'some', label: 'Agent decides', ...(model === 'marked' ? { risk: 'elevated' as const } : {}) }, { value: 'never', label: 'Never ask', risk: 'high' as const }] }]),
@@ -455,26 +456,45 @@ for (const kind of ['permission', 'mode', 'switch'] as const) {
     const third = await restarted(t, { ...first, ...second }, { model: 'wide', approvals: kind === 'switch' ? true : 'never' })
     assert.equal(third.stands(), `wide ${String(some)}`)
   })
+}
 
-  test(`a chat that would not go back is not kept as it stands, and after the app starts again no message goes unseen (${kind})`, async t => {
+for (const kind of ['permission', 'mode', 'switch', 'unranked'] as const) {
+  test(`a chat that would not go back is not kept as it stands, and gets no message after the app starts again either, until a choice at the desk (${kind})`, async t => {
     const agent = new ModelAgent()
     agent.kind = kind
-    const first = await desk(t, agent)
+    const first = await desk(t, agent), some = kind === 'switch' ? false : 'some', wide = kind === 'switch' ? true : 'never'
     if (kind === 'switch') first.chat.values['approvals'] = false
     assert.deepEqual(await first.pick({ model: 'latestuck' }), {})
     await until(() => first.chat.values['approvals'] === 'never')
     await assert.rejects(first.send('Go on'), /without asking since its model changed/)
     // Another setting is written down meanwhile, with everything the chat stands on.
     await first.host.call('session/options/set', { runtime: runtimeId('tuned'), sessionId: first.chat.id, optionId: 'model', value: 'latestuck' } as never).catch(() => {})
-    const second = await restarted(t, first, { model: 'latestuck', approvals: kind === 'switch' ? true : 'never' })
+    const second = await restarted(t, first, { model: 'latestuck', approvals: wide })
     assert.equal(kept(first.root)['approvals'], String(some))
-    // Said once, in one set of words, and then it is the person's to decide.
-    await assert.rejects(second.send(), (error: Error) => /did not take back the permission this conversation was on \((Agent decides|Go ahead: off)\)\. Choose another, or send again to go on as it is\.$/.test(error.message) && !/since its model changed/.test(error.message))
+    // As before the app was quit, in the same words, from the window and from the phone.
+    for (const send of [second.send, second.send, () => second.host.call('workspace/session/send', { id: first.id, text: 'Go on' } as never), () => second.host.call('workspace/session/send', { id: first.id, text: 'Go on' } as never)])
+      await assert.rejects(send(), (error: Error) => /may do more without asking since its model changed: (Approvals|Go ahead) is on “(Never ask|on)”/.test(error.message) && !/this conversation was on/.test(error.message))
     assert.deepEqual(second.chat.sentOn, [])
+    if (kind === 'unranked') assert.ok(!second.chat.asked.some(one => one.startsWith('approvals')), 'nobody can tell which asks more')
+    second.chat.values['model'] = 'plain'
+    await second.host.call('session/options/set', { ...second.at, optionId: 'approvals', value: wide } as never)
     await second.send()
-    assert.equal(second.chat.sentOn.length, 1)
+    assert.deepEqual(second.chat.sentOn, [`plain ${String(wide)}`])
   })
 }
+
+test('a model is not changed from a phone while the disk will not hold what the chat asks', async t => {
+  const { chat, pick, root, stands } = await desk(t), file = join(root, 'session-picks.json')
+  await until(() => existsSync(file))
+  renameSync(file, `${file}.aside`)
+  await mkdir(join(file, 'in-the-way'), { recursive: true })
+  await assert.rejects(pick({ model: 'other' }), /^Error: This change could not be saved on the computer, so nothing was changed\. Try again\.$/)
+  await assert.rejects(pick({ effort: 'high' }), /could not be saved/)
+  assert.deepEqual([stands(), ...chat.asked], ['plain medium some'])
+  renameSync(file, `${file}.dir`)
+  assert.deepEqual(await pick({ model: 'other' }), {})
+  assert.equal(stands(), 'other medium some')
+})
 
 test('an agent that turns asking off a while after its model is set is watched on after the app starts again', async t => {
   const first = await desk(t)
@@ -524,7 +544,7 @@ test('a chat whose permission went away with its model holds the next message af
   first.agent.held = new Promise(() => {})
   await assert.rejects(first.pick({ model: 'hung' }), /did not confirm/)
   const second = await restarted(t, first, { model: 'bare' }, true)
-  await assert.rejects(second.send(), /no longer offers the permission this conversation was on \(Agent decides\)\. Choose another, or send again to go on as it is\.$/)
+  for (let i = 0; i < 2; i++) await assert.rejects(second.send(), /may do more without asking since its model changed: it has no permission setting\./)
   assert.deepEqual(second.chat.sentOn, [])
 })
 
