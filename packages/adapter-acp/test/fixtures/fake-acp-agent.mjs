@@ -1256,7 +1256,8 @@ const runPrompt = async (id, params) => {
   // whose output count is still a streaming placeholder. `deleg refused` and
   // `deleg cancelled` report a running child and then end the turn some way
   // other than as asked: the row is there, and the turn is not a finished one.
-  // `deleg again` starts a second child, `d3`, after a stop ended the first.
+  // `deleg again` starts a second child, `d3`, after a stop ended the first,
+  // and `deleg child-<name>` one of any other name.
   if (text.startsWith('deleg ')) {
     const [, verb] = text.split(/\s+/)
     const one = (over) => ({
@@ -1286,6 +1287,12 @@ const runPrompt = async (id, params) => {
       notify('_harnessdesk/delegation/changed', {
         sessionId: state.id,
         delegations: [one({ id: 'd3', state: 'running' })],
+      })
+    }
+    if (verb?.startsWith('child-')) {
+      notify('_harnessdesk/delegation/changed', {
+        sessionId: state.id,
+        delegations: [one({ id: verb, state: 'running' })],
       })
     }
     if (verb === 'floor') {
@@ -1429,8 +1436,10 @@ const agyCall = ({ input, read, thinking, response }) =>
  * and the honest thing for them is to have no panel at all — that state needs
  * a fixture too, and it is this one with the flag unset.
  *
- * A prompt of `bg <command>` starts one, `endbg <id>` ends it. The whole list
- * is pushed on every change, and the three requests are served.
+ * A prompt of `bg <command>` starts one, `endbg <id>` ends it. `bghelper <name>`
+ * starts a sub-agent the agent keeps as a task, as Claude Code does; one named
+ * `stubborn` cannot be stopped. The whole list is pushed on every change, and
+ * the three requests are served.
  */
 const TASKS = process.env.FAKE_ACP_TASKS === '1'
 
@@ -1504,6 +1513,13 @@ const handleTaskPrompt = (state, text) => {
       startedAt: Date.now(),
       stoppable: true,
     })
+    pushTasks(state.id)
+    return true
+  }
+  const helping = /^bghelper\s+(.+)$/.exec(text)
+  if (helping) {
+    const id = `t${taskCounter += 1}`
+    tasks.set(id, { id, label: helping[1], kind: 'agent', state: 'running', startedAt: Date.now(), stoppable: true })
     pushTasks(state.id)
     return true
   }
@@ -2204,7 +2220,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (message.method === '_harnessdesk/tasks/stop') {
       const task = tasks.get(message.params?.taskId)
-      if (!task || task.state !== 'running') {
+      if (!task || task.state !== 'running' || task.label === 'stubborn') {
         reply(message.id, { stopped: false })
         return
       }

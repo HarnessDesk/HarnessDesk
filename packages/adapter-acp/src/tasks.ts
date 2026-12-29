@@ -82,6 +82,11 @@ export class AcpTasks implements RuntimeTasks {
     }
   }
 
+  /** The sub-agents the agent keeps as tasks of its own, and can end one by one. */
+  helpers(session: SessionId): readonly BackgroundTask[] {
+    return (this.#lists.get(session) ?? []).filter((task) => task.kind === 'agent' && task.state === 'running' && task.stoppable)
+  }
+
   async stop(session: SessionId, taskId: string): Promise<boolean> {
     try {
       const response = await this.#connectionFor(session).request<{ stopped?: boolean }>(ACP_TASKS_STOP, {

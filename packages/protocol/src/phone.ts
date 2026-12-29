@@ -1108,6 +1108,12 @@ export interface PhoneWorkThread {
    * that comes too late reaches no other turn. Left out while none runs, and by a desk older than this field.
    */
   readonly turn?: string
+  /**
+   * The turn that is over while sub-agents still work, by the same kind of name as `turn`: sent back as `turn` with a
+   * Stop, it ends them. `status` is `done` all the same, and a message goes at once. Left out while a turn runs, when no
+   * sub-agent works, and when their agent gives no way to stop them.
+   */
+  readonly helpersOf?: string
   readonly turns: readonly PhoneWorkTurn[]
   /**
    * The session's permission controls as the desk's composer shows them under its Permissions chip, with their current

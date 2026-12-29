@@ -529,7 +529,7 @@ test('phone project names follow repository metadata while live cwd alone grants
 test('phone stop on an idle indexed session does not reopen an agent handle', async t => {
   const { host, runtime } = await desk(t)
   assert.equal(runtime.sessions.size, 0)
-  assert.deepEqual(await host.call('workspace/stop', { id: `${runtime.info.id}:priced` }), {})
+  assert.deepEqual(await host.call('workspace/stop', { id: `${runtime.info.id}:priced` }), { nothingStopped: true })
   assert.equal(runtime.sessions.size, 0)
 })
 

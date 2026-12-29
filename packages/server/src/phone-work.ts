@@ -16,6 +16,7 @@ import {
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, phoneTurnId, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
+import { stillWorksLine, type LeftByStop } from './stop-reach.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText, tidyText } from './phone-redact.js'
 import { HomeFileReadError } from './home-file.js'
 import { isShellProjectIdentity } from './shell-project.js'
@@ -216,8 +217,12 @@ export interface PhoneWorkPorts {
   readonly summary: (runtime: RuntimeId, id: SessionId) => SessionSummary | null
   /** Scoped callers validate the same raw transcript's cwd before display-path normalization. */
   readonly read: (runtime: RuntimeId, id: SessionId, admitCwd?: DispatchAdmission<string>) => Promise<Session>
-  /** What this host holds of a conversation right now. `turns` are the ones that run, by the agent's own ids, newest last. */
-  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly turns?: readonly string[]; readonly deliveringReply?: boolean; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number; readonly queue?: SessionQueue }
+  /**
+   * What this host holds of a conversation right now. `turns` are the ones that run, by the agent's own ids, newest last.
+   * `helpers` says its turn is over and sub-agents Stop reaches still work, `outlasted` names that turn while nothing
+   * newer has begun, and `left` is what a Stop leaves at work.
+   */
+  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly turns?: readonly string[]; readonly deliveringReply?: boolean; readonly helpers?: boolean; readonly outlasted?: string; readonly left?: LeftByStop; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number; readonly queue?: SessionQueue }
   readonly respond: (params: HostParams<'approval/respond'>, admitReason?: EffectStarted) => Promise<void | HostResult<'approval/respond'>>
   /** The ids of a conversation's requests that its agent stopped waiting on, by the agent's own names. */
   readonly expired?: (runtime: RuntimeId, id: SessionId) => readonly string[]
@@ -1150,6 +1155,7 @@ export class PhoneWork {
       ...(queue ? { queue } : {}),
       // For what a phone sends back; the Lead reads this projection too, and its own stops name no turn.
       ...(showAnswerRoutes && live.turns?.length ? { turn: phoneTurnId(live.turns.at(-1)!) } : {}),
+      ...(showAnswerRoutes && live.outlasted !== undefined ? { helpersOf: phoneTurnId(live.outlasted) } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
       project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), title: summary?.title, opening: summary?.preview, decided,
     }, this.#context(runtime))
@@ -1990,23 +1996,38 @@ export class PhoneWork {
     return this.#ports.live(runtime, session).turns?.find(turn => phoneTurnId(turn) === named) ?? null
   }
 
+  /** The same, for a Stop: a turn that is over still has something to stop while the sub-agents it left work. */
+  #turnToStop(runtime: RuntimeId, session: SessionId, named: string | undefined): string | null | undefined {
+    const turn = this.#runningTurn(runtime, session, named)
+    if (turn !== null) return turn
+    const { outlasted } = this.#ports.live(runtime, session)
+    return outlasted !== undefined && phoneTurnId(outlasted) === named ? outlasted : null
+  }
+
   async stop(params: HostParams<'workspace/stop'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>): Promise<HostResult<'workspace/stop'>> {
     const { runtime, session } = this.#target(params.id)
     // For the turn the person saw. One that is over stops nothing: not what runs now, and no wait to try again either.
-    const turn = this.#runningTurn(runtime, session, params.turn)
+    const turn = this.#turnToStop(runtime, session, params.turn)
     if (turn === null) return { ended: true }
     let cancelledRecovery = false
     if (this.#ports.cancelRecovery) { await admit?.(); cancelledRecovery = await this.#ports.cancelRecovery(params.id) }
     const live = this.#ports.live(runtime, session)
-    if (turn !== undefined && this.#runningTurn(runtime, session, params.turn) === null) return { ended: true }
-    if (!live.running && !live.deliveringReply && cancelledRecovery) return live.queued ? { queued: true } : {}
+    if (turn !== undefined && this.#turnToStop(runtime, session, params.turn) === null) return { ended: true }
+    const works = live.running || live.deliveringReply || live.helpers
+    if (!works && cancelledRecovery) return this.#afterStop(runtime, session)
     if (!this.#ports.canInterrupt(runtime)) return refuse('This agent cannot stop a session from the phone.')
-    if (!live.running && !live.deliveringReply) return live.queued ? { queued: true } : {}
+    if (!works) return { ...this.#afterStop(runtime, session), nothingStopped: true }
     await admit?.()
     this.#target(params.id)
     const stopped = await guarded(() => this.#ports.interrupt({ runtime, sessionId: session, ...(turn !== undefined ? { turn } : {}) }, effectStarted, admitCwd))
     if (stopped === 'ended') return { ended: true }
-    return this.#ports.live(runtime, session).queued ? { queued: true } : {}
+    return this.#afterStop(runtime, session)
+  }
+
+  /** What a Stop answers beside whether it stopped something: that replies wait, and what still works. */
+  #afterStop(runtime: RuntimeId, session: SessionId): { queued?: true; stillWorks?: string } {
+    const { queued, left } = this.#ports.live(runtime, session), stillWorks = left && stillWorksLine(left)
+    return { ...(queued ? { queued: true } : {}), ...(stillWorks ? { stillWorks } : {}) }
   }
 
   /**

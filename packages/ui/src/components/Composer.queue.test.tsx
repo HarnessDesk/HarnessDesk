@@ -1096,7 +1096,8 @@ describe('the composer when the turn is over and its sub-agents are not', () => 
     // Nothing typed: the corner is Stop's alone, as beside a running turn.
     expect(container.querySelector('[aria-label="Send"]')).toBeNull()
     act(() => button!.click())
-    expect(calls.interrupt).toHaveBeenCalledWith(KEY, undefined)
+    // For the turn that left them: one that began meanwhile is not what was pressed.
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
     expect(calls.send).not.toHaveBeenCalled()
     expect(calls.queue).not.toHaveBeenCalled()
   })

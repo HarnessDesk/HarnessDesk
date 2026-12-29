@@ -38,6 +38,7 @@ import {
   type ConfigOption,
   type GrantControl,
   type OptionConfirm,
+  type BackgroundTask,
   type ContextBreakdown,
   type ContextSegment,
   type ItemId,
@@ -3532,6 +3533,20 @@ export class AcpRuntime implements AgentRuntime {
     return this.cancelLeavesSubagents && this.#reopenVerb(session) !== null
   }
 
+  /** The sub-agents of this conversation its agent can end one by one: see `AcpTasks.helpers`. */
+  stoppableHelpers(id: SessionId): readonly BackgroundTask[] {
+    return this.#tasks?.helpers(id) ?? []
+  }
+
+  /** Ends them. One that ended by itself meanwhile is as good as stopped; one that still works is named. */
+  async stopHelpers(id: SessionId): Promise<void> {
+    const helpers = this.stoppableHelpers(id)
+    const stopped = await Promise.all(helpers.map((helper) => this.#tasks?.stop(id, helper.id)))
+    const still = new Set(this.stoppableHelpers(id).map((helper) => helper.id))
+    const left = helpers.find((helper, index) => !stopped[index] && still.has(helper.id))
+    if (left) throw new Error(`${this.#name} could not stop “${left.label}”.`)
+  }
+
   #sharesConnection(id: SessionId, connection: AcpConnection): boolean {
     return connection === this.#connection || this.#pendingForks.has(connection) ||
       [...this.#sessionConnections].some(([other, owner]) => other !== id && owner === connection)
@@ -5655,6 +5670,7 @@ export class AcpRuntime implements AgentRuntime {
       // the first task redraws with the panel.
       const first = this.#tasks === null
       this.#adoptTasks().accept(changed.sessionId, changed.tasks)
+      this.#sessions.get(makeSessionId(changed.sessionId))?.tasksChanged()
       if (first) for (const listener of this.#infoListeners) listener()
       return
     }
@@ -7624,8 +7640,25 @@ class AcpSession implements AgentSession {
       if (!await this.#reopenAfterCancel(null)) this.cancelOnly()
       return
     }
+    // Sub-agents the agent keeps as tasks have a stop of their own. After the
+    // turn it is all there is to send, and it says whether they ended.
+    const helpers = this.#host.stoppableHelpers(this.id).length > 0
+    if (!turn && helpers) {
+      await this.#host.stopHelpers(this.id)
+      this.#cancelForms()
+      this.#closePermissionAsks(null)
+      return
+    }
     this.cancelOnly()
     if (turn && this.#host.cancelLeavesSubagents) await this.#reopenAfterCancel(turn)
+    // Beside a turn only the turn's own cancel answers the Stop: a sub-agent
+    // that goes on all the same keeps the conversation at work, and Stop with it.
+    else if (helpers) void this.#host.stopHelpers(this.id).catch(() => {})
+  }
+
+  /** The agent's list of tasks changed, and with it perhaps what outlasts the turn. */
+  tasksChanged(): void {
+    if (!this.#replaying && this.#reopenPhase === null) this.#sayOutlasting()
   }
 
   /** The cancel, and nothing after it. */
@@ -7726,6 +7759,8 @@ class AcpSession implements AgentSession {
         if (reopened) {
           for (const id of this.#runningDelegations.keys()) this.#endedByClose.add(id)
           this.#runningDelegations = new Map()
+          // A child whose end the closing session did not say has nobody left to say it.
+          this.#strandDelegations()
         } else {
           // Tool calls cannot tell us whether a failed Stop left children
           // alive. Do not keep offering an idle Stop that cannot reach them;
@@ -8451,7 +8486,8 @@ class AcpSession implements AgentSession {
   /**
    * Closes every finished turn's row of a child still said to be running,
    * once nothing is left that could say how it ended: the agent exited, this
-   * handle was released, or history was replayed into a fresh one. A
+   * handle was released, a stop closed the session, or history was replayed
+   * into a fresh one. A
    * background child's row is the agent's live record of it and outlives its
    * turn; with the agent's word gone, a row left open would read as working
    * for ever. `notFound` is an end nobody can name.
@@ -8828,12 +8864,13 @@ class AcpSession implements AgentSession {
 
   /**
    * Whether sub-agents outlast the turn in a way Stop can end: one is counted
-   * running, and a close and reopen can run here. ACP leaves a cancel with
-   * no prompt to cancel undefined, so for any other agent the flag is never
-   * raised — Stop is not offered where it would do nothing known.
+   * running, and a close and reopen can run here, or the agent keeps it as a
+   * task it can stop. ACP leaves a cancel with no prompt to cancel undefined,
+   * so for any other agent the flag is never raised — Stop is not offered
+   * where it would do nothing known.
    */
   #outlasts(): boolean {
-    return this.#runningDelegations.size > 0 && this.#host.canStopOutlasting(this)
+    return (this.#runningDelegations.size > 0 && this.#host.canStopOutlasting(this)) || this.#host.stoppableHelpers(this.id).length > 0
   }
 
   /** Says the idle status again when what outlasts the turn changed while no turn ran. */

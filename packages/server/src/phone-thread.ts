@@ -1361,6 +1361,8 @@ export interface ThreadInput {
   readonly running: boolean
   /** The turn that runs, already named for a phone (`phoneTurnId`). */
   readonly turn?: string
+  /** The turn that is over and whose sub-agents still work where Stop reaches them, named the same way. */
+  readonly helpersOf?: string
   /** The project's folder name, as the sessions list says it. */
   readonly project: string | null
   /** The title the sessions list shows, which the desk keeps; the agent's own read may not carry one. */
@@ -1472,6 +1474,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     agent: { name: context.seat, ...(context.agent ? { agent: context.agent } : {}), ...(input.model ? { model: input.model } : {}), ...(context.brand ? { brand: context.brand } : {}) },
     status: input.pending.length > 0 ? 'asksYou' : input.running ? 'running' : 'done',
     ...(input.turn ? { turn: input.turn } : {}),
+    ...(input.helpersOf ? { helpersOf: input.helpersOf } : {}),
     turns: [
       ...turns,
       ...answered.rest,

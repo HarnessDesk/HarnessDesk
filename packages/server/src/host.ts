@@ -79,6 +79,7 @@ import { readKeptTranscriptFile } from './kept-transcript.js'
 import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
 import { StillRunning, type RunningRecord } from './still-running.js'
+import { leftByStop, outlastedTurn } from './stop-reach.js'
 import { WorktreesWithChats } from './worktree-chats.js'
 import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
@@ -20395,6 +20396,7 @@ export class Host {
         const queueKey = record && recordKey(record)
         return { turns: record ? [...record.running].map(String) : [], running: (record?.running.size ?? 0) > 0 || (queueKey !== undefined && this.#sendingNow.has(queueKey)) || !!retrying,
           deliveringReply: !!record && (this.#draining.has(recordKey(record)) || record.queue.messages.some(message => message.state === 'sending')),
+          ...(record ? { helpers: subagentsOutlastTurn(record.session), outlasted: outlastedTurn(record, this.#queueBusy(record)), left: leftByStop(record) } : {}),
           pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record && (record.queue.messages.length || record.queue.unconfirmedSend) ? { queue: record.queue } : {}) }
       },
       respond: (params, admitReason) => this.#call('approval/respond', params, this.#context, admitReason),
@@ -20614,7 +20616,10 @@ export class Host {
         this.#pushQueue(record)
       },
       interrupt: async (params, effectStarted, admitCwd) => {
-        const over = () => params.turn !== undefined && !this.registry.get(params.runtime, params.sessionId)?.running.has(params.turn as TurnId)
+        const over = () => {
+          const held = this.registry.get(params.runtime, params.sessionId)
+          return params.turn !== undefined && (!held || !held.running.has(params.turn as TurnId) && outlastedTurn(held, this.#queueBusy(held)) !== params.turn)
+        }
         if (over()) return 'ended'
         this.#noteReach(params)
         const live = await this.#live(params)
@@ -20630,7 +20635,7 @@ export class Host {
         if (record) this.#personStopHolds(record)
         this.#browserTurnStopped(String(params.runtime), String(params.sessionId))
         this.options.computer?.engine.stop(JSON.stringify([String(params.runtime), String(params.sessionId)]))
-        if (record && record.running.size === 0 && !this.#sendingNow.has(recordKey(record))) return
+        if (record && record.running.size === 0 && !this.#sendingNow.has(recordKey(record)) && !subagentsOutlastTurn(record.session)) return
         await this.#interruptLive(params.runtime, live)
       },
       hasSecret: (text) => leadContainsSecret(text),
