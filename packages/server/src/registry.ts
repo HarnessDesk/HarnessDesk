@@ -76,6 +76,8 @@ export interface SessionRecord {
   cutTasks?: readonly BackgroundTask[]
   /** Picks held across a host-initiated quiet release, until reopen succeeds. */
   restedOptions?: Readonly<Record<string, OptionValue>>
+  /** When the last turn ran, kept while the body is let go and `session.turns` is empty. */
+  lastRan?: Pick<Turn, 'startedAt' | 'completedAt'>
   /**
    * The handle was lost to the agent restarting under it, not to anybody
    * closing the conversation — so it can be remade on the next use, the way

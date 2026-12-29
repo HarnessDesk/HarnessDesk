@@ -1,8 +1,9 @@
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
-import { sameWorkspaceFolderIdentity, type FolderWhereabouts, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { type FolderWhereabouts, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { folderAbsence, folderAbsentMessage } from './folder-absence.js'
+import { sameFolderIdentity } from './folder-identity.js'
 import { savedWorkspaceFolder, type WorkspaceRecord } from './state.js'
 import { measureWorkspaceFolder, readWorkspaceFolder, WORKSPACE_FOLDER_TIMEOUT_MS } from './workspace.js'
 
@@ -76,7 +77,7 @@ export const locateFolders = async (paths: readonly string[], options: LocateOpt
       // There, and not the folder that was opened here: the desk refuses it, so it must not read as fine.
       const opened = recordsFor(path).flatMap(entry => entry.identity ? [entry.identity] : [])
       const { identity } = checked.value
-      return identity && opened.length > 0 && !opened.some(one => sameWorkspaceFolderIdentity(one, identity))
+      return identity && opened.length > 0 && !opened.some(one => sameFolderIdentity(one, identity))
         ? changed(path, name, path) : { path, state: 'present' }
     }
     if (checked.settled === 'late') return { path, state: 'unknown' }
@@ -84,7 +85,7 @@ export const locateFolders = async (paths: readonly string[], options: LocateOpt
     if (!absence) return { path, state: 'unknown' }
     let found: string | null = null
     if (record?.identity) {
-      const matches = (await knownPresent()).filter(folder => folder.path !== path && sameWorkspaceFolderIdentity(folder.identity, record.identity))
+      const matches = (await knownPresent()).filter(folder => folder.path !== path && sameFolderIdentity(record.identity, folder.identity))
       // A copy of the disk matches too. The recorded disk wins; between two others, neither is offered.
       const moved = matches.find(folder => folder.identity === record.identity)
         ?? (new Set(matches.map(folder => folder.identity)).size === 1 ? matches[0] : undefined)

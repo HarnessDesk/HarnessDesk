@@ -82,10 +82,13 @@ for (const indexed of [true, false]) test(`a ${indexed ? 'restored' : 'runtime-r
   await assert.rejects(status(), /outside every open workspace/)
   const refreshed = await until(async () => {
     const updated = await row()
-    return updated?.folderGone ? updated : null
-  }, 'the indexed conversation to report that its original folder is gone')
+    // Between the two renames nothing is there, and a reading made then says so first.
+    return updated?.folderReplaced ? updated : null
+  }, 'the indexed conversation to report that another folder is at its path')
   assert.deepEqual(refreshed.folderBinding, selected)
-  assert.equal(refreshed.repo, null)
+  // Listed under the project now at that path, and marked as another folder than the conversation's.
+  assert.deepEqual(refreshed.repo, { root: path, worktree: false })
+  assert.equal(refreshed.folderReplaced, true)
   await assert.rejects(status(), /outside every open workspace/)
   const inspect = new SessionIndex(join(home, 'sessions.sqlite'))
   try { assert.deepEqual(inspect.folder(old.runtime, old.id)?.binding, selected) } finally { inspect.close() }

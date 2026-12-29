@@ -727,7 +727,7 @@ export const App = () => {
       <AssistantProject />
       <Toaster theme={theme} />
       <DialogBoundary subject={dialogsOpen} onClose={closeDialogs}>
-      {foldersOpen && <FolderPicker onChoose={path => store.openWorkspace(path, folderChoice.current?.options)} onClose={closeFolders} />}
+      {foldersOpen && <FolderPicker onChoose={path => store.openWorkspace(path, { ...folderChoice.current?.options, chosen: true })} onClose={closeFolders} />}
       {/* One mount for a dialog three places raise: the sidebar's worktree
           menu, a project's context menu, and ⌘K. */}
       {commitFor && <CommitDialog root={commitFor} onDone={(done) => {

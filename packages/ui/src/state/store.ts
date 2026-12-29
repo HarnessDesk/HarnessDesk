@@ -11,6 +11,7 @@ import { comparisonMergeOf } from '../lib/comparison-merge'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { groupByProject, newSessionRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { isRuntimeNotRegistered, RUNTIME_NOT_ADDED } from '../lib/session-unavailable'
+import { copyFolderFor } from '../lib/session-worktree'
 import { browserRunUrl, decodeTerminalChunk, firstLocalUrl, lastPrintedLine, refusedServerListen } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
@@ -521,6 +522,8 @@ interface ProjectOpening {
   readonly expectedFolder?: WorkspaceFolderBinding | undefined
   readonly listed?: true
   readonly atWork?: true
+  /** A person's own choice of this folder, which the host takes as their word that it is the project. */
+  readonly chosen?: true
 }
 
 interface WorkspaceDraft {
@@ -2364,6 +2367,13 @@ export class AppStore {
             void this.transport.request('session/opened', { runtime: row.runtime, sessionId: row.id }).catch(error => this.resultNotice('error', describe(error)))
           }
           this.#changeHistory(notification.params.upserted, notification.params.removed, notification.params.firstPageCursor)
+          // A folder opened again moved its conversations to the one there now: an open one follows.
+          for (const row of notification.params.upserted) {
+            const open = this.#snapshot.sessions.get(sessionKey(row.runtime, row.id)), held = open?.folderBinding
+            // Or its saved birth was: the same folder, after an older one was unpacked into it.
+            const moved = row.folderBinding && held?.path === row.folderBinding.path && !sameWorkspaceFolderIdentity(held.identity, row.folderBinding.identity)
+            if (open && (moved || row.folderSince && open.folderSince !== row.folderSince)) this.#setSession({ ...open, folderSince: row.folderSince, folderBinding: row.folderBinding })
+          }
           // A Team's member and imported history are in no list: their archive is said beside the removal.
           for (const row of [...notification.params.upserted, ...notification.params.removed]) if (row.archived) this.#closeArchiving(sessionKey(row.runtime, row.id))
           for (const row of notification.params.upserted) if (row.archived === false) this.#leftArchive(sessionKey(row.runtime, row.id))
@@ -3634,7 +3644,7 @@ export class AppStore {
     }
     const before = this.#snapshot.layout
     const wasShown = shown()
-    const opened = await this.openWorkspace(path)
+    const opened = await this.openWorkspace(path, { chosen: true })
     if (!opened || this.#snapshot.workspace?.path !== path) return opened
     // Only the view the switch left untouched is set aside: when the
     // destination brought back its own saved panes, those are the new view,
@@ -5634,6 +5644,7 @@ export class AppStore {
   }
 
   async switchConversationAgent(key: SessionKey, targetRuntime: RuntimeId): Promise<void> {
+    const subject = `switch-agent:${key}`
     const session = this.#snapshot.sessions.get(key)
     if (!session || session.runtime === targetRuntime || !canSwitchConversation(this.#snapshot, session)) return
     const previous = this.#switchAttempts.get(key)
@@ -5644,6 +5655,8 @@ export class AppStore {
       const conversation = await this.transport.request('session/switchAgent', { ...address(key), targetRuntime, attemptId: attempt.id })
       this.#rememberConversations([{ conversation }], false)
       this.#switchAttempts.delete(key)
+      // What an earlier try was refused for is no longer so.
+      this.#dropResultNotice(subject)
       const active = activeSegmentKey(this.#snapshot.conversationLineages, key)
       if (active !== key && this.#snapshot.activeSessionKey === active && !this.#snapshot.loadingSessions.has(active)) {
         const { runtime, id } = splitSessionKey(active)
@@ -5657,11 +5670,11 @@ export class AppStore {
         const attemptId = data.attemptId
         this.resultNotice('warning', 'The switch is unconfirmed. Check the target agent’s chats before clearing this attempt.', {
           label: 'Clear attempt', run: () => void this.recoverAgentSwitch({ ...address(key), action: 'releaseAllocation', attemptId }),
-        })
+        }, undefined, subject)
       } else if (refusal?.code === 'switchFailed' && data?.targetRuntime === targetRuntime && typeof data.sessionId === 'string') {
         const id = data.sessionId as SessionId
-        this.resultNotice('error', describe(error), { label: 'Inspect chat', run: () => void this.openSession(id, { runtime: targetRuntime }) })
-      } else this.resultNotice('error', describe(error))
+        this.resultNotice('error', describe(error), { label: 'Inspect chat', run: () => void this.openSession(id, { runtime: targetRuntime }) }, undefined, subject)
+      } else this.resultNotice('error', describe(error), undefined, undefined, subject)
     } finally {
       const pending = new Set(this.#snapshot.switchingConversations)
       pending.delete(key)
@@ -7313,28 +7326,24 @@ export class AppStore {
    * agents behind the bridge cannot fork at all. What travels is the hand-off
    * packet, the same verb a worktree brought home uses for this exact
    * situation, landing as a chip on a fresh draft in the agent it already
-   * belongs to. Where the draft starts is left to the composer's Work in
-   * control rather than guessed at here: the one folder this app can be sure
-   * about is the open workspace, and a conversation that ran in a deleted
-   * worktree of another project does not belong there by default.
+   * belongs to.
    *
-   * Saying that takes an explicit `null`, because a hand-off carries the
-   * source conversation's folder unless it is told otherwise — and here that
-   * folder is the deleted one. So the button promised *another* folder and
-   * handed back the same one: the draft started in it, and the first message
-   * hit the wall the banner exists to escape. `null` is "carry everything
-   * except the folder", which leaves the draft on the open folder — what the
-   * Work in control beside the composer already shows, so the control and the
-   * draft finally name one place, and the person can move it before sending.
-   *
-   * The conversation's own repository would be the better destination and is
-   * not available: the host reads a folder's repository by running git inside
-   * it, so a session whose folder is gone comes back with `repo: null`. The
-   * one field that would name it is empty exactly when it is needed.
+   * The explicit `null` is what keeps the deleted folder out: a hand-off
+   * carries the source conversation's folder unless it is told otherwise, and
+   * the draft would start in the one the banner exists to escape. `null`
+   * leaves the draft on the open folder, which the Work in control already
+   * shows. That folder is only whatever was looked at last, so `copyFolderFor`
+   * names the project's main folder instead where it must not be taken.
    */
   async openCopyElsewhere(key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
-    await this.handOff(splitSessionKey(key).runtime, 'summary', key, { cwd: null })
+    const { runtime, id } = splitSessionKey(key)
+    await this.handOff(runtime, 'summary', key, { cwd: null })
+    const carried = this.#snapshot.draftHandoff
+    if (carried?.runtime !== runtime || carried.sessionId !== id) return
+    const cwd = copyFolderFor(this.#snapshot, key)
+    // A place left on the draft would outrank the folder named here.
+    if (cwd) this.#patch({ draftPlace: null, draftHandoff: { ...carried, cwd } })
   }
 
   /**
@@ -13404,12 +13413,13 @@ export class AppStore {
    * the page's workspace afterwards. The page's own project is opened as `openWorkspace` opens it. With
    * `expectedFolder`, only the folder a person was shown is opened, and not another put in its place since.
    */
-  async reopenWorkspaceInPlace(path: string, expectedFolder?: WorkspaceFolderBinding): Promise<boolean> {
-    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, { expectedFolder }) !== null
+  async reopenWorkspaceInPlace(path: string, expectedFolder?: WorkspaceFolderBinding, chosen?: true): Promise<boolean> {
+    const press = chosen ? { chosen } : {}
+    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, { expectedFolder, ...press }) !== null
     this.#workspaceOpensPending += 1
     this.#workspaceReconcileNeeded = true
     try {
-      await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
+      await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...press })
       return true
     } catch (error) {
       this.resultNotice('error', describe(error))
@@ -13473,13 +13483,13 @@ export class AppStore {
   }
 
   /** Apply the folder and requested conversation together, before restoring anything else. */
-  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, atWork, contextPicker, keepPage }: ProjectOpening & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
+  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, chosen, atWork, contextPicker, keepPage }: ProjectOpening & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
     // Overlapping host mutations can finish in either order, even when their
     // renderer replies are discarded. Reassert the final choice once quiet.
     if (this.#workspaceOpensPending > 0) this.#workspaceReconcileNeeded = true
     this.#workspaceOpensPending += 1
     try {
-      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}) })
+      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}), ...(chosen ? { chosen } : {}) })
       if (!current()) {
         this.#workspaceReconcileNeeded = true
         return null

@@ -2284,7 +2284,7 @@ it.each(['try', 'preview', 'folder'])('Just a Team reopens a changed checkout af
   expect(document.body.textContent).toContain(refusal)
   expect(start).toHaveBeenCalledOnce()
   await act(async () => button('Open storefront').click())
-  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('/work/storefront')
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('/work/storefront', { chosen: true })
   expect(button('Start Team').disabled).toBe(true)
   await act(async () => finishOpen())
   expect(store.getSnapshot().workspace?.path).toBe('/work/storefront')
