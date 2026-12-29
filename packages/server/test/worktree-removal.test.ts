@@ -636,7 +636,9 @@ test('what a cut-off put-back left stays once somebody worked in it', async t =>
 test('a failed put-back leaves a folder that a program made again', async t => {
   const { repo, state, tree } = await fixture(t), notes = join(tree.path, 'notes.md')
   writeFileSync(join(tree.path, 'src', '1.txt'), 'on the branch\n'); git(tree.path, 'commit', '-qam', 'Work')
-  writeFileSync(join(repo, 'src', '1.txt'), 'an edit in the main checkout\n')
+  // Git cannot write the branch's file in the main checkout, where .git is a folder, and nobody can know that before.
+  mkdirSync(join(repo, '.git', 'info'), { recursive: true }); writeFileSync(join(repo, '.git', 'info', 'attributes'), 'src/1.txt filter=picky\n')
+  for (const [name, value] of [['clean', 'cat'], ['smudge', 'test -f .git && cat'], ['required', 'true']] as const) git(repo, 'config', `filter.picky.${name}`, value)
   let asked = 0
   await assert.rejects(bringHome(tree.path, { stateDir: state, assertUnused: () => {
     // The third time is the last: the folder is aside, and has been looked at.

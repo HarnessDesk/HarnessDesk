@@ -6,6 +6,7 @@ import type { ConversationLineage } from '@harnessdesk/protocol'
 import type { Intent } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
+import { commitsLeft, type CommitsLeft } from '../lib/commits-left'
 import { comparisonMergeOf } from '../lib/comparison-merge'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { groupByProject, newSessionRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
@@ -4395,7 +4396,7 @@ export class AppStore {
         applied === 'restarted'
           ? `Key stored. ${name ?? 'The runtime'} restarted with it.`
           : applied === 'busy'
-            ? `Key stored. ${name ?? 'The runtime'} is mid-turn; it picks the key up on its next start.`
+            ? `Key stored. ${name ?? 'The runtime'} is still working; it picks the key up on its next start.`
             : applied === 'deferred'
               ? 'Key stored. It can be picked up the next time the agent starts.'
               : 'Key stored.',
@@ -13340,13 +13341,18 @@ export class AppStore {
    * Checks a branch out in a folder. The host refuses on a dirty tree and
    * says so; nothing is stashed on the user's behalf.
    */
-  async checkoutBranch(root: string, branch: string, options: { readonly create?: boolean } = {}): Promise<boolean> {
+  async checkoutBranch(root: string, branch: string, options: { readonly create?: boolean; /** Asks where the press was, instead of the notice, about commits it would leave on no branch. */ readonly onLeft?: (left: CommitsLeft, said: string) => void } = {}): Promise<boolean> {
     try {
       await this.transport.request('git/checkout', { root, branch, ...(options.create ? { create: true } : {}) })
       this.resultNotice('info', options.create ? `Created and switched to ${branch}.` : `Switched to ${branch}.`)
       await this.loadWorkspaces()
       return true
     } catch (error) {
+      const left = options.onLeft ? commitsLeft(error) : null
+      if (left) {
+        options.onLeft?.(left, describe(error))
+        return false
+      }
       this.resultNotice('error', describe(error))
       return false
     }

@@ -736,6 +736,8 @@ export interface HostContext {
     push(record: SessionRecord): void
     /** Sends the next queued message, if the conversation is idle and the queue is not held. */
     drain(record: SessionRecord): Promise<void>
+    /** The person asked for the queue to go on: for the message at its head that is their own word, as Send now is. */
+    ownResume(record: SessionRecord): void
     nextId(): string
     retiredPersonSeat(record: SessionRecord): string | null
     /** Replaces one queued message in place, refusing stale or currently delivering ids. */
@@ -754,7 +756,9 @@ export interface HostContext {
      * Wrap fence is not asked a second time.
      */
     sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
-      admitLive?: DispatchAdmission<AgentSession>, personSeat?: string | null, older?: ReadonlySet<string>): Promise<TurnId>
+      admitLive?: DispatchAdmission<AgentSession>, personSeat?: string | null, older?: ReadonlySet<string>,
+      /** The person sent it themselves, from a window or their own phone or browser: not the Lead, an assistant or a due time. */
+      own?: boolean): Promise<TurnId>
     /**
      * Sends one waiting message now. Idle, it goes first. Mid-turn it is added to the running turn when `steer`
      * says the runtime can take that; otherwise `stop` ends the turn and the message opens the next one.

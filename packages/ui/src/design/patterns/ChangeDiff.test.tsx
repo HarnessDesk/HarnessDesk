@@ -29,6 +29,12 @@ it('renders one file, preserves literal code, and labels each kind in the focusa
   expect(lines.map(line => line.querySelector('code')?.textContent)).toEqual(['  keep()', '- old()', '<img src="x"> &amp;'])
 })
 
+it('says that part of a file is hidden, on that file only', () => {
+  const words = 'Part of this is hidden here. See it whole on the computer.'
+  expect(renderToStaticMarkup(<ChangeDiff files={[{ ...files[0]!, hidden: true }]} />)).toContain(words)
+  expect(renderToStaticMarkup(<ChangeDiff files={files} />)).not.toContain(words)
+})
+
 it('shows the selected file or an empty selection', () => {
   expect(renderToStaticMarkup(<ChangeDiff files={files} path="src/second.ts" />)).toContain('Changes in src/second.ts')
   expect(renderToStaticMarkup(<ChangeDiff files={[]} />)).toContain('No file changes')

@@ -8,7 +8,7 @@ import { isPathInside } from '../lib/paths'
 import { usePlaceName } from '../lib/session-branches'
 import { useSnapshot, useStore } from '../state/context'
 import { BranchIcon } from './Icons'
-import { IgnoredEntries, LOSES_THAT_PART, PartlyInGitFiles, UncommittedFiles, WorktreeProblem, describeUncommitted } from './WorktreeAlerts'
+import { IgnoredEntries, LostCommits, LOSES_THAT_PART, losesCommits, PartlyInGitFiles, UncommittedFiles, WorktreeProblem, describeUncommitted } from './WorktreeAlerts'
 
 /**
  * Removing a worktree.
@@ -34,6 +34,9 @@ import { IgnoredEntries, LOSES_THAT_PART, PartlyInGitFiles, UncommittedFiles, Wo
  *
  * And the files Git calls clean without having all that is in them. The host
  * refuses to take those without a yes that names them, so the verb says it.
+ *
+ * And the commits that only Git's record of the worktree has, such as the
+ * changes a stopped rebase set aside. Forced, they went without a word.
  */
 
 /** The dialog body's paragraph rhythm, for the alerts set among its paragraphs. */
@@ -75,6 +78,7 @@ export const RemoveWorktree = ({
 
   const dirty = changes !== null && changes.modified + changes.untracked > 0
   const partly = changes?.partlyInGit
+  const commits = losesCommits(changes)
   // A conversation mid-turn in the worktree would lose whatever it writes after
   // the folder goes, so the removal waits for the turn to end.
   const working = [...snapshot.sessions.values()].some(
@@ -85,7 +89,7 @@ export const RemoveWorktree = ({
     if (!changes || blocked || busy || working) return
     setBusy(true)
     try {
-      const removed = await store.removeWorktree(worktree.path, dirty, changes.stateId, ...(partly ? [partly.id] : []))
+      const removed = await store.removeWorktree(worktree.path, dirty || commits, changes.stateId, ...(partly ? [partly.id] : []))
       if (removed === true) onClose()
       else if (removed === 'changed') {
         setPreview(null)
@@ -150,6 +154,8 @@ export const RemoveWorktree = ({
       )}
 
       {!blocked && changes && <PartlyInGitFiles className={RHYTHM} changes={changes} />}
+
+      {!blocked && changes && <LostCommits className={RHYTHM} changes={changes} />}
 
       {!blocked && changes && <IgnoredEntries className={RHYTHM} changes={changes} />}
 

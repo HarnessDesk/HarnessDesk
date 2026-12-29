@@ -178,6 +178,7 @@ const desk = async () => {
     call: (method: string, params: unknown) => dispatch(ctx, method as never, params as never),
     addBroadcaster: (_listener: (notification: WireNotification) => void) => () => {},
     attachPhoneLink: (control: PhoneLinkControl) => { attached = control },
+    earlierAnswer: (...asked: Parameters<PhoneWork['earlier']>) => work.earlier(...asked),
   }
   const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home: dir, host: '127.0.0.1', includeLoopback: true, name: 'Studio', workspaceDelayMs: 25 })
   const pair = async (tiers?: readonly PhoneTier[], name = 'Jane’s phone') => {
@@ -190,7 +191,7 @@ const desk = async () => {
     await phone.next(m => m.t === 'enroll.ok')
     return phone
   }
-  return { dir, state, pair, host, acts, done: async () => { await running.close(); await rm(dir, { recursive: true, force: true }) } }
+  return { dir, state, pair, host, acts, control: running.control, done: async () => { await running.close(); await rm(dir, { recursive: true, force: true }) } }
 }
 
 const key = (n: number): string => `6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a${String(n).padStart(2, '0')}`
@@ -640,6 +641,9 @@ test('a check is run again only after a look at the exact command, once per key,
     const hidden = (await look(6)).result
     assert.equal(hidden.code, 'commandHidden')
     assert.ok(!JSON.stringify(hidden).includes('/home/dev'))
+    // Nor is one with a run of 40 characters in it, whatever it reads as.
+    d.state.command = 'pnpm test the-staging-bucket-of-the-checkout-service-for-orders'
+    assert.equal((await look(9)).result.code, 'commandHidden')
     d.state.command = 'pnpm test'
     // Only a check the Flow already has; nothing the phone sends is a command.
     assert.equal((await look(7, { check: 'writer' })).result.code, 'noCheck')
@@ -805,5 +809,74 @@ test('a phone reads waiting findings and can send them back or dismiss a non-sec
     assert.ok((await ask(phone, 1, ['sec'], [])).result.problem)
     assert.equal(d.state.decisions.length, 1)
     assert.equal((await reader.request('workspace/team/findings', { id: TEAM })).result.stamp, undefined)
+  } finally { await d.done() }
+})
+
+test('what a request came to is said again to the device that sent it once it may no longer start work, and nothing else is', async () => {
+  const d = await desk()
+  try {
+    const phone = await d.pair(), other = await d.pair(undefined, 'Another phone')
+    // One clock, as on a desk: the keys are written down after the phone was let in.
+    d.state.now = Date.now()
+    const decide = { id: TEAM, stamp: DECISION_STAMP, back: [phoneFindingId('f-2')], dismiss: [], key: key(4) }
+    d.state.pending = [finding('f-2', { blocking: true })]
+    const asks = [
+      ['workspace/session/send', { id: SESSION, text: 'Tests first', key: key(1) }],
+      ['workspace/session/steer', { id: SESSION, text: 'Not that file', key: key(2) }],
+      ['workspace/session/start', { project: 'acme-app', text: 'Fix the importer', key: key(3) }],
+      ['workspace/team/findings/decide', decide],
+      ['workspace/team/check/retry', { id: TEAM, check: 'verify', key: key(5) }],
+    ] as const
+    await phone.request('workspace/team/check/preview', { id: TEAM, check: 'verify', key: key(5) })
+    const told: unknown[] = []
+    for (const [method, params] of asks) {
+      const { result } = await phone.request(method, params)
+      assert.ok(result && !('code' in result), `${method} ${JSON.stringify(result)}`)
+      told.push(result)
+    }
+    // One refused before it did anything, one that may have gone, and one the Lead's worker was given.
+    d.state.sendFails = 'before'
+    assert.equal((await phone.request('workspace/session/send', { id: SESSION, text: 'Refused', key: key(6) })).ok, false)
+    d.state.sendFails = 'after'
+    const unsettled = { problem: NOT_SETTLED, code: 'keyUsed' }
+    assert.deepEqual((await phone.request('workspace/session/send', { id: SESSION, text: 'It may have gone', key: key(7) })).result, unsettled)
+    d.state.sendFails = null
+    assert.ok((await phone.request('lead/steer', { text: 'Tests first', key: key(8) })).result)
+
+    await d.control.setTiers(phone.id, ['read', 'answer'])
+    await d.control.setTiers(other.id, ['read', 'answer'])
+    const counted = () => JSON.stringify([d.state.sends, d.state.steered, d.state.created, d.state.decisions, d.state.retries, d.state.leadSteers, d.state.queued, d.state.looks])
+    const file = join(d.dir, 'phone-acts.json'), done = counted(), kept = await readFile(file, 'utf8')
+    for (const [n, [method, params]] of asks.entries()) assert.deepEqual((await phone.request(method, params)).result, told[n], method)
+    assert.deepEqual((await phone.request('workspace/session/send', { id: SESSION, text: 'It may have gone', key: key(7) })).result, unsettled)
+
+    // Everything else is refused in the words it always was, and says nothing of what the desk holds.
+    const refused = { code: 'tierNotGranted', message: 'This phone was not allowed to do that.' }
+    for (const [why, who, method, params] of [
+      ['a key it never used', phone, 'workspace/session/send', { id: SESSION, text: 'Tests first', key: key(20) }],
+      ['no key', phone, 'workspace/session/send', { id: SESSION, text: 'Tests first' }],
+      ['a key that a refusal freed', phone, 'workspace/session/send', { id: SESSION, text: 'Refused', key: key(6) }],
+      ['its key for another conversation', phone, 'workspace/session/send', { id: `${RT}:${OTHER}`, text: 'Tests first', key: key(1) }],
+      ['its key for another action', phone, 'workspace/session/steer', { id: SESSION, text: 'Tests first', key: key(1) }],
+      ['its key for another project', phone, 'workspace/session/start', { project: 'another-app', text: 'Fix the importer', key: key(3) }],
+      ['its key for another choice', phone, 'workspace/team/findings/decide', { ...decide, back: [], dismiss: decide.back }],
+      ['its key for another check', phone, 'workspace/team/check/retry', { id: TEAM, check: 'lint', key: key(5) }],
+      ['words that name another phone', other, 'workspace/session/send', { id: SESSION, text: 'Tests first', key: key(1), phone: phone.id }],
+      ['a form the call does not take', phone, 'workspace/session/send', { id: SESSION, text: 'Tests first', key: key(1), more: 1 }],
+      ['the Lead’s window', phone, 'lead/steer', { text: 'Tests first', key: key(8) }],
+      ['a look before a check', phone, 'workspace/team/check/preview', { id: TEAM, check: 'verify', key: key(5) }],
+      ['a stop', phone, 'workspace/stop', { id: SESSION }],
+      ...asks.map(([method, params]) => ['another phone’s key', other, method, params] as const),
+    ] as const) assert.deepEqual((await who.request(method, params)).error, refused, `${why}: ${method}`)
+    assert.equal(counted(), done, 'nothing was done')
+    assert.equal(await readFile(file, 'utf8'), kept, 'no key was taken or changed')
+
+    // One that may not read is told nothing: an answer can name a conversation.
+    await d.control.setTiers(phone.id, ['answer'])
+    for (const [method, params] of asks) assert.deepEqual((await phone.request(method, params)).error, refused, method)
+    // Allowed again, the same key still does nothing a second time.
+    await d.control.setTiers(phone.id, ['read', 'run'])
+    for (const [n, [method, params]] of asks.entries()) assert.deepEqual((await phone.request(method, params)).result, told[n], method)
+    assert.equal(counted(), done)
   } finally { await d.done() }
 })

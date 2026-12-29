@@ -14,6 +14,7 @@ import { PhoneStarts } from '../src/phone-starts.js'
 import { phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
+import { HoldFake } from './fixtures/hold-runtime.js'
 import { tempDir } from './scratch.js'
 
 /*
@@ -262,7 +263,7 @@ test('the phone reads what the desk recorded: a failed check on the writer’s c
 })
 
 test('a phone stops a Run it can see, once per key, and the Run records the phone as the reason', async (t) => {
-  const { host, project, allow } = await desk(t)
+  const { host, project, allow, setTiers, setPaired } = await desk(t)
   await allow(true)
   const choice = (await host.call('workspace/team/flows', { project })).flows.find(flow => flow.id === 'fix-and-check')!
   const params = { project, flow: 'fix-and-check', goal: 'Fix the banner', key: KEY, ...PHONE }
@@ -270,6 +271,18 @@ test('a phone stops a Run it can see, once per key, and the Run records the phon
   const started = await host.call('workspace/team/start', params)
   await until(async () => ((await host.call('goal/read', { goal: started.id })) as GoalView).members[0], 'a seated writer')
   assert.equal((await host.call('workspace/team/run/read', { id: started.id })).state, 'running')
+  // The page says whether the device that asks may stop it: one that may run things here, and nobody the link did not name.
+  const mayStop = async (who: object = PHONE) => (await host.call('workspace/team/run/read', { id: started.id, ...who })).canStop
+  assert.equal(await mayStop(), true)
+  assert.equal(await mayStop({}), undefined)
+  setTiers(['read', 'answer'])
+  assert.equal(await mayStop(), undefined)
+  setTiers(['read', 'run'])
+  setPaired(null)
+  assert.equal(await mayStop(), undefined)
+  setPaired(1)
+  await allow(false)
+  assert.equal(await mayStop(), true, 'the switch for starting Flows says nothing about a stop')
 
   const stopKey = '0b9d4c1e-3a7f-4e2b-8c55-91d2a6f7e003'
   assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: stopKey, ...PHONE }), { state: 'stopped' })
@@ -281,6 +294,7 @@ test('a phone stops a Run it can see, once per key, and the Run records the phon
   assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: `${stopKey}-2`, ...PHONE }), { state: 'not-running' })
   const read = await host.call('workspace/team/run/read', { id: started.id })
   assert.deepEqual([read.state, read.reason], ['stopped', 'Stopped from Jane’s phone'])
+  assert.equal(await mayStop(), undefined, 'stopped already')
   // The engine marks every round of a stopped Run closed, answered or not. The writer's card was never answered,
   // so the step reads as stopped and nothing reads as ready.
   assert.ok(run.rounds.length > 0 && run.rounds.every(round => round.state === 'closed'), JSON.stringify(run.rounds))
@@ -293,6 +307,106 @@ test('a phone stops a Run it can see, once per key, and the Run records the phon
   await assert.rejects(host.call('workspace/team/stop', { id: started.id, run: 'run-nowhere', key: `${stopKey}-4`, ...PHONE }), /not a Run of this Team/)
   await assert.rejects(host.call('workspace/team/stop', { id: 'goal-unknown', run: started.run!, key: `${stopKey}-5`, ...PHONE }), /no Flow run|not a Run of this Team/)
   await assert.rejects(host.call('workspace/team/run/read', { id: 'goal-unknown' }), /no Flow run/)
+})
+
+test('a Run that ended short of its end can be run again from a phone, as a new Team on the same task', async (t) => {
+  const { host, work, project, allow } = await desk(t)
+  await allow(true)
+  const goal = 'Fix the banner\n\nKeep the old wording.'
+  const page = (id: string) => host.call('workspace/team/run/read', { id, ...PHONE })
+  // One the person started in the window, and stopped there.
+  const preview = await host.call('flow/preview', { root: work, source: FLOW, vars: { task: goal } })
+  const first = await host.call('flow/start-goal', { root: work, source: FLOW, vars: { task: goal }, token: preview.token!, sentence: 'Fix the banner' }) as FlowExecution
+  assert.equal((await page(first.goal)).again, undefined, 'it is going')
+  await host.call('flow/execution/stop', { run: first.id, reason: 'Stopped by you' })
+  const stopped = await page(first.goal)
+  assert.deepEqual([stopped.canStop, stopped.canRunAgain, stopped.again], [undefined, true, { project, flow: 'fix-and-check', task: goal }])
+  assert.equal((await host.call('workspace/team/run/read', { id: first.goal })).again, undefined, 'said to the device that asks, and here none did')
+
+  // What it names is taken as it stands, and makes a Team of its own.
+  const { flow, task } = stopped.again!
+  const { revision } = (await host.call('workspace/team/flows', { project, ...PHONE })).flows.find(one => one.id === flow)!
+  const shown = await host.call('workspace/team/preview', { project, flow, revision, goal: task, key: KEY, ...PHONE })
+  assert.ok(!('code' in shown), JSON.stringify(shown))
+  const second = await host.call('workspace/team/start', { project, flow, goal: task, key: KEY, ...PHONE })
+  assert.equal(second.code, undefined, JSON.stringify(second))
+  assert.notEqual(second.id, first.goal)
+  const [was, is] = await Promise.all([first.id, second.run!].map(run => host.call('flow/execution/source', { run })))
+  assert.deepEqual(is, was, 'the same Flow and the same inputs')
+
+  // That one again, stopped from the phone; and no longer once its Flow is another.
+  await host.call('workspace/team/stop', { id: second.id, run: second.run!, key: `${KEY}-s`, ...PHONE })
+  assert.deepEqual((await page(second.id)).again, { project, flow, task: goal })
+  await writeFile(join(work, '.harnessdesk', 'flows', 'fix-and-check.yml'), FLOW.replace('wait: 240', 'wait: 120'))
+  assert.equal((await page(second.id)).canRunAgain, undefined)
+})
+
+test('a Run started at the computer with choices of its own is not offered again: a phone’s start would not make them', async (t) => {
+  const { host, runtime, work, project, allow } = await desk(t)
+  await allow(true)
+  // With nobody there, a step opens only on an agent that holds it to what it may do.
+  const holding = new HoldFake('held')
+  host.register(holding)
+  await holding.start()
+  const vars = { task: 'Fix the banner' }
+  const second = FLOW.replace('rules:', 'rules:\n  - { id: to-second, on: verify, then: { role: second, title: Look at the fix } }')
+    .replace('seed:', '  second: { kind: agent, uses: [implementer], isolate: true, grant: read, independentOf: [fixer] }\nseed:')
+  const looks = ['version: 2', 'name: Look', 'inputs:', '  task: { label: Task }', 'roles:', '  reader: { kind: agent, uses: [implementer], seats: [{ runtime: held }], isolate: true, grant: read, independentOf: [] }',
+    '  owner: { kind: person }', 'seed: { role: reader, title: "{{task}}" }', 'rules:', '  - { id: to-owner, on: reader, then: { role: owner, title: Read it } }', 'messaging: board-only', ''].join('\n')
+  await writeFile(join(work, '.harnessdesk', 'flows', 'fix-and-second.yml'), second)
+  await writeFile(join(work, '.harnessdesk', 'flows', 'look.yml'), looks)
+  const ended = async (source: string, choice: object) => {
+    const preview = await host.call('flow/preview', { root: work, source, vars, ...choice })
+    assert.ok(preview.token, JSON.stringify(preview.problems))
+    const run = await host.call('flow/start-goal', { root: work, source, vars, token: preview.token, sentence: 'Fix the banner', ...choice }) as FlowExecution
+    await host.call('flow/execution/stop', { run: run.id, reason: 'Stopped by you' })
+    return { run, again: (await host.call('workspace/team/run/read', { id: run.goal, ...PHONE })).again }
+  }
+  for (const [what, flow, source, choice, kept] of [
+    ['other seats', 'fix-and-check', FLOW, { seats: { fixer: [{ runtime: runtime.info.id }] } }, (run: FlowExecution) => run.overrides],
+    ['nobody there to answer', 'look', looks, { attended: false }, (run: FlowExecution) => run.attended === false],
+    ['a word on who is independent', 'fix-and-second', second, { independent: ['second'] }, (run: FlowExecution) => run.independent],
+  ] as const) {
+    assert.deepEqual((await ended(source, { seats: {}, attended: true })).again, { project, flow, task: 'Fix the banner' }, `${what}: offered where nothing was chosen`)
+    const { run, again } = await ended(source, choice)
+    assert.ok(kept(run), `${what}: the Run keeps it`)
+    assert.equal(again, undefined, what)
+  }
+})
+
+test('a seat whose work is in does not explain a Run that another seat of its step moves', async (t) => {
+  const { host, work, allow } = await desk(t)
+  await allow(true)
+  const source = FLOW.replace('isolate: true,', 'isolate: true, count: 2,'), vars = { task: 'Fix the banner' }
+  const preview = await host.call('flow/preview', { root: work, source, vars })
+  assert.ok(preview.token, JSON.stringify(preview.problems))
+  const run = await host.call('flow/start-goal', { root: work, source, vars, token: preview.token, sentence: 'Fix the banner' }) as FlowExecution
+  const cards = await until(async () => {
+    const { intents } = ((await host.call('goal/read', { goal: run.goal })) as GoalView).board
+    return intents.length === 2 && intents.every(one => one.claim) ? intents : null
+  }, 'two seats at work')
+  const seats = cards.map(one => host.registry.get(one.claim!.runtime as never, one.claim!.sessionId as never)!)
+  const why = async () => (await host.call('workspace/team/run/read', { id: run.goal, ...PHONE })).why
+  await host.call('team/intent', { room: run.goal, id: cards[0]!.id, action: 'done', outcome: 'committed' } as never)
+  seats[0]!.queue = { ...seats[0]!.queue, status: 'paused' }
+  assert.equal(await why(), undefined, 'the other goes on')
+  seats[1]!.queue = { ...seats[1]!.queue, status: 'paused' }
+  assert.equal(await why(), 'Fixer: Queued work is paused')
+})
+
+test('a Run whose seat holds its waiting replies says so on its page', async (t) => {
+  const { host, project, allow } = await desk(t)
+  await allow(true)
+  const { revision } = (await host.call('workspace/team/flows', { project })).flows.find(flow => flow.id === 'fix-and-check')!
+  const params = { project, flow: 'fix-and-check', goal: 'Fix the banner', key: KEY, ...PHONE }
+  await host.call('workspace/team/preview', { ...params, revision })
+  const started = await host.call('workspace/team/start', params)
+  const { session } = await until(async () => ((await host.call('goal/read', { goal: started.id })) as GoalView).members[0], 'a seated writer')
+  const record = await until(async () => host.registry.get(session.runtime as never, session.sessionId as never), 'the seat’s record')
+  const page = async () => { const run = await host.call('workspace/team/run/read', { id: started.id, ...PHONE }); return [run.state, run.path?.[0]?.state, run.why, run.canStop] }
+  assert.deepEqual(await page(), ['running', 'working', undefined, true])
+  record.queue = { ...record.queue, status: 'paused' }
+  assert.deepEqual(await page(), ['running', 'waiting', 'Fixer: Queued work is paused', true])
 })
 
 test('a Run whose seat asks needs its person: the page says what, the Inbox raises the Team, and the phone answers the seat', async (t) => {
@@ -370,6 +484,8 @@ test('a paired browser starts a saved Flow by Start work on its own row, not the
   claimed.mock.restore()
   setTiers(['read', 'run'])
   assert.deepEqual(await host.call('workspace/team/stop', stop), { state: 'stopped' })
+  // Run again too goes by Start work on its row, not by the phones' switch.
+  assert.deepEqual((await host.call('workspace/team/run/read', { id: first.id, ...PHONE })).again, { project, flow: 'fix-and-check', task: goal })
   // Taken away: the next one is refused at once. And what a phone may start is still the phones' switch.
   setTiers(['read', 'answer'])
   assert.equal(((await host.call('workspace/team/preview', { ...asked, key: KEY.replace(/11$/, '22'), revision: choice.revision })) as { code?: string }).code, 'off')

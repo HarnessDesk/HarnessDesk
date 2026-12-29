@@ -163,6 +163,15 @@ then goes to that agent's vendor (see [Vendor clouds](#vendor-clouds--already-ha
 this is on by default and is turned off with **Use other agents too** in
 Settings › Permissions.
 
+Messages that wait in a conversation (behind a turn, held, or set for later) are
+kept in `sessions.sqlite` in the desk's home from the moment they are queued:
+their words and what they carry, a pasted picture whole, the time they are set
+for, why they are held, and the id of the paired device a message came from.
+Nothing typed and not yet sent is in it. A message leaves the file as it goes to
+the agent, or is removed or discarded, and with its conversation when that is
+removed. The three daily copies of that file hold what waited when each was made,
+until newer copies take their place. None of it leaves the computer by this.
+
 `harnessdesk mcp` speaks only to the assistant that started it, over standard
 input and output, and to the desk's local socket. It makes no network request.
 What you allow is what it can hand that assistant, and what an assistant reads
@@ -407,7 +416,9 @@ folders the desk makes for no-folder chats are omitted, and no project root
 paths are sent. A session with no title of its own is named, as on the desk,
 from the scrubbed first line of its opening message.
 A conversation it reads carries the name of the model the session is on, as
-the session's own list names it.
+the session's own list names it. Of a conversation nobody holds open, that and
+its permissions are what its next message runs on, from what the desk keeps
+for it; what the desk cannot say is left out.
 The Team row in `workspace/read` and the `workspace` event can preview a
 readable seat's pending request as `team.ask`. When the request has a
 conversation card, the preview also carries `session` (the runtime and
@@ -427,12 +438,59 @@ While a conversation is working, a phone with Read is also told which
 conversation moved (its id, at most once a second for each, never a word of
 it), so the one it has open is read again as steps and output arrive. Only
 the person's own conversations, the ones the phone can open, are named.
+An answer, and what the person wrote themselves, are sent whole up to 32,000
+characters each, as much as a phone may send in one message; a longer one ends
+at the end of a paragraph, a table or a code block, or at a line of the block
+that does not fit when what stands before it is less than half of that, and its
+turn says it was cut (`cut`). Every other text of a thread is short, 4,000
+characters at most: among them the message that starts or continues a Team
+seat's work, which the desk writes and which can carry a diff. In an answer's
+inline code, and anywhere in the person's own words, a path is sent as written
+when it cannot be a place on this computer: its first folder is not one a
+computer usually has and is not on this one, and no part of it is the project,
+its main checkout or the home folder. In the person's own words what follows
+its `?` or `#` is not sent, nor is a part of it that could be a token or a
+sign-in: a name with something after a `:`, a number of 13 digits or more, a
+UUID, and 16 characters or more that are not plain words. Every other path,
+key-shaped string, named secret and address stays redacted in both. The desk
+keeps a message's cleaned words in memory beside the message, and cleans it
+again when its words, the project's folders or what the disk answers for its
+paths changed.
+
+In a title, a note, an answer and the person's words, a run of 40 or more
+letters, digits, slashes, hyphens and underscores is taken for a key unless it
+is one letter repeated or reads as words joined together: no digit in front of
+a letter, no capital inside a word, few digits, and letters that follow each
+other in words. A passphrase made of real words reads as words, so one is
+hidden by its name: a value called a recovery, seed, backup, wallet or pass
+phrase, seed or recovery words, a recovery key or code, or a mnemonic, with the
+lines of words it goes on over. A project's name is its folder's own and is
+never hidden for its length. Known key forms, named secrets, the lines of a
+private key and addresses are looked for first, in names too. A program's
+output, a file's lines, a command and everything a phone may answer only when
+it is shown whole (a tool call, a plugin's or a Flow's step, a check to run
+again, a line the Lead proposes) keep the stricter rule: there every such run
+counts as a key.
+
 Command output tails are limited to 40 lines, 300 characters per line and 8 KB
 per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
-300 characters per line; totals remain complete. Both are scrubbed like
+300 characters per line; totals remain complete. Output is scrubbed like
 transcript text, with absolute paths rewritten to project paths and
-key-shaped strings and addresses redacted. A serialized thread is capped at
-512 KB, retaining recent entries and bounded recent hunks so it fits the relay.
+key-shaped strings and addresses redacted. A line of a diff is sent as it is in
+the file, with `‹hidden here›` in place of what is kept back: a key, a value
+its name says is secret, who signs in to a link, a person's address, and a
+folder of this computer (the home, the project, a temporary one or another that
+is found on it). A path's last name is kept, and a path in the project keeps
+what follows the project's folder. A character that cannot be seen, or that
+turns the order of the ones around it, is written out by its number
+(`‹U+202E›`). Its file then carries `hidden`. A longer
+line ends in `‹line goes on›`. A route, an import and a system's own place such
+as `/usr/bin/env` are sent as written, and so are a value of three characters or
+fewer, an address at a name kept for examples and tests (`example.com`, `.test`),
+a package's digest and the commit an action or a package is held at. A serialized thread is capped at
+512 KB, retaining recent entries and bounded recent hunks so it fits the relay;
+past that the older long texts are cut to 4,000 characters, and marked, before
+an entry is left out.
 Conversation row IDs and phone approval aliases are full SHA-256 digests of
 tagged identifiers; predictable inputs can still be guessed. An approval alias
 is matched against the target session’s pending requests on the desk, and an
@@ -462,9 +520,12 @@ using the session and row IDs. The same JPEG count and size limits apply.
 The host never opens local files or fetches URLs for this request. Read also
 lets it open a session's change (`workspace/session/changes`): the desk reads
 Git in that session's checkout, as Review does, and sends each file's project
-path, counts and lines, scrubbed and cut to the limits of a turn's change. A
+path, counts and lines, marked and cut as a turn's change is. In both, a
 file that holds credentials (`.env`, a key, a token file) sends its path and
-counts only, and a hunk with a secret in it is left out.
+counts only, and a hunk with a secret in it is left out; such a file carries
+`hidden` too. A request to change files is shown line by line in the same way.
+One of a file that holds credentials, with a hidden part, or with more lines
+than are read for a device is allowed at the desk only.
 Answer permits
 a reply to a pending question through `workspace/question/answer`. The
 phone sends the session id, a card digest, selected indices and any requested
@@ -506,7 +567,9 @@ catalogue and controls. A phone can also do six more things with what it is show
 (`docs/phone-actions.md`). With Run it sends words to add to a running turn or
 to the Lead's worker, each with a key it made; the desk keeps, for 48 hours in
 `phone-acts.json` in its state directory, each such key with the device id
-that sent it, what it was for and its short answer, and never the words. With
+that sent it, what it was for and its short answer, and never the words. A
+phone or browser that lost Run and asks again with its key is still sent that
+short answer while it has Read. With
 Read it is sent a session's background tasks (each one's id, label, kind,
 state, command line, times and a one-line summary, never its output) and a
 review's findings (each one's title, text of at most 1,200 characters,

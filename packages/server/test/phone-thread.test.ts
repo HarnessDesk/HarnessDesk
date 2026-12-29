@@ -60,7 +60,7 @@ test('remote session usage counts fresh input (including cache writes) and outpu
   }
 })
 
-test('only the final agent answer in a phone thread can show an inline API route', () => {
+test('the person’s own words and the final answer in a phone thread can show an API route', () => {
   const text = 'Path: `/v2/headers`'
   const result = thread([
     { id: itemId('you'), type: 'userMessage', content: [{ type: 'text', text }] },
@@ -68,7 +68,7 @@ test('only the final agent answer in a phone thread can show an inline API route
     { id: itemId('answer'), type: 'assistantMessage', phase: 'final', text },
   ])
   assert.deepEqual(result.turns.map(turn => turn.type === 'agent' ? turn.markdown : turn.type === 'you' ? turn.text : turn.type),
-    ['Path: `…`', 'work', text])
+    [text, 'work', text])
 })
 
 test('a shared thread projection for Lead keeps legacy answer redaction', () => {
@@ -222,10 +222,10 @@ test('command output caps characters and UTF-8 bytes while keeping the tail', ()
   assert.equal(threadProjection(thread([run('done')]))?.truncated, false)
 })
 
-test('diff hunks carry old and new numbers and scrub paths and tokens', () => {
+test('diff hunks carry old and new numbers and mark where a path or a token was', () => {
   const result = thread([change('src/a.ts', `--- a/src/a.ts\n+++ b/src/a.ts\n@@ -8,2 +10,2 @@ ${cwd}/src/a.ts\n same\n-old\n+${cwd}/src/a.ts sk-abcdefghijklmnop\n\\ No newline at end of file\n@@ -20,0 +21,1 @@\n+new`)])
-  assert.deepEqual(changes(result).files[0], { path: 'src/a.ts', added: 2, removed: 1, hunks: [
-    { header: '@@ -8,2 +10,2 @@ src/a.ts', lines: [{ kind: 'context', number: 10, text: 'same' }, { kind: 'remove', number: 9, text: 'old' }, { kind: 'add', number: 11, text: 'src/a.ts …' }] },
+  assert.deepEqual(changes(result).files[0], { path: 'src/a.ts', added: 2, removed: 1, hidden: true, hunks: [
+    { header: '@@ -8,2 +10,2 @@ ‹hidden here›/src/a.ts', lines: [{ kind: 'context', number: 10, text: 'same' }, { kind: 'remove', number: 9, text: 'old' }, { kind: 'add', number: 11, text: '‹hidden here›/src/a.ts ‹hidden here›' }] },
     { header: '@@ -20,0 +21,1 @@', lines: [{ kind: 'add', number: 21, text: 'new' }] },
   ] })
   assert.equal(threadProjection(result)?.truncated, false)
@@ -288,18 +288,18 @@ test('the command tail byte bound includes JSON escaping', () => {
 test('output and diff lines redact secret assignments and credentialed URLs', () => {
   const text = 'DATABASE_URL=postgres://u:pw@db:5432/x PASSWORD=hunter2 AWS_SECRET_ACCESS_KEY=placeholder123 Authorization: Bearer abc123'
   const result = thread([run(text), change('config.txt', `@@ -0,0 +1 @@\n+${text}`)])
-  for (const shown of [work(result).steps[0]!.output[0]!, changes(result).files[0]!.hunks[0]!.lines[0]!.text]) {
+  for (const [shown, mark] of [[work(result).steps[0]!.output[0]!, '…'], [changes(result).files[0]!.hunks[0]!.lines[0]!.text, '‹hidden here›']] as const) {
     assert.ok(!/u:pw|hunter2|placeholder123|abc123/.test(shown), shown)
-    assert.ok(shown.includes('PASSWORD=…'), shown)
+    assert.ok(shown.includes(`PASSWORD=${mark}`), shown)
   }
 })
 
-test('output and diff lines preserve comments, regex literals and URLs while rewriting project paths', () => {
+test('output and diff lines preserve comments, regex literals and URLs, and hide where the project is', () => {
   const lines = ['// TODO fix', 's.replace(/\\d+/g, 1)', 'https://example.com/docs/page', `${cwd}/src/a.ts`]
-  const expected = [...lines.slice(0, 3), 'src/a.ts']
+  const expected = lines.slice(0, 3)
   const result = thread([run(lines.join('\n')), change('code.ts', `@@ -0,0 +1,4 @@\n${lines.map(line => `+${line}`).join('\n')}`)])
-  assert.deepEqual(work(result).steps[0]!.output, expected)
-  assert.deepEqual(changes(result).files[0]!.hunks[0]!.lines.map(line => line.text), expected)
+  assert.deepEqual(work(result).steps[0]!.output, [...expected, 'src/a.ts'])
+  assert.deepEqual(changes(result).files[0]!.hunks[0]!.lines.map(line => line.text), [...expected, '‹hidden here›/src/a.ts'])
 })
 
 test('stripped blank context lines advance both numbers but final newlines terminate', () => {
