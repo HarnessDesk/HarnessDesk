@@ -39,11 +39,16 @@ export const PREVIEW_WRAPPED: GoalReceipt = {
   gaps: ['One optional platform check was not available.'],
 }
 
+/** The Team a wrap's receipt names, whose lanes `PREVIEW_KEPT` are. */
+export const PREVIEW_KEPT_MEMBERS: NonNullable<GoalReceipt['members']> = [
+  { seat: 'seat-writer', agent: 'Writer', seatLabel: 'Opus', role: 'writer' },
+  { seat: 'seat-reviewer', agent: 'Reviewer', seatLabel: 'Sol', role: 'reviewer' },
+  { seat: 'seat-tester', agent: 'Tester', seatLabel: 'Sol', role: 'tester' },
+]
 /** What a wrap could not let go of, one line for each kind and reason. */
 export const PREVIEW_KEPT: NonNullable<GoalReceipt['kept']> = [
-  { what: 'worktree', names: ['/work/.harnessdesk/worktrees/HarnessDesk-4f1c2a90be/lane-7d41c0'], why: 'files that are nowhere else' },
-  { what: 'branch', names: ['harnessdesk/lane-91be3f', 'harnessdesk/lane-c20a5d'], why: 'commits that were not merged' },
-  { what: 'branch', names: ['harnessdesk/lane-7d41c0'], why: 'still checked out' },
+  { what: 'worktree', names: ['/work/.harnessdesk/worktrees/HarnessDesk-4f1c2a90be/lane-7d41c0'], seats: ['seat-writer'], why: 'files that are nowhere else', todo: 'Commit or move the files, then remove the worktree in History › Worktrees.' },
+  { what: 'branch', names: ['harnessdesk/lane-91be3f', 'harnessdesk/lane-c20a5d'], seats: ['seat-reviewer', 'seat-tester'], why: 'commits that were not merged', todo: 'Merge the work, or delete it in History › Worktrees.' },
 ]
 
 const view = (

@@ -204,4 +204,14 @@ export const looseCommit = async (git: CheckoutReader, disk: Disk): Promise<Work
 export const unnamedOnBranch = async (git: CheckoutReader, common: string, branch: string): Promise<string[]> =>
   unnamedOf(git, [...await loggedIn(join(common, 'logs', 'refs', 'heads', branch), 'the branch', read => read())], [])
 
+/** The same for branches that go together, each apart, with Git asked once. Null for one Git has no record of. */
+export const unnamedOnBranches = async (git: CheckoutReader, common: string, branches: readonly string[]): Promise<ReadonlyMap<string, readonly string[] | null>> => {
+  const logs = await Promise.all(branches.map(async branch => [branch, await loggedIn(join(common, 'logs', 'refs', 'heads', branch), 'the branch', read => read())
+    .catch((error: unknown) => { if (error instanceof HistoryUnread) return null; throw error })] as const))
+  const ids = new Set(logs.flatMap(([, named]) => [...named ?? []]))
+  const alone = new Set(ids.size ? (await git.run(['rev-list', '--ignore-missing', '--not', ...branches.map(branch => `--exclude=${branch}`), '--branches', '--tags', '--remotes', '--not', '--stdin'],
+    [...ids].map(id => `${id}\n`).join(''))).split('\n') : [])
+  return new Map(logs.map(([branch, named]) => [branch, named && [...named].filter(id => alone.has(id))]))
+}
+
 export const shortCommit = (id: string): string => id.slice(0, 10)

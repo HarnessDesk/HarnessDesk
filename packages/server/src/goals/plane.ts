@@ -18,9 +18,9 @@ import { MemoryPlane, type GoalMemoryPort } from '../memory/plane.js'
 import { STOP_HEAD_TIMEOUT_MS } from '../team.js'
 import { Assignments, Serial } from './assignments.js'
 import type { LaneAllocator } from './lanes.js'
-import { clearLanes, lookAtLanes, mergedInto, type LaneClearing, type LanesLook, type LeftoversPort } from './leftovers.js'
+import { clearLanes, lookAtLanes, mergedInto, type LanesLook, type LeftoversPort } from './leftovers.js'
 import { goalMembers, memberNames, memberProjection, strandedRelease, teamNewsSessions } from './members.js'
-import { recoverOperation, releaseSeat, reserveEmpty, type CarryPort, type GoalOperation, type GoalOperationPort } from './operations.js'
+import { recoverOperation, releaseSeat, reserveEmpty, type CarryPort, type GoalOperation, type GoalOperationPort, type WrapLeft } from './operations.js'
 import { GoalStore, type GoalDocument } from './store.js'
 import { citationBlob, previewWrap, Wraps, type WrapInput } from './wrap.js'
 import { comparisonResults, currentGoalRun } from '@harnessdesk/client/views'
@@ -251,12 +251,14 @@ export class GoalPlane {
       commit: (goal, card, session) => this.#assign(goal, card, session),
       ...(port.attachmentsObserved ? { attachmentsObserved: (session: SessionPointer) => port.attachmentsObserved!(session) } : {}),
     }, serial)
-    this.#wraps = new Wraps({
+    this.#wraps = new Wraps<LanesLook | null, WrapLeft | undefined>({
       hold: (goal) => this.port.holdBoard?.(goal, WRAPPING) ?? (() => {}),
+      look: (goal) => this.#lookAtLanes(goal, 'press'),
       read: (goal) => this.#wrapInput(goal),
-      stage: (goal, receipt, stamp) => this.#stageWrap(goal, receipt, stamp),
+      stage: (goal, receipt, stamp, look) => this.#stageWrap(goal, receipt, stamp, look ?? null),
       closeSeats: (goal, ids) => this.#closeWrapSeats(goal, ids),
-      finish: (goal, receipt) => this.#finishWrap(goal, receipt),
+      clear: async (goal, receipt) => this.port.clearWrap?.(this.#wrapping(goal, receipt)),
+      finish: (goal, receipt, left) => this.port.finishWrap(this.#wrapping(goal, receipt), left),
     }, serial)
   }
 
@@ -703,21 +705,20 @@ export class GoalPlane {
 
   async preview(goal: string, choices: WrapChoices): Promise<WrapPreview> {
     await this.port.settledFor(goal)
-    return this.serial.run(async () => {
-      const ready = previewWrap(await this.#wrapInput(goal), structuredClone(choices))
-      /* Beside the stamp, never in it: a branch that moved is looked at again
-         when it would go, and must not refuse the wrap of a finished Team. */
-      const look = await this.#lookAtLanes(goal)
-      return look ? { ...ready, receipt: { ...ready.receipt, kept: look.kept } } : ready
-    })
+    const ready = await this.serial.run(async () => previewWrap(await this.#wrapInput(goal), structuredClone(choices)))
+    /* Beside the stamp, never in it: a branch that moved is looked at again
+       when it would go, and must not refuse the wrap of a finished Team. And
+       beside the queue, where no other Team waits for Git to be read. */
+    const look = await this.#lookAtLanes(goal, 'review')
+    return look ? { ...ready, receipt: { ...ready.receipt, kept: look.kept }, branchesGo: look.branches.length } : ready
   }
 
-  async #lookAtLanes(goal: string): Promise<(LanesLook & Pick<LaneClearing, 'into'>) | null> {
+  async #lookAtLanes(goal: string, when: 'review' | 'press'): Promise<LanesLook | null> {
     if (!this.port.leftovers) return null
     const document = this.store.read(goal), { cwd } = document.goal
     const lanes = this.#lanesOf(goal)
-    const into = await mergedInto(cwd, lanes, this.port.executions?.(goal) ?? [], this.port.cards?.(goal) ?? document.board.intents)
-    return { into, ...await lookAtLanes(cwd, lanes, into, this.port.leftovers) }
+    const runs = this.port.executions?.(goal) ?? [], cards = this.port.cards?.(goal) ?? document.board.intents
+    return lookAtLanes(cwd, lanes, repository => mergedInto(repository, lanes, runs, cards), this.port.leftovers, when)
   }
 
   /** Every lane made for this Goal, one whose ports were let go too: its worktree and branch are still there. */
@@ -1348,7 +1349,7 @@ export class GoalPlane {
     } satisfies WrapInput)
   }
 
-  async #stageWrap(goal: string, receipt: GoalReceipt, stamp: string): Promise<void> {
+  async #stageWrap(goal: string, receipt: GoalReceipt, stamp: string, look: LanesLook | null): Promise<void> {
     const document = this.store.read(goal)
     this.#editable(document)
     const landing = this.port.intakeHeld?.(goal)
@@ -1361,9 +1362,8 @@ export class GoalPlane {
        failing — to read a checkout again long after this process, or the
        one that held it, may be gone. */
     const stops = await this.#readWrapStops(receipt.seats)
-    const look = await this.#lookAtLanes(goal)
     const operation = { kind: 'wrap', id: randomUUID(), goal, stamp, receipt, stops,
-      ...(look ? { lanes: { into: look.into, branches: look.branches } } : {}) } as const
+      ...(look ? { lanes: { into: look.into, branches: look.branches, others: look.others } } : {}) } as const
     await this.store.save({
       ...document,
       operation,
@@ -1392,13 +1392,13 @@ export class GoalPlane {
     }
   }
 
-  async #finishWrap(goal: string, receipt: GoalReceipt): Promise<void> {
-    const document = this.store.read(goal)
-    const operation = document.operation
+  /** The wrap this Goal is in, which has to be this receipt's. */
+  #wrapping(goal: string, receipt: GoalReceipt): Extract<GoalOperation, { kind: 'wrap' }> {
+    const { operation } = this.store.read(goal)
     if (operation?.kind !== 'wrap' || operation.receipt.id !== receipt.id) {
       throw new Error('Another Goal operation replaced this wrap. Finish recovery first.')
     }
-    await this.port.finishWrap(operation)
+    return operation
   }
 
   async #withLane(goal: Goal, isolate: boolean, open: (where: Goal) => Promise<SeatRecord>, cut: { readonly base?: string; readonly reading?: true } = {}): Promise<SeatRecord> {

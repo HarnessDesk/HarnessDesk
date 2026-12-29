@@ -86,8 +86,12 @@ export interface GoalCitation {
 export interface GoalKept {
   readonly what: 'branch' | 'worktree'
   readonly names: readonly string[]
+  /** The Seats whose lanes these are. Absent where none is known, and on receipts from before it was recorded. */
+  readonly seats?: readonly SeatId[]
   /** The desk's own words for the reason, the same for one and for many. */
   readonly why: string
+  /** What the person can do about it, in one sentence. Absent where there is nothing to do. */
+  readonly todo?: string
 }
 
 export interface GoalReceipt {
@@ -254,6 +258,8 @@ export interface WrapChoices {
 export interface WrapPreview {
   stamp: string
   receipt: Omit<GoalReceipt, 'id' | 'wrappedAt'>
+  /** How many of the lanes' branches go with the wrap. Absent: the desk did not look. */
+  branchesGo?: number
 }
 
 export const membersOf = (goal: Goal, seats: readonly SeatRecord[]): SeatRecord[] =>

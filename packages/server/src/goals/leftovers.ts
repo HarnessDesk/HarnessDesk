@@ -3,13 +3,15 @@ import { dirname } from 'node:path'
 import type { FlowExecution, GoalKept, Intent, Lane, Worktree } from '@harnessdesk/protocol'
 import { comparisonMergeOf } from '@harnessdesk/client/views'
 
+import { branchHolds, type BranchHold } from '../branch-removal.js'
+import { commonDir } from '../git-ops.js'
 import { readCheckout, readGit } from '../git-read.js'
 import { samePath } from '../path-identity.js'
 import { access, rmdir } from '../plain-fs.js'
 import { worktreeContents } from '../worktree-contents.js'
 import { removalsSettled } from '../worktree-removal.js'
-import { unnamedOnBranch } from '../worktree-written.js'
-import { list, repositoryRoot, SESSION_BRANCH_PREFIX, worktreeHomePath } from '../worktree.js'
+import { unnamedOnBranches } from '../worktree-written.js'
+import { list, SESSION_BRANCH_PREFIX, worktreeHomePath } from '../worktree.js'
 
 /*
  * What a wrapped Team's lanes leave in the project.
@@ -19,95 +21,140 @@ import { list, repositoryRoot, SESSION_BRANCH_PREFIX, worktreeHomePath } from '.
  * A lane's branch now goes with its worktree when nothing is lost by it, and
  * what stays is on the receipt.
  *
- * Nothing here deletes a branch: it says which may go, and the one deletion
- * there is (`deleteSessionBranch`) looks again and holds it to that commit.
+ * All lanes are looked at together, so the look costs as many starts of Git
+ * for forty as for four. Only a worktree's files are read one by one, and only
+ * where a person waits for the answer. Nothing here deletes a branch: it says
+ * which may go, and the port's deletion holds each to the commit named here.
  */
 
-/** A branch that may go: at `tip`, every commit of which `into` has. */
-export interface LaneBranch { readonly name: string; readonly tip: string; readonly into: string }
+/** A branch that may go: every commit it has at `tip` is on a branch the change was merged into. */
+export interface LaneBranch { readonly name: string; readonly tip: string }
+
+/** A branch somebody named or made in a lane. It is theirs, and once the worktree is gone nothing else says it was the lane's. */
+export interface LaneOther { readonly lane: string; readonly name: string }
 
 /** What a staged wrap goes by, so that one cut off goes on with the commits it had looked at. */
 export interface LaneClearing {
   /** The branches the Team's change was merged into. */
   readonly into: readonly string[]
   readonly branches: readonly LaneBranch[]
+  /** Absent on a wrap staged before they were kept. */
+  readonly others?: readonly LaneOther[]
 }
 
-export interface LanesLook { readonly kept: readonly GoalKept[]; readonly branches: readonly LaneBranch[] }
+export interface LanesLook extends Required<LaneClearing> { readonly kept: readonly GoalKept[] }
 
 export interface LeftoversPort {
   readonly stateDir: string
   /** Archive is set to leave worktrees where they are. */
   keepsWorktrees(): boolean
-  /** The desk's one deletion of a branch. Throws where the branch stays. */
-  dropBranch(root: string, branch: { readonly name: string; readonly tip: string }, into: string): Promise<void>
+  /** What keeps the archive from this worktree besides the Team's own idle members. */
+  inUse?(cwd: string, goal: string): Promise<'conversation' | 'running' | null>
+  /** The branch this worktree was on when the archive took it, once it has. */
+  branchLeft?(cwd: string): string | null
+  /** The desk's one deletion of a branch, for each in turn. Answers those that went. */
+  dropBranches(root: string, common: string, branches: readonly LaneBranch[]): Promise<ReadonlySet<string>>
 }
 
-/** Every reason something stays, in words that fit one and many. */
+/** Why something stays, in words that fit one and many, and what a person can do about it where there is something. */
+type Why = Pick<GoalKept, 'why' | 'todo'>
+const PLACE = 'in History › Worktrees', MERGE = `Merge the work, or delete it ${PLACE}.`
 const WHY = {
-  unmerged: 'commits that were not merged',
-  noMerge: 'no merge of this Team’s change is on record',
-  checkedOut: 'still checked out',
-  renamed: 'renamed, or made by somebody else',
-  history: 'earlier versions of commits are nowhere else',
-  unread: 'Git could not be read',
-  refused: 'it could not be deleted safely',
-  files: 'files that are nowhere else',
-  setting: 'Archive is set to keep worktrees',
-  noBranch: 'on no branch',
-  inUse: 'still in use',
-  unknown: 'what is in it could not be checked',
-  notEmpty: 'something was put there after its worktree went',
-} as const
+  unmerged: { why: 'commits that were not merged', todo: MERGE },
+  noMerge: { why: 'no merge of this Team’s change is on record', todo: MERGE },
+  intoGone: { why: 'the branch it was merged into is gone', todo: MERGE },
+  history: { why: 'earlier versions of commits are nowhere else', todo: `Delete the branch ${PLACE} when you do not need them.` },
+  noHistory: { why: 'Git kept no history of it', todo: `Delete the branch ${PLACE} when you do not need it.` },
+  moved: { why: 'it changed after the review', todo: MERGE },
+  refused: { why: 'it could not be deleted safely', todo: `Delete the branch ${PLACE}.` },
+  elsewhere: { why: 'checked out in another folder' },
+  alias: { why: 'another name for a different branch' },
+  renamed: { why: 'renamed, or made by somebody else' },
+  unread: { why: 'Git could not be read' },
+  folderGone: { why: 'its folder was deleted, and Git still lists it', todo: `Prune it ${PLACE}.` },
+  rebase: { why: 'in the middle of a rebase', todo: 'Finish or abort the rebase there.' },
+  bisect: { why: 'in the middle of a bisect', todo: 'End the bisect there.' },
+  files: { why: 'files that are nowhere else', todo: `Commit or move the files, then remove the worktree ${PLACE}.` },
+  setting: { why: 'Archive is set to keep worktrees' },
+  noBranch: { why: 'on no branch', todo: 'Create a branch there to keep the commits.' },
+  conversation: { why: 'another conversation uses it', todo: `Archive that conversation, then remove the worktree ${PLACE}.` },
+  running: { why: 'something still runs in it', todo: `Stop it, then remove the worktree ${PLACE}.` },
+  unknown: { why: 'what is in it could not be checked', todo: `Look at its files, then remove the worktree ${PLACE}.` },
+  notRemoved: { why: 'it could not be removed', todo: `Remove the worktree ${PLACE}.` },
+  notEmpty: { why: 'something was put there after its worktree went', todo: 'Delete the folder when you do not need it.' },
+} as const satisfies Record<string, Why>
 
-/** How long the look into one worktree may hold up a receipt. */
-const CONTENTS_MS = 5_000
+/** How long the look into one worktree may hold up a receipt, and how many are looked into at once. */
+const CONTENTS_MS = 15_000
+const CONTENTS_AT_ONCE = 8
 
+const HEADS = 'refs/heads/'
 const laneBranch = (lane: Lane): string => `${SESSION_BRANCH_PREFIX}lane-${lane.id}`
-
 const there = (path: string): Promise<boolean> => access(path).then(() => true, () => false)
 
-/** Whether `of`, a commit or a full ref, has `commit`. */
-const has = (root: string, of: string, commit: string): Promise<boolean> =>
-  readGit(root, ['merge-base', '--is-ancestor', commit, of]).then(() => true, (error: unknown) => {
-    if ((error as { code?: unknown }).code === 1) return false
-    throw error
+interface Ref { readonly tip: string; readonly alias: boolean }
+/** The repository as one look finds it. */
+export interface LanesRepository {
+  /** The main checkout's folder. */
+  readonly root: string
+  readonly common: string
+  readonly trees: readonly Worktree[]
+  readonly refs: ReadonlyMap<string, Ref>
+  /** The lanes' branches, with their tips, every commit of which this commit or full ref has. Asked of Git once for each. */
+  merged(of: string): Promise<ReadonlyMap<string, string>>
+}
+
+/** `name → tip` as Git lists branches, with a third field where one is asked for. */
+const listed = async (root: string, args: readonly string[], more = ''): Promise<(readonly [string, string, string])[]> =>
+  (await readGit(root, ['for-each-ref', `--format=%(objectname) ${more}%(refname)`, ...args])).stdout.split(/\r?\n/).filter(Boolean).map(line => {
+    const at = line.indexOf(HEADS, 0), [tip = '', extra = ''] = line.slice(0, at).split(' ')
+    return [line.slice(at + HEADS.length), tip, extra] as const
   })
 
-const branchTips = async (root: string): Promise<Map<string, string>> => {
-  const { stdout } = await readGit(root, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads/'])
-  return new Map(stdout.split(/\r?\n/).filter(Boolean).map(line => {
-    const at = line.indexOf(' ')
-    return [line.slice(at + 1 + 'refs/heads/'.length), line.slice(0, at)] as const
-  }))
+export const readRepository = async (cwd: string, stateDir: string): Promise<LanesRepository> => {
+  const trees = await list(cwd, stateDir), root = trees[0]?.path
+  if (!root) throw new Error('This folder is in no repository.')
+  const [common, refs] = await Promise.all([commonDir(root, undefined, { requireGit: true }), listed(root, [HEADS], '%(if)%(symref)%(then)alias%(end) ')])
+  if (!common) throw new Error('This folder is in no repository.')
+  const asked = new Map<string, Promise<ReadonlyMap<string, string>>>()
+  return { root, common, trees, refs: new Map(refs.map(([name, tip, alias]) => [name, { tip, alias: alias !== '' }])),
+    merged: of => {
+      const known = asked.get(of) ?? listed(root, [`--merged=${of}`, `${HEADS}${SESSION_BRANCH_PREFIX}lane-*`]).then(all => new Map(all.map(([name, tip]) => [name, tip])))
+      asked.set(of, known)
+      return known
+    } }
 }
 
 /** One line for each kind of thing and reason, however many lanes it is true of. */
 class Kept {
-  readonly #lines = new Map<string, { what: GoalKept['what']; why: string; names: Set<string> }>()
-  add(what: GoalKept['what'], name: string, why: string): void {
-    const key = `${what} ${why}`
-    const line = this.#lines.get(key) ?? { what, why, names: new Set<string>() }
+  readonly #lines = new Map<string, { what: GoalKept['what']; names: Set<string>; seats: Set<string>; why: Why }>()
+  add(what: GoalKept['what'], name: string, lane: Lane, why: Why): void {
+    const key = `${what} ${why.why}`
+    const line = this.#lines.get(key) ?? { what, why, names: new Set<string>(), seats: new Set<string>() }
     line.names.add(name)
+    if (lane.seat) line.seats.add(lane.seat)
     this.#lines.set(key, line)
   }
   lines(): GoalKept[] {
-    return [...this.#lines.values()].map(({ what, why, names }) => ({ what, names: [...names].sort(), why }))
+    return [...this.#lines.values()].map(({ what, why, names, seats }) => ({ what, names: [...names].sort(), ...(seats.size ? { seats: [...seats].sort() } : {}), ...why }))
       .sort((a, b) => a.what === b.what ? (a.why < b.why ? -1 : 1) : a.what === 'worktree' ? -1 : 1)
   }
 }
 
 /** Nothing could be read, so nothing goes, and every branch the desk made for the Team is named. */
-const unread = (lanes: readonly Lane[]): LanesLook => {
+const unread = (lanes: readonly Lane[]): GoalKept[] => {
   const kept = new Kept()
-  for (const lane of lanes) kept.add('branch', laneBranch(lane), WHY.unread)
-  return { kept: kept.lines(), branches: [] }
+  for (const lane of lanes) kept.add('branch', laneBranch(lane), lane, WHY.unread)
+  return kept.lines()
 }
 
-/** Why a lane's worktree stays, as far as the folder itself can tell; null when nothing in it speaks against its going. */
-const whyWorktreeStays = async (tree: Worktree, port: LeftoversPort): Promise<string | null> => {
+/** Why a worktree that stands will stay, or null when nothing speaks against its going. Asked the same before a wrap and after it. */
+const whyWorktreeStays = async (tree: Worktree, doing: BranchHold['doing'], goal: string, port: LeftoversPort): Promise<Why | null> => {
   if (port.keepsWorktrees()) return WHY.setting
+  if (doing) return WHY[doing]
   if (!tree.branch) return WHY.noBranch
+  const used = await port.inUse?.(tree.path, goal)
+  if (used) return WHY[used]
   const contents = await worktreeContents(tree.path, { toShow: true, glance: true, deadlineMs: CONTENTS_MS }).catch(() => null)
   return !contents || contents.holds === 'unknown' ? WHY.unknown : contents.holds === 'own' ? WHY.files : null
 }
@@ -116,92 +163,125 @@ const whyWorktreeStays = async (tree: Worktree, port: LeftoversPort): Promise<st
  * The branches a Team's change is on: those a person's answer merged it into,
  * and the one its Run began on, once work a lane did since is found there. A
  * merge made by hand, or after the Run was over, is only to be seen that way.
+ *
+ * A recorded branch can be gone, because it was merged on and deleted. Then
+ * the one its Run began on, or the one the main checkout is on, stands for it
+ * where it has that merge. Any other branch may be somebody's experiment.
  */
-export const mergedInto = async (cwd: string, lanes: readonly Lane[], runs: readonly FlowExecution[], cards: readonly Intent[]): Promise<readonly string[]> => {
+export const mergedInto = async ({ root, trees, refs, merged }: LanesRepository, lanes: readonly Lane[], runs: readonly FlowExecution[], cards: readonly Intent[]): Promise<readonly string[]> => {
   const own = new Set(lanes.map(laneBranch))
-  const into = new Set(runs.flatMap(run => {
-    const merge = comparisonMergeOf(run.id, cards)
-    return merge ? [merge.branch] : []
-  }))
-  try {
-    const root = await repositoryRoot(cwd), tips = root ? await branchTips(root) : new Map<string, string>()
-    for (const { startedOn } of runs) {
-      if (!root || !startedOn || into.has(startedOn.branch) || !tips.has(startedOn.branch)) continue
-      for (const name of own) {
-        const tip = tips.get(name)
-        if (!tip || await has(root, startedOn.at, tip) || !await has(root, `refs/heads/${startedOn.branch}`, tip)) continue
-        into.add(startedOn.branch)
-        break
-      }
-    }
-  } catch { /* What was recorded is still so. */ }
+  const merges = runs.flatMap(run => comparisonMergeOf(run.id, cards) ?? [])
+  const into = new Set(merges.map(merge => merge.branch))
+  const began = runs.flatMap(run => run.startedOn && !into.has(run.startedOn.branch) ? [run.startedOn] : [])
+  for (const { branch, at } of began) {
+    if (!refs.has(branch) || into.has(branch)) continue
+    // A commit it began at that Git no longer has proves nothing.
+    const [now, before] = await Promise.all([merged(HEADS + branch), merged(at)]).catch(() => [])
+    if (now && before && [...own].some(name => now.has(name) && !before.has(name))) into.add(branch)
+  }
+  const places = [...new Set([trees[0]?.branch, ...began.map(one => one.branch)])].filter((one): one is string => !!one && refs.has(one) && !own.has(one))
+  for (const { branch, commit } of merges) {
+    if (refs.has(branch) || !places.length) continue
+    const [on] = await listed(root, [`--contains=${commit}`, ...places.map(place => HEADS + place)]).catch(() => [])
+    if (!on) continue
+    into.delete(branch)
+    into.add(on[0])
+  }
   return [...into].filter(branch => !own.has(branch)).sort()
 }
 
+type When = 'review' | 'press' | 'after'
+interface Seen { readonly rows: Kept; readonly may: readonly (LaneBranch & { readonly lane: Lane })[]; readonly others: readonly LaneOther[] }
+
 /**
- * What goes and what stays. Before the wrap (`cleared` absent) the worktrees
- * still stand, and it says what will come of them; after it, whatever still
- * stands stays. It never throws: what cannot be read stays.
+ * One look at every lane. `review`: the worktrees still stand, and it says
+ * what will come of them. `press`: the same, without their files, which only
+ * decide what the receipt says. `after`: whatever still stands stays.
  */
-export const lookAtLanes = async (
-  cwd: string, lanes: readonly Lane[], into: readonly string[], port: LeftoversPort, cleared = false,
-): Promise<LanesLook> => {
-  if (!lanes.length) return { kept: [], branches: [] }
-  try {
-    const root = await repositoryRoot(cwd)
-    if (!root) return unread(lanes)
-    const [trees, tips] = await Promise.all([list(root, port.stateDir), branchTips(root)])
-    const kept = new Kept(), branches: LaneBranch[] = []
-    await Promise.all(lanes.map(async lane => {
-      const name = laneBranch(lane), tip = tips.get(name)
-      const tree = lane.cwd ? trees.find(one => !one.isMain && samePath(one.path, lane.cwd)) : undefined
-      const stays = tree ? await whyWorktreeStays(tree, port) ?? (cleared ? WHY.inUse : null) : null
-      if (tree && stays) kept.add('worktree', tree.path, stays)
-      else if (cleared && !tree && lane.cwd && await there(lane.cwd)) kept.add('worktree', lane.cwd, WHY.notEmpty)
-      // Somebody named it, or put the lane on a branch of their own: theirs, and it stays.
-      const other = tree?.branch && tree.branch !== name ? tree.branch : lane.branch && lane.branch !== name ? lane.branch : null
-      if (other && tips.has(other)) kept.add('branch', other, WHY.renamed)
-      if (!tip) return
-      const holder = trees.find(one => one.branch === name)
-      const why = holder && (holder !== tree || stays) ? WHY.checkedOut : await whyBranchStays(root, name, tip, into, branches)
-      if (why) kept.add('branch', name, why)
-    }))
-    if (cleared) for (const { name } of branches) kept.add('branch', name, WHY.refused)
-    return { kept: kept.lines(), branches: branches.sort((a, b) => a.name < b.name ? -1 : 1) }
-  } catch { return unread(lanes) }
+const seen = async (repository: LanesRepository, lanes: readonly Lane[], clearing: LaneClearing, port: LeftoversPort, when: When): Promise<Seen> => {
+  const { root, common, trees, refs } = repository, holds = await branchHolds(common)
+  const into = clearing.into.filter(branch => refs.has(branch))
+  const merged = await Promise.all(into.map(branch => repository.merged(HEADS + branch)))
+  const rows = new Kept(), others = new Map<string, LaneOther>(), may: (LaneBranch & { readonly lane: Lane })[] = []
+  const looked = new Map(clearing.branches.map(({ name, tip }) => [name, tip]))
+
+  const lookAt = async (lane: Lane): Promise<void> => {
+    const name = laneBranch(lane), ref = refs.get(name)
+    const listedTree = lane.cwd ? trees.find(one => !one.isMain && samePath(one.path, lane.cwd)) : undefined
+    const stands = Boolean(lane.cwd) && await there(lane.cwd), tree = stands ? listedTree : undefined
+    const here = listedTree ? [...holds].filter(([, hold]) => samePath(hold.path, listedTree.path)) : []
+    // Git calls a worktree in the middle of a rebase or a bisect detached. The branch it goes back to is among those it holds.
+    const doing = tree && !tree.branch ? here.find(([, hold]) => hold.doing)?.[1].doing ?? null : null
+    const stays = !tree || when === 'press' ? null : await whyWorktreeStays(tree, doing, lane.goal, port) ?? (when === 'after' ? WHY.notRemoved : null)
+    if (tree && stays) rows.add('worktree', tree.path, lane, stays)
+    else if (when === 'after' && stands && !tree) rows.add('worktree', lane.cwd, lane, WHY.notEmpty)
+
+    const theirs = new Set([listedTree?.branch, ...here.map(([held]) => held), lane.branch, port.branchLeft?.(lane.cwd),
+      ...(clearing.others ?? []).filter(other => other.lane === lane.id).map(other => other.name)])
+    for (const other of theirs) {
+      if (!other || other === name || !refs.has(other)) continue
+      others.set(`${lane.id} ${other}`, { lane: lane.id, name: other })
+      // The row of its worktree covers the branch that is checked out there.
+      if (!stays || !here.some(([held]) => held === other)) rows.add('branch', other, lane, WHY.renamed)
+    }
+
+    if (!ref) return
+    const hold = holds.get(name), mine = here.some(([held]) => held === name)
+    if (mine && stays) return
+    const why = ref.alias ? WHY.alias
+      : mine && !stands ? WHY.folderGone
+      : mine && doing ? WHY[doing]
+      : hold && !mine ? (hold.doing ? WHY[hold.doing] : WHY.elsewhere)
+      : !clearing.into.length ? WHY.noMerge
+      : !merged.some(one => one.get(name) === ref.tip) ? (into.length ? WHY.unmerged : WHY.intoGone)
+      : when === 'after' && looked.get(name) !== ref.tip ? (looked.has(name) ? WHY.moved : WHY.refused)
+      : null
+    if (why) rows.add('branch', name, lane, why)
+    else may.push({ name, tip: ref.tip, lane })
+  }
+  for (let at = 0; at < lanes.length; at += CONTENTS_AT_ONCE) await Promise.all(lanes.slice(at, at + CONTENTS_AT_ONCE).map(lookAt))
+
+  if (!may.length) return { rows, may, others: [...others.values()] }
+  const history = await readCheckout({ folder: root, entry: common }, { timeout: 30_000 }, view => unnamedOnBranches(view, common, may.map(one => one.name))).catch(() => null)
+  const go = may.filter(({ name, lane }) => {
+    const alone = history?.get(name)
+    if (!alone || alone.length) rows.add('branch', name, lane, !history ? WHY.unread : alone ? WHY.history : WHY.noHistory)
+    return alone?.length === 0
+  })
+  return { rows, may: go, others: [...others.values()] }
 }
 
-/** Why a branch no worktree will have stays, or null with the branch added to those that may go. */
-const whyBranchStays = async (root: string, name: string, tip: string, into: readonly string[], go: LaneBranch[]): Promise<string | null> => {
-  if (!into.length) return WHY.noMerge
+/** The branches a Team's change was merged into, or how to tell from the repository. */
+type Into = readonly string[] | ((repository: LanesRepository) => Promise<readonly string[]>)
+
+/** What goes and what stays, before the wrap. It never throws: what cannot be read stays. */
+export const lookAtLanes = async (cwd: string, lanes: readonly Lane[], into: Into, port: LeftoversPort, when: Exclude<When, 'after'> = 'review'): Promise<LanesLook> => {
+  const known = typeof into === 'function' ? [] : into
+  if (!lanes.length) return { kept: [], into: known, branches: [], others: [] }
   try {
-    for (const branch of into) {
-      if (!await has(root, `refs/heads/${branch}`, tip)) continue
-      const common = (await readGit(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).stdout.replace(/\r?\n$/, '')
-      const alone = await readCheckout({ folder: root, entry: common }, { timeout: 30_000 }, view => unnamedOnBranch(view, common, name))
-      if (alone.length) return WHY.history
-      go.push({ name, tip, into: branch })
-      return null
-    }
-    return WHY.unmerged
-  } catch { return WHY.unread }
+    const repository = await readRepository(cwd, port.stateDir)
+    const on = typeof into === 'function' ? await into(repository) : into
+    const { rows, may, others } = await seen(repository, lanes, { into: on, branches: [] }, port, when)
+    return { kept: rows.lines(), into: on, others, branches: may.map(({ name, tip }) => ({ name, tip })).sort((a, b) => a.name < b.name ? -1 : 1) }
+  } catch { return { kept: unread(lanes), into: known, branches: [], others: [] } }
 }
 
 /**
- * After the members are archived: deletes the branches that may go, and says
- * what is left. Asked again after a stop it does the rest. It never throws.
+ * After the members are archived: looks once more, deletes the branches that
+ * may still go, and says what is left. Asked again after a stop it does the
+ * rest. It never throws.
  */
 export const clearLanes = async (cwd: string, lanes: readonly Lane[], clearing: LaneClearing, port: LeftoversPort): Promise<readonly GoalKept[]> => {
   if (!lanes.length) return []
   try {
-    const root = await repositoryRoot(cwd)
-    if (root) {
-      // One that stays is found by the look below, with its reason.
-      for (const branch of clearing.branches) await port.dropBranch(root, branch, branch.into).catch(() => {})
-      await dropEmptyFolders(root, lanes, port.stateDir)
-    }
-  } catch { /* The look says what stays. */ }
-  return (await lookAtLanes(cwd, lanes, clearing.into, port, true)).kept
+    const repository = await readRepository(cwd, port.stateDir), { root, common } = repository
+    // First, so that the look finds what is left in the ones that do not go.
+    await dropEmptyFolders(repository, lanes, port.stateDir)
+    const { rows, may } = await seen(repository, lanes, clearing, port, 'after')
+    const gone = may.length ? await port.dropBranches(root, common, may.map(({ name, tip }) => ({ name, tip }))).catch(() => null) : null
+    for (const { name, lane } of may) if (!gone?.has(name)) rows.add('branch', name, lane, WHY.refused)
+    return rows.lines()
+  } catch { return unread(lanes) }
 }
 
 /**
@@ -210,8 +290,8 @@ export const clearLanes = async (cwd: string, lanes: readonly Lane[], clearing: 
  * an empty one. The files of a worktree are deleted after it went, which can
  * take minutes, so the project's folder is not waited for.
  */
-const dropEmptyFolders = async (root: string, lanes: readonly Lane[], stateDir: string): Promise<void> => {
-  const home = await worktreeHomePath(root, stateDir), trees = await list(root, stateDir)
+const dropEmptyFolders = async ({ root, trees }: LanesRepository, lanes: readonly Lane[], stateDir: string): Promise<void> => {
+  const home = await worktreeHomePath(root, stateDir)
   const gone = lanes.filter(lane => lane.cwd && samePath(dirname(lane.cwd), home) && !trees.some(tree => samePath(tree.path, lane.cwd)))
   for (const lane of gone) await rmdir(lane.cwd).catch(() => {})
   if (gone.length) void removalsSettled().then(() => rmdir(home)).catch(() => {})

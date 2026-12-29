@@ -604,7 +604,8 @@ sample.
   revisions, lanes and citations before committing an immutable receipt. The
   lanes' merged branches go once the members are archived
   (`packages/server/src/goals/leftovers.ts`), and the receipt's `kept` says
-  what stays. A
+  what stays. The queue all Teams share is held to stage the wrap and to write
+  its receipt, not while Git is read or the members are archived. A
   small operation journal makes restart recovery idempotent; wrapped and
   backup-restored Goals are read-only.
 - **Spend ledger and usage** — token counts, cache hit ratios, and vendor

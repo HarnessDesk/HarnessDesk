@@ -11,6 +11,7 @@ import { defaultStateDir } from './state.js'
 import { assertAbsolute } from './workspace.js'
 
 import { parsePorcelain } from './porcelain.js'
+import { branchHolds, dropBranch, heldWords } from './branch-removal.js'
 import { gitCommandsOff, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { assertIgnoredFilesPreserved } from './git-ignored.js'
 import { automaticCheckout, GitWarning, readCheckout, readGit } from './git-read.js'
@@ -1487,6 +1488,7 @@ export const sessionBranchFacts = async (root: string, names: readonly string[],
   const listed = await list(main, stateDir)
   const base = await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
   const checkedOut = new Set(listed.map((entry) => entry.branch).filter((branch): branch is string => branch !== null))
+  for (const held of (await branchHolds((await commonDir(main))!)).keys()) checkedOut.add(held)
   const tips = await branchTips(main)
   const branches: { name: string; tip: string; merged: boolean }[] = []
   for (const name of [...new Set(names)].sort()) {
@@ -1500,23 +1502,22 @@ export const sessionBranchFacts = async (root: string, names: readonly string[],
 /**
  * Deletes one session branch, with `git branch -d`'s care and none of its
  * reach: only a branch under `SESSION_BRANCH_PREFIX` that `isSession` vouches
- * for, never one a worktree has checked out (a folder deleted by hand still
- * counts until git prunes it), only while it still points at `tip` (the
+ * for, never one a worktree has checked out or has to come back to after a
+ * rebase or a bisect (a folder deleted by hand still counts until git prunes
+ * it), never an alias, only while it still points at `tip` (the
  * commit the person was shown; omitted, whatever it points at now), and
  * without `force` only when the main checkout's branch already has that
  * commit. `-d` measures against the branch's upstream when it has one; a
  * session branch pushed for review has one, and "merged" here means merged
  * where the work goes, so the check is this one. The ref goes in one
- * compare-and-delete (`update-ref -d <ref> <old>`), then its configuration.
+ * compare-and-delete, then its configuration (`dropBranch`).
  */
 export const deleteSessionBranch = async (
   root: string,
   branch: { readonly name: string; readonly tip?: string },
   options: { readonly force?: boolean; readonly stateDir: string; readonly isSession: (name: string) => boolean
     /** Nobody was asked: it stays as well while only its own history names a commit, or that cannot be read. */
-    readonly keepsCommits?: boolean
-    /** The branch its work went into, where that is known: it has to have the commit, whatever the main checkout is on. */
-    readonly into?: string },
+    readonly keepsCommits?: boolean },
 ): Promise<void> => {
   const main = await repositoryRoot(root)
   if (!main) throw new Error(`${root} is not a git repository.`)
@@ -1528,24 +1529,23 @@ export const deleteSessionBranch = async (
     const listed = await list(main, options.stateDir)
     const holder = listed.find((entry) => entry.branch === name)
     if (holder) throw new Error(`${name} is checked out in ${holder.path}, so it stays.`)
+    const common = await commonDir(main)
+    if (common === null) throw new Error(`Git’s own folder for ${main} could not be read, so ${name} stays.`)
+    const hold = (await branchHolds(common)).get(name)
+    if (hold) throw new Error(`${name} ${heldWords(hold)}, so it stays.`)
     const tip = (await branchTips(main)).get(name)
     if (tip === undefined) throw new Error(`${name} is already gone.`)
     if (branch.tip !== undefined && tip !== branch.tip) throw new Error(`${name} has moved since the list was read. Look again before deleting it.`)
     if (!options.force) {
-      const base = options.into ?? await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
+      const base = await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
       if (base === null) throw new Error(`The main checkout is not on a branch, so whether ${name} is merged cannot be told. It stays.`)
       if (!await containedIn(main, tip, base)) throw new Error(`${name} has commits ${base} does not have, so it stays unless you delete it anyway.`)
     }
     if (options.keepsCommits) {
-      const common = await commonDir(main)
-      const left = common === null ? null : await readCheckout({ folder: main, entry: common }, { timeout: 30_000 }, view => unnamedOnBranch(view, common, name))
-      if (!left || left.length) throw new Error(`Only ${name} still has ${left ? named(left.map(shortCommit)) : 'its history'}, so it stays.`)
+      const left = await readCheckout({ folder: main, entry: common }, { timeout: 30_000 }, view => unnamedOnBranch(view, common, name))
+      if (left.length) throw new Error(`Only ${name} still has ${named(left.map(shortCommit))}, so it stays.`)
     }
-    await git(main, [...await gitCommandsOff(main), 'update-ref', '-d', `refs/heads/${name}`, tip]).catch((error: unknown) => {
-      throw new Error(`Git would not delete ${name}. ${gitSaid(error)}`)
-    })
-    // What `git branch -d` also drops: the branch's upstream and merge settings.
-    await git(main, ['config', '--remove-section', `branch.${name}`]).catch(() => {})
+    await dropBranch(main, common, { name, tip }, await gitCommandsOff(main))
   })
 }
 

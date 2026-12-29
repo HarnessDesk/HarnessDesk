@@ -147,7 +147,8 @@ export const receiptOf = (value: unknown, goal: string, id: unknown): value is G
   if (!value.lanes.every((lane) => object(lane) && typeof lane.lane === 'string' && typeof lane.cwd === 'string' &&
     (lane.dirty === null || typeof lane.dirty === 'boolean') && lane.retained === true)) return false
   if (value.kept !== undefined && (!Array.isArray(value.kept) || !value.kept.every((one) => object(one) &&
-    ['branch', 'worktree'].includes(String(one.what)) && strings(one.names) && typeof one.why === 'string'))) return false
+    ['branch', 'worktree'].includes(String(one.what)) && strings(one.names) && typeof one.why === 'string' &&
+    (one.seats === undefined || strings(one.seats)) && (one.todo === undefined || typeof one.todo === 'string')))) return false
   if (!value.revisions.every((revision) => object(revision) && typeof revision.cwd === 'string' &&
     (revision.head === null || sha(revision.head)) && (revision.dirty === null || typeof revision.dirty === 'boolean'))) return false
   if (value.runs !== undefined && (!Array.isArray(value.runs) || !value.runs.every(run => {

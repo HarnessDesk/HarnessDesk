@@ -328,6 +328,28 @@ it('says a refused wrap above the question, where the person is', async () => {
   expect(said.compareDocumentPosition(document.querySelector('[aria-label="What finished"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
 
+it('says how many branches go before the press, and keeps the dialog’s own gaps', async () => {
+  const show = async (branchesGo?: number): Promise<string> => {
+    const preview = { stamp: 's1', ...(branchesGo === undefined ? {} : { branchesGo }), receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [{ id: 1, resolution: 'finished', reason: null }], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: ['One'], kept: [] } } as WrapPreview
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, previewGoalWrap: vi.fn(async () => preview), wrapGoal: vi.fn() } as unknown as AppStore
+    act(() => root.render(<StoreProvider key={String(branchesGo)} store={store}><GoalWrap view={view} onClose={vi.fn()} /></StoreProvider>))
+    act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Finished'))
+    finishCard(2, 'Open')
+    await act(async () => [...document.querySelectorAll('button')].find(one => one.textContent === 'Review receipt')!.click())
+    return document.querySelector('[data-slot="dialog-footer"]')!.textContent!
+  }
+  expect(await show(2)).toContain('2 merged branches are deleted with it.')
+  expect(await show(1)).toContain('1 merged branch is deleted with it.')
+  expect(await show(0)).not.toContain('deleted')
+  expect(await show()).not.toContain('deleted')
+  // Its headings stand in the dialog's own stack, which spaces them; a wrapper of its own would take them out of it.
+  for (const name of ['Work', 'Gaps']) {
+    const head = [...document.querySelectorAll('[data-slot="goal-receipt"] *')].find(one => one.children.length === 0 && one.textContent === name)!
+    expect(head.closest('[data-slot="form-stack"]')?.contains(head)).toBe(true)
+    expect([...head.closest('[data-slot="form-stack"]')!.children].some(child => child.contains(head) && !child.textContent!.includes('One'))).toBe(true)
+  }
+})
+
 /* Both steps read or change the project and take seconds: a grey button with its old words reads as a dead one. */
 it('says on the button that it reads the receipt, and then that it wraps', async () => {
   const preview = { stamp: 's1', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview

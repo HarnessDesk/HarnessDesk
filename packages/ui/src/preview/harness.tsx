@@ -125,7 +125,7 @@ import {
 import { gitCommit, gitLog, gitRefs, gitStatus, gitWorktreeRemove, gitWorktreesFrom } from './git-fixture'
 import { EVIDENCE_BOARD, EVIDENCE_ROOM, EVIDENCE_TEAM, PREVIEW_CHECKS, PREVIEW_SEAT, PREVIEW_UNSEEN } from './evidence-fixture'
 import { terminalAttach } from './terminal-fixture'
-import { PREVIEW_GOAL, PREVIEW_GOALS, PREVIEW_KEPT, PREVIEW_TRIGGER_GOAL, PREVIEW_WRAPPED } from './goal-fixture'
+import { PREVIEW_GOAL, PREVIEW_GOALS, PREVIEW_KEPT, PREVIEW_KEPT_MEMBERS, PREVIEW_TRIGGER_GOAL, PREVIEW_WRAPPED } from './goal-fixture'
 import { FIX_PREVIEW, PREVIEW_FLOW_CUSTOMIZE, PREVIEW_FLOW_SOURCE, PREVIEW_FLOW_UPDATE, PREVIEW_FLOWS, previewFlowPreviewFor } from './flow-fixture'
 import { frontDoorPreviewFor } from './front-door-fixture'
 import { createBrowserSitesFixture } from './browser-work-fixture'
@@ -1354,7 +1354,7 @@ class PreviewStore {
   async loadGoals(): Promise<void> {}
   async previewGoalWrap(goal: string, choices: WrapChoices): Promise<WrapPreview> {
     const { id: _id, wrappedAt: _at, ...receipt } = PREVIEW_WRAPPED
-    return { stamp: 'preview', receipt: { ...receipt, goal, summary: choices.summary, kept: PREVIEW_KEPT } }
+    return { stamp: 'preview', branchesGo: 2, receipt: { ...receipt, goal, summary: choices.summary, members: PREVIEW_KEPT_MEMBERS, kept: PREVIEW_KEPT } }
   }
   /** Never answered, so the page can show a wrap at work. */
   wrapGoal(): Promise<GoalReceipt> { return new Promise(() => {}) }

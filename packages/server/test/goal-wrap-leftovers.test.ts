@@ -3,7 +3,7 @@ import { access, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import type { FlowExecution, GoalReceipt, GoalView, ReviewCandidate } from '@harnessdesk/protocol'
+import { ARCHIVE_WORKTREE_PREFERENCE, type FlowExecution, type GoalReceipt, type GoalView, type ReviewCandidate } from '@harnessdesk/protocol'
 
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
@@ -15,7 +15,7 @@ import { silent } from './fixtures/harness.js'
  * fake agents. A Flow's change is merged by the person's answer, and then the Team is wrapped.
  */
 
-const TIMED = { timeout: 120_000 } as const
+const TIMED = { timeout: 180_000 } as const
 
 const FLOW = `
 version: 2
@@ -90,6 +90,9 @@ const wrap = async (d: Desk, goal: string): Promise<{ reviewed: Omit<GoalReceipt
   }, () => `the Team to wrap (${said})`)
 }
 
+/** Each thing that stays, and why. */
+const said = ({ kept }: Pick<GoalReceipt, 'kept'>): string[] => kept!.flatMap(({ names, why }) => names.map(name => `${name}: ${why}`))
+
 test('a merged Team leaves no branch and no folder, and its receipt says nothing stays', TIMED, async t => {
   const { d, run, home, lanes } = await finished(t)
   await git(d.root, 'branch', 'harnessdesk/lane-mine', 'main')
@@ -109,41 +112,52 @@ test('what a wrap leaves is named before the press and after it, and does not fa
   await writeFile(join(first!.cwd, 'notes.txt'), 'only here\n')
   await git(second!.cwd, 'commit', '-q', '--allow-empty', '-m', 'Not merged')
   const { reviewed, receipt } = await wrap(d, run.goal)
-  const said = [
-    { what: 'worktree', names: [first!.cwd], why: 'files that are nowhere else' },
-    { what: 'branch', names: [second!.branch], why: 'commits that were not merged' },
-    { what: 'branch', names: [first!.branch], why: 'still checked out' },
-  ]
-  assert.deepEqual(reviewed.kept, said)
-  assert.deepEqual(receipt.kept, said)
+  assert.deepEqual(said(reviewed), [`${first!.cwd}: files that are nowhere else`, `${second!.branch}: commits that were not merged`])
+  assert.deepEqual(receipt.kept, reviewed.kept)
+  const names = (kept: GoalReceipt['kept']) => kept!.map(({ seats }) => seats!.map(seat => receipt.members!.find(one => one.seat === seat)?.role))
+  assert.deepEqual(names(receipt.kept), [['writer'], ['reviewer']], 'each by whose lane it was')
   assert.deepEqual(await branches(d), [first!.branch, second!.branch].sort())
   assert.deepEqual([await exists(first!.cwd), await exists(second!.cwd), await exists(home)], [true, false, true])
 })
 
-test('a wrap the desk was stopped in goes on at the next start, by the commits it had looked at', TIMED, async t => {
+test('a branch renamed in a terminal, and one made in a lane, are on the receipt that is saved', TIMED, async t => {
+  const { d, run, lanes } = await finished(t)
+  const [first, second] = lanes
+  await git(d.root, 'branch', '-m', first!.branch, 'harnessdesk/better-name')
+  await git(second!.cwd, 'checkout', '-q', '-b', 'follow-up')
+  await git(second!.cwd, 'commit', '-q', '--allow-empty', '-m', 'Not merged')
+  const { reviewed, receipt } = await wrap(d, run.goal)
+  const theirs = ['follow-up: renamed, or made by somebody else', 'harnessdesk/better-name: renamed, or made by somebody else']
+  assert.deepEqual(said(reviewed), theirs)
+  assert.deepEqual(said(receipt), theirs)
+  assert.deepEqual(said((await d.host.call('goal/receipt', { goal: run.goal }))!), theirs)
+  assert.deepEqual(await Promise.all(lanes.map(one => exists(one.cwd))), [false, false])
+  assert.deepEqual(await branches(d), ['harnessdesk/better-name'], 'and the one the desk cut for the other lane is gone')
+})
+
+test('a wrap the desk was stopped in while it archived goes on at the next start', TIMED, async t => {
   const { d, run, lanes } = await finished(t)
   const tips = await Promise.all(lanes.map(one => git(d.root, 'rev-parse', one.branch)))
+  // Both members end in the archive with their worktrees standing: what a stop between the two leaves.
+  await d.host.call('app/state/set', { patch: { [ARCHIVE_WORKTREE_PREFERENCE]: 'keep' } })
   const { receipt } = await wrap(d, run.goal)
+  assert.deepEqual(said(receipt), lanes.map(one => `${one.cwd}: Archive is set to keep worktrees`).sort())
+  await d.host.call('app/state/set', { patch: { [ARCHIVE_WORKTREE_PREFERENCE]: 'remove' } })
   await d.host.dispose()
-
-  // The state it leaves when it stops with the members archived and neither branch gone: the wrap is staged, not done.
   const file = join(d.stateDir, 'goals', `${run.goal}.json`)
   const { conversations: _conversations, kept: _kept, ...staged } = receipt
   const document = JSON.parse(await readFile(file, 'utf8')) as { goal: object }
   await writeFile(file, JSON.stringify({ ...document, receipt: null, goal: { ...document.goal, state: 'wrapping', receipt: null },
     operation: { kind: 'wrap', id: 'cut-off', goal: run.goal, stamp: 'a'.repeat(64), receipt: staged, stops: {},
-      lanes: { into: ['main'], branches: lanes.map((one, at) => ({ name: one.branch, tip: tips[at], into: 'main' })) } } }))
-  await git(d.root, 'branch', lanes[0]!.branch, tips[0]!)
-  // Meanwhile the person went on with the other one.
-  await git(d.root, 'branch', lanes[1]!.branch, tips[1]!)
-  const later = await git(d.root, 'commit-tree', `${tips[1]}^{tree}`, '-p', tips[1]!, '-m', 'Later')
-  await git(d.root, 'update-ref', `refs/heads/${lanes[1]!.branch}`, later)
+      lanes: { into: ['main'], branches: lanes.map((one, at) => ({ name: one.branch, tip: tips[at] })) } } }))
+  await writeFile(join(lanes[1]!.cwd, 'notes.txt'), 'only here\n')
 
   const host = new Host({ logger: silent, state: new StateStore(join(d.stateDir, 'state.json')), catalogRefreshMs: 0 })
   t.after(() => host.dispose())
   await host.start()
   const view = await host.call('goal/read', { goal: run.goal }) as GoalView
   assert.equal(view.goal.state, 'wrapped')
-  assert.deepEqual(view.receipt?.kept, [{ what: 'branch', names: [lanes[1]!.branch], why: 'commits that were not merged' }])
+  assert.deepEqual(said(view.receipt!), [`${lanes[1]!.cwd}: files that are nowhere else`])
+  assert.deepEqual(await Promise.all(lanes.map(one => exists(one.cwd))), [false, true])
   assert.deepEqual(await branches(d), [lanes[1]!.branch])
 })

@@ -69,8 +69,14 @@ export interface GoalOperationPort {
   releaseReadingLane?(seat: SeatId): Promise<void>
   wake(goal: string): void
   finish(goal: string, operation: string): Promise<void>
-  finishWrap(operation: Extract<GoalOperation, { kind: 'wrap' }>): Promise<void>
+  /** Archives the members and lets their lanes go. Safe to do again. */
+  clearWrap?(operation: Extract<GoalOperation, { kind: 'wrap' }>): Promise<WrapLeft>
+  /** Writes the receipt. Without `left`, as after a restart, it clears first. */
+  finishWrap(operation: Extract<GoalOperation, { kind: 'wrap' }>, left?: WrapLeft): Promise<void>
 }
+
+/** What a wrap's receipt says of its members and lanes once they are cleared. */
+export type WrapLeft = Pick<GoalReceipt, 'conversations' | 'kept'>
 
 /** A carry's two sides: its events, appended once each, and the Goal's own finish. */
 export interface CarryPort {

@@ -6,7 +6,7 @@ import { test } from 'node:test'
 
 import { cutOffContents, worktreeContents, worktreeKey } from '../src/worktree-contents.js'
 import { finishRemovals, removalsSettled } from '../src/worktree-removal.js'
-import { bringHome, createDetached, deleteSessionBranch, remove, removeCheckoutsLeftBehind, restore, Worktrees } from '../src/worktree.js'
+import { bringHome, createDetached, deleteSessionBranch, sessionBranchFacts, remove, removeCheckoutsLeftBehind, restore, Worktrees } from '../src/worktree.js'
 import { tempDir } from './scratch.js'
 
 /*
@@ -150,6 +150,27 @@ test('when the merged branch goes too, a commit only its history has keeps the f
   await assert.rejects(dropped(), /no record of the commits/)
   git(repo, 'update-ref', '--create-reflog', '-m', 'again', `refs/heads/${tree.branch}`, tree.head!)
   await deleteSessionBranch(repo, { name: tree.branch! }, { stateDir: state, isSession: () => true })
+})
+
+test('a branch a rebase or a bisect goes back to is not deleted, nor is an alias', async t => {
+  const { repo, path, commit, state, tree } = await fixture(t), name = tree.branch!
+  for (const text of ['one\n', 'two\n']) commit({ 'tracked.txt': text })
+  git(repo, 'merge', '-q', '--ff-only', name)
+  const drop = () => deleteSessionBranch(repo, { name }, { stateDir: state, isSession: () => true, force: true })
+  for (const [doing, begin, end] of [
+    ['rebase', ['-c', 'sequence.editor=sed -i.bak 1s/pick/edit/', 'rebase', '-q', '-i', 'HEAD~1'], ['rebase', '--abort']],
+    ['bisect', ['bisect', 'start', 'HEAD', 'HEAD~2'], ['bisect', 'reset']],
+  ] as const) {
+    git(path, ...begin)
+    assert.deepEqual((await sessionBranchFacts(repo, [name], state)).branches, [], 'and it is not offered')
+    await assert.rejects(drop(), new RegExp(`${name} is in the middle of a ${doing} in .*, so it stays`))
+    git(path, ...end)
+  }
+  git(repo, 'worktree', 'remove', path)
+  git(repo, 'branch', 'theirs', name)
+  git(repo, 'symbolic-ref', `refs/heads/${name}`, 'refs/heads/theirs')
+  await assert.rejects(drop(), /is another name for a branch, so it stays/)
+  assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'theirs', name).split('\n').length, 2)
 })
 
 test('a merged branch whose history is all in the main one goes with its worktree', async t => {

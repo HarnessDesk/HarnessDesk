@@ -36,7 +36,7 @@ import { Dial, Frame } from './main'
 import { PREVIEW_FLOW_SOURCE } from './flow-fixture'
 import { PREVIEW_SEAT } from './evidence-fixture'
 import { PREVIEW_FINDINGS, findingDetail } from './findings-fixture'
-import { PREVIEW_GOAL, PREVIEW_GOALS, PREVIEW_KEPT } from './goal-fixture'
+import { PREVIEW_GOAL, PREVIEW_GOALS, PREVIEW_KEPT, PREVIEW_KEPT_MEMBERS } from './goal-fixture'
 import { insightReportFor, PREVIEW_AGENTS, previewStore } from './harness'
 import { PREVIEW_ROOT } from './sidebar-fixture'
 
@@ -47,6 +47,7 @@ const CARRY_SOURCE = {
   receipt: {
     ...WRAPPED_WITH_FINDINGS.receipt!,
     findings: { version: 1 as const, evidence: [], findings: PREVIEW_FINDINGS.filter((one) => !one.lifecycle.confirmed), overrides: [] },
+    members: PREVIEW_KEPT_MEMBERS,
     kept: PREVIEW_KEPT,
   },
 }
