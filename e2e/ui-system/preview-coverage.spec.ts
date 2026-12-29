@@ -514,7 +514,11 @@ test.describe('preview coverage', () => {
       const storageCoverage = await collectCoverage(page)
       expect(storageCoverage.covered).toContain('components/Storage.tsx#StorageSection')
       for (const component of storageCoverage.covered) covered.add(component)
-      await page.getByRole('button', { name: 'Discard worktree…', exact: true }).first().click()
+      // Kept worktrees, and discarding one, are Archive's.
+      await page.goto('/preview.html')
+      const archive = page.locator('[data-frame-id="settings-archive"]')
+      await archive.getByRole('button', { name: 'Review the workspace settings actions', exact: true }).first().click()
+      await page.getByRole('menuitem', { name: 'Discard worktree…', exact: true }).click()
       await expect(page.getByRole('alertdialog', { name: 'Discard worktree?' })).toBeVisible()
       const discardCoverage = await collectCoverage(page)
       expect(discardCoverage.covered).toContain('components/DiscardWorktree.tsx#DiscardWorktree')
