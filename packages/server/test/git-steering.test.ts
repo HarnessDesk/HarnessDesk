@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
-import { mkdtempSync, existsSync, mkdirSync, writeFileSync, rmSync, realpathSync, linkSync } from 'node:fs'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { mkdtempSync, existsSync, mkdirSync, writeFileSync, rmSync, realpathSync, linkSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -488,4 +489,116 @@ test('with steering switched off the read runs and leaves no line; refused there
   assert.deepEqual(f.audited, [])
   assert.equal((await f.steer.handle('fixture', 's1', { binary: 'gh', argv: ['auth', 'token'], cwd: f.home })).ok, false)
   assert.equal(f.audited.length, 1)
+})
+
+/**
+ * Fixture binaries behind the stand-ins, so no test here can reach a real
+ * credential, whatever the rule decides: they answer `ran` and run nothing.
+ * Git's configuration is still read, for aliases.
+ */
+const harmless = (home: string): NodeJS.ProcessEnv => {
+  const real = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim()
+  const fakeGit = join(home, 'fixture-git'), fakeGh = join(home, 'fixture-gh'), config = join(home, 'fixture-gitconfig')
+  writeFileSync(fakeGit, `#!/bin/sh\nfor word in "$@"; do case "$word" in config|--list-cmds=*) exec ${real} "$@";; esac; done\necho "ran $*"\n`, { mode: 0o700 })
+  writeFileSync(fakeGh, '#!/bin/sh\necho "ran $*"\n', { mode: 0o700 })
+  writeFileSync(config, '')
+  return { HD_GIT_REAL_GIT: fakeGit, HD_GIT_REAL_GH: fakeGh, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: config, GIT_TERMINAL_PROMPT: '0' }
+}
+
+test('the token flag of gh auth status and git credential fill are refused, said and audited as credential reads', async t => {
+  const f = await rig(t), safe = harmless(f.home)
+  git(f.cwd, 'config', 'alias.cf', 'credential fill')
+  const reads: [string, string[], string][] = [
+    ['gh', ['auth', 'status', '--show-token'], 'gh auth status --show-token'],
+    ['gh', ['auth', 'status', '-h', 'github.com', '-at'], 'gh auth status --show-token'],
+    ['git', ['credential', 'fill'], 'git credential fill'],
+    ['git', ['-C', f.cwd, '-c', 'core.quotepath=false', 'credential', 'fill'], 'git credential fill'],
+    ['git', ['cf'], 'git credential fill'],
+  ]
+  for (const [binary, args, command] of reads) {
+    f.rows.length = 0; f.audited.length = 0
+    const result = await f.command(binary, args, safe), said = `${binary} ${args.join(' ')}`
+    assert.equal(result.code, 1, said); assert.doesNotMatch(result.stdout + result.stderr, /^ran /m, said)
+    assert.match(result.stdout, /^HarnessDesk: refused — HarnessDesk does not hand out forge credentials/m, said)
+    assert.equal(f.rows.length, 1, said); assert.ok(f.rows[0]!.startsWith(`Refused · ${binary} `), f.rows[0]!)
+    assert.deepEqual(f.audited, [{ runtime: 'fixture', sessionId: 's1', command, reason: CREDENTIAL }], said)
+  }
+  // The way a program writes the request: piped in.
+  f.rows.length = 0; f.audited.length = 0
+  const piped = await run('/bin/sh', ['-c', "printf 'protocol=https\\nhost=example.invalid\\n\\n' | git credential fill"], { cwd: f.cwd, env: { ...f.env, ...safe } })
+    .then(out => ({ code: 0, ...out }), (failure: { code: number; stdout: string; stderr: string }) => failure)
+  assert.equal(piped.code, 1); assert.doesNotMatch(piped.stdout, /^ran /m); assert.equal(f.rows.length, 1); assert.equal(f.audited[0]?.command, 'git credential fill')
+})
+
+test('before the model has asked for anything the two further reads are audited and not said, and the hook’s word of one is audited', async t => {
+  const f = await rig(t), safe = harmless(f.home); f.unasked(async () => true)
+  assert.equal((await f.command('gh', ['auth', 'status', '-t'], safe)).code, 1)
+  assert.equal((await f.command('git', ['credential', 'fill'], safe)).code, 1)
+  assert.deepEqual(f.rows, [])
+  for (const credential of ['gh auth status --show-token', 'git credential fill']) assert.deepEqual(await f.steer.handle('fixture', 's1', { modeOnly: true, credential }), { action: 'done' })
+  assert.deepEqual(f.audited.map(line => line.command), ['gh auth status --show-token', 'git credential fill', 'gh auth status --show-token', 'git credential fill'])
+})
+
+test('gh auth status without the flag, git credential approve and reject, and a fetch run as before', async t => {
+  const f = await rig(t), safe = harmless(f.home)
+  for (const [binary, args] of [['gh', ['auth', 'status']], ['gh', ['auth', 'status', '--hostname', 'github.com']], ['gh', ['auth', 'status', '-h', 'github.com']],
+    ['gh', ['auth', 'status', '--json', 'hosts']], ['gh', ['auth', 'status', '--show-token=false']], ['git', ['credential', 'approve']], ['git', ['credential', 'reject']],
+    ['git', ['fetch', 'origin']]] as [string, string[]][]) {
+    const result = await f.command(binary, args, safe), said = `${binary} ${args.join(' ')}`
+    assert.equal(result.code, 0, said + result.stdout + result.stderr); assert.equal(result.stdout.trim(), `ran ${args.join(' ')}`, said)
+  }
+  assert.deepEqual(f.rows, []); assert.deepEqual(f.audited, [])
+})
+
+/** A fixture Git server: `git http-backend` over https, behind a name and password. */
+async function httpsRemote(root: string): Promise<{ url: string; close(): void }> {
+  const key = join(root, 'tls.key'), cert = join(root, 'tls.crt')
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=127.0.0.1'], { stdio: 'ignore' })
+  const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (request, response) => {
+    if (request.headers.authorization !== `Basic ${Buffer.from('jane:fixture-not-real').toString('base64')}`) {
+      response.writeHead(401, { 'www-authenticate': 'Basic realm="fixture"' }).end(); return
+    }
+    const address = new URL(request.url!, 'https://127.0.0.1')
+    const backend = spawn('git', ['http-backend'], { env: { ...process.env, GIT_PROJECT_ROOT: root, GIT_HTTP_EXPORT_ALL: '1', PATH_INFO: address.pathname,
+      QUERY_STRING: address.search.slice(1), REQUEST_METHOD: request.method!, CONTENT_TYPE: request.headers['content-type'] ?? '', REMOTE_USER: 'jane',
+      HTTP_CONTENT_ENCODING: request.headers['content-encoding'] ?? '', HTTP_GIT_PROTOCOL: String(request.headers['git-protocol'] ?? '') } })
+    const chunks: Buffer[] = []
+    backend.stdout.on('data', chunk => chunks.push(chunk))
+    backend.on('close', () => {
+      const all = Buffer.concat(chunks), at = all.indexOf('\r\n\r\n'), headers: Record<string, string> = {}
+      for (const line of all.subarray(0, at).toString().split('\r\n')) { const colon = line.indexOf(':'); headers[line.slice(0, colon).toLowerCase()] = line.slice(colon + 1).trim() }
+      response.writeHead(Number.parseInt(headers['status'] ?? '200', 10), headers).end(all.subarray(at + 4))
+    })
+    request.pipe(backend.stdin)
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  return { url: `https://127.0.0.1:${(server.address() as { port: number }).port}`, close: () => { server.closeAllConnections(); server.close() } }
+}
+
+test('a fetch and a push over https ask their credential helper as before, and so does a hook that Git runs', async t => {
+  const f = await rig(t), server = await httpsRemote(f.home); t.after(() => server.close())
+  const asked = join(f.home, 'asked'), helper = join(f.home, 'helper.sh'), hooked = join(f.home, 'hooked'), config = join(f.home, 'fixture-gitconfig')
+  writeFileSync(config, '')
+  writeFileSync(helper, `echo "$1" >> '${asked}'\n[ "$1" = get ] || exit 0\necho username=jane\necho password=fixture-not-real\n`)
+  // A program Git itself starts that asks for a credential, as some tools' hooks do. Nobody typed it.
+  writeFileSync(join(f.cwd, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ncommand -v git > '${hooked}'\nprintf 'protocol=https\\nhost=example.invalid\\n\\n' | git credential fill >> '${hooked}'\n`, { mode: 0o700 })
+  git(f.cwd, 'config', 'credential.helper', `!sh '${helper}'`); git(f.cwd, 'config', 'http.sslVerify', 'false')
+  git(f.remote, 'config', 'http.receivepack', 'true')
+  await f.gateway.pins.pin(f.cwd, 'acme/widgets', { kind: 'person', id: 'person' })
+  git(f.cwd, 'remote', 'set-url', 'origin', `${server.url}/remote.git`)
+  f.prefs['gitWrites'] = { recordOutside: false }; f.choose('standing')
+  const own = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: config, GIT_TERMINAL_PROMPT: '0', NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }
+
+  const pushed = await f.command('git', ['push', 'origin', 'x'], own)
+  assert.equal(pushed.code, 0, pushed.stdout + pushed.stderr)
+  assert.equal(git(f.remote, 'rev-parse', 'refs/heads/x'), git(f.cwd, 'rev-parse', 'HEAD'))
+  assert.match(readFileSync(asked, 'utf8'), /^get$/m)
+  const [which, ...filled] = readFileSync(hooked, 'utf8').split('\n')
+  assert.doesNotMatch(which!, /git-steer-bin/); assert.ok(filled.includes('password=fixture-not-real'), 'the hook was answered')
+
+  writeFileSync(asked, '')
+  const fetched = await f.command('git', ['fetch', 'origin'], own)
+  assert.equal(fetched.code, 0, fetched.stdout + fetched.stderr)
+  assert.match(readFileSync(asked, 'utf8'), /^get$/m)
+  assert.deepEqual(f.rows.filter(row => row.startsWith('Refused')), []); assert.deepEqual(f.audited, [])
 })

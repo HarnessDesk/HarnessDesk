@@ -4,7 +4,7 @@ import { accessSync, constants, mkdirSync, writeFileSync, readFileSync, realpath
 import { open, realpath, lstat } from 'node:fs/promises'
 import { delimiter, join, resolve, relative, isAbsolute, dirname } from 'node:path'
 import { promisify } from 'node:util'
-import { CREDENTIAL_REFUSAL, gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type CredentialRead, type GitSteerMode, type GitWrite, type ToolResult, type TurnId } from '@harnessdesk/protocol'
+import { CREDENTIAL_READS, CREDENTIAL_REFUSAL, gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type CredentialRead, type GitAliasResolver, type GitSteerMode, type GitWrite, type ToolResult, type TurnId } from '@harnessdesk/protocol'
 import type { HeldQuestion } from '../ceilings/gate.js'
 import type { GitGateway, GitRecordEntry } from './index.js'
 import { gitSteerContext } from './steer-context.js'
@@ -39,15 +39,12 @@ const find = (name: string, path: string): string => {
   }
   return ''
 }
-/** The read of a forge credential a call is about: what the stand-in was asked to run, or what the bridge's hook says it denied. */
-const credentialRead = (params: Record<string, unknown>): CredentialRead | undefined => {
-  if (params['modeOnly'] === true) {
-    const denied = params['credential']
-    return denied === 'gh auth token' || denied === 'gh auth git-credential' ? denied : undefined
-  }
-  const argv = params['argv']
-  if (params['binary'] !== 'gh' || !Array.isArray(argv) || !argv.every(value => typeof value === 'string')) return undefined
-  const write = parseGitWrite('gh', argv)
+/** The read of a credential a call is about: what the stand-in was asked to run, or what the bridge's hook says it denied. */
+const credentialRead = (params: Record<string, unknown>, aliasesIn: (cwd: string) => GitAliasResolver): CredentialRead | undefined => {
+  if (params['modeOnly'] === true) return CREDENTIAL_READS.find(read => read === params['credential'])
+  const binary = params['binary'], argv = params['argv'], cwd = params['cwd']
+  if (binary !== 'gh' && binary !== 'git' || !Array.isArray(argv) || !argv.every(value => typeof value === 'string')) return undefined
+  const write = parseGitWrite(binary, argv, typeof cwd === 'string' ? aliasesIn(cwd) : undefined)
   return write?.kind === 'unmappable' ? write.credential : undefined
 }
 /** The single settings resolver, host environment installer and steering path. */
@@ -151,8 +148,9 @@ export class GitSteering {
     if (write.tool === 'pr_review') args['event'] ??= 'comment'
     return { tool: write.tool, args }
   }
+  #aliasesIn = (cwd: string): GitAliasResolver => (verb, globals) => this.#aliases(verb, ['-C', cwd, ...globals])
   async handle(runtime: string, sessionId: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<SteerReply> {
-    const read = credentialRead(params)
+    const read = credentialRead(params, this.#aliasesIn)
     if (!read) return this.#answer(await this.port.scope(runtime, sessionId), params, signal)
     // The audit line is written before anything that can fail, since whatever fails the command is refused.
     // The one way it still runs is steering switched off for the project, which only a live conversation can say.
@@ -171,7 +169,7 @@ export class GitSteering {
   }
   /** A call from a caller no conversation is known by, such as one left from before a restart. Nothing runs. */
   unclaimed(params: Record<string, unknown>): SteerReply {
-    const read = credentialRead(params)
+    const read = credentialRead(params, this.#aliasesIn)
     if (read) this.port.audit?.('', '', { command: read, reason: CREDENTIAL_REFUSAL })
     return { action: 'done', ok: false, output: 'HarnessDesk: this git write has no conversation caller.' }
   }
