@@ -167,6 +167,12 @@ of the chat (#2982).
   its wait nor a try. Back again, they get the ordinary rule, continue or ask, counted
   from then, and not for a chat that has worked since, or was stopped, taken over or
   archived. Rejected: asking during the hold, since the question would wake the Lead.
+- **A chat belongs to the account it last ran out on, with a stop holding as without.**
+  A chat runs out, the person signs in to another account, writes in it, and it runs
+  out there too. The Lead may then write to it on that second account and on no other.
+  Under a stop the desk used to miss the second end and held the chat to the first
+  account, which the person had already left. They are still asked once they are back,
+  and the words they come back with are no answer to that.
 - **Released check-backs come as one wake, and none is lost.** Each on its own is a
   model request. One wake names them all, in the order they came due. Of several
   check-backs on one item the latest stands for the others. Rejected: only the latest
