@@ -210,7 +210,12 @@ test('a message with a file, or with only a picture, is one turn in both records
     assert.deepEqual(both([text('Look at'), file, text('please')], [text('Look at'), link, text('please')], id), [[text('Look at'), file, text('please')]], 'a file between words')
     assert.deepEqual(both([file], [link], id), [[file]], 'a file alone')
   }
-  assert.equal(both([{ ...png, name: 'Photo 1' }, text('What is this?')], [other, text('What is this?')], 'turn-3-user').length, 2, 'the same words about another picture')
+  // An agent can keep a large picture smaller than it was sent: other bytes are no other message.
+  for (const id of ['turn-2-user', 'turn-3-user']) {
+    assert.deepEqual(both([{ ...png, name: 'Photo 1' }, text('What is this?')], [other, text('What is this?')], id), [[{ ...png, name: 'Photo 1' }, text('What is this?')]], 'a smaller picture and words')
+    assert.deepEqual(both([{ ...png, name: 'Photo 1' }], [other], id), [[{ ...png, name: 'Photo 1' }]], 'a smaller picture alone')
+  }
+  assert.deepEqual(both([text('What is this?')], [png, text('What is this?')], 'turn-2-user', false), [[png, text('What is this?')]], 'a picture only the agent has stays')
   assert.deepEqual(both([text('/review\nthe last commit')], [text('/review the last commit')]), [[text('/review\nthe last commit')]], 'the spacing the agent lost stays')
   assert.deepEqual(both([text('if a: b()')], [text('if a:\n    b()')], 'turn-2-user', false), [[text('if a:\n    b()')]], 'the spacing an earlier copy lost comes back')
 })

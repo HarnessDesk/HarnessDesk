@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { COMPACTION_NOTICE, isCompactionSummary, isNoticeTurn, preserveDeskContext, preserveNoticeItems, typedUserText, withDeskContextFrom, type AgentItem, type ItemId, type Session, type Turn, type UserMessageItem } from '@harnessdesk/protocol'
+import { COMPACTION_NOTICE, isCompactionSummary, isNoticeTurn, preserveDeskContext, preserveNoticeItems, splitContextContent, typedUserText, withDeskContextFrom, type AgentItem, type ItemId, type Session, type Turn, type UserMessageItem } from '@harnessdesk/protocol'
 import { linkOf, messageKey, messageWords, noticeWords } from './reconcile-prose.js'
 
 /**
@@ -54,15 +54,11 @@ const personKey = (item: AgentItem): string | null => {
   return item.type !== 'userMessage' || (item.content.length === 0 && !item.context?.length) ? null : messageKey(item)
 }
 
-/** The same words with other pictures are another message. Where one record has no picture at all, the words decide. */
-const otherPictures = (a: AgentItem, b: AgentItem): boolean => {
-  const of = (item: AgentItem) => item.type === 'userMessage' ? item.content.flatMap(part => part.type === 'image' && part.url.startsWith('data:') ? [part.url] : []) : []
-  const mine = of(a), theirs = mine.length ? of(b) : []
-  return theirs.length > 0 && !mine.some(url => theirs.includes(url))
-}
+/** How many pictures a message has. Their bytes prove nothing against it: an agent can keep a large one smaller than it was sent. */
+const picturesIn = (item: AgentItem): number => item.type === 'userMessage' ? item.content.filter(part => part.type === 'image' || part.type === 'localImage').length : 0
 
 /** An agent's summary of its own compacted history, saved as if the person had typed it: earlier replays did not name it. */
-const isSavedSummary = (item: AgentItem): boolean => item.type === 'userMessage' && isCompactionSummary(messageWords(item)) && messageWords(item).includes('ran out of context')
+const isSavedSummary = (item: AgentItem): boolean => item.type === 'userMessage' && isCompactionSummary(messageWords(item)) && /ran out of context|\bsummary:/i.test(messageWords(item))
 
 /** The replay's own line where the agent wrote such a summary. */
 const isNamedSummary = (item: AgentItem): boolean => item.type === 'notice' && item.text === COMPACTION_NOTICE
@@ -284,12 +280,13 @@ function withSentContext(turns: readonly Turn[], matches: ReadonlyMap<AgentItem,
 }
 
 /** The asks the replay tells in other words, with less spacing, or with their files and pictures told otherwise, by their place in it. */
-function ownWords(turns: readonly Turn[], matches: ReadonlyMap<AgentItem, Place>): ReadonlyMap<string, AgentItem> {
-  const own = new Map<string, AgentItem>()
+function ownWords(turns: readonly Turn[], matches: ReadonlyMap<AgentItem, Place>): ReadonlyMap<string, UserMessageItem> {
+  const own = new Map<string, UserMessageItem>()
   for (const [item, place] of matches) {
     const told = turns[place.turn]!.items[place.item]!
     if (item.type !== 'userMessage' || told.type !== 'userMessage' || isDeepStrictEqual(told.content, item.content)) continue
-    if (personKey(told) !== personKey(item) || !saysMore(typedWithoutFiles(told, item), item)) own.set(`${place.turn}:${place.item}`, item)
+    // A copy that lacks a picture the replay has is not the whole one.
+    if (personKey(told) !== personKey(item) || (picturesIn(told) <= picturesIn(item) && !saysMore(typedWithoutFiles(told, item), item))) own.set(`${place.turn}:${place.item}`, item)
   }
   return own
 }
@@ -300,7 +297,10 @@ function inOwnWords(turns: readonly Turn[], matches: ReadonlyMap<AgentItem, Plac
   if (!own.size) return turns
   return turns.map((turn, t) => ({ ...turn, items: turn.items.map((item, i) => {
     const written = own.get(`${t}:${i}`)
-    return written ? { ...written, id: item.id } : item
+    if (!written) return item
+    // Context the agent's side keeps beside the words stays, unless the desk's copy tells its own.
+    const beside = item.type === 'userMessage' && item.context?.length && !written.context?.length && !splitContextContent(written.content).injections.length ? { context: item.context } : {}
+    return { ...written, ...beside, id: item.id }
   }) }))
 }
 
@@ -317,7 +317,7 @@ function matchPeople(turns: readonly Turn[], held: Pick<Session, 'turns'>): Map<
     const key = personKey(item)
     if (key === null) continue
     let at = cursor
-    while (at < flat.length && (personKey(flat[at]!.item) !== key || otherPictures(item, flat[at]!.item))) at++
+    while (at < flat.length && personKey(flat[at]!.item) !== key) at++
     if (at >= flat.length) {
       // Where the replay has the agent's own line in its place, it was never an ask.
       const named = summaries > 0 && isSavedSummary(item) ? nextNamed() : -1
@@ -350,8 +350,8 @@ const LONG_ANSWER = 200
  * block of its own followed, without all from an open one on.
  */
 const asCut = (words: string): string =>
-  words.replace(/<(system-reminder|task-notification|command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat))>.*?<\/\1>/g, '')
-    .replace(/<(?:system-reminder|task-notification|command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat))>.*$/, '')
+  words.replace(/<(system-reminder|task-notification|command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat))(?:\s[^>]*)?>.*?<\/\1>/g, '')
+    .replace(/<(?:system-reminder|task-notification|command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat))(?:\s[^>]*)?>.*$/, '')
 
 /** What tells one ask from another: its words, what the agent said after it, and the steps it ran. */
 const told = (ask: Ask) => {
@@ -388,7 +388,7 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
   const numbers = new Map<string | null, number>()
   const numberOf = ({ key }: { key: string | null }): number => { const known = numbers.get(key) ?? numbers.size; numbers.set(key, known); return known }
   const ourKeys = our.map(numberOf), theirKeys = their.map(numberOf)
-  const same = (o: number, n: number) => ourKeys[o] === theirKeys[n] && !otherPictures(ours[o]!.item, theirs[n]!.item)
+  const same = (o: number, n: number) => ourKeys[o] === theirKeys[n]
   const ranBy = placesOf(their, one => one.steps)
   const sameWork = our.map(one => new Set([...one.steps].flatMap(id => ranBy.get(id) ?? [])))
   // The same few words can be written many times: the same work after them says which one it is.
@@ -449,13 +449,14 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
     if (named.has(one.item)) return
     const next = nextOf[o]!, { said, first, plain, cut } = our[o]!
     const free = (places: Iterable<number> | undefined, fits: (n: number) => boolean = () => true): number | undefined => {
-      for (const n of places ?? []) if (!taken.has(n) && fits(n) && !otherPictures(one.item, theirs[n]!.item)) return n
+      for (const n of places ?? []) if (!taken.has(n) && fits(n)) return n
       return undefined
     }
     const between = (n: number) => n > before && n < next
     const twin = free([...sameWork[o]!].sort((x, y) => x - y))
       ?? (plain ? free(plainAt.get(plain), between) : undefined)
       ?? (said.length >= LONG_ANSWER ? free(firstAt.get(first), n => between(n) && (their[n]!.said === said || their[n]!.said.startsWith(`${said}\n`))) : undefined)
+      ?? (!plain && picturesIn(one.item) ? free(plainAt.get(''), n => between(n) && picturesIn(theirs[n]!.item) === picturesIn(one.item) && said === their[n]!.said) : undefined)
       ?? (cut && said ? free(plainAt.get(cut), n => between(n) && said === their[n]!.said) : undefined)
       ?? free(keyAt.get(String(ourKeys[o])), n => said === their[n]!.said)
     if (twin === undefined) lone.add(one.item); else join(o, twin)

@@ -56,7 +56,7 @@ export const isReplayOfNotice = (saved: AgentItem, replay: AgentItem): boolean =
   messageWords(replay) === noticeWords(saved.text)
 
 const differenceKey = (item: AgentItem): string =>
-  item.type === 'userMessage' ? messageKey(item) : canonical(item.type === 'toolCall' ? withoutItemTiming(item) : contentOf(item))
+  item.type === 'userMessage' ? (messageWords(item) ? messageKey(item) : `c:${item.content.map(part => part.type)}`) : canonical(item.type === 'toolCall' ? withoutItemTiming(item) : contentOf(item))
 
 /** Match occurrences before counting differences, without exposing item values. */
 export function replayDifferences(desk: readonly Turn[], replay: readonly Turn[]) {

@@ -2562,8 +2562,9 @@ the turns written since. A message is now compared by its words alone:
   and that copy may be the saved one. Nothing ever adds spacing, so the copy
   that has more of it is the one kept;
 - an attached file counts as the link that an agent with text only writes for
-  it, and a picture as its bytes, not its name. Both stay in the chat as they
-  were sent. The same words about another picture are another message;
+  it. A picture never makes two messages of one: an agent can keep a large one
+  smaller than it was sent. One without words is known by its bytes, or by the
+  answer to it. Both stay in the chat as they were sent;
 - a tag that an agent also adds itself, typed in a question, can cost its record
   the rest of the question. With the same answer it is the same question, and
   the desk's whole one is kept;
