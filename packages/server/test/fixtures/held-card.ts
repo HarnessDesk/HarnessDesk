@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
-import type { FlowExecution, FlowPreview, GoalView, Intent } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, type FlowExecution, type FlowPreview, type GoalView, type Intent, type WrapPreview } from '@harnessdesk/protocol'
 
 import { Host, StateStore } from '../../src/index.js'
 import { tempDir } from '../scratch.js'
@@ -14,7 +14,7 @@ import { makeRepo } from './evidence-desk.js'
 import { FakeRuntime } from './fake-runtime.js'
 import { silent } from './harness.js'
 
-/** A Team of one writer that holds its card, in a lane of its own or in the project's folder: a real `Host`, repository and worktree, and a fake agent. */
+/** Teams of one writer that holds its card, in a lane of its own or in the project's folder: a real `Host`, repository and worktrees, and a fake agent. */
 
 const run = promisify(execFile)
 export const git = async (cwd: string, ...args: string[]): Promise<string> => (await run('git', ['-C', cwd, ...args], { timeout: 20_000 })).stdout.trim()
@@ -28,60 +28,79 @@ const FLOW = (isolate: boolean): string => [
   '  - { on: writer, then: { role: person, title: Is it good } }', '',
 ].join('\n')
 
-export const heldCard = async (t: TestContext, isolate = true) => {
-  const repo = await makeRepo('hd-branch-rename-')
+/** A desk over one repository, that can be closed and opened again. */
+export const openDesk = async (t: TestContext) => {
+  const repo = await makeRepo('hd-held-card-')
   await repo.git('config', 'user.name', 'Jane Doe')
   await repo.git('config', 'user.email', 'dev@example.com')
-  const stateDir = await mkdtemp(join(tmpdir(), 'hd-branch-rename-state-'))
-  const builtinAgents = tempDir('hd-branch-rename-builtins-')
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-held-card-state-'))
+  const builtinAgents = tempDir('hd-held-card-builtins-')
   await mkdir(join(stateDir, 'agents', 'implementer'), { recursive: true })
   await writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'), [
     '---', 'name: implementer', 'ceiling: edit', 'produces: [diff]', 'prefer: [fake]', '---', 'Do the work.', '',
   ].join('\n'), 'utf8')
-  const hosts: Host[] = []
-  const agents = new Map<Host, FakeRuntime>()
-  const open = async (): Promise<Host> => {
+  const open = async () => {
     const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents, catalogRefreshMs: 0 })
-    hosts.push(host)
     const runtime = new FakeRuntime()
-    agents.set(host, runtime)
     host.register(runtime)
     await host.start()
     await host.call('workspace/open', { path: repo.dir })
-    return host
+    return { host, runtime }
   }
+  let now = await open()
   t.after(async () => {
-    for (const host of hosts) await host.dispose()
+    await now.host.dispose()
     await rm(stateDir, { recursive: true, force: true })
   })
-  const host = await open()
-  const source = FLOW(isolate)
-  const preview = await host.call('flow/preview', { root: repo.dir, source }) as FlowPreview
-  assert.ok(preview.token, `the flow previews clean: ${JSON.stringify(preview.problems)}`)
-  const started = await host.call('flow/start-goal', { root: repo.dir, source, token: preview.token!, sentence: 'Write it' }) as FlowExecution
-  const goal = started.goal
-  const board = async (at = host): Promise<GoalView> => await at.call('goal/read', { goal }) as GoalView
-  const deadline = Date.now() + 15_000
-  let card: Intent | undefined
-  while (card?.state !== 'claimed') {
-    if (Date.now() > deadline) throw new Error('the card was never claimed')
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    card = (await board()).board.intents[0]
+  const host = (): Host => now.host
+  const restart = async (): Promise<void> => {
+    await now.host.dispose()
+    now = await open()
   }
-  const seat = { runtime: card.claim!.runtime, sessionId: card.claim!.sessionId }
-  const lane = isolate
-    ? (await git(repo.dir, 'worktree', 'list', '--porcelain')).split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice(9))[1]!
-    : repo.dir
-  const branch = await git(lane, 'symbolic-ref', '--short', 'HEAD')
-  const close = async (one: Host): Promise<void> => { hosts.splice(hosts.indexOf(one), 1); await one.dispose() }
-  /** The writer's turn ends, as its agent reports it. */
-  const endTurn = (): void => { agents.get(host)!.sessions.get(seat.sessionId)!.finish('Stopped.') }
-  /** The turn with its brief ends, and the card is sent to it: the turn it works in. */
-  const handed = async (): Promise<void> => {
-    endTurn()
-    await settled(async () => host.flowsPlane.executionsFor(goal)[0]!.operations.some((one) => one.kind === 'turn' && one.state === 'finished'), 'the card is sent')
+  const rename = async (from: string, to: string, root = repo.dir): Promise<void> => { await host().call('git/renameBranch', { root, from, to }) }
+
+  /** A Team at work: its writer holds card #1. */
+  const team = async (sentence = 'Write it', isolate = true) => {
+    const lanes = async () => (await repo.git('worktree', 'list', '--porcelain')).split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice(9))
+    const before = await lanes()
+    const source = FLOW(isolate)
+    const preview = await host().call('flow/preview', { root: repo.dir, source }) as FlowPreview
+    assert.ok(preview.token, `the flow previews clean: ${JSON.stringify(preview.problems)}`)
+    const goal = (await host().call('flow/start-goal', { root: repo.dir, source, token: preview.token!, sentence }) as FlowExecution).goal
+    const board = async (): Promise<GoalView> => await host().call('goal/read', { goal }) as GoalView
+    let card: Intent | undefined
+    await settled(async () => (card = (await board()).board.intents[0])?.state === 'claimed', 'the card is claimed')
+    const seat = { runtime: card!.claim!.runtime, sessionId: card!.claim!.sessionId }
+    const lane = isolate ? (await lanes()).find((one) => !before.includes(one))! : repo.dir
+    const run = () => host().flowsPlane.executionsFor(goal)[0]!
+    const sent = (): number => run().operations.filter((one) => one.kind === 'turn' && one.state === 'finished').length
+    /** The writer's turn ends, as its agent reports it. */
+    const endTurn = (): void => { now.runtime.sessions.get(seat.sessionId)!.finish('Stopped.') }
+    return {
+      goal, seat, lane, board, run, sent, endTurn,
+      branch: await git(lane, 'symbolic-ref', '--short', 'HEAD'),
+      commit: (message: string) => host().teamPlane.commitWork(1, message, seat),
+      finish: () => host().teamPlane.complete(1, {}, seat),
+      /** The turn with its brief ends, and the card is sent to it: the turn it works in. */
+      handed: async (): Promise<void> => {
+        endTurn()
+        await settled(async () => sent() === 1, 'the card is sent')
+      },
+      /** The person writes to its conversation, which a restart had closed. */
+      tell: async (text: string): Promise<void> => {
+        const at = { runtime: runtimeId(seat.runtime), sessionId: sessionId(seat.sessionId) }
+        await host().call('session/resume', at)
+        await host().call('turn/send', { ...at, input: [{ type: 'text', text }] })
+      },
+      wrap: async (): Promise<void> => {
+        const cards = (await board()).board.intents.map((one) => ({ id: one.id, resolution: one.state === 'done' ? 'finished' as const : 'dropped' as const, reason: one.state === 'done' ? null : 'Not needed.' }))
+        const choices = { summary: 'Done.', cards }
+        const { stamp } = await host().call('goal/preview', { goal, choices }) as WrapPreview
+        await host().call('goal/wrap', { goal, stamp, choices })
+      },
+    }
   }
-  return { repo, stateDir, host, open, close, goal, card, seat, lane, branch, board, handed, endTurn }
+  return { repo, host, restart, rename, team }
 }
 
 export const settled = async (read: () => Promise<boolean>, what: string): Promise<void> => {

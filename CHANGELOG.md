@@ -7,7 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **A card whose agent left its branch asks for you.** The agent went back and forth between two refusals. Now both say which branch to go back to, and the card moves to Needs you.
+- **A branch a Team works on is not renamed under it.** Renaming it in the Git pane left the agent unable to commit and its card stuck. The rename is now refused, and says which Team works there and that you can rename the branch after you wrap it.
+- **A card whose worktree is on another branch asks for you.** The agent went back and forth between two refusals. Now both say which branch to go back to, and the card moves to Needs you and says how. When the work is committed there, the same Run goes on.
 - **Restart to Update says that it is working.** After the press macOS unpacks the new version, for minutes, with nothing on screen, so the press looked dead. The sidebar, the application menu and Settings now read **Updating, restarts by itself**, and a second press does nothing. Quitting while it unpacks asks about working chats like any quit, and nothing restarts after it. If the install fails, or no restart comes in ten minutes, the offer comes back with the reason and the next press tries again.
 
 ## 0.8.0-beta.7 — 2026-12-27

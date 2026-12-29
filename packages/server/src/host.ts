@@ -334,7 +334,7 @@ import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
-import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, verifyMerge } from './git-actions.js'
+import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, renameBranch, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
@@ -8978,6 +8978,7 @@ export class Host {
       personHere: () => this.#personIsHere(),
       hostClock: () => ({ hostNowMs: Date.now(), clockEpoch: this.#clockEpoch }),
       gitGateway: this.#gitGateway,
+      renameBranch: (root, from, to) => this.#renameBranch(root, from, to),
       registry: this.registry,
       state: this.#state,
       logger: this.#logger,
@@ -15981,6 +15982,38 @@ export class Host {
       // The signal goes on into the send, which looks at it after its own waits.
       { recordAs: 'notice', ...(noticeKind ? { noticeKind } : {}), ...(signal ? { signal } : {}) },
     )
+  }
+
+  /** `git/renameBranch`. Asked at once, and again when Git's turn comes: a Team may have started on the branch meanwhile. */
+  async #renameBranch(root: string, from: string, to: string): Promise<void> {
+    const project = await this.#boardRootOf(root) ?? root
+    this.#assertNoTeamOn(project, from)
+    await renameBranch(root, from, to, (branch) => this.#assertNoTeamOn(project, branch))
+  }
+
+  /**
+   * Refuses a branch that a lane or a Seat of a Team in this project has on record, until that Team is wrapped: its
+   * record keeps the name for good, and its commits are held to it. Read from what the desk holds in memory; it waits
+   * for nothing, and what it cannot know it says.
+   */
+  #assertNoTeamOn(project: string, branch: string): void {
+    const unknown = (why: string): Error => new Error(`${branch} was not renamed: HarnessDesk ${why}`)
+    if (!this.#goalsReady || !this.#evidence.seats.complete) throw unknown('could not read which Teams work here, and one may work on this branch. Try again in a moment, or restart HarnessDesk.')
+    const spelled = (name: string): string => process.platform === 'linux' ? name : name.toLowerCase()
+    const named = (name: string | null): boolean => name !== null && spelled(name) === spelled(branch)
+    const seats = this.#evidence.seats.all().flatMap((seat) =>
+      !seat.restored && seat.board !== null && named(seat.checkout.branch) && samePath(seat.checkout.project, project) ? [seat.board] : [])
+    // A lane is reserved before its branch is made, and is known by the name the branch will have.
+    const lanes = this.#laneStore.list().flatMap((lane) => named(lane.branch || `harnessdesk/lane-${lane.id}`) ? [lane.goal] : [])
+    for (const id of new Set([...seats, ...lanes])) {
+      const standing = this.#goalStore.standing(id)
+      if (!standing || standing.restored || standing.state === 'wrapped') continue
+      const { goal } = this.#goalStore.read(id)
+      if (!seats.includes(id) && !samePath(goal.root, project)) continue
+      const line = goal.sentence.trim().split(/[\r\n]/, 1)[0]!.replace(/\s+/g, ' ')
+      throw new Error(`“${line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line}” works on this branch. Rename it after you wrap the Team.`)
+    }
+    if (this.#evidence.seats.recording().some((place) => samePath(place, project))) throw unknown('is recording a Team that starts here, and it may work on this branch. Try again in a moment.')
   }
 
   /** The checkout the desk gave a Seat, from the desk's own records: what the commit it makes for the Seat is held to. */

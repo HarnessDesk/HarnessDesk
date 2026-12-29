@@ -58,6 +58,9 @@ export class SeatBook {
   readonly #consults = new Map<string, SeatConsult>()
   /** Openings still reading git before they write: a quit waits for them too (`settled`). */
   readonly #inFlight = new Set<Promise<unknown>>()
+  /** Where a Team's Seat is being recorded: it may have read its branch, and no record names it yet. */
+  readonly #recording = new Map<Promise<unknown>, string>()
+  #read = false
 
   constructor(store: EvidenceStore, now: () => number = Date.now) {
     this.#store = store
@@ -66,6 +69,7 @@ export class SeatBook {
 
   /** Reads every project's Seats, whole: at start, and again after a restore. */
   async load(): Promise<void> {
+    this.#read = false
     this.#byId.clear()
     this.#bySession.clear()
     this.#projects.clear()
@@ -75,6 +79,17 @@ export class SeatBook {
       for (const seat of foldSeats(lines)) this.#index(seat, project)
       for (const line of lines) if (line.type === 'seat-consult') this.#foldConsult(line.consult)
     }
+    this.#read = true
+  }
+
+  /** Whether every Seat this desk kept is held here: false while they are read, and when they could not be. */
+  get complete(): boolean {
+    return this.#read
+  }
+
+  /** The project, or else the folder, of each Team's Seat being recorded now. */
+  recording(): readonly string[] {
+    return [...this.#recording.values()]
   }
 
   /** An opening, then the first closing: a second of either changes nothing. */
@@ -119,8 +134,10 @@ export class SeatBook {
   opened(input: SeatOpeningInput): Promise<SeatRecord> {
     const writing = this.#open(input)
     this.#inFlight.add(writing)
+    if (input.board !== null) this.#recording.set(writing, input.project ?? input.cwd)
     const done = (): void => {
       this.#inFlight.delete(writing)
+      this.#recording.delete(writing)
     }
     writing.then(done, done)
     return writing

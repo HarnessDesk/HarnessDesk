@@ -1291,7 +1291,8 @@ work, rather than only that its turns kept ending (#1074).
 `commit_work` commits only on the branch the desk recorded for the Seat's own
 worktree. When the worktree is on another one, `complete_claim` does not name
 `commit_work`: both say which branch to go back to. If the turn ends like that,
-the Run stops and the card waits for the person.
+the Run stops, and the card waits for the person and says how to go back. Once the
+card's work is committed there, the same Run goes on.
 
 A Goal's checkout is shared by default, and most shipped flows are not
 isolated, so the check is never "is the whole tree clean" — a person's own

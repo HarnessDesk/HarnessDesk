@@ -76,6 +76,7 @@ import {
 } from './flow-evidence.js'
 import { decideLoop, FINDINGS_PAUSE, QUESTION_STOP, roundLimit } from './findings/rounds.js'
 import { ensureDirectory, syncDirectory } from './directory-sync.js'
+import { strayedAdvice, type Strayed } from './card-commit.js'
 import { handedCheckout, writes } from './flow-handed.js'
 import { INDEPENDENT_PROVIDER, independentProviderReason, type FlowIndependenceRuntimes } from './flow-provider.js'
 import { mayCommit, resolveCheckGuard, reviewsIn } from './flow-policy.js'
@@ -575,7 +576,7 @@ export interface FlowExecutionPort {
     { readonly commit: string; readonly paths: readonly string[] } | { readonly refused: string; readonly strayed?: true }
   >
   /** Why a Seat's folder is not the checkout and branch the desk recorded for it, with what puts it right; null when it is. */
-  strayed?(seat: SeatRecord): Promise<{ readonly why: string; readonly back: string } | null>
+  strayed?(seat: SeatRecord): Promise<Strayed | null>
   /**
    * Runs a flow's check command through the bounded runner, and records its
    * result as that card's check evidence, awaited before this resolves — a
@@ -1086,6 +1087,11 @@ const cardDispatch = (value: string | null | undefined): CardDispatch | null => 
 
 /** What a run records when its Seat's question on `card` went unanswered: one sentence, written and recognised here. */
 const unheldAnswer = (card: number): string => `Card #${card} has no Seat left to finish it, so this run cannot go on. Your answer is kept. Run it again.`
+/** How the stop on a worktree that is not where its card's commits go ends: what a commit or a finish there afterwards answers. */
+const GO_ON = 'Then open its conversation and tell it to go on: it commits the changes, and the Run goes on from this card.'
+const strayedStall = (card: number, { why, back }: Strayed): string => `Card #${card} is waiting for you: ${why}. Its changes are not committed. ${back}. ${GO_ON}`
+const stoppedStrayed = (run: StoredFlowExecution, card: number): boolean =>
+  run.state === 'stalled' && !!run.reason?.startsWith(`Card #${card} is waiting for you: `) && run.reason.endsWith(GO_ON)
 const questionStall = (card: number, reason: string): string => `Card #${card}: its Seat ${reason}. Its answer so far is kept.`
 
 const now = (): number => Date.now()
@@ -2630,13 +2636,14 @@ export class FlowExecutions {
     if (added.length === 0) {
       this.#uncommitted.delete(key)
       this.#strayed.delete(key)
+      await this.#backInPlace(run.id, card, seat)
       return null
     }
     // commit_work would refuse them: the same answer here, never each tool naming the other.
     const strayed = await this.#port.strayed?.(seat) ?? null
     if (strayed) {
       this.#strayed.add(key)
-      return `Refused: ${strayed.why}, so #${card} is not finished: ${added.length} file${added.length === 1 ? '' : 's'} from its work ${added.length === 1 ? 'is' : 'are'} not committed. ${strayed.back}`
+      return `Refused: ${strayed.why}, so #${card} is not finished: ${added.length} file${added.length === 1 ? '' : 's'} from its work ${added.length === 1 ? 'is' : 'are'} not committed. ${strayedAdvice(strayed)}`
     }
     this.#strayed.delete(key)
     const turn = this.#spentOf(String(seat.id)).length
@@ -2686,9 +2693,23 @@ export class FlowExecutions {
       return made.refused
     }
     this.#strayed.delete(`${goal}#${card}`)
+    await this.#backInPlace(run.id, card, seat)
     const resumed = this.#team.stateFor(goal).intents.find((one) => one.id === card)?.claim?.resumed
     const paths = made.paths.slice(0, 20).join(', ') + (made.paths.length > 20 ? `, … and ${made.paths.length - 20} more` : '')
     return `Committed ${made.paths.length} file${made.paths.length === 1 ? '' : 's'} as ${made.commit}.${resumed ? ` This card’s preserved work predates this claim. Committed paths: ${paths}.` : ''}`
+  }
+
+  /** A Run that stopped because this card's worktree was elsewhere goes on: its work is committed where it belongs. */
+  async #backInPlace(id: string, card: number, seat: SeatRecord): Promise<void> {
+    if (!stoppedStrayed(this.#get(id), card)) return
+    await this.#queue.within(id, async () => {
+      const now = this.#get(id)
+      if (this.#continued(now) || !stoppedStrayed(now, card)) return
+      await this.#put({ ...now, state: 'running', reason: null })
+      await this.#resumeOtherSeats(id, String(seat.id))
+    }).catch((error: unknown) => {
+      this.#port.log('a Run could not go on after its card’s branch was put back', { run: id, card, error: error instanceof Error ? error.message : String(error) })
+    })
   }
 
   /**
@@ -7017,18 +7038,18 @@ export class FlowExecutions {
       if (refused !== null) await this.#stall(id, `Card #${card.id} could not be handed to its Seat${restarted}: ${refused}`)
       return
     }
+    /* Refused for its branch in the turn that ended, and still on it: only a person can put that right now. The card
+       waits for them, held or handed to them, rather than going back to a Seat that is refused again. */
+    const strayed = ended && this.#strayed.delete(`${run.goal}#${card.id}`) ? await this.#port.strayed?.(seat).catch(() => null) ?? null : null
+    if (strayed) {
+      await this.#stall(id, strayedStall(card.id, strayed))
+      return
+    }
     if (blockedByCaller(card, seat.session) && card.blockedByAgent?.forPerson) {
       /* The Seat said only a person can unblock its card (owner, 12-12):
          handing it back would only have it block again while the person
          reads "Needs you" flicker. The run waits on them, card still blocked. */
       await this.#stall(id, `Card #${card.id} is waiting for you: ${card.blockedReason ?? 'its seat gave no reason'}. Its seat said only a person can unblock it, so the Team stopped instead of handing the card back. Open its conversation to see what it needs.`)
-      return
-    }
-    /* Refused for its branch in the turn that ended, and still on it: only a person can put that right now. The card
-       waits for them, held, rather than going back to a Seat that is refused again. */
-    const strayed = ended && this.#strayed.delete(`${run.goal}#${card.id}`) ? await this.#port.strayed?.(seat).catch(() => null) ?? null : null
-    if (strayed) {
-      await this.#stall(id, `Card #${card.id} is waiting for you: ${strayed.why}. The card’s changes are not committed, so the Team stopped instead of handing the card back. Put the branch back and let its conversation commit them, then choose Run again.`)
       return
     }
     if (blockedByCaller(card, seat.session)) {

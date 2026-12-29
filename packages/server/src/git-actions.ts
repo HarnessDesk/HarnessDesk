@@ -94,11 +94,11 @@ const resolveCommitish = async (root: string, ref: string): Promise<string> => {
   }
 }
 
-/** A branch name, judged by git itself. */
-const checkBranchName = async (root: string, name: string): Promise<void> => {
+/** A branch name, judged by git itself. Answers the name Git reads: `@{-1}` is the branch before this one. */
+const checkBranchName = async (root: string, name: string): Promise<string> => {
   if (name.startsWith('-')) throw new Error(`"${name}" is not a usable branch name.`)
   try {
-    await git(root, ['check-ref-format', '--branch', name])
+    return (await git(root, ['check-ref-format', '--branch', name])).trim() || name
   } catch {
     throw new Error(`"${name}" is not a usable branch name.`)
   }
@@ -1146,11 +1146,13 @@ export const checkoutCommit = async (root: string, sha: string): Promise<void> =
 
 // ----------------------------------------------------------------- branches
 
-export const renameBranch = async (root: string, from: string, to: string): Promise<void> => withGitMutation(root, async () => {
-  await checkBranchName(root, from)
+/** `allowed` throws when this branch may not be renamed. It is asked last: nothing is waited for between it and Git. */
+export const renameBranch = async (root: string, from: string, to: string, allowed?: (branch: string) => void): Promise<void> => withGitMutation(root, async () => {
+  const branch = await checkBranchName(root, from)
   await checkBranchName(root, to)
+  allowed?.(branch)
   try {
-    await personGit(root, ['branch', '-m', from, to])
+    await personGit(root, ['branch', '-m', branch, to])
   } catch (error) {
     fail(`Could not rename ${from}`, error)
   }

@@ -2739,15 +2739,29 @@ There is no narrower grant that still commits: the index, its lock, `HEAD`
 and `config` all sit at the root of the git directory.
 
 The commit is held to the checkout and the branch the desk recorded for the
-Seat, and to nothing the folder, Git or the agent says of them.
+Seat, and to nothing the folder, Git or the agent says of them. That record
+keeps the name it was made with, for good.
 
-- **Both tools give one answer, and then the card waits for the person.** `commit_work`
-  refused and `complete_claim` said to call `commit_work`, so an agent went from one
-  to the other. `complete_claim` now says the same: which branch to go back to, and
-  how to hand the card to the person. When the turn ends on that refusal and the
-  branch is still another, the Run stops with the card in Needs you, as it does for
-  a card its agent hands to the person. A finish with nothing left to commit is as
-  it was, on any branch.
+- **So the desk does not rename a branch a Team works on.** The person could rename
+  it in the desk's own Git screen, and then every commit was refused on the branch
+  they had just named. `git/renameBranch` now refuses a branch that a lane or a
+  Seat of a Team in this project has on record, and says to wrap the Team first. A
+  finished or stopped Team refuses too, until it is wrapped. It is asked from
+  memory, when the rename is asked for and again directly before Git runs, and
+  waits for nothing. When the desk could not read its Teams, or is recording one
+  that starts here, it says so and renames nothing.
+- **Rejected: carrying the new name.** It was built and taken out. A name can be used
+  again: after two renames and a restart, a Seat could commit on another Team's
+  branch, and a record could follow a branch that was never the Seat's. It also
+  made one rename wait for every Team.
+- **A rename in a terminal cannot be stopped, so the way back is said.** The commit
+  is refused as before. `complete_claim` gives the same answer as `commit_work`,
+  where each used to send the agent to the other: which branch to go back to. When
+  the turn ends like that and the branch is still another, the Run stops with the
+  card in Needs you, and says how to switch back or give the branch its name back.
+- **The same Run then goes on.** The next commit on the right branch, or a finish with
+  nothing left to commit, puts it back to running. The stop does not advise Run
+  again: that starts over in a new worktree without this work.
 - **A Seat that may publish stays on the branch of its own worktree.** It was told
   that it may branch and to commit with `commit_work`, which refuses there. The
   words now follow the rule: it branches only in a checkout it shares.
