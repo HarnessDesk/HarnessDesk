@@ -388,6 +388,7 @@ import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey, type CarryOnAccount } from './carry-on/incidents.js'
 import { asksThePerson, isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
+import { withKeptPicks } from './kept-picks.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
@@ -9655,7 +9656,7 @@ export class Host {
             this.#importedTranscriptBases.delete(record)
           }
         },
-        read: (runtime, id, options) => this.#read(runtime, id, undefined, options?.keepArchived),
+        read: async (runtime, id, options) => this.#asKept(await this.#read(runtime, id, undefined, options?.keepArchived)),
         releaseBody: async (params) => {
           const record = this.registry.get(params.runtime, makeSessionId(params.sessionId))
           if (record) await this.#releaseSessionBody(record, true)
@@ -14248,6 +14249,24 @@ export class Host {
       clearTimeout(timer)
     }
     return target.info.presentation.name
+  }
+
+  /**
+   * What the next open of a conversation will put back: the picks held when its handle was let go, or, after a restart,
+   * the ones kept in the file. Nothing for one that is open: its handle says what it runs on.
+   */
+  #keptPicks(runtime: RuntimeId, id: SessionId): Readonly<Record<string, unknown>> | undefined {
+    const record = this.registry.forReopen(runtime, id)
+    if (record?.live) return undefined
+    return record?.restedOptions ?? this.#lastPicks.of(runtime, id)?.picks
+  }
+
+  /** A read of a conversation nobody holds open says what its next message runs on, not what the load made to read it answered (`withKeptPicks`). */
+  #asKept(session: Session): Session {
+    const kept = this.#keptPicks(session.runtime, session.id)
+    if (!kept) return session
+    const standing = this.#evidence.seats.latestOf(session.runtime, String(session.id))?.standing
+    return withKeptPicks(session, kept, (optionId, value) => seatApprovalsRefusal(optionId, value, standing))
   }
 
   /**
