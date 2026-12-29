@@ -2989,6 +2989,46 @@ access; in a lane the common directory is the main repository's own `.git`.
 There is no narrower grant that still commits: the index, its lock, `HEAD`
 and `config` all sit at the root of the git directory.
 
+The commit is held to the checkout and the branch the desk recorded for the
+Seat, and to nothing the folder, Git or the agent says of them. That record
+keeps the name it was made with, for good.
+
+- **So the desk does not rename a branch a Team works on.** The person could rename
+  it in the desk's own Git screen, and then every commit was refused on the branch
+  they had just named. `git/renameBranch` now refuses a branch that a lane, a
+  Seat or a finished card of a Team in this project has on record, and says to wrap the Team first. A
+  finished or stopped Team refuses too, until it is wrapped. It is asked from
+  memory, when the rename is asked for and again directly before Git runs, and
+  waits for nothing. When the desk could not read its Teams, it names the file; when
+  it is recording one that starts here, it says so. Either way it renames nothing.
+- **Rejected: carrying the new name.** It was built and taken out. A name can be used
+  again: after two renames and a restart, a Seat could commit on another Team's
+  branch, and a record could follow a branch that was never the Seat's. It also
+  made one rename wait for every Team.
+- **A rename in a terminal cannot be stopped, so the way back is said.** The commit
+  is refused as before. `complete_claim` gives the same answer as `commit_work`,
+  where each used to send the agent to the other: which branch to go back to. When
+  the turn ends like that and the branch is still another, the Run stops with the
+  card in Needs you.
+- **One way back is said, the one that is true, as a whole command.** What Git says at
+  that moment chooses it: give a renamed branch its name back, switch back, or
+  switch back and merge the commits the branch lacks, with their number. The first
+  words advised both of the first two and did neither well: a switch left commits
+  made by hand behind, and `git branch -m` typed in the project's folder renamed
+  its own branch. The command names the folder and both names, quoted. This is
+  only what is said; what may be committed is still decided by the record alone.
+- **A card refused for its branch is not finished without those commits.** With them
+  made, nothing is uncommitted, so the finish used to pass after the switch, and
+  the next card opened without the work. The Run keeps which commits the branch
+  lacked, and `complete_claim` refuses until they are there, also after a restart. A
+  person can still finish the card by hand.
+- **The same Run then goes on.** The next commit on the right branch, or a finish with
+  nothing left to commit, puts it back to running. The stop does not advise Run
+  again: that starts over in a new worktree without this work.
+- **A Seat that may publish stays on the branch of its own worktree.** It was told
+  that it may branch and to commit with `commit_work`, which refuses there. The
+  words now follow the rule: it branches only in a checkout it shares.
+
 That commit runs git with `core.hooksPath=/dev/null`, `core.fsmonitor=false`,
 `core.sshCommand=ssh` and signing off, with every filter driver the
 configuration names switched off by name, with `GIT_CONFIG_NOSYSTEM=1` and

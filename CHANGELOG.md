@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A branch a Team works on is not renamed under it.** Renaming it in the Git pane left the agent unable to commit and its card stuck. The rename is now refused, and says which Team works there and that you can rename the branch after you wrap it.
+- **A card whose worktree is on another branch asks for you.** The agent went back and forth between two refusals. Now both give the command that puts it right, and the card moves to Needs you with the same one. Commits made on the other branch are counted and brought along, and the card is not finished without them. Then the same Run goes on.
 - **Remove project works again after a chat changed agents.** **Remove** stayed grey for good. It now goes ahead: your files and that chat stay, and the question says before the press where the chat is afterwards, usually under **Other projects**.
 - **A greyed Archive says why in your words.** On a chat that changed agents, **Archive**, **Remove** and **Delete** said "Linked sessions are kept together." They now say "A chat that changed agents can’t be archived yet.", each with its own verb, on the phone too.
 - **A test run no longer buries the answer under its refused pushes.** Hundreds of **Not pushed** lines from throwaway repositories now fold to one, **Not pushed in temporary folders ×213**, opened with a click; other git notes of one kind that follow each other fold too. A push refused in your own project stays a line of its own. Conversations recorded before this keep their separate lines.

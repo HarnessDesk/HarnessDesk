@@ -335,14 +335,14 @@ import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
 import { knownFolders, locateFolders } from './folder-whereabouts.js'
-import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, verifyMerge } from './git-actions.js'
+import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, renameBranch, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { finishRemovals, removalsSettled } from './worktree-removal.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, removeRunCheckCheckout, repositoryOf } from './worktree.js'
-import { commitCardWork, type MadeCheckout } from './card-commit.js'
+import { commitCardWork, strayed, type MadeCheckout } from './card-commit.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
 import { LibrarySources, type LibrarySourcesOptions } from './library-sources.js'
 import { LibraryUpdates } from './library-updates.js'
@@ -2640,6 +2640,7 @@ export class Host {
         cwd, before, message, this.#runtimes.get(seat.session.runtime)?.info.presentation.coAuthor ?? null, this.#commitCoAuthor(),
         this.#madeCheckout(seat),
       ),
+      strayed: (seat, left) => strayed(seat.checkout.cwd, this.#madeCheckout(seat), left),
       runCheck: (command, where, card) => this.#evidence.runFlowCheck(command, where, card),
       checkResults: (goal, card) => this.#evidence.checkResults(goal, card),
       assertCheckCleanup: (goal, card) => this.#evidence.assertFlowCheckCleanup(goal, card),
@@ -9014,6 +9015,7 @@ export class Host {
       personHere: () => this.#personIsHere(),
       hostClock: () => ({ hostNowMs: Date.now(), clockEpoch: this.#clockEpoch }),
       gitGateway: this.#gitGateway,
+      renameBranch: (root, from, to) => this.#renameBranch(root, from, to),
       registry: this.registry,
       state: this.#state,
       logger: this.#logger,
@@ -16039,6 +16041,48 @@ export class Host {
       // The signal goes on into the send, which looks at it after its own waits.
       { recordAs: 'notice', ...(noticeKind ? { noticeKind } : {}), ...(signal ? { signal } : {}) },
     )
+  }
+
+  /** `git/renameBranch`. Asked at once, and again when Git's turn comes: a Team may have started on the branch meanwhile. */
+  async #renameBranch(root: string, from: string, to: string): Promise<void> {
+    const project = await this.#boardRootOf(root) ?? root
+    this.#assertNoTeamOn(project, from)
+    await renameBranch(root, from, to, (branch) => this.#assertNoTeamOn(project, branch))
+  }
+
+  /**
+   * Refuses a branch that a lane, a Seat or a finished card of a Team in this project has on record, until that Team is
+   * wrapped: its record keeps the name for good, and its commits are held to it. Read from what the desk holds in memory; it waits
+   * for nothing, and what it cannot know it says.
+   */
+  #assertNoTeamOn(project: string, branch: string): void {
+    const unknown = (why: string): Error => new Error(`${branch} was not renamed: HarnessDesk ${why}`)
+    const { complete, unread } = this.#evidence.seats
+    if (unread !== null) throw unknown(`could not read ${unread} when it started. That file says which Teams work on which branch, and one may work on this one.`)
+    if (!this.#goalsReady || !complete) throw unknown('is still reading which Teams work here, and one may work on this branch. Try again in a moment.')
+    const spelled = (name: string): string => process.platform === 'linux' ? name : name.toLowerCase()
+    const named = (name: string | null): boolean => name !== null && spelled(name) === spelled(branch)
+    const seats = this.#evidence.seats.all().flatMap((seat) =>
+      !seat.restored && seat.board !== null && named(seat.checkout.branch) && samePath(seat.checkout.project, project) ? [seat.board] : [])
+    // A lane is reserved before its branch is made, and is known by the name the branch will have.
+    const lanes = this.#laneStore.list().flatMap((lane) => named(lane.branch || `harnessdesk/lane-${lane.id}`) ? [lane.goal] : [])
+    let stopping = false
+    for (const id of this.#goalStore.ids()) {
+      const standing = this.#goalStore.standing(id)
+      if (!standing || standing.restored || standing.state === 'wrapped') continue
+      const { goal } = this.#goalStore.read(id)
+      if (!seats.includes(id)) {
+        if (!samePath(goal.root, project)) continue
+        // A card is judged on the branch it finished on, which need not be the one its Seat was recorded on.
+        const finished = this.#team.stateFor(id).intents.some((card) => named(card.untilBranch ?? null))
+        stopping ||= this.#team.stopping(id)
+        if (!lanes.includes(id) && !finished) continue
+      }
+      const line = goal.sentence.trim().split(/[\r\n]/, 1)[0]!.replace(/\s+/g, ' ')
+      throw new Error(`“${line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line}” works on this branch. Rename it after you wrap the Team.`)
+    }
+    if (stopping) throw unknown('is recording where a card of a Team here finished, and that may be this branch. Try again in a moment.')
+    if (this.#evidence.seats.recording().some((place) => samePath(place, project))) throw unknown('is recording a Team that starts here, and it may work on this branch. Try again in a moment.')
   }
 
   /** The checkout the desk gave a Seat, from the desk's own records: what the commit it makes for the Seat is held to. */

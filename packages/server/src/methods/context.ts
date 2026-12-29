@@ -145,6 +145,8 @@ export interface HostContext {
   readonly personHere: () => void
   readonly hostClock: () => { readonly hostNowMs: number; readonly clockEpoch: string }
   readonly gitGateway: GitGateway
+  /** Renames a branch, unless a Team that is not wrapped has it on record. */
+  readonly renameBranch: (root: string, from: string, to: string) => Promise<void>
   /** The commit a conversation started on, for the review that diffs from it. */
   readonly walkthroughs: import('../walkthrough.js').Walkthroughs
   readonly reviewBase: import('../review-base.js').ReviewBase

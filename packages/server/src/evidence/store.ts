@@ -188,6 +188,12 @@ export class EvidenceStore {
     return join(this.#dir, `${basename(project) || 'root'}-${hash}`)
   }
 
+  /** Where every project's records are kept. */
+  get directory(): string { return this.#dir }
+
+  /** One of a project's files, by its path. */
+  pathOf(project: string, file: StoreFile): string { return join(this.folderOf(project), FILE_OF[file]) }
+
   /** Appends lines to one of a project's files, after every write queued before them. Resolves once they are synced. */
   append(project: string, file: StoreFile, lines: readonly StoredLine[]): Promise<void> {
     return this.#enqueue(project, lines, () => this.#write(project, file, lines))
@@ -346,7 +352,7 @@ export class EvidenceStore {
   async #readNow(project: string, file: StoreFile): Promise<StoreRead> {
     let raw: string
     try {
-      raw = await readFile(join(this.folderOf(project), FILE_OF[file]), 'utf8')
+      raw = await readFile(this.pathOf(project, file), 'utf8')
     } catch (error) {
       if (NOTHING_YET.has(errnoOf(error))) return { lines: [], skipped: 0, unreadableCards: [], unscopedSkipped: 0 }
       throw error
