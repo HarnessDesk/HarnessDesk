@@ -64,8 +64,6 @@ const askStore = (cipher: CredentialCipher, pressed: boolean): 'open' | 'closed'
     return cipher.decrypt(sealed) === STORE_WORD ? 'open' : 'closed'
   } catch { return 'closed' }
 }
-/** The same question for a press of its own. */
-export const storeAnswers = (cipher: CredentialCipher): boolean => askStore(cipher, true) === 'open'
 
 /**
  * Why a sealed blob gave no value. `locked`: the store does not open a word of its own either, which may pass. `lost`:
@@ -514,7 +512,7 @@ export class CredentialBroker {
    */
   #leadValue(entry: StoredEntry, pressed = false): { readonly value: string } | { readonly problem: 'unreadable' | 'locked' } {
     const opened = this.#open(entry, pressed)
-    if ('value' in opened) { this.#leadDecrypted.add(entry); return opened }
+    if ('value' in opened) { this.#leadDecrypted.add(entry); this.#leadLost.delete(entry); return opened }
     if (opened.problem === 'lost' && !this.#leadDecrypted.has(entry)) this.#leadLost.add(entry)
     else if (opened.problem !== 'slow') this.#leadLost.delete(entry)
     return { problem: this.#leadLost.has(entry) ? 'unreadable' : 'locked' }

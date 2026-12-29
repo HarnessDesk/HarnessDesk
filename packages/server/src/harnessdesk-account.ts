@@ -15,7 +15,7 @@ import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { ACCOUNT_SIGN_IN_LOST, accountUserActor, type HarnessDeskAccountStatus, type HostParams } from '@harnessdesk/protocol'
 import { accountCloudUrl, accountRecordFile, accountSecretsFile } from './cloud-origin.js'
 import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
-import { openSealed, storeAnswers, type CredentialCipher } from './credentials.js'
+import { openSealed, type CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
 
 /**
@@ -429,32 +429,18 @@ export class HarnessDeskAccount {
     this.#storageBlocked = true
     this.#emit(this.#signedOut(this.#blocked()))
   }
-  #storageAnswers(): boolean {
-    try { return storeAnswers(this.#encrypted()) } catch { return false }
-  }
   async #retryStorage(pressed: boolean) {
     if (!this.#storageBlocked) return
     this.#storageBlocked = false; this.#unreadableFile = undefined; this.#loaded = undefined
     await this.#load(true, pressed)
   }
-  /** Recheck both the keystore and the file before preserving it under a unique name. */
+  /** One read for the press asks both the file and the keystore again; only a file it finds lost is kept under a unique name. */
   recoverStorage(): Promise<HarnessDeskAccountStatus> {
     return this.#serialize(async () => {
       await this.#retryStorage(true)
       const file = this.#unreadableFile
       if (!this.#storageBlocked) return this.#snapshot
-      if (!file || !this.#storageAnswers()) {
-        this.#unreadableFile = undefined
-        this.#blockStorage()
-        throw new Error('Secure storage is not ready. Try again when it is available.')
-      }
-      // A previously locked keystore may now open this file. Reload it before moving anything.
-      this.#storageBlocked = false; this.#unreadableFile = undefined; this.#loaded = undefined
-      await this.#load(true, true)
-      if (this.#unreadableFile !== file || !this.#storageAnswers()) {
-        if (this.#storageBlocked) throw new Error('Secure storage is not ready. Try again when it is available.')
-        return this.#snapshot
-      }
+      if (!file) throw new Error('Secure storage is not ready. Try again when it is available.')
       try { await rename(file, `${file}.preserved-${randomUUID()}`) }
       catch { throw new Error('The saved account file could not be set aside. It was kept.') }
       this.#unreadableFile = undefined; this.#storageBlocked = false; this.#loaded = undefined

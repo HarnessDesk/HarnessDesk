@@ -417,6 +417,25 @@ test('a store slow to refuse a Lead key is asked again when the person pressed, 
   assert.deepEqual(await standing(true), locked); assert.deepEqual(await standing(), locked)
 })
 
+test('a Lead key read after it was called lost is never called lost again, not even by a slow refusal', async t => {
+  const { leadKeyProblem } = await import('../src/credentials.js')
+  const dir = await mkdtemp(join(tmpdir(), 'hd-lead-keys-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'credentials.json'), key = 'sk-test-not-real-0000'
+  await new CredentialBroker(path, leadCipher).storeLead('anthropic', key)
+  let refusals = 2, slow = false
+  const broker = new CredentialBroker(path, { ...leadCipher, decrypt: (blob: Buffer) => {
+    const value = leadCipher.decrypt(blob)
+    if (value === key && slow) { pause(520); return refused() }
+    return value === key && refusals-- > 0 ? refused() : value
+  } })
+  const problem = () => broker.resolveLead('anthropic').then(() => null, error => leadKeyProblem(error))
+  assert.equal(await problem(), 'unreadable', 'two refusals in a row: the known limit')
+  assert.equal(await problem(), null, 'recovered')
+  slow = true
+  assert.equal(await problem(), 'locked')
+})
+
 test('a saved sign-in sealed with an older key says it can no longer be read; a locked store keeps its words', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-sign-ins-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

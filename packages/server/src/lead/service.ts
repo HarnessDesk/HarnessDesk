@@ -624,13 +624,14 @@ export class LeadService {
     if (!this.#runtimeReported) { this.#runtimeReported = true; this.options.onRuntimeUnavailable?.(choice.reason) }
     return choice.reason
   }
-  /** `pressed`: the person is sending or resuming, so a slow keystore is waited for. */
+  /** `pressed`: the person is sending or resuming, so a slow keystore is waited for, unless an agent runs the Lead and the key is not in use. */
   async status(provider: 'anthropic', pressed = false): Promise<LeadServiceStatus> {
+    const onAgent = await this.options.agents?.active() ?? false
     // Disabled owners can serve window reads and receipts without a child.
-    const status: Awaited<ReturnType<CredentialBroker['leadStatus']>> = await this.options.broker.leadStatus('anthropic', pressed)
+    const status: Awaited<ReturnType<CredentialBroker['leadStatus']>> = await this.options.broker.leadStatus('anthropic', pressed && !onAgent)
     const reason = this.#enabled ? await this.#runtimeUnavailable() : null
     // On an agent there is no key to miss: a reader that knows only about keys sees nothing wrong with one.
-    const agent = await this.options.agents?.active() ? await this.options.agents!.standing() : null
+    const agent = onAgent ? await this.options.agents!.standing() : null
     return { ...(agent ? { configured: true, protection: status.protection, readable: true, agent } : status), ...(reason === null ? {} : { unavailable: 'runtime' as const, unavailableReason: reason.slice(0, LEAD_LIMITS.unavailableReasonChars) }) }
   }
   setEnabled(enabled: boolean): Promise<void> {

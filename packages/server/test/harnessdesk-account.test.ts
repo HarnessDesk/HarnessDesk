@@ -918,6 +918,28 @@ test('a store slow to refuse the old file is asked again when the person pressed
   assert.equal((await service.signIn()).status, 'pending')
   service.close()
 })
+test('Set aside asks the store for the old file once, and moves nothing when the file opens at that press', async () => {
+  const r = await savedSignIn()
+  let refusals = Infinity, tries = 0
+  const storage = { ...cipher, decrypt(blob: Buffer) { if (blob.equals(r.blob)) { tries++; if (refusals-- > 0) refuse() } return cipher.decrypt(blob) } }
+  const service = r.reopen(storage, r.request)
+  assert.equal((await service.status()).recoverableStorage, true)
+  // It opens at the second try of the press itself.
+  refusals = 1
+  assert.equal((await service.recoverStorage()).status, 'signedIn')
+  assert.deepEqual((await readdir(r.dir)).filter(name => name.includes('.preserved-')), [])
+  service.close()
+  // The sign-in that opened was refreshed and sealed again in its place; the old file is put back to be lost once more.
+  cipher.decrypt(await readFile(r.file)); await writeFile(r.file, r.blob)
+  refusals = Infinity
+  const lost = r.reopen(storage, r.request)
+  assert.equal((await lost.status()).recoverableStorage, true)
+  tries = 0
+  await lost.recoverStorage()
+  assert.equal(tries, 2, 'the refusal, and once more before the file is called lost')
+  assert.equal((await readdir(r.dir)).filter(name => name.includes('.preserved-')).length, 1)
+  lost.close()
+})
 test('a keychain unlocked right after it refused opens the sign-in instead of calling it lost', async () => {
   const r = await savedSignIn()
   let refusals = 1

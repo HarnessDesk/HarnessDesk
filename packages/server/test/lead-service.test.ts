@@ -1708,6 +1708,16 @@ test('a key sealed before the keychain item was made anew is asked for again on 
   }
 })
 
+test('a press waits for a slow keystore only while the stored key is in use, not on an agent', async t => {
+  const asked: boolean[] = []
+  let on = false
+  const s = await recordedRig(t, async () => reply, { resolveLead: async () => key, agents: { active: async () => on, standing: async () => ({ name: 'Codex' }) } as any,
+    leadStatus: (async (_provider: string, pressed = false) => { asked.push(pressed); return { configured: true, protection: 'synthetic keystore', readable: true } }) as any })
+  asked.length = 0
+  await s.service.status('anthropic', true); on = true; await s.service.status('anthropic', true)
+  assert.deepEqual(asked, [true, false])
+})
+
 test('a Lead that cannot start for want of a key says which, and nothing is reserved', async t => {
   let problem: 'missing' | 'unreadable' | 'locked' | null = null
   const s = await recordedRig(t, async () => reply, { resolveLead: async () => { if (problem) throw Object.assign(new Error(`synthetic ${key}`), { leadKey: problem }); return key } })
