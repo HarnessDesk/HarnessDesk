@@ -158,28 +158,28 @@ test('everything the person wrote is theirs to read, except keys, addresses and 
   assert.equal(await mine('GET /v1/orders?… 200'), 'GET /v1/orders?… 200')
 })
 
-test('the person’s own words still hide every place on this computer', async () => {
+test('the person’s own words say a place on this computer from the project, or by its last name, and no more', async () => {
   for (const [text, shown] of [
-    [`Look in ${CWD}/src/app.ts`, 'Look in …'], ['/Users/someone/else/file.txt is wrong', '… is wrong'], ['see /home/jane/.ssh/id_rsa', 'see …'],
-    ['~/notes/today.md and ~/.zshrc', '… and …'], ['C:\\Users\\Jane\\notes.txt', '…'], ['log: /var/log/system.log:12', 'log: …'], ['(/tmp/build/out.txt)', '(…)'],
-    ['/private/etc/hosts, /etc/hosts and /opt/tools/bin/x', '…, … and …'], ['`/Volumes/Work/client/plan.md`', '`…`'], ['```\ncat /usr/local/etc/app.conf\n```', '```\ncat …\n```'],
+    [`Look in ${CWD}/src/app.ts`, 'Look in src/app.ts'], ['/Users/someone/else/file.txt is wrong', '…/file.txt is wrong'], ['see /home/jane/.ssh/id_rsa', 'see …'],
+    ['~/notes/today.md and ~/.zshrc', '…/today.md and …/.zshrc'], ['C:\\Users\\Jane\\notes.txt', '…/notes.txt'], ['log: /var/log/system.log:12', 'log: …/system.log:12'], ['(/tmp/build/out.txt)', '(…/out.txt)'],
+    ['/private/etc/hosts, /etc/hosts and /opt/tools/bin/x', '/private/etc/hosts, /etc/hosts and …'], ['`/Volumes/Work/client/plan.md`', '`…/plan.md`'], ['```\ncat /usr/local/etc/app.conf\n```', '```\ncat /usr/local/etc/app.conf\n```'],
     ['[open](/v1/orders/1)', '[open](…)'], ['![shot](/shots/one/two.png)', '![shot](…)'], ['/v1/orders/../../etc/passwd', '…'], ['/v1/orders/./x', '…'], ['/v1/a%2Fb/c', '…'],
     // Two paths written as one, a drive as a folder, and a route that carries a file's place.
     ['docker run -v /data-app/src:/Users/someone/shop x', 'docker run -v … x'], ['/c/Users/Jane/notes.txt', '…'], [`GET /files${CWD}/a.ts 200`, 'GET … 200'],
     [`GET /v1/open?file=${CWD}/a.ts 200`, 'GET /v1/open?… 200'],
     // The home folder and a real folder of this computer, whatever it is.
-    [`${homedir()}/x/y`, '…'],
+    [`${homedir()}/x/y`, '…'], [homedir(), '…'],
   ] as const) assert.equal(await mine(text), shown, text)
   // Folders no list knows: the project's, the main checkout's and the home's, wherever they are.
   const placed = { home: '/deskhome/jane', summary: () => ({ repo: { root: '/repos/shop' } }) as never, read: async () => ({ id: SID, runtime: RT, title: '', cwd: '/checkouts/shop', status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
     turns: [{ id: turnId('t'), status: 'completed', items: [you('/checkouts/shop/a.ts /repos/shop/b.ts /deskhome/jane/c.txt /REPOS/Shop/d.ts /v1/orders')] }] }) as Session }
-  assert.equal(await mine('', placed), '… … … … /v1/orders')
+  assert.equal(await mine('', placed), 'a.ts …/b.ts …/c.txt …/d.ts /v1/orders')
 })
 
 test('a part of a request path that could be a token, or a sign-in, is hidden, and the rest of the path is shown', async () => {
   for (const [text, shown] of [
     ['GET /v1/invites/a8f3k2m9q4w7e1r5 200', 'GET /v1/invites/… 200'], ['GET /hooks/T024BE7LH/B0X4KQ1ZP2/a8f3k2m9q4w7e1r5t6y8 200', 'GET … 200'],
-    ['GET /reset/0123456789abcdef/done 200', 'GET /reset/…/done 200'], ['POST /admin:pass/login', 'POST …'], ['GET /a8f3k2m9q4w7e1r5/done', 'GET …'], ['GET /v1/jane:hunter2 200', 'GET /v1/… 200'], ['GET /v1/admin:1234 200', 'GET /v1/… 200'],
+    ['GET /reset/0123456789abcdef/done 200', 'GET /reset/…/… 200'], ['POST /admin:pass/login', 'POST …'], ['GET /a8f3k2m9q4w7e1r5/done', 'GET …'], ['GET /v1/jane:hunter2 200', 'GET /v1/… 200'], ['GET /v1/admin:1234 200', 'GET /v1/… 200'],
     // Letters alone, when they are no words, and a number as long as a card's.
     ['GET /v1/invites/qzxjvkwqpzxjgkvq 200', 'GET /v1/invites/… 200'], ['GET /v1/invites/AbXkQzRtLmNpVwYs 200', 'GET /v1/invites/… 200'], ['GET /v1/cards/4111111111111111 200', 'GET /v1/cards/… 200'],
     // A UUID is what a link that needs no sign-in carries, and an order's: nothing tells the two apart.
@@ -264,7 +264,7 @@ test('a message is cleaned once, and again when its words, the project’s folde
   assert.deepEqual([read(), cleaned], [text, 1], 'nothing changed: not cleaned again')
   assert.ok(asked > 0)
   // The project moved, or another of its folders is one of the path's.
-  assert.deepEqual([read(text, ['/pages']), cleaned], ['GET /v1/orders/7 and …', 2])
+  assert.deepEqual([read(text, ['/pages']), cleaned], ['GET /v1/orders/7 and a', 2])
   assert.deepEqual([read(), cleaned], [text, 3])
   assert.deepEqual([read(`${text}!`), cleaned], [`${text}!`, 4], 'the answer grew')
   // A folder of that name appeared, as a volume does; and stays one of this computer's when it is gone.

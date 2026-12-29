@@ -448,11 +448,67 @@ seat's work, which the desk writes and which can carry a diff. In an answer's
 inline code, and anywhere in the person's own words, a path is sent as written
 when it cannot be a place on this computer: its first folder is not one a
 computer usually has and is not on this one, and no part of it is the project,
-its main checkout or the home folder. In the person's own words what follows
+its main checkout or the home folder. What follows
 its `?` or `#` is not sent, nor is a part of it that could be a token or a
-sign-in: a name with something after a `:`, a number of 13 digits or more, a
-UUID, and 16 characters or more that are not plain words. Every other path,
-key-shaped string, named secret and address stays redacted in both. The desk
+sign-in: whatever stands after a part such as `invite`, `reset`, `token` or
+`keys`, or after `room`, `session`, `device` or `code` unless it is a number of
+three digits at most or an ordinary word (`/sessions/42`, `/devices/register`), a
+name with something after a `:`, a number of 13 digits or more, a UUID, 8
+characters or more that mix letters and digits, and 16 or more that are not
+plain words.
+
+A path that is a place on this computer is sent, in an answer, in the person's
+own words and in a step's output, as far as it says which file is meant. Inside
+the project it is the path from the project's folder; in its main checkout the
+same with `…/` in front, and those two folders themselves are `…/` and their
+name. Under `/usr`, `/bin`, `/sbin` and `/etc`, which every computer has, and for
+`/dev/null`, it is sent whole when each part of it is a plain name. Anywhere else
+it is `…/` and the file's own name, and a folder is `…` with no name: a name
+without an ending (`README`, `id_rsa`) or with a site's (`acme.com`) counts as a
+folder's. A line number stays with it. The file's name goes too when it could be
+a key or has the name of the home folder of whose computer this is in it. A path
+on another computer (`\\server\share\…`), one with a drive's letter and one
+written for a link (`%2FUsers%2F…`) are held to the same.
+
+In a block of code of an answer or the person's own words, `‹hidden here›` stands
+for what is kept back, as in a line of a diff; in a sentence, inline code
+included, and in a step's output it is `…`.
+
+A link in those three is sent whole when it carries no name or password, no
+part of it looks like a key, and what follows its `?` and `#` is only short
+words, plain numbers or line marks; else only its host is. Counted as a key,
+with percent signs read first:
+
+- any part after one such as `invite`, `join`, `reset`, `verify`, `login`,
+  `token`, `keys`, `share`, `s`, `pin`, `pair`, `accept`, `license` or
+  `webhooks`, and a part that has such a word and more in it
+  (`invite-happy-tiger`), unless the rest are ordinary words of a page's name
+  (`how-to-reset-your-password`);
+- any part after `code`, `device`, `meeting`, `room`, `session`, `ticket`,
+  `access`, `sign`, `link` or `connect`, one or many of them, unless the link is
+  one of a manual (`docs.…`, `/docs/…`) and the part is an ordinary page's name
+  (`/docs/sessions/overview`);
+- letters and digits mixed that are no version, date or short name, and letters
+  that do not follow each other in words;
+- a number of six digits or more, unless it stands after a word such as `pull`,
+  `issues`, `runs`, `job` or `questions`, and one of more than 12 anywhere;
+- what follows a short address (`x.gg`, `ab.ly`) or a meeting's, and what
+  follows the first word of a program's own link when that is one of the words
+  above (`app://invite/…`);
+- a value in a query that has no name, or a name such as `code`, `token`, `sig`,
+  `state` or `email`.
+
+A repository's link keeps its owner, its name, a commit's id and a file's path. A
+video's id at `youtube.com/watch?v=` and a heading at `nodejs.org` are kept by
+their form. A link to a file on this computer is sent as that file's place. Where
+the words of a link are an address on another site than it leads to, that site is
+written beside it. A message with more than 3,000 links is sent without any of
+this: every place in it is hidden, every link that has more than a host is cut to
+it, and its turn says it was cut (`cut`). A title, a note, a seat's brief and
+everything a phone may answer keep the strict rule: no path, and of a link its
+host.
+
+Every other key-shaped string, named secret and address stays redacted. The desk
 keeps a message's cleaned words in memory beside the message, and cleans it
 again when its words, the project's folders or what the disk answers for its
 paths changed.
@@ -464,7 +520,9 @@ a letter, no capital inside a word, few digits, and letters that follow each
 other in words. A passphrase made of real words reads as words, so one is
 hidden by its name: a value called a recovery, seed, backup, wallet or pass
 phrase, seed or recovery words, a recovery key or code, or a mnemonic, with the
-lines of words it goes on over. A project's name is its folder's own and is
+lines of words it goes on over, or that stand under it as under a heading, in a
+block of code too. In an
+answer and the person's words a sentence after `recovery codes:` is sent. A project's name is its folder's own and is
 never hidden for its length. Known key forms, named secrets, the lines of a
 private key and addresses are looked for first, in names too. A program's
 output, a file's lines, a command and everything a phone may answer only when
@@ -476,7 +534,8 @@ Command output tails are limited to 40 lines, 300 characters per line and 8 KB
 per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
 300 characters per line; totals remain complete. Output is scrubbed like
 transcript text, with absolute paths rewritten to project paths and
-key-shaped strings and addresses redacted. A line of a diff is sent as it is in
+key-shaped strings and addresses redacted; a link in a step's output is held to
+the rule for links above. A line of a diff is sent as it is in
 the file, with `‹hidden here›` in place of what is kept back: a key, a value
 its name says is secret, who signs in to a link, a person's address, and a
 folder of this computer (the home, the project, a temporary one or another that

@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import {
   AFTER_NAME, assignmentKeys, COMMAND_HEX_RUN, COMMAND_NAME_WORD, COOKIE_HEADER, KEY, LONG_RUN, OAT02_KEY, phoneSecretName, secretValueLength, SHORT_KEY, withoutUrlCredentials,
 } from './phone-redact.js'
+import { HIDDEN_HERE } from './phone-reading.js'
 
 /**
  * A line of a file as a phone or a browser shows it, for a person who decides on it: every character is the file's
@@ -15,8 +16,7 @@ import {
  * A character nobody can see, or that turns the order of the others, is written out by its number.
  */
 
-/** Stands in a line for what is not shown. Words, for a device that knows no other sign of it. */
-export const HIDDEN_HERE = '‹hidden here›'
+export { HIDDEN_HERE }
 /** Ends a line that is longer than a device is sent. */
 export const LINE_GOES_ON = '‹line goes on›'
 const LINE_LIMIT = 300
