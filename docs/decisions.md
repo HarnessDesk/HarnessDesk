@@ -8974,9 +8974,14 @@ same rule (`cutOverlay`).
   where the record has more of them than the desk. "Continue" is said often, in a
   terminal too, and often gets the same first words: a step both have outranks them,
   and two that each ran other steps are not one by their words.
-- **After a crash the turn ended at the last save.** Opening the chat shows such a turn
-  as stopped before the record is read, so the host keeps which ones they were for the
-  join. A chat that is not joined still reads Stopped after a crash, without a time.
+- **After a crash the turn ended at the last save, and it says so.** "HarnessDesk closed
+  unexpectedly." stands under it, not "Stopped.", which reads as if the person had done
+  it. The host cuts such a turn as it opens the chat (`CLOSED_CUT_MESSAGE`), so an agent
+  whose record is not joined has the same line and time.
+- **An answer is saved while it is written.** A save waited for a pause in the events,
+  and words that keep coming leave none, so a killed app had lost the whole answer that
+  was on screen. A conversation is now saved two seconds after its first unsaved change
+  at the latest, or after ten times what its last save took: a long one costs more.
 
 ## Words not sent are kept by the host — 2026-12-29
 

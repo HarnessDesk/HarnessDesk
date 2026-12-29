@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { approvalId, itemId, runtimeId, sessionId, turnId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
 
-import { cutTurn, isCutOff, QUIT_CUT_MESSAGE } from '../src/cut-turn.js'
+import { CLOSED_CUT_MESSAGE, cutTurn, isCutOff, QUIT_CUT_MESSAGE } from '../src/cut-turn.js'
 import { TranscriptStore } from '../src/transcripts.js'
 import { Client, halt, start, stop } from './fixtures/harness.js'
 import { FAKE_RUNTIME_ID, type FakeRuntime } from './fixtures/fake-runtime.js'
@@ -74,7 +74,7 @@ test('a turn with a start and no end, left by a crash, reads as cut at the last 
     const replayed = await store.enrich(session([turn('t1', items, { startedAt: T0, durationMs: 95_000 })]))
     const read = replayed.turns[0]!
     assert.ok(isCutOff(read), 'cut, not finished')
-    assert.equal(read.error?.message, QUIT_CUT_MESSAGE)
+    assert.equal(read.error?.message, CLOSED_CUT_MESSAGE)
     assert.ok((read.durationMs ?? 0) >= 0 && read.durationMs !== 95_000)
   })
 })
@@ -88,7 +88,7 @@ test('a turn left without an end that the backend replays as stopped reads as cu
     const replayed = await store.enrich(session([turn('t1', [item('u', 'userMessage')], { status: 'interrupted', startedAt: T0 })]))
     const read = replayed.turns[0]!
     assert.ok(isCutOff(read), 'cut, as the host saw it')
-    assert.equal(read.error?.message, QUIT_CUT_MESSAGE)
+    assert.equal(read.error?.message, CLOSED_CUT_MESSAGE)
     assert.equal(typeof read.completedAt, 'number', 'an end, so nothing counts on')
     assert.equal(read.durationMs, read.completedAt! - T0)
     assert.deepEqual(read.interruptedItems, ['c'])

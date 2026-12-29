@@ -1,6 +1,6 @@
 import { pendingFlowCards, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
-import { cutTurn, QUIT_HELD } from './cut-turn.js'
+import { CLOSED_CUT_MESSAGE, cutTurn, QUIT_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
@@ -14359,12 +14359,6 @@ export class Host {
     }
   }
 
-  /**
-   * The turns a record was reopened with that the desk saw start and never end: a crash. The registry shows such a turn as
-   * stopped, with no word of why or when, so a join with the agent's record is given it as it was saved.
-   */
-  readonly #unendedAtOpen = new WeakMap<SessionRecord, { readonly turns: ReadonlySet<TurnId>; readonly savedAt: number }>()
-
   async #prepareReopenTranscript(runtime: RuntimeId, id: SessionId, check: () => void = () => {}): Promise<void> {
     // Rehydrate an existing durable body before the runtime can synchronously
     // announce a replay. This gives that replay the current record and exact
@@ -14375,9 +14369,9 @@ export class Host {
       if (kept && !this.registry.get(runtime, id) && !this.#sessionIndex.isRemoved(runtime, id)) {
         const base = this.#transcripts.observeBase(kept, false)
         if (base) {
-          const record = this.registry.upsert(kept, null)
-          const unended = new Set(kept.turns.flatMap(turn => turn.status === 'inProgress' ? [turn.id] : []))
-          if (unended.size) this.#unendedAtOpen.set(record, { turns: unended, savedAt: saved.savedAt })
+          // A turn the desk saw start and never end was cut as the app was killed, at its last save. The registry
+          // would call it stopped, with no word of why or when.
+          const record = this.registry.upsert({ ...kept, turns: kept.turns.map(turn => turn.status === 'inProgress' ? cutTurn(turn, saved.savedAt, CLOSED_CUT_MESSAGE) : turn) }, null)
           this.#durableTranscriptBases.set(record, base)
           this.#transcripts.bindBase(record.session, record.bodyGeneration, base)
           this.#transcripts.record(record.session, { generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
@@ -17180,9 +17174,7 @@ export class Host {
     const loose = captured ? [captured.local, captured.quarantine, captured].flatMap(material => material.turns.flatMap(turn =>
       turn.items.flatMap(item => [...item.candidates, ...(item.replacement ? [item.replacement] : [])]))) : []
     const bodies = [held.session, ...this.#transcripts.pendingBodies(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch)]
-    const unended = this.#unendedAtOpen.get(held)
-    const turns = unended ? held.session.turns.map((turn): Turn => unended.turns.has(turn.id) && turn.status === 'interrupted' && turn.completedAt == null ? { ...turn, status: 'inProgress' } : turn) : held.session.turns
-    const adopted = adoptNativeReplay(read, { turns }, unended?.savedAt ?? held.session.updatedAt)
+    const adopted = adoptNativeReplay(read, held.session, held.session.updatedAt)
     if (!adopted || !replayCoversPeople(adopted, bodies, loose)) return undefined
     const { historyPending: _pending, ...body } = adopted
     if (!isDeepStrictEqual(body.turns, held.session.turns)) this.#logger.warn('Conversation history restored from the agent', { reason: 'replay-conflict', runtime, sessionId: held.session.id })
@@ -17423,7 +17415,6 @@ export class Host {
     // items; fold against that proven replacement instead.
     if ((replaceReplayTurns || clearReplayUsage) && held && !held.transcriptIncomplete && event.type === 'session/started') {
       held.session = { ...held.session, ...(replaceReplayTurns ? { turns: event.session.turns } : {}), ...(clearReplayUsage ? { usage: null } : {}) }
-      if (adoptedReplay) this.#unendedAtOpen.delete(held)
     }
     if (event.type === 'account/changed') {
       this.#signInRequired.delete(runtime)

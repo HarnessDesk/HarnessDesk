@@ -7,6 +7,9 @@ import type { AgentItem, Turn } from '@harnessdesk/protocol'
  */
 export const QUIT_CUT_MESSAGE = 'Stopped when HarnessDesk quit. Send a message to continue.'
 
+/** The same for a turn the host saw begin and never end: the app was killed, or the computer went down. */
+export const CLOSED_CUT_MESSAGE = 'HarnessDesk closed unexpectedly. Send a message to continue.'
+
 /** Why a reply that waited behind that turn is held when the app opens again. */
 export const QUIT_HELD = 'Stopped when HarnessDesk quit.'
 
