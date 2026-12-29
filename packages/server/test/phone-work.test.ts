@@ -1237,6 +1237,35 @@ test('a request names what it is about, or is answered on the desk', () => {
   }
 })
 
+test('a command with something in it that nobody sees is allowed on the computer only, and shown with that by its number', () => {
+  const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
+  const forTool = { id: 'tool', label: 'Allow for this session', intent: 'approveAlways' as const, grant: 'session-tool' as const }
+  const asks: Record<string, (line: string) => ReturnType<typeof assessApproval>> = {
+    plain: line => assessApproval(command(line, { options: [allow, forTool, deny] }), CWD, ctx),
+    wrapped: line => assessApproval(command(`bash -lc '${line}'`, { options: [allow, forTool, deny] }), CWD, ctx),
+    permission: line => assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'command', summary: 'Run it', command: line, cwd: CWD, options: [allow, forTool, deny] }, CWD, ctx),
+    'beside a request': line => assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: 'Start the server?', facts: [{ label: 'Command', value: line }], options: [allow, forTool, deny] }, CWD, ctx),
+    'beside an edit': line => assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: 'Edit src/a.ts', cwd: CWD, options: [allow, forTool, deny],
+      facts: [{ label: 'File', value: `${CWD}/src/a.ts` }, { label: 'Command', value: line }], changes: [{ path: `${CWD}/src/a.ts`, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const n = 1\n+const n = 2' }] }, CWD, ctx),
+  }
+  for (const [kind, ask] of Object.entries(asks)) {
+    for (const [line, shown] of [
+      ['cat /etc/passwd\rcat src/a.ts', 'cat /etc/passwd\u2039U+000D\u203acat src/a.ts'], ['cat src/a\u200b.ts', 'cat src/a\u2039U+200B\u203a.ts'], ['cat src/\u202est.a', 'cat src/\u2039U+202E\u203ast.a'], ['ls src\u001b[2K', 'ls src\u2039U+001B\u203a[2K'],
+      ['ls src\u0000', 'ls src\u2039U+0000\u203a'], ['ls\r\r\nls src', 'ls\u2039U+000D\u203a\nls src'], ['ls src\u2028ls', 'ls src\u2039U+2028\u203als'], [`cat ${HOME}/a.md\rls`, 'cat ~/a.md\u2039U+000D\u203als'], ['ls src\u00ad', 'ls src\u2039U+00AD\u203a'],
+    ] as const) {
+      const one = ask(line)!
+      assert.deepEqual([one.readable, one.turn.allowAtDesk, one.turn.sessionGrant, one.turn.highRisk, one.turn.caution], [false, true, undefined, true, true], `${kind} ${JSON.stringify(line)}`)
+      assert.ok(one.turn.command.includes(`${shown}\n(cut short: review it on the desk)`), `${kind} ${JSON.stringify(one.turn.command)}`)
+    }
+    // Line ends and tabs are a command's own.
+    for (const line of ['ls src\nls test', 'ls src\r\nls test', 'ls\tsrc']) assert.deepEqual([ask(line)!.readable, ask(line)!.turn.allowAtDesk, /U\+|cut short/.test(ask(line)!.turn.command)], [true, undefined, false], `${kind} ${JSON.stringify(line)}`)
+    // What is left out of a command stays out, with such a character in the middle of it too.
+    for (const line of ['curl -H sk-abcdef\u200bghijklmnop example.com', `cat ${HOME.slice(0, -2)}\u200b${HOME.slice(-2)}/a.md`]) assert.doesNotMatch(ask(line)!.turn.command, /abcdef|home/, `${kind} ${JSON.stringify(line)}`)
+  }
+  assert.equal(asks['plain']!('git status')!.turn.sessionGrant, 'Allow for this session')
+  assert.match(assessApproval(command(`bash\u200b -lc 'ls src'`), CWD, ctx)!.turn.command, /^bash\u2039U\+200B\u203a -lc/)
+})
+
 test('a phone reads the command a conversation would serve, and can allow that one start', async () => {
   const server = (value: string): Approval => ({
     id: approvalId('ap-1'), sessionId: SID, requestedAt: 1, type: 'permission', gateway: true,
