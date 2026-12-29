@@ -1,4 +1,4 @@
-import { sessionLabel, type Session } from '@harnessdesk/protocol'
+import { sessionKey, sessionLabel, type Session, type SessionKey, type SessionSummary } from '@harnessdesk/protocol'
 
 export { firstAsk, sessionLabel } from '@harnessdesk/protocol'
 
@@ -12,6 +12,22 @@ export const indexedSessionLabel = (
   live?: Pick<Session, 'title' | 'preview'>,
   fallback?: string,
 ): string => sessionLabel(indexed.title ?? live?.title, live?.preview ?? indexed.preview, fallback)
+
+/** What this window calls a conversation, open in it or not; undefined for one it does not know, or that has no words yet. */
+export const labelInWindow = (
+  { history, historyIdentity, sessions }: {
+    readonly history: readonly SessionSummary[]
+    readonly historyIdentity: readonly SessionSummary[]
+    readonly sessions: ReadonlyMap<SessionKey, Session>
+  },
+  runtime: string,
+  id: string,
+): string | undefined => {
+  const live = sessions.get(sessionKey(runtime, id))
+  const matches = (row: SessionSummary): boolean => row.runtime === runtime && row.id === id
+  const row = history.find(matches) ?? historyIdentity.find(matches) ?? live
+  return row && (indexedSessionLabel(row, live, '') || undefined)
+}
 
 /** Where the agents and the host cut a conversation's first ask for its preview. */
 export const OPENING_CAP = 120

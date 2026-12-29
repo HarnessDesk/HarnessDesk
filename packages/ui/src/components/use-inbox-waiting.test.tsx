@@ -23,6 +23,14 @@ describe('inboxWaiting', () => {
     expect(open.chat).toHaveBeenCalledWith('codex', 's1')
   })
 
+  it('calls a chat what this window calls it, not what the desk sends to every device', () => {
+    const at = 1, rows = inboxWaiting({ version: 1, needsYou: 2, items: [
+      { id: 'chat:codex:s', kind: 'chat', title: 'PATCH … route', at, needsYou: true, target: 'codex:s' },
+      { id: 'chat:codex:far', kind: 'chat', title: 'Read … again', at, needsYou: true, target: 'codex:far' },
+    ] }, { lead: vi.fn(), team: vi.fn(), chat: vi.fn() }, (runtime, session) => runtime === 'codex' && session === 's' ? 'PATCH /notes/:id route' : undefined)
+    expect(rows.map(row => row.title)).toEqual(['PATCH /notes/:id route', 'Read … again'])
+  })
+
   it('shows the words the host says a chat or a Team waits for', () => {
     const at = 1, rows = inboxWaiting({ version: 1, needsYou: 2, items: [
       { id: 'chat:codex:s', kind: 'chat', title: 'Read the README', detail: 'Waits for your approval', at, needsYou: true, target: 'codex:s' },

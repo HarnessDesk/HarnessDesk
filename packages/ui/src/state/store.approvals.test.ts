@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { approvalId, runtimeId, sessionId, sessionKey, type AgentEvent } from '@harnessdesk/protocol'
+import { approvalId, runtimeId, sessionId, sessionKey, type AgentEvent, type Approval } from '@harnessdesk/protocol'
 import type { TransportEvents } from '../lib/transport'
 import { AppStore } from './store'
 
@@ -55,11 +55,25 @@ it('keeps an expired request in the inbox and a late answer cannot send or resto
   handlers.onEvent(runtimeId('fixture'), { type: 'approval/requested', approval })
   handlers.onEvent(runtimeId('fixture'), { type: 'approval/resolved', sessionId: approval.sessionId, approvalId: approval.id, resolution: { outcome: 'expired' } })
   const message = 'Expired — the agent stopped waiting for an answer.'
-  expect(store.getSnapshot().inbox).toContainEqual(expect.objectContaining({ title: 'Approval expired', body: message,
+  expect(store.getSnapshot().inbox).toContainEqual(expect.objectContaining({ title: 'Question expired', body: message,
     from: expect.objectContaining({ runtime: 'fixture', sessionId: 'session' }) }))
   expect(await store.respondToApproval(key, approval.id, { type: 'cancel' })).toEqual({ ok: false, message })
   expect(request.mock.calls.some(([method]) => method === 'approval/respond')).toBe(false)
   expect(store.getSnapshot().approvals).toHaveLength(0)
+})
+
+it('an expired request says what it was and which chat it was in, though this window never opened that chat', () => {
+  const store = new AppStore('ws://localhost:0/')
+  const row = { id: sessionId('session'), runtime: runtimeId('fixture'), preview: 'Which players?', cwd: '/game', createdAt: 1, updatedAt: 1, status: { type: 'idle' as const }, archived: false }
+  Object.assign(store.getSnapshot(), { preferencesLoaded: true, historyIdentity: [row] })
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  const expire = (approval: Approval) => {
+    handlers.onEvent(runtimeId('fixture'), { type: 'approval/requested', approval })
+    handlers.onEvent(runtimeId('fixture'), { type: 'approval/resolved', sessionId: approval.sessionId, approvalId: approval.id, resolution: { outcome: 'expired' } })
+  }
+  expire({ id: approvalId('ask'), sessionId: row.id, requestedAt: 1, type: 'userInput', tool: 'question', questions: [] })
+  expire({ id: approvalId('run'), sessionId: row.id, requestedAt: 2, type: 'permission', summary: 'Run the build?', options: [] } as unknown as Approval)
+  expect(store.getSnapshot().inbox.map(item => [item.title, item.from?.name]).sort()).toEqual([['Approval expired', 'Which players?'], ['Question expired', 'Which players?']])
 })
 
 it('a stopped or elsewhere-answered request leaves no expiry warning', () => {
@@ -75,7 +89,7 @@ it('a stopped or elsewhere-answered request leaves no expiry warning', () => {
     handlers.onEvent(runtimeId('fixture'), { type: 'approval/resolved', sessionId: approval.sessionId, approvalId: approval.id, resolution })
   }
   expect(store.getSnapshot().approvals).toHaveLength(0)
-  expect(store.getSnapshot().inbox.some(item => item.title === 'Approval expired')).toBe(false)
+  expect(store.getSnapshot().inbox.some(item => item.title.endsWith('expired'))).toBe(false)
 })
 
 it('does not revive a card when expiry crosses an in-flight refusal', async () => {

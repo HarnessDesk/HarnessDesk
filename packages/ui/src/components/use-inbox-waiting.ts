@@ -5,7 +5,7 @@ import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot, AppStore } from '../state/store'
 import { sanitizeText } from '../lib/sanitize'
 import { runsSaid } from '../lib/runs-unseen'
-import { indexedSessionLabel, sessionLabel } from '../lib/sessions'
+import { indexedSessionLabel, labelInWindow, sessionLabel } from '../lib/sessions'
 import { backgroundFailureLabel } from '../lib/tasks'
 
 type Opens = {
@@ -15,8 +15,11 @@ type Opens = {
   readonly chat: (runtime: string, session: string) => void
 }
 
-/** The desk's needs-you rows as the bell lists them. Titles are the desk's, drawn as plain text. */
-export const inboxWaiting = (inbox: LeadInbox | null, open: Opens): readonly InboxWaiting[] =>
+/**
+ * The desk's needs-you rows as the bell lists them, drawn as plain text. The desk's titles go to a phone and a browser
+ * too, with anything that looks like a path taken out; `nameOf` is what this window itself calls a chat.
+ */
+export const inboxWaiting = (inbox: LeadInbox | null, open: Opens, nameOf?: (runtime: string, session: string) => string | undefined): readonly InboxWaiting[] =>
   (inbox?.items ?? []).filter(item => item.needsYou).map((item: LeadInboxItem) => {
     const target = item.target ?? ''
     const at = target.indexOf(':')
@@ -25,12 +28,13 @@ export const inboxWaiting = (inbox: LeadInbox | null, open: Opens): readonly Inb
       : item.kind === 'team' ? () => open.team(target)
       : item.kind === 'chat' && at > 0 ? () => open.chat(target.slice(0, at), target.slice(at + 1))
       : undefined
+    const title = (item.kind === 'chat' && at > 0 && nameOf?.(target.slice(0, at), target.slice(at + 1))) || item.title
     const place = item.project ? sanitizeText(item.project) : undefined
     // The host says why a chat or a Team waits in words. An older host sent a chat's stage reason instead: that is
     // read through the same words, and a reason with none says nothing.
     const detail = (item.kind === 'chat' || item.kind === 'team') && item.detail
       ? workWaitWords(item.detail) ?? (isLeadReasonSlug(item.detail) ? undefined : sanitizeText(item.detail)) : undefined
-    return { id: item.id, title: sanitizeText(item.title), ...(place ? { place } : {}), ...(detail ? { detail } : {}), ...(onOpen ? { onOpen } : {}) }
+    return { id: item.id, title: sanitizeText(title), ...(place ? { place } : {}), ...(detail ? { detail } : {}), ...(onOpen ? { onOpen } : {}) }
   })
 
 export const backgroundFailures = (snapshot: Pick<AppSnapshot, 'tasks' | 'sessions' | 'history' | 'historyIdentity'>, open: Opens['chat']): readonly InboxWaiting[] => {
@@ -127,7 +131,7 @@ export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (i
       // A Team waiting on a decision opens that decision, not only the Team (sam-45).
       team: id => { void store.openTeamWaiting(id) },
       chat: (runtime, session) => { void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }) },
-    })
+    }, (runtime, session) => labelInWindow({ history, historyIdentity, sessions }, runtime, session))
     return { rows: [...starts, ...waiting], needs: (inbox?.needsYou ?? 0) + starts.length, failures, running }
-  }, [inbox, store, failures, running, consent, failedStarts, pendingFailedStarts, reviewStart])
+  }, [inbox, store, failures, running, consent, failedStarts, pendingFailedStarts, reviewStart, history, historyIdentity, sessions])
 }

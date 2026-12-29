@@ -53,6 +53,7 @@ export const InboxMenu = ({ messages, waiting = [], failures = [], running = [],
       <MenuLabel>{group.name}</MenuLabel>
       {group.items.map(message => <Fragment key={message.id}>
         <MenuItem label={expanded.has(message.id) ? <span data-part="inbox-full-title">{message.title}</span> : message.title} expanded={expanded.has(message.id)} keepOpen
+          hint={expanded.has(message.id) ? undefined : message.from}
           badge={!message.read ? <Chip size="sm" tone="brand">Unread</Chip> : undefined}
           value={[message.count && message.count > 1 ? `×${message.count}` : '', message.at === undefined ? '' : new Date(message.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })].filter(Boolean).join(' · ')}
           title={!message.read ? 'Mark read and expand message' : expanded.has(message.id) ? 'Collapse message' : 'Expand message'}

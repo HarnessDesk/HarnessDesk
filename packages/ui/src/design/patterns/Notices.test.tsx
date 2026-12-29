@@ -328,6 +328,16 @@ it('lists what the desk says needs the person above the kept messages, counts it
   expect(opened).toHaveBeenCalledTimes(1)
 })
 
+it('names the chat a kept message is from before it is opened, once', async () => {
+  await act(async () => root.render(<InboxPanel messages={[{ ...offer, read: true, title: 'Question expired', from: 'Which players?' }]} />))
+  await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click() })
+  const menu = document.querySelector('[data-popup-kind="wide-menu"]')!
+  const row = () => [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(node => node.textContent?.includes('Question expired'))!
+  expect(row().textContent).toContain('Which players?')
+  await act(async () => { row().click() })
+  expect(menu.textContent!.split('Which players?')).toHaveLength(2)
+})
+
 it('draws on the bell how many need the person, and only a dot for what is merely unread', async () => {
   const count = () => host.querySelector('[data-slot="inbox-count"]')?.textContent ?? null
   const dot = () => host.querySelector('[data-slot="inbox-dot"]')

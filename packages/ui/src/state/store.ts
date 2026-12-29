@@ -20,7 +20,7 @@ import { draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApproval
 import { isGitNotInstalled } from '../lib/git-view'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
-import { browserProfileSession, sameWorkspaceFolderIdentity, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, leftToChoose, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
+import { asksQuestion, browserProfileSession, sameWorkspaceFolderIdentity, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, leftToChoose, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
 import { createAssistantsState } from './assistants'
 import { createPhoneState } from './phone'
@@ -255,7 +255,7 @@ import {
 } from '../editor'
 import { readColumnWidths } from '../lib/git-columns'
 import { readSystemNotifications } from '../lib/system-notifications'
-import { indexedSessionLabel, sessionLabel, shortLabel } from '../lib/sessions'
+import { indexedSessionLabel, labelInWindow, sessionLabel, shortLabel } from '../lib/sessions'
 import { laterSaid, runsCounted } from '../lib/runs-unseen'
 import { asSentence, countOf, namesOfArchived, wentWithPackages, type Archived } from '../lib/archived'
 import { seatLabelsOf } from '../lib/seat-names'
@@ -14936,8 +14936,8 @@ export class AppStore {
         if (event.resolution.outcome === 'expired') {
           const pending = this.#snapshot.approvals.find(entry => entry.key === key && entry.approval.id === event.approvalId)?.approval
           const title = pending?.type === 'permission' && pending.networkAccess
-            ? `Expired · Access ${networkDestination(pending.networkAccess)}` : 'Approval expired'
-          const name = this.#snapshot.sessions.get(key)?.title || 'Conversation'
+            ? `Expired · Access ${networkDestination(pending.networkAccess)}` : pending && asksQuestion(pending) ? 'Question expired' : 'Approval expired'
+          const name = labelInWindow(this.#snapshot, runtime, event.sessionId) ?? 'Conversation'
           const at = Date.now()
           this.#whenInboxReady(() => this.keep({
             id: `expired:${token}`, title, body: APPROVAL_EXPIRED, at, tone: 'warning',
