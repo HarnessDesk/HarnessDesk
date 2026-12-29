@@ -16,7 +16,7 @@ import {
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
-import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubBrief, scrubText, scrubWords, tidyText } from './phone-redact.js'
+import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubBrief, scrubName, scrubText, scrubWords, tidyText } from './phone-redact.js'
 import { HomeFileReadError } from './home-file.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
@@ -1223,7 +1223,7 @@ export class PhoneWork {
         if (known !== undefined) return known
         const at = canonicalPath(folder), held = open.filter(one => one.places.some(place => samePath(place, at)))
         // One project goes by the name a call may use. Several open folders of one repository go by the name they share.
-        const names = new Set(held.length === 1 ? [nameOf.get(held[0]!.root) ?? ''] : held.map(one => scrub(one.name, 60)))
+        const names = new Set(held.length === 1 ? [nameOf.get(held[0]!.root) ?? ''] : held.map(one => scrubName(one.name, 60)))
         const name = names.size === 1 ? [...names][0]! || null : null
         told.set(folder, name)
         return name
@@ -1239,7 +1239,7 @@ export class PhoneWork {
     const open = assistant ? this.#ports.assistantProjects?.() ?? []
       : [...new Set(this.#ports.projectRoots())].map(root => ({ root, name: this.#ports.projectName?.(root) ?? folderName(root) ?? '' }))
     for (const { root, name: called } of open) {
-      const name = scrub(called, 60)
+      const name = scrubName(called, 60)
       if (!name) continue
       const roots = names.get(name) ?? []
       roots.push(root)

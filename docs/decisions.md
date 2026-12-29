@@ -7,6 +7,18 @@ the rule is the last line of its section.
 
 ---
 
+## A long word is not a key — 2026-12-29
+
+Any run of 40 letters, digits and hyphens left the desk as an ellipsis, since a key looks like that. So did a chat named with hyphens, a project folder with a long name, a file path in an answer and a line of one letter. On the phone the chat kept 19 of its 197 characters, and the project was `…`.
+
+- **A run stays when it reads as words,** in what a person or an agent wrote. A digit in front of a letter, a capital inside a word, or more digits than half the letters makes it a key. So do letters that do not follow each other in words: the desk holds the 340 pairs that do, half of all there are, and allows one other in sixteen. Of 2,000 random strings of each kind, those of letters and digits all stay hidden.
+- **What is unclear is a key.** Hashes, base64 and minified code stay hidden, and so does a long word of a language whose pairs are not in the list. A passphrase of real words cannot be told from a title and is shown, as one under 40 characters always was, unless something names it a secret.
+- **A project's name is never judged by its length.** It is the folder's own. A chat's title is judged as prose: it can be the first line of a message, with a pasted token in it, and the desk cannot always tell that from a name the person typed.
+- **The known forms come first and are as they were:** the prefixes, named secrets, headers, links with a password, addresses. A private key is now hidden as one block, since its lines were only ever hidden for being long.
+- **Output, diffs and commands keep the old rule.** They are not prose, and a command to approve must not be shown with a key in it.
+
+**The rule:** a text is hidden for what it looks like, never only for its length, and what cannot be told apart is hidden.
+
 ## A phone reads what was said, whole — 2026-12-29
 
 A phone and a browser got the first 4,000 characters of an answer and of the person's own message, cut inside a table or a code block with an ellipsis, and nothing said there was more. A log pasted from the phone itself came back without its last lines, which held the error, and without its request paths: `GET /v1/orders/97566` was `GET …`, since a route looks like a place on the computer.

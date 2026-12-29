@@ -422,6 +422,17 @@ a place on this computer: its first folder is not one a computer usually has
 and is not on this one, and no part of it is the project, its main checkout or
 the home folder. What follows its `?` or `#` is not sent. Every other path,
 key-shaped string, named secret and address stays redacted in both.
+
+In a title, a note, an answer and the person's words, a run of 40 or more
+letters, digits, slashes, hyphens and underscores is taken for a key unless it
+is one letter repeated or reads as words joined together: no digit in front of
+a letter, no capital inside a word, few digits, and letters that follow each
+other in words. A passphrase made of real words reads as words. A project's
+name is its folder's own and is never hidden for its length. Known key forms,
+named secrets, the lines of a private key and addresses are looked for first,
+in names too. A program's output, a file's lines and a command to approve keep
+the stricter rule: there every such run counts as a key.
+
 Command output tails are limited to 40 lines, 300 characters per line and 8 KB
 per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
 300 characters per line; totals remain complete. Both are scrubbed like

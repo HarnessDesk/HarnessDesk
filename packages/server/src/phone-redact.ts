@@ -277,6 +277,52 @@ const LONG_RUN = /\b[A-Za-z0-9+/_=-]{40,}\b/g
 /** Addresses and key-shaped strings, which no kind of text may carry out. */
 const withoutKnownKeys = (text: string): string => text.replace(SHORT_KEY, '…').replace(KEY, '…').replace(OAT02_KEY, '…')
 const withoutKeyShapes = (text: string): string => withoutKnownKeys(text).replace(LONG_RUN, '…')
+
+const KEY_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z0-9 ]*-----/g
+/** What stands inside a private key is a key, line by line. One that is cut off before its end hides every long run after it. */
+const withoutKeyBlocks = (text: string): string => {
+  let out = '', at = 0
+  for (const { 0: open, index } of text.matchAll(KEY_BLOCK)) {
+    if (index < at) continue
+    const from = index + open.length, end = text.indexOf('-----END ', from)
+    out += text.slice(at, from) + (end < 0 ? withoutKeyShapes(text.slice(from)) : '\n…\n')
+    at = end < 0 ? text.length : end
+  }
+  return out + text.slice(at)
+}
+
+/** For each letter, the ones that follow it in words: half of all pairs, and nearly every pair of a text (counted in `docs/` and a word list). */
+const FOLLOWS = new Map(('a:bcdefghiklmnprstuvwxyz b:abeilorsuy c:acehiklorstuy d:adegilnorsuy e:abcdefghilmnopqrstuvwxy f:aefilortuy g:aeghilmnorsuy h:aeilmnortuy ' +
+  'i:abcdefgklmnoprstuvxz j:aeou k:aeilnosy l:abcdefgiklmopstuvy m:abeimnopsuy n:abcdefghiklmnoprstuvwy o:abcdefgijklmnoprstuvwxy p:aehiloprstuy q:u ' +
+  'r:abcdefghiklmnoprstuvwy s:acehiklmnopqstuwy t:acefhilmorstuwy u:abcdefgilmnoprst v:aeio w:aehinors x:aeiopty y:acdegilmnoprst z:aeio')
+  .split(' ').map(row => [row[0]!, new Set(row.slice(2))] as const))
+/** Pairs looked at together, of which one may be unusual. A random string has eight. */
+const PAIRS = 16
+
+/**
+ * Whether a run of 40 characters or more is only long: one letter again and again, or words joined by hyphens, slashes,
+ * underscores or capitals, with a number between or after them. A digit in front of a letter, a capital inside a word,
+ * more digits than half its letters, or letters that do not follow each other in words make it a key, which is what
+ * anything unclear is taken for. A key made of real words cannot be told from words.
+ */
+const readsAsWords = (run: string): boolean => {
+  if (/^(.)\1+$/.test(run)) return true
+  let letters = 0, digits = 0
+  const unusual: number[] = []
+  for (const part of run.split(/[/_=+-]+|(?<=[a-z])(?=[A-Z][a-z]{2})/)) {
+    const [, word = '', number = part] = /^([A-Z]?[a-z]+|[A-Z]+)(\d{0,3})$/.exec(part) ?? []
+    if (!/^\d{0,8}$/.test(number)) return false
+    letters += word.length
+    digits += number.length
+    const lower = word.toLowerCase()
+    for (let at = 1; at < lower.length; at++) unusual.push(FOLLOWS.get(lower[at - 1]!)!.has(lower[at]!) ? 0 : 1)
+  }
+  if (unusual.length < PAIRS || digits * 2 > letters) return false
+  let together = 0
+  return unusual.every((one, at) => (together += one - (unusual[at - PAIRS] ?? 0)) <= 1)
+}
+/** The same for what a person or an agent wrote: a long run stays when it reads as words. */
+const withoutKeysInProse = (text: string): string => withoutKnownKeys(text).replace(LONG_RUN, run => readsAsWords(run) ? run : '…')
 /**
  * Takes addresses out: a run of address characters, an `@`, and a run that has a dot with a character on each side.
  * It is read from each `@` outwards, so a character is looked at a few times at most however long the run it stands
@@ -302,7 +348,7 @@ export const withoutAddresses = (text: string, work?: { steps: number }): string
   }
   return out + text.slice(taken)
 }
-const withoutIdentities = (text: string): string => withoutKeyShapes(withoutAddresses(text))
+const withoutIdentities = (text: string): string => withoutKeysInProse(withoutAddresses(text))
 
 /** A link keeps where it points and loses what follows: a path and a query can hold a token. */
 const withoutLinkRests = (text: string): string => text.replace(URL_WITH_REST, link => {
@@ -392,9 +438,12 @@ interface RouteProjection {
 /**
  * Preserve source syntax while redacting actual paths, credentialed URLs and named secret values. `isRoute` tells a
  * path that is not one of this computer's wherever it stands (`scrubWords`); what follows its `?` or `#` is hidden, as
- * a link's is.
+ * a link's is. `keys` is what counts as a key: with a project folder the text is a program's output or a file's lines,
+ * where every long run does.
  */
-const redact = (text: string, cwd?: string, projection?: RouteProjection, isRoute?: (path: string) => boolean): string => {
+const redact = (text: string, cwd?: string, projection?: RouteProjection, isRoute?: (path: string) => boolean, keys = cwd === undefined ? withoutKeysInProse : withoutKeyShapes): string => {
+  text = withoutKeyBlocks(text)
+  const hide = (part: string): string => keys(withoutAddresses(part))
   const markdown = text.includes('](') || text.includes(']:') ? parser.parse(text) : undefined
   const localPaths = markdown ? localDestinations(text, markdown) : []
   const routes = projection ? routeSpans(text, markdown, localPaths) : []
@@ -409,7 +458,7 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection, isRout
   let spanIndex = 0
   let at = 0, result = ''
   for (const match of textTokens(safe)) {
-    result += withoutIdentities(safe.slice(at, match.index))
+    result += hide(safe.slice(at, match.index))
     const token = match.token
     const end = match.index + token.length
     while (kept[spanIndex] && kept[spanIndex]!.to <= match.index) spanIndex++
@@ -417,16 +466,16 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection, isRout
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) {
       // Process the authority separately: the redacted userinfo marker is not an email address.
       const [, scheme = '', host = '', rest = ''] = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(token) ?? []
-      const link = scheme + withoutKeyShapes(host) + withoutIdentities(rest)
+      const link = scheme + withoutKeyShapes(host) + hide(rest)
       result += cwd ? link : withoutLinkRests(link)
     } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]\s*$/.test(safe.slice(0, match.index)) || safe[match.index + token.length] === '.')) {
-      result += withoutIdentities(token)
+      result += hide(token)
     } else if (projection && span && span.from < match.index && end < span.to && !seenRoots.has(span.root.toLowerCase())) {
       if (!projection.restored.has(span.from)) {
         const shift = result.length - match.index
         projection.restored.set(span.from, { ...span, from: span.from + shift, to: span.to + shift })
       }
-      result += withoutIdentities(token)
+      result += hide(token)
     } else {
       const punctuation = /[.,;:!?”]+$/.exec(token)?.[0] ?? ''
       const bare = punctuation ? token.slice(0, -punctuation.length) : token
@@ -437,7 +486,7 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection, isRout
     }
     at = end
   }
-  return result + withoutIdentities(safe.slice(at))
+  return result + hide(safe.slice(at))
 }
 
 const shorten = (text: string, limit: number, noteTruncated?: () => void): string => {
@@ -451,6 +500,9 @@ const shorten = (text: string, limit: number, noteTruncated?: () => void): strin
  * key-shaped strings become an ellipsis, whitespace collapses to single spaces, and it is shortened.
  */
 export const scrub = (text: string, limit = TITLE_LIMIT): string => shorten(redact(text).replace(/\s+/g, ' ').trim(), limit)
+
+/** A name a person gave a thing, such as a project's folder: hidden as a title is, but never for being one long word. */
+export const scrubName = (name: string, limit = TITLE_LIMIT): string => shorten(redact(name, undefined, undefined, undefined, withoutKnownKeys).replace(/\s+/g, ' ').trim(), limit)
 
 /** Redact the whole task before taking its title, so a secret spanning lines stays hidden. */
 export const phoneTeamTitle = (task: string): string =>
@@ -646,7 +698,7 @@ export const scrubProjectText = (text: string, cwd: string, limit = 300, noteTru
 export const folderName = (path: string | null | undefined): string | null => {
   if (!path || resolve(path) === resolve(homedir())) return null
   const name = basename(path.replace(/[\\/]+$/, ''))
-  return name === '' || name === '.' || name === '..' ? null : scrub(name, 60)
+  return name === '' || name === '.' || name === '..' ? null : scrubName(name, 60)
 }
 
 /** Dollars to whole cents; null where the desk does not know. */
