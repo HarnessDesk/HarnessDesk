@@ -2948,6 +2948,25 @@ the source filled in and a line saying an assistant asked. Nothing is read until
 Continue, and the person installs it or not. A plugin an assistant turns on or
 off changes in Settings › Plugins at once.
 
+**A task an assistant handed out asks you something.** Nothing new is drawn:
+the request is the usual card in that task's conversation. The assistant's wait
+is told only what the desk can vouch for, so it can tell you, and only you can
+answer, in HarnessDesk, where the details are:
+
+- a single command: the program's name, never an argument, and nothing that is
+  being typed into a running command. A line that may run more than one
+  command, or starts with a word such as `sudo` that only starts another, is
+  not named;
+- a change to files: their paths, and how many are not shown;
+- a tool approval, or a message from a tool server: the name of the server or
+  the tool, never its words;
+- a question the agent asks itself: the question and its choices, left out when
+  they look like they hold a password, a key or a token;
+- anything else, a saved sign-in among it: the kind of request alone.
+
+It waits on and is not told the same request twice, so it is still there when
+the work ends.
+
 **Settings › Permissions › Local clients** has one switch, **Let command-line
 clients answer for me**, off by default. Its hover title includes other local
 clients. The per-desk preference `clientsMayAnswer` grants the `answer` tier
