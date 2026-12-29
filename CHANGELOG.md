@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Search finds an old conversation by its name.** ⌘K and the sidebar's **Filter by title** looked only at the conversations already loaded, so on a desk with more than one page an older one was not found by its full name. They now look through every conversation on the desk, of every agent, including names you gave by renaming.
 - **A stopped Run says it once.** Its page had a line above the Flow and, under it, a card saying the same. The card stays, with **Run again…**.
 - **A saved Lead key that can't be read says so on an agent too.** With an agent chosen under **Runs on**, Settings › Lead called the same key **Configured**. It now reads **Can't be read on this computer** either way. Dex goes on running on the agent, and the saved key is not touched.
 - **The model's name is whole in Dex's message box.** A longer name was cut short, so **GPT-6.2-Sol** read **GPT-6**, which is another model. It is now cut only when the row has no more room, and then ends in an ellipsis.

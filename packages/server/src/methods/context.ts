@@ -204,6 +204,8 @@ export interface HostContext {
   observe(listener: (event: WireNotification) => void): () => void
   readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'get' | 'everIn' | 'removeSimulator' | 'turnReverted' | 'setTurnReverted'> & {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
+    /** The listed conversations whose name matches, on any page of `list`, of every registered agent. */
+    named(query: string, limit: number): { readonly data: readonly SessionSummary[]; readonly complete: boolean }
     /** Whether any retained own conversation, on any runtime ever registered, has finished a turn. */
     worked(): boolean
     record(session: Session): void

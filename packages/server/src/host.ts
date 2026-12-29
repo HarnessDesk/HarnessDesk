@@ -9148,6 +9148,11 @@ export class Host {
         turnReverted: (runtime, id, turn) => this.#sessionIndex.turnReverted(runtime, id, turn),
         setTurnReverted: (runtime, id, turn, reverted) => this.#sessionIndex.setTurnReverted(runtime, id, turn, reverted),
         worked: () => this.#sessionIndex.worked(),
+        named: (query, limit) => {
+          const found = this.#sessionIndex.named(query, [...this.#runtimes.keys()].map(runtimeId), limit)
+          this.#measureSessionFolders(found.data)
+          return { ...found, data: found.data.map(row => this.#indexStatus(row)) }
+        },
         list: (params) => {
           const page = this.#listSessionIndex(params)
           if (params.archived === 'only') {

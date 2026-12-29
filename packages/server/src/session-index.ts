@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { sameWorkspaceFolderIdentity, browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
+import { sameWorkspaceFolderIdentity, browserProfileStorageName, hasEveryWord, meaningfulWords, sessionIndexCompare, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
@@ -586,6 +586,42 @@ export class SessionIndex {
       nextCursor: rows.length > pageSize && last
         ? sessionIndexCursorOf({ updatedAt: last.updated_at, runtime: last.runtime, id: last.id }, options.archived) : null,
     }
+  }
+
+  /**
+   * The conversations `list` would page whose name matches, however far down they are: an exact name first, then one
+   * that begins with the words, one that holds them, and one with each of them somewhere; newest first within each.
+   * A later part of a conversation that changed agents goes by its first part's name, as its row does.
+   */
+  named(query: string, runtimes: readonly RuntimeId[], limit: number): { data: SessionSummary[]; complete: boolean } {
+    const needle = query.trim().toLocaleLowerCase()
+    if (!needle || !runtimes.length) return { data: [], complete: true }
+    const words = meaningfulWords(needle)
+    const rows = this.#db.prepare(`SELECT s.runtime, s.id, s.updated_at,
+        CASE WHEN r.id IS NULL THEN s.title ELSE r.title END AS title,
+        CASE WHEN r.id IS NULL THEN s.preview ELSE r.preview END AS preview
+      FROM sessions s
+      LEFT JOIN conversation_segments m ON m.runtime=s.runtime AND m.id=s.id
+      LEFT JOIN conversation_segments o ON o.conversation_id=m.conversation_id AND o.position=0
+      LEFT JOIN sessions r ON r.runtime=o.runtime AND r.id=o.id
+      WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived=0
+        AND s.runtime IN (${runtimes.map(() => '?').join(',')})`).iterate(...runtimes) as Iterable<Pick<Row, 'runtime' | 'id' | 'updated_at' | 'title' | 'preview'>>
+    const found: { rank: number; runtime: RuntimeId; id: SessionId; updatedAt: number }[] = []
+    for (const row of rows) {
+      const name = nameOf(row)?.toLocaleLowerCase()
+      if (!name) continue
+      const rank = name === needle ? 0 : name.startsWith(needle) ? 1 : name.includes(needle) ? 2
+        : words.length > 1 && hasEveryWord(name, words) ? 3 : null
+      if (rank !== null) found.push({ rank, runtime: row.runtime, id: row.id, updatedAt: row.updated_at })
+    }
+    found.sort((a, b) => a.rank - b.rank || sessionIndexCompare(a, b))
+    // One query for the rows that go back, then in the order found above: a query each costs twenty times that.
+    const first = found.slice(0, limit)
+    const read = new Map((this.#db.prepare(`${SELECT} WHERE (s.runtime,s.id) IN
+        (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`)
+      .all(JSON.stringify(first.map(one => [one.runtime, one.id]))) as unknown as Row[]).map(row => [JSON.stringify([row.runtime, row.id]), row]))
+    return { data: first.flatMap(one => { const row = read.get(JSON.stringify([one.runtime, one.id])); return row ? [summaryOf(row)] : [] }),
+      complete: found.length <= limit }
   }
 
   /**

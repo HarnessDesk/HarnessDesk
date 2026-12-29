@@ -47,6 +47,29 @@ describe('history search request ordering', () => {
     } as unknown as WireNotification)
   })
 
+  it('finds a conversation past the loaded page by the name the host has for it', async () => {
+    const wanted = summary('Worktree removal safety')
+    request.mockImplementation(((method: HostMethodName) => Promise.resolve(
+      method === 'transcripts/searchPage' ? { hits: [], named: [wanted, summary('Safety of worktree removal')], complete: true }
+        : { data: [], nextCursor: null })) as never)
+
+    await store.searchHistory(' worktree removal safety ')
+
+    expect(request).toHaveBeenCalledWith('transcripts/searchPage', { query: 'worktree removal safety', namesOnly: true })
+    // The filter's own rule for a loaded row holds for these too: the words in one piece.
+    expect(store.getSnapshot().history.map(row => row.id)).toEqual([wanted.id])
+  })
+
+  it('keeps filtering on a host that cannot search names', async () => {
+    request.mockImplementation(((method: HostMethodName) => method === 'transcripts/searchPage'
+      ? Promise.reject(Object.assign(new Error('Unknown method'), { code: 'badRequest' }))
+      : Promise.resolve({ data: [summary('hit')], nextCursor: null })) as never)
+
+    await store.searchHistory('hit')
+
+    expect(store.getSnapshot().history.map(row => row.id)).toEqual(['hit'])
+  })
+
   it('keeps the newest search when replies arrive out of order', async () => {
     const older = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
     const newer = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
