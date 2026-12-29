@@ -295,8 +295,13 @@ for the caller it was itself handed: a script the model started before the
 conversation was opened again keeps the earlier one, and the new program having
 asked for nothing says nothing about it.
 
-Every refused credential read is written to the audit record, by the command's
-own words and never its arguments. It was written nowhere before: the git
+A refused credential read is written to the audit record, by the command's own
+words and never its arguments. The line is written before anything that can
+fail, such as a checkout that changed, a damaged pin file or a conversation
+that is no longer live. A caller the desk does not know, such as one left from
+before a restart, gets a line tied to no conversation. One limit: a read the
+stand-in refuses because it cannot reach the desk leaves no line, since nothing
+is there to write it. Until this, such a read was written nowhere: the git
 record keeps refusals of operations, and this is none.
 
 This also quiets a person's own start-up hooks or MCP servers that ask before

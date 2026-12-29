@@ -442,7 +442,7 @@ test('every refused credential read is audited, also the ones that never had a r
   const f = await rig(t); f.unasked(async () => true)
   const outside = await f.steer.handle('fixture', 's1', { binary: 'gh', argv: ['auth', 'token'], cwd: f.home })
   assert.equal(outside.ok, false); assert.match(outside.output!, /outside the conversation checkout/)
-  assert.equal(f.audited.at(-1)?.command, 'gh auth token'); assert.match(f.audited.at(-1)!.reason, /outside the conversation checkout/)
+  assert.deepEqual(f.audited.at(-1), { runtime: 'fixture', sessionId: 's1', command: 'gh auth token', reason: CREDENTIAL })
   // The bridge's hook denied one the model typed, before it ran: it names which.
   const told = await f.steer.handle('fixture', 's1', { modeOnly: true, credential: 'gh auth git-credential' })
   assert.deepEqual(told, { action: 'done' })
@@ -463,4 +463,29 @@ test('the agent is asked about the very caller that asked', async t => {
   // A call that names no caller is nobody's process: it cannot be quiet.
   await f.steer.handle('fixture', 's1', { binary: 'gh', argv: ['auth', 'token'], cwd: f.cwd })
   assert.deepEqual(asked, ['token']); assert.equal(f.rows.length, 1)
+})
+
+test('the audit line is written before anything that can fail, and what fails still fails', async t => {
+  const f = await rig(t), audited: string[] = []
+  const steering = (scope: () => Promise<SteerScope | null>, mode = 'ask') => new GitSteering(f.state, f.gateway, {
+    preferences: () => ({ gitWrites: { steer: mode } }), projectOf: async () => f.cwd, scope, admit: async () => {}, ask: async () => 'refused',
+    invoke: async () => ({ ok: false, error: 'unused' }), say: () => {}, audit: (_runtime, _sessionId, refusal) => { audited.push(refusal.command) } })
+  const read = { binary: 'gh', argv: ['auth', 'token'], cwd: f.cwd }, hook = { modeOnly: true, credential: 'gh auth token' }
+  const changed = async (): Promise<SteerScope | null> => { throw new Error('The project checkout changed.') }
+  for (const params of [read, hook]) await assert.rejects(steering(changed).handle('fixture', 's1', params), /checkout changed/)
+  assert.equal(audited.length, 2, 'a checkout that changed')
+  for (const params of [read, hook]) assert.equal((await steering(async () => null).handle('fixture', 's1', params)).ok, false)
+  assert.equal(audited.length, 4, 'no live conversation')
+  writeFileSync(join(f.state, 'git-pins.json'), '[{"root":')
+  await assert.rejects(steering(async () => f.scope).handle('fixture', 's1', read))
+  assert.equal(audited.length, 5, 'a damaged pin file')
+})
+
+test('with steering switched off the read runs and leaves no line; refused there for another reason, it does', async t => {
+  const f = await rig(t)
+  f.prefs['gitWrites'] = { steer: 'off' }
+  assert.deepEqual(await f.steer.handle('fixture', 's1', { binary: 'gh', argv: ['auth', 'token'], cwd: f.cwd }), { action: 'own' })
+  assert.deepEqual(f.audited, [])
+  assert.equal((await f.steer.handle('fixture', 's1', { binary: 'gh', argv: ['auth', 'token'], cwd: f.home })).ok, false)
+  assert.equal(f.audited.length, 1)
 })

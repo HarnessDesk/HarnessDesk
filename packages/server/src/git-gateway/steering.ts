@@ -40,8 +40,12 @@ const find = (name: string, path: string): string => {
   return ''
 }
 /** The single settings resolver, host environment installer and steering path. */
-/** What the stand-in was asked to run, when it is a read of a forge credential. */
+/** The read of a forge credential a call is about: what the stand-in was asked to run, or what the bridge's hook says it denied. */
 const credentialRead = (params: Record<string, unknown>): CredentialRead | undefined => {
+  if (params['modeOnly'] === true) {
+    const denied = params['credential']
+    return denied === 'gh auth token' || denied === 'gh auth git-credential' ? denied : undefined
+  }
   const argv = params['argv']
   if (params['binary'] !== 'gh' || !Array.isArray(argv) || !argv.every(value => typeof value === 'string')) return undefined
   const write = parseGitWrite('gh', argv)
@@ -148,22 +152,32 @@ export class GitSteering {
     return { tool: write.tool, args }
   }
   async handle(runtime: string, sessionId: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<SteerReply> {
-    const reply = await this.#answer(runtime, sessionId, params, signal)
-    // Whatever it was refused for, and whether or not it became a row, the audit record keeps every one.
     const read = credentialRead(params)
-    if (read && reply.ok === false) this.port.audit?.(runtime, sessionId, { command: read, reason: (reply.output ?? '').replace(/^HarnessDesk: (refused — )?/, '') })
-    return reply
+    if (!read) return this.#answer(await this.port.scope(runtime, sessionId), params, signal)
+    // The audit line is written before anything that can fail, since whatever fails the command is refused.
+    // The one way it still runs is steering switched off for the project, which only a live conversation can say.
+    const record = () => this.port.audit?.(runtime, sessionId, { command: read, reason: CREDENTIAL_REFUSAL })
+    let scope: SteerScope | null, off: boolean
+    try {
+      scope = await this.port.scope(runtime, sessionId)
+      off = scope !== null && this.steerFor(scope.root) === 'off'
+    } catch (error) { record(); throw error }
+    if (!off) { record(); return this.#answer(scope, params, signal) }
+    try {
+      const reply = await this.#answer(scope, params, signal)
+      if (reply.action !== 'own') record()
+      return reply
+    } catch (error) { record(); throw error }
   }
-  async #answer(runtime: string, sessionId: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<SteerReply> {
-    const scope = await this.port.scope(runtime, sessionId)
+  /** A call from a caller no conversation is known by, such as one left from before a restart. Nothing runs. */
+  unclaimed(params: Record<string, unknown>): SteerReply {
+    const read = credentialRead(params)
+    if (read) this.port.audit?.('', '', { command: read, reason: CREDENTIAL_REFUSAL })
+    return { action: 'done', ok: false, output: 'HarnessDesk: this git write has no conversation caller.' }
+  }
+  async #answer(scope: SteerScope | null, params: Record<string, unknown>, signal?: AbortSignal): Promise<SteerReply> {
     if (!scope || this.port.available?.(scope) === false) return { action: 'done', ok: false, output: 'HarnessDesk: this caller has no live conversation.' }
-    if (params['modeOnly'] === true) {
-      if (this.steerFor(scope.root) === 'off') return { action: 'own' }
-      // The bridge's hook denied a credential read the model typed, before it ran; this is its only call here.
-      const denied = params['credential']
-      if (denied === 'gh auth token' || denied === 'gh auth git-credential') this.port.audit?.(runtime, sessionId, { command: denied, reason: CREDENTIAL_REFUSAL })
-      return { action: 'done' }
-    }
+    if (params['modeOnly'] === true) return { action: this.steerFor(scope.root) === 'off' ? 'own' : 'done' }
     if (typeof params['ticket'] === 'string') return this.#finishOwn(scope, params['ticket'], params['exitCode'])
     if (params['binary'] !== 'git' && params['binary'] !== 'gh' || !Array.isArray(params['argv']) || !params['argv'].every(value => typeof value === 'string')) return { action: 'done', ok: false, output: 'HarnessDesk: invalid steering request.' }
     if (typeof params['cwd'] === 'string' && !await this.inside(scope.cwd, params['cwd'])) return { action: 'done', ok: false, output: 'HarnessDesk: this command is outside the conversation checkout; use the git_push tool.' }

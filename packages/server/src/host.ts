@@ -2167,8 +2167,9 @@ export class Host {
         return !!live && live === scope.owner && await live.beforeFirstTool?.(caller) === true
       },
       audit: (runtime, sessionId, refusal) => {
-        const id = makeSessionId(sessionId), cwd = this.registry.get(runtimeId(runtime), id)?.session.cwd
-        this.#audit.append({ at: Date.now(), runtime: runtimeId(runtime), sessionId: id, ...(cwd ? { cwd } : {}),
+        // Empty for a caller no conversation is known by, as a plugin's call outside one is written.
+        const cwd = sessionId ? this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.session.cwd : undefined
+        this.#audit.append({ at: Date.now(), runtime: runtimeId(runtime), sessionId, ...(cwd ? { cwd } : {}),
           kind: 'git/refused', name: refusal.command, detail: refusal.reason })
       },
       say: (scope, text, banner) => {
