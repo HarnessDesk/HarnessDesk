@@ -155,6 +155,15 @@ test('a merge taken back right before the lanes go keeps their work, and the sav
   assert.deepEqual((await d.host.call('goal/receipt', { goal: run.goal }))?.kept, receipt.kept)
 })
 
+test('a commit on the branch a Team was merged into, right before its lanes go, leaves none of them behind', TIMED, async t => {
+  const { d, run } = await finished(t)
+  let made = 0
+  beforeDeletion(() => { made++; execFileSync('git', ['-C', d.root, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-q', '--allow-empty', '-m', 'The next change']) })
+  const { receipt } = await wrap(d, run.goal)
+  assert.equal(made, 1)
+  assert.deepEqual([await branches(d), said(receipt)], [[], []])
+})
+
 test('a wrap the desk was stopped in while it archived goes on at the next start', TIMED, async t => {
   const { d, run, lanes } = await finished(t)
   const tips = await Promise.all(lanes.map(one => git(d.root, 'rev-parse', one.branch)))
