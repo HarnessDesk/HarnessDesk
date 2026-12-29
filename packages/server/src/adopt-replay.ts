@@ -54,8 +54,18 @@ const personKey = (item: AgentItem): string | null => {
   return item.type !== 'userMessage' || (item.content.length === 0 && !item.context?.length) ? null : messageKey(item)
 }
 
-/** How many pictures a message has. Their bytes prove nothing against it: an agent can keep a large one smaller than it was sent. */
-const picturesIn = (item: AgentItem): number => item.type === 'userMessage' ? item.content.filter(part => part.type === 'image' || part.type === 'localImage').length : 0
+const picturesOf = (item: AgentItem): readonly string[] =>
+  item.type === 'userMessage' ? item.content.flatMap(part => part.type === 'image' ? [part.url] : part.type === 'localImage' ? [part.path] : []) : []
+
+/**
+ * Whether two messages show the same picture, or none. It tells the same words
+ * about two pictures apart, but other bytes alone prove nothing: an agent can
+ * keep a large picture smaller than it was sent.
+ */
+const samePictures = (a: AgentItem, b: AgentItem): boolean => {
+  const mine = picturesOf(a), theirs = picturesOf(b)
+  return mine.length === 0 ? theirs.length === 0 : mine.some(url => theirs.includes(url))
+}
 
 /** An agent's summary of its own compacted history, saved as if the person had typed it: earlier replays did not name it. */
 const isSavedSummary = (item: AgentItem): boolean => item.type === 'userMessage' && isCompactionSummary(messageWords(item)) && /ran out of context|\bsummary:/i.test(messageWords(item))
@@ -286,7 +296,7 @@ function ownWords(turns: readonly Turn[], matches: ReadonlyMap<AgentItem, Place>
     const told = turns[place.turn]!.items[place.item]!
     if (item.type !== 'userMessage' || told.type !== 'userMessage' || isDeepStrictEqual(told.content, item.content)) continue
     // A copy that lacks a picture the replay has is not the whole one.
-    if (personKey(told) !== personKey(item) || (picturesIn(told) <= picturesIn(item) && !saysMore(typedWithoutFiles(told, item), item))) own.set(`${place.turn}:${place.item}`, item)
+    if (personKey(told) !== personKey(item) || (picturesOf(told).length <= picturesOf(item).length && !saysMore(typedWithoutFiles(told, item), item))) own.set(`${place.turn}:${place.item}`, item)
   }
   return own
 }
@@ -317,7 +327,7 @@ function matchPeople(turns: readonly Turn[], held: Pick<Session, 'turns'>): Map<
     const key = personKey(item)
     if (key === null) continue
     let at = cursor
-    while (at < flat.length && personKey(flat[at]!.item) !== key) at++
+    while (at < flat.length && (personKey(flat[at]!.item) !== key || !samePictures(item, flat[at]!.item))) at++
     if (at >= flat.length) {
       // Where the replay has the agent's own line in its place, it was never an ask.
       const named = summaries > 0 && isSavedSummary(item) ? nextNamed() : -1
@@ -388,14 +398,23 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
   const numbers = new Map<string | null, number>()
   const numberOf = ({ key }: { key: string | null }): number => { const known = numbers.get(key) ?? numbers.size; numbers.set(key, known); return known }
   const ourKeys = our.map(numberOf), theirKeys = their.map(numberOf)
-  const same = (o: number, n: number) => ourKeys[o] === theirKeys[n]
   const ranBy = placesOf(their, one => one.steps)
   const sameWork = our.map(one => new Set([...one.steps].flatMap(id => ranBy.get(id) ?? [])))
-  // The same few words can be written many times: the same work after them says which one it is.
-  const proven = (o: number, n: number) => {
+  // Where the pictures differ, the answer says whether one was only kept
+  // smaller: the same one, or as much of it as either has. With no answer at
+  // one of the two, only the number they share does.
+  const fitting = (o: number, n: number) => {
+    if (samePictures(ours[o]!.item, theirs[n]!.item) || sameWork[o]!.has(n)) return true
+    const mine = our[o]!.said, other = their[n]!.said
+    return mine && other ? mine.startsWith(other) || other.startsWith(mine) : ours[o]!.item.id === theirs[n]!.item.id
+  }
+  const same = (o: number, n: number) => ourKeys[o] === theirKeys[n] && fitting(o, n)
+  // The same few words can be written many times: the same work after them, or the same picture, says which one it is.
+  const answered = (o: number, n: number) => {
     const one = our[o]!, other = their[n]!
     return one.first === other.first && (one.first !== '' || one.steps.size === other.steps.size) || sameWork[o]!.has(n)
   }
+  const proven = (o: number, n: number) => answered(o, n) && samePictures(ours[o]!.item, theirs[n]!.item)
   let start = 0, a = ours.length, b = theirs.length
   while (start < a && start < b && same(start, start) && proven(start, start)) { join(start, start); start++ }
   while (a > start && b > start && same(a - 1, b - 1) && proven(a - 1, b - 1)) join(--a, --b)
@@ -403,7 +422,7 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
   if ((a - start) * (b - start) > PAIR_LIMIT) return null
   // The longest run of asks both records have, in the same order, and of those the one with most of the same work.
   const longest = new Float64Array((a - start + 1) * width)
-  const worth = (o: number, n: number) => same(o, n) ? proven(o, n) ? PAIR_LIMIT + 1 : PAIR_LIMIT : 0
+  const worth = (o: number, n: number) => same(o, n) ? PAIR_LIMIT + Number(answered(o, n)) + Number(samePictures(ours[o]!.item, theirs[n]!.item)) : 0
   for (let o = a - 1; o >= start; o--) for (let n = b - 1; n >= start; n--) {
     const at = (o - start) * width + n - start, one = worth(o, n)
     longest[at] = Math.max(one && longest[at + width + 1]! + one, longest[at + width]!, longest[at + 1]!)
@@ -454,9 +473,9 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
     }
     const between = (n: number) => n > before && n < next
     const twin = free([...sameWork[o]!].sort((x, y) => x - y))
-      ?? (plain ? free(plainAt.get(plain), between) : undefined)
+      ?? (plain ? free(plainAt.get(plain), n => between(n) && fitting(o, n)) : undefined)
       ?? (said.length >= LONG_ANSWER ? free(firstAt.get(first), n => between(n) && (their[n]!.said === said || their[n]!.said.startsWith(`${said}\n`))) : undefined)
-      ?? (!plain && picturesIn(one.item) ? free(plainAt.get(''), n => between(n) && picturesIn(theirs[n]!.item) === picturesIn(one.item) && said === their[n]!.said) : undefined)
+      ?? (!plain && picturesOf(one.item).length ? free(plainAt.get(''), n => between(n) && picturesOf(theirs[n]!.item).length === picturesOf(one.item).length && fitting(o, n)) : undefined)
       ?? (cut && said ? free(plainAt.get(cut), n => between(n) && said === their[n]!.said) : undefined)
       ?? free(keyAt.get(String(ourKeys[o])), n => said === their[n]!.said)
     if (twin === undefined) lone.add(one.item); else join(o, twin)

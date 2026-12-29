@@ -215,7 +215,19 @@ test('a message with a file, or with only a picture, is one turn in both records
     assert.deepEqual(both([{ ...png, name: 'Photo 1' }, text('What is this?')], [other, text('What is this?')], id), [[{ ...png, name: 'Photo 1' }, text('What is this?')]], 'a smaller picture and words')
     assert.deepEqual(both([{ ...png, name: 'Photo 1' }], [other], id), [[{ ...png, name: 'Photo 1' }]], 'a smaller picture alone')
   }
-  assert.deepEqual(both([text('What is this?')], [png, text('What is this?')], 'turn-2-user', false), [[png, text('What is this?')]], 'a picture only the agent has stays')
+  // The same words about two pictures: each keeps its own, whichever side lacks one, and also where one was made smaller.
+  const about = (list: readonly (readonly [string, string])[], id: string, from = 2) => [turn('turn-1', [ask('turn-1-user', 'first'), answer(`${id}1`, 'one')]),
+    ...list.map(([url, reply], i) => turn(`turn-${i + from}`, [said(`turn-${i + from}-user`, [{ type: 'image', url }, text('What is this?')]), ...(reply ? [answer(`${id}${i + from}`, reply)] : [])]))]
+  const seen = (turns: readonly Turn[]) => turns.slice(1).map(one => one.items.map(item => item.type === 'userMessage' ? item.content.flatMap(part => part.type === 'image' ? [part.url] : [])[0] : item.type === 'assistantMessage' ? item.text : ''))
+  const cat = ['data:,cat', 'A cat.'] as const, cow = ['data:,cow', 'A cow.'] as const, small = ['data:,cat-small', 'A cat.'] as const
+  for (const from of [2, 3]) {
+    assert.deepEqual(seen(joined(about([cow, cat], 'b'), about([cat], 'a', from))), [cow, cat], 'the desk lacks the first')
+    assert.deepEqual(seen(joined(about([cow, small], 'b'), about([cat], 'a', from))), [cow, cat], 'and the agent made the second smaller')
+    assert.deepEqual(seen(joined(about([small], 'b', from), about([cow, cat], 'a'))), [cow, cat], 'the agent lacks the first')
+  }
+  assert.deepEqual(seen(joined(about([cow], 'b'), about([cat], 'a'))).sort(), [cat, cow], 'each has one the other lacks')
+  assert.deepEqual(seen(joined(about([small], 'b'), about([['data:,cat', 'A c']], 'a'))), [cat], 'an answer the desk has the start of')
+  assert.deepEqual(both([text('What is this?')], [png, text('What is this?')]), [[png, text('What is this?')]], 'a picture only the agent has stays')
   assert.deepEqual(both([text('/review\nthe last commit')], [text('/review the last commit')]), [[text('/review\nthe last commit')]], 'the spacing the agent lost stays')
   assert.deepEqual(both([text('if a: b()')], [text('if a:\n    b()')], 'turn-2-user', false), [[text('if a:\n    b()')]], 'the spacing an earlier copy lost comes back')
 })
