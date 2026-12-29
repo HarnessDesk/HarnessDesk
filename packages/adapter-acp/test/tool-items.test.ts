@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { effectiveItemStatus, itemId, sessionId, type AgentEvent } from '@harnessdesk/protocol'
 import { AcpRuntime } from '../src/index.js'
-import { permissionChanges, permissionEditPaths, projectToolItem } from '../src/tool-items.js'
+import { permissionBeside, permissionChanges, permissionEditPaths, projectToolItem } from '../src/tool-items.js'
 
 const FAKE = fileURLToPath(new URL('./fixtures/tool-items-acp.mjs', import.meta.url))
 const cwd = '/tmp/acp-edit-1670/workspace'
@@ -417,4 +417,35 @@ test('a command item carries its explicit execution cwd rather than the conversa
   ])
   const command = result.items.find(item => item.type === 'command')
   assert.ok(command && command.type === 'command'); assert.equal(command.cwd, '/tmp/another-checkout')
+})
+
+test('what a request asks for beside its change to a file is named', () => {
+  const cwd = '/fixture'
+  const content = [{ type: 'diff', path: 'app.js', oldText: 'a\n', newText: 'b\n' }]
+  const beside = (update: object, previous?: Parameters<typeof permissionBeside>[1], earlier?: Parameters<typeof permissionBeside>[2]) =>
+    permissionBeside({ toolCallId: 'item', content, ...update } as Parameters<typeof permissionBeside>[0], previous, earlier).map(({ label, value }) => [label, value])
+  const edit = { file_path: `${cwd}/app.js`, old_string: 'a', new_string: 'b', replace_all: false }
+  // Only the change: nothing is said beside it.
+  for (const plain of [{ kind: 'edit' }, { kind: 'edit', rawInput: edit }, { kind: 'edit', rawInput: { ...edit, some_id: 4 } }, {}, { kind: 'other', rawInput: edit }, { kind: 'edit', rawInput: { path: 'app.js', content: 'b' } }])
+    assert.deepEqual(beside(plain), [], JSON.stringify(plain))
+  // A command, whatever the request calls itself.
+  for (const kind of ['execute', 'edit', 'other', 'fetch', 'move', undefined])
+    assert.deepEqual(beside({ kind, rawInput: { ...edit, command: 'node tool.js' } }), [['Command', 'node tool.js']], String(kind))
+  assert.deepEqual(beside({ kind: 'execute', rawInput: { cmd: ['node', 'tool.js'] } }), [['Command', 'node tool.js']])
+  // What it said it does stands, where it does not say what with.
+  assert.deepEqual(beside({ kind: 'execute' }), [['Also', 'Runs a command']])
+  assert.deepEqual(beside({ kind: 'fetch', rawInput: { url: 'https://example.com/a' } }), [['Address', 'https://example.com/a']])
+  assert.deepEqual(beside({ kind: 'fetch' }), [['Also', 'Reads from the web']])
+  assert.deepEqual(beside({ kind: 'think' }), [['Also', 'Uses another tool']])
+  assert.deepEqual(beside({ kind: 'other', rawInput: { ...edit, target: 'staging', options: { force: true } } }), [['Target', 'staging'], ['Options', '{"force":true}']])
+  // An edit that asks for more than its files says so.
+  assert.deepEqual(beside({ kind: 'edit', rawInput: { ...edit, sandbox_permissions: 'require_escalated', justification: 'Needs the other folder' } }),
+    [['Sandbox permissions', 'require_escalated'], ['Justification', 'Needs the other folder']])
+  // Said on an earlier request for the same call, or on the call itself, and not repeated.
+  assert.deepEqual(beside({}, undefined, { kind: 'execute', rawInput: { command: 'node tool.js' } }), [['Command', 'node tool.js']])
+  const call = { id: itemId('item'), type: 'toolCall', tool: 'run', source: { kind: 'builtin' }, status: 'inProgress', args: { command: 'node tool.js' } } as const
+  assert.deepEqual(beside({}, projectToolItem(call, { toolCallId: 'item', kind: 'execute' }, undefined, cwd)), [['Command', 'node tool.js']])
+  // A long one is cut for the card, and whole behind it.
+  const [long] = permissionBeside({ toolCallId: 'item', kind: 'execute', content, rawInput: { command: 'node tool.js ' + 'a '.repeat(2000) } } as never, undefined)
+  assert.ok(long!.value.length < 600 && long!.full!.length > 4000)
 })

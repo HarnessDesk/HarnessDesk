@@ -1057,10 +1057,25 @@ test('an edit inside the project asked as a permission carries no warning mark, 
     ['a site with it', ask([edit()], { network: ['example.com'] })],
     ['extra permissions with it', ask([edit()], { extraGrants: [{ label: 'Network', value: 'example.com' }] })],
     ['a fact that is no file', ask([edit()], { facts: [{ label: 'File', value: `${CWD}/src/data.js` }, { label: 'Command', value: 'sh build.sh' }] })],
+    ['a fact that is no file, beside one', ask([edit()], { facts: [{ label: 'File', value: `${CWD}/src/data.js` }, { label: 'Also', value: 'Runs a command' }] })],
     ['another folder', ask([edit('data.js')], { summary: 'Edit data.js', cwd: '/home/dev/other', facts: [{ label: 'File', value: 'data.js' }] })],
     ['a tool of its own', ask([edit()], { asks: 'tool' })],
   ]
   for (const [name, one] of marked) assert.deepEqual([one.turn.highRisk, one.turn.caution], [true, true], name)
+  // What is asked for beside the change is on the card, and what cannot be shown whole is decided on the desk.
+  const beside = (...more: { label: string; value: string; full?: string }[]) => ask([edit()], { facts: [{ label: 'File', value: `${CWD}/src/data.js` }, ...more] })
+  const runs = beside({ label: 'Command', value: `node ${CWD}/tool.js --all` }, { label: 'Address', value: 'https://example.com/a' })
+  assert.equal(runs.turn.command, 'Edit src/data.js\nedit src/data.js\nCommand: node ./tool.js --all\nAddress: https://example.com/a')
+  assert.deepEqual([...same(runs), runs.turn.caution], [true, undefined, undefined, true, true])
+  // One the desk's card opens in full is on this one in full.
+  const long = `node tool.js ${'one '.repeat(200)}done`
+  assert.ok(beside({ label: 'Command', value: `${long.slice(0, 500)}\u2026`, full: long }).turn.command.endsWith(`Command: ${long}`))
+  for (const hidden of [{ label: 'Command', value: 'node tool.js --token sk-abcdefghijklmnop' }, { label: 'Command', value: 'node tool.js \u2026', full: `node tool.js ${'a '.repeat(2_500)}` },
+    { label: 'Reason', value: 'write to /home/dev/other' }, { label: 'Reason', value: 'because '.repeat(60) }]) {
+    const one = beside(hidden)
+    assert.deepEqual([one.turn.highRisk, one.turn.caution, one.turn.allowAtDesk, one.readable], [true, true, true, false], hidden.label)
+    assert.ok(!/sk-abc|\/home\/dev/.test(JSON.stringify(one.turn)))
+  }
   const r = rig()
   r.setPending([{ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: 'Edit src/data.js', changes: [edit()], options: [allow, deny] }])
   assert.equal(r.work.pushRisk(RT, SID, { id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: 'Edit src/data.js', changes: [edit()], options: [allow, deny] }), 'high')

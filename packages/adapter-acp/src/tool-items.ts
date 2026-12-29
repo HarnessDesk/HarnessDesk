@@ -137,6 +137,43 @@ export const permissionChanges = (update: AcpToolCallUpdate, previous: ToolItemS
 /** Words that say a request reaches past the sandbox, wherever the agent puts them. */
 const ESCALATION = /sandbox|escalat|permission|full[\s_-]*access/i
 
+/** What an edit's input holds of the edit itself, by any agent's names: the file, what was there and what comes there. */
+const EDIT_INPUT = /^(?:(?:old|new)_?(?:str|string|text|source|content)|contents?|text|file_?text|stream_?content|code_?edit|edits|diff|patch|changes|replace_?all|insert_?line|cell_?(?:id|type|number)|edit_?mode)$/i
+const COMMAND_INPUT = /^(?:command|cmd|script)$/i
+/** What an edit's input holds when it asks for more than the edit. */
+const MORE_INPUT = new RegExp(`${ESCALATION.source}|^(?:justification|reason)$`, 'i')
+const KIND_SAID: Readonly<Record<string, string>> = { execute: 'Runs a command', fetch: 'Reads from the web' }
+/** The longest value a card shows at once; the whole of it opens behind. */
+const BESIDE_CHARS = 500
+const BESIDE_MAX = 12
+
+/**
+ * What a request that names a change to files asks for besides it, for the card to show: a command it runs, an address,
+ * wider access. An agent may put a change on a request of any kind, and the change alone would then stand for all of
+ * it. A request that says it is an edit shows what is no part of one; any other shows all of its input but the change,
+ * or at least what kind of step it is. Display facts, never a grant.
+ */
+export const permissionBeside = (update: AcpToolCallUpdate, previous: ToolItemState | undefined, earlier?: PermissionInput): readonly { label: string; value: string; full?: string }[] => {
+  const pending = previous?.call.id === update.toolCallId ? previous : undefined
+  const kind = !update.kind || update.kind === 'other' ? pending?.kind ?? earlier?.kind : update.kind
+  const edits = kind === 'edit' || kind === 'delete' || kind === 'move'
+  const input = { ...objectOf(pending?.call.args), ...earlier?.rawInput, ...objectOf(update.rawInput) }
+  const facts: { label: string; value: string; full?: string }[] = []
+  // What it runs comes first, and is never among those left out for their number.
+  for (const [key, given] of Object.entries(input).sort(([a], [b]) => Number(COMMAND_INPUT.test(b)) - Number(COMMAND_INPUT.test(a)))) {
+    const command = COMMAND_INPUT.test(key)
+    if (!command && (edits ? !MORE_INPUT.test(key) : PATH_KEYS.includes(key) || EDIT_INPUT.test(key))) continue
+    const text = given === null || given === undefined || given === false ? '' : typeof given === 'string' ? given.trim()
+      : command && Array.isArray(given) ? given.map(part => typeof part === 'string' ? part : JSON.stringify(part)).join(' ') : JSON.stringify(given)
+    if (!text) continue
+    const label = command ? 'Command' : /^(?:url|uri|href)$/i.test(key) ? 'Address'
+      : key.replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim().toLowerCase().replace(/^./, first => first.toUpperCase())
+    facts.push({ label, ...(text.length > BESIDE_CHARS ? { value: `${text.slice(0, BESIDE_CHARS)}\u2026`, full: text } : { value: text }) })
+  }
+  if (facts.length > BESIDE_MAX) return [...facts.slice(0, BESIDE_MAX), { label: 'Also', value: `${facts.length - BESIDE_MAX} more` }]
+  return facts.length || edits || !kind || kind === 'other' ? facts : [{ label: 'Also', value: KIND_SAID[kind] ?? 'Uses another tool' }]
+}
+
 /**
  * What a permission request said about its call: its kind and its input. A
  * later request on the same call may leave the input out, with no tool

@@ -810,7 +810,9 @@ const runPrompt = async (id, params) => {
     }
     const { outcome } = await request('session/request_permission', {
       sessionId: state.id,
-      toolCall: { toolCallId, title: 'Run edit_file?', ...(text.includes('request only') ? changes : {}) },
+      toolCall: { toolCallId, title: 'Run edit_file?', ...(text.includes('request only') ? changes : {}),
+        // A change on a request that runs a command.
+        ...(text.includes('with a command') ? { title: 'Edit src/data.js', kind: 'execute', rawInput: { command: 'node tool.js' } } : {}) },
       options: [
         { optionId: 'edit/allow-once', name: 'Allow once', kind: 'allow_once' },
         { optionId: 'edit/decline', name: 'Decline', kind: 'reject_once' },

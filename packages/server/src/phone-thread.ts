@@ -691,6 +691,10 @@ const saysOnlyTheEdit = (summary: string, changes: readonly FileChange[], cwd: s
   return rest.split(/[\s_,:;.?"'`“”‘’()]+/).every(word => word === '' || EDIT_WORDS.test(word))
 }
 
+/** Whether a request's fact only names one of the files it changes. */
+const namesChangedFile = ({ label, value }: { readonly label: string; readonly value: string }, changes: readonly FileChange[]): boolean =>
+  /^File(?: \d+)?$/.test(label) && changes.some(({ path }) => path === value)
+
 /**
  * Whether an edit asked as a permission is what the same edit is when it is asked as a file change: every file is in
  * the project, holds no secret and stays, every change is on the card, and the request asks for nothing beside them.
@@ -700,7 +704,7 @@ const isPlainEdit = (approval: Extract<Approval, { type: 'permission' }>, cwd: s
   const { changes = [], facts = [], reason, filesystem, network, networkAccess, browser, gateway, flowBoardTool, step, command } = approval
   if (!cwd || (approval.cwd !== undefined && approval.cwd !== cwd)) return false
   if ([reason, filesystem, network, networkAccess, browser, gateway, flowBoardTool, step, command].some(Boolean)) return false
-  if (!facts.every(({ label, value }) => /^File(?: \d+)?$/.test(label) && changes.some(({ path }) => path === value))) return false
+  if (!facts.every(fact => namesChangedFile(fact, changes))) return false
   return changes.length <= FILES_NAMED && saysOnlyTheEdit(approval.summary, changes, cwd) && changes.every(change =>
     changeIsLowRisk(change, cwd) && !holdsCredentials(change.path) &&
     // The card says no new name for a file that moves, and shows no line of a change it cannot read.
@@ -785,11 +789,22 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
       (change.kind.type !== 'update' && hasSecret(change.diff)))
     // What the agent said it would do leads, as on the desk's card: a command can change a file too. A project path in it
     // is said from the project; a sentence this card would shorten or hide is decided on the desk.
-    const said = scrubProjectText(approval.summary, cwd ?? '', 200)
-    const whole = !hasSecret(approval.summary) && said === (cwd ? approval.summary.split(`${cwd}/`).join('') : approval.summary).trim()
-    readable = whole && !hidden
-    command = [hasSecret(approval.summary) ? shownCommand({ text: '', whole: false }) : whole ? said : `${said}\n(cut short: review it on the desk)`,
+    const shown = (text: string): { readonly line: string; readonly whole: boolean } => {
+      const said = scrubProjectText(text, cwd ?? '', 200)
+      const whole = !hasSecret(text) && said === (cwd ? text.split(`${cwd}/`).join('') : text).trim()
+      return { whole, line: hasSecret(text) ? shownCommand({ text: '', whole: false }) : whole ? said : `${said}\n(cut short: review it on the desk)` }
+    }
+    const says = shown(approval.summary)
+    // What it asks for beside the change is said under it: a command is screened as any command is.
+    const beside = (approval.facts ?? []).filter(fact => !namesChangedFile(fact, approval.changes!)).map(fact => {
+      if (fact.label !== 'Command') { const one = shown(`${fact.label}: ${fact.value}`); return { ...one, whole: one.whole && fact.full === undefined } }
+      const view = commandForApproval(fact.full ?? fact.value, cwd, context.home, hasSecret)
+      return { line: `Command: ${shownCommand(view)}`, whole: view.whole }
+    })
+    readable = says.whole && !hidden && beside.every(one => one.whole)
+    command = [says.line,
       changedFileLines(approval.changes, cwd),
+      ...beside.map(one => one.line),
       ...(hidden ? ['Hidden: it may hold a secret. Review it on the desk.'] : approval.changes.every(change => change.diff !== '') ? [] : ['The agent did not send every change to show here.'])].join('\n')
     if (!hidden) files = approvalPreview(approval.changes, cwd)
     plainEdit = isPlainEdit(approval, cwd)
