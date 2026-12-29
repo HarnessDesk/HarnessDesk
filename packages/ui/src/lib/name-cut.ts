@@ -2,7 +2,8 @@
  * Cutting a name to the room a row has, between its words.
  *
  * A list is scanned by its names' beginnings, so a long name ends in an
- * ellipsis after its last whole word that fits. Where that would leave two
+ * ellipsis after its last whole word that fits, or inside the next one where
+ * much of the row would stay empty (`intoNextWord`). Where that would leave two
  * names reading the same, the words between their beginning and the part that
  * differs give way: `Checkout summary on … upright` beside
  * `Checkout summary on … sideways`. The beginning itself stays, so a row still
@@ -110,10 +111,31 @@ const toldApart = (name: string, differs: number, fits: (text: string) => boolea
   }
 }
 
+/** The least of a row a whole-word cut leaves empty, and the letters of the next word that then fit, before the cut goes into it. */
+const EMPTY = 1 / 4
+const LETTERS = 4
+
+/**
+ * A beginning that goes on into its next word, for a name like no other, where
+ * ending at `plain` leaves much of the row empty. Null when it does not, or when
+ * so few letters fit that they would read as another word.
+ */
+const intoNextWord = (name: string, plain: string, width: number, measure: (text: string) => number): string | null => {
+  if (width - measure(`${plain}…`) <= width * EMPTY) return null
+  const read = name.slice(0, READ), at = starts(read)
+  const next = at.map((end) => trimmed(read.slice(0, end))).lastIndexOf(plain)
+  if (next < 0) return null
+  const parts = graphemes(read.slice(at[next], at[next + 1]))
+  const upTo = (step: number): string => read.slice(0, at[next]) + parts.slice(0, step + 1).join('')
+  const into = trimmed(upTo(last(parts.length, (step) => measure(`${upTo(step)}…`) <= width)))
+  return (into.slice(at[next]).match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= LETTERS ? into : null
+}
+
 /**
  * A name as it is drawn in `width`. `differs` is where it stops being the same
  * as another name in its list (`whereNamesDiffer`), 0 when none starts like it:
- * that one is cut only at its end.
+ * that one is cut only at its end, and inside a word where a whole one would
+ * leave much of the row empty.
  */
 export const cutName = (name: string, width: number, measure: (text: string) => number, differs = 0): string => {
   const fits = (text: string): boolean => measure(text) <= width
@@ -123,7 +145,7 @@ export const cutName = (name: string, width: number, measure: (text: string) => 
     const told = toldApart(name, differs, fits)
     if (told) return told
   }
-  if (plain) return `${plain}…`
+  if (plain) return `${(differs === 0 && intoNextWord(name, plain, width, measure)) || plain}…`
   // One word wider than the row: the only cut there is runs through it, between its letters.
   const parts = graphemes(name.slice(0, READ))
   return `${parts.slice(0, last(parts.length, (step) => fits(`${parts.slice(0, step + 1).join('')}…`)) + 1).join('')}…`

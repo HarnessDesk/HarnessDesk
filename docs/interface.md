@@ -844,8 +844,10 @@ A name too long for its row ends after its last whole word that fits. Where
 that would leave two visible rows of the same project reading alike, pinned
 conversations included, the words they share give way and the part that differs
 stays: **Checkout summary … upright** beside **Checkout … sideways**. A name is
-never cut inside a word unless one word is wider than the row. The full title
-is on hover.
+cut inside a word only where no whole word fits, or where it is like no other
+and a whole word would leave more than a quarter of the row empty with room for
+four or more letters of the next: **Explain the discou…**. The full title is on
+hover.
 
 Inline plugin panels share a scroll area below Projects. It uses at most
 40 percent of the sidebar and leaves room for the project list. Each plugin has

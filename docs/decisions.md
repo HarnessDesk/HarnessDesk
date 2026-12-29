@@ -437,9 +437,15 @@ whole word of the difference fits, it is cut into, from two letters up: the only
 other choice is two rows that read the same. With less room than that the name
 is cut at its end, as a name no other resembles always is.
 
+One exception: a name no other resembles is cut inside its next word where the
+whole-word cut leaves more than a quarter of the row empty and four or more of
+that word's letters fit. `Explain the…` with over a third of the row unused says less
+than `Explain the discou…`, while fewer letters read as another word (`Round the
+order to…`).
+
 **The rule:** a row keeps its beginning, and shows what tells it from its
 neighbour as far as the room allows. A cut falls between words while a whole
-word can do that.
+word can do that without wasting the row.
 
 ---
 

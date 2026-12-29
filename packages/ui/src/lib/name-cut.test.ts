@@ -104,6 +104,32 @@ it('counts only whole words as shared, whatever their case', () => {
   expect(whereNamesDiffer(['Fix the cart', 'Fix the cart (2)'])).toEqual([0, 13])
 })
 
+it('goes into the next word of a name like no other where a whole word would leave much of the row empty', () => {
+  const name = 'Explain the discount rules on the receipt'
+  expect(cut(name, 18)).toBe('Explain the disco…')
+  // More than a quarter of the row, and four letters: one unit less of either and the whole word stands.
+  expect(cut(name, 17)).toBe('Explain the disc…')
+  expect(cut(name, 16)).toBe('Explain the…')
+  expect(cut('Browser terminal', 13)).toBe('Browser term…')
+  expect(cut('Browser terminal', 12)).toBe('Browser…')
+  // Room for more letters, but not a quarter of the row.
+  expect(cut('Compare the browser zoom with internationalisation', 36)).toBe('Compare the browser zoom with…')
+  // A mark is not a letter, and nothing hangs before the ellipsis.
+  expect(cut('Browser “terminal”', 13)).toBe('Browser…')
+  expect(cut('Browser “terminal”', 14)).toBe('Browser “term…')
+  expect(cut('Browser term-inal', 14)).toBe('Browser term…')
+  expect(cut('Browser - terminal', 15)).toBe('Browser - term…')
+})
+
+it('keeps to whole words for a name that is told apart from another', () => {
+  const names = ['Explain the discount rules on the receipt', 'Explain the refund']
+  const differs = whereNamesDiffer(names)
+  expect(cut(names[0]!, 24, differs[0])).toBe('Explain the discount…')
+  // The plain ending already tells these two apart at this width, and a quarter of the row is empty.
+  const long = ['Explain cart internationalisation', 'Explain search']
+  expect(cut(long[0]!, 20, whereNamesDiffer(long)[0])).toBe('Explain cart…')
+})
+
 it('cuts inside a word only when not one word fits, and never inside a letter', () => {
   expect(cut('Internationalisation', 8)).toBe('Interna…')
   expect(cut('👩‍👩‍👧 family', 1)).toBe('…')
