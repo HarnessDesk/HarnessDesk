@@ -616,7 +616,7 @@ it('counts a switched conversation once as staying and archives only the ordinar
   act(() => questionButton('Cancel', removal).click())
   await act(async () => row('Archive sessions…').click())
   expect(archiveQuestion().textContent).toContain('Archive 1 session?')
-  expect(archiveQuestion().textContent).toContain('1 linked conversation stays.')
+  expect(archiveQuestion().textContent).toContain('1 chat that changed agents stays.')
   await act(async () => questionButton('Archive').click())
   expect(request.mock.calls.filter(([method]) => method === 'session/archive'))
     .toEqual([['session/archive', { sessionId: loose.id, runtime: loose.runtime, archived: true }]])

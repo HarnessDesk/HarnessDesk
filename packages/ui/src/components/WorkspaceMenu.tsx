@@ -310,7 +310,7 @@ const WorkspaceRows = ({
           goingPinned > 0 && (now.length === 1 ? 'It is pinned.' : `${goingPinned} of them ${goingPinned === 1 ? 'is' : 'are'} pinned.`),
           remove ? waiting > 0 && `${waiting} in a Team or still working ${waiting === 1 ? 'stays' : 'stay'}.`
             : held > 0 && `${held} in a Team or still working ${held === 1 ? 'stays' : 'stay'}.`,
-          !remove && linked > 0 && (linked === 1 ? '1 linked conversation stays.' : `${linked} linked conversations stay.`),
+          !remove && linked > 0 && (linked === 1 ? '1 chat that changed agents stays.' : `${linked} chats that changed agents stay.`),
           now.some((summary) => summary.worktree?.state === 'present') && 'Their worktrees go as Settings › Archive says.',
           !blocked && kept.length > 0 && stayingChats(snapshot, kept)].filter(Boolean).join(' ')}
         </MenuNote>}
