@@ -1603,10 +1603,17 @@ export interface DecidedAsk { readonly turn: PhoneApprovalTurn; readonly turnId?
 /** How many answered approvals a thread shows. */
 const SHOW_DECISIONS = 20
 
-/** The turn something was asked in: the one the agent named, else the last that had started by then; -1 for neither. */
+/**
+ * The turn something was asked in: the one the agent named, else the last that had started by then; -1 for neither. Of
+ * several of one name it is the last that had started by then.
+ */
 const askedIn = (turns: readonly Turn[], turnId: string | undefined, when: number | undefined): number => {
-  const named = turnId === undefined ? -1 : turns.findLastIndex(turn => String(turn.id) === turnId)
-  return named >= 0 || when === undefined ? named : turns.findLastIndex(turn => typeof turn.startedAt === 'number' && turn.startedAt <= when)
+  const begun = (turn: Turn): boolean => typeof turn.startedAt === 'number' && when !== undefined && turn.startedAt <= when
+  const named = (turn: Turn): boolean => turnId !== undefined && String(turn.id) === turnId
+  const both = turns.findLastIndex(turn => named(turn) && begun(turn))
+  if (both >= 0) return both
+  const byName = turns.findLastIndex(named)
+  return byName >= 0 ? byName : turns.findLastIndex(begun)
 }
 
 /**
@@ -1620,10 +1627,16 @@ const placeAsks = (turns: readonly Turn[], first: number, decided: readonly Deci
   }
   const asked = (ask: DecidedAsk): number => ask.turn.requestedAt ?? ask.turn.decidedAt ?? 0
   for (const ask of decided) waited(askedIn(turns, ask.turnId, ask.turn.requestedAt), ask.turn.requestedAt, ask.turn.decidedAt)
-  // The call a question was asked through is in the agent's own history too, whatever that names the turn.
-  const calls = new Map(answers.length ? turns.flatMap((turn, index) => turn.items.flatMap(item => item.type === 'toolCall' ? [[String(item.id), index] as const] : [])) : [])
+  // The call a question was asked through is in the agent's own history too, whatever that names the turn. It says which
+  // turn only where one alone holds it: an agent can count its calls anew each turn, and then the turn it was asked in keeps it.
+  const calls = new Map<string, Set<number>>()
+  if (answers.length) for (const [index, turn] of turns.entries()) for (const item of turn.items) {
+    if (item.type === 'toolCall') calls.set(String(item.id), (calls.get(String(item.id)) ?? new Set()).add(index))
+  }
   for (const one of answers) {
-    const index = calls.get(one.itemId ?? '') ?? calls.get(one.itemId?.replace(/#q\d+$/, '') ?? '') ?? askedIn(turns, one.turnId, one.requestedAt)
+    const holders = [...calls.get(one.itemId ?? '') ?? calls.get(one.itemId?.replace(/#q\d+$/, '') ?? '') ?? []]
+    const known = one.turnId !== undefined && turns.some(turn => String(turn.id) === one.turnId)
+    const index = holders.length === 1 && !known ? holders[0]! : askedIn(turns, one.turnId, one.requestedAt)
     questions.set(index, [...questions.get(index) ?? [], one])
     waited(index, one.requestedAt, one.decidedAt)
   }

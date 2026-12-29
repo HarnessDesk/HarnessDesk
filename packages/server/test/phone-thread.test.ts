@@ -880,6 +880,33 @@ test('an answer that may hold a secret is never shown', () => {
   assert.equal(said({ question: 'Which color?', options: ['Blue'] }, 'correct horse'), 'You gave no answer.')
 })
 
+test('an answer stands in the turn it was given in, though the agent counts its calls anew each turn', () => {
+  const asks = (question: string) => askCall([{ question, options: ['Blue', 'Green'] }])
+  const turn = (name: string, startedAt: number | undefined, items: AgentItem[]) => ({ id: turnId(name), status: 'completed', ...(startedAt !== undefined ? { startedAt } : {}), items }) as Turn
+  const chat = (turns: Turn[], kept: AnsweredQuestion[]) => stepsOf(buildThread({
+    id, running: false, project: null, pending: [], decided: [], answers: kept,
+    session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true, turns } as Session,
+  }, { home: null, seat: 'Agent' })).map(step => [step.title, step.detail])
+  const answer = (question: string, chosen: string, name: string | undefined, at: number): AnsweredQuestion =>
+    ({ ...(name ? { turnId: name } : {}), itemId: 'ask-call', requestedAt: at, decidedAt: at + 5, asked: [{ question, answer: `You chose: ${chosen}` }] })
+  const wall = answer('Which wall?', 'Blue', 'one', 1_010), door = answer('Which door?', 'Green', 'two', 2_010)
+  const both = [['Asked: Which wall?', 'You chose: Blue'], ['Asked: Which door?', 'You chose: Green']]
+  const turns = [turn('one', 1_000, [told('Go'), asks('Which wall?')]), turn('two', 2_000, [told('On'), asks('Which door?')])]
+  assert.deepEqual(chat(turns, [wall, door]), both)
+  // The second was never answered: the first one's answer is not its answer.
+  assert.deepEqual(chat(turns, [wall]), [['Asked: Which wall?', 'You chose: Blue'], ['Asked: Which door?', undefined]])
+  // An agent's history can name its turns otherwise, or all alike: then the time says which.
+  assert.deepEqual(chat(turns, [{ ...wall, turnId: 'x' }, { ...door, turnId: 'y' }]), both)
+  assert.deepEqual(chat(turns.map(one => ({ ...one, id: turnId('same') })), [{ ...wall, turnId: 'same' }, { ...door, turnId: 'same' }]), both)
+  // With neither a name nor a time an answer is left out rather than given to the wrong question.
+  const bare = turns.map(({ startedAt: _, ...one }) => one)
+  assert.deepEqual(chat(bare, [{ ...wall, turnId: 'x' }]), [['Asked: Which wall?', undefined], ['Asked: Which door?', undefined]])
+  // Where one turn alone holds the call, that is the one.
+  assert.deepEqual(chat([bare[0]!, turn('two', undefined, [told('On'), used('edit')])], [{ ...wall, turnId: 'x' }])[0], both[0])
+  // The turn it names is the one, though the step is in another: it gets a step of its own there.
+  assert.deepEqual(chat([turns[0]!, turn('two', 2_000, [told('On'), used('edit', 2_001)])], [door]), [['Asked: Which wall?', undefined], ['Edit', undefined], ['Asked: Which door?', 'You chose: Green']])
+})
+
 test('a question nobody answered says what was asked and no choice', () => {
   const call = askCall([{ question: 'Which color?', options: ['Blue', 'Green'] }])
   const steps = (item: AgentItem, over: Parameters<typeof askedThread>[3] = {}, turn: Partial<Turn> = {}) => stepsOf(askedThread([told('Go', 1_000), item, wrote('Done', 52_000)], [], turn, over)).map(step => [step.title, step.detail])
