@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
-import { automaticMutationConfig } from './git-hardening.js'
+import { automaticMutationConfig, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { gitSaid } from './git-reason.js'
 import { samePath, worktreePathWithin } from './path-identity.js'
 import { existsSync, lstat, lstatSync, readdir, readFile, realpath, rename, renameSync, rm, rmdir, rmSync, unlink, writeFileSync } from './plain-fs.js'
@@ -31,6 +31,10 @@ import { assertNoOtherDisk } from './worktree-mounts.js'
  * back: a program that watches it made it again. Then it stays under our name
  * and Git's entry stays locked, and whoever asks is told where it is
  * (`WorktreeAsideError`, `setAsideOf`), until it can go back.
+ *
+ * Some removals are one half of something else: the main checkout takes the
+ * worktree's branch (`First`). That half can fail, so it comes while the folder
+ * still has its first name and all that is in it.
  */
 
 const run = promisify(execFile)
@@ -74,6 +78,41 @@ const present = (path: string): Promise<boolean> => lstat(path).then(() => true,
 const isWhole = async (entry: string): Promise<boolean> =>
   (await Promise.all(['gitdir', 'HEAD', 'commondir'].map(name => present(join(entry, name))))).every(Boolean)
 
+/**
+ * What has to succeed before the worktree may go, and needs its branch free:
+ * Git has a branch checked out in one place only. While `work` runs the
+ * worktree is on the same commit and no branch. Where it throws, or anything
+ * after it, the folder goes back whole and gets its branch again, unless that
+ * is checked out elsewhere by then. So it does after a start, when the desk
+ * ended in the middle (`settleUnjudged`).
+ */
+export interface First { readonly branch: string; readonly work: (moved: Checkout) => Promise<void> }
+
+/** The branch a worktree gave up for that, in its entry until it is settled. */
+const LENT = 'harnessdesk-branch'
+const inEntry = async ({ folder, entry }: Checkout, ...args: string[]): Promise<string> =>
+  (await run('git', ['-C', entry, `--git-dir=${entry}`, `--work-tree=${folder}`, ...HARDENED_GIT_CONFIG, ...args], { timeout: 30_000 })).stdout.trim()
+
+const lendBranch = async (at: Checkout, branch: string): Promise<void> => {
+  writeFileSync(join(at.entry, LENT), `refs/heads/${branch}\n`)
+  await inEntry(at, 'update-ref', '--no-deref', 'HEAD', await inEntry(at, 'rev-parse', 'HEAD'))
+}
+
+/** Never throws: without its branch the worktree is on the branch's commit, and nothing of it is lost. `cutOff`: the desk that lent it ended. */
+const takeBranchBack = async (at: Checkout, cutOff: boolean): Promise<void> => {
+  const ref = (await readFile(join(at.entry, LENT), 'utf8').catch(() => '')).trim()
+  if (!ref) return
+  try {
+    // The Git that switches the main checkout can outlive the desk that asked for it.
+    if (cutOff && existsSync(join(dirname(dirname(at.entry)), 'index.lock'))) return
+    const [tip, ...held] = (await inEntry(at, 'for-each-ref', '--format=%(objectname) %(worktreepath)', ref)).split(' ')
+    // A branch that moved would make every file of the difference look like an edit.
+    if (!held.join(' ') && tip === await inEntry(at, 'rev-parse', 'HEAD')) await inEntry(at, 'symbolic-ref', 'HEAD', ref)
+  } catch { /* It stays on the commit. */ } finally {
+    await rm(join(at.entry, LENT), { force: true }).catch(() => {})
+  }
+}
+
 /** The look that decides, at a folder nobody can reach by its own path. It throws when anything of the person's is in it, or it cannot tell. */
 export type LastLook = (moved: Checkout) => Promise<void>
 
@@ -81,13 +120,13 @@ export type LastLook = (moved: Checkout) => Promise<void>
  * Prepares the removal of the worktree at `path`, a canonical path in our own
  * folder, and answers with what does it. What asks Git about the project comes
  * here. `look` decides, `ready` is asked with nothing between it and each
- * rename. `locked` is for a checkout we locked ourselves.
+ * rename, and between it and `first`. `locked` is for a checkout we locked ourselves.
  */
-export const prepareRemoval = async (main: string, path: string, locked = false): Promise<(look: LastLook, ready?: () => void) => Promise<void>> => {
+export const prepareRemoval = async (main: string, path: string, locked = false): Promise<(look: LastLook, ready?: () => void, first?: First) => Promise<void>> => {
   const { entry } = await worktreeEntryOf(path)
   const args = ['worktree', 'remove', '--force', ...(locked ? ['--force'] : []), path]
   const command = ['-C', main, ...await automaticMutationConfig(main, args), ...args]
-  return (look, ready) => whileRemoving(path, () => removePrepared({ path, entry, command, locked, look, ready }))
+  return (look, ready, first) => whileRemoving(path, () => removePrepared({ path, entry, command, locked, look, ready, first }))
 }
 
 /**
@@ -123,14 +162,15 @@ export const removalAt = (folder: string): Promise<void> | null => {
   return null
 }
 
-const removePrepared = async ({ path, entry, command, locked, look, ready }: {
-  readonly path: string; readonly entry: string; readonly command: readonly string[]; readonly locked: boolean; readonly look: LastLook; readonly ready?: (() => void) | undefined
+const removePrepared = async ({ path, entry, command, locked, look, ready, first }: {
+  readonly path: string; readonly entry: string; readonly command: readonly string[]; readonly locked: boolean; readonly look: LastLook; readonly ready?: (() => void) | undefined; readonly first?: First | undefined
 }): Promise<void> => {
   if (!locked && existsSync(join(entry, 'locked'))) throw new Error(`Git has the worktree at ${path} locked, so nothing was deleted. Unlock it first.`)
   const random = randomBytes(8).toString('hex')
   const checking = join(dirname(path), `.hd-checking-${random}-${basename(path)}`), aside = join(dirname(path), `.hd-removing-${random}-${basename(path)}`)
   /** Back to its own path, or an error that says where it is. */
   const back = async (from: string, error: unknown): Promise<void> => {
+    await takeBranchBack({ folder: from, entry }, false)
     try { await putBack(from, path, locked ? null : entry) } catch (failure) {
       throw new WorktreeAsideError(path, from, failure, error instanceof Error ? error.message : String(error))
     }
@@ -138,8 +178,14 @@ const removePrepared = async ({ path, entry, command, locked, look, ready }: {
   const judgeAndForget = async (): Promise<void> => {
     try {
       if (!locked) lock(entry)
-      await look({ folder: checking, entry })
+      const moved = { folder: checking, entry }
+      await look(moved)
       ready?.()
+      if (first) {
+        await lendBranch(moved, first.branch)
+        await first.work(moved)
+        ready?.()
+      }
       renameSync(checking, aside)
       await unlock(entry)
     } catch (error) {
@@ -314,6 +360,7 @@ const settle = async (aside: string, path: string, judged: boolean): Promise<'re
   }
   const back = join(entry, 'gitdir'), named = dirname(gitLink(back, await readFile(back, 'utf8')))
   if (!samePath(named, path) && !samePath(named, aside)) return null
+  await takeBranchBack({ folder: aside, entry }, true)
   await putBack(aside, path, entry)
   if (!samePath(named, path)) writeFileSync(back, `${join(path, '.git')}\n`)
   return 'restored'
@@ -324,6 +371,7 @@ const settleUnjudged = async (aside: string, path: string): Promise<'restored' |
   const file = join(aside, '.git')
   const link = await readFile(file, 'utf8').then(text => gitLink(file, text), () => null)
   const entry = link && basename(dirname(link)) === 'worktrees' ? link : null
+  if (entry) await takeBranchBack({ folder: aside, entry }, true)
   await putBack(aside, path, entry && await present(entry) ? entry : null)
   if (!entry || !await isWhole(entry)) return null
   const back = join(entry, 'gitdir')

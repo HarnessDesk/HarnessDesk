@@ -9771,8 +9771,8 @@ export class AppStore {
     const folder = home.root.split('/').filter(Boolean).at(-1) ?? home.root
     this.resultNotice(
       'info',
-      `${home.from ? `${folder} switched from ${home.from} to ${home.branch}.` : `${folder} is on ${home.branch} now.`} ` +
-        'The worktree folder is gone; the branch keeps every commit.',
+      `${home.from ? `${folder} switched from ${home.from} to ${home.branch}.` : `${folder} is on ${home.branch} now.`}` +
+        (home.stays ? '' : ' The worktree folder is gone; the branch keeps every commit.'),
     )
     if (home.warning) this.resultNotice('warning', home.warning)
     // A worktree opened as the workspace went with its folder.

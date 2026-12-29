@@ -3704,15 +3704,17 @@ conversation exists the choice is a fact, the header's git control states it,
 and the composer control is gone, so the two never say the same thing.
 
 The way back is a checkout, not a merge. `worktree/bringHome` checks the
-worktree's branch out in the main checkout and removes the worktree. Git will
-not check out a branch two trees hold, so the order is forced: uncommitted work
-is refused rather than discarded. What Git would refuse the switch for is asked
-before anything goes, Git itself included, which tries the switch on a copy of
-its index: the folder used to be taken first and made again after Git's no, and
-everything Git ignores in it was lost for a move that never happened. A checkout
-that still fails puts the worktree back from its branch — naming what git ignores there, which `git status` never
-counted and the removal took — or, when git will not allow even that, says the
-folder is gone rather than claiming it stayed. Only worktrees HarnessDesk made,
+worktree's branch out in the main checkout and removes the worktree, whose
+uncommitted work is refused rather than discarded. What Git would refuse the
+switch for is asked before anything moves, Git itself included, which tries the
+switch on a copy of its index. That cannot know everything (a filter that fails,
+a full disk), and what Git ignores in the folder exists nowhere else: the folder
+used to be taken first and made again from its branch after Git's no, without
+its `.env` and its databases. Git does not check out a branch two trees hold, but
+it only asks that the other tree is on no branch, not that it is gone. So the
+folder is set aside and gives up its branch, the main checkout is switched, and
+only then does the folder go. Where the switch fails, or the desk ends in the
+middle, the same folder is put back. Only worktrees HarnessDesk made,
 of a repository opened here, are moved, as only they are removed. A
 conversation cannot change folders, so the one that lived there is carried to
 the main checkout by a hand-off. A send whose agent fails to start keeps the

@@ -235,7 +235,7 @@ test('a yes to the commits does not take a submodule along', async () => {
   await git(path, 'update-ref', 'refs/worktree/kept', (await git(repo, 'commit-tree', '-m', 'Set aside', 'HEAD^{tree}')).trim())
   const held = await inventoryOf(repo, path, state)
   assert.equal(held.commits?.length, 1)
-  await assert.rejects(remove(repo, path, true, held.stateId, state), /contains submodules, so nothing was deleted/)
+  await assert.rejects(remove(repo, path, true, held.stateId, state), /contains submodules, so nothing was deleted\. To delete it, archive its conversation and choose Discard worktree there\./)
   assert.equal(await gone(path), false)
 })
 
