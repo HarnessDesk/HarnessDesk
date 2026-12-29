@@ -1,6 +1,6 @@
 import { pendingFlowCards, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
-import { cutTurn, QUIT_HELD } from './cut-turn.js'
+import { cutTurn, LATE_HELD, QUIT_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
@@ -1700,21 +1700,7 @@ export class Host {
       if (!this.#runtimeFolds.has(recordKey(record))) this.#invalidateTranscriptCache(record)
       this.#rootsJudge.judge(record)
     })
-    this.registry.onQueueChanged((record, previous) => {
-      const { byReplies: _, ...queue } = record.queue
-      if (this.#disposed || ![queue, previous].some(one => one.status === 'paused' || one.messages.some(message => message.held))) return
-      // Dispatch admissions belong to the original process. Only replies from the person can be kept.
-      const messages = queue.messages.filter(message => message.person && message.state === 'queued' &&
-        !message.fixed && !this.registry.queuedAdmission(record, message.id))
-      const held = messages.flatMap(({ id }) => {
-        const hold = this.registry.queuedHold(record, id)
-        return hold ? [{ id, ...(hold.sender === undefined ? {} : { sender: hold.sender }) }] : []
-      })
-      // A held reply is kept while an older one still goes. After a restart they all wait for the person.
-      const reason = messages.find(message => message.held)?.held
-      try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...queue, messages, ...(queue.status === 'waiting' && reason ? { status: 'paused', reason } : {}) }, held) }
-      catch { this.#logger.warn('a paused reply could not be saved') }
-    })
+    this.registry.onQueueChanged(record => this.#saveReplies(record))
     this.registry.onHandleRetired((record, hadTasks) => {
       if (this.#disposed) return
       this.#quietRuns.detach(sessionKey(record.runtime, record.session.id))
@@ -4438,7 +4424,7 @@ export class Host {
     await this.#names.load()
     await this.#lastPicks.load()
     if (this.#disposed) return
-    await this.#restorePausedReplies()
+    await this.#restoreReplies()
     if (this.#disposed) return
     for (const state of this.#team.states()) this.#indexTeam(state)
     this.#sessionIndexSeed = this.#sessionIndex.seed(this.#state.directory, {
@@ -4536,6 +4522,8 @@ export class Host {
     })().catch(resumeFailed)
     if ((this.options.catalogRefreshMs ?? 1) > 0) this.#catalogs.start()
     this.#startIdleReaper()
+    // What was set for later before this start goes at its time from here on, now that an agent can be asked.
+    this.#armSendLater()
     this.onDispose(() => this.#closeLead())
     await this.#features.initialize()
     // Behind everything else, so that no start waits for git.
@@ -5362,13 +5350,50 @@ export class Host {
     return this.#shutdown
   }
 
+  /** Each kept queue as it was last written: nothing is written twice. Empty where a write failed, so the next change or the quit tries again. */
+  readonly #savedReplies = new WeakMap<SessionRecord, string>()
+
   /**
-   * A quit holds the person's replies that wait behind a turn, as their Stop does: a held reply is saved (`onQueueChanged`),
+   * Keeps on disk what waits in a queue that is held or has a message set for later, at each change of it. Only the person's
+   * own replies: dispatch admissions belong to the process that gave them. One already with the agent may have arrived, so
+   * it is taken off before it is handed over (`#handedOver`), and a crash after that cannot send it again.
+   */
+  #saveReplies(record: SessionRecord): void {
+    if (this.#disposed) return
+    const { byReplies: _, ...queue } = record.queue, saved = this.#savedReplies.get(record)
+    const keeps = queue.status === 'paused' || queue.messages.some(message => message.held || message.sendAt !== undefined)
+    if (!keeps && saved === undefined) return
+    const messages = (keeps ? queue.messages : []).flatMap((message): QueuedMessage[] =>
+      !message.person || message.fixed || this.registry.queuedAdmission(record, message.id) ||
+        (message.state === 'sending' && this.#handedOver.has(message.id)) ? [] : [{ ...message, state: 'queued' }])
+    const held = messages.flatMap(({ id }) => {
+      const hold = this.registry.queuedHold(record, id)
+      return hold ? [{ id, ...(hold.sender === undefined ? {} : { sender: hold.sender }) }] : []
+    })
+    // A held reply is kept while an older one still goes. After a restart they all wait for the person.
+    const reason = messages.find(message => message.held)?.held
+    const kept = { ...queue, messages, ...(queue.status === 'waiting' && reason ? { status: 'paused' as const, reason } : {}) }
+    // `rev` stands for the words and what they carry: it counts every change of them.
+    const now = messages.length === 0 ? undefined
+      : JSON.stringify([kept.status, kept.reason, kept.unconfirmedSend, held, messages.map(one => [one.id, one.rev, one.sendAt, one.held])])
+    if (now === saved) return
+    try {
+      this.#sessionIndex.saveReplies(record.runtime, record.session.id, kept, held)
+      if (now === undefined) this.#savedReplies.delete(record)
+      else this.#savedReplies.set(record, now)
+    } catch {
+      this.#savedReplies.set(record, '')
+      this.#logger.warn('a waiting reply could not be saved')
+    }
+  }
+
+  /**
+   * A quit holds the person's replies that wait behind a turn, as their Stop does: a held reply is saved (`#saveReplies`),
    * comes back with its chat and goes only when they say so. Asked first, while a change to a queue is still heard. A reply
    * picked up and not yet with the agent waits again: once this desk is disposed, nothing more is handed over. One the
    * person said Send now for has no later time any more. Where the agent refused a message, its reason stays: it says more
-   * than the quit does. One write for all of them, and none where nothing changes, so a busy database holds the quit up
-   * once at most, and a write that fails never stops it.
+   * than the quit does. A queue with only messages set for later is saved as it is. One write for all of them, and none
+   * where nothing changes, so a busy database holds the quit up once at most, and a write that fails never stops it.
    */
   #keepWaitingReplies(): void {
     const now = Date.now(), changes = this.registry.all().flatMap(record => {
@@ -5379,7 +5404,7 @@ export class Host {
         return { ...(one.id === asked && one.sendAt !== undefined ? revisedQueued(untimed) : one), state: 'queued' }
       })
       const due = messages.filter(one => one.state === 'queued' && isDueQueued(one, now)), pauses = record.queue.status === 'waiting' && due.length > 0
-      return pauses || messages.some((one, at) => one !== record.queue.messages[at])
+      return pauses || this.#savedReplies.get(record) === '' || messages.some((one, at) => one !== record.queue.messages[at])
         ? [{ record, messages, reason: pauses ? due.find(one => one.held)?.held ?? QUIT_HELD : null }] : []
     })
     if (changes.length === 0) return
@@ -15085,8 +15110,12 @@ export class Host {
     return `q-${Date.now().toString(36)}-${this.#queuedCounter}`
   }
 
-  async #restorePausedReplies(): Promise<void> {
-    for (const { runtime, id, queue, held } of this.#sessionIndex.pausedReplies()) {
+  /**
+   * What was waiting as the desk ended. A held queue comes back held. A message set for later goes on waiting for its time,
+   * and one whose time has passed meanwhile holds the queue: only the person can say that it is still wanted.
+   */
+  async #restoreReplies(): Promise<void> {
+    for (const { runtime, id, queue, held } of this.#sessionIndex.savedReplies()) {
       if (!this.#runtimes.has(runtime) || this.#sessionIndex.isRemoved(runtime, id)) continue
       await this.#prepareReopenTranscript(runtime, id)
       if (this.#disposed) return
@@ -15098,6 +15127,8 @@ export class Host {
       if (record && record.queue.messages.length === 0 && record.queue.status === 'waiting') {
         record.queue = queue
         this.registry.holdRestored(record, held)
+        const now = Date.now(), due = queue.messages.find(message => isDueQueued(message, now))
+        if (due && queue.status === 'waiting') this.registry.pauseQueue(record, due.sendAt === undefined ? QUIT_HELD : LATE_HELD)
       }
     }
   }
@@ -15119,8 +15150,8 @@ export class Host {
 
   /**
    * Messages timed to send later. One alarm for the host, at the earliest
-   * waiting time (`SendLaterAlarm`); it lives in memory with the queue, so a
-   * timed message is sent only while the host is running.
+   * waiting time (`SendLaterAlarm`); a timed message is sent only while the
+   * host is running, and the next start sets the alarm again for what is kept.
    */
   readonly #sendLater = new SendLaterAlarm(() => {
     this.#sendLaterRang()
@@ -15515,6 +15546,7 @@ export class Host {
           this.registry.queuedHold(record, id)?.(true)
           dispatched = true
           this.#handedOver.add(id)
+          this.#saveReplies(record)
           await live.steer(sending.input, { joinOnly: true })
           steered = true
         }
@@ -15670,6 +15702,7 @@ export class Host {
           releaseSend = pending.release
           sendStarted = true
           this.#handedOver.add(sending.id)
+          this.#saveReplies(record)
           const turn = await this.#sendWithPersonMarker(record, current, sending.input, this.registry.queuedPersonSeat(record, sending.id) ?? null, handoff)
           accepted = turn
           pending.accepted(turn)

@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict'
+import { cpSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { test, type TestContext } from 'node:test'
+
+import { recordDeskInput, runtimeId, sessionId, type GoalView, type Session, type SessionQueue, type UserContent, type WrapPreview } from '@harnessdesk/protocol'
+
+import type { SessionRecord } from '../src/registry.js'
+import { makeRepo } from './fixtures/evidence-desk.js'
+import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
+import { halt, start, stop, until, type Harness } from './fixtures/harness.js'
+import { tempDir } from './scratch.js'
+
+/**
+ * What a person left waiting, over a real end of the desk and a real start on the same home. A quit is `halt`; a crash is
+ * the home as it lies on the disk at that moment, with the desk that wrote it gone (`crashed`).
+ */
+
+const LATE = 'The time to send passed while HarnessDesk was closed.'
+const HOUR = 60 * 60_000
+const PICTURE: UserContent = { type: 'image', url: `data:image/png;base64,${'iVBORw0KGgo'.repeat(40)}`, name: 'plan.png' }
+
+const wordsOf = (input: readonly UserContent[]): string => input.map(part => part.type === 'text' ? part.text : '').join('')
+const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
+
+/** A desk with one chat, whose agent answers at once unless told to `work` on. Everything it was given is in `sent`. */
+const desk = async (t: TestContext, at?: string, chat?: string, folder?: string) => {
+  const runtime = new FakeRuntime(), sent: string[] = [], does = { work: false }
+  runtime.onSend = (live, words) => { sent.push(words); if (!does.work) live.finish() }
+  const harness = await start({ catalogRefreshMs: 0 }, at, runtime)
+  let ended = false
+  t.after(async () => { if (!ended) await stop(harness) })
+  const id = chat ?? String((await harness.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: folder ?? harness.stateDir } })).id)
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(id) }
+  const record = (): SessionRecord => harness.host.registry.get(FAKE_RUNTIME_ID, address.sessionId)!
+  return {
+    ...harness, harness, address, sent, does, record,
+    live: () => record().live as FakeSession,
+    queue: (): SessionQueue | undefined => harness.host.registry.queues().find(one => String(one.sessionId) === id)?.queue,
+    waits: (): string[] => (harness.host.registry.get(FAKE_RUNTIME_ID, address.sessionId)?.queue.messages ?? []).map(message => wordsOf(message.input)),
+    later: async (words: string, sendAt: number, more: readonly UserContent[] = []): Promise<string> =>
+      (await harness.host.call('turn/queue', { ...address, sendAt, input: [{ type: 'text', text: words }, ...more] })).queuedId!,
+    say: (words: string) => harness.host.call('turn/queue', { ...address, input: [{ type: 'text', text: words }] }),
+    now: (message: string) => harness.host.call('turn/queue/now', { ...address, id: message }),
+    end: async (): Promise<void> => { ended = true; await halt(harness) },
+  }
+}
+type Desk = Awaited<ReturnType<typeof desk>>
+
+/** Quits, and opens the app again on the same home. */
+const again = async (t: TestContext, one: Desk): Promise<Desk> => {
+  await one.end()
+  return desk(t, one.stateDir, String(one.address.sessionId))
+}
+
+/** The home as a crash leaves it now. The lock names the process that wrote it, and that one would be gone. */
+const crashed = (one: Harness): string => {
+  const home = join(tempDir('hd-crashed-'), 'home')
+  cpSync(one.stateDir, home, { recursive: true })
+  rmSync(join(home, 'desk-writer.lock'), { recursive: true, force: true })
+  return home
+}
+
+/** The wall clock moves on to `at`, for every desk here: an hour passes at once. */
+const clockAt = (t: TestContext, at: number): void => {
+  const clock = Date.now, ahead = at - clock()
+  Date.now = () => clock() + ahead
+  t.after(() => { Date.now = clock })
+}
+/** Its alarm looks at the clock, as it does once a minute and at every change of a queue. */
+const looks = async (one: Desk): Promise<void> => {
+  await one.host.call('turn/queue/move', { ...one.address, id: one.record().queue.messages[0]!.id, to: 0 })
+}
+const afterCrash = (t: TestContext, home: string, one: Desk): Promise<Desk> => desk(t, home, String(one.address.sessionId))
+
+test('a message set for later is there after a quit with its time, words and picture, and goes once at its time', async t => {
+  const first = await desk(t)
+  const sendAt = Date.now() + 6_000
+  await first.later('look at the plan', sendAt, [PICTURE])
+  const before = first.queue()
+  assert.deepEqual(before?.messages.map(message => message.input), [recordDeskInput([{ type: 'text', text: 'look at the plan' }, PICTURE])])
+  const second = await again(t, first)
+  assert.deepEqual(second.queue(), before)
+  assert.equal(second.host.sendLaterAt, sendAt, 'the alarm is set for it')
+  assert.equal(second.host.workInProgress(), 0, 'and it is no work until then')
+  await pause(Math.max(0, sendAt - Date.now() - 500))
+  assert.deepEqual(second.sent, [], 'never before its time')
+  await until(() => second.sent.length > 0 && second.queue() === undefined)
+  assert.ok(Date.now() >= sendAt)
+  assert.deepEqual(second.sent, ['look at the plan'])
+  const said = second.record().session.turns.flatMap(turn => turn.items).find(item => item.type === 'userMessage')
+  assert.deepEqual(said?.type === 'userMessage' && said.content, before?.messages[0]?.input, 'the picture went with it')
+  const third = await again(t, second)
+  await pause(200)
+  assert.deepEqual([third.queue(), third.host.sendLaterAt, third.sent], [undefined, null, []], 'what went is not there again')
+})
+
+test('one whose time passed while the app was closed is held and says why, also after a second start', async t => {
+  const first = await desk(t)
+  const sendAt = Date.now() + HOUR
+  await first.later('while closed', sendAt)
+  await first.end()
+  clockAt(t, sendAt)
+  let next = await desk(t, first.stateDir, String(first.address.sessionId))
+  for (const round of ['first', 'second']) {
+    assert.deepEqual([next.queue()?.status, next.queue()?.reason, next.waits()], ['paused', LATE, ['while closed']], round)
+    await looks(next)
+    await pause(100)
+    assert.deepEqual([next.sent, next.host.sendLaterAt, next.host.workInProgress()], [[], null, 0], 'it does not go by itself')
+    if (round === 'first') next = await again(t, next)
+  }
+  const { id } = next.queue()!.messages[0]!
+  await next.host.call('turn/queue/update', { ...next.address, id, input: [{ type: 'text', text: 'said better' }] })
+  assert.deepEqual([next.queue()?.status, next.waits()], ['paused', ['said better']])
+  await next.now(id)
+  await until(() => next.queue() === undefined)
+  assert.deepEqual(next.sent, ['said better'])
+})
+
+test('a held one whose time passed can be removed, and stays gone', async t => {
+  const first = await desk(t)
+  const sendAt = Date.now() + HOUR, id = await first.later('while closed', sendAt)
+  await first.end()
+  clockAt(t, sendAt + 1)
+  const second = await desk(t, first.stateDir, String(first.address.sessionId))
+  await second.host.call('turn/queue/cancel', { ...second.address, id })
+  assert.equal(second.queue(), undefined)
+  assert.deepEqual((await again(t, second)).waits(), [])
+})
+
+test('of two set for later the one whose time passed holds the other too, until the person lets them go on', async t => {
+  const first = await desk(t)
+  const nine = Date.now() + HOUR, ten = nine + HOUR
+  const passed = await first.later('for nine', nine)
+  await first.later('for ten', ten)
+  await first.end()
+  clockAt(t, nine + 1)
+  const second = await desk(t, first.stateDir, String(first.address.sessionId))
+  assert.deepEqual([second.queue()?.status, second.queue()?.reason, second.waits()], ['paused', LATE, ['for nine', 'for ten']])
+  await second.now(passed)
+  assert.deepEqual([second.sent, second.queue()?.status, second.queue()?.messages[0]?.sendAt], [['for nine'], 'waiting', ten])
+  clockAt(t, ten)
+  await looks(second)
+  await until(() => second.sent.length === 2)
+  assert.deepEqual(second.sent, ['for nine', 'for ten'])
+})
+
+test('edited, moved and taken back, the messages set for later are kept as they are now', async t => {
+  const first = await desk(t)
+  const at = Date.now() + HOUR
+  const one = await first.later('one', at), two = await first.later('two', at + 1), three = await first.later('three', at + 2)
+  await first.host.call('turn/queue/update', { ...first.address, id: one, input: [{ type: 'text', text: 'one, edited' }] })
+  await first.host.call('turn/queue/move', { ...first.address, id: three, to: 0 })
+  await first.host.call('turn/queue/cancel', { ...first.address, id: two })
+  const before = first.queue()
+  assert.deepEqual(first.waits(), ['three', 'one, edited'])
+  for (const next of [await afterCrash(t, crashed(first), first), await again(t, first)]) {
+    assert.deepEqual(next.queue(), before)
+    assert.equal(next.host.sendLaterAt, at)
+  }
+})
+
+test('a crash keeps a message set for later, from the moment it is set', async t => {
+  const first = await desk(t)
+  const sendAt = Date.now() + HOUR
+  await first.later('for tomorrow', sendAt)
+  const next = await afterCrash(t, crashed(first), first)
+  assert.deepEqual([next.queue()?.status, next.waits(), next.host.sendLaterAt], ['waiting', ['for tomorrow'], sendAt])
+})
+
+test('a crash as a message set for later goes out never sends it a second time', async t => {
+  const first = await desk(t)
+  const sendAt = Date.now() + HOUR, homes: Record<string, string> = {}
+  // Sent early, so its time is still ahead when the desk opens again: the one case that could go twice by itself.
+  const id = await first.later('only once', sendAt)
+  const live = first.live(), send = live.send.bind(live)
+  live.send = async (...args) => { homes['with the agent'] = crashed(first); const turn = await send(...args); homes['taken by the agent'] = crashed(first); return turn }
+  await first.now(id)
+  homes['after it went'] = crashed(first)
+  assert.deepEqual(first.sent, ['only once'])
+  // Added to a turn that runs, it goes by another way.
+  first.does.work = true
+  await first.say('something long')
+  const steer = live.steer.bind(live), added = await first.later('only once', sendAt)
+  live.steer = async (...args) => { homes['on its way into the turn'] = crashed(first); await steer(...args) }
+  await first.now(added)
+  homes['once it was in the turn'] = crashed(first)
+  const opened: Desk[] = []
+  for (const [when, home] of Object.entries(homes)) {
+    const next = await afterCrash(t, home, first)
+    assert.deepEqual(next.waits(), [], when)
+    opened.push(next)
+  }
+  assert.deepEqual(opened.map(next => next.host.sendLaterAt), [null, null, null, null, null])
+})
+
+test('a crash after a message was picked up, and before the agent had it, keeps the message, held as its time has passed', async t => {
+  const first = await desk(t)
+  let home: string | undefined
+  const sendAt = Date.now() + HOUR, id = await first.later('at its time', sendAt)
+  // Asked as the message goes: the last thing before it is handed over.
+  first.host.registry.holdQueued(first.record(), () => { home ??= crashed(first) }, id)
+  clockAt(t, sendAt)
+  await looks(first)
+  await until(() => first.sent.length === 1)
+  const next = await afterCrash(t, home!, first)
+  assert.deepEqual([next.queue()?.status, next.queue()?.reason, next.waits(), next.sent], ['paused', LATE, ['at its time'], []])
+})
+
+test('what could not be written at once is written as the desk quits', async t => {
+  const first = await desk(t)
+  const sendAt = Date.now() + HOUR, gone = await first.later('sent early', sendAt)
+  const database = new DatabaseSync(join(first.stateDir, 'sessions.sqlite'))
+  t.after(() => database.close())
+  database.exec('ALTER TABLE paused_replies RENAME TO away')
+  await first.now(gone)
+  await first.later('for later', sendAt)
+  database.exec('ALTER TABLE away RENAME TO paused_replies')
+  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), ['sent early'], 'neither change is on the disk yet')
+  assert.deepEqual((await again(t, first)).waits(), ['for later'])
+})
+
+for (const [what, failure] of [['the agent refused', Object.assign(new Error('Out of allowance.'), { code: 429 })], ['nobody can say arrived', new Error('The line broke.')]] as const) {
+  test(`one that ${what} at its time is kept as it is held then`, async t => {
+    const first = await desk(t)
+    const sendAt = Date.now() + HOUR
+    first.live().sendFailure = failure
+    await first.later('did not go', sendAt)
+    clockAt(t, sendAt)
+    await looks(first)
+    await until(() => first.queue()?.status === 'paused')
+    const before = first.queue()
+    assert.deepEqual([first.waits(), before?.messages[0]?.state], [['did not go'], 'queued'])
+    for (const next of [await afterCrash(t, crashed(first), first), await again(t, first)]) assert.deepEqual(next.queue(), before)
+  })
+}
+
+test('a chat removed with a message set for later keeps it from going, whatever becomes of the chat', async t => {
+  const first = await desk(t)
+  await first.later('not wanted', Date.now() + HOUR)
+  await first.host.call('session/remove', { ...first.address, removed: true })
+  const second = await again(t, first)
+  assert.deepEqual([second.waits(), second.host.sendLaterAt], [[], null])
+  // Opened again much later, from the agent's own list, it does not bring the message back with it.
+  await second.host.call('session/resume', { ...second.address })
+  const third = await again(t, second)
+  assert.deepEqual([third.waits(), third.host.sendLaterAt], [[], null])
+})
+
+test('in the archive a message set for later waits for its time over a restart as it does without one', async t => {
+  const first = await desk(t)
+  const sendAt = Date.now() + HOUR
+  await first.later('from the archive', sendAt)
+  await first.host.call('session/archive', { ...first.address, archived: true })
+  const second = await again(t, first)
+  assert.deepEqual([second.waits(), second.host.sendLaterAt], [['from the archive'], sendAt])
+  clockAt(t, sendAt)
+  await looks(second)
+  await until(() => second.sent.length === 1 || second.queue()?.status === 'paused')
+  assert.deepEqual(second.sent, ['from the archive'])
+})
+
+test('one a device let go before the restart is not sent for it afterwards', async t => {
+  const first = await desk(t)
+  const sendAt = Date.now() + HOUR, id = await first.later('from the phone', sendAt)
+  first.host.registry.holdQueued(first.record(), Object.assign(() => {}, { sender: 'phone-1' }), id)
+  const second = await again(t, first)
+  assert.equal(second.queue()?.status, 'waiting')
+  clockAt(t, sendAt)
+  await looks(second)
+  await until(() => second.queue()?.status === 'paused')
+  assert.match(second.queue()?.reason ?? '', /^A paired device sent this before HarnessDesk restarted/)
+  assert.deepEqual([second.sent, second.waits()], [[], ['from the phone']])
+  await second.now(id)
+  assert.deepEqual(second.sent, ['from the phone'])
+})
+
+test('a seat keeps a message the person set for later, and a Team wrapped meanwhile keeps it from going', async t => {
+  const { dir } = await makeRepo('hd-queue-restart-'), sendAt = Date.now() + HOUR
+  const seated = async (wrap: boolean): Promise<Desk> => {
+    const first = await desk(t, undefined, undefined, dir)
+    const { host } = first
+    await host.call('workspace/open', { path: dir })
+    const { goal } = await host.call('goal/create', { root: dir, sentence: 'Finish the change' }) as GoalView
+    const card = await host.call('team/add', { room: goal.id, title: 'Finish the change' }) as { id: number }
+    await host.call('goal/assign', { goal: goal.id, card: card.id, session: first.address })
+    await until(() => first.record().running.size === 0)
+    await first.later('to the seat', sendAt)
+    if (wrap) {
+      await host.call('team/intent', { room: goal.id, id: card.id, action: 'done' })
+      const choices = { summary: 'Finished.', cards: [{ id: card.id, resolution: 'finished' as const, reason: null }] }
+      for (let tries = 0; ; tries += 1) {
+        const preview = await host.call('goal/preview', { goal: goal.id, choices }) as WrapPreview
+        try { await host.call('goal/wrap', { goal: goal.id, stamp: preview.stamp, choices }); break }
+        catch (error) { if (tries >= 4 || !/changed while you reviewed/.test(String(error))) throw error }
+      }
+    }
+    return again(t, first)
+  }
+  const open = await seated(false), wrapped = await seated(true)
+  clockAt(t, sendAt)
+  await looks(open); await looks(wrapped)
+  await until(() => open.sent.length === 1)
+  assert.deepEqual([open.sent, open.waits()], [['to the seat'], []])
+  await until(() => wrapped.queue()?.status === 'paused')
+  assert.deepEqual([wrapped.sent, wrapped.queue()?.reason, wrapped.waits()], [[], 'This Team is wrapped', ['to the seat']])
+})
+
+test('a chat with a message set for later goes to no other agent, after a restart as before it', async t => {
+  const first = await desk(t)
+  await first.say('hello')
+  await until(() => first.record().running.size === 0)
+  await first.later('for this agent', Date.now() + HOUR)
+  const switched = (one: Desk, attemptId: string): Promise<unknown> => {
+    const other = new FakeRuntime({ id: runtimeId('other'), name: 'Other agent' })
+    one.host.register(other)
+    return one.host.call('session/switchAgent', { ...one.address, targetRuntime: other.info.id, attemptId })
+  }
+  await assert.rejects(switched(first, 'before'), /finish any queued work/)
+  const second = await again(t, first)
+  await second.host.call('session/resume', { ...second.address })
+  await assert.rejects(switched(second, 'after'), /finish any queued work/)
+  assert.deepEqual(second.waits(), ['for this agent'])
+})

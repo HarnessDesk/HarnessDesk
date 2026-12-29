@@ -373,15 +373,14 @@ test('the reason after a quit is not that of a message still timed for later', a
   assert.deepEqual([again.queue()?.reason, again.words()], ['Stopped when HarnessDesk quit.', ['then this', 'for later']])
 })
 
-test('a message set for later goes with the desk, and one kept beside a waiting reply does not go by itself', async t => {
-  const alone = await waitingBehind([{ text: 'for later', sendAt: Date.now() + 60_000 }]), sendAt = Date.now() + 3_000
-  const beside = await waitingBehind([{ text: 'then this' }, { text: 'for later', sendAt }])
-  let currents = [alone.desk, beside.desk]
-  t.after(async () => { for (const one of currents) await stop(one) })
-  await halt(alone.desk); await halt(beside.desk)
-  const [without, held] = [await openAgain(alone.desk.stateDir, alone.address), await openAgain(beside.desk.stateDir, beside.address)]
-  currents = [without.desk, held.desk]
-  assert.deepEqual(without.words(), [], 'as its menu says')
+test('a message set for later beside a waiting reply is held with it after a quit, and does not go by itself', async t => {
+  const sendAt = Date.now() + 3_000
+  const { desk, address } = await waitingBehind([{ text: 'then this' }, { text: 'for later', sendAt }])
+  let current = desk
+  t.after(() => stop(current))
+  await halt(desk)
+  const held = await openAgain(desk.stateDir, address)
+  current = held.desk
   assert.deepEqual([held.queue()?.status, held.words()], ['paused', ['then this', 'for later']], 'as after a Stop')
   await new Promise(resolve => setTimeout(resolve, Math.max(0, sendAt - Date.now()) + 300))
   assert.deepEqual([held.sent, held.queue()?.status], [[], 'paused'], 'its time has come, and the person has not')

@@ -2648,9 +2648,11 @@ stay paused after a restart.
 clock button times the message instead of sending it: **In 1 hour** (its clock
 time shown beside it), **Tomorrow at 9:00** (local time) or **At a time…**,
 which asks for a date and time up to 7 days ahead. The menu says, in one line,
-*Sent only while HarnessDesk is running.* Timed messages in a waiting queue
-are kept in memory until the app quits. The message joins the strip with its
-time on the row (*Sends at 2:00 AM*, *Sends tomorrow, 9:00 AM*,
+*Sent only while HarnessDesk is running.* A timed message is kept over a quit
+and goes at its time when the app is open again by then; when it is not, the
+queue is held with *The time to send passed while HarnessDesk was closed.* until
+the person sends or removes it. The message joins the strip with its time on the
+row (*Sends at 2:00 AM*, *Sends tomorrow, 9:00 AM*,
 *Sends Fri, 9:00 AM*, and the date from six
 days out: *Sends Dec 22, 9:00 AM*); a strip of only timed
 messages reads *N messages scheduled*. It can be edited, removed or sent with

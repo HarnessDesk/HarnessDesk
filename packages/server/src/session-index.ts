@@ -210,8 +210,8 @@ const summaryWithCost = (row: Row): { summary: SessionSummary; cost: number | nu
 export const phoneCursorOf = (summary: Pick<SessionSummary, 'runtime' | 'id' | 'updatedAt' | 'lastCompletedAt'>, archived: boolean): string =>
   sessionIndexCursorOf({ updatedAt: lastActivity(summary), runtime: summary.runtime, id: summary.id }, archived ? 'only' : 'exclude')
 
-const savedPausedQueue = shape({
-  status: literalUnion('paused'),
+const savedQueue = shape({
+  status: literalUnion('paused', 'waiting'),
   reason: optionalNullable(isString),
   unconfirmedSend: optional(isBoolean),
   messages: arrayOf(shape({
@@ -1029,11 +1029,11 @@ export class SessionIndex {
   together<T>(write: () => T): T { return this.#transaction(write) }
 
   /**
-   * Keep a person's held replies with their conversation. A queue that waits stays in memory: the host holds it as it ends
-   * (`#keepWaitingReplies`). `held` names those a device sent.
+   * Keep a person's waiting replies with their conversation (the host's `#saveReplies` says which). `held` names those a
+   * device sent. A version that kept only held queues leaves one that waits alone: it reads no row but a `paused` one.
    */
-  savePausedReplies(runtime: RuntimeId, id: SessionId, queue: SessionQueue, held: readonly HeldReply[] = []): void {
-    if (queue.status === 'paused' && queue.messages.length > 0) {
+  saveReplies(runtime: RuntimeId, id: SessionId, queue: SessionQueue, held: readonly HeldReply[] = []): void {
+    if (queue.messages.length > 0) {
       this.#db.prepare(`INSERT INTO paused_replies(runtime,id,queue) VALUES(?,?,?)
         ON CONFLICT(runtime,id) DO UPDATE SET queue=excluded.queue`).run(runtime, id, JSON.stringify(held.length > 0 ? { ...queue, held } : queue))
     } else {
@@ -1041,14 +1041,19 @@ export class SessionIndex {
     }
   }
 
-  pausedReplies(): { runtime: RuntimeId; id: SessionId; queue: SessionQueue; held: readonly HeldReply[] }[] {
+  /** What is kept, for a start to put back. A conversation that was removed took its replies with it. */
+  savedReplies(): { runtime: RuntimeId; id: SessionId; queue: SessionQueue; held: readonly HeldReply[] }[] {
+    try {
+      this.#db.exec(`DELETE FROM paused_replies WHERE EXISTS(SELECT 1 FROM sessions s
+        WHERE s.runtime=paused_replies.runtime AND s.id=paused_replies.id AND s.removed_at IS NOT NULL)`)
+    } catch { /* Not read below either way; the next start takes them away. */ }
     const rows = this.#db.prepare(`SELECT p.runtime,p.id,p.queue FROM paused_replies p
       JOIN sessions s ON s.runtime=p.runtime AND s.id=p.id WHERE s.removed_at IS NULL`).all() as
       { runtime: RuntimeId; id: SessionId; queue: string }[]
     return rows.flatMap(({ runtime, id, queue }) => {
       try {
         const raw: unknown = JSON.parse(queue)
-        const checked = tryParse(savedPausedQueue, raw)
+        const checked = tryParse(savedQueue, raw)
         if (checked.ok && checked.value.unconfirmedSend !== false && checked.value.messages.length > 0 &&
             checked.value.messages.every(message => message.person && message.fixed === undefined)) {
           const { held = [], ...queue } = raw as SessionQueue & { held?: readonly HeldReply[] }
