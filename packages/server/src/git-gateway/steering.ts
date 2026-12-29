@@ -39,7 +39,6 @@ const find = (name: string, path: string): string => {
   }
   return ''
 }
-/** The single settings resolver, host environment installer and steering path. */
 /** The read of a forge credential a call is about: what the stand-in was asked to run, or what the bridge's hook says it denied. */
 const credentialRead = (params: Record<string, unknown>): CredentialRead | undefined => {
   if (params['modeOnly'] === true) {
@@ -51,6 +50,7 @@ const credentialRead = (params: Record<string, unknown>): CredentialRead | undef
   const write = parseGitWrite('gh', argv)
   return write?.kind === 'unmappable' ? write.credential : undefined
 }
+/** The single settings resolver, host environment installer and steering path. */
 export class GitSteering {
   readonly #seen = new Map<string, Set<string>>()
   readonly #tickets = new Map<string, { expiresAt: number; scope: SteerScope; command: string; op: GitRecordEntry['op']; number?: number; branch?: string; sha?: string; repository: string | null }>()
