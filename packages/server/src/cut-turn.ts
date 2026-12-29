@@ -16,6 +16,9 @@ export const LATE_HELD = 'The time to send passed while HarnessDesk was closed.'
 /** Why a waiting message is held when the disk would not let go of it: sent all the same, the next start could send it again. */
 export const UNWRITTEN_HELD = 'HarnessDesk could not write to the disk.'
 
+/** Why a waiting message is held whose picture the disk no longer has: what is left of it is not what the person wrote. */
+export const PICTURE_HELD = 'A picture of this message could not be read.'
+
 /** A turn the host recorded as cut off, rather than one that finished or failed. */
 export const isCutOff = (turn: Turn): boolean => turn.status === 'failed' && turn.error?.code === 'interrupted'
 

@@ -1,8 +1,9 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
 import { sameWorkspaceFolderIdentity, browserProfileStorageName, hasEveryWord, meaningfulWords, sessionIndexCompare, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
-import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
+import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, revisedQueued, tryParse, userContentValidator, type SessionQueue, type UserContent } from '@harnessdesk/protocol'
 
+import { PICTURE_HELD } from './cut-turn.js'
 import { answersKey, dropSessionBody, openSessionDatabase } from './session-database.js'
 
 import { ConversationSegments, type CarriedGrant } from './conversation-segments.js'
@@ -298,7 +299,12 @@ export class SessionIndex {
   #transaction<T>(write: () => T): T {
     this.#db.exec('BEGIN IMMEDIATE')
     try { const result = write(); this.#db.exec('COMMIT'); return result }
-    catch (error) { this.#db.exec('ROLLBACK'); throw error }
+    catch (error) { this.#takeBack('ROLLBACK'); throw error }
+  }
+
+  /** SQLite may have ended the transaction itself, as it does on a full disk. Then this has nothing to undo, and the first error is the one to tell. */
+  #takeBack(sql: string): void {
+    try { this.#db.exec(sql) } catch { /* Undone already. */ }
   }
 
   #row(runtime: RuntimeId, id: SessionId): Row | undefined { return this.#get.get(runtime, id) as Row | undefined }
@@ -1058,7 +1064,8 @@ export class SessionIndex {
       return { ...part, url: key }
     }) }))
     const kept = { ...queue, messages, ...(held.length > 0 ? { held } : {}) }
-    // A savepoint, because a quit writes every queue in one transaction (`together`).
+    // A savepoint, because a quit writes every queue in one transaction (`together`). Alone it is the transaction itself.
+    const alone = !this.#db.isTransaction
     this.#db.exec('SAVEPOINT replies')
     try {
       this.#db.prepare(`INSERT INTO paused_replies(runtime,id,queue) VALUES(?,?,?)
@@ -1070,23 +1077,33 @@ export class SessionIndex {
       for (const [key, url] of pictures) this.#db.prepare('INSERT INTO paused_pictures(runtime,id,key,url) VALUES(?,?,?,?)').run(runtime, id, key, url)
       this.#db.exec('RELEASE replies')
     } catch (error) {
-      this.#db.exec('ROLLBACK TO replies; RELEASE replies')
+      this.#takeBack(alone ? 'ROLLBACK' : 'ROLLBACK TO replies; RELEASE replies')
       throw error
     }
   }
 
-  /** A kept queue with its pictures in their places again. One whose picture is gone is damaged. */
+  /**
+   * A kept queue with its pictures in their places again. A message whose picture is gone comes back without it, held, and
+   * the queue with it: only the person can say whether what is left is still worth sending.
+   */
   #withPictures(runtime: RuntimeId, id: SessionId, stored: unknown): unknown {
     const kept = (stored as { readonly withPictures?: SessionQueue } | null)?.withPictures
     if (!kept) return stored
     const urls = new Map(this.#db.prepare('SELECT key,url FROM paused_pictures WHERE runtime=? AND id=?').all(runtime, id)
       .map(row => [String(row['key']), String(row['url'])]))
-    return { ...kept, messages: kept.messages.map(message => ({ ...message, input: message.input.map(part => {
-      if (part.type !== 'image' || !part.url.startsWith(PICTURE_KEY)) return part
-      const url = urls.get(part.url)
-      if (url === undefined) throw new Error('A picture of a waiting reply is missing.')
-      return { ...part, url }
-    }) })) }
+    let lost = false
+    const messages = kept.messages.map(message => {
+      const input = message.input.flatMap((part): UserContent[] => {
+        if (part.type !== 'image' || !part.url.startsWith(PICTURE_KEY)) return [part]
+        const url = urls.get(part.url)
+        return url === undefined ? [] : [{ ...part, url }]
+      })
+      if (input.length === message.input.length) return { ...message, input }
+      lost = true
+      // Changed, so under a new number: the pictures that are left stand in other places, and a press for the whole is late.
+      return revisedQueued({ ...message, input, held: PICTURE_HELD })
+    })
+    return { ...kept, messages, ...(lost && !kept.unconfirmedSend ? { status: 'paused', reason: PICTURE_HELD } : {}) }
   }
 
   /** What is kept, for a start to put back. A conversation that was removed took its replies with it. */
