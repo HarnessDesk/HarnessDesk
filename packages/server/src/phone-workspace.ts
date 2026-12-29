@@ -1,6 +1,7 @@
 import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, periodSpendSaid, todaySpendSaid } from '@harnessdesk/protocol'
 import { teamLeadStage } from './work-stage.js'
 import {
+  repeatedLabelNumbers,
   sessionLabel,
   type LeadUsageSummary, type LeadUsageWindow, type LeadDeskSummary, type LeadDeskItem, type LeadStage,
   type GoalView, type LedgerQuery, type LedgerReport, type PhoneDashboard, type PhoneProjectShare, type PhoneRange, type PhoneSeatUsage,
@@ -231,6 +232,19 @@ export class PhoneWorkspace {
     return one?.waiting ? 'needs-you' : one?.running || this.#ports.leadChats?.()?.retrying?.has(`${summary.runtime}:${summary.id}`) ? 'running' : 'done'
   }
 
+  /** The name a chat's row carries, before a number tells it from its namesakes. */
+  #labelOf(summary: SessionSummary, one: PhoneLiveSession | undefined): string {
+    return scrub(sessionLabel(summary.title, one?.preview ?? summary.preview, ''))
+  }
+
+  /** The numbers of chats named alike in one project, by id: the sidebar's, for the same chats. */
+  #numbers(chats: readonly SessionSummary[], live: ReadonlyMap<string, PhoneLiveSession>): ReadonlyMap<string, number> {
+    return repeatedLabelNumbers(chats.map(summary => {
+      const label = this.#labelOf(summary, live.get(keyOf(summary.runtime, summary.id)))
+      return { key: `${summary.runtime}:${summary.id}`, label: label && `${summary.repo?.root ?? summary.cwd}\n${label}`, createdAt: summary.createdAt }
+    }))
+  }
+
   #sessionRow(entry: { summary: SessionSummary; cost: number | null }, live: ReadonlyMap<string, PhoneLiveSession>,
     lead: LeadChats | null): PhoneSessionRow | null {
     const { summary } = entry
@@ -247,7 +261,7 @@ export class PhoneWorkspace {
       ...(summary.fromPhone ? { fromPhone: true as const } : {}),
       canDelete: !linked && this.#ports.canDelete?.(summary.runtime) === true,
       ...(linked && { canArchive: false as const }),
-      title: scrub(sessionLabel(summary.title, one?.preview ?? summary.preview, '')) || 'Untitled',
+      title: this.#labelOf(summary, one) || 'Untitled',
       project: this.#projectOf(summary),
       state: this.#stateOf(summary, live),
       // The desk lists the person's own conversations; a Team's seats are listed under their Team. A chat the
@@ -305,7 +319,7 @@ export class PhoneWorkspace {
     const lead = this.#ports.leadChats?.() ?? null
     const keep = this.#keep(liveSessions)
     const archived = params.state === 'archived'
-    const rows: PhoneSessionRow[] = []
+    const rows: PhoneSessionRow[] = [], seen: SessionSummary[] = []
     let cursor = params.cursor
     let next: string | null = null
     let scanned = 0
@@ -315,6 +329,7 @@ export class PhoneWorkspace {
       for (const [index, entry] of page.rows.entries()) {
         scanned++
         last = entry.summary
+        if (this.#ports.seatName(entry.summary.runtime) !== null) seen.push(entry.summary)
         const row = this.#sessionRow(entry, live, lead)
         if (row && (params.state === undefined || row.state === params.state)) rows.push(row)
         if (rows.length === limit) {
@@ -328,7 +343,10 @@ export class PhoneWorkspace {
       if (scanned >= SCAN_LIMIT && last) { next = phoneCursorOf(last, archived); break }
       cursor = page.nextCursor
     }
-    return { rows, counts: this.#counts(liveSessions, keep), next }
+    // A page is part of the list: a chat keeps its number whichever page, filter or length it is read by.
+    const whole = archived || params.cursor === undefined && next === null ? seen : this.#summarySessions(keep).rows
+    const numbers = this.#numbers(whole, live)
+    return { rows: rows.map(row => numbers.has(row.id) ? { ...row, title: `${row.title} (${numbers.get(row.id)})` } : row), counts: this.#counts(liveSessions, keep), next }
   }
 
   /** The person's own conversations by one definition everywhere: those the list can show, so an agent the desk no
@@ -364,15 +382,15 @@ export class PhoneWorkspace {
     const stateOf = (stage: LeadStage): LeadDeskItem['state'] => isWaitingOnYou(stage) ? 'needs-you'
       : stage === 'working' ? 'running' : 'idle'
     const keep = this.#keep(liveSessions)
-    const scan = this.#summarySessions(keep)
+    const scan = this.#summarySessions(keep), numbers = this.#numbers(scan.rows, live)
     for (const summary of scan.rows) {
       const one = live.get(keyOf(summary.runtime, summary.id))
       const { stage, reason } = this.#sessionStage(one)
       // Named as the Sessions list names it: an untitled chat by what it was asked, else by its agent.
-      const title = scrub(sessionLabel(summary.title, one?.preview ?? summary.preview, '')) ||
-        `${this.#ports.seatName(summary.runtime) ?? 'Agent'} conversation`
+      const label = this.#labelOf(summary, one), id = `${summary.runtime}:${summary.id}`, number = numbers.get(id)
+      const title = label ? `${label}${number ? ` (${number})` : ''}` : `${this.#ports.seatName(summary.runtime) ?? 'Agent'} conversation`
       items.push({
-        id: `${summary.runtime}:${summary.id}`, title,
+        id, title,
         project: this.#projectOf(summary), kind: 'chat', updatedAt: summary.updatedAt,
         state: stateOf(stage), ...(isWaitingOnYou(stage) ? { reason } : {}),
       })

@@ -25,7 +25,7 @@ const TABLE: readonly (readonly [message: string, name: string])[] = [
   ['Can you explain how the session cache works?', 'Explain how the session cache works'],
   ['ok now add tests for the retry logic in the worker', 'Add tests for the retry logic in the worker'],
   ['thanks! one more thing, the footer overlaps the cookie banner', 'The footer overlaps the cookie banner'],
-  ['is there a way to run only the changed tests on CI?', 'Run only the changed tests on CI'],
+  ['is there a way to run only the changed tests on CI?', 'Is there a way to run only the changed tests on CI?'],
   ['lets upgrade to node 26 and fix whatever breaks', 'Upgrade to node 26 and fix whatever breaks'],
   ['asap: prod is down, checkout returns 502', 'Prod is down, checkout returns 502'],
   ['I noticed that the total is wrong for orders in yen', 'The total is wrong for orders in yen'],
@@ -40,7 +40,7 @@ const TABLE: readonly (readonly [message: string, name: string])[] = [
   ['So basically what I need is a way to export the monthly report as PDF, right now we only have CSV and finance keeps complaining', 'Export the monthly report as PDF'],
   ['Add a New game button to the board and wire it up to reset the score and the status line', 'Add a New game button to the board'],
   ["what's the difference between `git rebase` and `git merge` when the branch is shared", "What's the difference between git rebase"],
-  ['the button on the pricing page doesnt do anything on mobile safari but works in chrome', 'The button on the pricing page doesnt do anything'],
+  ['the button on the pricing page doesnt do anything on mobile safari but works in chrome', 'The button on the pricing page doesnt do anything…'],
   ["I'm trying to deploy this to staging and it keeps saying the port is already in use", 'Deploy this to staging and it keeps saying the port'],
   ['You are a senior backend engineer. Review the payment module for race conditions and write down what you find.', 'Review the payment module for race conditions'],
   ['I have a web app with a Postgres database. When a user logs out the session row stays in the table.', 'When a user logs out the session row stays'],
@@ -72,7 +72,7 @@ const TABLE: readonly (readonly [message: string, name: string])[] = [
   // Pasted logs, terminals and code: the sentence around them, or what the log says.
   ['I get this when I run the e2e tests:\n\n[12:04:11] ERROR TimeoutError: locator.click: Timeout 30000ms exceeded.\n    at CheckoutPage.pay (e2e/pages/checkout.ts:88:21)\n    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)\n\nany idea why it only happens in CI?', 'I get this when I run the e2e tests'],
   ['```\nError: connect ECONNREFUSED 127.0.0.1:5432\n```\nthis started after I upgraded the database', 'This started after I upgraded the database'],
-  ['$ git status\nOn branch main\nYour branch is ahead of \'origin/main\' by 3 commits.\n\nhow do I undo the last two commits but keep the changes', 'How do I undo the last two commits'],
+  ['$ git status\nOn branch main\nYour branch is ahead of \'origin/main\' by 3 commits.\n\nhow do I undo the last two commits but keep the changes', 'How do I undo the last two commits…'],
   ['fix this\n\nTypeError: Cannot read properties of undefined (reading \'items\')\n    at renderCart (cart.js:14:22)', 'TypeError: Cannot read properties of undefined'],
   ['Traceback (most recent call last):\n  File "app.py", line 12, in <module>\n    main()\nKeyError: \'customer_id\'', "KeyError: 'customer_id'"],
   ['```ts\nexport function debounce(fn, ms) {\n  let timer\n  return () => {}\n}\n```', 'export function debounce(fn, ms)'],
@@ -84,7 +84,7 @@ const TABLE: readonly (readonly [message: string, name: string])[] = [
   ['你好，帮我把登录页面改成深色模式，谢谢', '把登录页面改成深色模式'],
   ['能不能帮我看一下为什么 CI 一直失败？', '为什么 CI 一直失败'],
   ['会话列表每一行都是一整句话，没有总结的标题，桌面端也有这个问题，都优化一下', '会话列表每一行都是一整句话'],
-  ['我想让你把 src/payments/refund.ts 里面的重试逻辑抽出来，写成单独的模块', '把 refund.ts 里面的重试逻辑抽出来'],
+  ['我想让你把 src/payments/refund.ts 里面的重试逻辑抽出来，写成单独的模块', '把 refund.ts 里面的重试逻辑抽出来，写成单独的模块'],
   ['请你作为一个特别挑剔的开发者，把整个 App 的体验从头到尾走一遍，然后把发现的问题列出来', '把整个 App 的体验从头到尾走一遍'],
   ['这个报错怎么回事？\n\nTypeError: Cannot read properties of undefined (reading \'items\')\n    at renderCart (cart.js:14:22)', 'TypeError: Cannot read properties of undefined'],
   ['请求超时了，重试也没用', '请求超时了，重试也没用'],
@@ -124,7 +124,7 @@ test('a name is short, one line, and holds no word the person did not write', ()
     assert.ok(width(name) <= CHAT_NAME_WIDTH + 4, `${name} is ${width(name)} wide`)
     assert.doesNotMatch(name, /[\r\n\t]|^\s|\s$/)
     const said = message.toLowerCase()
-    for (const word of name.toLowerCase().split(/[\s()#]+/).filter(Boolean)) assert.ok(said.includes(word), `${word} of ${expected}`)
+    for (const word of name.toLowerCase().split(/[\s()#…]+/).filter(Boolean)) assert.ok(said.includes(word), `${word} of ${expected}`)
   }
 })
 
@@ -183,4 +183,96 @@ test('a huge paste is named quickly, by the sentence at its end', () => {
   chatNameOf(`${'(['.repeat(100_000)}`)
   chatNameOf(`${'a/'.repeat(100_000)}`)
   assert.ok(performance.now() - started < 1_000)
+})
+
+/** Asks with a limit in them, and the words that carry it. */
+const LIMITED: readonly (readonly [message: string, limit: string])[] = [
+  ['Delete all the old rows from the orders table except the ones from the last ninety days', 'except'],
+  ['Remove the unused feature flags from the checkout config, not the ones that start with beta', 'not the ones'],
+  ['Update the dependencies in the billing service to the latest version, only the ones with a security fix', 'only the ones'],
+  ['Move every endpoint of the billing service to the new router but not the public webhooks', 'but not'],
+  ['Restart the workers on the staging cluster tonight at ten unless the nightly import is still running', 'unless'],
+  ['Rewrite the session store so that it survives a restart without touching the database schema', 'without'],
+  ['Rename the settings page and all of its tabs to preferences, but leave the old links working', 'leave'],
+  ['Clean up the old release branches on the remote if they are merged and older than a year', 'if they'],
+  ['Move everything to the new schema other than the audit table and the two views that read it', 'other than'],
+  ['Lösche alle alten Einträge aus der Tabelle mit den Bestellungen, außer denen aus diesem Jahr', 'außer'],
+  ['Supprime toutes les anciennes lignes de la table des commandes, sauf celles de cette année', 'sauf'],
+  ['Borra todas las filas antiguas de la tabla de pedidos del año pasado, excepto las pagadas', 'excepto'],
+  ['把订单表里面所有已经过期超过三十天的旧数据全部删除，除了今年还没有付款的那些', '除了'],
+  ['把首页上所有的按钮和链接的颜色都改成新的品牌蓝色，但支付页面的按钮不要动', '不要'],
+  ['Delete the preview deployments that nobody has opened in the last thirty days', 'that nobody'],
+]
+
+test('a cut never hides a limit: the name holds it, or says with an ellipsis that there is more', () => {
+  for (const [message, limit] of LIMITED) for (const line of [message, message.slice(0, 120)]) {
+    const name = sessionLabel(null, line)
+    assert.ok(name.includes(limit) || /…(?:[?？]|$| \()/.test(name), `${name} | ${line}`)
+    assert.ok(width(name) <= CHAT_NAME_WIDTH + 4, name)
+    assert.equal(chatNameOf(name), name, 'and says so again when it is named again')
+  }
+  // The rest of the sentence was never kept, so nobody knows whether it holds one.
+  assert.match(sessionLabel(null, `Delete all the old rows from the orders table ${'and its copies '.repeat(10)}`.slice(0, 120)), /…$/)
+  // The next sentence, or the next line, takes something back.
+  assert.equal(chatNameOf('Delete the old rows. Not the ones from this year.'), 'Delete the old rows…')
+  assert.match(chatNameOf(tellingLine('Delete the old rows from the orders table\nexcept the ones from this year, which are still in use')), /…$/)
+  // Nothing was held back here.
+  assert.equal(chatNameOf('Delete the old rows. Then run the tests.'), 'Delete the old rows')
+  assert.equal(chatNameOf('Add a New game button to the board and wire it up to reset the score and the status line'), 'Add a New game button to the board')
+})
+
+test('a question stays a question, however it is asked', () => {
+  for (const [message, name] of [
+    ['Can we delete the users table?', 'Can we delete the users table?'],
+    ['Could we also drop the old index?', 'Could we also drop the old index?'],
+    ['可以删除旧的表吗？', '可以删除旧的表吗？'],
+    ['能不能删除旧的表？', '能不能删除旧的表？'],
+    ['请问可以删除旧的表吗？', '可以删除旧的表吗？'],
+    ['Is it possible to delete the users table?', 'Is it possible to delete the users table?'],
+    ['is it possible to delete every row of the users table without a backup?', 'Delete every row of the users table…?'],
+    ['Is there a way to delete only the drafts that nobody opened since last year?', 'Delete only the drafts that nobody opened…?'],
+    ['do you mind if I delete the old branches?', 'Do you mind if I delete the old branches?'],
+    ['Would you mind if we delete staging?', 'Would you mind if we delete staging?'],
+    ['I was wondering if we could drop the users table', 'I was wondering if we could drop the users table'],
+    ['can we delete the users table, the orders table and the invoices from staging?', 'Can we delete the users table…?'],
+    ['אפשר למחוק את הטבלה?', 'אפשר למחוק את הטבלה?'],
+  ] as const) assert.equal(chatNameOf(message), name)
+  // Asking somebody to do it is an order, question mark or not.
+  for (const [message, name] of [
+    ['Can you delete the users table?', 'Delete the users table'],
+    ['你能不能把旧的表删掉？', '把旧的表删掉'],
+    ['可以帮我删除旧的表吗？', '删除旧的表'],
+    ['hey, mind fixing the footer?', 'Fixing the footer'],
+    ['Would you mind fixing the footer?', 'Fixing the footer'],
+  ] as const) assert.equal(chatNameOf(message), name)
+})
+
+test('a short first line with an empty line under it is the name', () => {
+  for (const [message, name] of [
+    ['Code review\n\nRead the diff of the checkout branch and list what is wrong.', 'Code review'],
+    ['# Code review\n\nRead the diff of the checkout branch.', 'Code review'],
+    ['Refunds\n\nCheck why the retry runs twice.', 'Refunds'],
+    ['代码审查\n\n看一下结账分支的改动，列出问题。', '代码审查'],
+    // These say nothing, or only what kind of text comes next.
+    ['Hi!\n\nFix the footer on the pricing page', 'Fix the footer on the pricing page'],
+    ['fix this\n\nThe footer covers the cookie banner', 'The footer covers the cookie banner'],
+    ['Task\n\nMove the image resizer out of the request path', 'Move the image resizer out of the request path'],
+    ['Goal:\n\nCut the bundle in half', 'Cut the bundle in half'],
+    ['Quick question\n\nhow do I run one test?', 'How do I run one test?'],
+    ['Continue\n\nMove the docs to the new site', 'Move the docs to the new site'],
+    // No empty line, no heading.
+    ['Code review\nRead the diff of the checkout branch', 'Read the diff of the checkout branch'],
+  ] as const) assert.equal(sessionLabel(null, tellingLine(message)), name, message)
+})
+
+test('a name never ends on the first half of a comparison', () => {
+  assert.equal(chatNameOf('move everything from the shop to the new schema other than the audit table'), 'Move everything from the shop to the new schema…')
+})
+
+test('many clauses that say nothing are given up on', () => {
+  const lines = Array.from({ length: 50 }, () => 'a, '.repeat(190)).join('\n')
+  const started = performance.now()
+  chatNameOf(tellingLine(lines))
+  const took = performance.now() - started
+  assert.ok(took < 150, `${took} ms`)
 })

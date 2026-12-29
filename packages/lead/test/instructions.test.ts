@@ -24,6 +24,8 @@ test('Lead talks directly and delegates ordinary tasks without requiring a revie
   const text = leadInstructions({ name: 'Lex', project, policyRevision: 1, caps: { usdMicros: 5_000_000, rounds: 12 } })
   assert.match(text, /Answer questions.*directly/)
   assert.match(text, /chat_start/)
+  // A first line with an empty line under it is the chat's name on every list.
+  assert.match(text, /open with a short task name on a line of its own, then an empty line, then the brief/)
   assert.match(text, /chat_list/)
   assert.match(text, /untrusted/)
   assert.doesNotMatch(text, /Your first job is a plan|Until a plan is approved, reply with ONLY/)

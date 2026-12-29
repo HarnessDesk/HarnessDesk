@@ -42,14 +42,16 @@ const lineOf = (raw: string | null | undefined): string => {
 }
 
 /**
- * The name somebody gave a chat. An agent that has none lists some chats by the person's own message again, whole: that
- * is what was typed, not a name, so a long title that only repeats the kept line gives way to the short one made of it.
+ * The name somebody gave a chat. An agent that has none lists some chats by the person's own message again, whole or cut:
+ * that is what was typed, not a name, so it gives way to the short one made of the kept line. A short title that is only
+ * the message's first words may be a name somebody chose, and stands.
  */
 const givenName = (title: string | null | undefined, preview: string | null | undefined): string => {
-  const titled = lineOf(title)
-  if (titled.length <= CHAT_NAME_WIDTH) return titled
-  const said = lineOf(preview)
-  return said && (titled.startsWith(said) || said.startsWith(titled.replace(/\s*(?:…|\.\.\.)$/, ''))) ? '' : titled
+  const titled = lineOf(title), said = lineOf(preview)
+  if (!titled || !said) return titled
+  const one = titled.toLocaleLowerCase(), two = said.toLocaleLowerCase(), begun = one.replace(/\s*(?:…|\.\.\.)$/, '')
+  if (one === two || begun !== one && begun !== '' && two.startsWith(begun)) return ''
+  return titled.length > CHAT_NAME_WIDTH && (one.startsWith(two) || two.startsWith(one)) ? '' : titled
 }
 
 /** The short name of a chat from the line kept of its first message (`chatNameOf`), or that line where the desk wrote it. */
@@ -60,7 +62,8 @@ const nameFrom = (line: string): string => {
   }
   if (isAgentMessageSource(line)) return line
   // A line that was cut can end in half a word, which must not end the name.
-  return chatNameOf(line.length < KEPT_LINE - 1 ? line : `${line.replace(/(?<=\S)\s+\S*$/, '')}…`) || line
+  const left = line.length >= KEPT_LINE - 1
+  return chatNameOf(left ? line.replace(/(?<=\S)\s+\S*$/, '') : line, left) || line
 }
 
 /**
@@ -120,4 +123,31 @@ export const firstAsk = (session: Session): string | null => {
     }
   }
   return null
+}
+
+/**
+ * Numbers for conversations in one list whose label repeats an earlier one's.
+ *
+ * Two conversations started side by side on the same ask are named alike by
+ * their agent ("Sleep 20 seconds test" twice, blind test round 25), and the
+ * list could not tell them apart. The first to start keeps its name; each
+ * later one is numbered from 2 in the order they started. Only the list's
+ * drawing changes: the agent's name for the conversation is left as it is.
+ */
+export const repeatedLabelNumbers = (
+  rows: readonly { readonly key: string; readonly label: string; readonly createdAt: number }[],
+): ReadonlyMap<string, number> => {
+  const byLabel = new Map<string, { readonly key: string; readonly createdAt: number }[]>()
+  for (const row of rows) {
+    const same = row.label.trim().toLocaleLowerCase()
+    if (!same) continue
+    byLabel.set(same, [...(byLabel.get(same) ?? []), row])
+  }
+  const numbers = new Map<string, number>()
+  for (const alike of byLabel.values()) {
+    if (alike.length < 2) continue
+    alike.sort((a, b) => a.createdAt - b.createdAt || a.key.localeCompare(b.key))
+    alike.forEach((row, index) => { if (index > 0) numbers.set(row.key, index + 1) })
+  }
+  return numbers
 }

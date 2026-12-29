@@ -29,16 +29,19 @@ The short name made of the person's words says how a chat began, not what it bec
 
 Most agents never name a conversation. Every list then showed the first line of the first message, whole: a sidebar, and more so a phone, of rows that all began "Can you please" and ended in an ellipsis before the part that told them apart.
 
-`chatNameOf` (`packages/protocol/src/chat-name.ts`) makes the name, and `sessionLabel` is the only door to it: the window, the phone, the browser, Dex's list, notifications, search results and a hand-off all call it. It takes no model, so it is there with the first message, for every agent and every chat already on the desk.
+`chatNameOf` (`packages/protocol/src/chat-name.ts`) makes the name, and `sessionLabel` is the only door to it: the window, the phone, the browser, notifications, search results and a hand-off all call it. It takes no model, so it is there with the first message, for every agent and every chat already on the desk.
 
 - **Whose words.** It leaves words out and never puts one in. What goes is the greeting, the asking ("can you", "I want you to", "帮我", "してください"), a path or a link down to its last part, and what comes after the first whole thought. An issue number or a file named later in the line comes back in brackets, because it is what tells two chats apart. At most 48 columns, or a word more where that ends the thought; a Chinese, Japanese or Korean character takes two, and words stay whole.
+- **A cut never hides a limit.** "Delete all the old rows from the orders table except this year's" named "Delete all the old rows from the orders table" says more than its person did, and somebody reads it on the way to a yes. Where the part left out, the next sentence or the next line takes something back (except, not, only, unless, without, 除了, 不要 and their like in the languages the desk is used in), the name ends in "…"; it keeps the limit instead where that fits. For an ask that deletes, stops or reverts, whatever was left out of its sentence counts.
+- **A question stays a question.** Asking whether something may be done ("can we", "is it possible to", 可以…吗, 能不能) keeps its opening, or its question mark where the opening does not fit. Only an ask made of somebody ("can you", 帮我) is an order.
+- **A heading is the name.** A short first line with an empty line under it was written as a title. A greeting, "fix this" and a bare label such as "Task" are not one.
 - **Which line.** The line kept of a message (`openingOf`) is no longer its first but the one that says something: the sentence around a pasted log, a stack trace or a block of code, not the paste. A message that is nothing but a paste is called by its error line.
-- **A name somebody gave wins,** the person's or the agent's, whatever its length. An agent that lists an unnamed chat by its own first message has not given a name: a long title that only repeats the kept line counts as none.
+- **A name somebody gave wins,** the person's or the agent's, whatever its length. An agent that lists an unnamed chat by its own first message has not given a name: a title that repeats the kept line, whole or cut with an ellipsis, counts as none at any length. A short title that is only the message's first words may be a rename, and stands. Rename opens on the name the row shows, in the sidebar and in the conversation's title.
 - **Nothing is hidden.** The whole line is the row's hover (`sessionOpening`), and a search looks through it beside the name (`labelMatches`).
-- **Two that come out alike** are told apart as they already were, by the agent or branch chip or a number in the sidebar.
+- **Two that come out alike** are told apart as they already were, by the agent or branch chip or a number in the sidebar, and by the same number on the phone. "Delete … everywhere?" quotes the whole line. Dex's list has no hover to look at, so it carries that line itself, up to 160 characters, and Dex gives the chats it starts a title line of their own.
 - **Rejected:** storing the short name as the title. Every row would then look named, a better rule could not reach the chats already there, and the agent's own name, when it comes, would have to fight it.
 
-**The rule:** a list shows `sessionLabel`, never a title or a preview by itself, and a name the desk makes holds only words its person wrote.
+**The rule:** a list shows `sessionLabel`, never a title or a preview by itself. A name the desk makes holds only words its person wrote, and an ellipsis where it leaves out something that changes them.
 
 ## A role nobody chose a model for starts as a new conversation would — 2026-12-28
 

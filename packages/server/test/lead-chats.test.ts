@@ -178,12 +178,19 @@ test('Lead bounded list cursors enumerate beyond foreign rows without revealing 
   await assert.rejects(r.service.list({ cursor: 'made-up' }), /cursor/i)
 })
 
-test('Lead calls a chat nobody named by the short name every other list shows', async t => {
+test('Lead tells chats that open alike apart: a chat nobody named is listed by the whole line it opened with', async t => {
   const r = await rig(t)
-  r.row('asked', r.root, 1000, { title: null, preview: 'Hi, can you please fix the checkout total, it rounds twice when a coupon and a gift card meet' })
-  r.row('silent', r.root, 999, { title: null, preview: null })
-  const page = await r.service.list({ limit: 5 })
-  assert.deepEqual(page.items.map((item: { title: string }) => item.title), ['Fix the checkout total, it rounds twice', 'Conversation'])
+  const coupon = 'Hi, can you please fix the checkout total, it rounds twice when a coupon and a gift card meet'
+  const tax = 'Hi, can you please fix the checkout total, it rounds twice when the tax is included'
+  r.row('coupon', r.root, 1000, { title: null, preview: coupon })
+  r.row('tax', r.root, 999, { title: tax, preview: tax })
+  r.row('named', r.root, 998, { title: 'Checkout total', preview: coupon })
+  r.row('secret', r.root, 997, { title: null, preview: `Fix the login for dev@example.com in ${r.root}/src/auth.ts` })
+  r.row('silent', r.root, 996, { title: null, preview: null })
+  const titles = (await r.service.list({ limit: 5 })).items.map((item: { title: string }) => item.title)
+  assert.deepEqual(titles.slice(0, 3), [coupon, tax, 'Checkout total'])
+  assert.doesNotMatch(titles[3], /dev@example\.com|src\/auth/)
+  assert.equal(titles[4], 'Conversation')
 })
 
 test('Lead list pages also fit the provider byte limit with Unicode titles and resume at the first omitted row', async t => {

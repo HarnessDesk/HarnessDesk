@@ -1,6 +1,6 @@
 import { labelMatches, sessionLabel, sessionOpening, type Session } from '@harnessdesk/protocol'
 
-export { firstAsk, sessionLabel, sessionOpening } from '@harnessdesk/protocol'
+export { firstAsk, repeatedLabelNumbers, sessionLabel, sessionOpening } from '@harnessdesk/protocol'
 
 /**
  * Indexed titles keep the person's name when live runtime metadata is older.
@@ -41,33 +41,6 @@ export const markOpeningCut = (label: string): string => {
   const space = label.lastIndexOf(' ')
   const kept = space > OPENING_CAP / 2 ? label.slice(0, space) : label
   return `${kept.replace(/[\s,.;:–—-]+$/u, '')}…`
-}
-
-/**
- * Numbers for conversations in one list whose label repeats an earlier one's.
- *
- * Two conversations started side by side on the same ask are named alike by
- * their agent ("Sleep 20 seconds test" twice, blind test round 25), and the
- * list could not tell them apart. The first to start keeps its name; each
- * later one is numbered from 2 in the order they started. Only the list's
- * drawing changes: the agent's name for the conversation is left as it is.
- */
-export const repeatedLabelNumbers = (
-  rows: readonly { readonly key: string; readonly label: string; readonly createdAt: number }[],
-): ReadonlyMap<string, number> => {
-  const byLabel = new Map<string, { readonly key: string; readonly createdAt: number }[]>()
-  for (const row of rows) {
-    const same = row.label.trim().toLocaleLowerCase()
-    if (!same) continue
-    byLabel.set(same, [...(byLabel.get(same) ?? []), row])
-  }
-  const numbers = new Map<string, number>()
-  for (const alike of byLabel.values()) {
-    if (alike.length < 2) continue
-    alike.sort((a, b) => a.createdAt - b.createdAt || a.key.localeCompare(b.key))
-    alike.forEach((row, index) => { if (index > 0) numbers.set(row.key, index + 1) })
-  }
-  return numbers
 }
 
 /**

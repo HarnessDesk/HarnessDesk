@@ -314,10 +314,10 @@ const SessionRow = memo(({
   const startRename = useCallback(() => {
     // The name without the "(2)" a sibling's repeat adds: the number is the
     // list's, not part of the name, and editing around it must not save it.
-    offered.current = summary.title ?? named
+    offered.current = named
     setDraft(offered.current)
     setRenaming(true)
-  }, [summary.title, named])
+  }, [named])
   /* Selected once the menu that asked for it has finished closing: the
      menu's own focus return lands after the box's autofocus and leaves the
      caret at the end, so typing appended to the name instead of replacing it. */

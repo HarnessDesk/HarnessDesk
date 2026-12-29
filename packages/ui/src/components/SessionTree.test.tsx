@@ -2403,6 +2403,18 @@ it('starts Rename with the name the row shows, selected, even when that name is 
   expect(renameSession).not.toHaveBeenCalled()
 })
 
+it('starts Rename with the shown name where an agent lists the chat by the message itself', () => {
+  const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
+  const asked = 'can you please fix the footer?'
+  const row = { id: 'session-m', runtime: runtime.id, title: asked, preview: asked, cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived: false } as unknown as SessionSummary
+  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], history: [row] } as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openSession: vi.fn(), renameSession: vi.fn() } as unknown as AppStore
+  act(() => { root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>) })
+  act(() => [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find(button => button.getAttribute('aria-label') === 'Actions for Fix the footer')!.click())
+  act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Rename'))!.click())
+  expect(container.querySelector<HTMLInputElement>('[data-left-rename] input')!.value).toBe('Fix the footer')
+})
+
 it('starts Rename on a numbered row with the name alone, never its (2)', () => {
   const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
   const asked = (id: string, createdAt: number) => ({

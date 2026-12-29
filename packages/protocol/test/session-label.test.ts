@@ -52,8 +52,6 @@ test('an agent that lists a chat by its own first message has not named it', () 
   }
   // The desk's own short name, written into the agent's list, still has the line behind it.
   assert.equal(sessionOpening('Fix the checkout total, it rounds twice', ASKED), ASKED)
-  // Short enough to be a name is a name, whoever wrote it.
-  assert.equal(sessionLabel('Can you please fix the total', 'Can you please fix the total'), 'Can you please fix the total')
 })
 
 test('a search finds a chat by a word its short name left out', () => {
@@ -71,4 +69,19 @@ test('a chat counts as named only when its title says something its first messag
   for (const title of ['Checkout total', 'Rounding of the checkout total']) assert.equal(isNamed(title, line), true, title)
   assert.equal(isNamed('Checkout total', null), true)
   assert.equal(isNamed(null, null), false)
+})
+
+test('a title that only repeats the message is no name, at any length', () => {
+  for (const [title, line, name] of [
+    ['can you fix the footer?', 'can you fix the footer?', 'Fix the footer'],
+    ['Can you fix the footer?', 'can you fix the footer?', 'Fix the footer'],
+    ['please fix the checkout…', 'please fix the checkout total', 'Fix the checkout total'],
+  ] as const) {
+    assert.equal(sessionLabel(title, line), name)
+    assert.equal(isNamed(title, line), false)
+    assert.equal(sessionOpening(title, line), line)
+  }
+  // The first words of a message can be the name somebody chose.
+  assert.equal(sessionLabel('Checkout total', 'Checkout total is wrong when a coupon is used'), 'Checkout total')
+  assert.equal(isNamed('Checkout total', 'Checkout total is wrong when a coupon is used'), true)
 })
