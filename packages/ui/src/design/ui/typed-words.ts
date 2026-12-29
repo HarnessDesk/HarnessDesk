@@ -1,4 +1,4 @@
-import { SURFACE, pressRefused } from './answer-press'
+import { ANSWERS, SURFACE, pressRefused } from './answer-press'
 
 /**
  * Words belong to the box they are written in.
@@ -15,6 +15,8 @@ import { SURFACE, pressRefused } from './answer-press'
 export const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
 /* A page in the Browser pane and a terminal say nothing here of whether somebody is in the middle of something. */
 const ELSEWHERE = 'webview, .xterm'
+/* What a person has open, or another card they went to: none of it makes a card inert, and all of it has keys of its own. */
+const OPEN = `[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-slot="popover-surface"], ${SURFACE}`
 const PANE = '[data-pane-id]'
 
 /** Longer than the gap between two words of fluent typing. */
@@ -48,8 +50,8 @@ let left: HTMLElement | null = null
 let arrived = Number.NEGATIVE_INFINITY
 let pressedAt = Number.NEGATIVE_INFINITY
 let tabbedAt = Number.NEGATIVE_INFINITY
-/** The card that took the keyboard from a box by itself: a digit on it may still be meant for the box. */
-let took: Element | null = null
+/** The card the person went to, by a press or with Tab, until they answer it. On any other a digit may be meant for the box. */
+let went: Element | null = null
 /** The digit that waits to see whether a word follows, and what it says if none does. */
 let held: { readonly card: Element; readonly digit: string; readonly answer: (() => void) | undefined; readonly timer: ReturnType<typeof setTimeout> } | null = null
 let answered = { at: Number.NEGATIVE_INFINITY, digit: '' }
@@ -82,12 +84,26 @@ export const startsWithDigit = (event: KeyboardEvent): boolean =>
 export const mayAnswer = (event: KeyboardEvent): boolean =>
   startsWithDigit(event) && !lately(arrived, ARRIVED_MS)
 
+const inUse = (box: HTMLElement | null): HTMLElement | null =>
+  box?.isConnected && !box.closest('[inert], [hidden], [data-hidden]') ? box : null
+/** The message box of the chat a card belongs to. */
+const ownBox = (card: Element): HTMLElement | null => {
+  for (let at: Element | null = card; at; at = at.matches(PANE) ? null : at.parentElement) {
+    const box = at.querySelector<HTMLElement>('[data-slot="composer-text"]')
+    if (box) return inUse(box)
+  }
+  return null
+}
 /** The box a card's words are for: the one the person was in, but never one of another chat. */
 const boxOf = (card: Element): HTMLElement | null => {
-  const pane = card.closest(PANE), theirs = left?.closest(PANE)
+  const theirs = left?.closest(PANE)
   // The field they left may be gone, as a waiting message's is once it is sent.
-  const box = left?.isConnected && (!theirs || theirs === pane) ? left : pane?.querySelector<HTMLElement>('[data-slot="composer-text"]')
-  return box?.isConnected && !box.closest('[inert], [hidden], [data-hidden]') ? box : null
+  return left?.isConnected && (!theirs || theirs === card.closest(PANE)) ? inUse(left) : ownBox(card)
+}
+/** Whether a message to this chat is begun and not sent. */
+export const unsent = (card: Element): boolean => {
+  const box = ownBox(card)
+  return box !== null && hasWords(box)
 }
 
 const letGo = (): typeof held => {
@@ -130,24 +146,31 @@ if (typeof window !== 'undefined') {
     letGo()
     tabbedAt = Number.NEGATIVE_INFINITY
     answered = { at: Number.NEGATIVE_INFINITY, digit: '' }
-    if (!within(event.target, SURFACE) || pressRefused(event)) return
-    took = null
+    const card = within(event.target, SURFACE)
+    if (!card) went = null
+    if (!card || pressRefused(event)) return
+    went = card
     wrote = Number.NEGATIVE_INFINITY
     arrived = Number.NEGATIVE_INFINITY
     pressedAt = performance.now()
   }, true)
+  // The press is over, by pointer or key. A card that comes after an answer is one nobody went to.
+  window.addEventListener('click', (event) => {
+    pressedAt = Number.NEGATIVE_INFINITY
+    tabbedAt = Number.NEGATIVE_INFINITY
+    if (within(event.target, ANSWERS)) went = null
+  }, true)
   window.addEventListener('focusin', (event) => {
     const card = within(event.target, SURFACE)
-    took = null
-    if (!card) { left = null; return }
-    const from = within(event.relatedTarget, `${TYPING}, webview`)
-    if (from && !card.contains(from)) left = from
+    if (!card) { left = null; went = null; return }
+    const from = within(event.relatedTarget, TYPING)
+    // A terminal is no place for words that were typed on a card.
+    if (from && !card.contains(from)) left = within(from, ELSEWHERE) ? null : from
+    // From words it is never taken, so there and with Tab the person went to it.
+    if (lately(tabbedAt, ARRIVED_MS) || from && !card.contains(from) && hasWords(from)) went = card
+    else if (went !== card) went = null
     if (event.target !== card) return
-    if (!lately(pressedAt, ARRIVED_MS)) {
-      arrived = performance.now()
-      // From words it is never taken, so there and with Tab the person went to it.
-      if (from?.matches(TYPING) && !hasWords(from) && !lately(tabbedAt, ARRIVED_MS)) took = card
-    }
+    if (!lately(pressedAt, ARRIVED_MS)) arrived = performance.now()
     pressedAt = Number.NEGATIVE_INFINITY
   }, true)
 }
@@ -156,11 +179,11 @@ const asking = new Map<HTMLElement, () => void>()
 
 /**
  * Gives a card the keyboard as soon as nobody is writing: at once, or when the
- * sentence has paused. It never takes it from words that are not sent yet, from
- * a page or a terminal, nor out of a dialog that stands over it; it waits, and
- * a press or Tab gets there meanwhile. The way back is for when the card goes: the keyboard
- * returns to where it was (`handBack`), unless the person has taken it
- * somewhere else.
+ * sentence has paused. It never takes it while words stand that are not sent
+ * yet, from a page or a terminal, nor out of a dialog, a menu or another card;
+ * it waits, and a press or Tab gets there meanwhile. The way back is for when
+ * the card goes: the keyboard returns to where it was (`handBack`), unless the
+ * person has taken it somewhere else.
  */
 export const askForKeyboard = (card: HTMLElement, handBack: boolean): (() => void) => {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -168,8 +191,8 @@ export const askForKeyboard = (card: HTMLElement, handBack: boolean): (() => voi
   const ask = (): void => {
     clearTimeout(timer)
     const at = document.activeElement
-    const box = card.contains(at) ? null : within(at, TYPING)
-    if (covered(card) || within(at, ELSEWHERE) || box && (hasWords(box) || writing())) {
+    const box = within(at, TYPING), open = within(at, OPEN)
+    if (covered(card) || !card.contains(at) && (within(at, ELSEWHERE) || open && !open.contains(card) || unsent(card) || box && (hasWords(box) || writing()))) {
       timer = setTimeout(() => { if (!card.contains(document.activeElement)) ask() }, LOOK_MS)
       return
     }
@@ -202,16 +225,16 @@ export const backToWords = (card: Element, event: KeyboardEvent): void => {
 }
 
 /**
- * A digit on a card. It answers at once where the person went to the card. Where
- * the card took the keyboard by itself, "2. bump the version" begins the same
- * way as an answer does, so the digit waits a moment for what follows: a word
- * takes it along to the box, and nothing lets it answer. With no `answer` (a
+ * A digit on a card. It answers at once where the person went to the card, or
+ * where there is no box. Anywhere else "2. bump the version" begins the same way
+ * as an answer does, so the digit waits a moment for what follows: a word takes
+ * it along to the box, and nothing lets it answer. With no `answer` (a
  * question has no numbers) it never goes back alone, to be sent as a message.
  */
 export const holdDigit = (card: Element, event: KeyboardEvent, answer?: () => void): void => {
   event.preventDefault()
   letGo()
-  const say = answer && ((): void => { answered = { at: performance.now(), digit: event.key }; answer() })
-  if (say && !(took && card.contains(took))) { say(); return }
+  const say = answer && ((): void => { answered = { at: performance.now(), digit: event.key }; went = null; answer() })
+  if (say && (went && card.contains(went) || !boxOf(card))) { say(); return }
   held = { card, digit: event.key, answer: say, timer: setTimeout(() => letGo()?.answer?.(), FOLLOWS_MS) }
 }

@@ -2577,13 +2577,13 @@ Escape, Tab or a click outside leave it on the picker.
 - A number key answers only when the card has stood for a moment with the
   keyboard on it and nobody is writing. The card waits for a pause in the
   sentence before it takes the keyboard, and never takes it from a message that
-  is not sent yet, a terminal, a page in the Browser pane or an open dialog; a
-  press or Tab gets there. Anything else typed on the card goes back to the
-  box the person was in, first letter included. Where the card took the keyboard
-  by itself a number waits 400 ms, and a letter that follows takes it along to
-  the box. The numbers show only while the card has the keyboard. After a click
+  is not sent yet, a terminal, a page in the Browser pane, an open dialog, menu
+  or picker, or another card; a press or Tab gets there. Anything else typed on the card goes back to the
+  box the person was in, first letter included. Unless the person went to
+  the card by a press or Tab, a number waits 400 ms, and a letter that follows
+  takes it along to the box. The numbers show only while the card has the keyboard. After a click
   on plain text nothing has it, and a number still answers the card over the
-  message box in the pane in use. **1** is the plain no and **2** is yes, this once, on
+  message box in the pane in use, or goes on with a message begun there. **1** is the plain no and **2** is yes, this once, on
   every card that asks for a yes or a no, Lead's too. Nothing else has a number:
   not an answer that lasts (for this session, always), not **Cancel turn**, not
   **Open changes** or **Accept and open PR**. Enter and the space bar press the button that has the focus, once the

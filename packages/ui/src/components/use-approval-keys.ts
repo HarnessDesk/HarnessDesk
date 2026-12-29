@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 
-import { TYPING, backToWords, hasStood, holdDigit, mayAnswer, startsWithDigit, types } from '../design'
+import { TYPING, backToWords, hasStood, holdDigit, mayAnswer, startsWithDigit, types, unsent } from '../design'
 
 /**
  * The keys of an approval, one policy for every card and either placement.
@@ -48,7 +48,8 @@ export const useApprovalKeys = (scope: RefObject<HTMLElement | null>, enabled: b
       if (!types(event) || event.repeat) return
       const shortcut = Number(event.key)
       const action = actions.find(action => action.shortcut === shortcut)
-      if (!startsWithDigit(event)) { backToWords(card, event); return }
+      // With the focus on nothing, a message that is begun goes on, whatever it goes on with.
+      if (!startsWithDigit(event) || !inside && unsent(card)) { backToWords(card, event); return }
       // By the time it answers, the card must still say what it said when the key came.
       holdDigit(card, event, action && !action.disabled && mayAnswer(event) && hasStood(card, event) ? () => {
         const now = latest.current.find(action => action.shortcut === shortcut)

@@ -967,6 +967,10 @@ export const CATALOG_EXPORT_EXEMPTIONS = [
     reason: 'startsWithDigit tells a digit no sentence was going on before without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
   },
   {
+    export: 'packages/ui/src/design/ui/typed-words.ts#unsent',
+    reason: 'unsent tells whether a message to the chat of a card is begun without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
     export: 'packages/ui/src/design/ui/typed-words.ts#mayAnswer',
     reason: 'mayAnswer tells an answer from a typed word without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
   },

@@ -570,6 +570,8 @@ it.each(['1', '2'])('guards typed-through %s after explicit decision navigation 
     expect(decide).not.toHaveBeenCalled()
     await act(async () => vi.advanceTimersByTimeAsync(1_100))
     await act(async () => surface.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+    // Nobody pressed the card itself, so the digit may begin a message.
+    await act(async () => vi.advanceTimersByTimeAsync(400))
     expect(decide).toHaveBeenCalledOnce()
     expect(decide).toHaveBeenCalledWith(expect.objectContaining({ choice: key === '2' ? 'approve' : 'decline' }))
   } finally { vi.useRealTimers() }

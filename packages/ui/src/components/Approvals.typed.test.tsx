@@ -10,7 +10,7 @@ import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { fire, installLayout, removeLayout, stood, wait } from '../test/press-layout'
 import { Approvals } from './Approvals'
 import { Composer } from './Composer'
-import { Button, Dialog } from '../design'
+import { Button, Dialog, PopoverSurface } from '../design'
 import { LeadDecision } from './LeadDecision'
 
 /*
@@ -178,10 +178,12 @@ it('asks for the keyboard once the sentence has paused, and answers then', () =>
 
 it('takes no digit until the card has stood there for a moment', () => {
   show([command()])
-  for (let at = 0; at < 5; at += 1) { key('1'); wait(100) }
+  for (let at = 0; at < 2; at += 1) { key('1'); wait(450) }
   expect(respond).not.toHaveBeenCalled()
+  expect(composer().value).toBe('')
   wait(1_200)
   key('1')
+  wait(400)
   expect(respond).toHaveBeenCalledOnce()
 })
 
@@ -189,6 +191,7 @@ it('gives the next card a moment of its own, and takes no key held down since th
   show([command('a'), command('b')])
   wait(1_200)
   key('1')
+  wait(400)
   expect(respond).toHaveBeenLastCalledWith(KEY, 'a', expect.anything())
   show([command('b')])
   key('1', { repeat: true })
@@ -198,6 +201,7 @@ it('gives the next card a moment of its own, and takes no key held down since th
   key('1', { repeat: true })
   expect(respond).toHaveBeenCalledTimes(1)
   key('1')
+  wait(400)
   expect(respond).toHaveBeenLastCalledWith(KEY, 'b', expect.anything())
 })
 
@@ -640,4 +644,114 @@ it('hands words to the message box when the field they left has closed meanwhile
   row.remove()
   type('stop that')
   expect(composer().value).toBe('stop that')
+})
+
+it('leaves the keyboard in the empty search field of an open popover', () => {
+  const other = createRoot(document.body.appendChild(document.createElement('div')))
+  const anchor = document.body.appendChild(document.createElement('button'))
+  show([])
+  act(() => other.render(<PopoverSurface anchor={{ current: anchor }} onDismiss={() => {}}><input aria-label="Search" /></PopoverSurface>))
+  wait(500)
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Search"]')!
+  act(() => field.focus())
+  wait(1_500)
+  show([command()])
+  wait(3_000)
+  expect(document.activeElement).toBe(field)
+  key('2')
+  wait(600)
+  expect(respond).not.toHaveBeenCalled()
+  expect(field.value).toBe('2')
+  act(() => other.unmount())
+})
+
+it.each(['menu', 'listbox'])('leaves the keyboard on a row of an open %s', (role) => {
+  const list = document.body.appendChild(document.createElement('div')), row = list.appendChild(document.createElement('div'))
+  list.setAttribute('role', role)
+  row.tabIndex = -1
+  show([])
+  act(() => row.focus())
+  show([command()])
+  wait(3_000)
+  expect(document.activeElement).toBe(row)
+  key('2')
+  wait(600)
+  expect(respond).not.toHaveBeenCalled()
+  // Closed, the card asks as before.
+  list.remove()
+  wait(300)
+  expect(document.activeElement).toBe(card())
+})
+
+it('leaves the keyboard on a card the person went to when another request comes', () => {
+  const push = { ...base('push'), type: 'permission', gateway: true, summary: 'Push', options: OPTIONS } as unknown as Approval
+  show([push], 'both')
+  wait(1_500)
+  const docked = container.querySelector<HTMLElement>('[data-slot="approval-card"]')!
+  fire(docked, 'pointerdown')
+  act(() => docked.focus())
+  wait(800)
+  show([push, command('a')], 'both')
+  wait(1_500)
+  expect(docked.contains(document.activeElement)).toBe(true)
+  key('2')
+  wait(500)
+  expect(respond.mock.calls.map(call => call[1])).toEqual(['push'])
+})
+
+it('goes on with a sentence after a click on plain text to read', () => {
+  show([])
+  act(() => composer().focus())
+  type('bump the version to ')
+  show([command()])
+  wait(1_500)
+  fire(document.body, 'pointerdown')
+  act(() => composer().blur())
+  wait(10_000)
+  // The words are not sent yet, so the card does not take the keyboard from nowhere either.
+  expect(document.activeElement).toBe(document.body)
+  // However slowly.
+  type('2', 1_500)
+  type('.0')
+  expect(composer().value).toBe('bump the version to 2.0')
+  expect(respond).not.toHaveBeenCalled()
+  // A press gets to the card, and there a digit answers at once.
+  fire(card(), 'pointerdown')
+  act(() => card().focus())
+  key('2')
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it.each(['no box', 'plain text'] as const)('takes "2. bump" as words when %s had the focus', (what) => {
+  show([])
+  if (what === 'plain text') act(() => composer().focus())
+  act(() => (document.activeElement as HTMLElement | null)?.blur())
+  show([command()])
+  wait(1_500)
+  if (what === 'plain text') { fire(document.body, 'pointerdown'); act(() => (document.activeElement as HTMLElement).blur()); wait(1_500) }
+  type('2. bump', 120)
+  wait(1_000)
+  expect(composer().value).toBe('2. bump')
+  expect(respond).not.toHaveBeenCalled()
+})
+
+it.each(['the pointer', 'Tab and Enter'] as const)('takes "2. bump" as words on the request that comes right after Yes by %s', (how) => {
+  show([])
+  act(() => composer().focus())
+  show([command('a'), command('b')])
+  wait(1_500)
+  const yes = [...card().querySelectorAll('button')].find(one => one.getAttribute('aria-label') === 'Yes')!
+  if (how === 'the pointer') fire(yes, 'pointerdown')
+  else key('Tab')
+  act(() => yes.focus())
+  if (how === 'the pointer') fire(yes, 'click')
+  else act(() => yes.click())
+  expect(respond.mock.calls.map(call => call[1])).toEqual(['a'])
+  wait(100)
+  show([command('b')])
+  wait(1_300)
+  type('2. bump', 120)
+  wait(1_000)
+  expect(composer().value).toBe('2. bump')
+  expect(respond).toHaveBeenCalledOnce()
 })

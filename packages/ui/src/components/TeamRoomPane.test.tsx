@@ -3012,6 +3012,8 @@ it.each([
   act(() => card.focus())
   await settled()
   press(card, key)
+  // Nobody pressed the card itself, so the digit may begin a message.
+  await settled(450)
   expect(respondToApproval).toHaveBeenCalledWith(sessionKey('codex', 'c1'), 'a1', { type: 'option', optionId })
   await act(async () => {})
   expect(container.querySelector('[data-slot="approval-card"]')).toBeNull()
@@ -3109,6 +3111,7 @@ it.each(['input', 'textarea', 'contenteditable'])('a key typed in a %s inside th
   // The control: the same key on the card itself answers.
   await settled(1_100)
   press(card, '1')
+  await settled(450)
   expect(respondToApproval).toHaveBeenCalledOnce()
 })
 

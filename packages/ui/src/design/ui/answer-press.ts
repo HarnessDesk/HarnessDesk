@@ -40,7 +40,7 @@ const MOVED_PX = 2
 
 /* What answers: a card's row of actions, a question's choices, and whatever
    else says it is one. `data-free` marks what only opens something to read. */
-const ANSWERS = '[data-answer], [data-answers] button, [data-part="decision-actions"] button:not([data-free]), button[data-variant="choice"]'
+export const ANSWERS = '[data-answer], [data-answers] button, [data-part="decision-actions"] button:not([data-free]), button[data-variant="choice"]'
 const STANDING = `${ANSWERS}, input, textarea`
 
 /* A card's own edge and padding are the card too. */
