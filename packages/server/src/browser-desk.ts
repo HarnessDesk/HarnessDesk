@@ -136,13 +136,13 @@ const question = shape<PhoneQuestionCard>({
   id: str, questions: every(shape<PhoneQuestionCard['questions'][number]>({ prompt: str, options: every(str), multiple: bool, typed: bool })),
 })
 const queue = shape<PhoneWorkQueue>({
-  held: maybe(str), more: maybe(num), replies: list(shape<PhoneQueuedReply>({ id: str, text: str, photos: maybe(num), sendAt: maybe(num), sending: maybe(yes), canDiscard: maybe(yes) })),
+  held: maybe(str), more: maybe(num), replies: list(shape<PhoneQueuedReply>({ id: str, rev: maybe(str), text: str, photos: maybe(num), sendAt: maybe(num), sending: maybe(yes), canDiscard: maybe(yes) })),
 })
 const sessionPermission = shape<PhoneSessionPermission>({
   id: str, name: str, value: str, choices: list(shape<PhoneSessionPermission['choices'][number]>({ value: str, name: str, description: maybe(str), risky: maybe(yes) })),
 })
 const thread = shape<BrowserThread>({
-  id: str, title: str, project: maybe(str), agent: agent('model'), status: word('done', 'running', 'asksYou'), turns: list(turn), questions: maybe(list(question)),
+  id: str, title: str, project: maybe(str), agent: agent('model'), status: word('done', 'running', 'asksYou'), turn: maybe(str), turns: list(turn), questions: maybe(list(question)),
   usedTokens: maybe(num),
   context: maybe(shape<{ readonly used: number; readonly size: number }>({ used: num, size: num })), historyPending: maybe(bool), leadChatHolder: maybe(word('lead', 'person')), teamSeat: maybe(yes),
   seatReplies: maybe(yes), permissions: maybe(list(sessionPermission)), queue: maybe(queue),

@@ -112,6 +112,27 @@ test('Stop, global Esc and closing a conversation cancel in-flight work with the
   }
 })
 
+test('a Stop for a turn that is over leaves the computer with the turn that runs', async t => {
+  const r = await rig(t), session = await r.create()
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const record = r.host.registry.get(FAKE_RUNTIME_ID, session.id)!
+  const over = String([...record.running][0])
+  const shown = (await r.host.call('workspace/thread/read', { id: `${FAKE_RUNTIME_ID}:${session.id}` })).turn!
+  r.runtime.sessions.get(String(session.id))!.finish()
+  await r.host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Now the other app.' }] })
+  const initial = r.call(session); await r.approve(session); assert.equal((await initial).ok, true)
+  r.hold()
+  const work = r.call(session)
+  await until(() => r.calls.filter(c => c === 'screenshot').length === 2)
+  assert.deepEqual(await r.host.call('turn/interrupt', { ...at, turn: over }), { ended: true })
+  assert.deepEqual(await r.host.call('workspace/stop', { id: `${FAKE_RUNTIME_ID}:${session.id}`, turn: shown }), { ended: true })
+  assert.notEqual(r.controls.at(-1), null, 'the new turn still has the app')
+  // For the turn that runs it stops the computer with it, at once.
+  assert.equal(await r.host.call('turn/interrupt', { ...at, turn: String([...record.running][0]) }), null)
+  assert.deepEqual(await work, { ok: false, error: 'Stopped by the person.' })
+  assert.equal(r.controls.at(-1), null)
+})
+
 test('global Esc stops the indicator owner while another conversation can finish asking for access', async t => {
   const r = await rig(t), first = await r.create(), second = await r.create()
   const waiting = r.call(second)

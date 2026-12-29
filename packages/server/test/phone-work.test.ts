@@ -198,7 +198,7 @@ test('a reason the desk could not send goes back to the phone, and the refusal s
   const gone = rig({ respond: async () => ({ outcome: 'expired' }) as any, queue: async () => { throw new Error('never sent') } })
   gone.setPending([command('pnpm db:reset')])
   const late = (await gone.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
-  assert.deepEqual(await gone.work.approvalDecide({ id: late.id, session: key, allow: false, reason: 'Not on main.' }), { unsentReason: true })
+  assert.deepEqual(await gone.work.approvalDecide({ id: late.id, session: key, allow: false, reason: 'Not on main.' }), { expired: true, unsentReason: true })
 })
 
 test('a reason goes with a deny only, and never to a Team seat (#2702)', async () => {
@@ -827,7 +827,7 @@ test('a thread read refuses what is not one of the person’s own conversations,
 test('a late phone decision never records an expired request as allowed', async () => {
   const r = rig({ respond: async () => { r.setPending([]); return { outcome: 'expired' as const } } })
   r.setPending([command('pnpm test')])
-  assert.deepEqual(await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true }), {})
+  assert.deepEqual(await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true }), { expired: true })
   assert.deepEqual((await r.work.threadRead({ id: key })).turns, [])
 })
 
