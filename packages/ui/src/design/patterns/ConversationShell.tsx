@@ -42,13 +42,14 @@ const pressed = new WeakMap<Element, Set<number>>()
 const GESTURE_MS = 1000
 const PERSON_SCROLLS = ['wheel', 'touchmove', 'keydown'] as const
 /**
- * A card in the thread that waits for an answer, while the pointer is on it. Following the end would carry it on under
- * the pointer with every line, and the answers after it into its place; and an answer that moves takes no press.
+ * A card in the thread that waits for an answer, while the pointer is on it: one that names what it asks, not one whose
+ * buttons only open something. Following the end would carry it on under the pointer with every line, and the answers
+ * after it into its place; and an answer that moves takes no press.
  * A finger is on it only while it presses, so the card it touched is held until it touches something else.
  * `top` is where the card stands: a thread that has only just grown past its height is not kept still by the browser.
  */
 const pointedAt = new WeakMap<Element, { readonly card: Element; top: number }>()
-const WAITING = ':is([data-slot="decision-card"], [data-slot="approval-card"]):has([data-part="decision-actions"])'
+const WAITING = ':is([data-slot="decision-card"], [data-slot="approval-card"]):has([data-asks] [data-part="decision-actions"])'
 const standsForPointer = (thread: HTMLElement): boolean => {
   const card = pointedAt.get(thread)?.card
   return card !== undefined && thread.contains(card) && card.matches(WAITING)
