@@ -1212,7 +1212,7 @@ test('a request names what it is about, or is answered on the desk', () => {
   ] as const) assert.deepEqual([ask(summary).turn.command, ask(summary).readable], [shown + cut, false], JSON.stringify(summary))
   assert.deepEqual(lines('Read a file', facts(['Path: ./src/a.ts\nPath', '/etc/passwd'])), [['Read a file', 'Path: ./src/a.ts\u2039U+000A\u203aPath: /etc/passwd', cut.trim()], false])
   assert.deepEqual(lines('Read a file', facts(['Path', './a.ts\nFilesystem: nothing'])), [['Read a file', 'Path: ./a.ts\u2039U+000A\u203aFilesystem: nothing', cut.trim()], false])
-  for (const hiddenIn of [`Read /home/d\u200bev/a.md`, 'Read sk-abcdef\u200bghijklmnop.txt', `Read /Volumes/${name}\u200b/a.md`]) assert.doesNotMatch(ask(hiddenIn).turn.command, /d\S{0,9}ev|abcdef/, JSON.stringify(hiddenIn))
+  for (const hiddenIn of [`Read ${HOME.slice(0, -2)}\u200b${HOME.slice(-2)}/a.md`, 'Read sk-abcdef\u200bghijklmnop.txt', `Read /Volumes/${name}\u200b/a.md`]) assert.doesNotMatch(ask(hiddenIn).turn.command, /d\S{0,9}ev|abcdef/, JSON.stringify(hiddenIn))
   assert.equal(ask('Read the page about \u{1f468}\u200d\u{1f469}\u200d\u{1f467}').readable, true, 'a joined picture is seen')
   const step = (summary: string, value = '42') => ask(summary, { asks: 'action', ...facts(['Build', value]) })
   for (const one of [step('Upload\u200b build 42'), step('Upload build 42\nBuild: 41'), step('Upload build', '42\u202e')]) assert.deepEqual([one.readable, /\u2039U\+/.test(one.turn.command)], [false, true])
