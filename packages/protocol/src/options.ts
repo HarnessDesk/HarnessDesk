@@ -87,9 +87,9 @@ export interface OptionChoice {
   readonly disabled?: string
   /**
    * The value of another choice in the same list that this one stands for: an
-   * agent's "default" row, which runs that model and follows the agent's
-   * default when it changes. The interface lists the pair as one row and
-   * chips it "Default". Only an agent's own marker sets it; two rows that
+   * agent's "default" row, which runs the model its maker recommends and
+   * follows that when it changes. The interface lists the pair as one row and
+   * chips it "Recommended"; "Default" is what the agent starts with. Only an agent's own marker sets it; two rows that
    * merely read the same are two models and both stay pickable.
    */
   readonly aliasOf?: string

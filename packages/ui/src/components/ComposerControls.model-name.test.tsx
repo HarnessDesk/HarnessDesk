@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { ConfigOption, ModelInfo, RuntimeInfo } from '@harnessdesk/protocol'
 
+import { startKey } from '../lib/agent-default'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { ModelControl } from './ComposerControls'
@@ -18,6 +19,8 @@ beforeEach(() => {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
+  startModelFor.mockClear()
+  setOption.mockClear()
 })
 
 afterEach(() => {
@@ -52,6 +55,9 @@ const model = (currentValue: string): ConfigOption => ({
   ],
 })
 
+const startModelFor = vi.fn(async () => null)
+const setOption = vi.fn(async () => {})
+
 const render = (options: ConfigOption[] | null, over: Partial<AppSnapshot> = {}): void => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
@@ -66,9 +72,10 @@ const render = (options: ConfigOption[] | null, over: Partial<AppSnapshot> = {})
   const store = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
-    setOption: vi.fn(async () => {}),
+    setOption,
     askSettings: vi.fn(),
     refreshCatalog: vi.fn(async () => null),
+    startModelFor,
   } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
 }
@@ -79,7 +86,7 @@ const trigger = (): HTMLButtonElement => document.querySelector<HTMLButtonElemen
  * Round 14's blind test: the trigger read "Sonnet 5.5" while the agent was
  * still starting, and "Default (recommended)" once its menu opened — one
  * model, two names. The trigger and the selected row now say the same, the
- * model is listed once, and the row a new chat starts on is chipped.
+ * model is listed once, and the row the agent's maker recommends says so.
  */
 it('names one model the same on the trigger, before and after the list arrives, and in the menu', () => {
   // Round 17: before the list arrives nothing is guessed — the catalogue's
@@ -92,8 +99,57 @@ it('names one model the same on the trigger, before and after the list arrives, 
   expect(trigger().textContent).toContain('Sonnet 5.5')
   act(() => { trigger().dispatchEvent(new MouseEvent('click', { bubbles: true })) })
   const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
-  expect(rows.map((row) => row.textContent?.trim())).toEqual(['Sonnet 5.5Default', 'Haiku 4.5'])
+  expect(rows.map((row) => row.textContent?.trim())).toEqual(['Sonnet 5.5Recommended', 'Haiku 4.5'])
   expect(rows[0]!.getAttribute('aria-checked')).toBe('true')
+})
+
+const effort = (currentValue: string): ConfigOption => ({ id: 'effort', label: 'Effort', category: 'thought_level', type: 'select', currentValue,
+  choices: [{ value: 'default', label: 'Default' }, { value: 'high', label: 'High' }, { value: 'xhigh', label: 'Extra high' }] })
+const haikuStart = { model: 'haiku', note: null, effort: 'xhigh', effortLabel: 'Extra high' }
+const menuRows = (): (string | undefined)[] => [...document.querySelectorAll('[role="menuitemradio"]')].map((row) => row.textContent?.trim())
+const open = async (): Promise<void> => { await act(async () => { trigger().dispatchEvent(new MouseEvent('click', { bubbles: true })) }) }
+
+it('chips the model the agent starts with Default, and the one its maker recommends Recommended', async () => {
+  render([model('sonnet'), effort('high')], { startModels: { [startKey('alpha', undefined)]: haikuStart } })
+  await open()
+  expect(menuRows()).toEqual(['Sonnet 5.5Recommended', 'Haiku 4.5Default'])
+  // Known already: opening the menu asks the agent nothing (#2524).
+  expect(startModelFor).not.toHaveBeenCalled()
+})
+
+it('shows no Default until the agent has said what it starts with, and asks it once', async () => {
+  const workspace = { path: '/project-a', name: 'project-a', lastOpenedAt: 0 } as unknown as AppSnapshot['workspace']
+  render([model('haiku')], { workspace, workspaces: [workspace!] })
+  // Drawing the composer asks nothing; opening its menu does.
+  expect(startModelFor).not.toHaveBeenCalled()
+  await open()
+  expect(menuRows()).toEqual(['Sonnet 5.5Recommended', 'Haiku 4.5'])
+  expect(startModelFor).toHaveBeenCalledTimes(1)
+  expect(startModelFor).toHaveBeenCalledWith('alpha', '/project-a')
+})
+
+it('says the default effort once, on the row the agent calls Default or else as a chip, and only beside the default model', async () => {
+  const levels = async (on: string, start: object, own = true): Promise<(string | undefined)[]> => {
+    const offered = effort('high') as Extract<ConfigOption, { type: 'select' }>
+    render([model(on), own ? offered : { ...offered, choices: offered.choices.slice(1) }], { startModels: { [startKey('alpha', undefined)]: { ...haikuStart, ...start } } })
+    if (!document.querySelector('[role="menuitemradio"]')) await open()
+    const row = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent?.startsWith('Effort'))!
+    if (row.getAttribute('aria-expanded') !== 'true') await act(async () => { row.click() })
+    return menuRows().filter((one) => /^(Default|High|Extra high)/.test(one ?? ''))
+  }
+  expect(await levels('haiku', {})).toEqual(['Default · Extra high', 'High', 'Extra high'])
+  expect(await levels('haiku', {}, false)).toEqual(['High', 'Extra highDefault'])
+  expect(await levels('sonnet', {}, false)).toEqual(['High', 'Extra high'])
+  expect(await levels('sonnet', {})).toEqual(['Default', 'High', 'Extra high'])
+  expect(await levels('haiku', { effort: 'default', effortLabel: 'Default' })).toEqual(['Default', 'High', 'Extra high'])
+})
+
+it('sends the value of the row the agent calls Default, whatever the row is named', async () => {
+  render([model('haiku'), effort('high')], { startModels: { [startKey('alpha', undefined)]: haikuStart } })
+  await open()
+  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent?.startsWith('Effort'))!.click() })
+  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((one) => one.textContent === 'Default · Extra high')!.click() })
+  expect(setOption).toHaveBeenCalledWith('effort', 'default')
 })
 
 it('lists two models that only share a name as two pickable rows, neither chipped', () => {

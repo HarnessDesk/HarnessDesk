@@ -10,6 +10,7 @@ import { addInstalledTitle, useInstalledAgents } from '../lib/first-run'
 import { identicalAttempts, roleCeiling, seatLabel, startRefusal, startingModel, supportsAttemptCheck, supportsComparisonJudge, variedAttempt, withAttemptCheck, withComparisonJudge, withReviewHandoff, withTeamReviewCheck } from '../lib/team-start'
 import { evidenceGuardsWords, messagingWords, raceRoleId } from '../lib/flows'
 import { flowModel, flowProblemRole, stepName } from '../lib/flow-model'
+import { agentDefault, defaultNamed, isDefaultModel, leavesEffortToAgent, startKey as startKeyOf } from '../lib/agent-default'
 import { withoutRepeatedNames } from '../lib/options'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeMark } from './RuntimeBrandIcons'
@@ -938,7 +939,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
   const raceRole = flow.roles.find(one => one.id === raceRoleId(flow) && one.kind === 'agent')
   const raceSlots = raceRole?.kind === 'agent' ? preview.seats.filter(one => one.role === raceRole.id).sort((a, b) => a.index - b.index) : []
   const raceSeats = raceRole?.kind === 'agent' ? raceSlots.map(one => raceRole.seats[one.index] ?? raceRole.seats[0] ?? seatTaken(one.plan)?.seat) : []
-  // A seat left on "Default model" runs what its agent starts with: read per agent, as the seat's own control does.
+  // A seat left on "Default" runs what its agent starts with: read per agent, as the seat's own control does.
   const startModels = useStartModels(root, raceSeats.flatMap(one => one && !one.model ? [one.runtime] : []))
   const sameRace = identicalAttempts(raceSeats, runtime => startModels.get(runtime))
   const [varying, setVarying] = useState<'reading' | 'nothing' | null>(null)
@@ -1119,10 +1120,11 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
   }).choices
   const modelNames = new Map<string, number>()
   for (const one of listedModels) modelNames.set(one.label, (modelNames.get(one.label) ?? 0) + 1)
-  const startModel = defaults?.model ?? null
-  // Only an agent that cannot say what it starts with is taken at its catalogue's word.
-  const model = effectiveSeat?.model || startModel ? models.find(one => one.id === (effectiveSeat?.model ?? startModel))
-    : started ? models.find(one => one.isDefault) : undefined
+  // Only an agent that cannot say what it starts with is taken at its catalogue's word. A Seat that names its model
+  // asks nothing, and says what the default is only where that is known already.
+  const byDefault = agentDefault(started ? started.value : runtime ? snapshot.startModels?.[startKeyOf(runtime, root)] : undefined, models)
+  const modelLabel = (id: string | null | undefined) => id ? models.find(one => one.id === id)?.displayName ?? id : undefined
+  const model = models.find(one => one.id === (effectiveSeat?.model || byDefault?.model))
   const selectedRuntime = snapshot.runtimes.find(one => one.id === seat?.runtime)
   // Opening the menu checks registered runtimes whose capabilities are unknown.
   // Only a declared ceiling makes an unattended seat eligible.
@@ -1167,11 +1169,14 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
     void installed.add(value.slice(ADD.length))
   }
   const runtimeName = selectedRuntime?.presentation.name ?? (seat ? 'Selected runtime' : automaticName ?? (optional ? 'You' : manual ? 'Automatic' : 'Nothing can run'))
-  const modelName = effectiveSeat?.model
-    ? models.find(one => one.id === effectiveSeat.model)?.displayName ?? effectiveSeat.model
-    : startModel ? model?.displayName ?? startModel : model?.displayName
+  const modelName = modelLabel(effectiveSeat?.model || byDefault?.model)
   const summary = [runtimeName, modelName].filter(Boolean).join(' · ')
-  const defaultEffort = !effectiveSeat?.effort && defaults?.effortLabel ? `${defaults.effortLabel} (default)` : null
+  // An effort is the default of the model the agent starts with, and of no other.
+  const effortByDefault = !effectiveSeat?.model || isDefaultModel(byDefault, effectiveSeat.model, models.map(one => ({ value: one.id, aliasOf: one.aliasOf })))
+    ? byDefault?.effortLabel ?? null : null
+  const defaultEffort = effectiveSeat?.model || effectiveSeat?.effort ? null : effortByDefault
+  // A Seat saved with the agent's own "Default" effort picks no level, which is this list's own first row.
+  const pickedEffort = leavesEffortToAgent(effectiveSeat?.effort) ? undefined : effectiveSeat?.effort
   const effortName = effectiveSeat?.effort
     ? model?.reasoningLevels.find(one => one.id === effectiveSeat.effort)?.label ?? effectiveSeat.effort
     : defaultEffort
@@ -1180,8 +1185,8 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
   // not offer is dropped, and the Effort row says so until the next change.
   const [effortDropped, setEffortDropped] = useState<string | null>(null)
   const changeModel = (value: string) => {
-    const effort = effectiveSeat?.effort
-    // "Default model" runs what the agent starts with, which a seat that named
+    const effort = pickedEffort
+    // "Default" runs what the agent starts with, which a seat that named
     // its model never read and the catalogue's default need not be: an effort
     // is kept only for a model known to offer it.
     const next = value ? models.find(one => one.id === value) : undefined
@@ -1205,14 +1210,14 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
           onChange={chooseRuntime} onOpenChange={checkUnknown} />} />
         {effectiveSeat && <>
           <Row layout="aligned-control" title="Model" desc={defaults?.note ?? undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
-            choices={[{ value: '', label: 'Default model' },
+            choices={[{ value: '', label: defaultNamed(modelLabel(byDefault?.model)) },
               ...(effectiveSeat.model && !models.some(one => one.id === effectiveSeat.model) ? [{ value: effectiveSeat.model, label: effectiveSeat.model }] : []),
               ...listedModels.map(one => ({ value: one.value, label: one.label, hint: (modelNames.get(one.label) ?? 0) > 1 ? one.value : undefined }))]}
             onChange={changeModel} />} />
-          {(!!model?.reasoningLevels.length || effectiveSeat.effort || effortDropped) && <Row layout="aligned-control" title="Effort" desc={effortDropped ?? undefined} control={<TeamSeatPicker label={`Effort for ${label}`} disabled={disabled} value={effectiveSeat.effort ?? ''}
-            choices={[{ value: '', label: 'Default effort' },
-              ...(effectiveSeat.effort && !model?.reasoningLevels.some(one => one.id === effectiveSeat.effort) ? [{ value: effectiveSeat.effort, label: effectiveSeat.effort }] : []),
-              ...(model?.reasoningLevels.map(one => ({ value: one.id, label: one.label })) ?? [])]}
+          {(!!model?.reasoningLevels.length || effectiveSeat.effort || effortDropped) && <Row layout="aligned-control" title="Effort" desc={effortDropped ?? undefined} control={<TeamSeatPicker label={`Effort for ${label}`} disabled={disabled} value={pickedEffort ?? ''}
+            choices={[{ value: '', label: defaultNamed(effortByDefault) },
+              ...(pickedEffort && !model?.reasoningLevels.some(one => one.id === pickedEffort) ? [{ value: pickedEffort, label: pickedEffort }] : []),
+              ...(model?.reasoningLevels.filter(one => !leavesEffortToAgent(one.label)).map(one => ({ value: one.id, label: one.label })) ?? [])]}
             onChange={value => { setEffortDropped(null); onChange({ ...effectiveSeat, effort: value || undefined }) }} />} />}
         </>}
         {instructions && <Row layout="aligned-control" title="Instructions" control={instructions} />}

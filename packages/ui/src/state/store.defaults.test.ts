@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { runtimeId, sessionId, sessionKey, turnId, type AgentEvent, type ConfigOption, type HostMethodName, type Session } from '@harnessdesk/protocol'
 import { AppStore } from './store'
+import { startKey } from '../lib/agent-default'
 import { draftCarriedOf } from '../lib/carried-levels'
 import type { TransportEvents } from '../lib/transport'
 
@@ -650,11 +651,11 @@ it('reads the Team start model, note and actual effort from a fresh probe', asyn
   const effort: ConfigOption = { id: 'thinking', label: 'Effort', category: 'thought_level', type: 'select', currentValue: 'max', recommendedValue: 'medium',
     choices: [{ value: 'medium', label: 'Medium' }, { value: 'max', label: 'Max' }] }
   const request = vi.spyOn(store.transport, 'request').mockResolvedValue([model, effort] as never)
-  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: 'Current note.', effortLabel: 'Max' })
+  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: 'Current note.', effort: 'max', effortLabel: 'Max' })
   // A fresh read never inherits the composer's or Settings' shared draft picks.
   expect(request).toHaveBeenCalledWith('runtime/sessionDefaults', { runtime, cwd: '/project', fresh: true })
   request.mockResolvedValue([{ ...model, choices: [{ value: 'current', label: 'Current model' }] }] as never)
-  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null, effortLabel: null })
+  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null, effort: null, effortLabel: null })
 })
 
 it('shares one start-model read across Seats on the same agent and folder (#2524)', async () => {
@@ -667,13 +668,97 @@ it('shares one start-model read across Seats on the same agent and folder (#2524
   expect(request).toHaveBeenCalledTimes(1)
   answer([model] as never)
   expect(await Promise.all([first, second])).toEqual([
-    { model: 'current', note: null, effortLabel: null }, { model: 'current', note: null, effortLabel: null },
+    { model: 'current', note: null, effort: null, effortLabel: null }, { model: 'current', note: null, effort: null, effortLabel: null },
   ])
   // Once answered, a later read asks again: the agent's configuration may have changed.
   request.mockResolvedValue([model] as never)
   await store.startModelFor(runtime, '/project')
   await store.startModelFor(runtime, '/other')
   expect(request).toHaveBeenCalledTimes(3)
+})
+
+it('keeps what an agent starts with for the menus to show, until its catalogue changes', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const model: ConfigOption = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'current',
+    choices: [{ value: 'current', label: 'Current model' }] }
+  const request = vi.spyOn(store.transport, 'request').mockResolvedValue([model] as never)
+  const key = startKey(runtime, '/project')
+  expect(key in store.getSnapshot().startModels).toBe(false)
+  await store.startModelFor(runtime, '/project')
+  expect(store.getSnapshot().startModels[key]).toMatchObject({ model: 'current' })
+
+  const changed = () => (store.transport as unknown as { handlers: TransportEvents }).handlers.onEvent(runtime, { type: 'catalog/changed', runtime } as AgentEvent)
+  changed()
+  expect(key in store.getSnapshot().startModels).toBe(false)
+
+  // Waking the agent for the read changes its catalogue first: the answer on its way comes after that, and is kept.
+  let answer!: (value: never) => void
+  request.mockImplementation(() => new Promise(resolve => { answer = resolve as never }))
+  const late = store.startModelFor(runtime, '/project')
+  changed()
+  answer([model] as never)
+  await late
+  expect(store.getSnapshot().startModels[key]).toMatchObject({ model: 'current' })
+  changed()
+
+  // A read that failed is not an answer; an agent that offers nothing has given one.
+  request.mockRejectedValue(new Error('Signed out.'))
+  await store.startModelFor(runtime, '/project')
+  expect(key in store.getSnapshot().startModels).toBe(false)
+  request.mockResolvedValue([] as never)
+  await store.startModelFor(runtime, '/project')
+  expect(store.getSnapshot().startModels[key]).toBeNull()
+})
+
+describe('what an agent starts with', () => {
+  const setup = async () => {
+    const store = new AppStore('ws://localhost:0/')
+    Object.assign(store.getSnapshot(), { workspace: { path: '/project', name: 'project' } })
+    const key = startKey(runtime, '/project')
+    let model = 'old', refreshed = true, answer: (() => void) | null = null, held = false
+    const fresh = vi.fn()
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { fresh?: boolean }) => {
+      if (method === 'runtime/refreshCatalog') return { refreshed, installation: null }
+      if (method !== 'runtime/sessionDefaults' || !params.fresh) return null
+      fresh()
+      const options = [{ ...declared[0]!, currentValue: model }]
+      if (held) await new Promise<void>(resolve => { answer = resolve })
+      return options
+    }) as never)
+    await store.startModelFor(runtime, '/project')
+    expect(store.getSnapshot().startModels[key]).toMatchObject({ model: 'old' })
+    const events = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    return { store, key, fresh, events, known: () => store.getSnapshot().startModels[key], set: (next: { model?: string; refreshed?: boolean; held?: boolean }) => {
+      model = next.model ?? model; refreshed = next.refreshed ?? refreshed; held = next.held ?? held
+    }, answer: () => answer!() }
+  }
+
+  it('is forgotten when the agent signs in as somebody else, with the answer on its way', async () => {
+    const { store, events, known, set, answer } = await setup()
+    // A poll that changes nothing about who is signed in leaves it.
+    events.onEvent(runtime, { type: 'account/changed', runtime, background: true } as AgentEvent)
+    expect(known()).toMatchObject({ model: 'old' })
+    set({ held: true })
+    const late = store.startModelFor(runtime, '/project')
+    await Promise.resolve()
+    events.onEvent(runtime, { type: 'account/changed', runtime } as AgentEvent)
+    expect(known()).toBeUndefined()
+    answer()
+    await late
+    expect(known()).toBeUndefined()
+  })
+
+  it('is read again when a person refreshes the models, also when the list stays the same', async () => {
+    const { store, fresh, known, set } = await setup()
+    set({ model: 'current' })
+    await store.refreshCatalog(runtime)
+    await vi.waitFor(() => expect(known()).toMatchObject({ model: 'current' }))
+    expect(fresh).toHaveBeenCalledTimes(2)
+    // An agent that would not refresh is not asked.
+    set({ refreshed: false })
+    await store.refreshCatalog(runtime)
+    expect(fresh).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('a model default that cannot be used', () => {

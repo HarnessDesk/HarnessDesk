@@ -20,7 +20,7 @@ it.each([
   const store = new AppStore('ws://localhost:0/')
   Object.assign(store.getSnapshot(), snapshot)
   vi.spyOn(store, 'listCredentials').mockResolvedValue([])
-  const request = vi.spyOn(store.transport, 'request').mockResolvedValue({} as never)
+  const request = vi.spyOn(store.transport, 'request').mockImplementation(async method => (method === 'runtime/sessionDefaults' ? [] : {}) as never)
   const box = document.createElement('div')
   document.body.append(box)
   const root = createRoot(box)

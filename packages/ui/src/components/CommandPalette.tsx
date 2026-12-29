@@ -234,6 +234,19 @@ const score = (query: string, label: string, extra: string, fuzzy: boolean): num
   return pairs > 0 ? 5 + pairs : 0
 }
 
+/**
+ * Where an entry's title puts it among its own kind: 0 for the title typed in
+ * full, 1 for one that begins with the words, 2 for the rest. It outranks the
+ * score there, so nothing a transcript match adds can lift another chat over
+ * the one named. Slash commands all answer 2 and keep the order they have.
+ */
+const titleRank = (entry: { readonly group: string; readonly label: string }, needle: string): 0 | 1 | 2 => {
+  if (entry.group === 'Commands' || entry.group === 'Messages') return 2
+  const title = entry.label.trim().toLowerCase()
+  const words = needle.toLowerCase()
+  return title === words ? 0 : title.startsWith(words) ? 1 : 2
+}
+
 const highlightLabel = (text: string, spans: readonly HighlightSpan[], offset = 0) => {
   const visible = spans.filter(span => span.end > offset && span.start < offset + text.length)
   if (!visible.length) return text
@@ -830,11 +843,12 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
             : {}),
         run: () => {
           close()
-          // A hit found by the words typed opens on those words.
+          // A hit found by the words typed opens on those words. A chat found
+          // by its title opens as it was left: its row names no line of it.
           void store.openSession(summary.id, {
             runtime: summary.runtime,
             browsing: true,
-            onTranscriptReady: content || hit
+            onTranscriptReady: labelMatches.length === 0 && (content || hit)
               ? pane => askFindIn(sessionKey(summary.runtime, summary.id), needle, pane)
               : undefined,
           })
@@ -896,8 +910,10 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     // Score everything and pick the best matches without per-group caps.
     // Sessions with a content match from the search backend get a boost.
     const scored = candidates
-      .map((entry) => ({
+      .map((entry, at) => ({
         entry,
+        at,
+        rank: titleRank(entry, needle),
         labelMatches: entry.labelMatches ?? highlightAll(needle, entry.label),
         score: score(needle, entry.label, `${entry.keywords ?? ''} ${entry.hint ?? ''} ${entry.group === 'Messages' ? '' : entry.title ?? ''}`, entry.group !== 'Messages')
           + (entry.matchLine || entry.contentMatch ? 20 : 0),
@@ -905,21 +921,25 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       .filter((item) => item.score > 0)
       .sort((a, b) => Number(b.labelMatches.length > 0) - Number(a.labelMatches.length > 0)
         || agentTier(a.entry, needle) - agentTier(b.entry, needle) || b.score - a.score)
-      .slice(0, 40)
 
     // Group results by group so headers are contiguous and never repeated,
-    // ordering groups by their best-matching entry.
-    const matchedGroups = new Set(scored.filter(item => item.labelMatches.length).map(item => item.entry.group))
-    const byGroup = new Map<string, Entry[]>()
-    for (const item of scored) {
-      const related = item.labelMatches.length === 0 && matchedGroups.has(item.entry.group)
-      const g = `${item.labelMatches.length > 0}:${item.entry.group}`
-      const entry = { ...item.entry, labelMatches: item.labelMatches, related }
-      const list = byGroup.get(g)
-      if (list) list.push(entry)
-      else byGroup.set(g, [entry])
-    }
-    return [...byGroup.values()].flat()
+    // ordering groups by their best-matching entry. The best 40 say which
+    // groups show and how many rows each gets; the title then says which of a
+    // group's entries take them, so an exact one is never cut off below them.
+    // Entries with the same exact title keep the order they came in, newest first.
+    const groupOf = (item: (typeof scored)[number]): string => `${item.labelMatches.length > 0}:${item.entry.group}`
+    const best = scored.slice(0, 40)
+    const matchedGroups = new Set(best.filter(item => item.labelMatches.length).map(item => item.entry.group))
+    return [...new Set(best.map(groupOf))].flatMap((group) =>
+      scored
+        .filter((item) => groupOf(item) === group)
+        .sort((a, b) => a.rank - b.rank || (a.rank === 0 ? a.at - b.at : 0))
+        .slice(0, best.filter((item) => groupOf(item) === group).length)
+        .map((item) => ({
+          ...item.entry,
+          labelMatches: item.labelMatches,
+          related: item.labelMatches.length === 0 && matchedGroups.has(item.entry.group),
+        })))
   }, [entries, filter, query])
 
   // A fresh query starts back at the top, and the highlight then locks to

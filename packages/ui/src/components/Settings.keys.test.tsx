@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RuntimeInfo } from '@harnessdesk/protocol'
 import { NO_CAPABILITIES } from '@harnessdesk/protocol'
 
+import { startKey } from '../lib/agent-default'
 import { StoreProvider } from '../state/context'
 import {
   emptySnapshot,
@@ -67,7 +68,7 @@ const route: RouteInfo = {
   credentialRef: 'cred_a',
 }
 
-const mount = (keys: readonly StoredCredential[], routes: readonly RouteInfo[] = [route], models: AppSnapshot['models'] = []) => {
+const mount = (keys: readonly StoredCredential[], routes: readonly RouteInfo[] = [route], models: AppSnapshot['models'] = [], over: Partial<AppSnapshot> = {}) => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -75,6 +76,7 @@ const mount = (keys: readonly StoredCredential[], routes: readonly RouteInfo[] =
     runtimes: [runtime],
     routes: [...routes],
     models,
+    ...over,
   } as AppSnapshot
   const store = {
     subscribe: () => () => {},
@@ -242,7 +244,9 @@ it('a key nothing here can name is listed nowhere, rather than offered for delet
 
 
 it('puts model efforts in the description, with Default and Always thinks on line one', async () => {
-  mount([], [], [{ id: 'model-a', displayName: 'Model A', description: 'Everyday tasks.', isDefault: true, supportsImages: true, thinking: 'always', reasoningLevels: [{ id: 'low', label: 'Low' }, { id: 'xhigh', label: 'Extra high' }] }])
+  mount([], [], [{ id: 'model-a', displayName: 'Model A', description: 'Everyday tasks.', isDefault: true, supportsImages: true, thinking: 'always', reasoningLevels: [{ id: 'low', label: 'Low' }, { id: 'xhigh', label: 'Extra high' }] }],
+    // The agent cannot say what it starts with, so its catalogue's own mark stands.
+    { startModels: { [startKey('codex', undefined)]: null } })
   await act(async () => {})
   const row = [...container.querySelectorAll('[data-slot="row"]')].find(row => row.textContent?.includes('Model A'))!
   expect(row.querySelector('[data-slot="row-desc"]')?.textContent).toBe('Everyday tasks. · Low, Extra high')

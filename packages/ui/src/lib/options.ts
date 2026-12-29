@@ -80,13 +80,13 @@ export const withoutSharedProvider = (option: SelectOption): { option: SelectOpt
 }
 
 /**
- * An agent's default row and the row it runs, listed once. An agent can offer
- * one model under two values — its default row and the concrete row both read
+ * An agent's recommended row and the row it runs, listed once. An agent can offer
+ * one model under two values — its alias row and the concrete row both read
  * "Sonnet 5.5" — and two identical rows tell a person nothing apart. Only a
  * pair the agent marks (`aliasOf`) under the same name and group folds: two
  * rows that merely read the same are two models, and both stay pickable.
  * The row kept is the one the session is on; when it is on neither, the
- * alias, so a pick follows the agent's default. The other stays a valid
+ * alias, so a pick follows the recommendation. The other stays a valid
  * value for the runtime; it is only not listed.
  */
 export const withoutRepeatedNames = (option: SelectOption): SelectOption => {
@@ -105,9 +105,13 @@ export const withoutRepeatedNames = (option: SelectOption): SelectOption => {
   return { ...option, choices: option.choices.flatMap((choice) => { const shown = listed.has(choice) ? listed.get(choice) : choice; return shown ? [shown] : [] }) }
 }
 
-/** The values an agent marks as its default: each alias row and the row it stands for. */
-export const defaultValues = (option: SelectOption): ReadonlySet<string> =>
-  new Set(option.choices.flatMap((choice) => choice.aliasOf !== undefined ? [choice.value, choice.aliasOf] : []))
+/**
+ * The values an agent's maker recommends: each alias row and the row it
+ * stands for. Not what the agent starts with (`lib/agent-default`), which its
+ * own configuration settles.
+ */
+export const recommendedValues = (choices: readonly OptionChoice[]): ReadonlySet<string> =>
+  new Set(choices.flatMap((choice) => choice.aliasOf !== undefined ? [choice.value, choice.aliasOf] : []))
 
 /**
  * Whether a level's current label says anything on a trigger. "Default" is

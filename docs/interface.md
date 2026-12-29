@@ -314,7 +314,9 @@ field.
 conversation, leaving the window's mode and the two sides where the person put
 them, and lands on the turn's first file wherever it now is: this turn's
 patch, the not-committed tree, or what has been committed in the
-conversation's checkout since it started. Changes names those three apart —
+conversation's checkout since it started. When the card counts commits, Review
+lands on the committed section instead and opens every file of them, or, past
+twenty, lists them all closed. Changes names those three apart —
 **This turn**, **Committed since this conversation started** (`git diff` from
 the conversation's review base to HEAD, read through `session/reviewBase` and
 `git/diffRange`) and **Not committed** — so an agent that commits its work
@@ -520,7 +522,12 @@ nothing, having no window buttons to clear.
 **⌘K** is the way through the app without more chrome: actions, projects
 (opened as the working folder, with their conversation count), Agents to
 start as, runtimes, sessions, files (through the runtime's own search), and
-slash commands, grouped in a fixed order and scored within each group. A
+slash commands, grouped and scored within each group. In a group, the entry
+whose title is exactly what was typed comes first, then titles that begin with
+it, then the rest, whatever a match inside a conversation adds; the same exact
+title twice is newest first. Case and spaces at the ends do not matter, and
+slash commands keep their own order. A chat found by its title opens as it was
+left; one found only inside opens on the words that were typed. A
 query of several words also finds an entry when each word that means something
 is somewhere in its label, keywords or hint, so a sentence of what the person
 wants reaches the command: *have another agent review the work* finds **Start
@@ -1831,11 +1838,32 @@ rides in the conversation: the agent is told, through its own instruction
 layer, to use the tools; the desk does the rest. Text a person writes
 themselves carries no signature.
 
-Once a turn's recorded edits are found in a commit, its changed-files card
-shows **Committed <short revision>** and hides Undo. Review remains available;
-undoing a commit belongs to the Repository pane. Edits without commit evidence
-keep the existing Undo and Redo actions. A workspace refresh rechecks each
-card's own checkout, including a conversation in another worktree.
+Once a turn's work is committed, its changed-files card counts the commits
+rather than the edits: every file of each, with Git's own added and removed
+lines, a file once however many commits touched it. It shows **Committed
+<short revision>**, or **Committed in 2 commits** with the revisions on hover,
+and hides Undo. The card may miss a commit but never claims somebody else's, so
+a commit counts only on proof (`session/turnCommit`, then `git/commit` for the
+files): it holds the recorded edits, or a step of the turn made it. A step made
+it when Git printed it there, or when the step ran a commit command that did
+not fail and names the commit's whole subject or shows its id, in that step's
+seconds. That a commit was made during the turn proves nothing, and neither does
+a log that shows one from before that step. A chat an agent replays without the
+times of its steps finds a commit by what Git printed for a commit command or by
+the subject the command names; without any times, that subject has to be the
+only one in the history. When only a merge holds the edits, the card says **Committed** and lists
+the turn's own edits, since the rest of a merge is other work.
+The turn's own files come first, and an edited file that is in none of the
+commits keeps its own row and figures. Files the turn neither reported nor named
+in a command are not called its edits: the title then drops **Edited**, and a
+line says how many there are. Another line says how many files the turn left
+with edits that are not committed, and not what anybody changed later; Changes is where those edits are discarded. A commit of
+more than a hundred files lists the first hundred and leaves the rest to Review.
+When a commit is amended the card follows it, and when it is gone, or cannot be
+read, the card goes back to the turn's own edits. Undoing a commit belongs to the
+Repository pane. Edits without commit evidence keep the existing Undo and Redo
+actions. A workspace refresh rechecks each card's own checkout, including a
+conversation in another worktree.
 
 **Under every finished turn, a summary**: files changed (Review → the Changes tool),
 commands run, tests passed or failed, what broke, and "waiting for your
@@ -2202,12 +2230,26 @@ Escape, Tab or a click outside leave it on the picker.
   a chip beside the model name in its menu. This status comes only from the
   runtime’s report; an effort level or model name never supplies it. Reports
   are observations and are left out of saved preset preferences.
-  An agent that offers its default as a row of its own beside the model that
-  row runs marks it as an alias (`aliasOf` on the choice), and the menu lists
-  the pair as one row with a **Default** chip. That row is whichever of the two
-  the conversation is on; on neither, it is the alias, so picking it follows the
-  agent's default when the agent changes it, not today's model. Rows that only
-  share a name are different models and are both listed.
+  **Default** beside a model or an effort always means one thing: what the agent
+  starts with in this project when nobody chooses. The agent says it itself
+  (`lib/agent-default`, from `runtime/sessionDefaults` with `fresh`), and the
+  model menu, Settings › Models, New Team and an Agent's seats all read that one
+  answer. It is asked for when the menu or the page opens and is not known yet,
+  once per agent and project, because asking can wake an idle agent; until it is
+  known no row is marked. An answer forgotten while the menu or page is open,
+  because the agent's models or account changed, is asked for once more. The default effort is marked only while the default
+  model is picked. Where the agent has an effort row of its own called
+  "Default", which sends no level, that row names the level it gives, **Default ·
+  *effort***, and no other row is marked; a list never has two rows called
+  Default. What the agent's maker recommends is another fact and is
+  called **Recommended**.
+  An agent that offers its recommended model as a row of its own beside the
+  model that row runs marks it as an alias (`aliasOf` on the choice), and the
+  menu lists the pair as one row, chipped **Recommended**, or **Default** when it
+  is also what the agent starts with. That row is whichever of the two the
+  conversation is on; on neither, it is the alias, so picking it follows the
+  recommendation when it changes, not today's model. Rows that only share a name
+  are different models and are both listed.
   A model's faster lane — a service tier, a fast mode, a wider window billed
   higher — is chosen in the model menu, below effort, because it belongs to the
   model it speeds up; adapters declare it with the `_speed` category. The model
@@ -2469,8 +2511,8 @@ cannot be overridden by a saved rule. Both themes have synthetic settings and
 approval specimens at `preview.html?computer-use&theme=light` and
 `preview.html?computer-use&theme=dark`.
 
-**General › New conversations** sets the default runtime, permission level,
-model and reasoning effort. Runtime names and choices come from the adapters.
+**General › New conversations** sets the default runtime and permission level,
+and the model and reasoning effort new conversations start on. Runtime names and choices come from the adapters.
 With no saved pick, the composer uses the adapter's workspace-editing access
 and recommended model and effort. **Recommended** clears a saved option so it
 follows the adapter again. Picks persist per runtime and are shared with the
@@ -2488,7 +2530,11 @@ successful restore. Older backups preserve this desk's feature choices.
 An export that had to leave something out begins with "This backup is not
 complete." and names each part, the file that could not be read and what to do.
 One project's unreadable records are named and leave the others in. The backup
-file carries the same list, and restoring it begins with the same words. Restore
+file carries the same list, and restoring it begins with the same words.
+After an export the sentence counts each main kind, a zero included, because a
+person relies on the file later. After a restore it names only what came back
+("Restored 3 preferences."), then what was left alone, refused or could not be
+written; when nothing came back it says "Nothing was restored." and why. Restore
 checks that the names, seat choices and runtime configurations it adds to can be
 read before it changes anything, and keeps the Inbox rows about this desk's own
 damaged files.
@@ -3867,7 +3913,9 @@ Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
 A role that names no model shows the model the agent's own configuration starts
 it with in the project, read from the agent's new-session defaults, and the
-agent's note on that model under **Model** when it gives one.
+agent's note on that model under **Model** when it gives one. The two pickers
+name what choosing nothing gives, **Default · *model*** and **Default ·
+*effort***, and read just **Default** where that is not known.
 **Runtime** also lists each agent installed on this Mac but not yet added, as
 **Add …**: choosing one registers it the way Settings › Runtimes › Add a
 runtime does and seats the role on it, with the rest of the draft kept, so a

@@ -256,7 +256,7 @@ it('reads a seat that names no model as the model its agent starts with, which t
   expect(identicalAttempts([{ runtime: 'r' }, { runtime: 'r', model: 'small' }], () => 'small')).toBe(true)
   expect(identicalAttempts([{ runtime: 'r' }, { runtime: 'r', model: 'large' }], () => 'small')).toBe(false)
   expect(identicalAttempts([{ runtime: 'r' }, { runtime: 'r', model: 'small' }])).toBe(false)
-  expect(startingModel({ model: 'small' }, models)).toBe('small')
+  expect(startingModel({ model: 'small', note: null, effort: null, effortLabel: null }, models)).toBe('small')
   expect(startingModel(null, models)).toBe('large')
   expect(startingModel(null, [])).toBeNull()
 })

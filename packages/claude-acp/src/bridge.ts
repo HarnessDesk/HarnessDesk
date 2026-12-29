@@ -983,7 +983,7 @@ type StoredControls = { values: Record<string, string>; meta?: Meta; cwd: string
 type ModelInfo = { value: string; supportedEffortLevels?: readonly string[]; resolvedModel?: string | null }
 
 /** What the `default` row says on hover once it carries its model's name. */
-export const DEFAULT_MODEL_ROW_NOTE = "Claude Code's default model. A chat on it follows the default when it changes."
+export const DEFAULT_MODEL_ROW_NOTE = "Claude Code's recommended model. A chat on it follows the recommendation when it changes."
 
 /**
  * One model, one name. Claude Code lists its default as a row of its own —

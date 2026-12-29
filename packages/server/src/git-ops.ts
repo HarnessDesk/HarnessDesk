@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 
-import type { FileChange, Turn } from '@harnessdesk/protocol'
+import { shellCommandOf, unwrapGitCommand, type FileChange, type Turn } from '@harnessdesk/protocol'
 import { FolderAbsentError, folderAbsence } from './folder-absence.js'
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { readGit } from './git-read.js'
@@ -575,6 +575,138 @@ const repositoryPath = async (root: string, field: string, signal?: AbortSignal,
   }
 }
 
+/** Where a turn's work is, once any of it is in a commit. */
+export interface TurnCommits {
+  /** The commit that proves it. */
+  readonly sha: string
+  /** The commits that are the turn's, oldest first. Empty when only a merge proves it: the rest of a merge is other work. */
+  readonly commits: readonly string[]
+  /** Edited files the turn left uncommitted, or partly: from the repository's top, or as reported outside it. */
+  readonly uncommitted: readonly string[]
+}
+
+export const turnCommit = async (root: string, turn: Turn): Promise<string | null> =>
+  (await turnCommits(root, turn))?.sha ?? null
+
+/**
+ * The commits that are a turn's, or null when none of its edits is in one.
+ *
+ * `exactCommit` finds the recorded edits by their text. A formatter between
+ * the edit and the commit leaves that text in no commit, so one that a step of
+ * the turn proves it made counts too. Either can miss a commit; neither may
+ * claim somebody else's, so when a commit was made is never proof by itself.
+ */
+export const turnCommits = async (root: string, turn: Turn): Promise<TurnCommits | null> => {
+  if (turn.status === 'inProgress') return null
+  const edits = turn.items.flatMap((item, index) => item.type === 'fileChange' ? item.changes.map((change) => ({ change, index })) : [])
+  if (edits.length === 0) return null
+  const top = await topLevel(root)
+  if (!top) return null
+  const located = await Promise.all(edits.map(async ({ change, index }) => ({
+    change, index, path: await locate(root, top, change.path).then((at) => at.inRepo, () => null),
+  })))
+  const inside = located.flatMap((entry) => entry.path === null ? [] : [{ ...entry, path: entry.path }])
+  const exact = inside.length === located.length ? await exactCommit(top, turn, inside) : null
+  try {
+    const { log, made } = await stepCommits(top, turn)
+    const commits = log.filter((entry) => made.has(entry.sha) || entry.sha === exact).map((entry) => entry.sha).reverse()
+    if (exact) return { sha: exact, commits, uncommitted: [] }
+    let sha: string | null = null
+    // Files whose last edit came before a commit that touches them.
+    const held = new Set<string>()
+    const last = new Map(inside.map(({ path, index }) => [path, index]))
+    for (const commit of commits) {
+      const touched = (await git(top, ['diff-tree', '-r', '--root', '--no-commit-id', '--no-renames', '--name-only', '-z', commit])).split('\0')
+      if (inside.some(({ path, index }) => index < made.get(commit)! && touched.includes(path))) sha = commit
+      for (const [path, index] of last) if (index < made.get(commit)! && touched.includes(path)) held.add(path)
+    }
+    if (!sha) return null
+    const outside = located.flatMap((entry) => entry.path === null ? [entry.change.path] : [])
+    const changed = await Promise.all((await changedPaths(top, [...last.keys()])).map(async (path) => {
+      // Edited again after it was staged, or by whoever came later: the turn's own only if nobody wrote the file since.
+      const own = !held.has(path) || (turn.completedAt != null && await lstat(join(top, path)).then((file) => file.mtimeMs <= turn.completedAt!, () => false))
+      return own ? [path] : []
+    }))
+    return { sha, commits, uncommitted: [...changed.flat(), ...new Set(outside)] }
+  } catch { return exact ? { sha: exact, commits: [], uncommitted: [] } : null }
+}
+
+/** Which of these paths differ from HEAD on disk or in the index, ignored files among them. */
+const changedPaths = async (top: string, paths: readonly string[]): Promise<string[]> => {
+  if (paths.length === 0) return []
+  const said = (await git(top, ['status', '--porcelain=v1', '-z', '--no-renames', '--ignored', '--untracked-files=all', '--', ...paths.map((path) => `:(literal)${path}`)]))
+    .split('\0').filter(Boolean).map((line) => line.slice(3))
+  return paths.filter((path) => said.some((entry) => entry === path || (entry.endsWith('/') && path.startsWith(entry))))
+}
+
+/** What Git prints when it makes a commit: `[main 5616410] Subject`, `[main (root-commit) 5616410] …`. */
+const PRINTED_COMMIT = /^\[[^\n]+ ([0-9a-f]{7,64})\] /gm
+/** Where a command line runs Git, with Git's own options, to make a commit. No part before `git` runs past a separator, so a long line is read once. */
+const MAKES_COMMIT = /(?:^|[;&|(\n])[ \t]*(?:(?:\w+=[^\s;&|()]*|if|then|else|do|time|env|!|\{)[ \t]+)*(?:[^\s;&|()]*\/)?git(?:[ \t]+(?:(?:-[Cc]|--git-dir|--work-tree|--namespace)[ \t]+(?:"[^"]*"|'[^']*'|[^\s"'])+|-(?!(?:[Cc]|-git-dir|-work-tree|-namespace)[ \t])\S+))*[ \t]+(?:commit|cherry-pick|revert|am)(?=$|[\s;&|)])/g
+
+const commitsAsked = (command: string): number => [...command.matchAll(MAKES_COMMIT)].length
+const mostAsking = (one: string, other: string): string => commitsAsked(other) > commitsAsked(one) ? other : one
+
+/** Whether a command names this subject, whole, after it asks for a commit: a line of its own, or from a quote to its closing one. */
+const namesSubject = (command: string, subject: string): boolean => {
+  if (subject === '') return false
+  for (let found = command.indexOf(subject, command.search(MAKES_COMMIT)); found >= 0; found = command.indexOf(subject, found + 1)) {
+    const before = command[found - 1] ?? '\n'
+    const after = command[found + subject.length] ?? '\n'
+    const quoted = before === '"' || before === "'"
+    if (before !== '\n' && !quoted) continue
+    if (after === '\n' || after === '\r' || (quoted ? after === before : after === '"' || after === "'")) return true
+  }
+  return false
+}
+
+interface LoggedCommit { readonly sha: string; readonly at: number; readonly authored: number; readonly subject: string }
+
+/**
+ * The commits the turn's own steps prove they made, each with the last step
+ * that did, and the history without its merges.
+ *
+ * It was made within the step's seconds, and Git printed it in the step, or
+ * the step asks for a commit, did not fail, and names its whole subject or
+ * shows its id. A chat its agent replays has no times on its steps: then the
+ * turn's count, a log the step printed can hold any commit of the turn's time,
+ * and only a step that asks for one proves it, by what Git printed or by the
+ * subject. Without the turn's times that subject has to be the only one in the
+ * history. More than the step asks for prove nothing, except that ids a log
+ * shows as well do not undo the subjects the step names.
+ */
+const stepCommits = async (top: string, turn: Turn): Promise<{ log: LoggedCommit[]; made: Map<string, number> }> => {
+  const since = turn.startedAt == null ? [] : [`--since-as-filter=@${Math.floor(turn.startedAt / 1000)}`]
+  const log = (await git(top, ['log', '--no-merges', ...since, '--format=%H%x09%ct%x09%at%x09%s', 'HEAD'])).split('\n').filter(Boolean).map((line): LoggedCommit => {
+    const [sha, at, authored, ...subject] = line.split('\t')
+    return { sha: sha!, at: Number(at) * 1000, authored: Number(authored) * 1000, subject: subject.join('\t') }
+  })
+  const made = new Map<string, number>()
+  turn.items.forEach((item, index) => {
+    if (item.type !== 'command' && item.type !== 'toolCall') return
+    // Unwrapped, a script of several lines is one line; as given, its first line is behind the shell's quote.
+    const command = item.type === 'command' ? mostAsking(unwrapGitCommand(item.command), item.command) : shellCommandOf(item) ?? (/\bcommit_work\b|__commit_work$/.test(item.tool) ? 'git commit' : '')
+    const output = item.type === 'command' ? item.output ?? '' : (item.result ?? []).flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n')
+    const asked = commitsAsked(command)
+    const timed = item.startedAt != null
+    if (asked === 0 && !timed) return
+    const start = item.startedAt ?? turn.startedAt
+    const from = start == null ? -Infinity : Math.floor(start / 1000) * 1000
+    const open = !timed || (item.type === 'command' && item.startedInBackground === true)
+    const to = (open ? null : item.completedAt) ?? turn.completedAt ?? Infinity
+    const during = log.filter(({ at, authored }) => [at, authored].some((time) => time >= from && time <= to))
+    const printed = [...output.matchAll(PRINTED_COMMIT)].map((match) => match[1]!)
+    for (const { sha } of during) if (printed.some((id) => sha.startsWith(id))) made.set(sha, index)
+
+    if (asked === 0 || item.status !== 'completed' || (item.type === 'command' && item.exitCode)) return
+    const shown = timed ? output.match(/\b[0-9a-f]{7,64}\b/g) ?? [] : []
+    const named = during.filter(({ subject }) => namesSubject(command, subject) && (start != null || log.filter((other) => other.subject === subject).length === 1))
+    const found = during.filter((entry) => named.includes(entry) || shown.some((id) => entry.sha.startsWith(id)))
+    for (const { sha } of [found, named].find((some) => some.length <= asked) ?? []) made.set(sha, index)
+  })
+  return { log, made }
+}
+
 /**
  * Prove a turn against immutable trees, never against a clean working tree.
  * A private index lets Git reverse the recorded edits without touching the
@@ -584,15 +716,11 @@ const repositoryPath = async (root: string, field: string, signal?: AbortSignal,
  * names the commit that first contained all these edits, including a turn
  * committed in parts. Later edits do not make committed work undoable again.
  */
-export const turnCommit = async (root: string, turn: Turn): Promise<string | null> => {
-  if (turn.status === 'inProgress') return null
-  const changes = turn.items.flatMap((item) => item.type === 'fileChange' ? item.changes : [])
-  if (changes.length === 0) return null
-  const top = await topLevel(root)
-  if (!top) return null
-  const located = await Promise.all(changes.map(async (change) => ({ change, path: (await locate(root, top, change.path)).inRepo })))
-    .catch(() => null)
-  if (!located) return null
+const exactCommit = async (
+  top: string,
+  turn: Turn,
+  located: readonly { readonly change: FileChange; readonly path: string }[],
+): Promise<string | null> => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-turn-commit-'))
   const env = { ...process.env, GIT_INDEX_FILE: join(dir, 'index') }
   const read = async (args: string[]): Promise<string> => (await run('git', ['-C', top, ...HARDENED_GIT_CONFIG, ...args], {
