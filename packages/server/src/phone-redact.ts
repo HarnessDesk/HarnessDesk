@@ -4,6 +4,7 @@ import type { LeadSettingsChange } from '@harnessdesk/protocol'
 import { LEAD_SETTINGS_PROPOSAL_LIMITS } from '@harnessdesk/protocol'
 import { parser, Table } from '@lezer/markdown'
 import { basename, isAbsolute, relative, resolve, win32 } from 'node:path'
+import { goesOn, opensDoor, plainLink, plainPart, readablePlace, readsAsWords, spacedPlace, type ReadingFolders } from './phone-reading.js'
 
 /**
  * What may leave the desk for a paired phone, one rule per kind of text. A phone is the person's own device but a
@@ -210,13 +211,19 @@ const nextLink = (text: string, from: number, work?: Work): { readonly index: nu
 }
 
 const OTHER_TOKEN = new RegExp(`${REGEX.source}|${PATH.source}`, 'gi')
+const IN_PATH = '[^\\s"\'`)<>{}\\[\\]\\\\/]+'
+/**
+ * Where somebody only reads, a place under one of `folders` or in a home folder is looked for after a `:` or the marks
+ * of bold words too, and one with a drive's letter and slashes. What is cleaned already (`…/a/b.ts`) is none.
+ */
+const readTokens = (folders: readonly string[]): RegExp => new RegExp(`${REGEX.source}|(?<!…)${PATH.source}|(?<=[:*])(?=${['/(?:Users|home)/[^\\s/]+', ...folders.map(folder => folder.replace(/[^\w/]/g, '\\$&'))].join('/|')}/)\\/(?:${IN_PATH}\\/)+${IN_PATH}|(?<![\\w:/])[A-Za-z]:\\/(?:${IN_PATH}\\/)+${IN_PATH}`, 'gi')
 /**
  * The links, regular expressions and paths of a text, in the order they stand: at each place the first of the three
  * that fits, a link before the others. Links are read by `nextLink`; the other two are still one pattern, which
  * begins only at a `/`, a `~` or a drive letter and does not read a long run twice.
  */
-export const textTokens = function* (text: string, work?: Work): Generator<{ index: number; token: string }> {
-  const others = new RegExp(OTHER_TOKEN)
+export const textTokens = function* (text: string, work?: Work, tokens: RegExp = OTHER_TOKEN): Generator<{ index: number; token: string }> {
+  const others = new RegExp(tokens)
   let link = nextLink(text, 0, work)
   let other = others.exec(text)
   while (link || other) {
@@ -310,16 +317,33 @@ const PHRASE = new RegExp(`(?:${PHRASE_NAME})(["'\\\\*_\`\\] \\t]*(?:\\([^()\\r\
 const isWordLine = (line: string): boolean => /[a-z]{3}/i.test(line) && /^(?:[A-Za-z \t,)_>*"'`|-]|\d[.:]?)+$/.test(line) && !/\b(?:[a-z]{1,2}|the|and|are|for|not)\b/i.test(line)
 const RUN_CHAR = /[A-Za-z0-9+/_=-]/
 const lineEnd = (text: string, from: number): number => { const end = text.indexOf('\n', from); return end < 0 ? text.length : end }
+/** What somebody writes about recovery codes, and no code: words of a sentence, with one in it that no list of words has. */
+const isSentence = (text: string): boolean => /^[A-Za-z][a-z']*(?:[,.;]? [A-Za-z][a-z']*){3,}[.!]?$/.test(text) && /\b(?:the|and|are|is|to|in|of|for|with)\b/.test(text)
 /**
  * A recovery, seed or pass phrase is hidden by its name like any other secret, and with it the lines it goes on over or
- * stands on under its name. Where the name is the end of a run that `keys` hides, so is what stands before it.
+ * stands on under its name, which may be a heading with no sign. Where the name is the end of a run that `keys` hides,
+ * so is what stands before it. `read`: a sentence about recovery codes stays, for somebody who only reads.
  */
-const withoutPhrases = (text: string, keys: (text: string) => string, edit?: Edit): string => {
+const withoutPhrases = (text: string, keys: (text: string) => string, edit?: Edit, read = false): string => {
   const line = (from: number): string => text.slice(from, lineEnd(text, from)).trimEnd()
   let out = '', at = 0
   for (const { 0: match, 1: sign, index } of text.matchAll(PHRASE)) {
-    if (index < at || sign === undefined) continue
-    let from = index + match.length, end = from + secretValueLength(match, text.slice(from), false)
+    if (index < at) continue
+    let from = index + match.length
+    if (sign === undefined) {
+      if (!/^[*_"'`# \t]{0,8}\r?\n/.test(text.slice(from, from + 10)) || !/(?:^|\n)[ \t#*_>-]*(?:(?:your|my|the) )?$/i.test(text.slice(Math.max(0, index - 24), index))) continue
+      let to = lineEnd(text, from) + 1
+      if (line(to) === '') to = lineEnd(text, to) + 1
+      let last = to - 1
+      while (last < text.length && isWordLine(line(last + 1))) last = lineEnd(text, last + 1)
+      if ((text.slice(to, last).match(/[a-z]{3,}/gi)?.length ?? 0) < 6) continue
+      out += `${text.slice(at, to)}…`
+      edit?.(to, last, 1)
+      at = last
+      continue
+    }
+    if (read && /^recovery (?:code|key)/i.test(match) && isSentence(line(from))) continue
+    let end = from + secretValueLength(match, text.slice(from), false)
     let words = /\S[ ,]+\S+[ ,]+\S/.test(line(from)) && isWordLine(line(from))
     // Nothing but marks beside the name: the phrase is the words under it, past an empty line at most.
     if (/^[*_"'`]*$/.test(line(from))) {
@@ -360,36 +384,6 @@ const strictParts = (text: string): TextRange[] => {
   return parts
 }
 
-/** For each letter, the ones that follow it in words: half of all pairs, and nearly every pair of a text (counted in `docs/` and a word list). */
-const FOLLOWS = new Map(('a:bcdefghiklmnprstuvwxyz b:abeilorsuy c:acehiklorstuy d:adegilnorsuy e:abcdefghilmnopqrstuvwxy f:aefilortuy g:aeghilmnorsuy h:aeilmnortuy ' +
-  'i:abcdefgklmnoprstuvxz j:aeou k:aeilnosy l:abcdefgiklmopstuvy m:abeimnopsuy n:abcdefghiklmnoprstuvwy o:abcdefgijklmnoprstuvwxy p:aehiloprstuy q:u ' +
-  'r:abcdefghiklmnoprstuvwy s:acehiklmnopqstuwy t:acefhilmorstuwy u:abcdefgilmnoprst v:aeio w:aehinors x:aeiopty y:acdegilmnoprst z:aeio')
-  .split(' ').map(row => [row[0]!, new Set(row.slice(2))] as const))
-/** Pairs looked at together, of which one may be unusual. A random string has eight. */
-const PAIRS = 16
-
-/**
- * Whether a run of 40 characters or more is only long: one letter again and again, or words joined by hyphens, slashes,
- * underscores or capitals, with a number between or after them. A digit in front of a letter, a capital inside a word,
- * more digits than half its letters, or letters that do not follow each other in words make it a key, which is what
- * anything unclear is taken for. A key made of real words cannot be told from words.
- */
-const readsAsWords = (run: string, least = PAIRS): boolean => {
-  if (/^(.)\1+$/.test(run)) return true
-  let letters = 0, digits = 0
-  const unusual: number[] = []
-  for (const part of run.split(/[/_=+-]+|(?<=[a-z])(?=[A-Z][a-z]{2})/)) {
-    const [, word = '', number = part] = /^([A-Z]?[a-z]+|[A-Z]+)(\d{0,3})$/.exec(part) ?? []
-    if (!/^\d{0,8}$/.test(number)) return false
-    letters += word.length
-    digits += number.length
-    const lower = word.toLowerCase()
-    for (let at = 1; at < lower.length; at++) unusual.push(FOLLOWS.get(lower[at - 1]!)!.has(lower[at]!) ? 0 : 1)
-  }
-  if (unusual.length < least || digits * 2 > letters) return false
-  let together = 0
-  return unusual.every((one, at) => (together += one - (unusual[at - PAIRS] ?? 0)) <= 1)
-}
 /** The same for what a person or an agent wrote: a long run stays when it reads as words. */
 const withoutKeysInProse = (text: string): string => withoutKnownKeys(text).replace(LONG_RUN, run => readsAsWords(run) ? run : '…')
 /**
@@ -428,6 +422,10 @@ interface RouteSpan extends TextRange { readonly content: string; readonly path:
 const INLINE_ROUTE = /^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?(\/([A-Za-z0-9._~{}:-]+)(?:\/[A-Za-z0-9._~{}:-]+)*\/?)$/
 // A part after the first may be one this cleaning hid before.
 const ROUTE = /^\/([A-Za-z0-9._~{}:-]+)(?:\/(?:[A-Za-z0-9._~{}:-]+|…))*\/?$/
+/** What is left of a link after its scheme. */
+const LINK_REST = /[^\s"'`<>)]*/y
+/** The rest of a piece of code before its route, as `INLINE_ROUTE` has it. */
+const BEFORE_ROUTE = /(?:^|[^`])`(?:[A-Z]{3,7} )?$/
 const DOT_SEGMENT = /\/\.{1,2}(?:\/|$)/
 type MarkdownTree = ReturnType<typeof parser.parse>
 type MarkdownNode = MarkdownTree['topNode']
@@ -470,14 +468,37 @@ const localDestinations = (text: string, markdown: MarkdownTree): TextRange[] =>
   return paths
 }
 
-const withoutLocalPaths = (text: string, paths: TextRange[], edit: Edit): string => {
+const withoutLocalPaths = (text: string, paths: TextRange[], edit: Edit, reading?: Reading): string => {
   let at = 0, result = ''
   for (const { from, to } of paths.sort((a, b) => a.from - b.from)) {
-    result += text.slice(at, from) + '…'
+    const shown = (reading && destinationOf(text.slice(from, to), reading)) ?? '…'
+    result += text.slice(at, from) + shown
     at = to
-    edit(from, to, 1)
+    edit(from, to, shown.length)
   }
   return result + text.slice(at)
+}
+
+/** What somebody who only reads is shown of links and places (`phone-reading.ts`). */
+interface Reading {
+  /** What is shown of a place on this computer, or null. */
+  readonly place: (path: string) => string | null
+  /** What is shown of a path that is a request's and not a place, or null. `inCode`: it is all there is in a piece of code. */
+  readonly route: (path: string, inCode: boolean) => string | null
+  /** What a text is taken apart into. */
+  readonly tokens: RegExp
+  /** The folders whose path is looked for whole, since it has a space or a bracket in it. */
+  readonly folders: readonly string[]
+  /** Whether a text names a place on this computer. */
+  readonly local: (text: string) => boolean
+}
+/** Where a link in a text leads, when that is a file on this computer: its place, as a `target` in the marks one with a space needs. */
+const destinationOf = (written: string, reading: Reading, target = true): string | null => {
+  const bare = written.replace(/^<(.*)>$/s, '$1')
+  let path = bare
+  try { path = decodeURIComponent(bare) } catch { /* A `%` in a name. */ }
+  const place = reading.place(path)
+  return place === null || /[<>\r\n]/.test(place) ? null : target && /[\s()]/.test(place) ? `<${place}>` : place
 }
 
 /** Carry Markdown offsets through a text edit, dropping spans the edit touches. */
@@ -504,20 +525,34 @@ interface RouteProjection {
   readonly restored: Map<number, RouteSpan>
 }
 
+/** More links than anybody writes in one message. Reading that many marks as Markdown takes seconds. */
+const MOST_LINKS = 3_000
+const tooManyLinks = (text: string): boolean => {
+  let count = 0
+  for (let at = text.indexOf('](', 0); at >= 0 && count <= MOST_LINKS; at = text.indexOf('](', at + 2)) count++
+  return count > MOST_LINKS
+}
+/** The target of each link that is a place on a computer, found without reading the text as Markdown. */
+const LOCAL_TARGET = /(?<=\]\()(?:<[^<>\r\n]{0,1000}>|(?:~?[\\/]|[A-Za-z]:[\\/])[^\s)]*)/g
+
 /**
- * Preserve source syntax while redacting actual paths, credentialed URLs and named secret values. `routeShown` is given
- * each path wherever it stands and answers what is shown of one that is not this computer's (`scrubWords`), or null;
- * what follows its `?` or `#` is hidden, as a link's is. `keys` is what counts as a key: with a project folder the text
- * is a program's output or a file's lines, where every long run does.
+ * Preserve source syntax while redacting actual paths, credentialed URLs and named secret values. `reading` says what
+ * somebody who only reads is shown of a path, and lets a link that is plainly harmless stay whole; without it both are
+ * hidden. `keys` is what counts as a key: with a project folder the text is a program's output or a file's lines, where
+ * every long run does.
  */
-const redact = (text: string, cwd?: string, projection?: RouteProjection, routeShown?: (path: string) => string | null, keys = cwd === undefined ? withoutKeysInProse : withoutKeyShapes): string => {
+const redact = (text: string, cwd?: string, projection?: RouteProjection, reading?: Reading, keys = cwd === undefined ? withoutKeysInProse : withoutKeyShapes): string => {
   text = withoutKeyBlocks(text)
-  const markdown = text.includes('](') || text.includes(']:') ? parser.parse(text) : undefined
+  if (tooManyLinks(text)) {
+    text = text.replace(LOCAL_TARGET, '…')
+    projection = reading = undefined
+  }
+  const markdown = !tooManyLinks(text) && (text.includes('](') || text.includes(']:')) ? parser.parse(text) : undefined
   const localPaths = markdown ? localDestinations(text, markdown) : []
   const routes = projection ? routeSpans(text, markdown, localPaths) : []
-  const localRedacted = localPaths.length ? trackRoutes(routes, edit => withoutLocalPaths(text, localPaths, edit)) : { text, spans: routes }
+  const localRedacted = localPaths.length ? trackRoutes(routes, edit => withoutLocalPaths(text, localPaths, edit, reading)) : { text, spans: routes }
   let cleaned = localRedacted
-  for (const clean of [withoutUrlCredentials, (part: string, edit?: Edit) => withoutPhrases(part, keys, edit), withoutSecretValues]) {
+  for (const clean of [withoutUrlCredentials, (part: string, edit?: Edit) => withoutPhrases(part, keys, edit, reading !== undefined && cwd === undefined), withoutSecretValues]) {
     const { text: before, spans } = cleaned
     cleaned = spans.length ? trackRoutes(spans, edit => clean(before, edit)) : { text: clean(before), spans }
   }
@@ -535,21 +570,37 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection, routeS
     }
     return out + keys(withoutAddresses(part.slice(at)))
   }
+  const isStrict = (from: number): boolean => strict.some(part => part.from <= from && from < part.to)
   const kept = projection ? cleaned.spans.filter(projection.keep) : []
   let spanIndex = 0
   let at = 0, result = ''
-  for (const match of textTokens(safe)) {
+  for (const match of textTokens(safe, undefined, reading?.tokens)) {
+    // Inside a path with a space in it that was read whole.
+    if (match.index < at) continue
     result += hide(safe.slice(at, match.index), at)
-    const token = match.token
-    const end = match.index + token.length
+    const read = reading && !isStrict(match.index) ? reading : undefined
+    const spaced = read && (spacedPlace(safe, match.index) ?? read.folders.filter(folder => safe.startsWith(`${folder}/`, match.index)).map(folder => folder + /^[^\s"'`)<>{}\[\]\\]*/.exec(safe.slice(match.index + folder.length))![0])[0])
+    const token = spaced ?? match.token
+    let end = match.index + token.length, scheme = '', behind = ''
+    // A link behind a path (`/v1/login?next=https://…`): the path took its scheme, and the rest would be read as text.
+    if (reading && token.startsWith('/') && token.endsWith(':') && safe.startsWith('//', end)) {
+      const rest = new RegExp(LINK_REST)
+      rest.lastIndex = end
+      scheme = /[a-z][a-z0-9+.]*:$/i.exec(token)?.[0] ?? ':'
+      behind = rest.exec(safe)![0]
+      end += behind.length
+    }
     while (kept[spanIndex] && kept[spanIndex]!.to <= match.index) spanIndex++
     const span = kept[spanIndex]
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) {
       // Process the authority separately: the redacted userinfo marker is not an email address.
       const [, scheme = '', host = '', rest = ''] = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(token) ?? []
-      const link = scheme + withoutKeyShapes(host) + hide(rest, end - rest.length)
-      result += cwd ? link : withoutLinkRests(link)
-    } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]/.test(safe.slice(0, match.index).trimEnd().at(-1) ?? '') || safe[match.index + token.length] === '.')) {
+      if (reading) result += readableLink(token, read, safe[match.index - 1] === '(')
+      else {
+        const link = scheme + withoutKeyShapes(host) + hide(rest, end - rest.length)
+        result += cwd ? link : withoutLinkRests(link)
+      }
+    } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]/.test(safe.slice(0, match.index).trimEnd().at(-1) ?? '') || safe[end] === '.')) {
       result += hide(token, match.index)
     } else if (projection && span && span.from < match.index && end < span.to && !seenRoots.has(span.root.toLowerCase())) {
       if (!projection.restored.has(span.from)) {
@@ -558,17 +609,35 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection, routeS
       }
       result += hide(token, match.index)
     } else {
-      const punctuation = /[.,;:!?”]+$/.exec(token)?.[0] ?? ''
+      const punctuation = (/^\*/.test(safe[match.index - 1] ?? '') ? /[.,;:!?”*]+$/ : /[.,;:!?”]+$/).exec(token)?.[0] ?? ''
       const bare = punctuation ? token.slice(0, -punctuation.length) : token
-      const query = routeShown ? bare.search(/[?#]/) : -1
+      const from = scheme ? token.slice(0, -scheme.length) : bare
       // What follows a `~` is in a home folder, also where a word in front keeps the two from being read as one path.
-      const route = safe[match.index - 1] === '~' ? null : routeShown?.(query < 0 ? bare : bare.slice(0, query)) ?? null
-      const shown = route !== null ? route + (query < 0 ? '' : `${bare[query]}…`) : cwd ? projectPath(bare, cwd) : '…'
-      result += `${shown}${punctuation}`
+      const route = read && safe[match.index - 1] !== '~' ? read.route(from, safe[end] === '`' && BEFORE_ROUTE.test(safe.slice(Math.max(0, match.index - 10), match.index))) : null
+      const place = route ?? (read && !scheme && (spaced || (safe[end] !== '\\' && !goesOn(bare, safe.slice(end, end + 200)))) ? read.place(bare) : null)
+      if (scheme) {
+        const before = route ?? (cwd ? projectPath(token, cwd).replace(/[a-z][a-z0-9+.]*:$/i, '') : '…')
+        // What follows a path's `?` is hidden already.
+        result += before.endsWith('…') ? before : before + readableLink(scheme + behind, read, false)
+      } else result += `${place ?? (cwd ? projectPath(bare, cwd) : '…')}${punctuation}`
     }
     at = end
   }
   return result + hide(safe.slice(at), at)
+}
+
+/** A link for somebody who reads: whole when nothing in it could be a key, its host and `/…` when not, and a file's place for a file. */
+const readableLink = (link: string, reading: Reading | undefined, target: boolean): string => {
+  const [, scheme = '', host = ''] = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i.exec(link) ?? []
+  if (!plainPart(scheme.slice(0, -3)) || scheme === '') return '…'
+  const after = /[.,;:!?”*_~|]+$/.exec(link)?.[0] ?? '', whole = after ? link.slice(0, -after.length) : link
+  const file = /^file:\/\/(?:localhost)?(\/.*)$/is.exec(whole)
+  if (file) return `${(reading && destinationOf(file[1]!.replace(/^\/(?=[A-Za-z]:)/, ''), reading, target)) ?? 'file:///…'}${after}`
+  const shown = withoutKeyShapes(host)
+  const holds = (text: string): boolean => !!reading?.local(text) || withoutKnownKeys(text) !== text || text.split('/').some(part => withoutAddresses(part) !== part)
+  if (reading && shown === host && plainLink(whole, holds)) return link
+  if (/^\/?$/.test(link.slice(scheme.length + host.length))) return scheme + shown + link.slice(scheme.length + host.length)
+  try { return `${/^https?:/i.test(scheme) ? new URL(scheme + shown).origin : scheme + shown}/…` } catch { return '…' }
 }
 
 const shorten = (text: string, limit: number, noteTruncated?: () => void): string => {
@@ -679,7 +748,31 @@ const routeRule = (localFolders: readonly (string | null | undefined)[], lstat: 
     // Anywhere in it: a route that serves files carries the place of the file.
     return !folders.some(folder => raw.includes(folder) || normalized.includes(folder))
   }
-  return { elsewhere, absent: (path: string): boolean => probe(path) === 'absent' }
+  /** Whether a path is known to be a place on this computer. What could not be asked is neither here nor elsewhere. */
+  const here = (path: string, root: string): boolean => {
+    const lower = root.toLowerCase(), known = (): boolean => WELL_KNOWN_ROOTS.has(lower) || seenRoots.has(lower)
+    if (known() || folders.some(folder => folderPrefix(path).startsWith(folder))) return true
+    return !/[%\\]/.test(path) && !DOT_SEGMENT.test(path) && !elsewhere(path, root) && known()
+  }
+  return { elsewhere, here, absent: (path: string): boolean => probe(path) === 'absent' }
+}
+
+/** How somebody reads the words of a conversation: places by `phone-reading.ts`, and a request's path as `route` says. */
+const readingOf = ([project, checkout, home]: readonly (string | null | undefined)[], rule: ReturnType<typeof routeRule>, route: Reading['route']): Reading => {
+  const folders: ReadingFolders = { project: project || null, checkout: checkout || null, home: home || homedir() }
+  const all = [folders.project, folders.checkout, folders.home].filter((folder): folder is string => !!folder && folder.length > 1)
+  return {
+    route,
+    place: path => {
+      const root = /^\/([^/\\]+)/.exec(path)?.[1]
+      // Two paths written as one, or a request's: neither is a place with a name of its own.
+      if (path.indexOf(':/', 2) > 0 || (root !== undefined && !rule.here(path, root))) return null
+      return readablePlace(path, folders, part => scrub(part, 200))
+    },
+    tokens: readTokens(all),
+    folders: all.filter(folder => /[\s"'`)<>{}\[\]]/.test(folder)),
+    local: text => /\/Users\/[^/]+\/|(?:^|[^A-Za-z])[A-Za-z]:[\\/](?!\/)/.test(text) || all.some(folder => text.includes(folder)),
+  }
 }
 
 /** Blocks that hold other blocks. Every other block of the tree has text of its own. */
@@ -706,7 +799,8 @@ export const endAtBlock = (text: string, limit: number): string => {
   let end = 0
   let crossing: MarkdownNode | undefined
   // Read past the limit, so that a block going on after it is seen to.
-  blockParser.parse(text.slice(0, limit * 2)).iterate({ enter(node) {
+  const ahead = text.slice(0, limit * 2)
+  if (!tooManyLinks(ahead)) blockParser.parse(ahead).iterate({ enter(node) {
     if (crossing) return false
     if (CONTAINERS.has(node.name)) return
     if (node.to > limit) crossing = node.node
@@ -748,11 +842,16 @@ export const endAtBlock = (text: string, limit: number): string => {
 /** The phone's answer Markdown. Only whole inline routes can opt out of path redaction. */
 export const scrubAnswer = (text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync, limit = THREAD_TEXT_LIMIT): { markdown: string; truncated: boolean } => {
   const rule = routeRule(localFolders, lstat)
-  const keep: KeepRoute = ({ path, root }) => rule.elsewhere(path, root) && rule.absent(path)
+  const keep: KeepRoute = ({ path, root }) => rule.elsewhere(path, root) && rule.absent(path) && withoutTokenParts(path) === path
+  // A route in code that is not kept as it is written may have a part to hide: the rest is shown.
+  const reading = readingOf(localFolders, rule, (path, inCode) => {
+    const root = inCode && ROUTE.exec(path)?.[1], shown = withoutTokenParts(path)
+    return root && (shown !== path || path.includes('…')) && !couldBeToken(root) && !DOT_SEGMENT.test(path) && rule.elsewhere(path, root) && rule.absent(path) && withoutIdentities(path) === path ? shown : null
+  })
   const ended = (whole: string) => ({ markdown: endAtBlock(whole, limit), truncated: whole.length > limit })
   const project = (skip?: ReadonlySet<number>) => {
     const restored = new Map<number, RouteSpan>()
-    const redacted = redact(text, undefined, { keep: span => !skip?.has(span.from) && keep(span), restored })
+    const redacted = redact(text, undefined, { keep: span => !skip?.has(span.from) && keep(span), restored }, reading)
     const rejected = new Set(restored.keys())
     if (!restored.size) return { text: tidyText(redacted), spans: [], rejected }
     const output = tidyRoutes(redacted, [...restored].map(([source, span]) => ({ ...span, source })))
@@ -765,7 +864,7 @@ export const scrubAnswer = (text: string, localFolders: readonly (string | null 
   }
   let projected = project()
   if (projected.rejected.size) projected = project(projected.rejected)
-  if (projected.rejected.size) return ended(tidyText(redact(text, undefined, { keep: () => false, restored: new Map() })))
+  if (projected.rejected.size) return ended(tidyText(redact(text, undefined, { keep: () => false, restored: new Map() }, reading)))
   return ended(projected.text)
 }
 
@@ -773,12 +872,23 @@ export const scrubAnswer = (text: string, localFolders: readonly (string | null 
 const SOURCE_LINE = /(?<=\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|php|cs|cc|cpp|c|h|hpp|m|mm|vue|svelte|sql|html|css|scss))(?::\d{1,6}){1,2}$/
 /**
  * Whether a part of a request path could be a token or a sign-in: a name with something after a `:`, a number as long
- * as a card's, and 16 characters or more that are not words. A UUID is one of those: it stands for an order, and as
+ * as a card's, 8 characters or more of letters and digits mixed, and 16 or more that are not words. A UUID is one of those: it stands for an order, and as
  * well for a link that needs no sign-in, and nothing in it tells the two apart. `:orderId` and `{orderId}` are names.
  */
 const couldBeToken = (part: string): boolean => {
   const name = part.replace(SOURCE_LINE, '').replace(/^:(?=[A-Za-z_]+$)/, '')
-  return name.includes(':') || /^\d{13,}$/.test(name) || (name.length >= 16 && (/\d/.test(name) || !readsAsWords(name.replace(/[^A-Za-z]+/g, '-'), 0)))
+  return name.includes(':') || /^\d{13,}$/.test(name) || (name.length >= 8 && !plainPart(name.replace(/[{}]/g, '')) && (name.length >= 16 || (/\d/.test(name) && /[A-Za-z]/.test(name))))
+}
+/** A path with every part hidden that could be a token, or that follows a word such as `invite` or `keys` and is no placeholder. */
+const withoutTokenParts = (path: string): string => {
+  let door = false
+  return path.split('/').map(part => {
+    if (part === '') return part
+    // The name of a value stands for it, and what comes after that is a path again.
+    const named = /^(?::[A-Za-z_]+|\{[A-Za-z_]+\})$/.test(part), hidden = !named && (door || couldBeToken(part))
+    door = !named && (door || opensDoor(part))
+    return hidden ? '…' : part
+  }).join('/')
 }
 
 /**
@@ -786,18 +896,20 @@ const couldBeToken = (part: string): boolean => {
  * by the rule an answer's routes are held to; it is looked for wherever it stands, since a pasted log is no inline
  * code. The first folder settles it: what is under a folder this computer does not have is not on it either. Only a
  * first folder with a dot in front is asked for whole, since a system can answer under a hidden name it says it does not have.
- * A part of the path that could be a token is hidden and the rest is shown, unless it is the first folder itself.
+ * A part of the path that could be a token is hidden and the rest is shown, unless it is the first folder itself. What
+ * follows its `?` or `#` is hidden.
  */
 export const scrubWords = (text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync, limit = THREAD_TEXT_LIMIT): { markdown: string; truncated: boolean } => {
   const rule = routeRule(localFolders, lstat)
-  const shown = (path: string): string | null => {
+  const shown = (written: string): string | null => {
+    const query = written.search(/[?#]/), path = query < 0 ? written : written.slice(0, query)
     const root = ROUTE.exec(path)?.[1]
     if (root === undefined || couldBeToken(root) || DOT_SEGMENT.test(path) || !rule.elsewhere(path, root) || (root.startsWith('.') && !rule.absent(path))) return null
     // Hidden before the path is read as one run: a UUID or a hash is no piece of a longer key, which can have a `/` in it.
     const named = path.split('/').map(part => /^(?=.*\d)[\da-f-]{16,}$/i.test(part) ? '…' : part).join('/')
-    return withoutIdentities(named) === named ? named.split('/').map(part => couldBeToken(part) ? '…' : part).join('/') : null
+    return withoutIdentities(named) === named ? withoutTokenParts(named) + (query < 0 ? '' : `${written[query]}…`) : null
   }
-  const whole = tidyText(redact(text, undefined, undefined, shown))
+  const whole = tidyText(redact(text, undefined, undefined, readingOf(localFolders, rule, shown)))
   return { markdown: endAtBlock(whole, limit), truncated: whole.length > limit }
 }
 
@@ -833,6 +945,14 @@ export const cleanedOnce = (message: object, how: CleanedHow, text: string, loca
   })
   keptWords.set(message, { text, how, folders, roots: seenRoots.size, asked, cleaned })
   return cleaned
+}
+
+/** A line a program wrote: its links are held to what a reader may see of one, and its places are said from the project. */
+export const scrubOutput = (text: string, cwd: string, limit = 300, noteTruncated?: () => void): string =>
+  shorten(redact(text, cwd, undefined, outputReading(cwd)).replace(/(?<![ \t])[ \t]+$/, ''), limit, noteTruncated)
+const outputReading = (cwd: string): Reading => {
+  const project = cwd.length > 1 ? [cwd] : []
+  return { route: () => null, place: path => projectPath(path, cwd), tokens: readTokens(project), folders: [], local: text => /\/Users\/[^/]+\//.test(text) || project.some(folder => text.includes(folder)) }
 }
 
 /** Transcript scrubbing with in-project absolute paths rewritten to project paths first. */

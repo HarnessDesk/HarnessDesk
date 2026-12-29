@@ -16,11 +16,12 @@ for (const route of ['/v2/headers', 'GET /api/users', '/v1/orders/42', 'POST /v1
 }
 
 for (const [name, source, baseline] of [
-  ['temporary root', '`/tmp/g`', '`…`'],
-  ['user root', '`/Users/jane/notes`', '`…`'],
-  ['project path', '`/checkout/demo/new/file`', '`…`'],
-  ['main checkout path', '`/repos/demo/new/file`', '`…`'],
-  ['home path', '`/deskhome/jane/new/file`', '`…`'],
+  ['temporary root', '`/tmp/g`', '`…/g`'],
+  ['user root', '`/Users/jane/notes`', '`…/notes`'],
+  ['home folder of a user', '`/Users/someone`', '`…`'],
+  ['project path', '`/checkout/demo/new/file`', '`new/file`'],
+  ['main checkout path', '`/repos/demo/new/file`', '`…/new/file`'],
+  ['home path', '`/deskhome/jane/new/file`', '`…/file`'],
   ['non-ASCII segment', '`/ſtudio/jane/client-list`', '`…`'],
   ['query', '`/oauth/callback?state=x&code=y`', '`…`'],
   ['authorization query', '`GET /callback?authorization=Bearer placeholder`', '`GET /callback?authorization=…'],
@@ -28,7 +29,7 @@ for (const [name, source, baseline] of [
   ['assignment', '`/v2/headers=value`', '`…`'],
   ['bare prose path', 'Path: /v2/headers', 'Path: …'],
   ['bare method and path', 'GET /v2/headers', 'GET …'],
-  ['link containing a query', '[GET /oauth/callback?code=x](https://example.com/)', '[GET …](https://example.com/…)'],
+  ['link containing a query', '[GET /oauth/callback?code=x](https://example.com/)', '[GET …](https://example.com/)'],
   ['fenced code', '```text\n`/v2/headers`\n```', '```text\n`…`\n```'],
   ['indented code', 'Code:\n\n    `/v2/headers`\n\nAfter.', 'Code:\n\n    `…`\n\nAfter.'],
   ['nested fenced code', '> ~~~\n> `/v2/headers`\n> ~~~', '> ~~~\n> `…`\n> ~~~'],
@@ -47,7 +48,7 @@ for (const [name, source, baseline] of [
 
 test('answer redaction keeps secrets in other text scrubbed and preserves the whole route span', () => {
   assert.equal(answer('password=placeholder\n\nPath: `POST /v1/orders/{id}/refund`. /private/file'),
-    'password=…\n\nPath: `POST /v1/orders/{id}/refund`. …')
+    'password=…\n\nPath: `POST /v1/orders/{id}/refund`. …/file')
 })
 
 test('an answer redacts a path whose full name exists', () => {
@@ -55,24 +56,24 @@ test('an answer redacts a path whose full name exists', () => {
 })
 
 test('an answer redacts a path under an existing root', () => {
-  assert.equal(answer('`/root-probe/missing`', path => path === '/root-probe' ? {} : absent()), '`…`')
+  assert.equal(answer('`/root-probe/missing`', path => path === '/root-probe' ? {} : absent()), '`…/missing`')
 })
 
 test('a root blocked by a local folder is remembered after it disappears', () => {
   const source = '`/root-fixture/profile`'
   const lstat: AnswerLstat = path => path === '/root-fixture' ? {} : absent()
-  assert.equal(scrubAnswer(source, ['/root-fixture'], lstat).markdown, '`…`')
-  assert.equal(answer(source), '`…`')
+  assert.equal(scrubAnswer(source, ['/root-fixture'], lstat).markdown, '`profile`')
+  assert.equal(answer(source), '`…/profile`')
 })
 
 test('inline routes in image alt text redact while inline routes in link labels survive', () => {
-  assert.equal(answer('![`/v2/headers`](https://example.com/diagram)'), '![`…`](https://example.com/…)')
-  assert.equal(answer('[`/v2/headers`](https://example.com/diagram)'), '[`/v2/headers`](https://example.com/…)')
+  assert.equal(answer('![`/v2/headers`](https://example.com/diagram)'), '![`…`](https://example.com/diagram)')
+  assert.equal(answer('[`/v2/headers`](https://example.com/diagram)'), '[`/v2/headers`](https://example.com/diagram)')
 })
 
 test('local link destinations are redacted in every phone text scrubber', () => {
   for (const redactText of [scrub, scrubText, answer, (text: string) => scrubProjectText(text, cwd)]) {
-    assert.equal(redactText('[Open](/tmp/g)'), '[Open](…)')
+    assert.equal(redactText('[Open](/tmp/g)'), redactText === answer ? '[Open](…/g)' : '[Open](…)')
     assert.equal(redactText('[Open](/oauth/callback?state=(outer(inner))&code=short-example)'), '[Open](…)')
   }
 })
@@ -85,7 +86,7 @@ test('local image destinations redact whole while URL destinations keep their ex
 })
 
 test('redacting a local destination preserves inline-route offsets on both sides', () => {
-  assert.equal(answer('[`/v2/headers`](/tmp/g) then `/v1/orders/42`'), '[`/v2/headers`](…) then `/v1/orders/42`')
+  assert.equal(answer('[`/v2/headers`](/tmp/g) then `/v1/orders/42`'), '[`/v2/headers`](…/g) then `/v1/orders/42`')
 })
 
 test('local reference definitions redact the entire destination', () => {
@@ -115,14 +116,14 @@ test('path-shaped division in code is redacted like a path', () => {
 })
 
 test('the written casing of an existing root is checked too', () => {
-  assert.equal(answer('`/Case-Probe/missing`', path => path === '/Case-Probe' ? {} : absent()), '`…`')
-  assert.equal(answer('`/case-probe/missing`'), '`…`')
+  assert.equal(answer('`/Case-Probe/missing`', path => path === '/Case-Probe' ? {} : absent()), '`…/missing`')
+  assert.equal(answer('`/case-probe/missing`'), '`…/missing`')
 })
 
 test('a root observed on disk stays protected after it disappears', () => {
   const source = '`/Unmount-Probe/missing`'
-  assert.equal(answer(source, path => path === '/unmount-probe' ? {} : absent()), '`…`')
-  assert.equal(answer(source), '`…`')
+  assert.equal(answer(source, path => path === '/unmount-probe' ? {} : absent()), '`…/missing`')
+  assert.equal(answer(source), '`…/missing`')
 })
 
 test('any filesystem error except ENOENT keeps a route redacted', () => {

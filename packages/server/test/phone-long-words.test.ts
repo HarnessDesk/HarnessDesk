@@ -16,8 +16,8 @@ test('a long word is not a key: words joined together and one letter again and a
     'MAX_RETRY_COUNT_FOR_CHECKOUT_SESSION_TIMEOUT', 'a-to-b-in-the-end-we-go-on-to-do-it-by-the-book',
     'por-favor-revisa-la-factura-del-cliente-antes-de-enviarla', 'verifier-la-facture-du-client-avant-de-envoyer-le-rapport',
   ]) all(text)
-  assert.equal(scrubWords('GET /v1/organizations/members/invitations/pending 200', [], absent).markdown, 'GET /v1/organizations/members/invitations/pending 200')
-  assert.equal(scrubAnswer('`/v1/organizations/members/invitations/pending`', [], absent).markdown, '`/v1/organizations/members/invitations/pending`')
+  assert.equal(scrubWords('GET /v1/organizations/members/notifications/pending 200', [], absent).markdown, 'GET /v1/organizations/members/notifications/pending 200')
+  assert.equal(scrubAnswer('`/v1/organizations/members/notifications/pending`', [], absent).markdown, '`/v1/organizations/members/notifications/pending`')
 })
 
 test('a project goes by its folder’s own name, however long, and is still no key, address or place', () => {
@@ -57,19 +57,27 @@ test('a recovery, seed or pass phrase is a secret by its name, also when it is m
     // Written over several lines, under its name, and numbered.
     [`Seed phrase: ${words}\n${words}\n\nThen sign in.`, 'Seed phrase: …\n\nThen sign in.'], [`Recovery phrase:\n${words}\n${words}\nThen sign in.`, 'Recovery phrase:\n…\nThen sign in.'],
     [`Recovery phrase:\n\n1. orbit\n2. velvet\n3. candle\n\nThen sign in.`, 'Recovery phrase:\n\n…\n\nThen sign in.'],
+    // A heading over the words, with no sign.
+    [`## Seed phrase\n\n${words}\n${words}\n\nThen sign in.`, '## Seed phrase\n\n…\n\nThen sign in.'], [`**Your recovery phrase**\n1. orbit\n2. velvet\n3. candle\n4. river\n5. maple\n6. stone\nThen sign in.`, '**Your recovery phrase**\n…\nThen sign in.'],
     // Named with no sign after it: its line keeps the strict rule, as before.
     [`my seed phrase is ${joined} ok`, 'my seed phrase is … ok'], [`the passphrase ${joined}`, 'the passphrase …'],
   ] as [string, string][]) {
     for (const [how, clean] of Object.entries(PROSE)) assert.equal(clean(text), how === 'title' ? shown.replace(/\s+/g, ' ') : shown, `${how}: ${text}`)
   }
   // The strict rule does not take a link or a path apart: what they hide stays hidden, after a cut-off key too.
-  for (const start of ['my seed phrase', '-----BEGIN PRIVATE KEY-----']) for (const [end, hidden] of [
+  for (const start of ['my seed phrase', '-----BEGIN PRIVATE KEY-----']) for (const [end, hidden] of [ // hd-secrets-ok: a header with no key
     ['THE_LINK_FOR_THE_STAGING_ENVIRONMENT_OF_ORDERS=https://example.com/reset?code=hunter2', 'hunter2'], ['MY_PASSWORD=the-staging-bucket-of-the-checkout-service hunter2', 'hunter2'], [`${joined}@example.com`, 'example'],
     [`/Users/jane/${joined}/notes`, 'jane'],
   ] as const) for (const [how, clean] of Object.entries(PROSE)) assert.ok(!clean(`${start} ${end}`).includes(hidden), `${how}: ${start} ${end}`)
   assert.equal(scrubText('x7K9m2P4q8W3z6V1b5N0x7K9_recovery_phrase=orbit'), '…recovery_phrase=…', 'nor is the front of a long run shown because its end has a name')
   // Words about one are words.
   for (const text of ['The recovery phrase is shown once.', 'Add a passphrase field to the sign-in page.', 'Phrase: good morning', 'The seed is 42', 'seed: 42', 'recovery: done']) all(text)
+  for (const text of ['## Seed phrase\n\nWrite these words down', 'Seed phrase\n\nKeep the words of it on paper and show them to nobody.']) assert.equal(scrubText(text), text)
+  // Somebody who reads a conversation is shown a sentence about the codes. A phrase could be one itself.
+  const about = 'Recovery codes: see the guide for the details'
+  assert.deepEqual([scrubAnswer(about, []).markdown, scrubWords(about, []).markdown, scrubText(about)], [about, about, 'Recovery codes: …'])
+  assert.equal(scrubAnswer('Seed phrase: see the guide for the details', []).markdown, 'Seed phrase: …')
+  assert.equal(scrubAnswer('Recovery codes: orbit velvet candle river', []).markdown, 'Recovery codes: …')
 })
 
 test('a random string stays hidden, whatever letters it is made of and whatever words stand in front of it', () => {
@@ -99,7 +107,7 @@ test('a program’s output, a file’s lines and a command to approve keep the r
 })
 
 test('a very long run is read once, not again from each of its letters', () => {
-  for (const text of ['x'.repeat(400_000), 'word-'.repeat(80_000), '-----BEGIN PRIVATE KEY-----\n'.repeat(14_000), 'aB'.repeat(200_000),
+  for (const text of ['x'.repeat(400_000), 'word-'.repeat(80_000), '-----BEGIN PRIVATE KEY-----\n'.repeat(14_000), 'aB'.repeat(200_000), // hd-secrets-ok: headers with no key
     `-----BEGIN ${'PRIVATE KEY '.repeat(33_000)}`, '-----BEGIN PRIVATE KEY'.repeat(18_000), 'seed phrase '.repeat(33_000), 'seed phrase: a\n'.repeat(26_000), `seed phrase:${'\n1. orbit'.repeat(44_000)}!`, ' /a/g'.repeat(80_000)]) {
     const started = performance.now()
     scrubText(text)

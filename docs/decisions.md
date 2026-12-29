@@ -18,6 +18,23 @@ A chat nobody held open named another model on the phone and in the browser than
 
 **The rule:** what a reader is told a chat runs on is what the next message runs on, proved by the message, or it is left out.
 
+## What is read names its links and files, what is asked does not — 2026-12-29
+
+On a phone and in the browser every link in an answer was cut to its host and every file outside the inline routes was a bare ellipsis, also when copied. "The fix is in … and … , see https://github.com/…" named nothing and opened nothing.
+
+- **Read and asked are two rules.** An answer, the person's own words and a step's output are only read. A request a phone may answer is compared with its cleaned self and stays on the desk when anything in it was hidden, so a softer rule there would let a phone allow what it could not before. Requests, titles, notes and a seat's brief are cleaned as they were.
+- **A link is whole or it ends at its host.** One with a part taken out opens a wrong page, or tells the reader it is whole. It is whole only when every part, value and mark in it is plainly harmless.
+- **A word before a part tells more than the part.** `/invite/orbit` lets in whoever has it and looks like any page. What stands after `invite`, `reset`, `token`, `share`, `webhooks` and their like is a key at any length. So a page of a manual under `/webhooks/` is cut too, and `…/hooks/useOrders.ts` in a repository's link is not, since a repository has folders of every name.
+- **Short parts are judged by their letters.** One that mixes letters and digits is a key unless it is a version, a date or a name such as `es2022`. Of random strings with digits, one to three in a hundred are taken for a name at eight characters and at most four in a thousand at twelve; of random strings of small letters alone one in ten and one in fifty. Of 5,200 links in the documentation of our packages one in eight is cut, mostly for a person's or a package's name.
+- **A file is named, its folders are not.** In the project the path is the reader's own map of it. Elsewhere a folder's name can be a client's, so only the file's own is said, with its line, and `…/` says that something is left out. A project's main checkout has `…/` as well: it is the same file in another copy.
+- **Many links are read as none.** Reading 25,000 opening marks as Markdown took seconds at every update of an answer being written. Past 3,000 the text is cleaned as plain text, with every place hidden.
+
+Rejected: a list of hosts whose links are safe, which is out of date the day it is written and says nothing of a private address on one of them. Rejected: asking the desk for the whole link when it is touched, which sends the same words by another way.
+
+**What cannot be told:** a key made of one short word, with no such word before it.
+
+**The rule:** what is only read keeps what a reader needs to find the thing; what is asked is shown whole or not answered.
+
 ## A long word is not a key — 2026-12-29
 
 Any run of 40 letters, digits and hyphens left the desk as an ellipsis, since a key looks like that. So did a chat named with hyphens, a project folder with a long name, a file path in an answer and a line of one letter. On the phone the chat kept 19 of its 197 characters, and the project was `…`.
@@ -39,7 +56,7 @@ A phone and a browser got the first 4,000 characters of an answer and of the per
 - **Never less than half of what fits.** One line and then a file is the usual long answer, and ended after a whole block it was that one line. When what stands before the block is under half, the block is ended inside, at a line, and a code block is closed where it stands, in a list item or a quote too.
 - **Only what was said.** A title, a step's detail, a note and a waiting reply stay as short as they were. So does the message the desk writes to a Team seat in the person's place: it can carry a diff, and a diff leaves only through the change view, which holds credentials back. The Lead's own view of a conversation is unchanged: it goes to a model.
 - **One rule for a route.** The person's words are held to the rule an answer's inline routes had: the first folder is none a computer usually has and is not on this one, and the path is not in the project or the home folder. In their words it is looked for everywhere, since a log is not inline code. The disk is asked about first folders only, so a log with hundreds of paths under one is one question. Keys, tokens and addresses are looked for first and win.
-- **A part of a route that could be a token is hidden, the rest is not.** Sixteen characters that are not words, a long number, or something after a `:` is `…`, and `GET /v1/orders/…` still says what was asked for. A UUID is hidden too: an order has one, and so has a link that needs no sign-in, and nothing in it tells the two apart.
+- **A part of a route that could be a token is hidden, the rest is not.** Sixteen characters that are not words, a long number, or something after a `:` is `…`, and `GET /v1/orders/…` still says what was asked for. So is, since the links above, whatever follows a part such as `invite` or `keys`, and eight characters that mix letters and digits. A UUID is hidden too: an order has one, and so has a link that needs no sign-in, and nothing in it tells the two apart.
 - **A chat past 512 KB shortens before it forgets.** The newest long text is whole, the older ones are short and say so, and the room left makes them whole again, newest first. Only then is the oldest turn left out. Rejected: dropping turns as soon as whole texts filled the room, which took turns off the screen that had been there.
 - **Not more often.** The phone asks for a thread as often as it did, and gets it whole each time, as it did. What one read weighs grows with what was said: a 24,000-character log adds about 20 KB. A message is cleaned once and not at every read, unless its words, the project's folders or what the disk answers for its paths changed.
 

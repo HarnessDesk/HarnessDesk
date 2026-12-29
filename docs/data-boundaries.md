@@ -423,11 +423,38 @@ seat's work, which the desk writes and which can carry a diff. In an answer's
 inline code, and anywhere in the person's own words, a path is sent as written
 when it cannot be a place on this computer: its first folder is not one a
 computer usually has and is not on this one, and no part of it is the project,
-its main checkout or the home folder. In the person's own words what follows
+its main checkout or the home folder. What follows
 its `?` or `#` is not sent, nor is a part of it that could be a token or a
-sign-in: a name with something after a `:`, a number of 13 digits or more, a
-UUID, and 16 characters or more that are not plain words. Every other path,
-key-shaped string, named secret and address stays redacted in both. The desk
+sign-in: whatever stands after a part such as `invite`, `reset`, `token` or
+`keys`, a name with something after a `:`, a number of 13 digits or more, a
+UUID, 8 characters or more that mix letters and digits, and 16 or more that are
+not plain words.
+
+A path that is a place on this computer is sent, in an answer, in the person's
+own words and in a step's output, as far as it says which file is meant. Inside
+the project it is the path from the project's folder; in its main checkout the
+same with `…/` in front; anywhere else `…/` and the file's or folder's own name.
+A line number stays with it. The name goes too when it could be a key, is that
+of a home folder, or has the name of the home folder of whose computer this is
+in it. A step's output says a home folder's name as it always did.
+
+A link in those three is sent whole when it carries no name or password, no
+part of it looks like a key, and what follows its `?` and `#` is only short
+words, plain numbers or line marks; else only its host is. Counted as a key,
+with percent signs read first: any part after one such as `invite`, `join`,
+`reset`, `verify`, `login`, `token`, `keys`, `share`, `s` or `webhooks`; letters
+and digits mixed that are no version, date or short name; letters that do not
+follow each other in words; a number of more than 12 digits; what follows a
+short address (`x.gg`, `ab.ly`) or a meeting's; and any value with a name such
+as `code`, `token`, `sig`, `state` or `email`. A repository's link
+keeps its owner, its name, a commit's id and a file's path. A link to a file on
+this computer is sent as that file's place. A message with more than 3,000 links
+is sent without any of this: every place in it is hidden, and every link that
+has more than a host is cut to it. A title, a note, a seat's brief and
+everything a phone may answer keep the strict rule: no path, and of a link its
+host.
+
+Every other key-shaped string, named secret and address stays redacted. The desk
 keeps a message's cleaned words in memory beside the message, and cleans it
 again when its words, the project's folders or what the disk answers for its
 paths changed.
@@ -439,7 +466,8 @@ a letter, no capital inside a word, few digits, and letters that follow each
 other in words. A passphrase made of real words reads as words, so one is
 hidden by its name: a value called a recovery, seed, backup, wallet or pass
 phrase, seed or recovery words, a recovery key or code, or a mnemonic, with the
-lines of words it goes on over. A project's name is its folder's own and is
+lines of words it goes on over, or that stand under it as under a heading. In an
+answer and the person's words a sentence after `recovery codes:` is sent. A project's name is its folder's own and is
 never hidden for its length. Known key forms, named secrets, the lines of a
 private key and addresses are looked for first, in names too. A program's
 output, a file's lines, a command and everything a phone may answer only when
@@ -451,7 +479,8 @@ Command output tails are limited to 40 lines, 300 characters per line and 8 KB
 per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
 300 characters per line; totals remain complete. Both are scrubbed like
 transcript text, with absolute paths rewritten to project paths and
-key-shaped strings and addresses redacted. A serialized thread is capped at
+key-shaped strings and addresses redacted; a link in a step's output is held to
+the rule for links above. A serialized thread is capped at
 512 KB, retaining recent entries and bounded recent hunks so it fits the relay;
 past that the older long texts are cut to 4,000 characters, and marked, before
 an entry is left out.

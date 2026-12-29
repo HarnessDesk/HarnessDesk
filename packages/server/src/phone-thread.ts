@@ -7,7 +7,7 @@ import type {
   PhoneQuestionCard, PhoneTeamAsk, PlanStep, Session, SessionQueue, SplitText, ToolCallItem, Turn, UserContent,
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
-import { commandForApproval, commandTitle, endAtBlock, powerShellScript, projectPath, scrub, scrubProjectText, scrubStrict, scrubText, scrubTextStrict, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
+import { commandForApproval, commandTitle, endAtBlock, powerShellScript, projectPath, scrub, scrubOutput, scrubProjectText, scrubStrict, scrubText, scrubTextStrict, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
  * A conversation as a paired phone reads it. Like the rest of what the phone sees it is built field by field and
@@ -842,7 +842,7 @@ const outputTail = (output: string, cwd: string, noteTruncated: () => void): str
   const shown: string[] = []
   let bytes = 2 // JSON array brackets
   for (const line of lines.slice(-40).reverse()) {
-    const text = boundedLine(line, cwd, noteTruncated)
+    const text = scrubOutput(line, cwd, 300, noteTruncated)
     const size = Buffer.byteLength(JSON.stringify(text), 'utf8') + (shown.length ? 1 : 0)
     if (bytes + size > 8192) { noteTruncated(); break }
     bytes += size
