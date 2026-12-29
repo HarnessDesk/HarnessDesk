@@ -7,6 +7,7 @@ import { readGit, streamGitFields } from './git-read.js'
 import { GIT_REASON_NAMES, gitReason } from './git-reason.js'
 import { isSha } from './git-revision.js'
 import { lstat, readdir, readFile, readlink, realpath } from './plain-fs.js'
+import { parsePorcelain } from './porcelain.js'
 
 /**
  * Before Git writes in a person's checkout: which of their files stand where
@@ -498,11 +499,14 @@ const bringCommits = async (root: string, tree: string, fetch: FetchCommit): Pro
 
 const topOf = async (cwd: string): Promise<string> => (await git(cwd, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '')
 
-/** The refusal's sentence: which files, and how many more. */
-const inTheWay = (root: string, names: readonly string[]): string => {
+/** The first of them by name, and how many more. */
+const firstOf = (names: readonly string[]): string => {
   const more = names.length - GIT_REASON_NAMES
-  return `Files in ${basename(root)} would be overwritten: ${names.slice(0, GIT_REASON_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`
+  return `${names.slice(0, GIT_REASON_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
 }
+
+/** The refusal's sentence. */
+const inTheWay = (root: string, names: readonly string[]): string => `Files in ${basename(root)} would be overwritten: ${firstOf(names)}.`
 
 const read = async (cwd: string, find: (root: string) => Promise<Iterable<string>>): Promise<{ root: string; names: string[] }> => {
   try {
@@ -535,6 +539,31 @@ export const assertIgnoredFilesPreserved = (cwd: string, revisions: readonly str
   }
   return names
 })
+
+/**
+ * Before something is given up for a switch to `revision`: Git refuses the
+ * switch for the person's own edits to what differs there, so they are looked
+ * for first. A path counts with the folders above it and the files under it,
+ * and also where Git might still go ahead (a deleted file, a staged edit the
+ * same as the branch's): this one rather refuses once too often.
+ */
+export const assertEditsLeaveRoom = async (cwd: string, revision: string, branch: string): Promise<void> => {
+  let conflicts: string[] = []
+  const { root, names } = await read(cwd, async root => {
+    const edits = parsePorcelain(await git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=no', `--ignore-submodules=${await recursesSubmodules(root) ? 'none' : 'dirty'}`]))
+    conflicts = edits.filter(({ index, worktree }) => /U|AA|DD/.test(`${index}${worktree}`)).map(({ path }) => path)
+    const written = new Set<string>(), above = new Set<string>()
+    const foldersOf = (path: string): string[] => path.split('/').slice(1).map((_, depth) => path.split('/').slice(0, depth + 1).join('/'))
+    for (const path of (await between(root, await headOf(root), revision)).keys()) {
+      written.add(fold(path))
+      for (const folder of foldersOf(fold(path))) above.add(folder)
+    }
+    return new Set(edits.flatMap(({ path, origin }) => origin === null ? [path] : [origin, path])
+      .filter(path => written.has(fold(path)) || above.has(fold(path)) || foldersOf(fold(path)).some(folder => written.has(folder))))
+  })
+  if (conflicts.length) throw new Error(`${basename(root)} has conflicts to settle first, in ${firstOf(conflicts)}, so nothing moved.`)
+  if (names.length) throw new Error(`${basename(root)} has uncommitted changes in ${firstOf(names)}, which ${branch} changed too, so nothing moved. Commit or stash them there first.`)
+}
 
 /**
  * What an automatic stash sets aside, made as Git will make it; null when

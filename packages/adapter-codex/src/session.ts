@@ -34,6 +34,7 @@ import type { ApprovalRouter } from './approvals.js'
 import { undoTurns } from './history.js'
 import {
   sameSandbox,
+  markCodexOptions,
   sessionOptions,
   settingsFromState,
   settingsUpdateFor,
@@ -125,6 +126,8 @@ export interface CodexSessionDeps {
    * thread's own turn.
    */
   readonly subagentsRunning?: (threadId: string) => boolean
+  /** See `AgentSession.outlasting`. */
+  readonly outlasting?: (threadId: string) => readonly string[]
   /** Every send on this conversation has had its `turn/start` answered or refused. */
   readonly startSettled?: (threadId: string) => void
 }
@@ -335,6 +338,8 @@ export class CodexSession implements AgentSession {
   options(): readonly ConfigOption[] {
     return sessionOptions(this.#state, this.#catalog)
   }
+
+  markedOptions(): readonly ConfigOption[] { return markCodexOptions(this.options()) }
 
   /** The folders this thread may change, read back from what Codex last reported. */
   async writeRoots(): Promise<WriteRootsReadback> {
@@ -747,6 +752,10 @@ export class CodexSession implements AgentSession {
     const own = this.interruptTurn()
     const [result] = await Promise.allSettled([own.then(() => this.#endCommands(commands)), this.#stopTree()])
     if (result.status === 'rejected') throw result.reason
+  }
+
+  outlasting(): readonly string[] {
+    return this.deps.outlasting?.(this.id) ?? []
   }
 
   /**

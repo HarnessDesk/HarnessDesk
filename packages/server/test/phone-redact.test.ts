@@ -177,7 +177,7 @@ test('the filesystem budget includes distinct root probes', () => {
 })
 
 test('answer shortening does not cut through a newly shown route span', () => {
-  const prefix = 'line '.repeat(798)
+  const prefix = 'line '.repeat(6_398)
   assert.equal(answer(`${prefix}\`/v2/headers\` then more`), `${prefix.trimEnd()}…`)
 })
 

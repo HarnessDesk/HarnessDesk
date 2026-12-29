@@ -75,9 +75,11 @@ export const BranchSwitcher = ({ root, onDone, onCreate }: { root: string; onDon
     setBusy(branch)
     setError(null)
     try {
-      const ok = await store.checkoutBranch(root, branch, { create: false })
+      let why = `Could not switch to ${branch}. The working tree may have uncommitted changes.`
+      // The row that makes a branch where the checkout stands is right below.
+      const ok = await store.checkoutBranch(root, branch, { create: false, onLeft: (_, said) => { why = said } })
       if (ok) onDone()
-      else setError(`Could not switch to ${branch}. The working tree may have uncommitted changes.`)
+      else setError(why)
     } finally {
       setBusy(null)
     }

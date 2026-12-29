@@ -332,6 +332,30 @@ it('names a file Git has only in part, and asks again with the one that has come
   expect(question()).toBeNull()
 })
 
+it.each([
+  [{ commits: ['1a2b3c4d5e On draft: autostash', '2b3c4d5e6f index on draft'] }, ['This also deletes 2 commits that are on no branch', '1a2b3c4d5e On draft: autostash']],
+  [{ commitsUnread: 'the record is damaged' }, ['There may be commits here that are on no branch', 'because the record is damaged']],
+])('names the commits only the worktree has before it goes: %j', async (held, said) => {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'git/worktrees') return [tree(MAIN, { branch: 'main', isMain: true, isCurrent: true }), tree(OTHER, { branch: 'draft' })]
+    if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'reviewed', ...held }
+    if (method === 'git/worktreeRemove') return { branch: 'draft' }
+    throw new Error(`unexpected ${method}`)
+  })
+  const snapshot = { ...emptySnapshot(), status: 'open' } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, notice: vi.fn() } as unknown as AppStore
+  await act(async () => {
+    root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
+  })
+  const action = await openWorktreeActions(OTHER)
+  await act(async () => action('Remove…')!.click())
+  const question = document.querySelector('[role="alertdialog"]')!
+  for (const words of said) expect(question.textContent).toContain(words)
+  expect(question.textContent).not.toContain('nothing in it to lose')
+  await act(async () => button('Remove')!.click())
+  expect(request).toHaveBeenCalledWith('git/worktreeRemove', { root: MAIN, path: OTHER, force: true, expect: 'reviewed' })
+})
+
 it.each(['a failed prune', 'a partial prune'] as const)('shows the next checkout’s files after %s', async outcome => {
   const stale = '/work/storefront-stale'
   const safe = '/work/storefront-safe'

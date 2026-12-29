@@ -262,7 +262,7 @@ export const MessageQueue = () => {
                 variant="quiet" size="sm" className={styles.action}
                 title={sendNowTitle}
                 disabled={record || Boolean(editing) || saving}
-                onClick={() => void store.sendQueuedNow(message.id, key ?? undefined)}
+                onClick={() => void store.sendQueuedNow(message.id, key ?? undefined, message.rev ?? 0)}
               >
                 Send now
               </Button>
@@ -284,7 +284,7 @@ export const MessageQueue = () => {
                   variant="muted" size="icon-xs"
                   aria-label="Remove"
                   title="Drop this message"
-                  onClick={() => void store.unqueue(message.id, key ?? undefined)}
+                  onClick={() => void store.unqueue(message.id, key ?? undefined, message.rev ?? 0)}
                 >
                   <CrossIcon />
                 </Button>

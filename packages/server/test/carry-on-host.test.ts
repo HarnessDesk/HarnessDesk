@@ -916,8 +916,9 @@ test('detach during durable transcript recovery does not readmit a stale record'
   r.host.registry.delete(PRIMARY, session.id)
   let entered!: () => void, release!: () => void
   const began = new Promise<void>(resolve => { entered = resolve }), gate = new Promise<void>(resolve => { release = resolve })
-  const recover = TranscriptStore.prototype.recover
-  t.mock.method(TranscriptStore.prototype, 'recover', async function (this: TranscriptStore, runtime: Parameters<TranscriptStore['recover']>[0], id: Parameters<TranscriptStore['recover']>[1]) {
+  // The read a reopen puts the record back from (`#prepareReopenTranscript`).
+  const recover = TranscriptStore.prototype.recoverSaved
+  t.mock.method(TranscriptStore.prototype, 'recoverSaved', async function (this: TranscriptStore, runtime: Parameters<TranscriptStore['recoverSaved']>[0], id: Parameters<TranscriptStore['recoverSaved']>[1]) {
     const kept = await recover.call(this, runtime, id)
     if (runtime === PRIMARY && id === session.id) { entered(); await gate }
     return kept

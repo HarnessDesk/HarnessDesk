@@ -1278,6 +1278,13 @@ export interface AgentRuntime {
   /** A folder-specific explanation when desk tools are withheld, when the runtime can distinguish causes. */
   pluginToolsProblemAt?(cwd: string): Promise<string | null>
 
+  /**
+   * A conversation's options, read while no handle of it is open, with the risk of a permission choice marked where the
+   * agent left it out and the adapter knows it: what `AgentSession.markedOptions` says of an open one. For the desk's own
+   * decisions about a conversation it only read. Absent: the options say it all.
+   */
+  markOptions?(options: readonly ConfigOption[]): readonly ConfigOption[]
+
   /** Bring the runtime up. Safe to call more than once. */
   start(): Promise<void>
   /** Stop an idle helper process while preserving the runtime's learned state. */
@@ -1335,7 +1342,7 @@ export interface AgentRuntime {
   /**
    * Looks for a different build of the agent than the one running — the
    * user upgraded it while HarnessDesk was open — and, when no turn is in
-   * flight, restarts onto it. Optional. The host calls it on the same
+   * flight and nothing outlasts one, restarts onto it. Optional. The host calls it on the same
    * schedule as `refreshCatalog`, before it.
    */
   checkInstallation?(): Promise<InstallationCheck>
@@ -1364,8 +1371,8 @@ export interface AgentRuntime {
    * and then sending a turn used to fail with the agent still saying it has
    * none. Implement this to get the value in: restart, and say what happened.
    *
-   * `busy` when a turn is in flight — work is never killed for this; the host
-   * tells the user the key applies once that finishes.
+   * `busy` when a turn is in flight, or something outlasts one — work is never
+   * killed for this; the host tells the user when the key applies.
    */
   reloadSecrets?(): Promise<SecretReload>
   health(): RuntimeHealth
@@ -1646,6 +1653,15 @@ export interface AgentSession {
    */
   steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean; readonly joinOnly?: boolean }): Promise<void>
   interrupt(): Promise<void>
+  /**
+   * What goes on in the agent for this conversation though none of its turns runs, each by the name a person knows it
+   * by: background tasks and sub-agents. Empty, or left out, when nothing is known to.
+   *
+   * It runs in the agent's process and ends with it, so the host does not let this handle go while there is any, and
+   * an adapter does not restart its agent of its own accord. It is that process's own word: once the process is gone,
+   * so is all of this.
+   */
+  outlasting?(): readonly string[]
 
   respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void>
 

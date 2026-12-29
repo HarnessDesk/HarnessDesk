@@ -64,6 +64,13 @@ export interface EndpointDeps {
   readonly surfaces?: DeviceSurfaces
   /** Runs one allowed request. Throws `PhoneCallError` to give the phone a code. */
   call(method: string, params: unknown, device: Device): Promise<unknown>
+  /**
+   * What the desk has written down of this very request, sent by this device before, as that call would answer it again;
+   * null when it holds nothing of it. Asked only where a call at the `run` tier is about to be refused to a device that
+   * may still read: its first answer can have been lost, and `run` taken back since, and a bare "not allowed" would
+   * read as "it was never taken". It does nothing and starts nothing, and with null the refusal is what it always was.
+   */
+  earlier?(method: string, params: unknown, device: Device): Promise<{ readonly answer: unknown } | null>
   /** Asks the person at the desk. Resolves the tiers granted, or null when the answer is no. */
   confirm(enrollment: Enrollment): Promise<readonly PhoneTier[] | null>
   now(): number
@@ -460,7 +467,7 @@ export class PhoneEndpoint {
     const surface = this.#surface(device)
     const tier = surface && Object.hasOwn(surface.methods, method) ? surface.methods[method] : undefined
     if (tier === undefined) return void refuse('notOnPhoneSurface', kindOf(device) === 'phone' ? 'That is not something a phone can ask for.' : 'That is not something this device can ask for.')
-    if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', `${called} was not allowed to do that.`)
+    if (!device.tiers.includes(tier)) return this.#notAllowed(id, method, params, device, tier, refusal('tierNotGranted', `${called} was not allowed to do that.`), refusal('revoked', `${called} was removed.`))
     // The person may remove the device, or take back what it may read, while the call runs or while its answer waits
     // behind others to be sent: the answer goes to neither. What a call did rather than read is done by then, and is
     // said to a device that may still do anything here. A sign-in's answer carries a page and a code, and one about
@@ -477,6 +484,25 @@ export class PhoneEndpoint {
       const code = error instanceof PhoneCallError ? error.code : typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : 'methodFailed'
       await this.#send({ t: 'res', id, ok: false, error: { code, message: String(error instanceof Error ? error.message : error).slice(0, 500) } }, withheld)
     }
+  }
+
+  /**
+   * A call this device may not make. One it made while it still might, whose answer it never got, is told what it came
+   * to (`EndpointDeps.earlier`); the call itself is not made. The answer can name a conversation, so it is for a device
+   * that may read, by the time the desk has looked and again as the answer's turn to be sent comes. With nothing to
+   * tell, the refusal goes as it is.
+   */
+  async #notAllowed(id: string, method: string, params: unknown, device: Device, tier: PhoneTier, refused: unknown, removed: unknown): Promise<void> {
+    let earlier: { readonly answer: unknown } | null = null
+    if (tier === 'run' && device.tiers.includes('read')) {
+      // A desk that cannot look has nothing to say of it.
+      try { earlier = await this.deps.earlier?.(method, params, device) ?? null } catch { /* The refusal stands. */ }
+    }
+    if (!earlier) return this.#send(refused)
+    await this.#send({ t: 'res', id, ok: true, result: earlier.answer ?? null }, () => {
+      const now = this.deps.registry.get(device.id)
+      return !now ? removed : now.tiers.includes('read') ? null : refused
+    })
   }
 
   async #resume(epoch: string, after: number): Promise<void> {

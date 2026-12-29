@@ -789,8 +789,102 @@ it('a stash row applies through the menu and reports the outcome', async () => {
   )!
   await rightClick(row)
   await act(async () => button('Apply').click())
-  expect(request).toHaveBeenCalledWith('git/stashApply', { root: '/repo/app', ref: 'stash@{0}' })
+  expect(request).toHaveBeenCalledWith('git/stashApply', { root: '/repo/app', ref: 'stash@{0}', sha: 'eeee555' })
   expect(notice).toHaveBeenCalledWith('info', 'Applied the stash.')
+})
+
+it('names the stash that is on screen by its commit, and reads the list again when it is refused', async () => {
+  const refused = new Error('The stash list changed. Look again.')
+  const { request, notice } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    refs: { ...REFS, stashes: [{ ref: 'stash@{0}', sha: 'eeee555', at: 1, message: 'work in flight' }] },
+    on: { 'git/stashApply': refused, 'git/stashDrop': refused },
+  })
+  const open = (): Promise<void> => rightClick([...document.body.querySelectorAll('button')].find((node) => node.textContent?.includes('work in flight'))!)
+  const reads = (): number => request.mock.calls.filter(([method]) => method === 'git/refs').length
+  const stash = { root: '/repo/app', ref: 'stash@{0}', sha: 'eeee555' }
+
+  await open()
+  let before = reads()
+  await act(async () => button('Apply and drop').click())
+  expect(request).toHaveBeenCalledWith('git/stashApply', { ...stash, pop: true })
+  expect(notice).toHaveBeenCalledWith('error', refused.message)
+  expect(reads()).toBe(before + 1)
+
+  await open()
+  await act(async () => button('Drop…').click())
+  before = reads()
+  await act(async () => button('Drop stash').click())
+  expect(request).toHaveBeenCalledWith('git/stashDrop', stash)
+  expect(document.body.textContent).toContain(refused.message)
+  expect(reads()).toBe(before + 1)
+})
+
+// ------------------------------------------------- commits on no branch
+
+/** The host's refusal over commits a switch would leave, until they are named or left. */
+const leaving = (count: number, at: string) => Object.assign(new Error('Refused.'), { code: 'commitsLeft', data: { count, at } })
+
+const typeName = async (value: string): Promise<void> => {
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Branch name"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+const askedAtCommit = async (answers: Record<string, unknown>) => {
+  const mounted = await mount({ log: [commit('aaaa1111111', 'tip')], on: answers })
+  await rightClick([...document.body.querySelectorAll('[role="row"][aria-selected]')].find((node) => node.textContent?.includes('tip'))!)
+  await act(async () => button('Check out this commit…').click())
+  await act(async () => [...document.querySelectorAll('button')].find((node) => node.textContent === 'Check out')!.click())
+  return mounted
+}
+
+it('asks for a branch before a checkout leaves commits that are on none, and makes it first', async () => {
+  let named = false
+  const { request, notice } = await askedAtCommit({
+    'git/checkoutCommit': () => { if (!named) throw leaving(2, 'cccc333'); return null },
+    'git/createBranch': () => { named = true; return { branch: 'kept' } },
+  })
+  expect(document.body.textContent).toContain('2 commits here are on no branch. Name a branch to keep them.')
+  expect(button('Keep and switch').disabled).toBe(true)
+
+  await typeName('kept')
+  await act(async () => button('Keep and switch').click())
+  expect(request).toHaveBeenCalledWith('git/createBranch', { root: '/repo/app', name: 'kept', at: 'cccc333' })
+  expect(request.mock.calls.filter(([method]) => method === 'git/checkoutCommit').at(-1)![1]).toEqual({ root: '/repo/app', sha: 'aaaa1111111' })
+  expect(notice).toHaveBeenCalledWith('info', expect.stringMatching(/^Checked out /))
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it('leaves the commits it counted when told to, and counts again when there are more', async () => {
+  let head = 'cccc333'
+  const { request } = await askedAtCommit({
+    'git/checkoutCommit': (params: { leave?: string }) => { if (params.leave !== head) throw leaving(head === 'cccc333' ? 1 : 2, head); return null },
+  })
+  expect(document.body.textContent).toContain('1 commit here is on no branch. Name a branch to keep it.')
+  head = 'dddd444'
+  await act(async () => button('Leave it').click())
+  expect(document.body.textContent).toContain('2 commits here are on no branch.')
+  await act(async () => button('Leave them').click())
+  expect(request.mock.calls.filter(([method]) => method === 'git/checkoutCommit').at(-1)![1]).toEqual({ root: '/repo/app', sha: 'aaaa1111111', leave: 'dddd444' })
+  expect(request).not.toHaveBeenCalledWith('git/createBranch', expect.anything())
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it('asks the same before a switch from the list of branches', async () => {
+  const { request, store } = await mount({ log: [commit('aaaa1111111', 'tip')], on: { 'git/checkout': { branch: 'feat/graph' } } })
+  vi.mocked(store.checkoutBranch).mockImplementation(async (_root, _branch, options) => {
+    options?.onLeft?.({ count: 3, at: 'cccc333' }, 'Refused.')
+    return false
+  })
+  await rightClick([...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!)
+  await act(async () => button('Check out feat/graph').click())
+  expect(document.body.textContent).toContain('3 commits here are on no branch.')
+  expect(document.body.textContent).not.toContain('Could not switch')
+  await act(async () => button('Leave them').click())
+  expect(request).toHaveBeenCalledWith('git/checkout', { root: '/repo/app', branch: 'feat/graph', leave: 'cccc333' })
 })
 
 // ------------------------------------------------------------- worktrees
