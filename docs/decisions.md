@@ -2282,6 +2282,27 @@ a replay that is missing any person message the desk holds, in the held view, an
 unsaved body or the quarantine's capture, is not adopted at all; that conflict is
 quarantined as before.
 
+**What counts as the same message (2026-12-28).** A copy that is set aside no
+longer saves new turns, so a message that both records hold must never look
+like two. Four differences did that on a working desk, and a restart then lost
+the turns written since. A message is now compared by its words alone:
+
+- without the context the desk or a plugin wrote around them, which one record
+  holds in the text and the other beside it;
+- where the replay is complete, without regard to spacing, because an earlier
+  replay closed up runs of spaces and that copy may be the saved one (a replay
+  now keeps the typed spacing, and its words are the ones kept);
+- a standing order is found by its words before its ID, because a replay that
+  counts a stop as a turn gives one order's ID to the next. This holds for every
+  runtime, not only one with a complete replay;
+- an agent's summary of its compacted history is no person's message. A copy
+  that saved one as an ask takes the replay that names it, and only that one: a
+  message that opens in the same words is a person's until the replay says so.
+
+What came before a compaction is part of a complete replay, also when the
+compaction names a message that the agent's file does not hold: the last message
+it says it kept takes that place. With neither, the desk's copy stays.
+
 **The rule:** where a complete replay and the desk's copy disagree, the replay
 is the conversation and is saved; the desk keeps only what it alone knows, and
 never drops a person message to adopt.
