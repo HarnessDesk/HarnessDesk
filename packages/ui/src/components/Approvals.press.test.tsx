@@ -241,7 +241,49 @@ it('gives the second half of a double press to what the first half was on', () =
   expect(respond).toHaveBeenCalledOnce()
 })
 
-it('counts a run of presses from its first, so pressing on is not refused for good', () => {
+it.each([[[0, 500], 650], [[0, 300], 620], [[0, 200, 400], 650]])('takes no press right after one on something else, however the run began: %j then %i', (rows, at) => {
+  show([command('a')])
+  stood()
+  // A menu over an end of the answer that stays for a press or two, and goes with the last.
+  const row = document.createElement('div')
+  document.body.append(row)
+  const { left, top, width, height } = button('Run it').getBoundingClientRect()
+  row.getBoundingClientRect = () => ({ left, top, width, height }) as DOMRect
+  let now = 0
+  for (const time of rows) {
+    wait(time - now)
+    now = time
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) fire(row, type)
+  }
+  row.remove()
+  wait(at - now)
+  press('Run it')
+  expect(respond).not.toHaveBeenCalled()
+  stood()
+  press('Run it')
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it('still knows of a press on something else at that spot after one beside it', () => {
+  show([command('a')])
+  stood()
+  const { left, top, width, height } = button('Run it').getBoundingClientRect()
+  const at = (x: number) => {
+    const row = document.createElement('div')
+    document.body.append(row)
+    row.getBoundingClientRect = () => ({ left: left + x, top, width, height }) as DOMRect
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) fire(row, type)
+    row.remove()
+  }
+  at(0)
+  wait(200)
+  at(30)
+  wait(200)
+  press('Run it')
+  expect(respond).not.toHaveBeenCalled()
+})
+
+it('does not refuse for good somebody who goes on pressing', () => {
   show([command('a')])
   stood()
   const row = document.createElement('div')
