@@ -54,7 +54,7 @@ export const FolderGone = ({ folder, said, binding }: { readonly folder: string;
   const own = key ? snapshot.history.find(summary => String(sessionKey(summary.runtime, summary.id)) === key) : undefined
   const recreatable = recreatableWorktree(own && sameSessionFolder(own, target) ? own : undefined)
   if (key && recreatable) {
-    return <WorktreeGone branch={recreatable.branch} onRecreate={() => store.recreateWorktree(key)}
+    return <WorktreeGone branch={recreatable.branch} branchGone={recreatable.branchGone} onRecreate={() => store.recreateWorktree(key)}
       onCopy={() => void store.openCopyElsewhere(key)} onArchive={archive} />
   }
 

@@ -372,7 +372,7 @@ test('a switch refuses custom source access, a target with no ordinary choice an
   const live = h.runtime.sessions.get(original.id)!
   live.options = () => [access('read')]
   const request = { runtime, sessionId: original.id, targetRuntime: target.info.id, attemptId: 'permission-check' }
-  await assert.rejects(h.host.call('session/switchAgent', request), /custom permissions/)
+  await assert.rejects(h.host.call('session/switchAgent', request), /Access is Read\. Set it to Ask before switching agents\./)
   assert.equal(target.sessions.size, 0)
   live.options = () => [access('ask')]
   await assert.rejects(h.host.call('session/switchAgent', request), /offers no ordinary choice for Access/)
@@ -399,7 +399,7 @@ test('a conversation on Allow without asking is not carried to another agent', a
   const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
   await h.host.call('session/options/set', { runtime, sessionId: original.id, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' })
   const request = { runtime, sessionId: original.id, targetRuntime: target.info.id, attemptId: 'approvals-check' }
-  await assert.rejects(h.host.call('session/switchAgent', request), /custom permissions/)
+  await assert.rejects(h.host.call('session/switchAgent', request), /Approvals is Allow without asking\. Set it to Ask me before switching agents\./)
   assert.equal(target.sessions.size, 0)
 })
 

@@ -648,6 +648,12 @@ export interface SessionWorktree {
   readonly path: string
   readonly branch: string | null
   readonly state: 'present' | 'removed' | 'kept'
+  /**
+   * Its folder is gone and so is the branch it was on, so there is nothing to
+   * make it from again. Absent while that has not been looked at, and from a
+   * host that does not say.
+   */
+  readonly branchGone?: true
   /** Known to hold nothing more to merge: committed, and in the branch it was made from. Absent also while that is not known. */
   readonly done?: true
   /** The conversation it was made for, when that is another one: this one came to it later. */

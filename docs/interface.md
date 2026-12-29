@@ -1463,8 +1463,10 @@ undo that removal. The conversation stays under the project it came from, and
 while its branch is recorded it offers **Recreate worktree** in place of the
 composer. Recreate puts the worktree back from the branch, the same way
 Unarchive does, and the conversation carries on there. When the branch was
-deleted outside the app, or the main checkout has it after Bring it back, it says so in
-words, and the copy and Archive stay.
+deleted outside the app too, the notice says that it is gone and offers no
+Recreate; the copy and Archive stay. When the main checkout has the branch after
+Bring it back, or something else now stands where the folder was, Recreate says
+so in words and leaves what is there.
 Archiving it instead records the worktree as removed, so a later Unarchive
 recreates it.
 
@@ -2588,7 +2590,9 @@ Escape, Tab or a click outside leave it on the picker.
   closes the conversation pane and offers Undo without a confirmation. The copy
   carries the conversation across as a hand-off packet and starts the copy in
   the open folder — the one the composer's *Work in* control names, and which
-  you can point elsewhere before sending. The transcript above it
+  you can point elsewhere before sending. A conversation that had a worktree
+  starts its copy in the project's main folder, and so does one whose open
+  folder is another conversation's worktree. The transcript above it
   is whole and stays readable — the host serves its own copy when the runtime
   cannot — so this is a read-only conversation, not a broken one. The sidebar
   row wears a mark for the same state, on the right rail beside the worktree
@@ -2596,7 +2600,8 @@ Escape, Tab or a click outside leave it on the picker.
   is what says so before the click.
   When the deleted folder was the conversation's own worktree and its branch
   is still recorded, the notice is a decision instead: *Recreate worktree*
-  first, then *Open a copy in another folder* and *Archive*. That row stays
+  first, then *Open a copy in another folder* and *Archive*; with the branch gone
+  as well, it says that and offers only the last two. That row stays
   under its project in the sidebar rather than joining the folders-gone line.
 
 **Typing while the runtime works.** Full behaviour, scenario by scenario,
@@ -2812,6 +2817,9 @@ empty chat with** that agent.
 
 In an idle ordinary chat, the composer’s agent menu offers **Switch this chat to**.
 Choose an available agent to continue in the same folder and sidebar entry.
+A chat switches from the permission setting it would ordinarily start on; on
+any other, the refusal names the control, what it is set to and what to set it
+to, and goes once a switch has worked.
 The new agent receives a summary with your next message. Each switch marker shows the number of recent turns and characters in the handoff.
 **View context** opens the actual text prepared for that agent. The marker records when
 the agent accepts the message, when delivery is unconfirmed, or when another switch
