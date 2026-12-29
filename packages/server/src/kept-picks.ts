@@ -88,8 +88,8 @@ export const withKeptPicks = <S extends Pick<Session, 'settings' | 'options'>>(
 export interface UnplacedPicks {
   /** By option id: the permission the desk kept, which stays the one in its file while the hold stands. `gone`: the control itself is no longer there. */
   readonly permissions: Map<string, { readonly words: string; readonly value: string; readonly label?: string; readonly gone: boolean }>
-  /** The person has been told, by a message that was refused: one they typed, or one that waited. The next one sent the same way goes. */
-  said?: 'typed' | 'waiting'
+  /** The person has been told: by a message of their own that was refused, or by the queue that stopped with the words. The next message they send themselves goes. */
+  said?: boolean
 }
 
 /** A hold in words, one sentence for each permission. */

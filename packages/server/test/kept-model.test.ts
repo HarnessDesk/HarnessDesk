@@ -287,3 +287,42 @@ test('a chat whose agent keeps permissions of its own comes back no wider than i
   assert.equal(await back(wide, 'approvals'), 'on-request', 'left wider: it stays as careful as it came back')
   assert.equal(await back(planning, 'mode'), 'plan', 'left planning: it comes back planning')
 })
+
+test('a model the agent no longer offers is said in the chat, in the same run of the app too', async (t) => {
+  // The agent greys its model control on every chat it loads again: the chosen model has no place there.
+  const at = await desk(t, { sessionRestMs: 150, idleStopMs: 300 }, { FAKE_ACP_CONFIG_MODEL_ONLY: '1', FAKE_ACP_GREY_ON_LOAD: 'model' })
+  const chat = await chosen(at)
+  await until('the chat to be let go', () => !at.record(chat.sessionId)?.live)
+  await until('the agent to stop', () => at.runtime.health().state === 'idle')
+  await at.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
+  await until('the second message', async () => (await at.ran()).length === 2)
+  assert.equal((await ranOn(at)).at(-1)?.model, 'small')
+  const said = at.client.events.filter(event => event.type === 'notice' && event.sessionId === chat.sessionId).map(event => event.type === 'notice' ? event.message : '')
+  assert.deepEqual(said.filter(message => /no longer offers/.test(message)), ['This conversation was on large, which Reader no longer offers. It is on Small now. Choose a model to change it.'])
+})
+
+test('the person is asked once, whichever way their messages go', async (t) => {
+  const { second, chat } = await heldAfterRestart(t)
+  await assert.rejects(second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] }), (error: Error) => PERMISSION_HELD.test(error.message))
+  const { queuedId } = await second.client.call('turn/queue', { ...chat, input: [{ type: 'text', text: 'later' }], sendAt: Date.now() + 150 }) as { queuedId: string }
+  await until('the queue to say why it waits', () => /send the waiting message to go on as it is/.test(second.record(chat.sessionId)?.queue.reason ?? ''))
+  await second.client.call('turn/queue/cancel', { ...chat, id: queuedId })
+  // They were told twice already. A message they type now is their word: it is not refused a third time.
+  await second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
+  await until('the second message', async () => (await second.ran()).length === 2)
+})
+
+test('a waiting message refused at Send now does not go by itself when its time comes', async (t) => {
+  const { second, chat } = await heldAfterRestart(t)
+  const { queuedId } = await second.client.call('turn/queue', { ...chat, input: [{ type: 'text', text: 'later' }], sendAt: Date.now() + 1_500 }) as { queuedId: string }
+  await second.client.call('turn/queue/now', { ...chat, id: queuedId }).catch(() => {})
+  await until('the words', () => second.client.events.some(event => event.type === 'notice' && /send the waiting message to go on as it is/.test(event.message)) ||
+    /send the waiting message/.test(second.record(chat.sessionId)?.queue.reason ?? ''))
+  assert.equal((await second.ran()).length, 1)
+  // Its time comes: a time is nobody's word.
+  await new Promise(resolve => setTimeout(resolve, 2_200))
+  assert.equal((await second.ran()).length, 1, 'nothing ran under the wider permission unseen')
+  assert.ok(second.record(chat.sessionId)!.queue.messages.some(message => message.id === queuedId), 'and the message is still there')
+  await second.client.call('turn/queue/now', { ...chat, id: queuedId })
+  await until('the waiting message', async () => (await second.ran()).length === 2)
+})

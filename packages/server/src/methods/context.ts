@@ -752,7 +752,9 @@ export interface HostContext {
      * Wrap fence is not asked a second time.
      */
     sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
-      admitLive?: DispatchAdmission<AgentSession>, personSeat?: string | null, older?: ReadonlySet<string>): Promise<TurnId>
+      admitLive?: DispatchAdmission<AgentSession>, personSeat?: string | null, older?: ReadonlySet<string>,
+      /** The person sent it themselves, from a window or their own phone or browser: not the Lead, an assistant or a due time. */
+      own?: boolean): Promise<TurnId>
     /**
      * Sends one waiting message now. Idle, it goes first. Mid-turn it is added to the running turn when `steer`
      * says the runtime can take that; otherwise `stop` ends the turn and the message opens the next one.
