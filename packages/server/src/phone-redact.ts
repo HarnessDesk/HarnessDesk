@@ -1071,3 +1071,6 @@ export const commandForApproval = (command: string, cwd: string | null | undefin
   text = withoutAddresses(text).replace(GIT_OBJECT_ID, '…').replace(MAC_TEMP_FOLDER, '$TMPDIR')
   return hasOpaqueCommandRun(text) ? { text: '', whole: false } : { text, whole: true }
 }
+
+// What `phone-code.ts` reads a line of a file with: the same keys and the same values a name says are secret.
+export { AFTER_NAME, COMMAND_HEX_RUN, COMMAND_NAME_WORD, COOKIE_HEADER, KEY, LONG_RUN, OAT02_KEY, SHORT_KEY, secretValueLength }
