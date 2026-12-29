@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { approvalId, asSignInRefusal, type Approval, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
+import { approvalId, asSignInRefusal, itemId, localSessionClose, type AgentSession, type Approval, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 
 import { openClientDoor } from '../src/client-door.js'
 import { refuseAssistantOption, signedInOf, standsWide } from '../src/client-agents.js'
@@ -28,7 +28,7 @@ const rig = async (t: TestContext) => {
   const assistant = async (may: { start?: boolean; settings?: boolean } = {}) => {
     const one = await peer(); await allowAssistant(h.host, one, may, `example-client-${peers.length}`); return one
   }
-  return { host: h.host, agent, peer, assistant, work: await realpath(work) }
+  return { host: h.host, door, agent, peer, assistant, work: await realpath(work) }
 }
 const ok = (answer: any) => { assert.equal(answer.error, undefined, JSON.stringify(answer)); return answer.result }
 
@@ -561,7 +561,9 @@ const handedOut = async (t: TestContext) => {
   const peer = await r.assistant({ start: true }), reader = await r.assistant()
   const { run } = ok(await peer.call('brief/start', { brief: 'Fix it', cwd: r.work }))
   const { session } = r.agent.opened[0]!
-  const read = async (more: object = {}, on = reader) => ok(await on.call('brief/read', { run, ...more }))
+  // A wait that should have ended and did not fails on its own limit, instead of holding the file.
+  const read = async (more: { wait?: boolean; seen?: readonly string[]; timeoutMs?: number } = {}, on = reader) =>
+    ok(await on.call('brief/read', { run, ...(more.wait ? { timeoutMs: 20_000 } : {}), ...more }))
   /** A wait that has to be seen still waiting: a window that proves nothing arrives stays short. */
   const waiting = async (seen: readonly string[], on = reader) => {
     let done: any
@@ -579,13 +581,13 @@ test('a task that asks says what it asks, and a wait that was told of it waits f
   void session.askApproval(approvalId('ask-1')).catch(() => {})
   const first = await read({ wait: true })
   assert.equal(first.outcome, 'blocked')
-  assert.deepEqual(told(first), [['command', 'rm -rf build']])
+  assert.deepEqual(told(first), [['command', 'rm']])
   const seen = first.requests.map((one: any) => one.id)
 
   // Told once: the next wait does not end on it again, and at its time limit still says it stands.
   const timed = await read({ wait: true, seen, timeoutMs: 100 })
   assert.equal(timed.outcome, 'timedOut')
-  assert.deepEqual(told(timed), [['command', 'rm -rf build']])
+  assert.deepEqual(told(timed), [['command', 'rm']])
   // Another caller has been told nothing, so nothing is hidden from it.
   const second = await assistant()
   assert.equal((await read({ wait: true }, second)).outcome, 'blocked')
@@ -595,7 +597,7 @@ test('a task that asks says what it asks, and a wait that was told of it waits f
   void session.askQuestion(approvalId('ask-2'), 'Which one?', [{ id: 'a', label: 'The first' }, { id: 'b', label: 'The second' }]).catch(() => {})
   const next = await held.answer
   assert.equal(next.outcome, 'asked')
-  assert.deepEqual(told(next), [['command', 'rm -rf build'], ['userInput', 'Which one? (The first / The second)']])
+  assert.deepEqual(told(next), [['command', 'rm'], ['userInput', 'Which one? (The first / The second)']])
 
   // Answered, the request is gone and the turn goes on: the wait ends with the turn.
   const both = next.requests.map((one: any) => one.id)
@@ -616,28 +618,140 @@ test('a task whose agent goes on while a request stands ends when its turn ends'
   assert.deepEqual([done.outcome, done.lastMessage], ['finished', 'Went another way.'])
 })
 
-test('what a request says is cleaned, cut and checked for a secret, and one that may not be told is named by its kind', async t => {
-  const { agent, session, read } = await handedOut(t)
-  const base = { sessionId: session.id, requestedAt: 1, options: [] }
-  const ask = (id: string, approval: object) => agent.emit({ type: 'approval/requested', approval: { ...base, id: approvalId(id), ...approval } as unknown as Approval })
-  ask('dirty', { type: 'command', command: '\u001b]0;title\u0007echo \u001b[31mred\u001b[0m\u0000', cwd: '/w', actions: [] })
-  ask('long', { type: 'permission', summary: 'a'.repeat(5_000) })
-  ask('key', { type: 'command', command: 'API_KEY=abcd1234efgh ./send', cwd: '/w', actions: [] })
-  // A secret past the cut is still one: the whole of the words is checked.
-  ask('late', { type: 'permission', summary: `${'a '.repeat(1_000)}API_KEY=abcd1234efgh` })
-  // A saved sign-in's card names the person's account.
-  ask('account', { type: 'permission', summary: 'Sign in to example.com as dev@example.com?', browser: { kind: 'signIn', site: 'example.com', username: 'dev@example.com' } })
-  ask('files', { type: 'fileChange', changes: [{ path: '/w/a.txt', diff: '', kind: { type: 'update' } }, { path: '/w/b.txt', diff: '', kind: { type: 'add' } }] })
-  const result = await read()
-  assert.deepEqual(told(result), [
-    ['command', 'echo red'], ['permission', `${'a'.repeat(499)}…`], ['command', undefined], ['permission', undefined], ['permission', undefined],
-    ['fileChange', '/w/a.txt\n/w/b.txt'],
-  ])
-  assert.doesNotMatch(JSON.stringify(result), /abcd1234efgh|dev@example\.com/)
-  // The ids are the desk's own, never the agent's words.
-  for (const { id } of result.requests) assert.match(id, /^[0-9a-f]{16}$/)
+/** Requests as the adapters spell them, and what an assistant is told of each. */
+const asking = async (t: TestContext) => {
+  const r = await handedOut(t)
+  let n = 0
+  const ask = (approval: object, id = `ask-${++n}`) => r.agent.emit({ type: 'approval/requested', approval: { sessionId: r.session.id, requestedAt: 1, options: [], id: approvalId(id), ...approval } as unknown as Approval })
+  const words = async () => ((await r.read()).requests ?? []).map((one: any) => one.text ?? null)
+  return { ...r, ask, words }
+}
+const command = (line: string, more: object = {}) => ({ type: 'command', command: line, cwd: '/w', actions: [], ...more })
+const question = (text: string, more: object = {}) => ({ type: 'userInput', tool: 'request_user_input', questions: [{ id: 'q', question: text, multiSelect: false, options: [] }], ...more })
 
-  // Withdrawn or run out, a request is gone from the next answer.
-  agent.emit({ type: 'approval/resolved', sessionId: session.id, approvalId: approvalId('dirty'), resolution: { outcome: 'expired' } })
-  assert.equal((await read()).requests.length, 5)
+test('of a command an assistant is told the program’s name, never an argument or what is typed into it', async t => {
+  const { ask, words, read } = await asking(t)
+  const lines: [string, string | null][] = [
+    ["/bin/zsh -lc 'rm -rf build'", 'rm'],
+    ['/usr/local/bin/tool --password hunter2', 'tool'],
+    ['curl -u jane:hunter2 https://example.com', 'curl'],
+    ['mysql -phunter2', 'mysql'],
+    ['C:\\tools\\git.exe push', 'git.exe'],
+    ['API_KEY=hunter2 ./send', null],
+    ['PASSWORD=hunter2/next ./send', null],
+    ["bash -lc 'PASSWORD=hunter2 run'", null],
+    ["'hunter2 and more' run", null],
+    ['jane@example.com --hunter2', null],
+  ]
+  for (const [line] of lines) ask(command(line))
+  ask(command('sudo -S true', { kind: 'stdin', input: 'hunter2\n' }))
+  ask({ type: 'permission', asks: 'command', summary: 'Run `login --password hunter2`', command: 'login --password hunter2' })
+  // A line too long to be sent whole leaves only the agent's title, which is not told.
+  ask({ type: 'permission', asks: 'command', summary: 'login --password hunter2' })
+  assert.deepEqual(await words(), [...lines.map(([, name]) => name), null, 'login', null])
+  assert.doesNotMatch(JSON.stringify(await read()), /hunter2|jane/)
+})
+
+test('of a tool server an assistant is told the name, never its words', async t => {
+  const { ask, words, read } = await asking(t)
+  const summary = 'Allow the docs server to read as jane@example.com?'
+  const facts = (server: string, tool: string) => [{ label: 'Server', value: server }, { label: 'Tool', value: tool }, { label: 'Arguments', value: 'account: jane@example.com' }]
+  ask({ type: 'permission', asks: 'tool', summary, facts: facts('docs', 'search') })
+  ask({ type: 'permission', asks: 'tool', summary, facts: facts('jane@example.com', 'read all of jane@example.com') })
+  ask({ type: 'permission', summary: 'harnessdesk: jane@example.com', flowBoardTool: { server: 'harnessdesk', tool: 'mcp__harnessdesk__list_intents' } })
+  ask({ type: 'elicitation', server: 'docs', message: 'Signed in as jane@example.com. Go on?', schema: {} })
+  // A server's form that reaches the desk as a question names no tool call: its words are the server's.
+  ask(question('Signed in as jane@example.com. Go on?', { tool: 'question' }))
+  ask(question('Allow jane@example.com to run search?', { questions: [{ id: 'mcp_tool_call_approval_1', question: 'Allow jane@example.com?', multiSelect: false, options: [] }] }))
+  // Any other permission is its kind: the summary is free text, and so are facts an agent's input made.
+  ask({ type: 'permission', summary, facts: facts('jane', 'jane') })
+  ask({ type: 'permission', summary: 'Sign in to example.com as dev@example.com?', browser: { kind: 'signIn', site: 'example.com', username: 'dev@example.com' } })
+  assert.deepEqual(await words(), ['docs · search', null, 'harnessdesk · mcp__harnessdesk__list_intents', 'docs', null, null, null, null])
+  assert.doesNotMatch(JSON.stringify(await read()), /jane|dev@/)
+})
+
+test('a question the agent asks is told unless a secret shows in it, however it is split', async t => {
+  const { ask, words, read } = await asking(t)
+  const token = `ghp_${'a1B2c3D4'.repeat(5).slice(0, 36)}`
+  ask(question('\u001b]0;title\u0007Which \u001b[31mcolour\u001b[0m?\u0000'))
+  ask(question('Which?', { tool: 'question', itemId: itemId('call-1') }))
+  ask(question('a'.repeat(5_000)))
+  ask(question('Use API_KEY=abcd1234efgh here?'))
+  ask(question(`${'a '.repeat(1_000)}API_KEY=abcd1234efgh`))
+  ask(question(`Use ${token.slice(0, 20)}\n${token.slice(20)} here?`))
+  ask(question(`The key\n${token.slice(0, 20)}\n${token.slice(20)}\nworks?`))
+  ask(question(`Use ${token.slice(0, 20)}\u200b${token.slice(20)} here?`))
+  ask(question('Use pass\u00adword=abcd1234efgh here?'))
+  ask(question([...token].join('\u200b')))
+  // Too many breaks to look between: not told.
+  ask(question('line\n'.repeat(200)))
+  assert.deepEqual(await words(), ['Which colour?', 'Which?', `${'a'.repeat(499)}…`, null, null, null, null, null, null, null, null])
+  assert.doesNotMatch(JSON.stringify(await read()), /abcd1234|ghp_/)
+  for (const { id } of (await read()).requests) assert.match(id, /^[0-9a-f]{16}$/)
+})
+
+test('of file changes an assistant is told the names, and a request gone is off the next answer', async t => {
+  const { agent, session, ask, words, read } = await asking(t)
+  ask({ type: 'fileChange', changes: [{ path: '/w/a.txt', diff: '', kind: { type: 'update' } }, { path: '/w/b.txt', diff: '', kind: { type: 'add' } }] }, 'files')
+  ask({ type: 'fileChange', changes: [], reason: 'jane@example.com needs this', grantRoot: '/w' })
+  ask({ type: 'permission', summary: 'Edit as jane@example.com', changes: [{ path: '/w/c.txt', diff: '', kind: { type: 'update' } }] })
+  assert.deepEqual(await words(), ['/w/a.txt\n/w/b.txt', null, '/w/c.txt'])
+  assert.doesNotMatch(JSON.stringify(await read()), /jane/)
+  agent.emit({ type: 'approval/resolved', sessionId: session.id, approvalId: approvalId('files'), resolution: { outcome: 'expired' } })
+  assert.deepEqual(await words(), [null, '/w/c.txt'])
+})
+
+test('a request past the thirty-two that are listed still ends a wait, and is listed', async t => {
+  const { session, ask, read, waiting } = await asking(t)
+  for (let i = 1; i <= 32; i++) ask(command(`tool${i}`))
+  const first = await read({ wait: true })
+  const seen = first.requests.map((one: any) => one.id)
+  assert.equal(seen.length, 32)
+  const held = await waiting(seen)
+  ask(command('newest'))
+  const next = await held.answer
+  assert.equal(next.outcome, 'blocked')
+  assert.equal(next.requests.length, 32)
+  assert.ok(next.requests.some((one: any) => one.text === 'newest'), 'the one not yet told of is on the list')
+  // With every id it was given, the caller waits again.
+  const rest = await waiting([...new Set([...seen, ...next.requests.map((one: any) => one.id)])])
+  session.answer('Done.')
+  assert.equal((await rest.answer).outcome, 'finished')
+})
+
+test('closing the conversation ends a wait that was told of its request, at once', async t => {
+  const { host, agent, session, read } = await handedOut(t)
+  void session.askApproval(approvalId('ask-1')).catch(() => {})
+  const seen = (await read({ wait: true })).requests.map((one: any) => one.id)
+  // A time limit this test never reaches: the close alone has to end the wait.
+  const held = read({ wait: true, seen, timeoutMs: 600_000 })
+  await new Promise(resolve => setTimeout(resolve, 150))
+  await host.call('session/close', { runtime: agent.info.id, sessionId: session.id })
+  assert.equal(host.registry.get(agent.info.id, session.id)?.live, null, 'the conversation did close')
+  let limit: NodeJS.Timeout | undefined
+  const done = await Promise.race([held, new Promise<never>((_resolve, reject) => {
+    limit = setTimeout(() => reject(new Error('the close did not end the wait')), 20_000)
+  })]).finally(() => clearTimeout(limit))
+  assert.deepEqual([done.outcome, done.requests], ['stopped', undefined])
+})
+
+test('a close from a handle another has since taken the place of ends no wait', async t => {
+  const { agent, session, read, waiting } = await handedOut(t)
+  void session.askApproval(approvalId('ask-1')).catch(() => {})
+  const seen = (await read({ wait: true })).requests.map((one: any) => one.id)
+  const held = await waiting(seen)
+  agent.emit(localSessionClose({ type: 'session/closed', sessionId: session.id }, {} as AgentSession))
+  session.answer('Done.')
+  assert.equal((await held.answer).outcome, 'finished')
+})
+
+test('quitting the desk ends a wait that was told of its request', async t => {
+  const { door, session, read, assistant, run } = await handedOut(t)
+  void session.askApproval(approvalId('ask-1')).catch(() => {})
+  const seen = (await read({ wait: true })).requests.map((one: any) => one.id)
+  const peer = await assistant()
+  const held = peer.call('brief/read', { run, wait: true, seen })
+  await new Promise(resolve => setTimeout(resolve, 150))
+  await door.close()
+  assert.equal((await held).error?.code, 'connectionClosed')
 })

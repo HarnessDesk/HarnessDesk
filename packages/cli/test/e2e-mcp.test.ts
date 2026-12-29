@@ -135,13 +135,16 @@ test('an assistant finds an agent, sets its model, hands it a task, reads what c
   void agent.opened[1]!.session.askApproval(approvalId('ask-1')).catch(() => {})
   const held = await answered('run_wait', { run: asks.run, timeout: 60 })
   assert.deepEqual([held.ended, held.outcome], ['needsPerson', 'blocked'])
-  assert.deepEqual(held.requests.map((one: any) => [one.kind, one.text]), [['command', 'rm -rf build']])
+  assert.deepEqual(held.requests.map((one: any) => [one.kind, one.text]), [['command', 'rm']])
   const seen = held.requests.map((one: any) => one.id)
   assert.equal(held.next, `The agent asks to be allowed something. Tell the person what requests says is asked, and that they answer it in HarnessDesk. Then call run_wait again right away with seen ${JSON.stringify(seen)}: it waits until something new happens.`)
   // Told once, the next wait waits: it ends at its time limit, and still says the request stands.
   const still = await answered('run_wait', { run: asks.run, timeout: 1, seen })
   assert.deepEqual([still.ended, still.requests.map((one: any) => one.id)], ['timeout', seen])
   assert.equal(still.next, `It has not ended yet, and it still waits for the person to answer what requests says. Call run_wait again with seen ${JSON.stringify(seen)}.`)
+  // Every id it has had is handed back, so one that dropped off a long list is not told again.
+  const more = await answered('run_wait', { run: asks.run, timeout: 1, seen: ['0000000000000000', ...seen] })
+  assert.equal(more.next, `It has not ended yet, and it still waits for the person to answer what requests says. Call run_wait again with seen ${JSON.stringify(['0000000000000000', ...seen])}.`)
   // The agent goes on without the answer: the same kind of wait ends when its turn does.
   const after = answered('run_wait', { run: asks.run, timeout: 60, seen })
   agent.opened[1]!.session.answer('Went another way.')

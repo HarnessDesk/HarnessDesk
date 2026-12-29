@@ -228,3 +228,10 @@ test('a call with the wrong input is told what the tool takes, and in what form'
   // A tool never answers with the command line's own usage: every input it must have is asked for by name.
   for (const one of tools) for (const key of one.inputSchema['required'] as string[]) assert.match(refusal(one.name, {}), new RegExp(`^${one.name} needs .*\\b${key}\\b`))
 })
+
+test('run_wait says to wait again at once only for a task with seen, so a Flow that needs the person is no loop', () => {
+  const wait = toolsOf(COMMANDS).find(tool => tool.name === 'run_wait')!
+  assert.match(wait.description, /For a task, .*call this again right away with seen/)
+  assert.match(wait.description, /A Flow that needs the person ends at once for as long as .*call again only once the person says it is done/)
+  assert.equal(wait.inputSchema.properties['seen']!['maxItems'], 1000)
+})

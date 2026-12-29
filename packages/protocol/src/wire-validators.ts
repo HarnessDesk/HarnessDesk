@@ -1924,7 +1924,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'brief/list': goalShape({ project: optional(isFilled), active: optional(isBoolean) }),
   'brief/stop': goalShape({ run: isFilled }),
   'brief/changes': goalShape({ run: isFilled }),
-  'brief/read': goalShape({ run: isFilled, wait: optional(isBoolean), timeoutMs: optional(screenNumber(0, 2_147_483_647)), seen: optional(flowWordList(32, atMost(64, isFilled))) }),
+  'brief/read': goalShape({ run: isFilled, wait: optional(isBoolean), timeoutMs: optional(screenNumber(0, 2_147_483_647)), seen: optional(flowWordList(1_000, atMost(64, isFilled))) }),
   'session/loadout': shape({ session: isString, runtime: optional(isString) }),
   'session/prepare-eviction': shape({ runtime: isString, sessionId: isString, identity: atMost(64, isString) }),
   'session/cache-snapshot': shape({ runtime: isString, sessionId: isString }),

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import {
-  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, isSignInRefusal, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type Approval, type BriefMode, type BriefRequest, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges, type ConfigOption,
+  editedPathOf, effectiveItemStatus, findOption, localSessionCloseOrigin, movedFrom, shellCommandLineOf, terminalText, toolCallVerb, isSignInRefusal, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type Approval, type BriefMode, type BriefRequest, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges, type ConfigOption, type FileChange,
   type HostParams, type RuntimeInfo, type Session,
 } from '@harnessdesk/protocol'
 import { availableModels, openedOtherwise, runningOf } from '../agent-seating.js'
@@ -164,31 +164,88 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   return receipt
 }
 
-/** A request's own words, as the agent put them. Null when they are the person's alone. */
-function requestWords(request: Approval): string | null {
-  switch (request.type) {
-    case 'command': return request.kind === 'stdin' ? `${request.input ?? ''}\ntyped into: ${request.command}` : request.command
-    case 'fileChange': return request.changes.map(change => change.path).join('\n') || (request.grantRoot ?? request.reason ?? null)
-    // A saved sign-in's card names the account it signs in as.
-    case 'permission': return request.browser?.kind === 'signIn' ? null
-      : [request.command ?? request.summary, ...(request.changes ?? []).map(change => change.path)].join('\n')
-    case 'userInput': return request.questions.map(({ question, options }) =>
-      options.length ? `${question} (${options.map(option => option.label).join(' / ')})` : question).join('\n')
-    case 'elicitation': return request.message
+/** A name and nothing more: no space, no `=`, no address. Null for anything else. */
+const plainName = (name: unknown): string | null =>
+  typeof name === 'string' && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/.test(name) && !holdsSecret(name) ? name : null
+
+/** A command's program, without its shell, its folder or any argument. Null when its first word is no plain name. */
+function programOf(command: string): string | null {
+  const [first] = shellCommandLineOf(command).trim().split(/\s+/)
+  // A folder is taken off, and nothing that would make the word a setting, a quote or an address is.
+  return plainName(/^(?:[A-Za-z]:\\(?:[^\s=:'"$`\\]+\\)*|[^\s=:'"$`\\]*\/)?([^\\/]+)$/.exec(first ?? '')?.[1])
+}
+
+const toolNames = (...names: readonly unknown[]): string | null => names.map(plainName).filter(Boolean).join(' · ') || null
+
+const fileNames = (changes: readonly FileChange[]): string | null =>
+  changes.map(change => terminalText(change.path).trim()).filter(name => name && !holdsSecret(name)).join('\n') || null
+
+/** Line breaks and what a reader does not see: a secret split by one is still a secret. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]+/u
+/** Past this many of them a text cannot be looked through, and is not told. */
+const BREAKS_CHECKED = 100
+
+/**
+ * Whether taking breaks out shows a secret. Every run of the pieces between them is read joined, not only the whole:
+ * a token is known by its edges, which the words on the lines around it would otherwise be glued to.
+ */
+function splitSecret(text: string): boolean {
+  const pieces = text.split(UNSEEN)
+  if (pieces.length > BREAKS_CHECKED || holdsSecret(pieces.join(''))) return true
+  // Only what is told can leak, so a run begins within it; no secret is longer than a few of it.
+  for (let from = 0, at = 0; from < pieces.length && at < REQUEST_CHARS; at += pieces[from++]!.length) {
+    let run = pieces[from]!
+    for (let to = from + 1; to < pieces.length && run.length < REQUEST_CHARS * 4; to++) {
+      if (holdsSecret(run += pieces[to]!)) return true
+    }
   }
+  return false
 }
 
 /**
- * One request as it is told. The words come from an agent, so they are cleaned, and the whole of them is checked
- * before they are cut. The id is the desk's own, of this one asking: an agent may use a request's id again.
+ * A question the agent put with its own question tool. A tool server's form reaches the desk as a question too, and
+ * names no tool call; Codex can ask whether a server's tool may run with its question tool, under an id of its own.
  */
+const agentsOwn = (request: Extract<Approval, { type: 'userInput' }>): boolean =>
+  (request.tool === 'request_user_input' || request.tool === 'AskUserQuestion' || request.tool === 'question' && request.itemId !== undefined)
+  && !request.questions.some(question => question.id.startsWith('mcp_tool_call_approval'))
+
+/**
+ * What of one request the desk can vouch for. A text check cannot find a bare password, so no free text goes but a
+ * question of the agent's own, told as its last message is. Null when the kind is all that is told.
+ */
+function requestWords(request: Approval): string | null {
+  switch (request.type) {
+    // Nothing of what is typed into a running command: that is where passwords are.
+    case 'command': return request.kind === 'stdin' ? null : programOf(request.command)
+    case 'fileChange': return fileNames(request.changes)
+    case 'permission': {
+      if (request.flowBoardTool) return toolNames(request.flowBoardTool.server, request.flowBoardTool.tool)
+      // Facts are the adapter's own only on a tool confirmation; elsewhere their labels can be an input's keys.
+      if (request.asks === 'tool') return toolNames(...['Server', 'Tool'].map(label => request.facts?.find(fact => fact.label === label)?.value))
+      if (request.asks === 'command') return request.command === undefined ? null : programOf(request.command)
+      return fileNames(request.changes ?? [])
+    }
+    case 'elicitation': return plainName(request.server)
+    case 'userInput': {
+      if (!agentsOwn(request)) return null
+      const words = request.questions.map(({ question, options }) =>
+        options.length ? `${question} (${options.map(option => option.label).join(' / ')})` : question).join('\n')
+      const clean = terminalText(words, true).trim()
+      return holdsSecret(words) || holdsSecret(clean) || splitSecret(clean) ? null : clean
+    }
+  }
+}
+
+/** The desk's own id of this one asking: an agent may use a request's id again. */
+const requestId = (request: Approval): string =>
+  createHash('sha256').update(JSON.stringify([request.id, request.requestedAt])).digest('hex').slice(0, 16)
+
 function toldRequest(request: Approval): BriefRequest {
-  const id = createHash('sha256').update(JSON.stringify([request.id, request.requestedAt])).digest('hex').slice(0, 16)
-  const words = requestWords(request) ?? ''
-  const clean = terminalText(words, true).trim()
-  if (!clean || holdsSecret(words) || holdsSecret(clean)) return { id, kind: request.type }
-  const letters = [...clean]
-  return { id, kind: request.type, text: letters.length > REQUEST_CHARS ? `${letters.slice(0, REQUEST_CHARS - 1).join('')}…` : clean }
+  const id = requestId(request), words = requestWords(request)
+  if (!words) return { id, kind: request.type }
+  const letters = [...words]
+  return { id, kind: request.type, text: letters.length > REQUEST_CHARS ? `${letters.slice(0, REQUEST_CHARS - 1).join('')}…` : words }
 }
 
 async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise<BriefResult> {
@@ -198,20 +255,23 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
   const retained = current()?.session.turns.some(turn => turn.id === id) ? undefined : await ctx.transcripts.recover(runtime, sessionId)
   // What this caller has been told of already: it ends no wait of theirs again.
   const seen = new Set(params.seen)
-  const snapshot = (expired = false): BriefResult => {
+  const snapshot = (expired = false, closed = false): BriefResult => {
     const record = current()
     const session: Session | null | undefined = record?.session.turns.some(turn => turn.id === id) ? record.session : retained
     const turn = session?.turns.find(one => one.id === id)
     const open = [...(record?.approvals.values() ?? [])].filter(request =>
-      request.turnId ? request.turnId === id : turn && record?.running.has(turn.id)).slice(0, REQUESTS_TOLD)
-    const requests = open.map(toldRequest)
-    const untold = open.filter((_request, index) => !seen.has(requests[index]!.id))
+      request.turnId ? request.turnId === id : turn && record?.running.has(turn.id))
+    // Every open one is looked at; only then is the list cut, and one not yet told of is never what is cut.
+    const untold = open.filter(request => !seen.has(requestId(request)))
+    const kept = new Set([...new Set([...untold, ...open])].slice(0, REQUESTS_TOLD))
     const outcome = turn && turnWasStopped(turn) ? 'stopped' : turn?.status === 'failed' ? 'failed'
       : turn?.status === 'completed' ? 'finished'
+      : closed ? 'stopped'
       : untold.some(request => request.type === 'userInput' || request.type === 'elicitation') ? 'asked'
       : untold.length ? 'blocked' : !record?.live ? 'stopped' : expired ? 'timedOut' : null
     // A turn that has ended asks for nothing more, whatever is still on the person's screen.
     const stands = outcome !== 'finished' && outcome !== 'failed' && outcome !== 'stopped'
+    const requests = stands ? open.filter(request => kept.has(request)).map(toldRequest) : []
     const message = turn?.items.findLast(item => item.type === 'assistantMessage')
     const paths = turn?.items.flatMap(item => {
       // A write that reported failure still left its files (#2525); a pending or declined one did not.
@@ -223,7 +283,7 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
     }) ?? []
     const agent = turn?.error?.code === 'auth' ? ctx.runtimes.get(runtime) : null
     return {
-      findings: [], ...receipt, outcome, ...(stands && requests.length ? { requests } : {}), lastMessage: message ? terminalText(message.text, true) : null,
+      findings: [], ...receipt, outcome, ...(requests.length ? { requests } : {}), lastMessage: message ? terminalText(message.text, true) : null,
       filesChanged: [...new Set(paths)],
       servers: ctx.servers.merge(receipt, []).flatMap(task => task.state === 'running' && task.server ? [task.server] : []),
       ...(session?.usage ? { usage: session.usage } : {}),
@@ -237,9 +297,9 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
   const first = snapshot(params.wait && params.timeoutMs === 0)
   if (!params.wait || first.outcome) return withFindings(first)
   return new Promise((resolve, reject) => {
-    const finish = (expired = false) => {
+    const finish = (expired = false, closed = false) => {
       try {
-        const result = snapshot(expired)
+        const result = snapshot(expired, closed)
         if (!result.outcome) return
         resolve(withFindings(result))
       } catch (error) { reject(error) }
@@ -249,8 +309,14 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
     const detach = ctx.observe(message => {
       if (message.method !== 'event' || message.params.runtime !== runtime) return
       const event = message.params.event
-      if (event.type === 'approval/requested' ? event.approval.sessionId === sessionId
-        : (event.type === 'turn/completed' || event.type === 'session/closed' || event.type === 'session/detached') && event.sessionId === sessionId) finish()
+      if (event.type === 'approval/requested') { if (event.approval.sessionId === sessionId) finish() }
+      else if (event.type === 'turn/completed') { if (event.sessionId === sessionId) finish() }
+      else if ((event.type === 'session/closed' || event.type === 'session/detached') && event.sessionId === sessionId) {
+        // Said before the record lets go of the handle, so it is taken at its word. A close from a handle another
+        // has since taken the place of says nothing about this turn.
+        const from = localSessionCloseOrigin(event), live = current()?.live
+        if (!from || !live || from === live) finish(false, true)
+      }
     })
     const timer = params.timeoutMs === undefined ? undefined : setTimeout(() => finish(true), params.timeoutMs)
     const cleanup = () => { detach(); clearTimeout(timer); ctx.clientSignal?.removeEventListener('abort', cancel) }

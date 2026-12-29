@@ -57,10 +57,11 @@ const UNFINISHED: Readonly<Record<string, string>> = {
 const WAIT_ENDINGS: Readonly<Record<number, string>> = { 0: 'settled', 5: 'needsPerson', 7: 'stoppedOrStalled', 8: 'timeout' }
 
 /** What to do after a wait that ended before the work did. The answer to an agent is the person's, never the caller's. */
-function afterWait(ended: string, value: Readonly<Record<string, unknown>> | null): string | undefined {
+function afterWait(ended: string, value: Readonly<Record<string, unknown>> | null, given: unknown): string | undefined {
   // What a task asks, to be handed back so that the next wait does not end on it again.
   const asked = Array.isArray(value?.['requests']) ? (value['requests'] as readonly { readonly id: string }[]).map(one => one.id) : []
-  const seen = asked.length ? `seen ${JSON.stringify(asked)}` : null
+  // Every id this caller has had, so that one which dropped off a long list is not told again.
+  const seen = asked.length ? `seen ${JSON.stringify([...new Set([...(Array.isArray(given) ? given : []), ...asked])].slice(-1_000))}` : null
   if (ended === 'timeout') {
     return seen ? `It has not ended yet, and it still waits for the person to answer what requests says. Call run_wait again with ${seen}.`
       : 'It has not ended yet. Call run_wait again.'
@@ -160,7 +161,7 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
     if (signal.aborted || exit === 130 || exit === 143) return { content: [] }
     const parsed = parse(out)
     if (waits && Object.hasOwn(WAIT_ENDINGS, exit)) {
-      const ended = WAIT_ENDINGS[exit]!, next = afterWait(ended, parsed)
+      const ended = WAIT_ENDINGS[exit]!, next = afterWait(ended, parsed, input['seen'])
       const value = { ...(parsed ?? {}), exit, ended, ...(next ? { next } : {}) }
       return structured(JSON.stringify(value), value)
     }

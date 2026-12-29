@@ -1153,7 +1153,11 @@ export interface BriefRequest {
   /** The desk's own name for this one asking: handed back in `seen`, so that a wait does not end on it again. */
   readonly id: string
   readonly kind: ApprovalType
-  /** The agent's own words, cleaned and cut short. Absent when they are not to be passed on. */
+  /**
+   * Only what the desk can vouch for, cut short: a command's program name, the names of the files, the name of a tool
+   * server and its tool, or a question the agent asks itself with its choices. Absent when the kind is all that is told.
+   * The person reads the details in the app.
+   */
   readonly text?: string
 }
 

@@ -2937,12 +2937,20 @@ off changes in Settings › Plugins at once.
 
 **A task an assistant handed out asks you something.** Nothing new is drawn:
 the request is the usual card in that task's conversation. The assistant's wait
-is told what it asks (the command, the files, the question with its choices, in
-the agent's own words, cut to 500 characters) so it can tell you, and only you
-can answer, in HarnessDesk. Words that look like they hold a password, a key or
-a token are left out, and so is a saved sign-in's card, which names your
-account: the assistant then has the kind of request alone. It waits on and is
-not told the same request twice, so it is still there when the work ends.
+is told only what the desk can vouch for, so it can tell you, and only you can
+answer, in HarnessDesk, where the details are:
+
+- a command: the program's name, never an argument, and nothing that is being
+  typed into a running command;
+- a change to files: their names;
+- a tool approval, or a message from a tool server: the name of the server or
+  the tool, never its words;
+- a question the agent asks itself: the question and its choices, left out when
+  they look like they hold a password, a key or a token;
+- anything else, a saved sign-in among it: the kind of request alone.
+
+It waits on and is not told the same request twice, so it is still there when
+the work ends.
 
 **Settings › Permissions › Local clients** has one switch, **Let command-line
 clients answer for me**, off by default. Its hover title includes other local
