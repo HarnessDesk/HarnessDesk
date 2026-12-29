@@ -96,6 +96,8 @@ export interface LookOptions {
   readonly deadlineMs?: number
   /** The answer is only shown, and nothing is removed on the strength of it: Git's status is not read a second time. */
   readonly toShow?: boolean
+  /** Only a few words of a question wait for it. That it ran out of time says nothing about the disk, and holds up no other look. */
+  readonly glance?: boolean
   /** The branch is deleted after the worktree, and its history of commits with it. */
   readonly branchGoes?: boolean
 }
@@ -210,7 +212,7 @@ const limitsOf = (signal: AbortSignal) => ({ signal, killSignal: 'SIGKILL' as co
 /** Every look goes through here, and our own deletions wait for it. */
 const read = (...look: Parameters<typeof readNow>): Promise<WorktreeContents> => whileLooking(() => readNow(...look))
 
-const readNow = async (at: string | Checkout, options: { readonly deadlineMs?: number }, work: (git: CheckoutReader, disk: Disk, signal: AbortSignal) => Promise<WorktreeContents>): Promise<WorktreeContents> => {
+const readNow = async (at: string | Checkout, options: { readonly deadlineMs?: number; readonly glance?: boolean }, work: (git: CheckoutReader, disk: Disk, signal: AbortSignal) => Promise<WorktreeContents>): Promise<WorktreeContents> => {
   const path = typeof at === 'string' ? at : at.folder
   const unknown = (reason: string): WorktreeContents => ({ holds: 'unknown', output: [], own: [], changed: [], repository: false, reason })
   let listing = false
@@ -242,7 +244,7 @@ const readNow = async (at: string | Checkout, options: { readonly deadlineMs?: n
     return await Promise.race([reading, ended])
   } catch (error) {
     if (deadline.signal.aborted) {
-      if (pending.size) holdRoots([resolve(path)], [...pending])
+      if (pending.size && !options.glance) holdRoots([resolve(path)], [...pending])
       return tooLate()
     }
     if (error instanceof MountsUntold) return { ...unknown(MOUNTS_UNTOLD), late: true }

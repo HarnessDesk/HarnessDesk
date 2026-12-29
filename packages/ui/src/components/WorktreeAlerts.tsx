@@ -38,21 +38,20 @@ export const describeUncommitted = (changes: WorktreeChanges): string => {
  * so are the person's own files it found inside build output. `told` is false
  * when it could not say, or not in time; nothing is called rebuildable then.
  */
-export const splitIgnored = (
-  changes: WorktreeChanges,
-): { readonly gone: readonly string[]; readonly rebuildable: readonly string[]; readonly told: boolean } => {
-  const known = new Set(changes.rebuildable)
-  return {
-    gone: [...changes.ownInside ?? [], ...changes.ignored.filter((entry) => !known.has(entry))],
-    rebuildable: changes.ignored.filter((entry) => known.has(entry)),
-    told: changes.rebuildable !== undefined,
-  }
+export const splitIgnored = (changes: WorktreeChanges) => {
+  const known = new Set(changes.rebuildable), told = changes.rebuildable !== undefined
+  const gone = [...changes.ownInside ?? [], ...changes.ignored.filter((entry) => !known.has(entry))]
+  const rebuildable = changes.ignored.filter((entry) => known.has(entry))
+  // The lists are cut, the counts are not.
+  const rebuildableCount = changes.rebuildableCount ?? rebuildable.length
+  const goneCount = changes.ignoredCount - rebuildableCount + (changes.ownInsideCount ?? changes.ownInside?.length ?? 0)
+  return { gone, goneCount, rebuildable, rebuildableCount, told, beyond: goneCount + rebuildableCount - gone.length - rebuildable.length }
 }
 
 /** "2 files and 1 folder" — counted over what is shown, plus whatever is beyond it. */
 export const describeIgnored = (changes: WorktreeChanges): string => {
-  const { gone, rebuildable } = splitIgnored(changes)
-  const shown = [...gone, ...rebuildable], beyond = changes.ignoredCount - changes.ignored.length
+  const { gone, rebuildable, beyond } = splitIgnored(changes)
+  const shown = [...gone, ...rebuildable]
   const folders = shown.filter((entry) => entry.endsWith('/')).length, files = shown.length - folders
   const parts: string[] = []
   if (files > 0) parts.push(`${files} file${files === 1 ? '' : 's'}`)
@@ -62,8 +61,10 @@ export const describeIgnored = (changes: WorktreeChanges): string => {
 }
 
 /** A few names for a sentence, rather than a second listing. */
-const named = (entries: readonly string[]): string =>
-  entries.length <= 3 ? entries.join(', ') : `${entries.slice(0, 3).join(', ')} and ${entries.length - 3} more`
+const named = (entries: readonly string[], count: number): string => {
+  const names = entries.slice(0, 3), more = count - names.length
+  return `${names.join(', ')}${more > 0 ? `${names.length ? ' and ' : ''}${more} more` : ''}`
+}
 
 /**
  * What git ignores here, named before the folder goes.
@@ -87,7 +88,7 @@ export const IgnoredEntries = ({
   className?: string
 }) => {
   if (changes.ignoredCount === 0) return null
-  const { gone, rebuildable, told } = splitIgnored(changes), one = gone.length === 1
+  const { gone, goneCount, rebuildable, rebuildableCount, told, beyond } = splitIgnored(changes), one = goneCount === 1
   return (
     <Alert tone="warning" className={className}>
       <AlertIcon />
@@ -97,15 +98,13 @@ export const IgnoredEntries = ({
           {[...gone, ...rebuildable].map((entry) => (
             <li key={entry}>{entry}</li>
           ))}
-          {changes.ignoredCount > changes.ignored.length && (
-            <li className="list-none">and {changes.ignoredCount - changes.ignored.length} more</li>
-          )}
+          {beyond > 0 && <li className="list-none">and {beyond} more</li>}
         </NoteList>
         <AlertDescription>
           {gone.length > 0 && (told || !gone.some((entry) => entry.endsWith('/'))
-            ? <>{named(gone)} {one ? 'is' : 'are'} not in git, so nothing can put {one ? 'it' : 'them'} back — copy {one ? 'it' : 'them'} out first if you need {one ? 'it' : 'them'}.{' '}</>
-            : <>{named(gone)} {one ? 'is' : 'are'} not in git. HarnessDesk could not tell what in {one ? 'it' : 'them'} is only here — copy out first what you need.</>)}
-          {rebuildable.length > 0 && <>{named(rebuildable)} can be built again.</>}
+            ? <>{named(gone, goneCount)} {one ? 'is' : 'are'} not in git, so nothing can put {one ? 'it' : 'them'} back — copy {one ? 'it' : 'them'} out first if you need {one ? 'it' : 'them'}.{' '}</>
+            : <>{named(gone, goneCount)} {one ? 'is' : 'are'} not in git. HarnessDesk could not tell what in {one ? 'it' : 'them'} is only here — copy out first what you need.</>)}
+          {rebuildableCount > 0 && <>{named(rebuildable, rebuildableCount)} can be built again, except for files you put there yourself.</>}
         </AlertDescription>
       </AlertContent>
     </Alert>

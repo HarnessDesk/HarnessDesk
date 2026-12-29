@@ -208,6 +208,21 @@ it('names a file of the person’s own inside a build folder, and does not call 
   expect(text).toMatch(/\. node_modules\/ can be built again/)
 })
 
+it('counts what the list leaves out, on the side it belongs to', async () => {
+  const forty = Array.from({ length: 40 }, (_, at) => `dist/note-${at}.txt`)
+  await ignoredHere({ ignored: ['dist/', 'node_modules/', 'web/dist/'], ignoredCount: 63, rebuildable: ['node_modules/', 'web/dist/'], rebuildableCount: 62, ownInside: forty, ownInsideCount: 60 })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('This also deletes 40 files and 3 folders and 80 more git ignores here')
+  expect(text).toContain('and 80 more')
+  expect(text).toContain('dist/note-0.txt, dist/note-1.txt, dist/note-2.txt and 58 more are not in git')
+  expect(text).toContain('node_modules/, web/dist/ and 60 more can be built again')
+})
+
+it('does not promise that a file somebody put into a build folder comes back', async () => {
+  await ignoredHere({ ignored: ['node_modules/'], ignoredCount: 1, rebuildable: ['node_modules/'], rebuildableCount: 1 })
+  expect(document.body.textContent).toContain('node_modules/ can be built again, except for files you put there yourself.')
+})
+
 it('calls nothing rebuildable when the computer did not tell', async () => {
   await ignoredHere({ ignored: ['.env', 'node_modules/', 'uploads/'], ignoredCount: 3 })
   const text = document.body.textContent ?? ''

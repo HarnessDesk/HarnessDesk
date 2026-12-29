@@ -1592,7 +1592,9 @@ is yours to move. The folder goes, and anything git ignores in it goes with
 it — the dialog **names those entries**, because `git status` counts none of
 them and a category ("such as an `.env`") is not something a person can copy
 out; what is only there is said first, apart from what can be built again. Only
-packages and build output the computer has looked into are said to be built again.
+packages and build output where the computer found no file of your own are said to be
+built again, except for files you put there yourself: it does not look deep into
+`node_modules/`.
 Any other folder (`uploads/`), and a file of your own inside build output
 (`dist/notes.txt`), is named as not in git. When the computer cannot tell within two seconds,
 nothing is said to be built again. The same holds for **Remove worktree** and

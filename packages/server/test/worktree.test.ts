@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
+import * as fs from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
+import { inventory } from '../src/git-worktree.js'
 import {
   WorktreeDirtyError,
   Worktrees,
@@ -1135,6 +1137,52 @@ test('what is only here is named though the list of what git ignores is cut', as
   assert.equal(asked.ignoredCount, 61)
   assert.ok(asked.ignored.length < 61)
   assert.ok(asked.rebuildable?.every(entry => asked.ignored.includes(entry)))
+})
+
+test('what is only here is named also when the caller read what the worktree holds before', async (t) => {
+  const { path, worktrees } = await withIgnored(t, [])
+  for (let at = 0; at < 60; at += 1) {
+    const folder = join(path, `packages/p${String(at).padStart(2, '0')}`)
+    await mkdir(join(folder, 'dist'), { recursive: true })
+    await writeFile(join(folder, 'package.json'), '{}\n')
+    await writeFile(join(folder, 'dist', 'index.js'), '1\n')
+  }
+  await writeFile(join(path, 'packages/p59/dist/notes.txt'), 'mine\n')
+  await git(path, 'add', '-A')
+  await git(path, 'commit', '-q', '-m', 'packages')
+  await mkdir(join(path, 'zz-uploads'), { recursive: true })
+  await writeFile(join(path, 'zz-uploads', '.env'), 'KEY=1\n')
+  const held = await inventory(path, { allChanges: true, allIgnored: true })
+  const asked = await worktrees.changes(path, held, { toAsk: true })
+  // Git names all sixty `dist/` folders before `zz-uploads/.env`.
+  assert.ok(asked.ignored.includes('zz-uploads/.env'), asked.ignored.slice(0, 4).join())
+  assert.ok(asked.ignored.includes('packages/p59/dist/'))
+  assert.deepEqual(asked.ownInside, ['packages/p59/dist/notes.txt'])
+  assert.equal(asked.ignoredCount, 61)
+  assert.equal(asked.rebuildableCount, 59)
+  assert.ok(asked.ignored.length < 61)
+})
+
+test('a question that gave up on a slow file holds up nothing that comes after it', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['dist/server'])
+  const readFile = fs.promises.readFile
+  let release = (): void => {}
+  const slow = new Promise<void>(done => { release = done })
+  t.mock.method(fs.promises, 'readFile', async (...args: Parameters<typeof readFile>) => {
+    if (String(args[0]).endsWith('dist/server')) await slow
+    return readFile(...args)
+  })
+  assert.equal((await worktrees.changes(path, undefined, { toAsk: true, deadlineMs: 400 })).rebuildable, undefined)
+  // The person has pressed Remove meanwhile: its own look is asked of the disk, not refused on this one's word.
+  assert.equal((await inventory(path)).ignoredCount, 1)
+  release()
+})
+
+test('files of the person’s own beyond the list are still counted', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['dist/index.js', ...Array.from({ length: 60 }, (_, at) => `dist/note-${at}.txt`)])
+  const asked = await worktrees.changes(path, undefined, { toAsk: true })
+  assert.equal(asked.ownInsideCount, 60)
+  assert.ok(asked.ownInside!.length < 60)
 })
 
 test('when it cannot be told in time, nothing is said to be made again', async (t) => {

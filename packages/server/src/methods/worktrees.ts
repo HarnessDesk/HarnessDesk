@@ -69,7 +69,7 @@ export const worktreeMethods = {
     await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     if (params.forRemoval) {
       assertWorktreeInPlace(params.path)
-      const held = await inventory(params.path, { allChanges: true })
+      const held = await inventory(params.path, { allChanges: true, allIgnored: true })
       const removalBlocked = await worktreeRemovalBlock(params.path, canonicalPath(params.path), ctx.state.directory)
       return { ...await ctx.worktrees.changes(params.path, held, { toAsk: true }), stateId: held.stateId, removalBlocked }
     }

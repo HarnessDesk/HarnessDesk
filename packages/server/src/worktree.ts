@@ -1008,7 +1008,7 @@ const ASK_DEADLINE_MS = 2_000
 
 /** What would be lost if this worktree were removed right now. */
 export const changes = async (path: string, held?: GitWorktreeInventory, options: AskOptions = {}): Promise<WorktreeChanges> => {
-  const look = options.toAsk ? worktreeContents(path, { toShow: true, deadlineMs: options.deadlineMs ?? ASK_DEADLINE_MS }).catch(() => undefined) : undefined
+  const look = options.toAsk ? worktreeContents(path, { toShow: true, glance: true, deadlineMs: options.deadlineMs ?? ASK_DEADLINE_MS }).catch(() => undefined) : undefined
   const entries = held?.changes ?? parsePorcelain(await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all']))
     .map(entry => ({ path: entry.path, status: `${entry.index}${entry.worktree}` }))
   // Commits on this branch that no other ref contains would vanish with the
@@ -1080,8 +1080,8 @@ const summarizeChanges = (
     files: entries.map(entry => entry.path),
     ignored: shown,
     ignoredCount,
-    ...(known ? { rebuildable: shown.filter(entry => output.has(entry)) } : {}),
-    ...(inside.length ? { ownInside: worstFirst([], inside).slice(0, SHOWN_IGNORED) } : {}),
+    ...(known ? { rebuildable: shown.filter(entry => output.has(entry)), rebuildableCount: rebuildable.length } : {}),
+    ...(inside.length ? { ownInside: worstFirst([], inside).slice(0, SHOWN_IGNORED), ownInsideCount: inside.length } : {}),
   }
 }
 
