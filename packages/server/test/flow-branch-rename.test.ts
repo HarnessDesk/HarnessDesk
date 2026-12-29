@@ -100,12 +100,37 @@ test('a later branch of the recorded name does not take the record with it', LIM
   assert.ok((await commit('On release')).includes(`it is on release, not ${branch}`))
 })
 
-test('a desk that could not read its Seats says so and renames nothing', LIMIT, async (t) => {
-  const { repo, restart, rename } = await openDesk(t)
+test('the branch a card finished on is not renamed either, until the Team is wrapped', LIMIT, async (t) => {
+  const { repo, host, rename, team } = await openDesk(t)
+  const { board, commit, finish, run, endTurn, wrap } = await team('Write it here', false)
+  await repo.git('switch', '-q', '-c', 'feature')
+  await writeFile(join(repo.dir, 'answer.md'), '# Answer\n')
+  assert.match(await commit('Answer'), /^Committed 1 file/)
+  assert.match(await finish(), /^Completed #1/)
+  await settled(async () => (await board()).board.intents[0]?.untilBranch === 'feature', 'the card says where it finished')
+  assert.notEqual((await board()).members[0]?.checkout.branch, 'feature', 'its Seat’s record names another')
+  await assert.rejects(rename('feature', 'better'), IN_USE('Write it here'))
+  assert.equal(await repo.git('symbolic-ref', '--short', 'HEAD'), 'feature')
+  endTurn()
+  await host().call('flow/execution/stop', { run: run().id, reason: 'Done.' })
+  await wrap()
+  await rename('feature', 'better')
+  assert.equal(await repo.git('symbolic-ref', '--short', 'HEAD'), 'better')
+})
+
+test('a desk that could not read its Seats names the file and renames nothing', LIMIT, async (t) => {
+  const { repo, stateDir, restart, rename, team } = await openDesk(t)
+  await team()
   await repo.git('branch', 'loose')
-  const read = t.mock.method(EvidenceStore.prototype, 'projects', async () => { throw new Error('the disk is away') })
+  const read = EvidenceStore.prototype.read
+  const away = t.mock.method(EvidenceStore.prototype, 'read', function (this: EvidenceStore, ...args: Parameters<typeof read>) {
+    return args[1] === 'seats' ? Promise.reject(new Error('the disk is away')) : read.apply(this, args)
+  })
   await restart()
-  read.mock.restore()
-  await assert.rejects(rename('loose', 'tidy'), /^Error: loose was not renamed: HarnessDesk could not read which Teams work here/)
+  away.mock.restore()
+  const said = String(await rename('loose', 'tidy').then(() => null, (error: unknown) => error))
+  assert.match(said, /^Error: loose was not renamed: HarnessDesk could not read /)
+  assert.ok(said.includes(join(stateDir, 'evidence')) && said.includes('seats.ndjson'), said)
+  assert.doesNotMatch(said, /restart/i)
   assert.equal(await repo.git('branch', '--list', '--format=%(refname:short)', 'loose', 'tidy'), 'loose')
 })

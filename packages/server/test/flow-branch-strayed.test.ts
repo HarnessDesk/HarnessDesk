@@ -1,23 +1,28 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 
 import { flowStepOf, placeCard } from '@harnessdesk/protocol'
 
-import { git, LIMIT, openDesk, settled } from './fixtures/held-card.js'
+import { commandIn, git, LIMIT, openDesk, settled } from './fixtures/held-card.js'
 
 /*
  * A branch changed in a terminal cannot be stopped, and is not the Seat's: `commit_work` and `complete_claim` refuse with
  * one answer, the card then waits for the person, and says what gets the same Run going again.
  */
 
-for (const [how, away, back] of [
-  ['switched to another branch', ['switch', '-q', '-c', 'elsewhere'], (branch: string) => ['switch', '-q', branch]],
-  ['renamed in a terminal', ['branch', '-m', 'elsewhere'], (branch: string) => ['branch', '-m', branch]],
+/** What the person types: the card's own command, in a terminal standing in the project's folder. */
+const typed = (cwd: string, text: string) => promisify(execFile)('sh', ['-c', commandIn(text)], { cwd, timeout: 20_000 })
+
+for (const [how, away, command] of [
+  ['switched to another branch', ['switch', '-q', '-c', 'elsewhere'], (lane: string, branch: string) => `git -C ${lane} switch ${branch}`],
+  ['renamed in a terminal', ['branch', '-m', 'elsewhere'], (lane: string, branch: string) => `git -C ${lane} branch -m elsewhere ${branch}`],
 ] as const) {
   test(`a worktree ${how} stops the card, and going back lets the same Run finish it`, LIMIT, async (t) => {
-    const { restart, team } = await openDesk(t)
+    const { repo, restart, team } = await openDesk(t)
     const { goal, lane, branch, board, handed, endTurn, commit, finish, run, sent, tell } = await team()
     await handed()
     await writeFile(join(lane, 'answer.md'), '# Answer\n')
@@ -26,6 +31,7 @@ for (const [how, away, back] of [
     const refused = [await commit('Answer'), await finish()]
     for (const answer of refused) {
       assert.ok(answer.includes(`it is on elsewhere, not ${branch}`), answer)
+      assert.equal(commandIn(answer), command(lane, branch))
       assert.match(answer, /If you cannot, end your turn and say so: the card then waits for the person\.$/)
     }
     assert.doesNotMatch(refused[1]!, /Commit them with commit_work/, 'one refusal does not send the agent to the other')
@@ -36,7 +42,8 @@ for (const [how, away, back] of [
     assert.equal(run().state, 'stalled')
     const reason = run().reason ?? ''
     assert.ok(reason.startsWith('Card #1 is waiting for you: ') && reason.includes(`it is on elsewhere, not ${branch}`), reason)
-    assert.ok(reason.includes(`git branch -m ${branch}`) && /tell it to go on/.test(reason), reason)
+    assert.equal(commandIn(reason), command(lane, branch))
+    assert.match(reason, /1 file from its work is not committed\..*tell it to go on/)
     assert.doesNotMatch(reason, /Run again/, 'that starts over in a new worktree, without this work')
     assert.equal(sent(), 1, 'the card was not handed out again')
     const intent = (await board()).board.intents[0]!, step = flowStepOf(intent, undefined, [run()])!
@@ -45,7 +52,9 @@ for (const [how, away, back] of [
 
     // The person goes back as the card says, also after a restart, and the same Run goes on.
     if (how.startsWith('renamed')) await restart()
-    await git(lane, ...back(branch))
+    const main = await repo.git('symbolic-ref', '--short', 'HEAD')
+    await typed(repo.dir, reason)
+    assert.equal(await repo.git('symbolic-ref', '--short', 'HEAD'), main, 'the project’s own branch was left alone')
     await tell('Go on.')
     assert.match(await commit('Answer'), /^Committed 1 file/)
     assert.equal(run().state, 'running')
@@ -66,10 +75,75 @@ test('a card its agent handed to the person because of the branch says the same,
   await host().teamPlane.release(1, { blocked: true, forPerson: true, reason: 'My worktree is on another branch.' }, seat)
   endTurn()
   await settled(async () => run().state !== 'running', 'the Run stops')
-  assert.match(run().reason ?? '', /tell it to go on/)
+  assert.match(run().reason ?? '', /1 file from its work is not committed\..*tell it to go on/)
   await git(lane, 'switch', '-q', branch)
   assert.match(await host().teamPlane.claim(1, seat), /^Claimed #1/)
   assert.match(await commit('Answer'), /^Committed 1 file/)
   assert.match(await finish(), /^Completed #1/)
   await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
+})
+
+/* Work the agent committed by hand on the other branch is not on the Team's: going back alone would leave it behind. */
+for (const [how, away, rest] of [
+  ['all of it, on another branch', ['-c', 'elsewhere'], false],
+  ['a part of it, on another branch', ['-c', 'elsewhere'], true],
+  ['a part of it, with no branch checked out', ['--detach'], true],
+] as const) {
+  test(`work committed by hand comes along before the card is finished: ${how}`, LIMIT, async (t) => {
+    const { repo, restart, team } = await openDesk(t)
+    const { lane, branch, board, handed, endTurn, commit, finish, run, tell } = await team()
+    await handed()
+    await git(lane, 'switch', '-q', ...away)
+    await writeFile(join(lane, 'one.md'), '1\n')
+    await git(lane, 'add', '.')
+    await git(lane, 'commit', '-q', '-m', 'Part one')
+    if (rest) await writeFile(join(lane, 'two.md'), '2\n')
+    const lacks = `1 commit there is not on ${branch}.`
+    const refused = await commit('Part two')
+    assert.ok(refused.includes(lacks), refused)
+    const finishing = await finish()
+    assert.ok(finishing.startsWith('Refused: ') && finishing.includes(lacks), finishing)
+    assert.equal(/not committed/.test(finishing), rest, finishing)
+    endTurn()
+    await settled(async () => run().state !== 'running', 'the Run stops')
+    const reason = run().reason ?? ''
+    assert.ok(reason.includes(lacks), reason)
+    assert.equal(/not committed/.test(reason), rest, reason)
+    assert.deepEqual([commandIn(refused), commandIn(finishing)], [commandIn(reason), commandIn(reason)], 'the agent and the person are told the same')
+
+    // Only going back is not enough, also after a restart: the desk knows what the branch lacked.
+    await restart()
+    await git(lane, 'switch', '-q', branch)
+    await tell('Go on.')
+    assert.match(await commit('Part two'), rest ? /^Committed 1 file/ : /^Nothing to commit/)
+    const short = await finish()
+    assert.ok(short.startsWith('Refused: ') && short.includes(`${branch}, without 1 commit`), short)
+    assert.equal((await board()).board.intents.length, 1, 'the next step is not opened without the work')
+    await typed(repo.dir, short)
+    assert.match(await finish(), /^Completed #1/)
+    await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
+    assert.equal(run().state, 'running')
+    const files = (await repo.git('ls-tree', '--name-only', branch)).split('\n')
+    assert.deepEqual(files.filter((name) => /^(one|two)\.md$/.test(name)), rest ? ['one.md', 'two.md'] : ['one.md'])
+  })
+}
+
+test('commits left behind stop the card again, and the person may finish it without them', LIMIT, async (t) => {
+  const { host, team } = await openDesk(t)
+  const { goal, lane, branch, board, handed, endTurn, commit, finish, run } = await team()
+  await handed()
+  await git(lane, 'switch', '-q', '-c', 'elsewhere')
+  await writeFile(join(lane, 'one.md'), '1\n')
+  assert.match(await commit('Part one'), /^Refused: /)
+  // Refused, the agent commits there by hand: that does not finish the card on the other branch either.
+  await git(lane, 'add', '.')
+  await git(lane, 'commit', '-q', '-m', 'Part one')
+  assert.ok((await finish()).includes(`1 commit there is not on ${branch}.`))
+  await git(lane, 'switch', '-q', branch)
+  assert.match(await finish(), /^Refused: /)
+  endTurn()
+  await settled(async () => run().state !== 'running', 'the Run stops')
+  assert.match(run().reason ?? '', /without 1 commit .*tell it to go on/)
+  await host().call('team/intent', { room: goal, id: 1, action: 'done' })
+  assert.equal((await board()).board.intents[0]!.state, 'done')
 })

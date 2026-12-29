@@ -147,6 +147,8 @@ export type StoredFlowExecution = FlowExecution & {
   reviewAgain?: Readonly<Record<string, ReviewAgain>>
   /** Confirmed in-turn additions per role, kept only for later rounds of this run. */
   personAdditions?: Readonly<Record<string, readonly PersonAddition[]>>
+  /** Each card refused or stopped because its Seat was on another branch, with the commits its own branch lacked then: it is not finished without them. */
+  lacked?: Readonly<Record<string, readonly string[]>>
 }
 
 interface PersonAddition { readonly round: number; readonly text: string }
@@ -573,10 +575,13 @@ export interface FlowExecutionPort {
    */
   checkoutAt?(cwd: string, at: string, options?: { readonly retained?: true; readonly signal?: AbortSignal }): Promise<{ readonly cwd: string; remove(): Promise<void> }>
   commitWork?(cwd: string, before: readonly string[], message: string, seat: SeatRecord): Promise<
-    { readonly commit: string; readonly paths: readonly string[] } | { readonly refused: string; readonly strayed?: true }
+    { readonly commit: string; readonly paths: readonly string[] } | { readonly refused: string; readonly strayed?: Strayed }
   >
-  /** Why a Seat's folder is not the checkout and branch the desk recorded for it, with what puts it right; null when it is. */
-  strayed?(seat: SeatRecord): Promise<Strayed | null>
+  /**
+   * Why a Seat's folder is not the checkout and branch the desk recorded for it, with what puts it right; null when it is.
+   * `left` are commits that branch lacked before: it is not right without them.
+   */
+  strayed?(seat: SeatRecord, left?: readonly string[]): Promise<Strayed | null>
   /**
    * Runs a flow's check command through the bounded runner, and records its
    * result as that card's check evidence, awaited before this resolves — a
@@ -1088,10 +1093,21 @@ const cardDispatch = (value: string | null | undefined): CardDispatch | null => 
 /** What a run records when its Seat's question on `card` went unanswered: one sentence, written and recognised here. */
 const unheldAnswer = (card: number): string => `Card #${card} has no Seat left to finish it, so this run cannot go on. Your answer is kept. Run it again.`
 /** How the stop on a worktree that is not where its card's commits go ends: what a commit or a finish there afterwards answers. */
-const GO_ON = 'Then open its conversation and tell it to go on: it commits the changes, and the Run goes on from this card.'
-const strayedStall = (card: number, { why, back }: Strayed): string => `Card #${card} is waiting for you: ${why}. Its changes are not committed. ${back}. ${GO_ON}`
+const GO_ON = 'Then open its conversation and tell it to go on: the Run goes on from this card.'
+const uncommittedWork = (files: number): string => `${files} file${files === 1 ? '' : 's'} from its work ${files === 1 ? 'is' : 'are'} not committed`
+const strayedStall = (card: number, { why, back }: Strayed, files: number): string =>
+  `Card #${card} is waiting for you: ${why}. ${files > 0 ? `${uncommittedWork(files)}. ` : ''}${back}. ${GO_ON}`
 const stoppedStrayed = (run: StoredFlowExecution, card: number): boolean =>
   run.state === 'stalled' && !!run.reason?.startsWith(`Card #${card} is waiting for you: `) && run.reason.endsWith(GO_ON)
+/** The Run with what a card refused for its branch leaves on it: the commits that branch lacks, and a stop on it that says what is so now. */
+const withStrayed = (run: StoredFlowExecution, card: number, strayed: Strayed, files: number): StoredFlowExecution => {
+  const had = run.lacked?.[card], lacks = [...new Set([...had ?? [], ...strayed.lacks])]
+  return {
+    ...run,
+    ...(lacks.length !== had?.length ? { lacked: { ...run.lacked, [card]: lacks } } : {}),
+    ...(stoppedStrayed(run, card) ? { reason: strayedStall(card, strayed, files) } : {}),
+  }
+}
 const questionStall = (card: number, reason: string): string => `Card #${card}: its Seat ${reason}. Its answer so far is kept.`
 
 const now = (): number => Date.now()
@@ -2620,30 +2636,22 @@ export class FlowExecutions {
     if (!before) return null
     const { seat } = this.#seatForCard(run, card)
     if (!seat) return null
-    let head: { readonly at: string | null; readonly dirty: boolean; readonly dirtyPaths?: readonly string[] | null; readonly gonePaths?: readonly string[] | null }
-    try {
-      head = await this.#port.headOf(seat.checkout.cwd, seat.checkout.branch)
-    } catch (error) {
-      this.#port.log('a card’s checkout could not be read at its finish, so the dirty check was skipped', {
-        goal, card, error: error instanceof Error ? error.message : String(error),
-      })
-      return null
-    }
-    const now = head.dirtyPaths ?? null
-    if (now === null) return null
-    const added = pathsAddedSince(now, before, head.gonePaths)
+    const added = await this.#uncommittedOf(goal, card, seat, before)
+    if (added === null) return null
     const key = `${goal}#${card}`
+    // commit_work would refuse these files: the same answer here, never each tool naming the other. With none, a card that was
+    // refused for its branch is still held to the commits its own branch lacks.
+    const lacked = added.length === 0 ? this.#get(run.id).lacked?.[card] : []
+    const strayed = lacked ? await this.#port.strayed?.(seat, lacked) ?? null : null
+    if (strayed && added.length + strayed.lacks.length > 0) {
+      await this.#keepStrayed(run.id, card, strayed, added.length)
+      return `Refused: ${strayed.why}, so #${card} is not finished${added.length > 0 ? `: ${uncommittedWork(added.length)}` : ''}. ${strayedAdvice(strayed)}`
+    }
     if (added.length === 0) {
       this.#uncommitted.delete(key)
       this.#strayed.delete(key)
       await this.#backInPlace(run.id, card, seat)
       return null
-    }
-    // commit_work would refuse them: the same answer here, never each tool naming the other.
-    const strayed = await this.#port.strayed?.(seat) ?? null
-    if (strayed) {
-      this.#strayed.add(key)
-      return `Refused: ${strayed.why}, so #${card} is not finished: ${added.length} file${added.length === 1 ? '' : 's'} from its work ${added.length === 1 ? 'is' : 'are'} not committed. ${strayedAdvice(strayed)}`
     }
     this.#strayed.delete(key)
     const turn = this.#spentOf(String(seat.id)).length
@@ -2651,6 +2659,31 @@ export class FlowExecutions {
     const turns = last?.turn === turn ? last.turns : last?.turn === turn - 1 ? last.turns + 1 : 1
     this.#uncommitted.set(key, { turn, turns })
     return `You have ${added.length} uncommitted file${added.length === 1 ? '' : 's'} from this card's work. Commit them with commit_work, then finish again.`
+  }
+
+  /** The files of this card's work that are not committed: dirty now, and not in `before`. Null when the checkout does not say. */
+  async #uncommittedOf(goal: string, card: number, seat: SeatRecord, before: readonly string[]): Promise<readonly string[] | null> {
+    try {
+      const head: { readonly dirtyPaths?: readonly string[] | null; readonly gonePaths?: readonly string[] | null } =
+        await this.#port.headOf(seat.checkout.cwd, seat.checkout.branch)
+      return head.dirtyPaths ? pathsAddedSince(head.dirtyPaths, before, head.gonePaths) : null
+    } catch (error) {
+      this.#port.log('a card’s checkout could not be read, so what it left uncommitted is not known', {
+        goal, card, error: error instanceof Error ? error.message : String(error),
+      })
+      return null
+    }
+  }
+
+  /** Keeps that a card was refused for its branch, for the end of the turn and for its finish. */
+  async #keepStrayed(id: string, card: number, strayed: Strayed, files: number): Promise<void> {
+    this.#strayed.add(`${this.#get(id).goal}#${card}`)
+    await this.#queue.within(id, async () => {
+      const run = this.#get(id)
+      if (!this.#continued(run)) await this.#put(withStrayed(run, card, strayed, files))
+    }).catch((error: unknown) => {
+      this.#port.log('the commits a card’s branch lacks could not be kept', { run: id, card, error: error instanceof Error ? error.message : String(error) })
+    })
   }
 
   /**
@@ -2689,7 +2722,7 @@ export class FlowExecutions {
     if (!this.#port.commitWork) return 'Refused: this desk cannot commit for a Seat.'
     const made = await this.#port.commitWork(seat.checkout.cwd, before, message, seat)
     if ('refused' in made) {
-      if (made.strayed) this.#strayed.add(`${goal}#${card}`)
+      if (made.strayed) await this.#keepStrayed(run.id, card, made.strayed, (await this.#uncommittedOf(goal, card, seat, before))?.length ?? 0)
       return made.refused
     }
     this.#strayed.delete(`${goal}#${card}`)
@@ -7040,9 +7073,12 @@ export class FlowExecutions {
     }
     /* Refused for its branch in the turn that ended, and still on it: only a person can put that right now. The card
        waits for them, held or handed to them, rather than going back to a Seat that is refused again. */
-    const strayed = ended && this.#strayed.delete(`${run.goal}#${card.id}`) ? await this.#port.strayed?.(seat).catch(() => null) ?? null : null
+    const strayed = ended && this.#strayed.delete(`${run.goal}#${card.id}`) ? await this.#port.strayed?.(seat, this.#get(id).lacked?.[card.id]).catch(() => null) ?? null : null
     if (strayed) {
-      await this.#stall(id, strayedStall(card.id, strayed))
+      const before = this.#team.dirtyPathsBefore(run.goal, card.id)
+      const files = before ? (await this.#uncommittedOf(run.goal, card.id, seat, before))?.length ?? 0 : 0
+      await this.#put(withStrayed(this.#get(id), card.id, strayed, files))
+      await this.#stall(id, strayedStall(card.id, strayed, files))
       return
     }
     if (blockedByCaller(card, seat.session) && card.blockedByAgent?.forPerson) {

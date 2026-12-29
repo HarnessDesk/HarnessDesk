@@ -1550,8 +1550,9 @@ stays beside the model in the composer, with its own usage card.
 - **Rename…** on a branch in the Git pane is refused while a Team that is not wrapped
   works on it, or worked on it: *“Fix the sign-in” works on this branch. Rename it
   after you wrap the Team.* Every other branch is renamed. A branch renamed in a
-  terminal stops the Team's commits, and its card goes to **Needs you** and says how
-  to give the branch its name back and go on.
+  terminal stops the Team's commits, and its card goes to **Needs you** with the whole
+  command that gives the branch its name back, and how to go on. The branch a card
+  finished on is held in the same way.
 - **Request independent review** opens the built-in review Flow for the conversation's
   committed change, from the commit the conversation started on to the checkout's
   current HEAD. The host records that commit when the conversation's first message

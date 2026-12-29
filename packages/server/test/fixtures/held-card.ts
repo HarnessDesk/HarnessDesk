@@ -28,6 +28,9 @@ const FLOW = (isolate: boolean): string => [
   '  - { on: writer, then: { role: person, title: Is it good } }', '',
 ].join('\n')
 
+/** The command a card or an answer gives, whole. A name in it may hold a backtick too. */
+export const commandIn = (text: string): string => text.slice(text.indexOf('`git -C ') + 1, text.lastIndexOf('`'))
+
 /** A desk over one repository, that can be closed and opened again. */
 export const openDesk = async (t: TestContext) => {
   const repo = await makeRepo('hd-held-card-')
@@ -100,7 +103,7 @@ export const openDesk = async (t: TestContext) => {
       },
     }
   }
-  return { repo, host, restart, rename, team }
+  return { repo, stateDir, host, restart, rename, team }
 }
 
 export const settled = async (read: () => Promise<boolean>, what: string): Promise<void> => {

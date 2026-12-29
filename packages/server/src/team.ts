@@ -1397,6 +1397,11 @@ export class Team {
     return found?.claim ? found.claim.dirtyPaths : found?.finishedBeside
   }
 
+  /** The same, also for a card its agent has let go of unfinished. Only for what is said of it. */
+  dirtyPathsBefore(room: string, card: number): readonly string[] | null | undefined {
+    return this.dirtyPathsOf(room, card) ?? this.#boards.get(room)?.intents.find((intent) => intent.id === card)?.previousClaim?.dirtyPaths
+  }
+
   /** Historical display data copied into a Goal document; never a membership source. */
   legacyFor(id: string): {
     plans: readonly Plan[]
@@ -5309,6 +5314,11 @@ export class Team {
    */
   async awaitStops(room: string): Promise<void> {
     await Promise.all(this.#stopping.get(room)?.keys() ?? [])
+  }
+
+  /** Whether where a card of this room stopped is still being read and recorded. */
+  stopping(room: string): boolean {
+    return this.#stopping.has(room)
   }
 
   /**

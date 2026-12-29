@@ -61,6 +61,7 @@ export class SeatBook {
   /** Where a Team's Seat is being recorded: it may have read its branch, and no record names it yet. */
   readonly #recording = new Map<Promise<unknown>, string>()
   #read = false
+  #unread: string | null = null
 
   constructor(store: EvidenceStore, now: () => number = Date.now) {
     this.#store = store
@@ -70,12 +71,17 @@ export class SeatBook {
   /** Reads every project's Seats, whole: at start, and again after a restore. */
   async load(): Promise<void> {
     this.#read = false
+    this.#unread = null
     this.#byId.clear()
     this.#bySession.clear()
     this.#projects.clear()
     this.#consults.clear()
-    for (const project of await this.#store.projects()) {
-      const { lines } = await this.#store.read(project, 'seats')
+    const at = (path: string) => (error: unknown): never => {
+      this.#unread = path
+      throw error
+    }
+    for (const project of await this.#store.projects().catch(at(this.#store.directory))) {
+      const { lines } = await this.#store.read(project, 'seats').catch(at(this.#store.pathOf(project, 'seats')))
       for (const seat of foldSeats(lines)) this.#index(seat, project)
       for (const line of lines) if (line.type === 'seat-consult') this.#foldConsult(line.consult)
     }
@@ -85,6 +91,11 @@ export class SeatBook {
   /** Whether every Seat this desk kept is held here: false while they are read, and when they could not be. */
   get complete(): boolean {
     return this.#read
+  }
+
+  /** The file or folder that could not be read, which left this without the Seats it holds: null when none did. */
+  get unread(): string | null {
+    return this.#unread
   }
 
   /** The project, or else the folder, of each Team's Seat being recorded now. */
