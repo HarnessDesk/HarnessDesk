@@ -6,7 +6,7 @@ import { ComposerTrack } from './ComposerTrack'
 import { DecisionCard } from './DecisionCard'
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from './Menu'
 import { Popover } from './Popover'
-import { InlineParts, Text } from './Settings'
+import { Clipped, InlineParts, Text } from './Settings'
 
 /*
  * What runs the Lead, drawn from plain values: no store, no protocol, and every word goes in as text. Left without its
@@ -38,8 +38,10 @@ export const LeadAgentPicker = ({ label, name, mark, model, agents = [], apiKey,
   readonly apiKey?: { readonly label: string; readonly selected?: boolean; readonly onSelect: () => void }
   readonly onChoose?: (agent: string) => void
 }) => {
-  const now = <>{mark}<Text role="row">{name}</Text>{model && <Text role="meta">{model}</Text>}</>
-  return <ComposerTrack name="agent" contentSized>
+  // The agent's name is short and holds beside a model; the model's, the long one, takes the ellipsis.
+  const word = (role: 'row' | 'meta', text: string, whole = false) => <Text role={role} whole={whole} className="min-w-0"><Clipped truncate className="block">{text}</Clipped></Text>
+  const now = <>{mark}{word('row', name, Boolean(model))}{model && word('meta', model)}</>
+  return <ComposerTrack name="agent" contentSized roomy>
     {onChoose ? <Popover title={`${label} runs on ${name}`} fullWidth drop="up" align="right" icons="all" label={<InlineParts wrap={false}>{now}<CaretIcon size={11} /></InlineParts>}>
       {close => <Menu close={close}>
         <MenuLabel>{`${label} runs on`}</MenuLabel>
