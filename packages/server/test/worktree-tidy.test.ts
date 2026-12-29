@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import childProcess, { execFileSync, spawn } from 'node:child_process'
 import fsPromises, { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,7 +11,7 @@ import type { RuntimeProcess } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { Logger } from '../src/log.js'
 import { StateStore } from '../src/state.js'
-import { Worktrees } from '../src/worktree.js'
+import { remove, Worktrees } from '../src/worktree.js'
 import { removalsSettled } from '../src/worktree-removal.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { exists, fixture, git, PACKAGES, put, real, RealTerminals, TASK, until } from './fixtures/tidy-desk.js'
@@ -225,6 +226,116 @@ process.exit(require('node:child_process').spawnSync(${JSON.stringify(real)}, ar
   await assert.rejects(host.call('session/discardIgnoredWorktree', { ...own.chat, stamp }), (error: Error) => /it holds \.env/.test(error.message) && !('wireCode' in error && error.wireCode))
   await host.call('session/discardIgnoredWorktree', { ...chat, stamp })
   assert.equal(await exists(tree.path), false)
+})
+
+test('a list of mounts that fails or hangs keeps the worktree in one plain sentence, and is asked for again', { skip: process.platform !== 'darwin' && process.platform !== 'linux' }, async t => {
+  const { repo, host, keep } = await fixture(t), realExec = childProcess.execFile as (...all: unknown[]) => unknown, timer = globalThis.setTimeout
+  const reason = 'it could not be told whether another disk is mounted in it', message = `The worktree was kept, because ${reason}.`
+  for (const [how, script] of [['fails', 'echo no >&2; exit 64'], ['hangs', 'exec sleep 30']] as const) await t.test(how, async t => {
+    const { tree, chat } = await keep(`List ${how}`, PACKAGES), stamp = (await host.call('session/keptWorktreeReview', chat)).stamp!
+    let asked = 0
+    const mocks = [t.mock.method(childProcess, 'execFile', ((file: string, args: readonly string[], ...rest: unknown[]) => {
+      const mounts = file === '/sbin/mount' || file === 'cat' && args[0] === '/proc/self/mountinfo'
+      if (mounts) asked++
+      return realExec(...mounts ? ['/bin/sh', ['-c', script]] : [file, args], ...rest)
+    }) as never), t.mock.method(globalThis, 'setTimeout', ((work: () => void, ms?: number, ...rest: []) => timer(work, ms === 20_000 ? 700 : ms, ...rest)) as typeof setTimeout)]
+    syncBuiltinESMExports()
+    try {
+      const review = await host.call('session/keptWorktreeReview', chat)
+      assert.deepEqual([review.unread, review.stamp], [reason, null])
+      // `worktreeLate` is what the batch asks for once more at its end.
+      await assert.rejects(host.call('session/discardIgnoredWorktree', { ...chat, stamp }), { message, wireCode: 'worktreeLate' })
+      await assert.rejects(host.call('session/worktreePreview', chat), { message })
+      await assert.rejects(remove(tree.path, { stateDir: join(repo, '..', 'home'), onlyOutput: true }), { message, wireCode: 'worktreeLate' })
+      assert.ok(asked >= 4)
+    } finally { for (const one of mocks) one.mock.restore(); syncBuiltinESMExports() }
+    assert.equal(await exists(join(tree.path, 'node_modules')), true)
+    await host.call('session/discardIgnoredWorktree', { ...chat, stamp })
+    assert.equal(await exists(tree.path), false)
+  })
+})
+
+test('a kept worktree on no branch goes when a branch or a tag of the project has its commit, and the question names that one', async t => {
+  const { repo, host, keep } = await fixture(t), start = git(repo, 'rev-parse', '--short=10', 'HEAD')
+  /** A commit of its own, on what `keeper` makes. */
+  const loose = async (name: string, keeper: (path: string, branch: string) => void) => {
+    const one = await keep(name, PACKAGES), { path, branch } = one.tree
+    git(path, 'commit', '--allow-empty', '-qm', name); git(path, 'checkout', '-q', '--detach')
+    keeper(path, branch!)
+    return { ...one, id: git(path, 'rev-parse', '--short=10', 'HEAD') }
+  }
+  for (const way of ['batch', 'alone'] as const) {
+    const main = await keep(`Main ${way}`, PACKAGES)
+    git(main.tree.path, 'checkout', '-q', '--detach')
+    const branch = await loose(`Branch ${way}`, () => {})
+    const tag = await loose(`Tag ${way}`, (path, own) => { git(path, 'tag', '-a', '-m', 'One', `v-${way}`); git(path, 'branch', '-qD', own) })
+    for (const { tree, chat, commit } of [{ ...main, commit: { id: start, on: 'main' } }, { ...branch, commit: { id: branch.id, on: branch.tree.branch! } }, { ...tag, commit: { id: tag.id, on: `v-${way}`, tag: true } }]) {
+      const review = await host.call('session/keptWorktreeReview', chat)
+      assert.deepEqual([review.detached, review.commit, review.own, typeof review.stamp], [true, commit, [], 'string'])
+      if (way === 'batch') await host.call('session/discardIgnoredWorktree', { ...chat, stamp: review.stamp! })
+      else {
+        const preview = await host.call('session/worktreePreview', chat)
+        assert.deepEqual([preview.commit, preview.changes.commits], [commit, undefined])
+        assert.deepEqual(await host.call('session/discardWorktree', { ...chat, stamp: preview.stamp }), { discarded: true })
+      }
+      assert.equal(await exists(tree.path), false)
+      assert.equal(git(repo, 'cat-file', '-t', commit.id), 'commit')
+    }
+  }
+  assert.equal(git(repo, 'worktree', 'list').split('\n').length, 1)
+})
+
+test('a kept worktree on no branch stays while no branch or tag has its commit, and names it', async t => {
+  const { repo, host, keep } = await fixture(t), { tree, chat } = await keep('Loose', PACKAGES)
+  git(tree.path, 'checkout', '-q', '--detach'); git(tree.path, 'commit', '--allow-empty', '-qm', 'Only here')
+  const head = git(tree.path, 'rev-parse', 'HEAD'), id = head.slice(0, 10)
+  for (const elsewhere of [false, true]) {
+    // What was fetched from elsewhere can go with the next fetch.
+    if (elsewhere) git(repo, 'update-ref', 'refs/remotes/origin/work', head)
+    const review = await host.call('session/keptWorktreeReview', chat)
+    assert.deepEqual([review.detached, review.commit, review.stamp], [true, { id }, null])
+    const preview = await host.call('session/worktreePreview', chat)
+    assert.deepEqual(preview.commit, { id })
+    await assert.rejects(host.call('session/discardWorktree', { ...chat, stamp: preview.stamp }), (error: Error) => error.message.includes(id) && /no branch or tag/i.test(error.message))
+    assert.equal(git(tree.path, 'rev-parse', 'HEAD'), head)
+  }
+})
+
+test('a commit that only the history of a worktree on no branch knows is its own', async t => {
+  const { host, keep } = await fixture(t), { tree, chat } = await keep('Left behind', PACKAGES)
+  git(tree.path, 'checkout', '-q', '--detach'); git(tree.path, 'commit', '--allow-empty', '-qm', 'Tried and left')
+  const id = git(tree.path, 'rev-parse', '--short=10', 'HEAD')
+  git(tree.path, 'checkout', '-q', '--detach', 'main')
+  const review = await host.call('session/keptWorktreeReview', chat)
+  assert.deepEqual([review.commit?.on, review.own, review.stamp], ['main', [`commit ${id}`], null])
+  assert.deepEqual((await host.call('session/worktreePreview', chat)).changes.commits, [`${id} Tried and left`])
+  assert.equal(await exists(tree.path), true)
+})
+
+test('a branch deleted since the question keeps the worktree on no branch whose commit it had, up to the last look', async t => {
+  const { repo, host, keep } = await fixture(t)
+  for (const way of ['batch', 'alone'] as const) for (const when of ['before the press', 'during the last look'] as const) await t.test(`${way}, ${when}`, async t => {
+    const { tree, chat } = await keep(`${way} ${when}`, PACKAGES)
+    git(tree.path, 'commit', '--allow-empty', '-qm', 'Work'); git(tree.path, 'checkout', '-q', '--detach')
+    const head = git(tree.path, 'rev-parse', 'HEAD'), drop = () => { git(repo, 'branch', '-qD', tree.branch!) }
+    const { stamp } = way === 'batch' ? await host.call('session/keptWorktreeReview', chat) : await host.call('session/worktreePreview', chat)
+    assert.ok(stamp)
+    let dropped = false
+    if (when === 'before the press') { drop(); dropped = true }
+    else for (const name of ['readdir', 'lstat'] as const) {
+      const now = fsPromises[name] as (...args: unknown[]) => Promise<unknown>
+      t.mock.method(fsPromises, name, async (...args: unknown[]) => {
+        if (!dropped && /\.hd-checking-[^/]*(\/|$)/.test(String(args[0]))) { dropped = true; drop() }
+        return now(...args)
+      })
+    }
+    const said = await (way === 'batch' ? host.call('session/discardIgnoredWorktree', { ...chat, stamp }).then(() => 'went')
+      : host.call('session/discardWorktree', { ...chat, stamp }).then(({ discarded, preview }) => discarded ? 'went' : JSON.stringify(preview?.commit))).catch((error: Error) => error.message)
+    assert.equal(dropped, true)
+    assert.ok(said.includes(head.slice(0, 10)), said)
+    assert.equal(git(tree.path, 'rev-parse', 'HEAD'), head)
+    assert.equal(await exists(join(tree.path, 'node_modules')), true)
+  })
 })
 
 test('every kept worktree that is counted is listed, reviewed and discarded the same way, whatever became of its conversation', async t => {

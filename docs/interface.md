@@ -1285,16 +1285,18 @@ folder would stay. A row is looked into again when a
 turn in its conversation has ended.
 A review holds until something in the folder changes, however long the question
 stays open. Archive looks into each folder again before discarding it, and names any it could
-not discard with the reason, a reason that several share once. One that could not be read in time is tried once more at the end. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
+not discard with the reason, a reason that several share once. One that could not be read in time, or where the computer did not say whether another disk is mounted in it, is tried once more at the end. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
 **Stop** ends the batch after the folders in hand. Nobody has to wait there: the
 batch goes on in any other page, and says at the end how many went. The keyboard
 stays on that one button from Discard to Stop and back. Archiving a
 conversation also closes the browser it worked in.
 **Review** opens the individual confirmation, which names what will be lost, commits
 that are on no branch included,
-and asks again if that inventory changes, files inside submodules included. A kept detached checkout stays
-even after confirmation: create or check out a branch at its current commit
-before discarding its folder. Archive, Discard, Storage and "Bring it back" act
+and asks again if that inventory changes, files inside submodules included. A kept worktree on no
+branch goes like the others, here and in the batch, while a branch or a tag of the
+project has its commit, and the question says which: "Its commit 0123456789 stays on
+main." While none has it, the worktree stays and its row names the commit: put a
+branch on it first. Archive, Discard, Storage and "Bring it back" act
 only on the conversation's own worktree: never on a link at its path, and
 otherwise only when the mark HarnessDesk leaves in Git's own entry for the
 worktree names the conversation. A worktree without a mark, from before there

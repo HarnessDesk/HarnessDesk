@@ -677,6 +677,13 @@ or it cannot be told, and why.
   branch is to go as well, its history counts for nothing: a commit only it names keeps
   both. Taking back a stopped start deletes the branch too, and is held to the same. What a reset or a rebase left, changes Git set aside and refs of the worktree's own
   count like its history.
+- **On no branch, the commit decides.** Such a worktree could not be discarded in the app
+  at all, also when its commit was on main and nothing would be lost. It goes now when a
+  branch or a tag of the project has the commit, and the question names that one, the main
+  checkout's branch first, instead of "The branch is kept". It is asked again at the end of
+  the last look, so a branch deleted since keeps the worktree. A branch that was only fetched
+  does not count, because the next fetch can take it away. Archive by itself and Storage's
+  clean-up still leave every such worktree: neither names the place in a question.
 - **A history that cannot be read keeps the folder.** The log can be missing, or the
   repository can keep it in Git's newer form (reftable), which we do not read. Support
   for that form was left out: such a folder stays, and the message says why.
@@ -830,7 +837,10 @@ characters of Git's progress.
   makes a deletion half as long again, and nobody waits for it.
 - **Another disk keeps the folder.** The system's list of mounts is asked at every look and
   once more right before the folder is moved, because a disk can come in between, and one
-  whose folder has moved cannot be taken out again. The deletion does not go into a folder of
+  whose folder has moved cannot be taken out again. An empty list is no answer, since the
+  disk the system runs from is always on it, and keeps the folder too. When the list
+  fails, hangs or is empty, the person reads that this could not be told, never a program's
+  own words, and the batch asks once more at its end. The deletion does not go into a folder of
   another disk either. Windows has no such list, so there only that second check holds.
 - **Renamed first, looked at after.** The first version looked and then renamed,
   and an edit saved in between went with the folder. Going through build output
@@ -1863,8 +1873,8 @@ wears a chip whose tooltip counts changes and ignored entries. **Discard
 worktree…** and the explicitly selected dirty Storage cleanup force removal: the confirmation lists the inventory, and the host
 rechecks the full inventory, including files inside untracked and ignored
 directories, before removing it. If it changed, the person must
-review and confirm again. Discard also refuses a detached checkout; a branch
-must retain its current commit before its folder can go. This reads the live
+review and confirm again. Discard also refuses a detached checkout while no branch or
+tag has its current commit (changed 2026-12-28; before, it refused every one). This reads the live
 checkout, even when the inventory still records a former branch. The existing
 explicit worktree removal verb keeps its own policy.
 

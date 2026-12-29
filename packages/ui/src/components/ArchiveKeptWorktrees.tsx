@@ -5,6 +5,7 @@ import { countOf } from '../lib/archived'
 import { runsSaid } from '../lib/runs-unseen'
 import { sessionLabel } from '../lib/sessions'
 import { storageSize } from '../lib/storage-size'
+import { stayOn, staysOn } from '../lib/worktree-commit'
 import { useSnapshot, useStore } from '../state/context'
 import { AT_ONCE, discardKept, keptInUse, pointerOf, saidOf, setDiscardBatch, showDiscardBatch, stopDiscarding, useDiscardBatch, type DiscardProblem, type KeptFor, type KeptWorktree } from '../state/kept-worktrees'
 
@@ -23,7 +24,7 @@ const staysFor = (review: Review | null): string => !review ? 'that could not be
   : review.terminal?.goes ? 'with an open terminal'
   : review.aside ? 'that could not be put back' : review.otherDisk ? 'with another disk in it' : review.own.some(path => /(?:^|\/)\.env[^/]*$/i.test(path)) ? 'with an .env'
   : review.modified ? 'with uncommitted work' : review.ownCount ? review.own.every(name => name.startsWith('commit ')) ? 'with commits on no branch' : 'with files only there'
-  : review.holdsRepository ? 'with another repository' : review.detached ? 'on no branch' : review.terminal ? 'with an open terminal' : 'that could not be read'
+  : review.holdsRepository ? 'with another repository' : review.commit && !review.commit.on ? 'on no branch' : review.terminal ? 'with an open terminal' : 'that could not be read'
 /** The reasons with their numbers, the most common first. Each row says its own, so three are enough here. */
 const reasonsOf = (reviews: readonly (Review | null)[]): string => {
   if (reviews.length === 1) return `1 stays: ${staysFor(reviews[0]!)}`
@@ -247,7 +248,7 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
 
   const candidates = kept.flatMap(({ path, summary, label }) => {
     const review = byPath.get(path)
-    return review?.stamp ? [{ path, summary, label, stamp: review.stamp, bytes: sizes.get(path) ?? null }] : []
+    return review?.stamp ? [{ path, summary, label, stamp: review.stamp, bytes: sizes.get(path) ?? null, ...(review.commit ? { commit: review.commit } : {}) }] : []
   })
   // One look at all of them, then one question: a number that grows under the pointer is not one to press.
   const looked = kept.filter(({ path }) => byPath.has(path)).length
@@ -298,7 +299,7 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
           const { path, label, summary } = row, review = byPath.get(path), bytes = sizes.get(path), user = review?.usedBy[0]
           const mine = user?.sessionId === summary.id && user.runtime === summary.runtime
           const status = review === undefined ? 'Checking…' : review === null ? 'Unavailable'
-            : review.aside ? 'Could not be put back' : review.unread ? review.unread[0]!.toUpperCase() + review.unread.slice(1) : (review.modified ? 'Uncommitted changes' : review.detached ? 'Detached' : null)
+            : review.aside ? 'Could not be put back' : review.unread ? review.unread[0]!.toUpperCase() + review.unread.slice(1) : (review.modified ? 'Uncommitted changes' : review.commit && !review.commit.on ? `Commit ${review.commit.id} is on no branch` : null)
           const said = user?.runs && runsSaid(user.runs), others = review && review.usedBy.length > 1 ? `+${review.usedBy.length - 1}` : '', closes = user ? undefined : review?.terminal
           const chips = (status || review?.ownCount || user || closes || review?.holdsRepository) && <InlineParts>
             {status && <Chip size="sm" tone={review ? 'warning' : 'neutral'} title={review?.aside && review.unread}>{status}</Chip>}
@@ -329,7 +330,7 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
       {active && confirmed && <ConfirmDialog title={`Discard ${countOf(confirmed.length)}?`}
         tone="destructive" confirmLabel={`Discard ${confirmed.length}`}
         onCancel={() => setConfirmed(null)} onConfirm={() => { pressed.current = true; setConfirmed(null); void discardKept(store, confirmed) }}>
-        <p>{confirmed.length === 1 ? 'It holds' : 'They hold'} only packages and build output{sizeOf(confirmed)}. {confirmed.length === 1 ? 'Its branch is' : 'Their branches are'} kept.{lateSaid && ` ${lateSaid}, so ${late.length === 1 ? 'it is' : 'they are'} left out.`}</p>
+        <p>{confirmed.length === 1 ? 'It holds' : 'They hold'} only packages and build output{sizeOf(confirmed)}. {confirmed.length > 1 ? stayOn(confirmed.map(({ commit }) => commit)) : confirmed[0]!.commit ? staysOn(confirmed[0]!.commit) : 'Its branch is kept.'}{lateSaid && ` ${lateSaid}, so ${late.length === 1 ? 'it is' : 'they are'} left out.`}</p>
       </ConfirmDialog>}
     </Section>
   )

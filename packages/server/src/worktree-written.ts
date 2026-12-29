@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { utimes, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
+import type { WorktreeCommit } from '@harnessdesk/protocol'
 import type { CheckoutReader } from './git-read.js'
 import { lstat, readdir, readFile } from './plain-fs.js'
 import { HistoryUnread, worktreeEntryOf } from './worktree-entry.js'
@@ -181,6 +182,21 @@ export const unnamedCommits = async (git: CheckoutReader, disk: Disk, branchGoes
     else for (const id of await loggedIn(log, 'its branch', disk).catch((error: unknown) => { if (error instanceof HistoryUnread) return []; throw error })) kept.add(id)
   }
   return unnamedOf(git, [...own].filter(id => !kept.has(id)), [...kept], branchGoes ? branch?.slice('refs/heads/'.length) : undefined)
+}
+
+/**
+ * The commit a worktree on no branch is at, with the branch or tag of the
+ * project that has it too: the main checkout's branch first, because that one
+ * says most and seldom goes. Null while it is on a branch. What was fetched
+ * from elsewhere does not count, since the next fetch can take it away.
+ */
+export const looseCommit = async (git: CheckoutReader, disk: Disk): Promise<WorktreeCommit | null> => {
+  const [head, common] = await Promise.all(['HEAD', 'commondir'].map(name => textAt(join(git.gitDir, name), disk))) as [string, string], commit = head.trim()
+  if (!isCommit(commit)) return null
+  const refs = (await git.run(['--no-replace-objects', 'for-each-ref', `--contains=${commit}`, '--format=%(refname)', 'refs/heads', 'refs/tags'])).split('\n').filter(Boolean)
+  const main = /^ref: (.+)$/m.exec(await textAt(join(resolve(git.gitDir, common.replace(/\r?\n$/, '')), 'HEAD'), disk))?.[1]
+  const [, kind, on] = /^refs\/(heads|tags)\/(.+)$/.exec((main && refs.includes(main) ? main : refs[0]) ?? '') ?? []
+  return { id: shortCommit(commit), ...(on ? { on } : {}), ...(kind === 'tags' ? { tag: true as const } : {}) }
 }
 
 /** The commits only a branch's own history names. `common` is the repository's own Git folder. */
