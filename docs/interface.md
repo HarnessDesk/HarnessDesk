@@ -3208,7 +3208,12 @@ sidebar group carry a *Folder not found* chip (*No access* for another
 account's folder), and its page, its project menu and the New Team sheet's
 *Open* say "<project> isn't at <path> anymore." and offer *Use <path>* when
 the same folder is found (renamed, or at the same place under the current
-home) or *Locate folder…* otherwise. Old Teams and conversations stay with the
+home) or *Locate folder…* otherwise. A folder that is there and is not the
+one that was opened (the disk was replaced, a copy was put in its place) is
+not gone, and is not fine either: the desk does nothing in it until the person
+opens it again. The same places carry *Folder changed*, say "<project> at
+<path> changed since you opened it. Open it again to use it." and offer *Open
+again*. Old Teams and conversations stay with the
 old path (`docs/decisions.md`).
 The page also lists the project's checks. Flows and Triggers live in the
 Flows destination, beside Teams in the left column; workspace preferences

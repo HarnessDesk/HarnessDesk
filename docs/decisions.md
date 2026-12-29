@@ -7,6 +7,18 @@ the rule is the last line of its section.
 
 ---
 
+## A folder that is another one now says it changed — 2026-12-28
+
+A disk was replaced and its contents copied back. Every saved project was at its old path with a new identity, so the desk refused to act in it, and rightly: it cannot tell a copy from a stranger's folder. But the refusal had no face. One project in the sidebar read *Folder not found* for a folder that was there, and a second with the same fault showed nothing at all.
+
+- **`workspace/locate` compares what it measured with what was saved.** A folder that is there under another identity is `changed`, and its sentence says so. It was `present`, which is what every surface reads as fine. A project opened through a link whose old folder is gone, while the link leads to another folder, is `changed` too, not `missing`.
+- **The way back is the same folder, by the person's own press.** *Open again* is an ordinary open, and the only thing that saves the new identity. Nothing is opened for them, and the identity check is as strict as it was.
+- **Any row that matches is enough.** Two saved rows can name one path; the folder is fine while either holds its identity. A row saved without an identity says nothing.
+
+**The rule:** a folder the desk refuses never looks like one it accepts.
+
+---
+
 ## Git writes over a person's file only when they have read its name — 2026-12-28
 
 A hard reset to a commit that held an `.env` replaced the person's own ignored `.env` and reported success. The dialog said it erases uncommitted work, and an ignored file is in no list of changes, so nothing had told them. The first answer compared the names in `git status` with the names Git would write, and still lost files: a name composed another way, a folder where a file goes, a repository inside the checkout, an ignore rule that changes halfway through a rebase.
