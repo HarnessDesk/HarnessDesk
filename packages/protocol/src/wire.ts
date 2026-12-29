@@ -3782,9 +3782,14 @@ export interface HostMethods {
     params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly withBase?: boolean }
     result: readonly { readonly name: string; readonly current: boolean; readonly committedAt: number; readonly aheadOfBase?: number | null }[]
   }
-  /** Checks a branch out (creating it when `create`); refuses on a dirty tree. */
+  /**
+   * Checks a branch out (creating it when `create`); refuses on a dirty tree.
+   * Also refuses, with the code `commitsLeft` and `{ count, at }`, when the
+   * checkout is on no branch and has commits no branch, tag or remote has:
+   * `leave` is that `at`, the person's yes to leaving them.
+   */
   'git/checkout': {
-    params: { readonly root: string; readonly branch: string; readonly create?: boolean }
+    params: { readonly root: string; readonly branch: string; readonly create?: boolean; readonly leave?: string }
     result: { readonly branch: string }
   }
   /** The host's current comparison and the originating conversation's saved explanation. */
@@ -3837,6 +3842,8 @@ export interface HostMethods {
       readonly name: string
       readonly at: string
       readonly checkout?: boolean
+      /** With `checkout`, as in `git/checkout`. */
+      readonly leave?: string
     }
     result: { readonly branch: string }
   }
@@ -3893,8 +3900,8 @@ export interface HostMethods {
     params: { readonly root: string; readonly onto: string }
     result: { readonly summary: string }
   }
-  /** Checks a commit out detached; refuses on a dirty tree. */
-  'git/checkoutCommit': { params: { readonly root: string; readonly sha: string }; result: null }
+  /** Checks a commit out detached; refuses on a dirty tree. `leave` as in `git/checkout`. */
+  'git/checkoutCommit': { params: { readonly root: string; readonly sha: string; readonly leave?: string }; result: null }
   'git/renameBranch': {
     params: { readonly root: string; readonly from: string; readonly to: string }
     result: null

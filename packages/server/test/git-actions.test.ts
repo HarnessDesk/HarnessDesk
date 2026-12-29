@@ -1451,6 +1451,71 @@ test('tags are lightweight or annotated by the message, and delete by name', asy
   assert.ok(!(await git(dir, 'tag', '--list')).includes('light'))
 })
 
+// --------------------------------------------- commits a switch would leave
+
+/** A checkout on no branch with two commits only it has, and another branch to go to. */
+const onNoBranch = async (): Promise<{ dir: string; at: string; other: string }> => {
+  const dir = await seedRepo()
+  await git(dir, 'branch', 'other')
+  await git(dir, 'checkout', '-q', '--detach')
+  for (const what of ['first', 'second']) {
+    await writeFile(join(dir, 'a.txt'), `${what}\n`)
+    await git(dir, 'commit', '-qam', what)
+  }
+  return { dir, at: await sha(dir, 'HEAD'), other: await sha(dir, 'other') }
+}
+
+const switches = {
+  'a branch': (dir: string, _: string, leave?: string) => checkout(dir, 'other', leave ? { leave } : {}),
+  'a commit': (dir: string, other: string, leave?: string) => checkoutCommit(dir, other, leave),
+  'a new branch somewhere else': (dir: string, other: string, leave?: string) => checkout(dir, 'fresh', { create: true, at: other, ...(leave ? { leave } : {}) }),
+} as const
+
+for (const [to, go] of Object.entries(switches)) {
+  test(`switching to ${to} says how many commits no branch has, and goes once they have one or the person leaves them`, async () => {
+    const { dir, at, other } = await onNoBranch()
+    await assert.rejects(go(dir, other), (error: Error & { wireCode?: string; wireData?: unknown }) => {
+      assert.equal(error.message, '2 commits here are on no branch. Name a branch to keep them before switching.')
+      assert.equal(error.wireCode, 'commitsLeft')
+      assert.deepEqual(error.wireData, { count: 2, at })
+      return true
+    })
+    assert.equal(await sha(dir, 'HEAD'), at, 'nothing moved')
+    await assert.rejects(sha(dir, 'refs/heads/fresh'))
+
+    // A yes is to the commits that were counted: one made since is asked about.
+    await writeFile(join(dir, 'a.txt'), 'third\n')
+    await git(dir, 'commit', '-qam', 'third')
+    await assert.rejects(go(dir, other, at), /^CommitsLeftError: 3 commits here/)
+    const now = await sha(dir, 'HEAD')
+    await go(dir, other, now)
+    assert.equal(await sha(dir, 'HEAD'), other)
+
+    await git(dir, 'checkout', '-q', '--detach', now)
+    await git(dir, 'branch', 'kept')
+    await git(dir, 'branch', '-q', '-D', 'fresh').catch(() => {})
+    await go(dir, other)
+    assert.equal(await sha(dir, 'HEAD'), other)
+  })
+}
+
+test('a checkout on no branch is asked nothing when no commit is left behind', async () => {
+  const { dir, at } = await onNoBranch()
+  // A branch made where it stands takes them along.
+  await checkout(dir, 'kept', { create: true })
+  assert.equal(await sha(dir, 'kept'), at)
+  // Reading old commits leaves nothing.
+  await checkoutCommit(dir, await sha(dir, 'kept~1'))
+  await checkoutCommit(dir, at)
+  await checkout(dir, 'other')
+  // And a newer commit has the older ones.
+  await git(dir, 'checkout', '-q', '--detach', at)
+  await git(dir, 'branch', '-q', '-D', 'kept')
+  await git(dir, 'checkout', '-q', 'HEAD~1')
+  await checkoutCommit(dir, at)
+  assert.equal(await sha(dir, 'HEAD'), at)
+})
+
 // ------------------------------------------------------------------ stashes
 
 test('stashes save with untracked files, apply, pop, and drop', async () => {

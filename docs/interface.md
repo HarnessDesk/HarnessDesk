@@ -219,6 +219,13 @@ that is on screen, wherever it stands in the list by then: all worktrees share
 one list, and an agent may have stashed since. If it is no longer there, the
 action says that the list changed and the list is read again.
 
+A checkout on no branch can have commits that no branch, tag or remote has. A
+switch from there, to a branch, a commit or a new branch somewhere else, says how
+many there are before it moves. In History the question takes a name: **Keep and
+switch** makes that branch first, **Leave them** goes without them. In the branch
+menu the sentence stands above **Create and checkout new branch…**, which takes
+them along. "Bring it back" is refused for such a main checkout.
+
 With `submodule.recurse` on, Pull also moves the submodules to the commits the
 project names, as `git pull` does, and says which it updated and which not.
 

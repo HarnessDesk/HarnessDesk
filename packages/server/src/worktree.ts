@@ -15,7 +15,7 @@ import { branchHolds, dropBranch, heldWords, type BranchGrounds } from './branch
 import { gitCommandsOff, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { assertEditsLeaveRoom, assertIgnoredFilesPreserved } from './git-ignored.js'
 import { automaticCheckout, GitWarning, readCheckout, readGit } from './git-read.js'
-import { commonDir } from './git-ops.js'
+import { commitsLeft, commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
 import { gitReason, gitSaid } from './git-reason.js'
 import { mergeBack, mergeState } from './merge-back.js'
@@ -1398,13 +1398,15 @@ class SwitchRefusedError extends Error {}
  * Throws when the main checkout would not take `branch`. The worktree has to
  * go before Git can be asked in earnest, and what Git ignores in it does not
  * come back, so everything Git refuses for is asked now: an edit to a file the
- * branch changed too, a Git command still at work there, and then Git itself,
+ * branch changed too, commits the switch would leave on no branch, a Git command still at work there, and then Git itself,
  * which tries the switch on a copy of its index and writes no file.
  */
 const assertWouldSwitch = async (main: string, branch: string): Promise<void> => {
   const name = basename(main), revision = `refs/heads/${branch}`
   const refuse = (error: unknown): never => { throw new SwitchRefusedError(error instanceof Error ? error.message : String(error), { cause: error }) }
   await assertEditsLeaveRoom(main, revision, branch).catch(refuse)
+  const left = await commitsLeft(main, revision).catch(refuse)
+  if (left) refuse(`${name} is on no branch and has ${plural(left.count, 'commit')} no branch has, so nothing moved. Name a branch there first.`)
   const index = resolve(main, (await git(main, ['rev-parse', '--git-path', 'index'])).replace(/\r?\n$/, ''))
   if (existsSync(`${index}.lock`)) refuse(`Another Git command is at work in ${name}, or ended half way and left ${index}.lock behind, so nothing moved.`)
   // With no commit or no index yet there is nothing the branch could write over, and new files were asked about before this.

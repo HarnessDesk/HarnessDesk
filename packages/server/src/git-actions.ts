@@ -22,6 +22,7 @@ import {
 } from './git-ignored.js'
 import { concluding, gitlinkPaths, mergeAttempt } from './git.js'
 import { withGitMutation } from './git-mutation.js'
+import { assertNoCommitLeft } from './git-ops.js'
 import { gitReason } from './git-reason.js'
 import { isRevisionName, isSha } from './git-revision.js'
 import { lstat, readdir, realpath, stat } from './plain-fs.js'
@@ -1134,8 +1135,9 @@ export const reset = async (root: string, to: string, mode: ResetMode, overwrite
  * The same dirty-tree refusal every checkout gets applies; the caller runs
  * that preflight, the way `git/createBranch` composes it.
  */
-export const checkoutCommit = async (root: string, sha: string): Promise<void> => withGitMutation(root, async () => {
+export const checkoutCommit = async (root: string, sha: string, leave?: string): Promise<void> => withGitMutation(root, async () => {
   if (!isSha(sha)) throw new Error(`"${sha}" is not a commit id.`)
+  await assertNoCommitLeft(root, sha, leave)
   await assertIgnoredFilesPreserved(root, [sha])
   try {
     await personGit(root, ['checkout', '--detach', keepIgnored, sha])

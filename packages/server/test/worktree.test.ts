@@ -823,6 +823,10 @@ const inTheWay: Readonly<Record<string, { readonly names: RegExp; readonly does:
     await git(repo, 'checkout', '-q', 'main')
     await git(repo, 'merge', '-q', 'other').catch(() => {})
   } },
+  'commits no branch has': { names: /2 commits no branch has/, does: async repo => {
+    await git(repo, 'checkout', '-q', '--detach')
+    for (const what of ['one', 'two']) await git(repo, 'commit', '-q', '--allow-empty', '-m', what)
+  } },
   'a Git that stopped half way': { names: /index\.lock/, does: repo => writeFile(join(repo, '.git', 'index.lock'), '') },
   'the branch in one more worktree': { names: /twin/, does: repo => git(repo, 'worktree', 'add', '-q', '--force', join(repo, '..', 'twin'), 'harnessdesk/rewrite') },
 }
@@ -841,7 +845,7 @@ for (const [what, { names, does }] of Object.entries(inTheWay)) test(`bringing h
   await writeFile(join(tree.path, '.env'), 'TOKEN=local\n')
   const stood = await stat(tree.path)
   await does(repo)
-  const before = await git(repo, 'status', '--porcelain')
+  const before = await git(repo, 'status', '--porcelain'), at = (await git(repo, 'rev-parse', 'HEAD')).trim()
 
   await assert.rejects(worktrees.bringHome(tree.path), (error: unknown) => {
     assert.ok(error instanceof Error)
@@ -852,7 +856,7 @@ for (const [what, { names, does }] of Object.entries(inTheWay)) test(`bringing h
 
   assert.equal(await readFile(join(tree.path, '.env'), 'utf8'), 'TOKEN=local\n', 'what only this folder has is still there')
   assert.equal((await stat(tree.path)).ino, stood.ino, 'it is the same folder')
-  assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'main')
+  assert.equal((await git(repo, 'rev-parse', 'HEAD')).trim(), at)
   assert.equal(await git(repo, 'status', '--porcelain'), before, 'and the main checkout is as it was')
 })
 
