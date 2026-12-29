@@ -616,6 +616,10 @@ export interface GitWorktreeInventory {
   readonly ignored: readonly string[]
   readonly changeCount: number
   readonly ignoredCount: number
+  /** The commits only the worktree names, which go with it: each an id and its first line. Absent when there are none. */
+  readonly commits?: readonly string[]
+  /** Why those could not be looked for, as the end of "because …". */
+  readonly commitsUnread?: string
   /** An initialized submodule or another repository was found inside, when discarding a kept worktree looked for one. */
   readonly holdsRepository?: boolean
   readonly stateId: string
@@ -1365,10 +1369,11 @@ export interface HostMethods {
   'workspace/team/receipt': { params: { readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneStartReceipt }
   /**
    * A Team's latest Flow run as a phone reads it (`id` is the Team's): what it needs, its steps, and its checks and
-   * reviews with the commit each was made of. Every state is derived by the host from what it recorded. Read tier.
+   * reviews with the commit each was made of. Every state is derived by the host from what it recorded, and what may be
+   * done to it is said for the paired device the link names. Read tier.
    * A paired browser is answered with less, cut by name: `BrowserTeamRun`.
    */
-  'workspace/team/run/read': { params: { readonly id: string }; result: import('./phone.js').PhoneTeamRun }
+  'workspace/team/run/read': { params: { readonly id: string } & PhoneCaller; result: import('./phone.js').PhoneTeamRun }
   /** The writing seat's change against where it began, in the shape `workspace/session/changes` answers. Read tier. */
   'workspace/team/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
   /**
@@ -3807,9 +3812,14 @@ export interface HostMethods {
     params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly withBase?: boolean }
     result: readonly { readonly name: string; readonly current: boolean; readonly committedAt: number; readonly aheadOfBase?: number | null }[]
   }
-  /** Checks a branch out (creating it when `create`); refuses on a dirty tree. */
+  /**
+   * Checks a branch out (creating it when `create`); refuses on a dirty tree.
+   * Also refuses, with the code `commitsLeft` and `{ count, at }`, when the
+   * checkout is on no branch and has commits no branch, tag or remote has:
+   * `leave` is that `at`, the person's yes to leaving them.
+   */
   'git/checkout': {
-    params: { readonly root: string; readonly branch: string; readonly create?: boolean }
+    params: { readonly root: string; readonly branch: string; readonly create?: boolean; readonly leave?: string }
     result: { readonly branch: string }
   }
   /** The host's current comparison and the originating conversation's saved explanation. */
@@ -3862,6 +3872,8 @@ export interface HostMethods {
       readonly name: string
       readonly at: string
       readonly checkout?: boolean
+      /** With `checkout`, as in `git/checkout`. */
+      readonly leave?: string
     }
     result: { readonly branch: string }
   }
@@ -3918,8 +3930,8 @@ export interface HostMethods {
     params: { readonly root: string; readonly onto: string }
     result: { readonly summary: string }
   }
-  /** Checks a commit out detached; refuses on a dirty tree. */
-  'git/checkoutCommit': { params: { readonly root: string; readonly sha: string }; result: null }
+  /** Checks a commit out detached; refuses on a dirty tree. `leave` as in `git/checkout`. */
+  'git/checkoutCommit': { params: { readonly root: string; readonly sha: string; readonly leave?: string }; result: null }
   'git/renameBranch': {
     params: { readonly root: string; readonly from: string; readonly to: string }
     result: null
@@ -3953,12 +3965,18 @@ export interface HostMethods {
   'git/cherryPick': { params: { readonly root: string; readonly sha: string }; result: GitMergeOutcome }
   /** Sets the working tree aside, untracked files included. */
   'git/stashSave': { params: { readonly root: string; readonly message?: string }; result: null }
-  /** Applies a stash (`pop` drops it too); on conflict the entry is kept. */
+  /**
+   * Applies a stash (`pop` drops it too); on conflict the entry is kept.
+   * `sha` is the stash that was shown: its place in the list, `ref`, moves
+   * whenever any worktree of the repository makes or drops one. Gone from the
+   * list is a refusal. Without it the place alone counts, as from an older caller.
+   */
   'git/stashApply': {
-    params: { readonly root: string; readonly ref: string; readonly pop?: boolean }
+    params: { readonly root: string; readonly ref: string; readonly sha?: string; readonly pop?: boolean }
     result: GitMergeOutcome
   }
-  'git/stashDrop': { params: { readonly root: string; readonly ref: string }; result: null }
+  /** Drops a stash for good; `sha` as in `git/stashApply`. */
+  'git/stashDrop': { params: { readonly root: string; readonly ref: string; readonly sha?: string }; result: null }
   /** One commit as a mail-format patch, the text `git am` takes. */
   'git/patch': {
     params: { readonly root: string; readonly sha: string }

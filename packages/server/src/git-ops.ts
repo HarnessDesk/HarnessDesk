@@ -455,6 +455,33 @@ const tipFor = async (root: string, branch: string): Promise<string | null> => {
 }
 
 /**
+ * The commits a switch to `to` leaves on nothing: HEAD is on no branch, and no
+ * branch, tag or remote has them, nor has `to`. Null when there are none.
+ */
+export const commitsLeft = async (root: string, to: string): Promise<{ readonly count: number; readonly at: string } | null> => {
+  if (await git(root, ['symbolic-ref', '-q', 'HEAD']).then(() => true, () => false)) return null
+  const at = (await git(root, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim()
+  const count = Number((await git(root, ['rev-list', '--count', at, '--not', '--branches', '--tags', '--remotes', to, '--'])).trim())
+  return count > 0 ? { count, at } : null
+}
+
+/** Said before such a switch. The person's yes to leaving them names `at`, so a commit made since is asked about again. */
+export class CommitsLeftError extends Error {
+  readonly wireCode = 'commitsLeft'
+  constructor(readonly wireData: { readonly count: number; readonly at: string }) {
+    const one = wireData.count === 1
+    super(`${one ? '1 commit' : `${wireData.count} commits`} here ${one ? 'is' : 'are'} on no branch. Name a branch to keep ${one ? 'it' : 'them'} before switching.`)
+    this.name = 'CommitsLeftError'
+  }
+}
+
+/** Before HEAD goes to `to`. `leave` is the `at` of the refusal the person said yes to. */
+export const assertNoCommitLeft = async (root: string, to: string, leave?: string): Promise<void> => {
+  const left = await commitsLeft(root, to)
+  if (left && left.at !== leave) throw new CommitsLeftError(left)
+}
+
+/**
  * Checks a branch out, creating it from the current head when asked. Refuses
  * on a dirty tree: git would carry the changes over silently, and "where did
  * my edits go" is a worse surprise than a refusal.
@@ -462,14 +489,17 @@ const tipFor = async (root: string, branch: string): Promise<string | null> => {
 export const checkout = async (
   root: string,
   branch: string,
-  options: { readonly create?: boolean; readonly at?: string } = {},
+  options: { readonly create?: boolean; readonly at?: string; readonly leave?: string } = {},
 ): Promise<void> => withGitMutation(root, async () => {
   await checkoutPreflight(root, branch)
   if (options.at !== undefined && !isSha(options.at)) throw new Error(`"${options.at}" is not a commit id.`)
   const target = options.create ? ['-b', branch, ...(options.at ? [options.at] : [])] : [branch]
   // A new branch at the current commit moves nothing.
   const at = options.create ? options.at : await tipFor(root, branch)
-  if (at) await assertIgnoredFilesPreserved(root, [at])
+  if (at) {
+    await assertNoCommitLeft(root, at, options.leave)
+    await assertIgnoredFilesPreserved(root, [at])
+  }
   try {
     await personGit(root, ['checkout', '--no-overwrite-ignore', ...target])
   } catch (error) {

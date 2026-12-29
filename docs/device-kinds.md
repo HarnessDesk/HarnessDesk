@@ -153,7 +153,11 @@ desk and not only in the page:
 Turning a switch off holds for the next call, and for one the desk is still
 getting ready: whether the browser may start work is asked again right before a
 session is made, a message is sent, a check is run again or a Run is started or
-stopped, and a browser that was removed meanwhile may not. The open page is told at once (`may` in `workspace/read` and its
+stopped, and a browser that was removed meanwhile may not. A call refused for it
+says one thing more than no: a page that asks again, with the key it used, about
+something the computer took before the switch went off is told what came of it
+([phone-actions.md](phone-actions.md)), cut as that answer always is. Nothing is
+done for it, and an assistant is not told. The open page is told at once (`may` in `workspace/read` and its
 event), and draws only what is granted. Every call of a browser's that starts or
 answers something is written to the desk's log, with the browser and the call
 and nothing of what it said.
@@ -217,8 +221,15 @@ is left out, and an answer that cannot be read at all is refused. So:
 - the Lead's memory, rules, settings and money limits are not sent; a plan says
   its rounds. What the desk writes to its Lead when a saved task's time comes
   names those limits, so a browser is sent one line of it, the task's title;
-- a refusal names an account by its agent, as above, whatever the person typed
-  for it and whatever its sign-in is called; every sentence that says why goes
+- a Team's run page (`workspace/team/run/read`) says what the phone's does of
+  where the Run stands: `why` it stands still, the `round` it is in, and what
+  this browser may do about it: `canStop`, and `canRunAgain` with what to start;
+- each step of that page, and each request a seat makes, names its conversation
+  (`session`), the id the phone has. The browser may read that conversation, so
+  the page can open it. A browser under the older words may not, and is told
+  neither;
+- a refusal and that reason name an account by its agent, as above, whatever the
+  person typed for it and whatever its sign-in is called; every sentence that says why goes
   through one place (`browserRefusalWords`), and one kept with a start is kept
   that way, since the account may be gone when it is read. A name that is one of
   the plain words those sentences are made of says nobody's, and stays;

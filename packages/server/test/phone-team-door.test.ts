@@ -280,6 +280,7 @@ test('only a phone learns which saved Flows start at the computer and why', asyn
     saved('broken', 'Unavailable', { format: null, problem: 'Cannot read /home/dev/private/broken.yml.' }, null),
     saved('dev@example.com', 'Nightly tidy'),
     saved('private file '.repeat(10), 'private file '.repeat(10)),
+    saved('the-staging-bucket-of-the-checkout-service-for-orders', 'Long file name'),
   ]
   const phone = await list(entries)
   assert.deepEqual(await list([ready]), { flows: phone.flows })
@@ -291,6 +292,7 @@ test('only a phone learns which saved Flows start at the computer and why', asyn
     { name: 'Unavailable', why: 'Cannot read ….' },
     { name: 'Nightly tidy', why: file },
     { name: 'A Flow', why: file },
+    { name: 'Long file name', why: file },
   ] })
   const browser = await list(entries, 'browser')
   assert.deepEqual(browser, { flows: phone.flows })
@@ -413,6 +415,14 @@ test('phone and browser show the project check and start the previewed Write and
       assert.ok(policy.roles.some(role => role.id === 'verify' && role.kind === 'check' && role.check.run === 'pnpm test' && role.check.onRequest))
       assert.ok(policy.rules.some(rule => rule.on === 'verify' && rule.when?.every?.includes('fail') && rule.then.role === 'writer'))
     }
+    // A Run this door made is run again with the check it was made with, and not once the project's is another. One made
+    // of the saved text as it stands, as the window's are, is the same Flow too.
+    const { source: made, vars } = d.state.starts[0]!.request, again = (text: string) => d.browserDoor.again(browser.id, d.root, { source: text, vars })
+    assert.equal(await again(made), null)
+    assert.deepEqual(await again(source), { flow: choice.flow, task: GOAL })
+    await packageManager('pnpm@10.0.0')
+    assert.deepEqual(await again(made), { flow: choice.flow, task: GOAL })
+    await packageManager('npm@11.0.0')
     assert.deepEqual((await phone.request('workspace/team/preview', look(3, choice))).result.checks, [{ name: 'verify', command: 'npm test' }])
 
     await writeFile(manifest, JSON.stringify({ scripts: {} }))
@@ -827,6 +837,68 @@ test('a phone reads a Team’s Run at Read and stops it at Run, once per key, wi
     assert.equal(PHONE_POLICY.methods['workspace/team/changes'], 'read')
     assert.equal(PHONE_POLICY.methods['workspace/team/stop'], 'run')
     phone.close()
+  } finally { await d.done() }
+})
+
+const STALLED = 'The Seat for card #1 could not be opened: The model is not available.', NEXT = 'Next: choose an available model, then choose Run again.'
+/** That Run once it stalled, with what the host says it was made of. */
+const stalledRun = (over: Partial<FlowExecution> = {}, ran: Partial<NonNullable<PhoneTeamRunSource['ran']>> = {}): PhoneTeamRunSource => {
+  const held = teamRun()
+  return { ...held, ran: { root: CWD, source: SOURCE, vars: { work: GOAL }, ...ran },
+    facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stalled', end: { kind: 'stalled' }, reason: `${STALLED}\n${NEXT}`, ...over } } }
+}
+
+test('a Team that stands still says what a phone may do about it, and Run again starts the same Flow on the same task after a look', async () => {
+  const d = await door()
+  try {
+    await d.allowStarts()
+    d.state.team = stalledRun()
+    const phone = await d.pair()
+    const read = async (from = phone) => (await from.request('workspace/team/run/read', { id: TEAM })).result
+    const run = await read()
+    assert.deepEqual([run.why, run.canStop, run.canRunAgain, run.again], [`${STALLED}\n${NEXT}`, true, true, { project: PROJECT, flow: FLOW, task: GOAL }])
+    // What `again` names is what the calls take, as it stands: the list for the revision, the look, the start.
+    const { project, flow, task } = run.again
+    const listed = (await phone.request('workspace/team/flows', { project })).result.flows.find((one: { id: string }) => one.id === flow)
+    const shown = (await phone.request('workspace/team/preview', { project, flow, revision: listed.revision, goal: task, key: key(30) })).result
+    assert.equal(shown.problem, undefined)
+    assert.equal(d.state.starts.length, 0, 'a look starts nothing')
+    assert.equal((await phone.request('workspace/team/start', { project, flow, goal: task, key: key(30) })).result.run, 'run-1')
+    assert.deepEqual([d.state.starts[0]!.request.source, d.state.starts[0]!.request.vars], [SOURCE, { work: GOAL }])
+    assert.deepEqual(d.state.stops, [], 'the one that stalled is left as it is')
+
+    // One that ended short of its end may be run again too. One that goes on or got there may not.
+    const may = async (team: PhoneTeamRunSource, from = phone) => { d.state.team = team; const said = await read(from); assert.equal(said.canRunAgain, said.again && true); return said.canRunAgain === true }
+    assert.equal(await may(stalledRun({ state: 'stopped', end: { kind: 'stopped', by: 'person' } })), true)
+    assert.equal(await may(stalledRun({ state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 7 } })), true)
+    assert.equal(await may(stalledRun({ state: 'settled', end: { kind: 'unrouted', card: 1, outcome: 'blocked' } })), true)
+    assert.equal(await may(stalledRun({ state: 'running', end: null, reason: null })), false)
+    assert.equal(await may(stalledRun({ state: 'settled', end: { kind: 'complete' } })), false)
+    // The host names nothing a start could be made of (a trigger's Run, the Lead's, one on a pull request).
+    assert.equal(await may({ ...stalledRun(), ran: undefined }), false)
+
+    // Only the same Flow, and only a task that reaches a phone whole and is all the Run was given.
+    assert.equal(await may(stalledRun({}, { source: `${SOURCE}# changed since\n` })), false, 'the Flow was changed')
+    d.state.saved = false
+    assert.equal(await may(stalledRun()), false, 'the Flow is gone')
+    d.state.saved = true
+    d.state.origin = 'plugin'
+    assert.equal(await may(stalledRun()), false, 'a phone cannot start it')
+    d.state.origin = 'project'
+    assert.equal(await may(stalledRun({}, { vars: { work: GOAL, brief: 'Read the ticket first.' } })), false)
+    assert.equal(await may(stalledRun({}, { vars: { work: GOAL, brief: '' } })), true, 'an input left empty is none')
+    for (const task of ['Fix /home/dev/acme-app/src/a.ts', 'Write to dev@example.com', 'x'.repeat(2001), '  ']) assert.equal(await may(stalledRun({}, { vars: { work: task } })), false, task.slice(0, 40))
+    assert.equal(await may(stalledRun({}, { root: '/home/dev/elsewhere' })), false, 'the project is not open')
+
+    // Only for a device a start would be taken from.
+    const reader = await d.pair(['read'])
+    d.state.team = stalledRun()
+    assert.deepEqual([(await read(reader)).canStop, (await read(reader)).canRunAgain, (await read(reader)).why], [undefined, undefined, `${STALLED}\nNext: choose an available model.`], 'and nobody is sent to a button that is not there')
+    await d.allowStarts(false)
+    assert.deepEqual([(await read()).canStop, (await read()).canRunAgain, (await read()).why], [true, undefined, `${STALLED}\nNext: choose an available model.`], 'the switch is off')
+    await d.allowStarts(true, 1)
+    assert.equal((await read()).canRunAgain, undefined, 'the day’s starts are used')
+    reader.close(); phone.close()
   } finally { await d.done() }
 })
 
@@ -1303,6 +1375,7 @@ test('a Flow whose check command holds a credential is not offered, and is refus
     for (const command of [
       'curl -H \\"Cookie: sid=abc123\\" https://example.com/health',
       'upload --profile ci AKIAIOSFODNN7EXAMPLE', // hd-secrets-ok: a made-up lookalike the cleaning must take out
+      'deploy the-staging-bucket-of-the-checkout-service-for-orders',
       'curl -H \\"X-Auth: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXZhbHVlLTEyMw\\" https://example.com', // hd-secrets-ok: a made-up lookalike the cleaning must take out
     ]) {
       const source = SOURCE.replace('run: "pnpm test"', `run: "${command}"`)

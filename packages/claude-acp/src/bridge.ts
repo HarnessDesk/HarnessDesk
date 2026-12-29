@@ -1049,10 +1049,16 @@ type StoredControlsWithRuntime = StoredControls & {
   resumeBeforePrompt?: ResumeSessionRequest
 }
 type RawToolResult = { name: string; content: unknown }
-const customOptions = (stored: Pick<StoredControlsWithRuntime, 'values' | 'styles'>): SessionConfigOption[] => [
-  { type: 'select', id: AUTOCOMPACT_OPTION_ID, name: 'Auto-compact', description: 'When Claude Code compacts its context window.', category: 'model_config', currentValue: stored.values[AUTOCOMPACT_OPTION_ID] ?? DEFAULT, options: AUTOCOMPACT_CHOICES.map((choice) => ({ ...choice })) },
+/** Said of a setting that was changed while its conversation worked. */
+export const HOLDS_NEXT = 'Holds from your next message.'
+export const HOLDS_WHEN_QUIET = 'Holds from your next message once nothing runs in the background.'
+/** Whether the process still runs with another value than the one chosen. Before the first prompt every choice waits, and none says so. */
+const waits = (controls: OptionControls | undefined, id: string): boolean =>
+  controls?.prompted === true && controls.spawned !== undefined && (controls.values[id] ?? DEFAULT) !== (controls.spawned[id] ?? DEFAULT)
+const customOptions = (stored: OptionControls): SessionConfigOption[] => [
+  { type: 'select', id: AUTOCOMPACT_OPTION_ID, name: 'Auto-compact', description: waits(stored, AUTOCOMPACT_OPTION_ID) ? HOLDS_NEXT : 'When Claude Code compacts its context window.', category: 'model_config', currentValue: stored.values[AUTOCOMPACT_OPTION_ID] ?? DEFAULT, options: AUTOCOMPACT_CHOICES.map((choice) => ({ ...choice })) },
   ...(stored.styles.length > 0
-    ? [{ type: 'select' as const, id: OUTPUT_STYLE_OPTION_ID, name: 'Output style', description: 'How Claude Code writes its replies.', category: 'model_config' as const, currentValue: stored.values[OUTPUT_STYLE_OPTION_ID] ?? DEFAULT, options: [{ value: DEFAULT, name: 'Default', description: "Claude Code's own setting for this project." }, ...stored.styles.filter((style) => style !== DEFAULT).map((style) => ({ value: style, name: style }))] }]
+    ? [{ type: 'select' as const, id: OUTPUT_STYLE_OPTION_ID, name: 'Output style', description: waits(stored, OUTPUT_STYLE_OPTION_ID) ? HOLDS_WHEN_QUIET : 'How Claude Code writes its replies.', category: 'model_config' as const, currentValue: stored.values[OUTPUT_STYLE_OPTION_ID] ?? DEFAULT, options: [{ value: DEFAULT, name: 'Default', description: "Claude Code's own setting for this project." }, ...stored.styles.filter((style) => style !== DEFAULT).map((style) => ({ value: style, name: style }))] }]
     : []),
 ]
 
@@ -1068,7 +1074,7 @@ const optionStyles = async (agent: ClaudeAcpAgent, sessionId: string): Promise<r
   }
 }
 
-type OptionControls = Pick<StoredControlsWithRuntime, 'values' | 'styles' | 'prompted'>
+type OptionControls = Pick<StoredControlsWithRuntime, 'values' | 'styles' | 'prompted'> & { readonly spawned?: Record<string, string> }
 const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[] | null }>(response: T, modelInfos: readonly ModelInfo[], controls?: OptionControls): T => {
   const levelsFor = (value: string): readonly { id: string; label: string }[] => {
     const model = modelInfos.find((entry) => entry.value === value)
@@ -1077,10 +1083,11 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
   const effort = controls?.values[EFFORT_OPTION_ID]
   const configOptions = response.configOptions?.map((option) => {
     // A fresh CLI resolves its own effort setting when we release the flag.
-    // Preserve that Default selection and any choice queued for the first turn.
+    // Preserve that Default selection and any choice queued for the next turn.
+    const queued = waits(controls, EFFORT_OPTION_ID)
     if (option.id === EFFORT_OPTION_ID && option.type === 'select' && effort &&
-      (effort === DEFAULT || controls?.prompted === false) && option.options.some(choice => 'value' in choice && choice.value === effort)) {
-      return { ...option, currentValue: effort }
+      (effort === DEFAULT || controls?.prompted === false || queued) && option.options.some(choice => 'value' in choice && choice.value === effort)) {
+      return { ...option, currentValue: effort, ...(queued ? { description: HOLDS_NEXT } : {}) }
     }
     if (option.id === 'mode' && option.type === 'select') {
       const manual = option.options.some((choice) => 'value' in choice && choice.value === DEFAULT)
@@ -1241,12 +1248,16 @@ interface ForegroundWork {
   endAutonomousCycle(sessionId: string): void
   startForeground(sessionId: string, owner: unknown): void
   runsAutonomousCycle(sessionId: string): boolean
+  /** Called once for a process that is gone, whether it ended by itself or was closed (`tornDown`). */
+  closeQueryStream(session: unknown): void
 }
 
 export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #usageReader = new UsageReader()
   readonly #controls = new Map<string, StoredControlsWithRuntime>()
   readonly #optionChanges = new Map<string, Promise<unknown>>()
+  /** Prompts Claude Code has not answered yet, by conversation: one sent into a running turn counts beside the turn's own. */
+  readonly #prompting = new Map<string, number>()
   readonly #rawToolResults = new Map<string, Map<string, RawToolResult>>()
   readonly #tasks = new Map<string, TaskRegistry>()
   readonly #creation = new Map<string, NonNullable<ClaudeAcpAgent['sessions'][string]['creationParams']>>()
@@ -1393,12 +1404,33 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     this.#stateDir = options.stateDir ?? process.env['CLAUDE_ACP_STATE_DIR'] ?? join(homedir(), '.harnessdesk', 'claude-acp')
     this.#log = options.log ?? ((line) => process.stderr.write(`${line}\n`))
+    this.#followProcessEnd()
     this.#saysOwnTurns = extNotify !== undefined && this.#followOwnTurns(extNotify)
     const claudeCode = claudeCodeVersionFor()
     this.#skillShellGuarded = claudeCodeAtLeast(claudeCode, SKILL_SHELL_MIN_CLAUDE_CODE)
     if (!this.#skillShellGuarded) {
       this.#log(`claude-acp: Claude Code ${claudeCode ?? '(version unknown)'} predates ${SKILL_SHELL_MIN_CLAUDE_CODE}; skill shell lines run without being asked about.`)
     }
+  }
+  /** A process can die with no turn open to say so, and what it ran in the background went with it. */
+  #followProcessEnd(): void {
+    const work = this as unknown as Partial<ForegroundWork>
+    const close = work.closeQueryStream?.bind(this)
+    if (!close) return
+    work.closeQueryStream = (session) => {
+      const [sessionId, held] = Object.entries(this.sessions).find(([, one]) => one === session) ?? []
+      close(session)
+      if (sessionId && (held as { tornDown?: boolean } | undefined)?.tornDown !== true) void this.#stopBackground(sessionId).catch(() => {})
+    }
+  }
+  /** Ends what still ran in a process that is gone: listed as stopped, never as running and never as if it had not been. */
+  async #stopBackground(sessionId: string): Promise<void> {
+    const tasks = this.#tasks.get(sessionId), delegations = this.#delegations.get(sessionId)
+    const [stopped, ended] = [tasks?.stopRunning() === true, delegations?.stopRunning() === true]
+    if (delegations && ended) {
+      await this.client.extNotification?.(DELEGATION_NOTIFICATION, { sessionId, delegations: delegations.list(), delegated: delegations.totals() })
+    }
+    if (tasks && stopped) await this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: tasks.list() })
   }
   /**
    * Tells the client when a turn Claude Code starts itself begins and ends.
@@ -1690,7 +1722,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const params = withInstructions(request)
     const response = await super.sessionOptions({ ...params, _meta: await this.#spawnOptions(params._meta, values, params.cwd) })
     const models = request.sessionId ? this.sessions[request.sessionId]?.modelInfos : undefined
-    return decorateSessionOptions(response, models ?? [], { values, styles: stored?.styles ?? [], prompted: stored?.prompted ?? true })
+    return decorateSessionOptions(response, models ?? [], { values, styles: stored?.styles ?? [], prompted: stored?.prompted ?? true, ...(stored ? { spawned: stored.spawned } : {}) })
   }
 
   /**
@@ -1911,19 +1943,84 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       throw RequestError.invalidParams(`${JSON.stringify(value)} is not an effort level Claude Code takes.`)
     }
     if (stored.values[params.configId] !== value || (effort && stored.prompted && value !== DEFAULT && effort.currentValue !== value)) {
+      // The one held is chosen again because the process shows another: it waits like any other choice.
+      if (stored.values[params.configId] === value) delete stored.spawned[params.configId]
       stored.values[params.configId] = value
       this.#writeControls(params.sessionId, stored.values)
-      if (stored.prompted) {
+      if (!stored.prompted) {
+        this.#log(`claude-acp: ${params.configId}=${value} queued for ${params.sessionId} until its first prompt`)
+      } else if ((this.#prompting.get(params.sessionId) ?? 0) > 0 || this.#ownTurnRuns(params.sessionId) || this.#runsInBackground(params.sessionId)) {
+        this.#log(`claude-acp: ${params.configId}=${value} waits for the next prompt of ${params.sessionId}: it is at work`)
+      } else {
         await this.#recreate(params.sessionId, stored)
         stored.spawned = { ...stored.values }
-      } else {
-        this.#log(`claude-acp: ${params.configId}=${value} queued for ${params.sessionId} until its first prompt`)
       }
     }
     const session = this.sessions[params.sessionId]
     return decorateSessionOptions({ configOptions: session?.configOptions ?? [] }, session?.modelInfos ?? [], stored)
   }
+  /** A command or a sub-agent goes on in this conversation's process, whether or not a turn runs. */
+  #runsInBackground(sessionId: string): boolean {
+    return this.#tasks.get(sessionId)?.list().some(task => task.state === 'running') === true ||
+      this.#delegations.get(sessionId)?.list().some(child => child.state === 'running') === true
+  }
+  #ownTurnRuns(sessionId: string): boolean {
+    return (this as unknown as Partial<ForegroundWork>).runsAutonomousCycle?.(sessionId) === true
+  }
+  /**
+   * Gives the process what was chosen while it worked, in front of a prompt that begins a turn.
+   *
+   * A new process ends whatever the old one still runs, so it is only for a
+   * conversation with nothing in the background. Beside running work the
+   * effort and the auto-compact window go in as Claude Code's own commands, as
+   * before a first prompt; an output style has no command, and waits.
+   *
+   * It waits for a prompt, and not for the last task to end: what Claude Code
+   * does then is answer that task's report, in a turn it starts itself.
+   */
+  async #takeUpChoices(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
+    if (![EFFORT_OPTION_ID, AUTOCOMPACT_OPTION_ID, OUTPUT_STYLE_OPTION_ID].some(id => waits(stored, id))) return
+    if (this.#prompting.get(sessionId) !== 1 || this.#ownTurnRuns(sessionId)) return
+    if (this.#runsInBackground(sessionId)) await this.#commandChoices(sessionId, stored)
+    else {
+      await this.#serializeOptions(sessionId, async () => {
+        await this.#recreate(sessionId, stored)
+        stored.spawned = { ...stored.values }
+      })
+    }
+    await this.#sayOptions(sessionId)
+  }
+  /** The controls again, as they stand now that a choice was taken up or has begun to wait. */
+  async #sayOptions(sessionId: string): Promise<void> {
+    const configOptions = this.sessions[sessionId]?.configOptions
+    if (configOptions) await this.client.sessionUpdate({ sessionId, update: { sessionUpdate: 'config_option_update', configOptions } })
+  }
+  async #commandChoices(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
+    // As they are now: one chosen while the commands go in waits for the next prompt.
+    const values = { ...stored.values }
+    for (const command of commandsFor(values, stored.spawned)) {
+      await super.prompt({ sessionId, prompt: [{ type: 'text', text: command }] })
+    }
+    // A style has no command: what the process was started with is still what it writes in.
+    stored.spawned = { ...values, [OUTPUT_STYLE_OPTION_ID]: stored.spawned[OUTPUT_STYLE_OPTION_ID] ?? DEFAULT }
+    stored.prompted = true
+    await this.#serializeOptions(sessionId, () => this.#holdEffort(sessionId))
+  }
   override async prompt(params: Parameters<ClaudeAcpAgent['prompt']>[0]): ReturnType<ClaudeAcpAgent['prompt']> {
+    const { sessionId } = params
+    this.#prompting.set(sessionId, (this.#prompting.get(sessionId) ?? 0) + 1)
+    try {
+      // A change that is starting the process anew is waited for, or this would find no process and start another.
+      const changing = this.#optionChanges.get(sessionId)
+      if (changing) await changing.catch(() => {})
+      return await this.#prompt(params)
+    } finally {
+      const left = (this.#prompting.get(sessionId) ?? 1) - 1
+      if (left > 0) this.#prompting.set(sessionId, left)
+      else this.#prompting.delete(sessionId)
+    }
+  }
+  async #prompt(params: Parameters<ClaudeAcpAgent['prompt']>[0]): ReturnType<ClaudeAcpAgent['prompt']> {
     let stored = this.#controls.get(params.sessionId)
     // Upstream prompt requires a live session. A fork released after a mode
     // failure must pass our read-enforcing resume before any input is queued.
@@ -1943,26 +2040,16 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     } else {
       this.#picks(params.sessionId)
     }
-    if (stored && !stored.prompted) {
-      for (const command of commandsFor(stored.values, stored.spawned)) {
-        await super.prompt({ sessionId: params.sessionId, prompt: [{ type: 'text', text: command }] })
-      }
-      stored.spawned = { ...stored.values }
-      stored.prompted = true
-      await this.#serializeOptions(params.sessionId, () => this.#holdEffort(params.sessionId))
+    if (stored?.prompted) await this.#takeUpChoices(params.sessionId, stored)
+    else if (stored) {
+      await this.#commandChoices(params.sessionId, stored)
+      if (waits(stored, OUTPUT_STYLE_OPTION_ID)) await this.#sayOptions(params.sessionId)
     }
     let response: Awaited<ReturnType<ClaudeAcpAgent['prompt']>>
     try {
       response = await super.prompt(params)
     } catch (error) {
       throw await this.#explainProcessDeath(params.sessionId, error)
-    }
-    if (stored && stored.values[OUTPUT_STYLE_OPTION_ID] !== stored.spawned[OUTPUT_STYLE_OPTION_ID] && stored.prompted) {
-      await this.#serializeOptions(params.sessionId, async () => {
-        if (stored.values[OUTPUT_STYLE_OPTION_ID] === stored.spawned[OUTPUT_STYLE_OPTION_ID]) return
-        await this.#recreate(params.sessionId, stored)
-        stored.spawned = { ...stored.values }
-      })
     }
     if (!response.usage) return response
     return {
@@ -2134,21 +2221,14 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
    * A turn that ended because the CLI process was killed or crashed says so
    * in one line, and what happens next, instead of the underlying agent's
    * "Internal error ... start a new session". The turn's background work died
-   * with its process, so the list that still read "running" is cleared.
+   * with its process, so what still read "running" reads as stopped.
    */
   async #explainProcessDeath(sessionId: string, error: unknown): Promise<unknown> {
     const text = `${error instanceof Error ? error.message : String(error)} ${JSON.stringify((error as { data?: unknown } | null)?.data ?? '')}`
     if (!/process (?:exited|died)|session (?:has )?ended|not found/i.test(text) || !this.#controls.has(sessionId)) return error
     const live = this.sessions[sessionId]
     if (live && !live.queryClosed) return error
-    const delegations = this.#delegations.get(sessionId)
-    if (delegations?.stopRunning()) {
-      await this.client.extNotification?.(DELEGATION_NOTIFICATION, {
-        sessionId, delegations: delegations.list(), delegated: delegations.totals(),
-      })
-    }
-    this.#tasks.set(sessionId, new TaskRegistry())
-    await this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
+    await this.#stopBackground(sessionId)
     return new RequestError(-32603, 'Claude Code stopped unexpectedly, so this turn did not finish. Send a message to continue in this conversation.')
   }
 
@@ -2219,7 +2299,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const creation = this.#creation.get(sessionId)
     const picks = this.#picks(sessionId)
     if (this.sessions[sessionId]) await super.closeSession({ sessionId })
-    this.#tasks.set(sessionId, new TaskRegistry())
+    await this.#stopBackground(sessionId)
     const frozenClaudeCode = (stored.meta?.['claudeCode'] as Record<string, unknown> | undefined) ?? {}
     const frozenOptions = (frozenClaudeCode['options'] as Record<string, unknown> | undefined) ?? {}
     await super.resumeSession({
@@ -2231,7 +2311,6 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     await this.#restorePicks(sessionId, stored, picks)
     stored.spawned = { ...stored.values }
     stored.styles = await optionStyles(this, sessionId)
-    void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
   }
 
   async #recreate(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {

@@ -728,7 +728,10 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     assert.equal(await readFile(await markOf(tree.path), 'utf8'), names)
     await writeFile(join(tree.path, 'tracked.txt'), 'changed on the branch\n')
     git(tree.path, 'commit', '-qam', 'Synthetic change')
-    await writeFile(join(repo, 'tracked.txt'), 'unsaved in the main checkout\n')
+    // The switch fails for something nobody can know before it: a filter that writes the file in a worktree only.
+    await mkdir(join(repo, '.git', 'info'), { recursive: true })
+    await writeFile(join(repo, '.git', 'info', 'attributes'), 'tracked.txt filter=picky\n')
+    for (const [key, value] of [['clean', 'cat'], ['smudge', 'test -f .git && cat'], ['required', 'true']] as const) git(repo, 'config', `filter.picky.${key}`, value)
     await host.call('workspace/open', { path: repo })
     await assert.rejects(host.call('worktree/bringHome', { path: tree.path }), /was put back from its branch/)
     assert.equal(await readFile(await markOf(tree.path), 'utf8'), names)
