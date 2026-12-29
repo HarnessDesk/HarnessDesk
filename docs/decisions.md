@@ -81,6 +81,18 @@ A phone and a browser got the first 4,000 characters of an answer and of the per
 
 **The rule:** what a person or an agent said leaves whole and marked where it ends; what the desk wrote in their place does not.
 
+## A request names what it is about — 2026-12-29
+
+A request to read a file outside the project came to a phone as "Read …". The path was taken out as any path in prose is, and Allow stayed open, so two requests for two files were the same card. What the desk's own card lists under the sentence (an address, a folder, a site, a tool's input) was not on the phone at all.
+
+- **Named as a command names it.** A path is said from the project (`./src/a.ts`), from the home folder (`~/notes/plan.md`), or as it is anywhere else. A command's card always did this, since nobody can decide on a path they do not see; a request to read the same file is the same question.
+- **Everything the desk names.** The sentence, each fact, the folders and sites it reaches, and the folder it is asked in when that is another one. What the sentence says already is not said twice.
+- **What is not whole is decided on the desk.** A key, a person's address, a link with a password, a long part that may be a token, the name of the person's home folder in another path, or a text that came cut or does not fit: the card says it is cut short and has no Allow. So does the sentence beside a command, and a plugin's own sentence, which keeps the strict rule its values have.
+- **The reason stays as it was.** It says why, not what, and is cleaned as prose. A notification keeps its short line without a path; it can only be opened, since such a request is never answered from there.
+- **Cost.** Signing in to a site as an address is now allowed on the desk only, since the card cannot say which account.
+
+**The rule:** a card with Allow on it says what is allowed, and two different requests are two different cards.
+
 ## A question the person answered stays in the conversation — 2026-12-29
 
 On a phone and in a browser, a question's card left once it was answered, and its step read "Used a tool". A week later nobody could tell that anything had been asked, or what the person had picked.

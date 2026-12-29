@@ -465,9 +465,17 @@ takes one and otherwise next, the way a deny with a reason on the desk's own
 card does, and refuses one on a Team seat's request.
 A request that names a change to files shows what else it asks for under them, on
 the phone's and the browser's card as on the desk's: a command it runs, an
-address, another file, any part of its input that is not the change itself. A command there is screened as any command on
-a card is, the rest like transcript text, and a request with anything cut short
-or hidden is allowed on the desk only.
+address, another file, any part of its input that is not the change itself. A
+command there is screened as any command on a card is, the rest like transcript
+text, and a request with anything cut short or hidden is allowed on the desk
+only.
+A request that is neither a command nor a change to files (to read a file, open
+an address, reach a folder or a site) is named on that card as it is on the
+desk's: its sentence, its facts, and the folders and sites it reaches. A path is
+said as in a command: from the project, `~/…` in the home folder, and as it is
+elsewhere. Keys, addresses of people, links with a password in them and the name
+of the person's home folder are left out, and then the request is allowed on the
+desk only. A notification about it says no path, as before.
 An MCP confirmation with no fields uses that same approval call. The phone and
 browser receive the server, tool and argument details if the whole request fits
 within 2,000 characters and passes the desk's secret and privacy checks. They

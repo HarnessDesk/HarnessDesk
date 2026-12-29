@@ -587,7 +587,7 @@ test('a change is high risk when it deletes, leaves the project, touches code th
 
   const permission = assessApproval({ id: approvalId('ap-3'), sessionId: SID, requestedAt: 1, type: 'permission', summary: `Write to ${CWD}/x`, options: [allow, deny] }, CWD, ctx)!
   assert.equal(permission.turn.highRisk, true)
-  assert.equal(permission.turn.command, 'Write to …')
+  assert.equal(permission.turn.command, 'Write to ./x')
   assert.equal(permission.turn.title, 'Change what the agent may do')
   // One shell line asked as a permission (a Claude seat's command) is titled as the command it is.
   const asked = assessApproval({ id: approvalId('ap-5'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'command', summary: 'node -e \'console.log(1)\'', options: [allow, deny] }, CWD, ctx)!
@@ -1151,6 +1151,56 @@ test('a request with no answer a phone may allow says so, and its deny still wor
   const usual = rig()
   usual.setPending([command('pnpm test')])
   assert.equal(((await usual.work.threadRead({ id: key })).turns[0] as any).allowAtDesk, undefined)
+})
+
+test('a request names what it is about, or is answered on the desk', () => {
+  const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
+  const ask = (summary: string, over: Partial<Extract<Approval, { type: 'permission' }>> = {}) =>
+    assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary, options: [allow, deny], ...over }, CWD, ctx)!
+  const read = (path: string) => ask(`Read ${path}`)
+  // Two files give two cards, each named as a command's card names a path.
+  for (const [path, named] of [
+    [`${HOME}/notes/plan.md`, '~/notes/plan.md'], [`${HOME}/notes/todo.md`, '~/notes/todo.md'], ['/etc/hosts', '/etc/hosts'], [`${CWD}/src/a.ts`, './src/a.ts'], ['../other/a.ts', '../other/a.ts'],
+    ['~/notes/plan.md', '~/notes/plan.md'], [`${HOME.toUpperCase()}/notes/plan.md`, '~/notes/plan.md'], [`"${HOME}/my notes/a b.md"`, '"~/my notes/a b.md"'], [`${CWD}.old/a.ts`, `~${CWD.slice(HOME.length)}.old/a.ts`],
+    [`${HOME}/notes/2026-12-29-the-orders-page-and-everything-it-needs/plan.md`, '~/notes/2026-12-29-the-orders-page-and-everything-it-needs/plan.md'],
+  ] as const) {
+    const one = read(path)
+    assert.deepEqual([one.turn.command, one.readable, one.turn.allowAtDesk, one.turn.highRisk, one.turn.caution], [`Read ${named}`, true, undefined, true, true], path)
+  }
+  assert.deepEqual([ask('Fetch https://example.com/docs/a?page=2').turn.command, ask('Fetch https://example.com/docs/a?page=2').readable], ['Fetch https://example.com/docs/a?page=2', true])
+  // What the card would change, shorten or hide is not allowed from it, and the person's name is never on it.
+  const name = HOME.split('/').at(-1)!
+  for (const summary of [
+    `Read ${HOME}/notes/sk-abcdefghijklmnop.txt`, `Read ${HOME}/a/9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928.txt`, 'Read /srv/3Kq9ZpX7vT2mW8sLr4NdY6bHc1JfGa5QeUoI0tRk/x', `Read /mnt${HOME}/a.md`, `Read /Volumes/${name}/a.md`, `Read /tmp/x/-home-${name}-notes/a.md`,
+    'Fetch https://example.com/a?token=blue-kite-42', 'Fetch https://jane:blue-kite@example.com/a', 'Write to jane@example.com', `Read ${'a/'.repeat(2_100)}b`, 'Read ~/notes/a very long na\u2026', ' ',
+  ]) {
+    const one = ask(summary)
+    assert.deepEqual([one.readable, one.turn.allowAtDesk], [false, true], summary.slice(0, 80))
+    assert.match(one.turn.command, /[Rr]eview it on the desk/)
+    assert.doesNotMatch(one.turn.command, new RegExp(`[/-]${name}[/-]|sk-abc|9f8e7d|3Kq9|blue-kite|jane`), summary.slice(0, 80))
+    assert.ok(one.turn.command.length < 400)
+  }
+  // What the desk's own card names beside the sentence is named here too, once.
+  const facts = (...all: [string, string, string?][]) => ({ facts: all.map(([label, value, full]) => ({ label, value, ...(full ? { full } : {}) })) })
+  const lines = (summary: string, over: Partial<Extract<Approval, { type: 'permission' }>>) => { const one = ask(summary, over); return [one.turn.command.split('\n'), one.readable] }
+  assert.deepEqual(lines('files__read', facts(['File path', `${HOME}/notes/plan.md`])), [['files__read', 'File path: ~/notes/plan.md'], true])
+  assert.deepEqual(lines(`Read ${HOME}/a.md`, facts(['File path', `${HOME}/a.md`])), [['Read ~/a.md'], true])
+  assert.deepEqual(lines(`Read ${HOME}/a.mdx`, facts(['File path', `${HOME}/a.md`])), [['Read ~/a.mdx', 'File path: ~/a.md'], true])
+  assert.deepEqual(lines(`Read ${HOME}/a b.md`, facts(['File path', `${HOME}/a`])), [['Read ~/a b.md', 'File path: ~/a'], true])
+  assert.deepEqual(lines('Open the page to read', facts(['Access', 'read'])), [['Open the page to read', 'Access: read'], true])
+  assert.deepEqual(lines('Needs more room', { filesystem: ['/opt/tools', `${HOME}/notes`], network: ['Network access', 'example.com'] }), [['Needs more room', 'Filesystem: /opt/tools', 'Filesystem: ~/notes', 'Network access', 'Network: example.com'], true])
+  assert.deepEqual(lines('Allow access to example.com:443?', { network: ['example.com:443'] }), [['Allow access to example.com:443?'], true])
+  assert.deepEqual(lines('Allow the page?', facts(['Page', 'https://example.com/a', 'https://example.com/a?b=1'])), [['Allow the page?', 'Page: https://example.com/a', '(cut short: review it on the desk)'], false])
+  assert.equal(ask('Needs more room', { filesystem: Array.from({ length: 40 }, (_, at) => `/opt/tools/${at}`) }).readable, false)
+  assert.deepEqual(lines('List files', { cwd: `${HOME}/other` }), [['List files', 'Folder: ~/other'], true])
+  // The sentence beside a command, and a plugin's own, are held to the same.
+  const served = (summary: string) => ask(summary, facts(['Skill', 'orders'], ['Command', `cat ${HOME}/a.md`]))
+  assert.deepEqual([served('Run a command for the skill \u201corders\u201d?').turn.command, served('Run a command for the skill \u201corders\u201d?').readable], ['Run a command for the skill \u201corders\u201d?\nSkill: orders\ncat ~/a.md', true])
+  assert.deepEqual([served(`Serve ${HOME}/site?`).turn.command, served(`Serve ${HOME}/site?`).readable], ['Serve ~/site?\nSkill: orders\ncat ~/a.md', true])
+  assert.equal(served('Serve for jane@example.com?').readable, false)
+  for (const over of [facts(['Build', '42']), {}]) {
+    assert.deepEqual([ask('Upload build 42', { asks: 'action', ...over }).readable, ask(`Upload ${HOME}/a.zip`, { asks: 'action', ...over }).readable, ask('Upload for jane@example.com', { asks: 'action', ...over }).readable, ask(`Upload ${'a word '.repeat(60)}`, { asks: 'action', ...over }).readable], [true, false, false, false])
+  }
 })
 
 test('a phone reads the command a conversation would serve, and can allow that one start', async () => {

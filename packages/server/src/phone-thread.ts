@@ -807,6 +807,63 @@ const shownCommand = (view: ReturnType<typeof commandForApproval>): string => {
   return view.tooLong ? 'This command is too long. Review it on the desk.' : 'Hidden: it may hold a secret. Review it on the desk.'
 }
 
+/** Said under a request that is not all on its card. */
+const CUT_SHORT = '(cut short: review it on the desk)'
+/** The most lines a request's card names things in, and the longest sentence of a plugin's step. */
+const NAMED_LINES = 12, STEP_SAID = 300
+/** What can stand around a path in a sentence, so that a folder's name is never found inside a longer one. */
+const BEFORE_PATH = String.raw`(?:(?<=file://)|(?<![\w.~/\\-]))`, AFTER_PATH = String.raw`(?=$|[/\\\s"'\`”’;|&()<>,:?!]|\.(?:\s|$))`
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const ellipses = (text: string): number => text.split('\u2026').length
+
+/**
+ * One line of what a request is about, with its files and addresses named as a command's card names them: from the
+ * project (`./…`) or the home folder (`~/…`), and as they are elsewhere. A line that would be changed in any other way,
+ * shortened or hidden is not `whole`, and neither is one that came cut, one that says nothing, or one with the name of
+ * the person's own folder left in a path.
+ */
+const namedLine = (text: string, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): { readonly line: string; readonly whole: boolean } => {
+  const placed = ([[cwd, '.', 'g'], [home, '~', 'gi']] as const).reduce((said, [folder, to, flags]) => {
+    const path = folder?.replace(/[\\/]+$/, '')
+    return path ? said.replace(new RegExp(`${BEFORE_PATH}${path.split(/[\\/]/).map(escaped).join(String.raw`[/\\]`)}${AFTER_PATH}`, flags), to) : said
+  }, text.trim())
+  const view = commandForApproval(placed, null, null, hasSecret)
+  const name = home?.split(/[\\/]/).filter(Boolean).at(-1)
+  const named = !!name && new RegExp(String.raw`(?:[/\\~]|-(?:Users|home)-)${escaped(name)}(?![\w.])`, 'i').test(view.text)
+  if (view.whole && !named && placed !== '' && !placed.endsWith('\u2026') && ellipses(view.text) === ellipses(placed) && unwrapPhoneCommand(placed) === placed) return { line: view.text, whole: true }
+  return { line: hasSecret(text) ? shownCommand({ text: '', whole: false }) : scrubStrict(placed, 200), whole: false }
+}
+
+/** Whether a sentence ends in this very path or address. Any other word of a fact is said with its label, since the sentence may mean something else by it. */
+const saysAlready = (sentence: string, value: string): boolean =>
+  /[/\\.:]/.test(value) && new RegExp(String.raw`(?:^|[\s"'\`“‘])${escaped(value)}["'\`”’]?\??$`).test(sentence.trim())
+
+/**
+ * Everything the desk's own card names of a request: its sentence, each fact, the folders, files and sites it reaches,
+ * and the folder it is asked in when that is another one. What the sentence says already is not said twice.
+ */
+const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): { readonly text: string; readonly whole: boolean } => {
+  const { summary, facts = [], filesystem = [], network = [] } = approval
+  const beside = [
+    ...facts.filter(fact => fact.label !== 'Command').map(fact => ({ label: fact.label, value: fact.value, cut: fact.full !== undefined })),
+    ...filesystem.map(value => ({ label: 'Filesystem', value, cut: false })),
+    ...network.map(value => ({ label: value === 'Network access' ? '' : 'Network', value, cut: false })),
+    ...(approval.cwd !== undefined && cwd && approval.cwd !== cwd ? [{ label: 'Folder', value: approval.cwd, cut: false }] : []),
+  ].filter(one => one.cut || !saysAlready(summary, one.value))
+  const said = [namedLine(summary, cwd, home, hasSecret), ...beside.slice(0, NAMED_LINES).map(({ label, value, cut }) => {
+    const one = namedLine(label ? `${label}: ${value}` : value, cwd, home, hasSecret)
+    return { ...one, whole: one.whole && !cut }
+  })]
+  // A command among the facts is a command like any other: screened for secrets, and all of it on the card.
+  const commands = facts.filter(fact => fact.label === 'Command').map(fact => {
+    const view = commandForApproval(fact.value, cwd, home, hasSecret)
+    return { line: shownCommand(view), whole: view.whole && fact.full === undefined }
+  })
+  const all = [...said, ...commands], whole = beside.length <= NAMED_LINES && all.every(one => one.whole)
+  const text = all.map(one => one.line).filter(Boolean).join('\n')
+  return { text: whole || /[Rr]eview it on the desk/.test(text) ? text : [text, CUT_SHORT].filter(Boolean).join('\n'), whole }
+}
+
 /**
  * One pending approval as the phone draws it, and the buttons it may press. Null for an approval a phone cannot
  * answer at all (a structured question), which the thread says in a sentence instead.
@@ -870,7 +927,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     const shown = (text: string): { readonly line: string; readonly whole: boolean } => {
       const said = scrubProjectText(text, cwd ?? '', 200)
       const whole = !hasSecret(text) && said === (cwd ? text.split(`${cwd}/`).join('') : text).trim()
-      return { whole, line: hasSecret(text) ? shownCommand({ text: '', whole: false }) : whole ? said : `${said}\n(cut short: review it on the desk)` }
+      return { whole, line: hasSecret(text) ? shownCommand({ text: '', whole: false }) : whole ? said : `${said}\n${CUT_SHORT}` }
     }
     const says = shown(approval.summary)
     // What it asks for beside the change is said under it: a command is screened as any command is.
@@ -889,28 +946,16 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     highRisk = true
   } else {
     title = approval.asks === 'action' ? 'Approve a step' : 'Change what the agent may do'
-    // A plugin's step carries its facts — what is uploaded, where — under the sentence, as the desk's card shows them.
-    command = approval.asks === 'action' && approval.facts?.length
-      ? scrubTextStrict([scrubStrict(approval.summary, 200), ...approval.facts.map(fact => scrubStrict(`${fact.label}: ${fact.value}`, 120))].join('\n'), 600)
-      : scrub(approval.summary, 300)
-    // Every character of a step's values is seen before it is allowed: one the desk's card cut short, or one this
-    // card would shorten or hide, is decided on the desk, where the whole of it can be opened.
-    if (approval.asks === 'action' && approval.facts?.length) {
-      const lines = approval.facts.map(fact => `${fact.label}: ${fact.value}`)
-      const whole = approval.facts.every(fact => fact.full === undefined) && lines.every(line => scrubStrict(line, 120) === line) &&
-        scrubTextStrict(lines.join('\n'), 600) === lines.join('\n')
-      if (!whole) {
-        readable = false
-        command = `${command}\n(cut short: review it on the desk)`
-      }
-    }
-    // A question about a command the desk would run names it in a fact, not in its sentence. It is a command like any
-    // other: screened for secrets, and allowed only when all of it is on the card.
-    const served = approval.asks === undefined ? approval.facts?.find(fact => fact.label === 'Command') : undefined
-    if (served) {
-      const view = commandForApproval(served.value, cwd, context.home, hasSecret)
-      readable = view.whole && served.full === undefined
-      command = `${scrub(approval.summary, 200)}\n${shownCommand(view)}`
+    if (approval.asks === 'action') {
+      // A plugin's step carries its facts — what is uploaded, where — under the sentence, as the desk's card shows them.
+      // Every character of both is seen before it is allowed: one the desk's card cut short, or one this card would
+      // shorten or hide, is decided on the desk, where the whole of it can be opened.
+      const facts = approval.facts ?? [], lines = facts.map(fact => `${fact.label}: ${fact.value}`), said = approval.summary.trim()
+      command = scrubTextStrict([scrubStrict(said, STEP_SAID), ...lines.map(line => scrubStrict(line, 120))].join('\n'), 600)
+      readable = said !== '' && facts.every(fact => fact.full === undefined) && lines.every(line => scrubStrict(line, 120) === line) && command === [said, ...lines].join('\n')
+      if (!readable) command = `${command}\n${CUT_SHORT}`
+    } else {
+      ({ text: command, whole: readable } = namedRequest(approval, cwd, context.home, hasSecret))
     }
     highRisk = true
   }
