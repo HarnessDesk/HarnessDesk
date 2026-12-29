@@ -16695,6 +16695,16 @@ export class Host {
     return (quietSince === undefined ? rest : { ...rest, quietSince }) as T
   }
 
+  /** What a conversation was last set to, for a window that reads it before its agent has said. */
+  #withLastOn<T extends Session | SessionSummary>(native: T): T {
+    const { lastOn: previous, ...rest } = native as T & Pick<Session, 'lastOn'>
+    const kept = 'turns' in native && !(native as Session).options ? this.#lastPicks.of(native.runtime, native.id) : null
+    const named = (kind: string): string | undefined => Object.entries(kept?.categories ?? {}).flatMap(([id, category]) => category === kind ? [kept!.labels[id] ?? kept!.picks[id]!] : [])[0]
+    const model = named('model'), effort = named('thought_level'), permission = named('mode')
+    if (!model && !effort && !permission) return previous ? rest as unknown as T : native
+    return { ...native, lastOn: { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(permission ? { permission } : {}) } }
+  }
+
   #withTestCommit<T extends Session | SessionSummary>(native: T): T {
     const test = this.#sessionIndex.testCheckout(native.runtime, native.id)
     if (test) return { ...native, testCommit: { hash: test.hash, subject: test.subject } }
@@ -16719,7 +16729,7 @@ export class Host {
   }
 
   #conversationProjection<T extends Session | SessionSummary>(native: T): T {
-    native = this.#withArchivedFact(this.#withQuietFact(this.#withTestCommit(native)))
+    native = this.#withLastOn(this.#withArchivedFact(this.#withQuietFact(this.#withTestCommit(native))))
     const conversation = this.#sessionIndex.conversations.read({ runtime: native.runtime, sessionId: native.id })
     if (!conversation) {
       native = this.#withIndexedTitle(native)

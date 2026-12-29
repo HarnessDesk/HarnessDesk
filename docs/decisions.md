@@ -10271,7 +10271,13 @@ asks the host for it (`session/grant`), and when the host says that the
 conversation may be limited it offers the switch, and its line says what the
 message box says: "Access · Auto", the word of the agent's own permission
 setting, or a saved preset's name. Only where the agent names no level does it
-read "Access · No extra limits".
+read "Access · No extra limits". Before the agent has started nothing is known of
+its setting, and unknown is not unlimited: after a restart, and in a chat left
+alone a while, the line said "No extra limits" over an agent held to its
+workspace (2026-12-29). Until the agent has said its options the line says what
+the desk kept of them, or "Access" alone, and the model button says the model and
+effort the last turn ran on (`Session.lastOn`, laid on by the host in
+`#withLastOn`). Those are words only: nothing is set by them.
 It said "No limits" until a tester read it beside a composer chip saying
 "Workspace write" for the same conversation and took one for a contradiction
 of the other (2026-12-15), then "No extra limits", which was still a second

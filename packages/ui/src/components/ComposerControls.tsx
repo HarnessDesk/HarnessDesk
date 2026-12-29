@@ -767,6 +767,7 @@ export const PermissionControl = () => {
   const key = useSessionKey()
   const runtime = useRuntime()?.id
   const snapshot = useSnapshot()
+  const lastOn = useActiveSession()?.lastOn
   const { ref, folded, tight, fitted } = useNarrowToolbar('permissions')
   const all = useComposerOptions()
   const slots = optionsBySlot(all)
@@ -779,7 +780,7 @@ export const PermissionControl = () => {
     return (
       <OptionTrack name="permissions" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label="Permissions" reason={all ? 'This runtime has no permission setting' : NOT_REPORTED} narrow={folded} tight={tight}>
+          <MissingOptionControl stale={stale} label={lastOn?.permission ?? 'Permissions'} reason={all ? 'This runtime has no permission setting' : NOT_REPORTED} narrow={folded} tight={tight}>
             <ShieldIcon size={13} />
           </MissingOptionControl>
         </InToolbar>
@@ -1099,7 +1100,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
     return (
       <OptionTrack name="model" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label={session?.settings?.model || 'Model'} reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={false} tight={false}>
+          <MissingOptionControl stale={stale} label={session?.lastOn?.model ? [session.lastOn.model, session.lastOn.effort].filter(Boolean).join(' ') : session?.settings?.model || 'Model'} reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={false} tight={false}>
             {!folded && <ModelIcon size={13} />}
           </MissingOptionControl>
         </InToolbar>

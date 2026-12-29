@@ -420,6 +420,17 @@ it('keeps its own words where the message box has none to give', async () => {
   expect(fold()!.textContent).toBe('Access · No extra limits')
 })
 
+it('claims nothing of an agent that has not said what it is set to, and says what was kept where there is something', async () => {
+  const { fold, render, session, open, switchOf } = await mount(view())
+  const { options: _unsaid, ...before } = session
+  await render(before)
+  expect(fold()!.textContent).toBe('Access')
+  await open()
+  expect(switchOf('Limit what this conversation may change')).not.toBeNull()
+  await render({ ...before, lastOn: { permission: 'Workspace write' } })
+  expect(fold()!.textContent).toBe('Access · Workspace write')
+})
+
 it('still says what the host limits, where it limits something', async () => {
   const { fold } = await mount(view({ grant: { ...NO_LIMITS, write: ['/w'] }, source: 'person' }), { options: [levels('auto')] })
   expect(fold()!.textContent).toBe('Access · Can change files in one folder')
