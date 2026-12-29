@@ -94,6 +94,30 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   taken, and the phone is told to look before sending again, now and after a
   restart. So is any failure after the words have gone.
 
+## A press that comes too late
+
+What a person presses is for what they saw. By the time it reaches the desk
+the turn may be over and the next one running, or the agent may have stopped
+waiting. The desk compares once more at the last moment before the agent is
+told, and does nothing else in place of what is gone.
+
+- **A turn has a name.** While one runs, `workspace/thread/read` has `turn`.
+  Send it back with `workspace/stop` and `workspace/session/steer`. It is the
+  desk's own name for that turn, not the agent's id for it.
+  - A Stop for a turn that is over answers `{ "ended": true }`. The turn that
+    runs now goes on, what waits is not held, and the browser and the computer
+    stay with the new turn.
+  - Words for a turn that is over are refused as `notRunning` and go into no
+    other turn. The device keeps them, and their key is free.
+  - Without `turn` both do what they did before: they act on what runs.
+- **A request that ran out is not answered.** `workspace/approval/decide`
+  answers `{ "expired": true }` when the agent had stopped waiting, before the
+  answer came or while it was on its way. Nothing was allowed and nothing was
+  declined, and the conversation shows no answer. With a reason,
+  `unsentReason` is there too, so the words are kept. A request that somebody
+  answered elsewhere is refused in words, "That request is not waiting any
+  more.", and a question that ran out on the way is refused the same way.
+
 ## Continue in a copy
 
 When an ordinary reply (`workspace/session/send`) hits another app's writer

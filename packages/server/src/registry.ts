@@ -1088,6 +1088,14 @@ export class SessionRegistry {
     return this.#expiredApprovals.has(JSON.stringify([runtime, id, approval]))
   }
 
+  /** The requests of a conversation that its agent stopped waiting on, of those remembered. */
+  expiredApprovals(runtime: RuntimeId, id: SessionId): readonly string[] {
+    return [...this.#expiredApprovals].flatMap(one => {
+      const [from, conversation, approval] = JSON.parse(one) as [string, string, string]
+      return from === String(runtime) && conversation === String(id) ? [approval] : []
+    })
+  }
+
   hasApproval(runtime: RuntimeId, id: SessionId, approval: ApprovalId): boolean {
     return this.get(runtime, id)?.approvals.has(String(approval)) ?? false
   }

@@ -133,6 +133,7 @@ import {
   type RuntimeInboxEntry,
   type Session,
   type Turn,
+  type TurnId,
   type SessionQueue,
   type PersonNotice,
   type SessionId,
@@ -12510,15 +12511,20 @@ export class AppStore {
     }
   }
 
-  /** A caller recovering the message can keep its failure beside that draft. */
+  /**
+   * A caller recovering the message can keep its failure beside that draft.
+   * `turn` is the one the person saw: once it is over, the words are refused
+   * rather than added to another.
+   */
   async steer(
     input: readonly UserContent[],
     key = this.#snapshot.activeSessionKey,
     onFailure?: (message: string, refused: boolean) => void,
+    turn?: TurnId,
   ): Promise<boolean> {
     if (!key) return false
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/steer', { ...address(key), input }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/steer', { ...address(key), input, ...(turn === undefined ? {} : { turn }) }))
       return true
     } catch (error) {
       // Only a reply from the host confirms a refusal. A dropped connection
@@ -12533,12 +12539,16 @@ export class AppStore {
    * Asks the agent to stop the turn. Says whether the request was accepted —
    * not whether the turn has ended — so a caller holding a Stopping state can
    * give Stop back at once when it was refused; the refusal itself is shown here.
+   * `turn` is the one the person saw: once it is over nothing is stopped, and
+   * the Stop given back is for whatever runs then.
    */
-  async interrupt(key = this.#snapshot.activeSessionKey): Promise<boolean> {
+  async interrupt(key = this.#snapshot.activeSessionKey, turn?: TurnId): Promise<boolean> {
     if (!key) return false
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/interrupt', address(key)))
-      return true
+      const late = await this.#withTranscriptOwner(key, () => this.transport.request('turn/interrupt', { ...address(key), ...(turn === undefined ? {} : { turn }) }))
+      if (!late?.ended) return true
+      this.resultNotice('info', 'That turn had already ended.')
+      return false
     } catch (error) {
       this.resultNotice('warning', describe(error))
       return false

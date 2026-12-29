@@ -50,6 +50,9 @@ export const steerRejection = (error: unknown): 'ended' | { readonly refused: st
   return agentRefused(error) ? { refused: why } : null
 }
 
+/** What the desk says for the agent when the turn that words were for is over before they are handed on. */
+export const turnOver = (): Error => new Error('The turn ended before it could take the message.')
+
 /** Whether an error is the agent's own answer to the request, so that it did not do it (see `steerRejection`). */
 export const agentRefused = (error: unknown): boolean => {
   const answered = error as { readonly code?: unknown; readonly rpcCode?: unknown; readonly exitCode?: unknown } | null

@@ -822,11 +822,27 @@ describe('the composer while a turn is running', () => {
 })
 
 describe('stopping a running turn', () => {
+  it('stops, and adds words to, the turn on the screen', async () => {
+    mount({ busy: true, steer: true })
+    type('Not that file')
+    await act(async () => { enter({ meta: true }); await Promise.resolve() })
+    expect(calls.steer).toHaveBeenCalledWith([{ type: 'text', text: 'Not that file' }], KEY, expect.any(Function), 't1')
+    // The next turn takes its place: a Stop pressed from now on is for that one.
+    act(() => {
+      const [one] = [...mountedSnapshot.sessions.values()]
+      const next = { ...one!, turns: [{ ...one!.turns[0]!, status: 'completed' }, { ...one!.turns[0]!, id: 't2' }] } as unknown as Session
+      mountedSnapshot = { ...mountedSnapshot, sessions: new Map([[KEY, next]]) }
+      mountedListeners.forEach((listener) => listener())
+    })
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't2')
+  })
+
   it('stops on Escape from the composer, and keeps what was typed', () => {
     mount({ busy: true })
     type('half a thought')
     act(() => { textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-    expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
     expect(textarea().value).toBe('half a thought')
   })
 
@@ -893,7 +909,7 @@ describe('stopping a running turn', () => {
     const stop = container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')
     expect(stop?.disabled).toBe(false)
     act(() => stop!.click())
-    expect(calls.interrupt).toHaveBeenLastCalledWith(other)
+    expect(calls.interrupt).toHaveBeenLastCalledWith(other, 't1')
     // Back on the first, still waiting on its host: still Stopping.
     act(() => {
       mountedSnapshot = { ...mountedSnapshot, activeSessionKey: KEY }
@@ -967,7 +983,7 @@ describe('stopping a running turn', () => {
       act(() => { button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })) })
       expect(calls.interrupt).not.toHaveBeenCalled()
       act(() => { button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
-      expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+      expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
     } finally {
       clock.mockRestore()
     }
@@ -1080,7 +1096,7 @@ describe('the composer when the turn is over and its sub-agents are not', () => 
     // Nothing typed: the corner is Stop's alone, as beside a running turn.
     expect(container.querySelector('[aria-label="Send"]')).toBeNull()
     act(() => button!.click())
-    expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, undefined)
     expect(calls.send).not.toHaveBeenCalled()
     expect(calls.queue).not.toHaveBeenCalled()
   })
@@ -1115,7 +1131,7 @@ describe('the composer when the turn is over and background work is not', () => 
   it('stops the turn while background work is also running', () => {
     mount({ busy: true, tasks: [running('t1')] })
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
-    expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
     expect(calls.stopTasks).not.toHaveBeenCalled()
   })
 })
@@ -1292,7 +1308,7 @@ it('a wrapped Seat cannot type, send or queue while a turn runs, but can still s
  expect(button!.parentElement!.children).toHaveLength(1)
  act(()=>button!.click())
  expect(calls.interrupt).toHaveBeenCalledTimes(1)
- expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+ expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
  expect(calls.send).not.toHaveBeenCalled()
  expect(calls.queue).not.toHaveBeenCalled()
  expect(calls.steer).not.toHaveBeenCalled()

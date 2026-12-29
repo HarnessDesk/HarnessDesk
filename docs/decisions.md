@@ -13560,3 +13560,15 @@ Wrapping archives the members, and Archive takes their clean worktrees and keeps
 - **What this costs.** Unarchiving a member whose branch went opens in the main checkout with the line it always had for a missing branch. Every commit is on the branch it was merged into.
 - **Limits.** A squash or rebase merge leaves commits Git does not find on the destination, so those branches stay. A desk stopped between the wrap and the last background removal leaves the empty folder. A lane's ports stay reserved until released in Settings, as before. A checkout locks no branch, so one that another program makes in the instant between the check for it and Git's `commit` is not seen; `git branch -d` has the same instant. Git older than 2.27 cannot prepare a change, and every branch stays.
 - **Rejected:** Archive's own “also delete its branch” for wraps. It measures against the main checkout's branch, which need not be where the change went, and it is a person's setting for their conversations.
+
+## A press is for what the person saw — 2026-12-29
+
+A person pressed Stop on a phone. In the second it took to arrive the turn ended and the next waiting reply began, so the desk stopped that one and held the rest. The window had the same gap, only shorter. Words added to a turn could join the one after it. An Allow for a request the agent had stopped waiting on read as given.
+
+- **The press names its target, and the desk looks last.** The thread names the turn that runs, and Stop and added words carry that name back. The desk compares it as the call comes in and once more right before the agent is told, with nothing waited for in between, since the turn can change while a call waits for its conversation. A Stop that is late touches nothing: not the queue, not the browser, not the computer.
+- **Late is an answer, not an error.** Stop answers that the turn had ended. Words come back to the person who wrote them. A request that ran out answers `expired`, which is neither yes nor no, and nothing in the conversation says it was answered.
+- **Optional in both directions.** A phone sends a name only when the desk gave one, and without one every call does what it did. The Lead, a Team and a Stop for several conversations at once name no turn: they mean whatever runs.
+- **The desk's own name for a turn.** A phone is not sent the agent's id for it, as it is not sent the agent's id for a request.
+- **Rejected:** a time limit on a press ("older than ten seconds is late"). A slow link would lose a Stop that was right, and a quick turn would still be hit by one that was wrong.
+
+**The rule:** a control that acts on something that can be replaced sends which one it was for, and the desk does nothing when that one is gone.

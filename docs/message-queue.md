@@ -43,6 +43,7 @@ real keystrokes and mouse clicks.
 | The turn finishes **cleanly** | The head of the queue goes out as **its own turn**, and is answered ✓ |
 | Several are waiting | One per turn, in the order typed — never merged ✓ |
 | The turn is **stopped** | The queue **holds**. If a reply is already with the agent and its turn has not appeared, Stop asks you to try again once it starts. |
+| **Stop** comes just after its turn ended | Nothing is stopped and nothing is held: the next message is already being answered. The window says *That turn had already ended.*, and Stop is there for the turn that runs now. **Add to this turn** goes by the same rule: the words come back and join no other turn |
 | The turn **fails** — a limit, a crash | The same hold, carrying the backend's own reason |
 | A message sent **straight out** is refused | Replies queued behind it are held with the agent's reason until you let them go. Replies that were already waiting before it still go, each at its usual time. |
 | A queued send begins but its confirmation is lost | A Lead follow-up leaves the queue. The conversation keeps its words and attachment names so you can check before sending it again. The chat waits for you, and any other queued messages stay held. Your own message goes back into the held queue. |

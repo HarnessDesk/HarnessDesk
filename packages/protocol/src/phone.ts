@@ -1103,6 +1103,11 @@ export interface PhoneWorkThread {
   readonly project?: string
   readonly agent: PhoneAgentLabel
   readonly status: 'done' | 'running' | 'asksYou'
+  /**
+   * The turn that runs now, by a name of the desk's own: sent back with a Stop or with words for the turn, so that one
+   * that comes too late reaches no other turn. Left out while none runs, and by a desk older than this field.
+   */
+  readonly turn?: string
   readonly turns: readonly PhoneWorkTurn[]
   /**
    * The session's permission controls as the desk's composer shows them under its Permissions chip, with their current

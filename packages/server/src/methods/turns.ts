@@ -3,8 +3,11 @@ import { isDueQueued, recordDeskInput, approvalId as makeApprovalId, sessionId a
 
 import type { AgentSession, HostParams, HostResult, TurnId } from '@harnessdesk/protocol'
 import { sendFirst } from '../failed-starts.js'
+import { steerRejection, turnOver } from '../phone-acts.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { leaveArchiveToSend } from './sessions.js'
+
+const WORDS_TOO_LATE = 'That turn has ended. Your words were not added.'
 
 /**
  * A typed answer names a question of the pending card that takes one. The
@@ -88,11 +91,14 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
 /**
  * A stop from the window is the person's; the Lead stops through lead/chat/stop and never reaches this. The record is
  * taken right before the interrupt, never waited on, and taken back if the interrupt fails.
+ *
+ * With `expected` it is for that turn: when it is over nothing is stopped or held, and the answer is false. Nothing is
+ * waited for between that look and the interrupt. `alone` refuses it while another turn runs beside it.
  */
-export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/interrupt'>, expected?: TurnId): Promise<void> {
+export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/interrupt'>, expected?: TurnId, alone = true): Promise<boolean> {
   const record = expected === undefined ? undefined : ctx.registry.get(params.runtime, params.sessionId)
-  if (expected !== undefined && (!record?.live || !record.running.has(expected))) return
-  if (record && record.running.size !== 1) {
+  if (expected !== undefined && (!record?.live || !record.running.has(expected))) return false
+  if (record && alone && record.running.size !== 1) {
     throw Object.assign(new Error('More than one turn is active in this conversation. Open it in the app to stop it.'), { wireCode: 'refused' })
   }
   // A stop aimed at one turn is always the person's own. Without one, Send now may be making room, so its caller says.
@@ -107,6 +113,7 @@ export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/in
     try { if (typeof undo === 'function') undo() } catch { /* As above. */ }
     throw error
   }
+  return true
 }
 
 /** Ends one background task, whoever runs it: the desk's own server, a plugin's job or the agent. Whether it stopped. */
@@ -138,14 +145,25 @@ export const turnMethods = {
   },
 
   'turn/steer': async (ctx, params) => {
-    const input = recordDeskInput(params.input)
-    await ctx.sessions.dispatch(params, live => params.relayed === true
-      ? live.steer(input, { relayed: true })
-      : ctx.flows.withPersonSteer(params.runtime, params.sessionId, input, joinOnly => live.steer(input, joinOnly ? { joinOnly } : undefined)))
+    const input = recordDeskInput(params.input), turn = params.turn as TurnId | undefined
+    try {
+      await ctx.sessions.dispatch(params, live => params.relayed === true
+        ? live.steer(input, { relayed: true })
+        : ctx.flows.withPersonSteer(params.runtime, params.sessionId, input, joinOnly => {
+          // Looked at right before the words go: the turn can end while they wait for their place.
+          if (turn !== undefined && !ctx.registry.get(params.runtime, params.sessionId)?.running.has(turn)) throw turnOver()
+          return live.steer(input, joinOnly || turn !== undefined ? { joinOnly: true } : undefined)
+        }))
+    } catch (error) {
+      if (turn !== undefined && steerRejection(error) === 'ended') throw Object.assign(new Error(WORDS_TOO_LATE), { wireCode: 'notRunning' })
+      throw error
+    }
     return null
   },
 
   'turn/interrupt': async (ctx, params) => {
+    // For the turn the person saw: once that one is over, what runs now goes on and what waits is not held.
+    if (params.turn !== undefined) return await stopAsPerson(ctx, params, params.turn as TurnId, false) ? null : { ended: true }
     // The person's own Stop holds the queue, even a message that was to go next (a refusal's reason, say).
     const record = ctx.registry.get(params.runtime, params.sessionId)
     if (record) ctx.queue.stopHolds(record)
@@ -201,7 +219,7 @@ export const turnMethods = {
     const runtime = ctx.runtimes.resolve(params)
     await ctx.queue.sendQueuedNow(record, params.id, {
       steer: ctx.runtimes.infoOf(runtime).capabilities.steer,
-      stop: () => stopAsPerson(ctx, params),
+      stop: async () => { await stopAsPerson(ctx, params) },
       admitted: () => ctx.registry.releaseHolds(record, params.id),
     })
     return null
