@@ -23,6 +23,24 @@ In New session on a phone or in a browser, an agent that was not the default and
 
 **The rule:** a device is shown for an agent only what that agent said for this start, and a pick from it is judged against that same agent.
 
+## A line of code on a phone is the file's own, or says what is hidden — 2026-12-29
+
+A Team's Changes showed `from 'seats.js'` where the file says `from '/src/seats.js'`. A change was cleaned as prose is: a path was cut to its last name, a value after `token =` became `…`, trailing space went. What a person reads there they approve or send back.
+
+- **Every character, or a mark.** `packages/server/src/phone-code.ts` finds the parts to keep back in the line as it is written and puts `‹hidden here›` in their place. Nothing else is touched, so two lines that differ in the file differ on the phone.
+- **The mark is words, in the line.** An older phone or page shows it without knowing of it, and it is not `…`, which code can hold. `hidden` on the file lets a newer one say it above the lines too, with where all of it can be read.
+- **What is kept back is what was before**: keys, secret values, sign-ins in links, addresses, folders of this computer. A path is one of those where it is written as a home folder is (`/Users/<name>/…`), or where its first folder is on this computer and not a system's own. `/src/…`, `/api/…` and `/usr/bin/env` stay.
+- **A program's names are not its secrets.** `token = await getToken()` stays; a string or a number written out after such a name is hidden, also after an arrow (`'password' => '…'`). In a settings file, a comment or a string, a bare word is the value.
+- **A character nobody sees is written out.** One that turns the order of a line, or has no width, stands there by its number (`‹U+202E›`) and counts as hidden, so a line reads as it runs. One that joins two pictures into one stays.
+- **What a test, a lock file and a pinned action say is no secret**: a value of three characters or fewer, an address at `example.com`, `example.org`, `.test` or `.invalid`, a `sha512-…` digest, and a commit after `@`, `rev:` or `"version":`. An edit of these is answered from the phone.
+- **A turn's own changes are kept back as a checkout's are.** A file that holds credentials has its name and counts, a hunk with a secret in it is left out, and the file carries `hidden`.
+- **A request with a hidden part is answered at the desk**, as a command with one is, and so is one of a file that holds credentials. That counts all of the change, not only the lines the card has room for: past 400 lines of a file, or 1,500 in all, it is not read for a device and is answered at the desk too.
+- **The first folders of this computer are listed once a minute**, for the whole desk, not asked about path by path. On a Mac, `/home` is not asked at all unless the person's own home is there: it answers from the network. A folder that cannot be listed is taken for one that is there.
+- **Where it is not sure, it hides, and says so.** `min(8, 'Too short')` after `password:` loses its words. A mark too many sends a person to the computer; one too few shows a secret, and none at all is what this ends.
+- **Output of a command keeps the older rule.** It is not what is approved.
+
+**The rule:** text of a file goes to a device through `codeLines`, never through `scrub…`, and what it takes out leaves its mark.
+
 ## A chat keeps what was chosen for it, and its name is what the next message runs on — 2026-12-29
 
 A chat started on a small model was named as a larger one about twenty minutes later, in the window and on the phone, though nobody had changed anything. The message itself still ran on the chosen model. Looking for the cause found a second fault that was real: after the app started again, a chat could come back with wider permissions than it was left with.
