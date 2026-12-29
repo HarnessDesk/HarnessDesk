@@ -11,9 +11,11 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
+import { CodexRuntime } from '@harnessdesk/adapter-codex'
 import type { AgentEvent, Session, SessionId } from '@harnessdesk/protocol'
 import { Host, Logger, StateStore, serve, type HostOptions } from '../src/index.js'
-import { Client } from './fixtures/harness.js'
+import { Client, halt, start, stop } from './fixtures/harness.js'
+import { tempDir } from './scratch.js'
 
 const PEER = fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/fake-acp-agent.mjs', import.meta.url))
 const until = async (what: string, ready: () => boolean | Promise<boolean>): Promise<void> => {
@@ -228,4 +230,60 @@ test('a mode the agent ranks nowhere is asked about, both ways, and a chat left 
   assert.deepEqual(await back('auto_edit', 'plan'), { read: 'plan', refusal: null, ran: 'plan' })
   // Going to it counts as not wider: a chat left planning comes back planning.
   assert.deepEqual(await back('plan', 'auto_edit'), { read: 'plan', refusal: null, ran: 'plan' })
+})
+
+test('a refresh that replaces the agent keeps every pick of a chat that was open', async (t) => {
+  const at = await desk(t)
+  const chat = await chosen(at)
+  // Chosen after the last message, and nothing the desk writes to its file.
+  await at.client.call('session/options/set', { ...chat, optionId: 'voice', value: 'pirate' })
+  const answer = await at.client.call('runtime/refreshCatalog', { runtime: at.runtime.info.id }) as { refreshed: boolean; reason?: string }
+  assert.equal(answer.refreshed, true, answer.reason ?? '')
+  assert.equal(at.record(chat.sessionId)?.live ?? null, null, 'the handle went with the old process')
+  await at.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
+  await until('the second message', async () => (await at.ran()).length === 2)
+  const ran = (await at.ran()).at(-1)!
+  assert.deepEqual({ model: ran.model, mode: ran.mode, effort: ran.options['ponder'], voice: ran.options['voice'] }, { model: 'large', mode: 'terse', effort: 'long', voice: 'pirate' })
+})
+
+test('a message that waited does not pass a hold that only a typed message was told of', async (t) => {
+  const { second, chat } = await heldAfterRestart(t)
+  await assert.rejects(second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] }), (error: Error) => PERMISSION_HELD.test(error.message))
+  // A message timed for a moment later comes due by itself: nobody has said the chat may go on as it stands.
+  const { queuedId } = await second.client.call('turn/queue', { ...chat, input: [{ type: 'text', text: 'later' }], sendAt: Date.now() + 150 }) as { queuedId: string }
+  await until('the queue to say why it waits', () => /send the waiting message to go on as it is/.test(second.record(chat.sessionId)?.queue.reason ?? ''))
+  assert.equal((await second.ran()).length, 1, 'nothing ran under the wider permission unseen')
+  assert.ok(second.record(chat.sessionId)!.queue.messages.some(message => message.id === queuedId), 'and the message is still there')
+  // Sending it from where it waits is the person's word.
+  await second.client.call('turn/queue/now', { ...chat, id: queuedId })
+  await until('the waiting message', async () => (await second.ran()).length === 2)
+})
+
+const CODEX = fileURLToPath(new URL('../../../adapter-codex/test/fixtures/fake-codex.mjs', import.meta.url))
+test('a chat whose agent keeps permissions of its own comes back no wider than it was left', async (t) => {
+  const home = tempDir('hd-kept-codex-')
+  // After the restart the scripted agent answers a resumed thread from its configuration, not from the thread.
+  const codex = (env: Record<string, string> = {}) => new CodexRuntime({ binaryPath: CODEX, codexHome: join(home, 'codex'), env: { HARNESSDESK_CODEX_PROCESS_GROUP: 'kept', ...env } })
+  let rig = await start({ catalogRefreshMs: 0 }, home)
+  t.after(() => stop(rig))
+  let runtime = codex()
+  rig.host.register(runtime)
+  await rig.host.call('workspace/open', { path: home })
+  const left = async (picks: Record<string, string>) => {
+    const session = await rig.host.call('session/create', { runtime: runtime.info.id, options: { cwd: home } })
+    const at = { runtime: session.runtime, sessionId: session.id }
+    for (const [optionId, pick] of Object.entries(picks)) await rig.host.call('session/options/set', { ...at, optionId, value: pick })
+    await rig.host.call('turn/send', { ...at, input: [{ type: 'text', text: 'hello' }] })
+    await until('the reply', () => rig.host.registry.get(at.runtime, at.sessionId)?.session.turns.at(-1)?.status === 'completed')
+    return at
+  }
+  const careful = await left({ approvals: 'untrusted' }), wide = await left({ approvals: 'never' }), planning = await left({ mode: 'plan' })
+  await halt(rig)
+  rig = await start({ catalogRefreshMs: 0 }, home)
+  runtime = codex({ FAKE_CODEX_RESUME_FROM_CONFIG: '1' })
+  rig.host.register(runtime)
+  const back = async (at: typeof careful, id: string) => value(await rig.host.call('session/resume', at) as Session, id)
+  assert.equal(await back(careful, 'approvals'), 'untrusted', 'left more careful than the agent brings it back: put back')
+  assert.equal(await back(wide, 'approvals'), 'on-request', 'left wider: it stays as careful as it came back')
+  assert.equal(await back(planning, 'mode'), 'plan', 'left planning: it comes back planning')
 })

@@ -23,6 +23,22 @@ In New session on a phone or in a browser, an agent that was not the default and
 
 **The rule:** a device is shown for an agent only what that agent said for this start, and a pick from it is judged against that same agent.
 
+## A chat keeps what was chosen for it, and its name is what the next message runs on — 2026-12-29
+
+A chat started on a small model was named as a larger one about twenty minutes later, in the window and on the phone, though nobody had changed anything. The message itself still ran on the chosen model. Looking for the cause found a second fault that was real: after the app started again, a chat could come back with wider permissions than it was left with.
+
+**The name.** After ten quiet minutes the desk lets a chat's handle go and holds its picks. Reading the chat then loads it in its agent again, and a load answers with the agent's own: its default, a model named in its own settings, the model of the last answer. `session/read` repeated that answer and wrote it over the record. A read of a chat nobody holds open is now laid over with what the next open will put back (`withKeptPicks`, `packages/server/src/kept-picks.ts`), so the name is what the next message runs on. Where the desk keeps nothing for a chat, the agent's answer stands: the next open would get the same one. An effort that cannot be known until the agent is on the kept model is left out, not guessed.
+
+**What is kept.** `session-picks.json` held the model and effort a turn started on. It now also holds every permission list of the agent's own (a mode, a sandbox, who approves), and is written when a control is set and when a turn ends, not only when one starts. A handle lost to a refresh that replaces the agent's process, and a Team seat that rests, hold their picks as a quiet chat does.
+
+**Permissions are never put back wider.** In the same run of the app the desk's hold is the newest word, and is put back as it was. After a restart it is not: the agent may have been made more careful in its own window meanwhile. So a permission from the file is judged against what the agent brought the chat back on (`widening`), with three answers. Wider: it stays as careful as it came back. Not wider: it is put back, without a question. Cannot be told: nothing is put back. Leaving a planning mode is wider and going to it is not; then the adapter's order from careful to wide, where both values are in it; then the marks on the choices, where they differ. Equal marks and no order is "cannot be told", never "not wider". The desk's own Approvals has no other writer and comes back as it was left.
+
+**A permission that had no place stops the next message once.** Where a kept permission cannot be put back, or cannot be told, the next message is refused with both names and the chat reads as the agent brought it back. The hold ends when the person chooses that control, or sends again the same way: a typed message after a typed one, a waiting message sent from where it waits. A message that comes due by itself is not the person's word. While the hold stands the file keeps the permission the chat was left on, so quitting cannot make the agent's own the remembered one. A Team's seat is told in its own chat and not stopped, as no message of a person's would meet the hold there.
+
+**Not done.** A model the agent no longer offers is said in the chat and the message goes on the agent's model, as before. On/off permission switches are not kept in the file. What the real Codex brings back for a resumed thread was not run; the scripted one was made to answer from its configuration, and the desk no longer depends on the answer.
+
+Rule: a name, an effort or a permission shown for a chat is what its next message runs under, or it is not shown; and nothing the desk remembers may widen what an agent brought back.
+
 ## A role nobody chose a model for starts as a new conversation would — 2026-12-28
 
 New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.

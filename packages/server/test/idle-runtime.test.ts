@@ -1453,3 +1453,16 @@ test('an abandoned-card Seat that never took a prompt keeps its conversation, wh
   await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Carry on' }] })
   assert.ok(d.runtime.prompted.has(String(d.record.session.id)), 'a send after the abandon still reaches the conversation')
 })
+
+test('a Seat that rested comes back on the picks its conversation had (D118)', async (t) => {
+  const d = await seated(t)
+  // Set in the conversation itself, as a choice made inside the agent is: nothing of it is in the desk's file.
+  await d.record.live!.setOption('model', 'fake-2')
+  await d.finish()
+  await until(() => d.record.live === null)
+  // The agent comes back with a handle of its own making, as after its process was stopped.
+  d.runtime.sessions.delete(d.seat.session.sessionId as never)
+  await d.host.call('team/post', { room: d.goal.id, text: 'Follow up.' })
+  await until(() => d.record.live !== null)
+  assert.equal(d.record.live!.options().find(option => option.id === 'model')?.currentValue, 'fake-2')
+})
