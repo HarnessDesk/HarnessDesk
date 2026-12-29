@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { makeRepo } from './fixtures/evidence-desk.js'
 import { readChecks } from '../src/evidence/checks-file.js'
 import { readLeadEvidence } from '../src/lead/assembly.js'
@@ -236,7 +236,8 @@ const waitingRig = async (over: { configured?: boolean } = {}) => {
   const said: string[] = []
   let sends: readonly { key: string }[] = [], reply: ((value: unknown) => void) | null = null
   const list = () => LeadWaitingMessages.open(file, id => sends.some(send => send.key === id), () => 100)
-  const s = await rig({ configured: true, ...over, controls: { waiting: list(), stopEffects: async () => {}, stopRequest: async () => { reply?.({ status: 'cancelled', text: '' }); reply = null } },
+  const live = list()
+  const s = await rig({ configured: true, ...over, controls: { waiting: live, stopEffects: async () => {}, stopRequest: async () => { reply?.({ status: 'cancelled', text: '' }); reply = null } },
     service: { async send(value: any) {
       const messages = value.messages.filter((turn: any) => turn.role === 'user')
       said.push(turnText(messages.at(-1)))
@@ -245,7 +246,7 @@ const waitingRig = async (over: { configured?: boolean } = {}) => {
   sends = s.journal.state.sends
   const until = async (met: () => boolean | Promise<boolean>) => { for (let i = 0; i < 400 && !await met(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(await met()) }
   const waiting = async () => (await s.call('lead/thread/read')).waiting as LeadWindowProjection['waiting']
-  return { ...s, said, until, waiting, file,
+  return { ...s, said, until, waiting, file, live,
     list: () => { sends = s.journal.state.sends; return list() },
     send: (id: string, text: string, queue = true) => s.call('lead/thread/send', { idempotencyKey: id, text, ...(queue ? { queue: true } : {}) }),
     change: (input: LeadWaitingChange) => s.call('lead/thread/waiting', input),
@@ -354,6 +355,77 @@ test('what waits is there after a quit, held, and never sent twice', async () =>
   assert.deepEqual(s.list().messages, [])
   await writeFile(s.file, before)
   assert.deepEqual(s.list().messages, [], 'a quit between the two writes leaves it in both')
+  s.finish(); await s.controls.idle()
+})
+
+const startAsk = { question: 'Start the fix?', options: [{ id: 'start', label: 'Start it' }, { id: 'later', label: 'Not now' }], recommended: 'start' }
+for (const [name, words, end] of [
+  ['a question with options', 'start it', async s => { s.finish({ status: 'completed', text: 'I can start it.', ask: startAsk }) }],
+  ['a plain question', 'ok, go ahead', async s => { s.finish({ status: 'completed', text: 'I found it.\n\nShall I start?' }) }],
+  ['a question and then more words', 'ok, go ahead', async s => { s.finish({ status: 'completed', text: 'Shall I start? The other chat is still running.' }) }],
+  ['a plan to decide', 'ok, go ahead', async s => { await s.journal.offerCard(plan); s.finish() }],
+] as readonly (readonly [string, string, (s: Awaited<ReturnType<typeof waitingRig>>) => Promise<void>])[]) test(`words that waited are no answer to what the Lead asked after them: ${name}`, async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', words); await s.send('three', 'Third')
+  await end(s); await s.controls.idle()
+  assert.deepEqual(s.persons(), ['First'])
+  assert.equal((await s.waiting())?.held, 'question')
+  // The person has read it by now: what they press is their word.
+  await s.change({ action: 'continue' }); await s.asked(2)
+  assert.deepEqual(s.persons(), ['First', words])
+  s.finish(); await s.asked(3); s.finish(); await s.controls.idle()
+  assert.deepEqual(s.persons(), ['First', words, 'Third'])
+})
+
+test('an answer to what the Lead asked goes before what waits, and lets it go after it', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second')
+  s.finish({ status: 'completed', text: 'I can start it.', ask: startAsk }); await s.controls.idle()
+  assert.equal((await s.send('answer', 'Not now')).waiting, undefined, 'typed now, so it is the answer')
+  await s.asked(2)
+  assert.deepEqual(await s.waiting(), { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }] })
+  s.finish(); await s.asked(3)
+  assert.deepEqual(s.persons(), ['First', 'Not now', 'Second'])
+  s.finish(); await s.controls.idle()
+})
+
+test('a question that was answered already holds nothing', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  s.finish({ status: 'completed', text: 'I can start it. Shall I?', ask: startAsk }); await s.controls.idle()
+  await s.send('answer', 'Start it'); await s.asked(2)
+  await s.send('two', 'Second')
+  s.finish({ status: 'completed', text: 'Started `run?now=1`, see https://example.com/?a=1 for it.' }); await s.asked(3)
+  assert.deepEqual(s.persons(), ['First', 'Start it', 'Second'])
+  s.finish(); await s.controls.idle()
+})
+
+test('what waits is held when another agent or account runs the Lead now', async () => {
+  const s = await waitingRig()
+  await s.controls.runnerChanged()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second')
+  await s.controls.runnerChanged()
+  s.finish(); await s.controls.idle()
+  assert.deepEqual(s.persons(), ['First'])
+  assert.equal((await s.waiting())?.held, 'runner')
+  await s.change({ action: 'continue' }); await s.asked(2)
+  assert.deepEqual(s.persons(), ['First', 'Second'])
+  s.finish(); await s.controls.idle()
+})
+
+test('a message in the thread is off the list also when the list cannot be written', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second'); await s.send('three', 'Third')
+  const folder = dirname(s.file)
+  await rm(folder, { recursive: true }); await writeFile(folder, 'not a folder')
+  s.finish(); await s.asked(2)
+  s.finish(); await s.asked(3)
+  assert.deepEqual(s.persons(), ['First', 'Second', 'Third'])
+  assert.deepEqual(s.live.messages, [])
   s.finish(); await s.controls.idle()
 })
 

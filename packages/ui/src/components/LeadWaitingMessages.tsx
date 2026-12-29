@@ -6,6 +6,8 @@ import { REFUSALS, leadRefusalText } from './lead-refusals'
 
 const heldWords = ({ held, refusal }: LeadWaiting, label: string): string => held === 'stopped' ? `${label} was stopped.`
   : held === 'restarted' ? 'Stopped when HarnessDesk quit.'
+  : held === 'question' ? `${label} asked you something. Answer first, or press Continue.`
+  : held === 'runner' ? `${label} runs on another agent or account now.`
   : held === 'refused' && refusal ? REFUSALS[refusal]
   : `${label} did not finish.`
 

@@ -906,6 +906,7 @@ const runPrompt = async (id, params) => {
     const { outcome } = await edit
     const refused = outcome.optionId === 'no'
     update(state.id, { sessionUpdate: 'tool_call_update', toolCallId: 'tc-edit', status: refused ? 'failed' : 'completed' })
+    if (text.includes('left open')) return reply(id, { stopReason: 'end_turn' })
     if (text.includes('later')) say('going on.')
     await new Promise((resolve) => setTimeout(resolve, 100))
     update(state.id, { sessionUpdate: 'tool_call_update', toolCallId: 'tc-beside', status: 'failed', rawOutput: 'The tool use was cancelled.' })

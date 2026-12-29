@@ -1147,7 +1147,7 @@ export class FakeSession implements AgentSession {
     })
   }
 
-  async respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void> {
+  async respondToApproval(id: ApprovalId, decision: ApprovalDecision, _by?: { readonly person?: boolean }): Promise<void> {
     const pending = this.#pendingApproval
     if (!pending || pending.id !== id) throw new Error(`No approval is pending with id ${id}`)
     this.#pendingApproval = null

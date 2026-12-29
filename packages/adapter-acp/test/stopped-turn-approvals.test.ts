@@ -165,18 +165,19 @@ test('a failed command expires its second request before turn end and ignores a 
   assert.equal(events.filter(event => event.type === 'approval/resolved' && event.approvalId === site.id).length, 1)
 })
 
-for (const [name, prompt, answer, wait, beside] of [
+for (const [name, prompt, answer, wait, beside, desk] of [
   ['dropped as the edit beside it was declined', 'an edit beside a command', 'no', 0, true],
   ['that ran out although the edit was allowed', 'an edit beside a command', 'yes', 0, false],
   ['that ran out after the agent had gone on', 'an edit beside a command later', 'no', 0, false],
   ['that ran out long after the edit was declined', 'an edit beside a command', 'no', 60_000, false],
+  ['dropped as the desk declined the edit by itself', 'an edit beside a command', 'no', 0, false, true],
 ] as const) test(`a command's request ${name} says ${beside ? 'why the command was not run' : 'it expired'}`, async t => {
   const { runtime, until } = await rig(t)
   const session = await runtime.createSession({ cwd: '/tmp/w' })
   await session.send([{ type: 'text', text: prompt }])
   const asked = (id: string) => until(event => event.type === 'approval/requested' && String(event.approval.itemId) === id).then(requested)
   const [edit, command] = [await asked('tc-edit'), await asked('tc-beside')]
-  await session.respondToApproval(edit.id, { type: 'option', optionId: answer })
+  await session.respondToApproval(edit.id, { type: 'option', optionId: answer }, { person: !desk })
   if (wait) t.mock.timers.enable({ apis: ['Date'], now: Date.now() + wait })
   const resolved = await until(event => event.type === 'approval/resolved' && event.approvalId === command.id)
   t.mock.timers.reset()
@@ -187,6 +188,18 @@ for (const [name, prompt, answer, wait, beside] of [
   assert.equal(row.status, beside ? 'declined' : 'failed')
   assert.equal(JSON.stringify(row).includes(NOT_RUN_BESIDE_DECLINE), beside, JSON.stringify(row))
   assert.equal(JSON.stringify(row).includes('The tool use was cancelled.'), !beside)
+})
+
+test('a request still open when its turn ends is said to have expired, also beside a declined one', async t => {
+  const { runtime, until } = await rig(t)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'an edit beside a command left open' }])
+  const asked = (id: string) => until(event => event.type === 'approval/requested' && String(event.approval.itemId) === id).then(requested)
+  const [edit, command] = [await asked('tc-edit'), await asked('tc-beside')]
+  await session.respondToApproval(edit.id, { type: 'option', optionId: 'no' }, { person: true })
+  const resolved = await until(event => event.type === 'approval/resolved' && event.approvalId === command.id)
+  assert.deepEqual(resolved.type === 'approval/resolved' && resolved.resolution, { outcome: 'expired' })
+  await until(event => event.type === 'turn/completed')
 })
 
 test('a site request the Stop withdraws is recorded as stopped, not failed', async t => {

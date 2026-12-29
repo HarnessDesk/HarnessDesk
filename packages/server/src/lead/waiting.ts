@@ -49,6 +49,12 @@ export class LeadWaitingMessages {
     await this.#save(messages)
     return true
   }
+  /** It is in the thread now. It leaves here whatever the disk says: what is read back leaves out what the thread has (`said`). */
+  async sent(id: string): Promise<void> {
+    this.#messages = this.#messages.filter(message => message.id !== id)
+    if (!this.#messages.length) { this.#held = null; this.#refusal = null }
+    await this.#save(this.#messages)
+  }
   async remove(id: string): Promise<void> { await this.#save(this.#messages.filter(message => message.id !== id)) }
   async move(id: string, to: number): Promise<void> {
     const message = this.#messages.find(one => one.id === id)

@@ -7658,8 +7658,8 @@ class AcpSession implements AgentSession {
     turn.own.timer.unref?.()
   }
 
-  /** A stopped question can still be answered on the desk. A finished operation cannot. */
-  #closePermissionAsks(turn: MutableTurn | null, toolCallId?: string, failed = true): void {
+  /** A stopped question can still be answered on the desk. A finished operation cannot. `failed`: its own step did, not the turn. */
+  #closePermissionAsks(turn: MutableTurn | null, toolCallId?: string, failed = false): void {
     for (const [id, ask] of this.#permissionCalls) {
       if (turn && ask.approval.turnId !== turn.id) continue
       if (toolCallId !== undefined && ask.toolCallId !== toolCallId) continue
@@ -7754,7 +7754,7 @@ class AcpSession implements AgentSession {
     if (this.#reopenPhase === 'closing') this.#reopenPhase = 'opening'
   }
 
-  async respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void> {
+  async respondToApproval(id: ApprovalId, decision: ApprovalDecision, by?: { readonly person?: boolean }): Promise<void> {
     const resolve = this.#pendingPermissions.get(id)
     if (!resolve) return
     this.#pendingPermissions.delete(id)
@@ -7765,7 +7765,8 @@ class AcpSession implements AgentSession {
         asked.approval.options.some(option => option.id === decision.optionId && option.intent === 'deny')) {
       this.#refusedCalls.add(asked.toolCallId)
       if (this.#currentTurn) this.#currentTurn.declined = true
-      for (const beside of this.#permissionCalls.values()) if (beside.approval.turnId === asked.approval.turnId) beside.besideDeclineAt = Date.now()
+      // What is said of the ones beside it is that the person declined, so only for theirs.
+      if (by?.person) for (const beside of this.#permissionCalls.values()) if (beside.approval.turnId === asked.approval.turnId) beside.besideDeclineAt = Date.now()
     }
     resolve(decision)
     // The agent has its answer to act on: how long it has been quiet counts from here.

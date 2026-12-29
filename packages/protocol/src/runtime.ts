@@ -1640,7 +1640,8 @@ export interface AgentSession {
   steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean; readonly joinOnly?: boolean }): Promise<void>
   interrupt(): Promise<void>
 
-  respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void>
+  /** `person`: the person answered it, and not the desk by itself for a rule or a limit. */
+  respondToApproval(id: ApprovalId, decision: ApprovalDecision, by?: { readonly person?: boolean }): Promise<void>
 
   /** Sets or clears the session's standing objective. */
   setGoal?(objective: string | null): Promise<void>

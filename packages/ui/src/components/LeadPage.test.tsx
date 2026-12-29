@@ -680,11 +680,14 @@ it.each([
   [{ held: 'stopped' as const }, 'Dex was stopped. 1 message waiting.'],
   [{ held: 'restarted' as const }, 'Stopped when HarnessDesk quit. 1 message waiting.'],
   [{ held: 'unfinished' as const }, 'Dex did not finish. 1 message waiting.'],
+  [{ held: 'question' as const }, 'Dex asked you something. Answer first, or press Continue. 1 message waiting.'],
+  [{ held: 'runner' as const }, 'Dex runs on another agent or account now. 1 message waiting.'],
   [{ held: 'refused' as const, refusal: 'lead-budget-stopped' as const }, 'This goal has used its allowance. Stop it to begin a new one. 1 message waiting.'],
 ])('held messages say why, and Continue lets them go: %o', async (over, line) => {
   const base = leadProjection(), { box, request } = await mount({ ...base, waiting: { messages: [waitingOne], ...over }, thread: { ...base.thread, state: 'stopped', messages: [goalMessage] } })
   expect(box.querySelector('[data-queue="paused"]')?.textContent).toContain(line)
-  expect(box.querySelector('textarea')?.placeholder).toBe('Adds to the 1 message already waiting')
+  // What is typed under Dex's question is the answer to it, and does not go behind the others.
+  expect(box.querySelector('textarea')?.placeholder).toBe('held' in over && over.held === 'question' ? 'Message Dex…' : 'Adds to the 1 message already waiting')
   await act(async () => [...box.querySelector('[data-queue]')!.querySelectorAll('button')].find(node => node.textContent === 'Continue')!.click())
   expect(request.mock.calls.filter(([method]) => method === 'lead/thread/waiting')).toEqual([['lead/thread/waiting', { action: 'continue' }]])
 })
@@ -695,7 +698,7 @@ it('after a Stop with nothing waiting, Continue under the stopped line asks Dex 
   const goOn = () => [...liveLine(box)?.querySelectorAll('button') ?? []].find(node => node.textContent === 'Continue')
   expect(liveLine(box)?.textContent).toContain('Dex was stopped.')
   await act(async () => goOn()!.click())
-  expect(request.mock.calls.find(([method]) => method === 'lead/thread/send')?.[1]).toMatchObject({ text: 'Continue where you stopped.' })
+  expect(request.mock.calls.find(([method]) => method === 'lead/thread/send')?.[1]).toMatchObject({ text: 'Continue where you stopped.', idempotencyKey: `continue-${goalMessage.revision}` })
   // One Continue is enough: with messages held theirs is the way on. A stopped goal is not begun again by a word.
   await update({ waiting: { messages: [waitingOne], held: 'stopped' } })
   expect(goOn()).toBeUndefined()

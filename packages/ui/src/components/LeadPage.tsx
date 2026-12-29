@@ -1,7 +1,7 @@
 import { leadActivityLabel } from './lead-permission-labels'
 import { PullRequestRecord } from './GitRecord'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { LEAD_REQUEST_FAILURE_TEXT, leadHasGoal, leadNoSpendLimit, leadStopLine, leadStoppedAtCeiling, leadWaitNeedsAgent, leadWaitNeedsChange, leadWaitNeedsKey, leadWaitUnsent, type LeadMemoryCandidate, type LeadName, type LeadSettingsProposal, type LeadWorkCard, type LeadMessageRef, type LeadWaitingChange, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { LEAD_CONTINUE_WORDS, LEAD_REQUEST_FAILURE_TEXT, leadHasGoal, leadNoSpendLimit, leadStopLine, leadStoppedAtCeiling, leadWaitNeedsAgent, leadWaitNeedsChange, leadWaitNeedsKey, leadWaitUnsent, type LeadMemoryCandidate, type LeadName, type LeadSettingsProposal, type LeadWorkCard, type LeadMessageRef, type LeadWaitingChange, type LeadWindowProjection } from '@harnessdesk/protocol'
 import { ActionError, Banner, Button, Chip, ConfirmDialog, LeadSlot, LeadTurn, LeadWorking, ConversationComposerFrame, ComposerNoticeStack, ComposerText, ComposerTools, ComposerGap, ComposerSend, ComposerTrack, ConversationShell, ConversationThread, ConversationDock, ConversationEmptyState, scrollThreadToEnd, threadFollowsEnd, LeadAvatar, LeadGreeting, Menu, MenuItem, Page, Popover, Spinner, Text, Marker, MarkerContent, TurnWorkLive, useComposerHeightVar } from '../design'
 import { openExternal } from '../lib/desktop'
 import { leadWakeLine } from '../lib/lead-presence'
@@ -192,15 +192,17 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     timer = setTimeout(refresh, Math.max(0, Math.min(state.planConsentExpiresAt - Date.now() + 50, 2147483647)))
     return () => { cancelled = true; clearTimeout(timer) }
   }, [active, state.planConsentExpiresAt, state.wayOut, state.thread?.state, store])
-  const send = async (text = goal, ask?: string) => {
+  /** What is typed now goes behind what waits already, unless Dex's question holds it: then it is the answer. */
+  const behindOthers = !!state.waiting && state.waiting.held !== 'question'
+  const send = async (text = goal, ask?: string, key: string = crypto.randomUUID()) => {
     if (unavailable || inFlight.current || ask && state.requestInFlight || !text.trim()) return
     // Words behind what Dex is doing, or behind others, only wait: nothing in the thread changes for them yet.
-    const waits = !ask && (state.requestInFlight || !!state.waiting)
+    const waits = !ask && (state.requestInFlight || behindOthers)
     inFlight.current = true; setError(null)
     if (!waits) { sendBaseline.current = [...store.lead.state.thread?.messages ?? []].reverse().find(message => message.role === 'user')?.id ?? null; setSending(true) }
     // The person's own message is followed to the bottom, like a session thread, wherever they had scrolled.
     if (thread.current) scrollThreadToEnd(thread.current)
-    try { await store.lead.send(text.trim(), crypto.randomUUID(), ask); setGoal(current => current === text ? '' : current) }
+    try { await store.lead.send(text.trim(), key, ask); setGoal(current => current === text ? '' : current) }
     catch (error) { refusal(error, !ask); refusedDraft.current = !ask && text === goal }
     finally { inFlight.current = false; setSending(false); input.current?.focus() }
   }
@@ -269,7 +271,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const live = state.error || repairActive ? null
     : phase === 'running' && progress ? <TurnWorkLive data-slot="lead-live-line" data-kind="running">{`Step ${progress.step} of ${progress.steps}${contract?.steps[progress.step - 1] ? ` · ${contract.steps[progress.step - 1]!.title}` : ''} · ${runsWords(progress.runs)}`}</TurnWorkLive>
     : phase === 'stopped' && !cards.some(card => card.type === 'stopped') ? hasGoal || state.waiting ? <TurnWorkLive settled data-slot="lead-live-line" data-kind="stopped">{stopText}</TurnWorkLive>
-      : <ActionError tone="neutral" data-slot="lead-live-line" data-kind="stopped" action={{ label: 'Continue', onSelect: () => { void send('Continue where you stopped.') } }}>{stopText}</ActionError>
+      : <ActionError tone="neutral" data-slot="lead-live-line" data-kind="stopped" action={{ label: 'Continue', onSelect: () => { void send(LEAD_CONTINUE_WORDS, undefined, `continue-${[...messages].reverse().find(message => message.role === 'user')?.revision ?? state.revision}`) } }}>{stopText}</ActionError>
     : null
   const lastUser = [...messages].reverse().find(message => message.role === 'user')
   const firstReply = lastUser ? messages.find(message => message.role === 'assistant' && message.revision > lastUser.revision) : undefined
@@ -466,7 +468,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
             onEdit={(id, rev, text) => store.lead.changeWaiting({ action: 'edit', id, rev, text })}
             onUnsaved={(text, why) => { setGoal(current => current.trim() ? `${current}\n\n${text}` : text); setError(why); input.current?.focus() }} />
         </ComposerNoticeStack>} form={{ 'aria-label': 'Lead composer', onSubmit: event => { event.preventDefault(); if (!typedDisabled) void send() } }}>
-              <ComposerText disabled={unavailable} rows={1} ref={input} aria-label="Goal or message" placeholder={state.requestInFlight ? `Type the next message — it is sent when ${label} is done` : state.waiting ? `Adds to the ${state.waiting.messages.length} message${state.waiting.messages.length === 1 ? '' : 's'} already waiting` : `Message ${label}…`} value={goal} onChange={event => setGoal(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!typedDisabled) void send() } }} />
+              <ComposerText disabled={unavailable} rows={1} ref={input} aria-label="Goal or message" placeholder={state.requestInFlight ? `Type the next message — it is sent when ${label} is done` : behindOthers ? `Adds to the ${state.waiting!.messages.length} message${state.waiting!.messages.length === 1 ? '' : 's'} already waiting` : `Message ${label}…`} value={goal} onChange={event => setGoal(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!typedDisabled) void send() } }} />
               <ComposerTools>
                 <ComposerTrack name="add">
                   <Popover title="Add" fullWidth drop="up" align="left" icons="all" label={<PlusIcon size={14} />}>

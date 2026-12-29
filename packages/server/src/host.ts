@@ -17436,6 +17436,8 @@ export class Host {
       if (this.#usage?.asked(runtime)) void this.#usage.forgetHistory(runtime)
       // A sign-in change can lift the limit a card asks about; a background refresh of observations cannot (#2377).
       if (!event.background && !this.#disposed) void this.#carryOn.accountChanged(String(runtime)).catch(() => {})
+      const lead = this.#leadManagerOpen?.transport
+      if (!event.background && !this.#disposed && (lead?.agent ?? lead?.opening) === String(runtime)) void this.#leadControls?.accountChanged().catch(() => {})
     }
     if (event.type === 'account/loginCompleted' && event.success) this.#accountReads.get(runtime)?.authCompleted()
     if (event.type === 'account/changed') this.#rememberRefusal(runtime)

@@ -451,6 +451,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
         params = choice
       } else params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(PHONE_OWN_METHODS.has(method) ? { phone: device.id } : {}) }
     }
+    // Words wait only where the list of them is shown, which is no device but the computer.
+    if (method === 'lead/thread/send') { const { queue: _waits, ...said } = params as Record<string, unknown>; params = said }
     // A browser asks with what its table allows and no more: an option that makes the desk work for a part of the
     // answer a browser is never sent is not passed on.
     if (browser) params = browserParams(method, params)

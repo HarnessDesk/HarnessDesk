@@ -1,6 +1,6 @@
 import { LEAD_WORK_LIMITS, leadStage, quoteLeadWorkText, type LeadStage, type LeadStartCause } from '@harnessdesk/protocol'
 import type { DispatchAdmission } from '../dispatch-admission.js'
-import { LEAD_LIMITS, deskContextContent, leadDisplayName, leadMessageAsk, leadMessageEnvelope, leadMessageKey } from '@harnessdesk/protocol'
+import { LEAD_CONTINUE_WORDS, LEAD_LIMITS, deskContextContent, leadDisplayName, leadMessageAsk, leadMessageEnvelope, leadMessageKey } from '@harnessdesk/protocol'
 import { LeadChatHeldError, type LeadChatControlStore } from './chat-control.js'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
@@ -538,7 +538,8 @@ export class LeadChats {
     for (let index = messages.length - 1; index >= 0; index--) {
       const person = messages[index]!
       // A desk wake (a reminder) is a user turn the person never wrote: it is never quoted as theirs.
-      if (person.role !== 'user' || person.wake || person.source === 'automatic') continue
+      // Nor are the Continue button's words: what they said before it is.
+      if (person.role !== 'user' || person.wake || person.source === 'automatic' || person.text === LEAD_CONTINUE_WORDS) continue
       const previous = messages[index - 1]
       const options = previous?.role === 'assistant' ? previous.ask?.options ?? previous.proactive?.options : undefined
       if (options?.some(option => option.label === person.text)) continue
@@ -553,7 +554,7 @@ export class LeadChats {
     const ids = this.#quoteIds(params)
     if (ids.some(id => !people.some(message => message.id === id)))
       return { problem: 'Quote only a person message in the current conversation window.' }
-    const quoted = people.filter(message => ids.includes(message.id))
+    const quoted = people.filter(message => ids.includes(message.id) && message.text !== LEAD_CONTINUE_WORDS)
     if (quoted.length && /person.?s\s+words,?\s*verbatim/i.test(params.text.normalize('NFKC')))
       return { problem: "Remove the verbatim marker from the brief. Pass the person's message ids in quote; the host appends their words." }
     const text = quoted.length ? `${params.text}\n\n---\nThe person's words, verbatim:\n\n${quoted.map(message => '> ' + message.text.replace(/(\r\n|\r|\n)/g, '$1> ')).join('\n\n')}` : params.text

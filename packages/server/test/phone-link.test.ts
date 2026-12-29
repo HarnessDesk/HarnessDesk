@@ -146,6 +146,19 @@ test('a paired phone reads and writes the Lead thread and gets its changes live'
   } finally { await s.done() }
 })
 
+test('a phone that asks for its message to wait is refused as before: it cannot show what waits', async () => {
+  const s = await rig()
+  try {
+    const host = s.host as { call: (method: string, params: unknown) => Promise<unknown> }, call = host.call, sent: unknown[] = []
+    host.call = async (method, params) => { if (method === 'lead/thread/send') sent.push(params); return call(method, params) }
+    const phone = await s.pair()
+    assert.equal((await phone.request('lead/thread/send', { idempotencyKey: 'phone-1', text: 'Inspect the check', queue: true })).ok, true)
+    await s.controls.idle()
+    assert.equal(sent.length, 1); assert.equal('queue' in (sent[0] as object), false)
+    phone.close()
+  } finally { await s.done() }
+})
+
 test('a phone decides a card, and a stale decision is refused with the Lead’s own code', async () => {
   const s = await rig()
   try {

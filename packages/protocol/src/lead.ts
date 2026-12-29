@@ -635,9 +635,11 @@ export interface LeadWindowProjection extends LeadHostProjection {
 export interface LeadWaitingMessage { readonly id: string; readonly text: string; readonly at: number; readonly rev: number }
 /**
  * Why the waiting messages wait for the person, and no longer only for the Lead: it was stopped, it ran anew since
- * they were written, what it was doing ended without an answer, or one of them was refused when its turn came (`refusal` says why).
+ * they were written, what it was doing ended without an answer, it asked the person something they had not seen when they
+ * wrote (`question`), another agent or account runs it now (`runner`), or one of them was refused when its turn came
+ * (`refusal` says why).
  */
-export const LEAD_WAITING_HOLDS = ['stopped', 'restarted', 'unfinished', 'refused'] as const
+export const LEAD_WAITING_HOLDS = ['stopped', 'restarted', 'unfinished', 'question', 'runner', 'refused'] as const
 export type LeadWaitingHold = typeof LEAD_WAITING_HOLDS[number]
 export interface LeadWaiting { readonly messages: readonly LeadWaitingMessage[]; readonly held?: LeadWaitingHold; readonly refusal?: LeadControlRefusal }
 /** The bytes are what they may take of one Lead frame (`LEAD_LIMITS.ipcBytes`), which the thread shares. */
@@ -685,6 +687,8 @@ export interface LeadHandback {
   readonly runId: string; readonly teamId: string; readonly round: number; readonly at: number
   readonly stage: 'prepared' | 'running' | 'awaiting-ci' | 'completed' | 'failed' | 'abandoned' | 'withdrawn'; readonly publishedHead: string | null; readonly detail?: string
 }
+/** What the Continue button under a stopped Lead sends: the button's words, so never quoted as the person's own. */
+export const LEAD_CONTINUE_WORDS = 'Continue where you stopped.'
 export interface LeadThreadSend {
   readonly idempotencyKey: string
   readonly text: string

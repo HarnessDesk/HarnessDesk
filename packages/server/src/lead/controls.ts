@@ -430,10 +430,20 @@ export class LeadControls {
    */
   runnerChanged(): Promise<void> { return this.#queue(async () => {
     const { journal } = this.options
+    await this.#holdForRunner()
     if (this.#closed || journal.state.phase !== 'waiting-for-user' || !leadWaitForRunner(journal.state.managementReason)) return
     await this.#keepStanding()
     await journal.setManagementPhase('waiting-for-user', 'lead-agent-changed')
   }) }
+  /** Another account is signed in to the agent that runs the Lead. */
+  accountChanged(): Promise<void> { return this.#queue(() => this.#holdForRunner()) }
+  /** What waits was written for who ran the Lead then: whether it goes to another is the person's to say. */
+  async #holdForRunner(): Promise<void> {
+    const { waiting } = this.options
+    if (this.#closed || !waiting?.messages.length || waiting.held) return
+    await waiting.hold('runner').catch(() => { /* Held in this desk all the same. */ })
+    void this.#notify(true)
+  }
   /** A press may be what found the key unreadable, and the journal does not move: the open window is told, so its card changes too. */
   #refuseUnreadable(): never {
     void this.#notify(true)
@@ -501,7 +511,8 @@ export class LeadControls {
     // Before anything looks whether the Lead is free, since this takes a moment. An automatic goal may move the Lead to a
     // project of its own, which is looked at there.
     if (!automaticProject || automaticProject === this.options.project.path) await this.#refuseClosedProject()
-    if (input.queue && waiting && !automaticOrigin && (this.#inFlight() || waiting.messages.length)) {
+    // What is typed while the Lead's question holds the others is the answer to it, and goes before them.
+    if (input.queue && waiting && !automaticOrigin && (this.#inFlight() || waiting.messages.length && waiting.held !== 'question')) {
       const { idempotencyKey: id, text, device } = input
       if (!waiting.messages.some(message => message.id === id)) {
         try { await service.assertPublic(input) } catch (error) { this.#publicFailure(error) }
@@ -572,9 +583,15 @@ export class LeadControls {
   /** The Lead may be free now: what waits goes in its turn, after everything asked before. */
   #passOn(): void {
     const { waiting } = this.options
-    if (this.#passing || this.#closed || !waiting?.messages.length || waiting.held || this.#inFlight() || this.#continuation) return
+    if (this.#passing || this.#closed || !waiting?.messages.length) return
+    const answered = () => waiting.held === 'question' && !this.#asksPerson()
+    if (!answered() && (waiting.held || this.#inFlight() || this.#continuation)) return
     this.#passing = true
-    void this.#queue(() => { this.#passing = false; return this.#passWaiting() }).catch(() => { /* What did not go still waits. */ })
+    void this.#queue(async () => {
+      this.#passing = false
+      if (answered()) { await waiting.hold(null).catch(() => { /* Let go in this desk all the same. */ }); void this.#notify(true) }
+      await this.#passWaiting()
+    }).catch(() => { /* What did not go still waits. */ })
   }
   /** Sends what waits, the first one first, until the Lead is at work again. `asked`: the person said so, past what the Lead stopped on. */
   async #passWaiting(asked = false): Promise<void> {
@@ -586,8 +603,24 @@ export class LeadControls {
         void this.#notify(true)
         return
       }
+      if (!asked && this.#asksPerson()) {
+        await waiting.hold('question')
+        void this.#notify(true)
+        return
+      }
       if (!await this.#passOne(first)) return
     }
+  }
+  /**
+   * The Lead put something to the person after the last thing they said: a question, or a card to decide. Words written
+   * before that are no answer to it, and the model would take a waiting "ok, go ahead" for one.
+   */
+  #asksPerson(): boolean {
+    const { messages, cards, decidedCards, cardPositions } = this.options.journal.state
+    const said = messages.findLastIndex(message => message.role === 'user' && !message.wake && (message.source === undefined || message.source === 'person'))
+    return messages.slice(said + 1).some(message => message.role === 'assistant' && (!!message.ask || !!message.proactive || asksInWords(message.text))) ||
+      cards.some(card => (card.type === 'plan' || card.type === 'result' || card.type === 'waiting' && card.kind === 'person') &&
+        !decidedCards.includes(`${card.id}:${card.revision}`) && (cardPositions[card.id] ?? 0) > (messages[said]?.revision ?? 0))
   }
   /** False when it did not go, and still waits. */
   async #passOne({ id: idempotencyKey, text, device }: LeadWaitingMessages['messages'][number]): Promise<boolean> {
@@ -599,7 +632,7 @@ export class LeadControls {
       void this.#notify(true)
       return false
     }
-    await waiting.remove(idempotencyKey)
+    await waiting.sent(idempotencyKey).catch(() => { /* It is in the thread, which is what a restart goes by. */ })
     void this.#notify(true)
     return true
   }
@@ -630,7 +663,7 @@ export class LeadControls {
         try { await service.assertPublic(input) } catch (error) { this.#publicFailure(error) }
         if (!await waiting.edit(message.id, input.text)) throw leadRefusal('lead-request-in-flight')
       // The others follow it, as in a chat.
-      } else if (await this.#passOne(message)) await waiting.hold(null)
+      } else if (await this.#passOne(message)) await waiting.hold(null).catch(() => { /* It went: a refusal would say it had not. */ })
       void this.#notify(true)
       return this.#projection()
     })
@@ -1230,6 +1263,9 @@ export class LeadControls {
     return this.#projection()
   }) }
 }
+
+/** A question in a reply's own words, wherever it stands: a mark at the end of a word, and not one in code or an address. */
+const asksInWords = (text: string): boolean => /？|\?(?=["'”’)\]*_]*(?:\s|$))/.test(text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, ' '))
 
 /**
  * The thread waits on the person: a stop they must answer (a failed or held request, a summary to resume from, an

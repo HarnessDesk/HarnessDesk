@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { initialLeadState, reduceLeadBudget, summarizeLeadArguments, type LeadState, type LeadPermissionContext } from '@harnessdesk/lead'
-import { LEAD_LIMITS, leadMessageEnvelope, leadMessageKey, parseLeadAcceptanceContract, type UserContent, runtimeId, sessionId, type SessionSummary, type UsageReport } from '@harnessdesk/protocol'
+import { LEAD_CONTINUE_WORDS, LEAD_LIMITS, leadMessageEnvelope, leadMessageKey, parseLeadAcceptanceContract, type UserContent, runtimeId, sessionId, type SessionSummary, type UsageReport } from '@harnessdesk/protocol'
 import { LEAD_CHAT_HELD, type LeadChatsPorts } from '../src/lead/chats.js'
 import { SessionIndex } from '../src/session-index.js'
 import { LeadPresenceStore } from '../src/lead/presence.js'
@@ -586,6 +586,17 @@ test('start quotes only current person messages verbatim in conversation order, 
     const params = { text: 'Repair the test', quote }
     r.authorize('lead/chat/start', params)
     assert.match((await r.service.start(params)).problem!, /person.*message|user.*message/i)
+  }
+})
+
+test('the words of the Continue button are never quoted as the person\'s own', async t => {
+  const r = await rig(t)
+  r.setState({ messages: [{ version: 1, id: 'one', revision: 1, role: 'user', text: 'Preserve the API.' }, { version: 1, id: 'two', revision: 2, role: 'user', text: LEAD_CONTINUE_WORDS }] })
+  for (const quote of [undefined, ['one', 'two']]) {
+    const params = { text: 'Repair the test', ...(quote ? { quote } : {}) }
+    r.authorize('lead/chat/start', params)
+    assert.equal((await r.service.start(params)).problem, undefined)
+    assert.equal(r.calls.filter(call => call.method === 'start').at(-1)!.params.text, "Repair the test\n\n---\nThe person's words, verbatim:\n\n> Preserve the API.")
   }
 })
 
