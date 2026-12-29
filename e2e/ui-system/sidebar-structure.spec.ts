@@ -6,11 +6,14 @@ import { expectCutName } from './cut-name'
 
 for (const theme of ['light', 'dark'] as const) test(`activation reveals a folderless conversation beyond overflow and respects a later fold in ${theme}`, async ({ page }) => {
   await page.emulateMedia({ colorScheme: theme })
-  await page.setViewportSize({ width: 1440, height: 1200 })
+  // The whole column below stands in the window, so a row out of the viewport is a row out of the column.
+  await page.setViewportSize({ width: 1440, height: 1600 })
   await page.goto(`/preview.html?sidebar=folderless&theme=${theme}`)
   const sidebar = page.locator('[data-frame-id="sidebar-column"]')
   const column = sidebar.locator(`[style*="width: ${FRAME.sidebar.width}px"]`)
   await column.evaluate(node => { (node as HTMLElement).style.height = '1000px' })
+  // The app's window holds the column still; this page is a long gallery that would scroll instead.
+  await column.scrollIntoViewIfNeeded()
   const group = sidebar.locator('[data-no-folder]')
   const head = group.getByRole('button', { name: 'Chats', exact: true })
   await expect(head).toHaveAttribute('aria-expanded', 'false')
@@ -34,7 +37,9 @@ for (const theme of ['light', 'dark'] as const) test(`activation reveals a folde
   await expect(active).toBeInViewport()
   // The tree's one tab stop: a button is in the tab order without the attribute, so read the property.
   await expect.poll(() => active.evaluate(button => (button as HTMLButtonElement).tabIndex)).toBe(0)
-  await expect(group.locator('[data-region="session-row"]')).toHaveCount(5)
+  // As many as the column has room for, the opened one among them, and the rest behind Show more.
+  await expect(group.locator('[data-region="session-row"]')).toHaveCount(11)
+  await expect(group.getByRole('button', { name: 'Show more', exact: true })).toBeInViewport()
   if (process.env.NO_FOLDER_FRAMES_DIR && process.env.NO_FOLDER_FRAME_STATE !== 'before') {
     await column.screenshot({ path: path.join(process.env.NO_FOLDER_FRAMES_DIR, `reveal-after-${theme}.png`) })
   }
