@@ -13560,3 +13560,14 @@ Wrapping archives the members, and Archive takes their clean worktrees and keeps
 - **What this costs.** Unarchiving a member whose branch went opens in the main checkout with the line it always had for a missing branch. Every commit is on the branch it was merged into.
 - **Limits.** A squash or rebase merge leaves commits Git does not find on the destination, so those branches stay. A desk stopped between the wrap and the last background removal leaves the empty folder. A lane's ports stay reserved until released in Settings, as before. A checkout locks no branch, so one that another program makes in the instant between the check for it and Git's `commit` is not seen; `git branch -d` has the same instant. Git older than 2.27 cannot prepare a change, and every branch stays.
 - **Rejected:** Archive's own “also delete its branch” for wraps. It measures against the main checkout's branch, which need not be where the change went, and it is a person's setting for their conversations.
+
+## Work that outlives a turn is work — 2026-12-29
+
+A dev server, a long test run or a sub-agent goes on after the turn that started it, in the agent's own process. The desk ends that process by itself to ask about models each half-hour, for a new install, for a changed key and after a quiet spell, and it counted only a turn as busy. So the work ended, its row went, and its report never came.
+
+- **The handle says what outlasts a turn.** `AgentSession.outlasting()` names the background tasks and sub-agents the agent last said still run. The status flag `subagentsRunning` could not carry it: it also offers Stop, and most agents' Stop reaches no sub-agent once the turn is over.
+- **One test before a restart, in the adapter.** A turn, work that outlasts one, a question that waits and a conversation on its way open or shut each put it off (`#whatRuns`, and `#busy` where the agent is asked without a restart and only a new install ends it).
+- **Nothing remembers to try again.** The timer asks each half-hour, so what was put off is done the first time nothing runs. A refresh a person presses is refused in one sentence that names the work.
+- **One test before the desk lets a conversation go.** `workOutlastsTurn` (`packages/server/src/registry.ts`) is what a rest, a closed pane, an agent switch, a restore from the archive and Keep agents running all ask.
+- **It is the process's word, and ends with it.** The handle is asked only while there is one. A task that says it runs for ever keeps its agent only as long as that process lives.
+- **Rejected:** asking about models in a process of their own, which would need no restart at all. It is the better way and a larger change; the restart stays until then.

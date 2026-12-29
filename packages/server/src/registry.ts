@@ -12,6 +12,7 @@ import {
   preserveNoticeItems,
   reduceSession,
   sessionKey,
+  subagentsOutlastTurn,
   type AgentEvent,
   type AgentSession,
   type Approval,
@@ -290,6 +291,19 @@ export const seatedSession = (session: Session, seated: SeatedAs | null, judged:
   const settings = judgedSettings(seatedSettings(session.settings, seated), judged)
   return settings === session.settings ? session : { ...session, settings }
 }
+
+/**
+ * Work goes on in a conversation though no turn of its runs: a background task,
+ * or a sub-agent. The one test for whatever would end it (a rest, a closed pane,
+ * an agent switch, a quit), so that none forgets a kind.
+ *
+ * What the agent itself runs is the handle's word (`AgentSession.outlasting`),
+ * asked only while there is one: the work was in that process, so nothing that
+ * said it runs for ever keeps an agent once its process has gone.
+ */
+export const workOutlastsTurn = (record: SessionRecord): boolean =>
+  record.tasks.some((task) => task.state === 'running') ||
+  (record.live !== null && (subagentsOutlastTurn(record.session) || (record.live.outlasting?.().length ?? 0) > 0))
 
 /**
  * Queue limits. Small enough that a runaway sender — a plugin, later an agent

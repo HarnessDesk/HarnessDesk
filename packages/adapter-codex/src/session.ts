@@ -125,6 +125,8 @@ export interface CodexSessionDeps {
    * thread's own turn.
    */
   readonly subagentsRunning?: (threadId: string) => boolean
+  /** See `AgentSession.outlasting`. */
+  readonly outlasting?: (threadId: string) => readonly string[]
   /** Every send on this conversation has had its `turn/start` answered or refused. */
   readonly startSettled?: (threadId: string) => void
 }
@@ -744,6 +746,10 @@ export class CodexSession implements AgentSession {
     const own = this.interruptTurn()
     const [result] = await Promise.allSettled([own.then(() => this.#endCommands(commands)), this.#stopTree()])
     if (result.status === 'rejected') throw result.reason
+  }
+
+  outlasting(): readonly string[] {
+    return this.deps.outlasting?.(this.id) ?? []
   }
 
   /**
