@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ConversationThread, threadFollowsEnd } from './ConversationShell'
+import { DecisionCard } from './DecisionCard'
 
 /**
  * The dock floats over the thread and the thread reserves its measured height
@@ -150,9 +151,31 @@ it('observes a held-pointer move before a reply or resize can follow, even befor
   expect(thread.scrollTop).toBe(300)
 })
 
+it('goes on following its end while the pointer is on a card that only opens things', () => {
+  const card = (request?: string) => <ConversationThread keepEnd>
+    <DecisionCard heading="Upload finished" request={request} actions={<button>Open chat</button>} />
+    <p>last message</p>
+  </ConversationThread>
+  act(() => root.render(card()))
+  const thread = container.firstElementChild as HTMLElement
+  const sizes = { scrollHeight: 1200, clientHeight: 800 }
+  box(thread, sizes)
+  const grow = (): void => { sizes.scrollHeight += 100; act(() => resize.forEach(callback => callback())) }
+  grow()
+  act(() => thread.querySelector('button')!.dispatchEvent(pointer('pointerover')))
+  grow()
+  expect(thread.scrollTop).toBe(1400)
+
+  // The same card with something to answer.
+  act(() => root.render(card('result-1')))
+  act(() => thread.querySelector('button')!.dispatchEvent(pointer('pointerover')))
+  grow()
+  expect(thread.scrollTop).toBe(1400)
+})
+
 it('stands still while the pointer is on a card that waits for an answer, and follows again when it leaves', () => {
   const card = (waits: boolean) => <ConversationThread keepEnd>
-    <section data-slot="decision-card"><h3>Accept these changes?</h3>{waits && <div data-part="decision-actions"><button>Accept</button></div>}</section>
+    <section data-slot="decision-card"><h3>Accept these changes?</h3>{waits && <div data-part="decision" data-asks=""><div data-part="decision-actions"><button>Accept</button></div></div>}</section>
     <p>last message</p>
   </ConversationThread>
   act(() => root.render(card(true)))
@@ -184,7 +207,7 @@ it('stands still while the pointer is on a card that waits for an answer, and fo
 })
 
 it('puts a card under the pointer back when something above it grew, and leaves a scroll of the reader alone', () => {
-  act(() => root.render(<ConversationThread keepEnd><p>before</p><section data-slot="decision-card"><div data-part="decision-actions"><button>Accept</button></div></section></ConversationThread>))
+  act(() => root.render(<ConversationThread keepEnd><p>before</p><section data-slot="decision-card"><div data-part="decision" data-asks=""><div data-part="decision-actions"><button>Accept</button></div></div></section></ConversationThread>))
   const thread = container.firstElementChild as HTMLElement, card = thread.querySelector('section')!
   const sizes = { scrollHeight: 800, clientHeight: 800 }
   box(thread, sizes)
@@ -206,7 +229,7 @@ it('puts a card under the pointer back when something above it grew, and leaves 
 })
 
 it('keeps still for a finger that touched the card, until it touches something else', () => {
-  act(() => root.render(<ConversationThread keepEnd><section data-slot="decision-card"><div data-part="decision-actions"><button>Accept</button></div></section><p>last message</p></ConversationThread>))
+  act(() => root.render(<ConversationThread keepEnd><section data-slot="decision-card"><div data-part="decision" data-asks=""><div data-part="decision-actions"><button>Accept</button></div></div></section><p>last message</p></ConversationThread>))
   const thread = container.firstElementChild as HTMLElement
   const sizes = { scrollHeight: 1200, clientHeight: 800 }
   box(thread, sizes)
@@ -223,7 +246,7 @@ it('keeps still for a finger that touched the card, until it touches something e
 })
 
 it('does not take the reader back to the end for a pointer that leaves a card, when they had scrolled up', () => {
-  act(() => root.render(<ConversationThread keepEnd><section data-slot="decision-card"><div data-part="decision-actions"><button>Accept</button></div></section><p>last message</p></ConversationThread>))
+  act(() => root.render(<ConversationThread keepEnd><section data-slot="decision-card"><div data-part="decision" data-asks=""><div data-part="decision-actions"><button>Accept</button></div></div></section><p>last message</p></ConversationThread>))
   const thread = container.firstElementChild as HTMLElement
   box(thread, { scrollHeight: 1200, clientHeight: 800 })
   thread.scrollTop = 400

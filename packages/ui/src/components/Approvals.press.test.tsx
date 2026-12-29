@@ -241,6 +241,23 @@ it('gives the second half of a double press to what the first half was on', () =
   expect(respond).toHaveBeenCalledOnce()
 })
 
+it('counts a run of presses from its first, so pressing on is not refused for good', () => {
+  show([command('a')])
+  stood()
+  const row = document.createElement('div')
+  document.body.append(row)
+  const { left, top, width, height } = button('Run it').getBoundingClientRect()
+  row.getBoundingClientRect = () => ({ left, top, width, height }) as DOMRect
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) fire(row, type)
+  row.remove()
+  wait(420)
+  press('Run it')
+  expect(respond).not.toHaveBeenCalled()
+  wait(420)
+  press('Run it')
+  expect(respond).toHaveBeenCalledOnce()
+})
+
 it('counts a request that arrived under a dialog from when the dialog has gone', () => {
   layout.covered = true
   show([command('a')])
