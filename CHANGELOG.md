@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Dex answers your newest message first.** When it had stopped on an earlier request and you wrote something else, nothing told it which came first. It now answers the new message, then says in a sentence what became of the earlier one.
+- **Dex tells you how to archive or delete many chats at once.** It said it couldn't find out. It now says where to press, on the computer and on the iPhone. The press stays yours.
 - **Search finds an old conversation by its name.** ⌘K and the sidebar's **Filter by title** looked only at the conversations already loaded, so on a desk with more than one page an older one was not found by its full name. They now look through every conversation on the desk, of every agent, including names you gave by renaming.
 - **A stopped Run says it once.** Its page had a line above the Flow and, under it, a card saying the same. The card stays, with **Run again…**.
 - **A saved Lead key that can't be read says so on an agent too.** With an agent chosen under **Runs on**, Settings › Lead called the same key **Configured**. It now reads **Can't be read on this computer** either way. Dex goes on running on the agent, and the saved key is not touched.

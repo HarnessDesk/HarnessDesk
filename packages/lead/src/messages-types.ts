@@ -170,6 +170,9 @@ export interface LeadMessagesResult {
   readonly transientTools?: readonly string[]
   /** Predecessor readiness refusals wait for a new desk observation. */
   readonly deskActivityTools?: readonly string[]
+  /** Calls refused for the project they are about, each with that project and the reason: hearing one the first time in a
+   * turn is no round without progress, so a Lead asked about several projects goes on to the next. */
+  readonly projectTools?: readonly { readonly id: string; readonly about: string }[]
   /** Dispatch successes, including results that could not fit the continuation. */
   readonly succeededTools?: readonly string[]
   /** Calls that changed the desk, or may have: a start, a send, a stop, a note, a reminder or a proposal whose dispatch

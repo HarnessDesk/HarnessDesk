@@ -188,6 +188,8 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
   /** Result cards this loop has seen stand for other evidence or spend than it read: never taken as current again. */
   const movedResults = new Set<string>()
   let noProgressTurns = 0, waitingForResume = false
+  /** What this turn was told of projects it cannot work in now (`projectTools`). */
+  const toldProjects = new Set<string>()
   const chatStates = new Map<string, LeadStage>(), chatFingerprints = new Map<string, string>(), changedChats = new Map<string, { handle?: string; project?: string; state: string; stage: LeadStage; incident?: import('@harnessdesk/protocol').LeadChatIncidentObservation }>()
   // Pin pre-gap stages while a full replay can reorder the 64-entry live cache.
   let disconnectedChatStates = new Map<string, LeadStage>()
@@ -647,11 +649,14 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     const waitForDesk = !!result.deskActivityTools?.length
     // A tool told to wait for desk activity is owed the next change, whatever the gate makes of it.
     deskOwed = waitForDesk ? stepCause : false
-    const countedTools = result.toolResults?.filter(tool => !result.deskActivityTools?.includes(tool.tool_use_id)) ?? []
+    // Why a project cannot be worked in now is news once in a turn, like an answer: asked about several, the Lead hears
+    // it of each and goes on. Asking for the same one again is no progress.
+    const news = new Set((result.projectTools ?? []).filter(({ about }) => !toldProjects.has(about)).map(({ id, about }) => { toldProjects.add(about); return id }))
+    const countedTools = result.toolResults?.filter(tool => !result.deskActivityTools?.includes(tool.tool_use_id) && !news.has(tool.tool_use_id)) ?? []
     if (countedTools.length) {
       const permanentRefusal = countedTools.some(tool => tool.is_error && !result.transientTools?.includes(tool.tool_use_id))
-      noProgressTurns = result.succeededTools?.length && !permanentRefusal ? 0 : noProgressTurns + 1
-    }
+      noProgressTurns = (result.succeededTools?.length || news.size) && !permanentRefusal ? 0 : noProgressTurns + 1
+    } else if (news.size) noProgressTurns = 0
     if (countedTools.length && (noProgressTurns >= 3 ||
       countedTools.every(tool => tool.is_error && !result.transientTools?.includes(tool.tool_use_id)))) {
       await waitForUser('lead-tools-refused')
@@ -954,6 +959,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         if (refreshPending || !synchronized) await refresh()
         // Stored history stubs this turn's desk context; a tool continuation of it gets it back whole (#2180).
         const turn = ++turns
+        toldProjects.clear()
         turnDesk = { turn, blocks: options.context || input.stable ? leadTurnDesk(input.messages, input.kept ?? input.stable) : [] }
         stepTurn = turn
         return step(input, signal)

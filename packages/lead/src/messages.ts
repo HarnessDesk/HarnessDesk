@@ -1,6 +1,7 @@
 import { WireCallError } from '@harnessdesk/client'
 import { leadToolDefinitions, parseLeadToolCall, LeadToolFencedError, LeadToolRefusedError, leadToolMayTryAgain } from './tools.js'
-import { LEAD_PROJECT_UNKNOWN, LeadChatUnknownError, LeadProjectUnknownError, leadChatUnknownText } from './chat-handles.js'
+import { LeadChatUnknownError, leadChatUnknownText } from './chat-handles.js'
+import { LEAD_PROJECT_REFUSALS, leadProjectRefusalAbout, leadProjectRefusalOf, type LeadProjectRefusal } from './project-refusals.js'
 import { LEAD_LIMITS, clientTierFor, parseLeadAcceptanceContract, parseLeadCard,
   type LeadAsk, type LeadProactive, type LeadMessageRef, LEAD_MESSAGE_REFS_MAX, parseLeadMessageRef, parseLeadAsk, parseLeadProactiveOutput, type LeadBudgetEvent, type LeadAcceptanceContract, type LeadCard } from '@harnessdesk/protocol'
 import type { LeadMessageSurface } from '@harnessdesk/protocol'
@@ -30,7 +31,7 @@ const TOOL_ERROR = Object.freeze({
   uncertain: 'Tool failed: completion could not be confirmed; inspect before retrying.',
   changed: 'Tool failed: desk activity changed; read fresh state.',
   scope: 'Tool failed: the selected project access check failed.',
-  project: 'Tool refused: your project folder is not open on this computer now. Only the person can open it again, and nothing goes on until they have.',
+  project: LEAD_PROJECT_REFUSALS['lead-project-closed'],
   deadline: 'Tool refused: the time the person set for this goal has run out, so no new work starts for it. Tell the person, and ask whether to extend it.',
   cap: 'Tool refused: runs started without the person asking are limited, the account may be near its limit, or the Lead is still loading after a restart, so the person\'s next follow-up keeps its room. Wait for a run to finish, then try again.',
   away: 'Tool refused: nobody is at the desk, and the person has not let this agent work while they are away. Nothing was started or sent. Offer it when they are back.',
@@ -208,6 +209,10 @@ const systemBlocks = (system: string) => [{ type: 'text' as const, text: system,
 /** How a desk wake (a reminder that came due) opens in the model's history, and the reference line that follows it. */
 export const LEAD_WAKE_OPEN = 'Desk wake, not a message from the person: '
 export const LEAD_WAKE_REFERENCE = 'Desk reference for the preceding desk wake: '
+/** The reference line that follows each message of the person's. A tool continuation carries the turn's desk notes again, and never this. */
+export const LEAD_PERSON_REFERENCE = 'Desk reference for the preceding person message: '
+/** Said last of the host's notes on the turn of a message the person wrote after one that got no finished answer. */
+export const LEAD_NEWEST_FIRST = 'Desk observation: an earlier message of the person was left without a finished answer, and they have written again since. Answer their newest message first; it is the last one of theirs above. Then say in one short sentence what became of the earlier one, if it still matters. Do not take the earlier one up again unless the newest message asks for it or adds to it.'
 /**
  * The line a person message carries for the surface that sent it (#2166). It is part of the person's turn, stored with
  * it, so a tool continuation and every later request read the same thing; a card or ask works on either surface. It
@@ -241,7 +246,7 @@ export const leadHistory = (messages: readonly { readonly id?: string; readonly 
     ] }
     return { role: message.role as 'user' | 'assistant', content: [
       ...(ask && !message.text.trim() ? [] : [{ type: 'text' as const, text: message.text }]),
-      ...(message.role === 'user' && message.id ? [{ type: 'text' as const, text: `Desk reference for the preceding person message: ${message.id}` }] : []),
+      ...(message.role === 'user' && message.id ? [{ type: 'text' as const, text: `${LEAD_PERSON_REFERENCE}${message.id}` }] : []),
       // Where the person wrote it stays with the message, so neither this turn nor a later one takes it for another device's.
       ...(message.role === 'user' && message.surface ? [{ type: 'text' as const, text: LEAD_SURFACE_LINES[message.surface] }] : []),
       ...(message.role === 'assistant' && ask ? [{ type: 'text' as const, text: `Decision offered in this reply: ${JSON.stringify((({ startsMarked: _host, ...offered }) => offered)(parseLeadAsk(ask)))}` }] : []),
@@ -572,7 +577,7 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
     const terminalRefusal = (index: number, reason: string) => `Tool was not permitted: step ${index + 1} cannot start: step ${index}'s result ${reason === 'lead-predecessor-unavailable' ? 'was not accepted' : 'cannot be confirmed'}. Ask the person how to continue.`
     // The placeholder already pays for most diagnostics. Reserve only the extra serialized bytes.
     const extraSpace = (texts: readonly string[]) => Math.max(0, ...texts.map(text => bytes(json(text)) - bytes(json(TOOL_ERROR.refused))))
-    const errorSpace = extraSpace([...Object.values(TOOL_ERROR), policyRefusal('desk'), policyRefusal('project'), leadChatUnknownText('x'.repeat(32)), LEAD_PROJECT_UNKNOWN])
+    const errorSpace = extraSpace([...Object.values(TOOL_ERROR), policyRefusal('desk'), policyRefusal('project'), leadChatUnknownText('x'.repeat(32)), ...Object.values(LEAD_PROJECT_REFUSALS)])
     const refusalSpace = extraSpace([predecessorRefusal(LEAD_LIMITS.steps), terminalRefusal(LEAD_LIMITS.steps, 'lead-predecessor-unavailable'), terminalRefusal(LEAD_LIMITS.steps, 'lead-predecessor-unverifiable')])
     const reserved = uses.map(({ use }) => Math.max(errorSpace, use.name === 'flow_start_goal' ? refusalSpace : 0))
     let available: number
@@ -584,6 +589,12 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
     let predecessorReason: string | undefined, projectClosed = false
     const permissionDeniedTools: string[] = []
     const transientTools: string[] = [], succeededTools: string[] = [], deskActivityTools: string[] = [], deskChangedTools: string[] = []
+    const projectTools: { id: string; about: string }[] = []
+    const refusedByProject = (use: MessagesToolUse, refusal: LeadProjectRefusal) => {
+      transientTools.push(use.id)
+      const about = leadProjectRefusalAbout(refusal, use.input)
+      if (about) projectTools.push({ id: use.id, about })
+    }
     for (const [position, { use, index }] of uses.entries()) {
       available += reserved[position]!
       if (!signal.aborted && parsed.stop_reason !== 'max_tokens') {
@@ -605,12 +616,16 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
           if (executed.outcome === 'succeeded' || executed.outcome === 'uncertain') {
             if (clientTierFor(call.method, call.params) !== 'read' || LEAD_DESK_WRITES.has(call.method)) deskChangedTools.push(use.id)
           }
-          if (dispatchError instanceof WireCallError && dispatchError.code === 'leadProjectClosed') projectClosed = true
+          // The desk finds the project again as the call is made, and may refuse it only then.
+          const refusal = executed.outcome === 'uncertain' ? null : leadProjectRefusalOf(dispatchError)
+          if (refusal) refusedByProject(use, refusal)
+          if (refusal === 'lead-project-closed' || dispatchError instanceof WireCallError && dispatchError.code === 'leadProjectClosed') projectClosed = true
           // Gate reasons are policy facts. Dispatch exceptions are not refusals and raw exceptions may contain secrets.
           const errorText = executed.decision.effect !== 'allow'
             ? executed.decision.rule ? policyRefusal(executed.decision.rule.layer) : `Tool was not permitted: ${executed.decision.reason.slice(0, 240)}`
             : executed.outcome === 'uncertain'
               ? TOOL_ERROR.uncertain
+            : refusal ? LEAD_PROJECT_REFUSALS[refusal]
             : dispatchError instanceof LeadToolFencedError
               ? TOOL_ERROR.changed
               : dispatchError instanceof WireCallError && dispatchError.code === 'leadScope'
@@ -678,14 +693,18 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
             }
           }
         } catch (error) {
-          // A handle the desk does not hold is the model's to correct with chat_list, never a reason to park the Lead.
-          if (error instanceof LeadToolFencedError || error instanceof LeadChatUnknownError || error instanceof LeadProjectUnknownError) transientTools.push(use.id)
+          // A handle the desk does not hold is the model's to correct with chat_list, and a project the desk does not take
+          // this call to is the model's to say: neither is a reason to park the Lead. Its own project closed is one, below.
+          const refusal = leadProjectRefusalOf(error)
+          if (refusal === 'lead-project-closed') projectClosed = true
+          if (refusal) refusedByProject(use, refusal)
+          else if (error instanceof LeadToolFencedError || error instanceof LeadChatUnknownError) transientTools.push(use.id)
           const input = use.input as Record<string, unknown> | null
           const result = { ...results[position]!, content: error instanceof LeadToolRefusedError
             ? TOOL_ERROR.refused
             : error instanceof LeadChatUnknownError
               ? leadChatUnknownText(input?.id ?? input?.moveFrom)
-              : error instanceof LeadProjectUnknownError ? LEAD_PROJECT_UNKNOWN
+              : refusal ? LEAD_PROJECT_REFUSALS[refusal]
               : TOOL_ERROR.failed }
           available -= bytes(json(result)) - bytes(json(results[position]))
           results[position] = result
@@ -698,6 +717,6 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
     for (const [position, { use }] of uses.entries()) if (results[position]!.is_error && !transientTools.includes(use.id) && leadToolMayTryAgain(use)) transientTools.push(use.id)
     return { status: parsed.stop_reason === 'max_tokens' ? 'max-tokens' : signal.aborted ? 'cancelled' : 'completed', usage: used,
       ...(predecessorReason ? { reason: predecessorReason } : projectClosed ? { reason: 'lead-messages-project-closed' } : {}),
-      text: output.text, ...(output.ask ? { ask: output.ask } : {}), ...(output.refs ? { refs: output.refs } : {}), ...(output.proactive ? { proactive: output.proactive } : {}), proposals: { plan: output.plan, cards: output.cards }, toolResults: results, permissionDeniedTools, transientTools, deskActivityTools, succeededTools, deskChangedTools, messages: continuation }
+      text: output.text, ...(output.ask ? { ask: output.ask } : {}), ...(output.refs ? { refs: output.refs } : {}), ...(output.proactive ? { proactive: output.proactive } : {}), proposals: { plan: output.plan, cards: output.cards }, toolResults: results, permissionDeniedTools, transientTools, deskActivityTools, projectTools, succeededTools, deskChangedTools, messages: continuation }
   } }
 }

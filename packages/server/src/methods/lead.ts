@@ -10,7 +10,11 @@ export const leadMethods = {
   'lead/chat/takeOver': (ctx, params) => ctx.leadChatControl.takeOver(params.id),
   'lead/chat/handBack': (ctx, params) => ctx.leadChatControl.handBack(params.id),
   'lead/usage/summary': ctx => ctx.leadUsageSummary(),
-  'lead/desk/summary': (ctx, params) => ctx.leadDeskSummary(params),
+  // The names it offers are what a chat start or list takes, so only the folders that are there.
+  'lead/desk/summary': async (ctx, params) => {
+    const summary = await ctx.leadDeskSummary(params)
+    return summary.open ? ctx.phoneWork.offeredProjects(summary) : summary
+  },
   'lead/chat/list': (ctx, params) => ctx.leadChats.list(params),
   'lead/chat/read': (ctx, params) => ctx.leadChats.read(params),
   // The host validates agent candidates and composes moveFrom handoffs.

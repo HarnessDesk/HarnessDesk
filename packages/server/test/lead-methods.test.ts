@@ -3036,3 +3036,47 @@ test('a failed request on the window carries the time its wait began, and none w
   assert.ok(failure)
   assert.equal(Object.hasOwn(failure, 'at'), false)
 })
+
+const NEWEST_FIRST = /Answer their newest message first/
+/** What each turn was told, as the model reads it: the person's words, then the desk's. */
+const turnTexts = (sends: readonly any[]): string[][] => sends.map(send => send.messages.at(-1).content.map((block: any) => block.text))
+
+test('a message written after a turn that stopped or was left unanswered is answered first, and the turn says so', async t => {
+  for (const reason of ['lead-tools-refused', 'lead-child-exited', 'lead-request-timed-out', null]) {
+    let turn = 0
+    const sends: any[] = []
+    const s = await rig({ configured: true, service: { async send(value: any) {
+      sends.push(value)
+      if (++turn > 1) return { status: 'completed', text: 'Four.' }
+      // The Lead had already said a word when it stopped, so the older question looks answered in the conversation.
+      if (reason) { await s.journal.appendModelReply('Let me look.'); await s.journal.setManagementPhase('waiting-for-user', reason as never) }
+      return { status: 'refused' }
+    } } })
+    t.after(() => s.controls.close())
+    await s.controls.send({ idempotencyKey: 'older', text: 'List the project locations' }); await s.controls.idle()
+    await s.controls.send({ idempotencyKey: 'newer', text: 'How many chats do you have' }); await s.controls.idle()
+    await s.controls.send({ idempotencyKey: 'last', text: 'Thanks' }); await s.controls.idle()
+    const [first, second, third] = turnTexts(sends)
+    assert.doesNotMatch(first!.join('\n'), NEWEST_FIRST, 'a first message has nothing before it')
+    assert.match(second!.at(-1)!, NEWEST_FIRST, `${reason}: the last thing the turn is told`)
+    assert.match(second!.at(-1)!, /one short sentence what became of the earlier one, if it still matters/)
+    assert.equal(second!.join('\n').includes('How many chats do you have'), true)
+    assert.doesNotMatch(third!.join('\n'), NEWEST_FIRST, 'answered since, nothing is left')
+  }
+})
+
+test('an answer to the Lead, a Resume and an automatic turn are not told that something else comes first', async t => {
+  const sends: any[] = []
+  let next: () => Promise<unknown> = async () => ({ status: 'completed', text: 'Which one?' })
+  const s = await rig({ configured: true, service: { async send(value: any) { sends.push(value); return next() } } })
+  t.after(() => s.controls.close())
+  await s.controls.send({ idempotencyKey: 'ask', text: 'Archive the old ones' }); await s.controls.idle()
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-pr-head-changed')
+  await s.controls.send({ idempotencyKey: 'answer', text: 'The oldest' }); await s.controls.idle()
+  next = async () => { await s.journal.setManagementPhase('waiting-for-user', 'lead-tools-refused'); return { status: 'refused' } }
+  await s.controls.send({ idempotencyKey: 'stops', text: 'And the rest' }); await s.controls.idle()
+  next = async () => ({ status: 'completed', text: 'Done.' })
+  await s.controls.resume({ expectedRevision: s.journal.state.seq }); await s.controls.idle()
+  assert.equal(sends.length, 4)
+  for (const texts of turnTexts(sends)) assert.doesNotMatch(texts.join('\n'), NEWEST_FIRST)
+})

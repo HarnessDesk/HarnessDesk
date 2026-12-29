@@ -949,6 +949,31 @@ test('three consecutive transient read failures park without a fourth request', 
   await loop.close()
 })
 
+test('a project that cannot be worked in is told of once: the Lead goes on to the next, and asking again is no progress', async () => {
+  const refused = async (names: readonly string[]) => {
+    const s = await fixture([...names.map((project, i) => message([tool(`look-${i}`, 'chat_list', { project })], { stop_reason: 'tool_use' })), message()])
+    const resolve = s.options.resolveTool
+    s.options.resolveTool = async (call: any) => {
+      if (call.method === 'lead/chat/list') throw Object.assign(new Error('synthetic'), { wireCode: 'lead-project-not-open' })
+      return resolve(call)
+    }
+    const loop = exported('createLeadLoop')(s.options), first = await loop.request(input)
+    for (let i = 0; i < names.length; i++) { await s.tick(); await loop.idle() }
+    await loop.close()
+    return { s, loop, first }
+  }
+  const several = await refused(['web', 'api', 'docs', 'site', 'ops'])
+  assert.match(String(several.first.toolResults[0].content), /not open on this computer now.*Only the person can open it/)
+  assert.equal(several.s.fake.requests.length, 6, 'five projects, five answers, one reply')
+  assert.notEqual(several.loop.state.reason, 'lead-tools-refused')
+  const twice = await refused(['web', 'web', 'api', 'api', 'docs', 'docs', 'site', 'site'])
+  assert.equal(twice.s.fake.requests.length, 9, 'a look and then a start in each is one try too many each time, not a stop')
+  assert.notEqual(twice.loop.state.reason, 'lead-tools-refused')
+  const same = await refused(['web', ' WEB', 'web', 'web', 'web', 'web'])
+  assert.equal(same.s.fake.requests.length, 4, 'told once, and three more tries at the same one')
+  assert.equal(same.loop.state.reason, 'lead-tools-refused')
+})
+
 test('a successful tool resets the consecutive no-progress bound', async () => {
   const s = await fixture(Array.from({ length: 7 }, (_, i) => message([tool(`read-${i}`, 'flow_catalog', { root: contract.project.path })], { stop_reason: 'tool_use' })))
   const call = s.options.desk.call

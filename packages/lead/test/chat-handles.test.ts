@@ -153,3 +153,16 @@ test('the child sends the call the host resolved, and an unknown handle comes ba
   assert.equal(s.calls.length, before, 'an unknown handle reaches nothing')
   assert.ok(contract)
 })
+
+test('each reason a call is not taken to a project has its own words, with no code and no path in them', () => {
+  const texts = Object.entries(lead.LEAD_PROJECT_REFUSALS)
+  assert.equal(new Set(texts.map(([, text]) => text)).size, texts.length)
+  for (const [code, text] of texts) {
+    assert.match(text, /^Tool (refused|failed): /, code)
+    assert.doesNotMatch(text, /lead-project|lead-own|ENOENT|\/Users|~\//, code)
+    // Room for the longest one is kept for every call of a reply.
+    assert.ok(text.length <= 235, `${code} is short: ${text.length}`)
+    assert.equal(lead.leadProjectRefusalOf(new lead.LeadProjectRefusedError(code as lead.LeadProjectRefusal)), code)
+  }
+  for (const other of [new Error('lead-project-gone'), { wireCode: 'lead-closed' }, { wireCode: 'toString' }, null, 'lead-project-gone']) assert.equal(lead.leadProjectRefusalOf(other), null)
+})

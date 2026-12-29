@@ -319,6 +319,9 @@ export class LeadChats {
     throw Object.assign(new Error('Lead project is outside the selected scope.'), await this.ports.closed?.() ? { wireCode: 'leadProjectClosed' } : {})
   }
 
+  /** Whether this project is a folder open here now, at the path it is known by: what every call is asked before all else. */
+  async inScope(): Promise<boolean> { return this.#project().then(() => true, () => false) }
+
   async #checkFolder(id: string, cwd: string, project: string): Promise<void> {
     const at = id.indexOf(':')
     try {

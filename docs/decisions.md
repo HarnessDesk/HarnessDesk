@@ -66,6 +66,19 @@ On a real desk the Lead was moved from a model key to a signed-in agent. The fir
 
 ---
 
+## A project the Lead cannot reach costs one call, not the Lead — 2026-12-29
+
+Asked where the projects were, the Lead looked at one whose folder had been deleted. Reading that project's rules failed, the failure had no name, and the desk took it for a broken Lead and ended it. Resume did the same thing again. A project that was only closed was refused without a reason, so the model tried three times and then said it could not find out.
+
+- **The refusal comes first and grants nothing.** Every reason stands where the project is found, before a permission is derived. Rules that cannot be read, are not valid or allow more than the desk's still mean no look and no start there.
+- **Gone is only what the disk calls gone.** A disk that does not answer in time is said as that, and the project keeps its name in the list.
+- **The Lead's own rules still stop everything it could do.** They are read before every call, whichever project it is about. What changed is that it can say so. Before the first call of a new process they still keep the Lead from starting at all.
+- **Hearing why is an answer, once.** Asked about five projects that are all closed, the Lead hears it of each. Asking for the same one three more times stops the turn, as it did.
+- **After a stop the newest message comes first.** The older request is still in the conversation, and an agent that stopped in the middle of it went on with it, with the new message as a remark at the end. That turn is now put down. It costs one reading of the conversation anew, and only when the person writes after such a stop.
+- **Folder paths stay out of what the model reads.** So "where are my projects" is answered with their names. The desk summary's project is a name by contract, and a path tells an outside model about the person's disk.
+
+---
+
 ## The Lead asks for its project folder, not for permissions — 2026-12-28
 
 After a disk was replaced, the Lead's project was no longer an open folder. Reading the thread still worked, so the Lead looked ready. Every tool of its chats was refused in words without a code, so the model read "could not complete", tried three times, and the thread stopped on "Your computer refused the requested operation. Check its permissions." The permissions had nothing to do with it, Resume repeated it, and the log had no reason. Opening the folder put it right at once.

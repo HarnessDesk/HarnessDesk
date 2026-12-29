@@ -6,7 +6,7 @@ import {
   parseLeadBudgetRaise, parseLeadSpendLimitSet, leadNoSpendLimit, leadStoppedAtCeiling, type LeadBudgetRaise, type LeadSpendLimitSet, type LeadScheduledTask, type LeadAcceptanceContract, type LeadCard, type LeadCardDecision, type LeadWindowProjection, type LeadControlRefusal, type LeadProject,
   type LeadSettingsProjection, type LeadSettingsUpdate, type LeadNameReceipt, type LeadThreadSend, type WireNotification, type LeadPresence,
 } from '@harnessdesk/protocol'
-import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetWorkHeld, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
+import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetWorkHeld, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, LEAD_NEWEST_FIRST, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
 import type { LeadService, LeadServiceStatus } from './service.js'
 import { admitLeadCard, leadApprovalCards, leadProgress, leadRunTeam, leadWindowThread } from './projection.js'
 import { leadContainsSecret } from './secrets.js'
@@ -49,6 +49,9 @@ const leadEffectsObservation = ({ started, sent, stopped }: { readonly started: 
     .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')
   return `Desk observation: since your last reply to the person you already ${did}. Those actions are done: do not repeat them. Use chat_list to see where each chat stands, then tell the person what you did and what happens next.`
 }
+/** Waits that cut a turn short before its answer. A desk that closed, or a wait for the person's own answer, is not one. */
+const cutShort = (reason: string | null): boolean => reason !== null &&
+  (reason.startsWith('lead-request-') || ['lead-tools-refused', 'lead-send-deadline', 'lead-child-exited', 'lead-child-exited-again', 'lead-activity-failed'].includes(reason))
 export const LEAD_OUTPUT_TOKENS = 4096
 
 /**
@@ -444,6 +447,12 @@ export class LeadControls {
     const last = state.messages.findLast(message => message.role === 'user' || message.role === 'assistant')
     return !this.#continuation && last?.role === 'user' && !last.wake
   }
+  /** Whether the person wrote more than once since the Lead last answered. */
+  #leftUnanswered(): boolean {
+    const { messages } = this.options.journal.state
+    const answered = messages.findLastIndex(message => message.role === 'assistant' && message.reminded === undefined)
+    return messages.slice(answered + 1).filter(message => message.role === 'user' && !message.wake && (message.source ?? 'person') === 'person').length > 1
+  }
   /**
    * What became of the wake sent under `key`: `pending` while a request (the host's or the Lead's own tool loop) or a
    * summary may still write after it, `said` once the Lead wrote a message after it before the next user turn (the person's or another wake), and
@@ -660,6 +669,9 @@ export class LeadControls {
           if (note && typeof note === 'object') settingsShownAt = note.settingsShownAt
         } catch { /* A request without it still answers. */ }
         if (memory) desk.push({ type: 'text', text: memory })
+        // The conversation still holds the older request, so a Lead that stopped on it goes back to that and never says a
+        // word about the new one. Only for a message just written: Resume and the desk's own turns are for the older one.
+        if (person && this.#requestConversation && (cutShort(waitReason) || this.#leftUnanswered())) desk.push({ type: 'text', text: LEAD_NEWEST_FIRST })
         // One user turn: the person's words, the plan and the desk's context of this moment are never two turns in a row.
         messages = leadAppendUser(messages, desk)
         return { maxTokens: LEAD_OUTPUT_TOKENS, messages, conversation: this.#requestConversation,
