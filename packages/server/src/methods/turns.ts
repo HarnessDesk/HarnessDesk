@@ -30,7 +30,7 @@ const typedAnswersFit = (ctx: HostContext, params: HostParams<'approval/respond'
 
 /** Host callers may scope the actual handle after dispatch reopens it. */
 export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>,
-  admitLive?: DispatchAdmission<AgentSession>, person = false, effectStarted?: EffectStarted): Promise<HostResult<'turn/send'>> {
+  admitLive?: DispatchAdmission<AgentSession>, person = false, effectStarted?: EffectStarted, own = person): Promise<HostResult<'turn/send'>> {
   // An unopened conversation is resolved by dispatch; it cannot have earned a
   // person-turn marker at admission. Do not force it open just to take a snapshot.
   const existing = person ? ctx.registry.get(params.runtime, params.sessionId) : undefined
@@ -41,7 +41,7 @@ export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>
   const turnId = await ctx.sessions.dispatch(params, live => {
     const record = ctx.sessions.record(params)
     if (held && record !== held) throw new Error('The conversation changed before its message could be sent.')
-    return ctx.queue.sendNow(record, recordDeskInput(params.input), live, effectStarted, admitLive, personSeat, older)
+    return ctx.queue.sendNow(record, recordDeskInput(params.input), live, effectStarted, admitLive, personSeat, older, own)
   })
   return { turnId: String(turnId) }
 }
@@ -67,7 +67,7 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
   const now = Date.now()
   const due = record.queue.messages.some(message => isDueQueued(message, now))
   if (params.sendAt === undefined && !ctx.queue.busy(record) && !due) {
-    await ctx.queue.sendNow(record, recordDeskInput(params.input), undefined, effectStarted, admitLive, personSeat)
+    await ctx.queue.sendNow(record, recordDeskInput(params.input), undefined, effectStarted, admitLive, personSeat, undefined, person)
     return { queuedId: null, sent: true }
   }
   admitLive?.assertDispatch?.()
@@ -210,6 +210,7 @@ export const turnMethods = {
     ctx.registry.releaseHolds(record)
     ctx.registry.resumeQueue(record, () => true)
     ctx.queue.push(record)
+    ctx.queue.ownResume(record)
     await ctx.queue.drain(record)
     return null
   },

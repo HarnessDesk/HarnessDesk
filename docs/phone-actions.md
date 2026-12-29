@@ -38,7 +38,9 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   forgotten to make room. The file never holds the words. A new session and a message carry a key
   when the device sends one: a browser always does, a phone from before does not.
   A new session's key is freed by a refusal from before the session was made;
-  once one may have been made, the key stays taken and no second is.
+  once one may have been made, the key stays taken and no second is. When a
+  worktree was made and no session could open in it, the key keeps the reason,
+  which also says that the worktree was left.
 - **The file is not guessed at.** Only a file that is not there is an empty one.
   While it cannot be read, or a key cannot be written down, nothing is done
   under a key, the phone is told so (`failed`), and the next use tries again. A
@@ -53,11 +55,12 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
     same call and the same session, project, check or findings. Everything else,
     another device's key included, is `tierNotGranted` in the same words as ever;
   - in the answer the call would give again: what it came to, or `keyUsed`,
-    "look before sending again". One that is still under way is waited for. One
-    that was refused did nothing and is not kept, so it reads as not allowed;
+    "look before sending again". One that is still under way is waited for a few
+    seconds, and is `keyUsed` after that. One that was refused did nothing and is
+    not kept, so it reads as not allowed;
   - while it may read, checked again as the answer leaves. The answer says that
     words went, or the id of a conversation or a Run, and Read shows both. A
-    device that was removed is told only that.
+    device that was removed by then is told that in its place.
 
   Nothing is started or sent, and no key is taken. It holds for a new session, a
   message, words for a turn, a copy, a check run again and decided findings. A
@@ -69,6 +72,7 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
 | What | Call | Tier |
 |---|---|---|
 | Continue a held conversation in a copy | `workspace/session/continueInCopy` | Run |
+| What an agent offers a new session, when it is picked | `workspace/agent/models` | Run |
 | Add words to the running turn | `workspace/session/steer` | Run |
 | Send one waiting reply now | `workspace/session/queue` with `now` | Run |
 | A session's background tasks | `workspace/session/tasks`, `workspace/session/task/stop` | Read, Run |

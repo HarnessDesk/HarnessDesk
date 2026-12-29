@@ -859,6 +859,42 @@ describe('a browser or an assistant on the link', () => {
     phoneToo.sim.close()
   })
 
+  test('a refusal with nothing to tell keeps its words, also for a device that is removed before it leaves', async t => {
+    await start()
+    const refused = { code: 'tierNotGranted', message: 'This phone was not allowed to do that.' }
+    // Looked for and not found, with the removal while the desk looked.
+    const { sim } = await enroll('phone')
+    await allowNext(['read'])
+    await sim.next(m => m.t === 'enroll.ok')
+    earlier = async () => { await service.registry.revoke(sim.id, Date.now()); return null }
+    assert.deepEqual((await sim.request('work/start', { key: 'k-1' })).error, refused)
+    assert.equal(looked.length, 1)
+    sim.close()
+    // Not looked for at all: the refusal waits behind an answer that is being sealed when the device is removed.
+    const second = await enroll('phone', undefined, 'Another phone')
+    await allowNext(['read'])
+    await second.sim.next(m => m.t === 'enroll.ok')
+    let answering = false, gated = false, sealing = () => {}, release = () => {}
+    const sealed = new Promise<void>(resolve => { sealing = resolve }), gate = new Promise<void>(resolve => { release = resolve })
+    during = async () => { answering = true }
+    const { seal } = Session.prototype
+    const held = t.mock.method(Session.prototype, 'seal', async function (this: Session, ...args: Parameters<typeof seal>) {
+      if (answering && !gated) { gated = true; sealing(); await gate }
+      return seal.apply(this, args)
+    })
+    const read = second.sim.request('work/read', {})
+    await sealed
+    const waits = second.sim.request('apps/open', {})
+    await new Promise(resolve => setTimeout(resolve, 30))
+    await service.registry.revoke(second.sim.id, Date.now())
+    release()
+    assert.equal((await read).ok, true)
+    assert.deepEqual((await waits).error, refused)
+    assert.equal(looked.length, 1)
+    held.mock.restore()
+    second.sim.close()
+  })
+
   test('an event that waits behind an answer goes to no device that may not hear it by then', async t => {
     await start()
     const { sim } = await enroll('phone')

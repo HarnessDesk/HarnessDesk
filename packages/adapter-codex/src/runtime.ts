@@ -94,6 +94,7 @@ import {
   featureNameOf,
   overlayDraftValues,
   runtimeOptions,
+  markCodexOptions,
   sessionOptions,
   settingsFromState,
   splitStartOptions,
@@ -718,6 +719,8 @@ export class CodexRuntime implements AgentRuntime {
   canStopForIdle(): boolean {
     return !(this.#disposed || this.#server.state.type !== 'ready' || this.#sessions.size > 0 || this.#opening > 0 || this.#reloadingMcp !== null || this.processes.busy || this.files.busy)
   }
+
+  markOptions(options: readonly ConfigOption[]): readonly ConfigOption[] { return markCodexOptions(options) }
 
   async stopForIdle(): Promise<boolean> {
     if (!this.canStopForIdle()) return false

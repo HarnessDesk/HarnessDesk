@@ -489,7 +489,8 @@ export class PhoneEndpoint {
   /**
    * A call this device may not make. One it made while it still might, whose answer it never got, is told what it came
    * to (`EndpointDeps.earlier`); the call itself is not made. The answer can name a conversation, so it is for a device
-   * that may read, by the time the desk has looked and again as the answer's turn to be sent comes.
+   * that may read, by the time the desk has looked and again as the answer's turn to be sent comes. With nothing to
+   * tell, the refusal goes as it is.
    */
   async #notAllowed(id: string, method: string, params: unknown, device: Device, tier: PhoneTier, refused: unknown, removed: unknown): Promise<void> {
     let earlier: { readonly answer: unknown } | null = null
@@ -497,10 +498,10 @@ export class PhoneEndpoint {
       // A desk that cannot look has nothing to say of it.
       try { earlier = await this.deps.earlier?.(method, params, device) ?? null } catch { /* The refusal stands. */ }
     }
-    await this.#send(earlier ? { t: 'res', id, ok: true, result: earlier.answer ?? null } : refused, () => {
+    if (!earlier) return this.#send(refused)
+    await this.#send({ t: 'res', id, ok: true, result: earlier.answer ?? null }, () => {
       const now = this.deps.registry.get(device.id)
-      if (!now) return removed
-      return earlier && !now.tiers.includes('read') ? refused : null
+      return !now ? removed : now.tiers.includes('read') ? null : refused
     })
   }
 

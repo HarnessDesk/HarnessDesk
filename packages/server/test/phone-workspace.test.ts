@@ -259,7 +259,8 @@ test('free text loses paths, addresses and keys before it leaves the desk', () =
   assert.equal(scrub('use a/b and/or c'), 'use a/b and/or c', 'ordinary prose with a slash is left alone')
   assert.equal(scrub('  many   spaces\nand lines '), 'many spaces and lines')
   assert.equal(scrub('word '.repeat(80)).length, 120)
-  assert.equal(scrub('x'.repeat(300)), '…', 'a long unbroken run is key-shaped, not prose')
+  assert.equal(scrub('12ab'.repeat(50)), '…', 'a long run of letters and digits is key-shaped, not prose')
+  assert.equal(scrub('x'.repeat(200)), `${'x'.repeat(119)}…`, 'one letter again and again is only long')
 })
 
 // ------------------------------------------------------------ folders that are gone

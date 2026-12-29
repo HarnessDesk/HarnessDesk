@@ -34,6 +34,7 @@ import type { ApprovalRouter } from './approvals.js'
 import { undoTurns } from './history.js'
 import {
   sameSandbox,
+  markCodexOptions,
   sessionOptions,
   settingsFromState,
   settingsUpdateFor,
@@ -335,6 +336,8 @@ export class CodexSession implements AgentSession {
   options(): readonly ConfigOption[] {
     return sessionOptions(this.#state, this.#catalog)
   }
+
+  markedOptions(): readonly ConfigOption[] { return markCodexOptions(this.options()) }
 
   /** The folders this thread may change, read back from what Codex last reported. */
   async writeRoots(): Promise<WriteRootsReadback> {

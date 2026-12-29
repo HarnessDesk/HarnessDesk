@@ -82,6 +82,9 @@ interface Act {
   readonly answer?: Record<string, unknown>
 }
 
+/** How long `kept` waits for an action under way. Each look holds one of the places a connection has for its requests. */
+const LOOK_WAITS_MS = 3_000
+
 const problem = (text: string): PhoneActProblem => ({ problem: text, code: 'keyUsed' })
 const isProblem = (answer: unknown): answer is PhoneActProblem =>
   typeof answer === 'object' && answer !== null && typeof (answer as { code?: unknown }).code === 'string' && typeof (answer as { problem?: unknown }).problem === 'string'
@@ -233,14 +236,23 @@ export class PhoneActs {
    * What this device's key came to for exactly this `kind` and `target`, as `once` would answer it again, or null when
    * that is not written down: another device's key, one used for something else, one a refusal freed, one that was
    * answered before `since`, or a record that cannot be read. It takes no key and does nothing. An action that is still
-   * under way is waited for, and then it is what was written down of it that counts.
+   * under way is waited for a few seconds, and then it is what was written down of it that counts. One that goes on
+   * after that was taken and is not settled, also where the disk has not yet taken its key.
    */
   async kept(device: string, key: string, kind: string, target: string, since: number): Promise<object | null> {
     const under = this.#running.get(`${device}\u0000${key}`)
     if (under && (under.kind !== kind || under.target !== target)) return null
-    await under?.done.catch(() => {})
-    try { await this.#load() } catch { return null }
+    let goesOn = false
+    if (under) {
+      let timer: NodeJS.Timeout | undefined
+      const waited = new Promise<void>(resolve => { timer = setTimeout(() => { goesOn = true; resolve() }, LOOK_WAITS_MS) })
+      await Promise.race([under.done.catch(() => {}), waited])
+      clearTimeout(timer)
+    }
+    // A record that is still being read is not waited for a second time.
+    if (!goesOn) try { await this.#load() } catch { return null }
     const held = this.#kept(this.#acts ?? []).find(one => one.device === device && one.key === key)
+    if (!held && goesOn) return problem(NOT_SETTLED)
     if (!held || held.kind !== kind || held.target !== target || held.at < since) return null
     return held.state === 'done' && held.answer ? held.answer : problem(NOT_SETTLED)
   }

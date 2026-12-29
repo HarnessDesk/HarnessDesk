@@ -7,6 +7,80 @@ the rule is the last line of its section.
 
 ---
 
+## Picking an agent on a phone asks that agent — 2026-12-29
+
+In New session on a phone or in a browser, an agent that was not the default and had not run since the desk opened offered no model, no effort and no permission, and nothing said why. After it had run once its models came, and still no permission: only the default agent's were read, and a permission picked for another one was refused.
+
+- **Picking is what starts it.** The computer's own window starts an agent when it is picked, so a pick on a phone does too. A snapshot still starts none: it is asked for every few seconds, by nobody in particular. One read runs at a time for each agent, whoever asks, and no answer waits longer than 2 seconds: it says the agent is still being read, and the next ask joins that read.
+- **An agent that waits for a sign-in is not started.** Some open their sign-in page each time, on a computer nobody is sitting at. The answer says where to sign in.
+- **What is shown is what the start is held to.** The controls come from the same function a start uses, read from the agent at that moment and in the folder the session would open in. That is why the ask can name the project: a project's own settings can open an agent elsewhere than a chat with none.
+- **Permissions of any agent, by one rule.** The refusal for other agents is gone because nothing behind it depended on which agent is the default. A pick is held to the controls of the agent the start names: only what the desk offers a phone, never a high-risk choice, and from a browser never wider than the session would open on by itself.
+- **A new worktree is held to the project.** It is a new folder, cut from the default branch, so a setting the project keeps for itself may not be in it. A start works out its settings in the project's own folder first. In the worktree, a control that lets the agent do more goes on the project's value, and what is more careful there stays. A permission only the worktree has must stand on its most careful choice, or the start ends. The desk does this at the start, for the default agent too, so a phone or page from before has it.
+- **What the project refuses makes nothing.** Every choice is judged in the project before the worktree is made: a permission, an effort its model no longer has, an agent with no ordinary setting. Until now each left a worktree behind.
+- **What only the worktree can tell is said as it is.** The start ends with the reason and says that the worktree was left. It is not reported as something that may have happened: no session was opened. Its key keeps that answer, so the same request makes no second worktree. Rejected: taking the worktree away again. That is a deletion nobody asked for, in a folder an agent has already been asked about.
+- **A failure is said once and not kept.** The next ask looks again. One that hangs is said to have failed after a minute, and no second read is started beside it.
+- **Limits:** a control nobody marks as a permission is not compared, and no phone or page shows one. In a new worktree the agent can open on something more careful than was shown. A device that does not name the project is shown what a chat with no project starts on. What is shown is for the model it names: another model can have other permissions.
+
+**The rule:** a device is shown for an agent only what that agent said for this start, and a pick from it is judged against that same agent.
+
+## A chat keeps what was chosen for it, and its name is what the next message runs on — 2026-12-29
+
+A chat started on a small model was named as a larger one about twenty minutes later, in the window and on the phone, though nobody had changed anything. The message itself still ran on the chosen model. Looking for the cause found a second fault that was real: after the app started again, a chat could come back with wider permissions than it was left with.
+
+**The name.** After ten quiet minutes the desk lets a chat's handle go and holds its picks. Reading the chat then loads it in its agent again, and a load answers with the agent's own: its default, a model named in its own settings, the model of the last answer. `session/read` repeated that answer and wrote it over the record. A read of a chat nobody holds open is now laid over with what the next open will put back (`withKeptPicks`, `packages/server/src/kept-picks.ts`), so the name is what the next message runs on. Where the desk keeps nothing for a chat, the agent's answer stands: the next open would get the same one. An effort that cannot be known until the agent is on the kept model is left out, not guessed.
+
+**What is kept.** `session-picks.json` held the model and effort a turn started on. It now also holds every permission list of the agent's own (a mode, a sandbox, who approves), and is written when a control is set and when a turn ends, not only when one starts. A handle lost to a refresh that replaces the agent's process, and a Team seat that rests, hold their picks as a quiet chat does.
+
+**Permissions are never put back wider.** In the same run of the app the desk's hold is the newest word, and is put back as it was. After a restart it is not: the agent may have been made more careful in its own window meanwhile. So a permission from the file is judged against what the agent brought the chat back on (`widening`), with three answers. Wider: it stays as careful as it came back. Not wider: it is put back, without a question. Cannot be told: nothing is put back. Leaving a planning mode is wider and going to it is not; then the adapter's order from careful to wide, where both values are in it; then the marks on the choices, where they differ. Equal marks and no order is "cannot be told", never "not wider". The desk's own Approvals has no other writer and comes back as it was left.
+
+**A permission that had no place stops the next message once.** Where a kept permission cannot be put back, or cannot be told, the next message is refused with both names and the chat reads as the agent brought it back. The hold ends when the person chooses that control, or sends again the same way: a typed message after a typed one, a waiting message sent from where it waits. A message that comes due by itself is not the person's word. While the hold stands the file keeps the permission the chat was left on, so quitting cannot make the agent's own the remembered one. A Team's seat is told in its own chat and not stopped, as no message of a person's would meet the hold there.
+
+**On purpose.** A careful value the desk kept is put back even where the agent's own configuration was made wider since: the chat was left careful, and a wider configuration is no word about this chat. Only the person's own message ends a hold: one typed in a window or on their phone or browser, or a waiting one they send themselves, and it is one word whichever way it goes. The Lead's, an assistant's or a message whose time came is refused with the words and leaves the hold.
+
+**Open.** On/off permission switches are not kept in the file yet. A Team seat under a ceiling does not get back a pick that names another value for one of the ceiling's own settings; this is read from the code and has no test yet.
+
+**Not done.** A model the agent no longer offers is said in the chat and the message goes on the agent's model, as before. What the real Codex brings back for a resumed thread was not run; the scripted one was made to answer from its configuration, and the desk no longer depends on the answer.
+
+Rule: a name, an effort or a permission shown for a chat is what its next message runs under, or it is not shown; and nothing the desk remembers may widen what an agent brought back.
+
+## A phone is told what the next message runs on, or nothing — 2026-12-29
+
+A chat nobody held open named another model on the phone and in the browser than the one its next message ran on: reading it loads it in its agent, and the agent answers with its own defaults. After the app was started again, a chat read from the desk's own copy named no model and no permission at all, so the next message went out unseen.
+
+- **Read as the window's read is.** The phone's read lays the kept choice over what the agent answered, by the same rule, and no longer takes what the record was last told for a chat that is not open.
+- **Without a list, only what the desk decides itself.** After a restart the desk keeps the model by its name, and its own Approvals. Both are put back before the next message, so both are shown, the model only while the agent is not known to have dropped it.
+- **An agent's own permission mode is left out there.** The desk keeps it too, and puts it back only where the agent's own list shows that this lets it do no more than what it came back on, which can be more careful than what was last seen. Only opening the chat tells. A wrong word about permissions is worse than none. So is a Team seat's, an Agent's and a read-only chat's, which take theirs from how they were opened.
+- **Rejected:** opening the chat to ask. Reading never starts work.
+
+**The rule:** what a reader is told a chat runs on is what the next message runs on, proved by the message, or it is left out.
+
+## A long word is not a key — 2026-12-29
+
+Any run of 40 letters, digits and hyphens left the desk as an ellipsis, since a key looks like that. So did a chat named with hyphens, a project folder with a long name, a file path in an answer and a line of one letter. On the phone the chat kept 19 of its 197 characters, and the project was `…`.
+
+- **A run stays when it reads as words,** in what a person or an agent wrote. A digit in front of a letter, a capital inside a word, or more digits than half the letters makes it a key. So do letters that do not follow each other in words: the desk holds the 340 pairs that do, half of all there are, and allows one other in sixteen. Of 2,000 random strings of each kind, those of letters and digits all stay hidden.
+- **What is unclear is a key.** Hashes, base64 and minified code stay hidden, and so does a long word of a language whose pairs are not in the list. A passphrase of real words cannot be told from a title and is shown, as one under 40 characters always was, unless something names it: a value called a recovery, seed or pass phrase is hidden whatever it is made of, over all its lines. Where one is named with no `:` or `=`, the rest of the line keeps the strict rule.
+- **A project's name is never judged by its length.** It is the folder's own. A chat's title is judged as prose: it can be the first line of a message, with a pasted token in it, and the desk cannot always tell that from a name the person typed.
+- **The known forms come first and are as they were:** the prefixes, named secrets, headers, links with a password, addresses. A private key is now hidden as one block, since its lines were only ever hidden for being long.
+- **Output, diffs and commands keep the old rule.** They are not prose, and a command to approve must not be shown with a key in it.
+- **No request opened with it.** A phone answers a tool call, a plugin's or a Flow's step, a check to run again and a line the Lead proposes only when it shows the whole of it, and each asked that by comparing the text with its cleaned self. Read as prose, a step with a long word in its arguments became one a phone could allow. They compare by the strict rule.
+
+**The rule:** a text is hidden for what it looks like, never only for its length, and what cannot be told apart is hidden.
+
+## A phone reads what was said, whole — 2026-12-29
+
+A phone and a browser got the first 4,000 characters of an answer and of the person's own message, cut inside a table or a code block with an ellipsis, and nothing said there was more. A log pasted from the phone itself came back without its last lines, which held the error, and without its request paths: `GET /v1/orders/97566` was `GET …`, since a route looks like a place on the computer.
+
+- **As much as may be sent.** Both are whole up to 32,000 characters, what one message from a phone may hold. A longer one ends where a reader would end it, after a whole paragraph, table or code block, and the turn says so (`cut`), so the page can say the rest is on the computer.
+- **Never less than half of what fits.** One line and then a file is the usual long answer, and ended after a whole block it was that one line. When what stands before the block is under half, the block is ended inside, at a line, and a code block is closed where it stands, in a list item or a quote too.
+- **Only what was said.** A title, a step's detail, a note and a waiting reply stay as short as they were. So does the message the desk writes to a Team seat in the person's place: it can carry a diff, and a diff leaves only through the change view, which holds credentials back. The Lead's own view of a conversation is unchanged: it goes to a model.
+- **One rule for a route.** The person's words are held to the rule an answer's inline routes had: the first folder is none a computer usually has and is not on this one, and the path is not in the project or the home folder. In their words it is looked for everywhere, since a log is not inline code. The disk is asked about first folders only, so a log with hundreds of paths under one is one question. Keys, tokens and addresses are looked for first and win.
+- **A part of a route that could be a token is hidden, the rest is not.** Sixteen characters that are not words, a long number, or something after a `:` is `…`, and `GET /v1/orders/…` still says what was asked for. A UUID is hidden too: an order has one, and so has a link that needs no sign-in, and nothing in it tells the two apart.
+- **A chat past 512 KB shortens before it forgets.** The newest long text is whole, the older ones are short and say so, and the room left makes them whole again, newest first. Only then is the oldest turn left out. Rejected: dropping turns as soon as whole texts filled the room, which took turns off the screen that had been there.
+- **Not more often.** The phone asks for a thread as often as it did, and gets it whole each time, as it did. What one read weighs grows with what was said: a 24,000-character log adds about 20 KB. A message is cleaned once and not at every read, unless its words, the project's folders or what the disk answers for its paths changed.
+
+**The rule:** what a person or an agent said leaves whole and marked where it ends; what the desk wrote in their place does not.
+
 ## A question the person answered stays in the conversation — 2026-12-29
 
 On a phone and in a browser, a question's card left once it was answered, and its step read "Used a tool". A week later nobody could tell that anything had been asked, or what the person had picked.
@@ -13052,6 +13126,17 @@ Rejected: copying a build, which ties the page to the desktop's bundle;
 loosening the page headers; making a second set of components; and a third
 repository for the components, which would turn one change of a button and its
 screen into three, away from the screens that test it.
+
+## A Team that stands still says why on every surface — 2026-12-29
+
+A Team that stalled told a browser to see to it at the computer, with no reason. The phone had the host's raw sentence, cut at 240 characters, and no word at all for a Run that called itself running or done while it waited.
+
+- **One field, one source.** `why` on `workspace/team/run/read` is made from the window's own readers (`runStory`, `runReasonWords`), so the three surfaces cannot tell three stories. `reason` stays for phones that read it.
+- **Every way to stand still, not only a stall.** The list is in [phone-team.md](phone-team.md#what-a-runs-result-is-read-from). What `needs` or `landing` already says is not said twice.
+- **A browser is sent it because its words are now cleaned.** The reason was held back since it can name accounts. It goes through the place every refusal goes through, which calls an account by its agent. A name that begins with its agent's own used to keep its second half there; it goes whole now.
+- **A browser let in under the older words is not sent it.** Its person agreed to the list of work only. Nor is it told which conversation a step is. One that may read conversations is, since it can list and open the same ones already.
+- **What may be done is said by the desk, for the device that asks.** `canStop` is there only when the stop would be taken. A page that guessed from the state offered a button to a browser that may only read.
+- **Run again from away is the start there already is.** The window's Run again goes on in the same Team, on its checkout, with choices a small page does not have. From a phone or a browser it is a new Team by the same door: the same look first, the same count. The desk names the Flow and the task only where that start would do the same work. Where the Run had more to it, or was started with other seats or answers than the Flow's own, nothing is offered, and `why` does not send its reader there.
 
 ## A browser may start work and answer — 2026-12-24
 

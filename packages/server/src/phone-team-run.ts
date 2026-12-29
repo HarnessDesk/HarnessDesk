@@ -2,10 +2,10 @@ import type {
   EvidenceRecord, FlowExecution, FlowLanded, FlowPolicy, Intent,
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunPathStep, PhoneRunPlan, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
-import { landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
-import { comparisonMergeOf, runStopper, shownOutcome } from '@harnessdesk/client/views'
+import { endedOnPersonAnswer, landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
+import { comparisonMergeOf, runReasonWords, runRound, runStopper, runStory, shownOutcome } from '@harnessdesk/client/views'
 
-import { phoneTeamTitle, scrub, scrubText } from './phone-redact.js'
+import { phoneTeamTitle, scrub, scrubText, scrubTextStrict } from './phone-redact.js'
 
 /**
  * A Team's latest Flow run as a phone reads it, derived from what the host
@@ -54,6 +54,8 @@ export interface PhoneRunFacts {
   readonly asks: readonly PhoneRunNeed[]
   /** The ids of the seats that wait for the person, whether they asked or not, so the step such a seat works on reads as waiting. */
   readonly waiting?: ReadonlySet<string>
+  /** What holds up the seat an open card is with, by the card: its replies are held, its agent is at its limit or not added. */
+  readonly holds?: ReadonlyMap<number, string>
   /** The cards of plugin steps whose question to the person is open now. That one was once asked says nothing of now. */
   readonly consents?: ReadonlySet<number>
   /** What of the Run's own is already on the branch the person's open step would merge into (#2932). */
@@ -255,7 +257,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
       return fact.kind === 'check' && fact.advisory !== true && fact.name === role.id && fact.run === role.check.run && own.has(record.card!.id) ? [{ record, fact }] : []
     }).sort((a, b) => a.record.observedAt - b.record.observedAt).at(-1)
     // Read tier, and a Run the window started may run any command: a path or a key in it is not sent.
-    const base = { name: scrub(role.id, 60) || 'check', command: scrubText(role.check.run, COMMAND) }
+    const base = { name: scrub(role.id, 60) || 'check', command: scrubTextStrict(role.check.run, COMMAND) }
     if (!latest) return [{ ...base, state: under ? 'running' : 'not-run', exit: null, commit: null }]
     const { record, fact } = latest
     // About the subject only when it ran at that commit, on a clean checkout the desk proved stayed there.
@@ -373,6 +375,9 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const stopper = runStopper(execution.end)
   const stoppedByName = scrub(stopper?.name ?? '', 40)
   const reason = !running || state === 'needs-you' ? scrub(execution.reason ?? '', 240) : ''
+  // What is ready or landed waits for its person or for nobody, and `landing` says so.
+  const why = landing === 'not-ready' ? scrubText(whyItStands(facts) ?? '', WHY_LIMIT) : ''
+  const round = runRound(execution)
   const branch = subject.branch ? scrub(subject.branch, 120) : ''
   return {
     run: execution.id, team: execution.goal,
@@ -381,13 +386,53 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     ...(startedByName ? { startedByName } : {}),
     ...(execution.startedAt !== undefined ? { startedAt: execution.startedAt } : {}),
     ...(!running && execution.currentEndedAt ? { endedAt: execution.currentEndedAt } : {}),
-    state, ...(reason ? { reason } : {}),
+    state, ...(reason ? { reason } : {}), ...(why ? { why } : {}), ...(round && round.of !== null ? { round: { now: round.now, of: round.of } } : {}),
     ...(stopper ? { stoppedBy: stopper.who, ...(stoppedByName ? { stoppedByName } : {}) } : {}),
     needs, path: pathOf(policy, facts), ...(plan ? { plan } : {}), steps,
     subject: { commit: subject.commit, ...(branch ? { branch } : {}), candidates: subject.candidates },
     checks, reviews, landing, ...(inPlace ? { landedInPlace: true as const } : {}),
   }
 }
+
+const WHY_LIMIT = 600
+/**
+ * Why a Run stands still, in the words the window has for it (`runStory`, `runReasonWords`), or null. A stall, a budget
+ * that ran out, an answer no rule follows, a plugin's step that ended it and a stop somebody else made each have one.
+ * So does a Run that says it is running and waits: for its findings, a checkout, evidence, a trigger on hold, or a
+ * seat that is held up (`holds`). The person's own stop has none, `stoppedBy` says it; nor has a step of theirs or a
+ * request, whose words are in `needs`.
+ */
+const whyItStands = ({ execution, cards, holds }: PhoneRunFacts): string | null => {
+  const words = (reason: string): string => runReasonWords(reason, execution.document.flow.rules)
+  const story = runStory({ execution, cards, reasonWords: words })
+  if (execution.state !== 'running') return story.state === 'done' ? null
+    : endedOnPersonAnswer(execution) ? `${story.title}. ${story.detail ?? ''}` : story.detail
+  if (story.state === 'needs-you') return story.detail
+  const last = execution.rounds.at(-1)?.state
+  const waits = execution.intake?.heldFor ?? (last === 'waiting-evidence' || last === 'opening' ? execution.reason : null)
+  if (waits) return words(waits)
+  // Its seat stands still while the Run goes on: the card's own words first, as on the seat's row in the window.
+  for (const round of execution.rounds) {
+    const left = round.state === 'running' ? cards.filter(card => round.cards.includes(card.id) && card.state !== 'done' && card.state !== 'abandoned') : []
+    const held = left.find(card => card.blockedBy === 'hand' && card.blockedReason?.trim())?.blockedReason ?? left.map(card => holds?.get(card.id)).find(Boolean)
+    if (held) return `${stepName(round.role)}: ${held}`
+  }
+  return null
+}
+
+/** A sentence of the desk's with nothing in it but the way to Run again, by the button's name as it is written. */
+const ONLY_RUN_AGAIN = /^(?:(?:Next: c|C)hoose Run again(?: to go on)?|Wrap the Team, or Run again from the first step)[.!?]?$/
+/**
+ * `why` for a device that is not offered Run again: the words that send its person there are left out, and the rest of
+ * their sentence stays. Anyone else's words are never the button's name, and with nothing left it is said whole.
+ */
+export const withoutRunAgain = (why: string): string => why.split('\n').flatMap(line => {
+  const said = line.split(/(?<=[.!?][”"’)]?)\s+/)
+  const left = said.flatMap(one => ONLY_RUN_AGAIN.test(one) ? [] : [one
+    .replace(/,? (?:(?:then|and) choose|or) Run again(?: to go on| from the first step)?(?=[.!?]?$)/, '')
+    .replace(/^Run again from the first step, or (.)/, (_, next: string) => next.toUpperCase())])
+  return left.length === said.length && left.every((one, at) => one === said[at]) ? [line] : left.length ? [left.join(' ')] : []
+}).join('\n') || why
 
 /** The light form a Team's item carries in the snapshot: the same derivation, so the list and the page agree. */
 export const phoneTeamRunLight = (run: PhoneTeamRun): PhoneTeamRunLight =>

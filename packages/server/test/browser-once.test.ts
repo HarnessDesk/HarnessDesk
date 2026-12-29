@@ -127,7 +127,7 @@ test('a start the agent itself refused says why and frees its key; one that refu
   assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
 })
 
-test('the browser start key stays taken once a worktree was made even when the agent refuses to open', async t => {
+test('once a worktree was made the browser start key keeps its answer: the reason when no session opened, else that it may have', async t => {
   let checkouts = 0
   const { work, state } = await rig(t, { worktrees: {
     available: async () => true,
@@ -137,12 +137,29 @@ test('the browser start key stays taken once a worktree was made even when the a
       return '/home/dev/worktrees/fix-importer'
     },
   } })
-  const start = () => work.sessionStart({ text: 'Fix the importer', project: 'acme-app', worktree: true, key: key(1), ...BROWSER })
+  const start = (n: number) => work.sessionStart({ text: 'Fix the importer', project: 'acme-app', worktree: true, key: key(n), ...BROWSER })
+  const refused = { id: '', problem: 'Authentication required. The new worktree was left on the computer.' }
   state.createFails = 'refused'
-  assert.deepEqual(await start(), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.deepEqual(await start(1), refused)
   state.createFails = null
-  assert.deepEqual(await start(), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.deepEqual(await start(1), refused)
   assert.equal(checkouts, 1)
+  state.createFails = 'after'
+  assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  state.createFails = null
+  assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.equal(checkouts, 2)
+})
+
+test('what goes wrong in the worktree before a session is asked for is said as it is, and nothing else is made', async t => {
+  let checkouts = 0
+  const { work, state } = await rig(t, {
+    worktrees: { available: async () => true, create: async (_root, _name, began) => { began?.(); checkouts++; return '/home/dev/worktrees/fix-importer' } },
+    newSessionValues: async (_runtime, cwd) => { if (cwd?.includes('worktrees')) throw new Error('The agent stopped.'); return {} },
+  })
+  const start = () => work.sessionStart({ text: 'Fix the importer', project: 'acme-app', worktree: true, key: key(1), ...BROWSER })
+  const said = { id: '', problem: 'The agent stopped. The new worktree was left on the computer.' }
+  assert.deepEqual([await start(), await start(), checkouts, state.created], [said, said, 1, 0])
 })
 
 test('what a browser may do is asked again right before a session is made, its first message, a message and words for a turn', async t => {
@@ -366,6 +383,9 @@ test('an account’s name is taken out of a sentence whatever it is, and a word 
   assert.equal(said('Jane D… is signed out, and Janet is not.', 'Jane Doe', 'Jane'), 'Agent 1 is signed out, and Janet is not.')
   assert.equal(said('Jane Doe and Jane', 'Jane', 'Jane Doe'), 'Agent 2 and Agent 1', 'the longest that stands there')
   assert.equal(said('a.b (work) said no', 'a.b', '(work)'), 'Agent 1 Agent 2 said no', 'never a pattern')
+  // A name that begins with its agent's own is taken out whole, cut short too; an agent's name an account's begins stays.
+  assert.equal(said('Agent 1 Jane is signed out, and Agent 1 J… too.', 'Agent 1 Jane'), 'Agent 1 is signed out, and Agent 1 too.')
+  assert.equal(said('Agent 1 is signed out.', 'Agent'), 'Agent 1 is signed out.')
   // One with an address or a path in it is looked for as the phone's own scrub leaves it.
   for (const typed of ['Jane Doe dev@example.com', 'Jane Doe /Users/jane/work', 'Jane Doe (dev@example.com)']) assert.equal(said(scrub(`${typed} has no models available.`, 200), typed), 'Agent 1 has no models available.', typed)
   assert.equal(said('… is signed out', 'dev@example.com'), '… is signed out')
@@ -552,6 +572,44 @@ test('what a key came to is looked up for the same device, action and target alo
   await chmod(path, 0o600)
   now += 48 * 60 * 60 * 1000
   assert.equal(await acts.kept('browser-1', key(3), 'session-send', SESSION, 0), null)
+})
+
+test('an action that stays under way is waited for a few seconds, and then said to be taken and not settled', async t => {
+  const dir = await scratch(t), acts = new PhoneActs(join(dir, 'phone-acts.json'), () => 1_000)
+  let begun = () => {}, finish = () => {}
+  const began = new Promise<void>(resolve => { begun = resolve }), gate = new Promise<void>(resolve => { finish = resolve })
+  const act = acts.once('browser-1', key(1), 'session-send', SESSION, async () => { begun(); await gate; return { queued: true } })
+  await began
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  /** What a look says once `ms` have gone by, or `waits`. */
+  const after = async (look: Promise<unknown>, ms: number) => {
+    let said: unknown = 'waits'
+    void look.then(answer => { said = answer })
+    t.mock.timers.tick(ms)
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve))
+    return said
+  }
+  const look = (since = 0) => acts.kept('browser-1', key(1), 'session-send', SESSION, since)
+  assert.equal(await after(look(), 1_000), 'waits')
+  assert.deepEqual(await after(look(), 5_000), { problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.equal(await after(look(1_001), 5_000), null, 'let in again since')
+  finish()
+  assert.deepEqual(await act, { queued: true })
+  assert.deepEqual(await look(), { queued: true }, 'and what it came to once it is over')
+})
+
+test('an action whose key is still being written down is not said to be unknown', async t => {
+  const dir = await scratch(t), acts = new PhoneActs(join(dir, 'phone-acts.json'))
+  let finish = () => {}
+  const gate = new Promise<void>(resolve => { finish = resolve })
+  const first = acts.once('browser-1', key(1), 'steer', SESSION, async () => { await gate; return { state: 'added' as const } })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  // Asked in the same turn, so that nothing of it is on the disk or in hand yet.
+  const look = acts.kept('browser-1', key(1), 'steer', SESSION, 0)
+  t.mock.timers.tick(5_000)
+  assert.deepEqual(await look, { problem: NOT_SETTLED, code: 'keyUsed' })
+  finish()
+  assert.deepEqual(await first, { state: 'added' })
 })
 
 test('a copy, and a start that made its session and lost its answer, are told again as they were', async t => {

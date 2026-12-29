@@ -60,7 +60,7 @@ test('remote session usage counts fresh input (including cache writes) and outpu
   }
 })
 
-test('only the final agent answer in a phone thread can show an inline API route', () => {
+test('the person’s own words and the final answer in a phone thread can show an API route', () => {
   const text = 'Path: `/v2/headers`'
   const result = thread([
     { id: itemId('you'), type: 'userMessage', content: [{ type: 'text', text }] },
@@ -68,7 +68,7 @@ test('only the final agent answer in a phone thread can show an inline API route
     { id: itemId('answer'), type: 'assistantMessage', phase: 'final', text },
   ])
   assert.deepEqual(result.turns.map(turn => turn.type === 'agent' ? turn.markdown : turn.type === 'you' ? turn.text : turn.type),
-    ['Path: `…`', 'work', text])
+    [text, 'work', text])
 })
 
 test('a shared thread projection for Lead keeps legacy answer redaction', () => {
