@@ -1,4 +1,4 @@
-import { pendingFlowCards, seatsBlockedByHand } from '@harnessdesk/client/views'
+import { carryOnAskedText, heldCards, pendingFlowCards, QUEUE_PAUSED, RUNTIME_NOT_ADDED, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
 import { cutTurn, QUIT_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
@@ -20113,15 +20113,18 @@ export class Host {
       const at = `${record.session.runtime}\0${record.session.sessionId}`
       if (record.closed === null || roster.get(at)?.closed !== null) roster.set(at, record)
     }
-    const asked = new Set(this.#carryOn.list().filter(one => one.state === 'asked').map(one => `${one.runtime}\0${one.sessionId}`))
-    const waiting = new Set([
-      ...seatsBlockedByHand(board.intents, { seats: [...roster.values()].map(record => ({ record })), operations: execution.operations,
-        signals: board.channel?.filter((one): one is TeamSignal => one.kind === 'signal') }),
-      ...[...roster].filter(([at, { session, closed }]) => asked.has(at) || (closed === null && !this.#runtimes.has(runtimeId(session.runtime))) ||
-        this.registry.get(runtimeId(session.runtime), makeSessionId(session.sessionId))?.queue.status === 'paused').map(([, seat]) => String(seat.id)),
-    ])
+    const asked = new Map(this.#carryOn.list().filter(one => one.state === 'asked').map(one => [`${one.runtime}\0${one.sessionId}`, one]))
+    const holds = new Map([...roster].flatMap(([at, { id, session, closed }]): [string, string][] => {
+      const runtime = runtimeId(session.runtime), limit = asked.get(at)
+      const why = this.registry.get(runtime, makeSessionId(session.sessionId))?.queue.status === 'paused' ? QUEUE_PAUSED
+        : closed === null && !this.#runtimes.has(runtime) ? RUNTIME_NOT_ADDED : limit ? carryOnAskedText(limit, limit.from.name) : null
+      return why ? [[String(id), why]] : []
+    }))
+    const owners = { seats: [...roster.values()].map(record => ({ record })), operations: execution.operations,
+      signals: board.channel?.filter((one): one is TeamSignal => one.kind === 'signal') }
+    const waiting = new Set([...seatsBlockedByHand(board.intents, owners), ...holds.keys()])
     // A seat whose card a replacement took at a usage limit waits for nobody, whatever its old conversation still holds.
-    for (const { id, closed } of roster.values()) if (closed?.why === 'limit') waiting.delete(String(id))
+    for (const { id, closed } of roster.values()) if (closed?.why === 'limit') { waiting.delete(String(id)); holds.delete(String(id)) }
     return {
       facts: {
         execution, cards: board.intents, records, subject,
@@ -20129,7 +20132,7 @@ export class Host {
         // The Lead's part in a Run is not in what a window is sent of it, so the phone is told here: a Run the Lead
         // started is somebody else's, never "started at this computer".
         lead: this.#flows.isLeadManaged(execution.id),
-        waiting, consents: pendingFlowCards(execution, this.#pendingConsent.read(execution.id)),
+        waiting, holds: heldCards(board.intents, owners, holds), consents: pendingFlowCards(execution, this.#pendingConsent.read(execution.id)),
         seat: id => {
           const seat = this.#evidence.seats.byId(id as SeatId)
           if (!seat || seat.board !== team) return null
@@ -20146,7 +20149,23 @@ export class Host {
         name: board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? this.#agentNamed(seat.session.runtime),
       })),
       writer: writer ? { runtime: runtimeId(writer.session.runtime), session: makeSessionId(writer.session.sessionId) } : null,
+      ...(brief ? {} : this.#ranFrom(execution)),
     }
+  }
+
+  /**
+   * What a Run was made of, for a device that may start the same again: none of a trigger's Run or the Lead's, which
+   * are theirs to repeat, of one on a pull request or other named work, of a plugin's Flow, or of a Team that is over.
+   * Nor of one started with a choice a device's start does not make: other seats, which would be another agent and
+   * another account's usage, a word on who counts as independent, or nobody there to answer.
+   */
+  #ranFrom(execution: FlowExecution): Pick<PhoneTeamRunSource, 'ran'> {
+    if (execution.intake || execution.target || execution.pluginSource || this.#flows.isLeadManaged(execution.id)) return {}
+    if (Object.keys(execution.overrides ?? {}).length || execution.independent?.length || execution.attended === false) return {}
+    try {
+      const { goal } = this.#goalStore.read(execution.goal as import('@harnessdesk/protocol').GoalId), stored = this.#flows.storedRun(execution.id)
+      return stored && goal.state === 'open' ? { ran: { root: goal.root, source: stored.source, vars: stored.vars } } : {}
+    } catch { return {} }
   }
 
   /** Reads made for the phone's snapshot in the last moments, by what was read. In memory only. */

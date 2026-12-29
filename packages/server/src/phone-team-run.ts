@@ -2,8 +2,8 @@ import type {
   EvidenceRecord, FlowExecution, FlowLanded, FlowPolicy, Intent,
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunPathStep, PhoneRunPlan, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
-import { landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
-import { comparisonMergeOf, runStopper, shownOutcome } from '@harnessdesk/client/views'
+import { endedOnPersonAnswer, landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
+import { comparisonMergeOf, runReasonWords, runRound, runStopper, runStory, shownOutcome } from '@harnessdesk/client/views'
 
 import { phoneTeamTitle, scrub, scrubTextStrict } from './phone-redact.js'
 
@@ -54,6 +54,8 @@ export interface PhoneRunFacts {
   readonly asks: readonly PhoneRunNeed[]
   /** The ids of the seats that wait for the person, whether they asked or not, so the step such a seat works on reads as waiting. */
   readonly waiting?: ReadonlySet<string>
+  /** What holds up the seat an open card is with, by the card: its replies are held, its agent is at its limit or not added. */
+  readonly holds?: ReadonlyMap<number, string>
   /** The cards of plugin steps whose question to the person is open now. That one was once asked says nothing of now. */
   readonly consents?: ReadonlySet<number>
   /** What of the Run's own is already on the branch the person's open step would merge into (#2932). */
@@ -373,6 +375,9 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const stopper = runStopper(execution.end)
   const stoppedByName = scrub(stopper?.name ?? '', 40)
   const reason = !running || state === 'needs-you' ? scrub(execution.reason ?? '', 240) : ''
+  // What is ready or landed waits for its person or for nobody, and `landing` says so.
+  const why = landing === 'not-ready' ? scrubText(whyItStands(facts) ?? '', WHY_LIMIT) : ''
+  const round = runRound(execution)
   const branch = subject.branch ? scrub(subject.branch, 120) : ''
   return {
     run: execution.id, team: execution.goal,
@@ -381,13 +386,47 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     ...(startedByName ? { startedByName } : {}),
     ...(execution.startedAt !== undefined ? { startedAt: execution.startedAt } : {}),
     ...(!running && execution.currentEndedAt ? { endedAt: execution.currentEndedAt } : {}),
-    state, ...(reason ? { reason } : {}),
+    state, ...(reason ? { reason } : {}), ...(why ? { why } : {}), ...(round && round.of !== null ? { round: { now: round.now, of: round.of } } : {}),
     ...(stopper ? { stoppedBy: stopper.who, ...(stoppedByName ? { stoppedByName } : {}) } : {}),
     needs, path: pathOf(policy, facts), ...(plan ? { plan } : {}), steps,
     subject: { commit: subject.commit, ...(branch ? { branch } : {}), candidates: subject.candidates },
     checks, reviews, landing, ...(inPlace ? { landedInPlace: true as const } : {}),
   }
 }
+
+const WHY_LIMIT = 600
+/**
+ * Why a Run stands still, in the words the window has for it (`runStory`, `runReasonWords`), or null. A stall, a budget
+ * that ran out, an answer no rule follows, a plugin's step that ended it and a stop somebody else made each have one.
+ * So does a Run that says it is running and waits: for its findings, a checkout, evidence, a trigger on hold, or a
+ * seat that is held up (`holds`). The person's own stop has none, `stoppedBy` says it; nor has a step of theirs or a
+ * request, whose words are in `needs`.
+ */
+const whyItStands = ({ execution, cards, holds }: PhoneRunFacts): string | null => {
+  const words = (reason: string): string => runReasonWords(reason, execution.document.flow.rules)
+  const story = runStory({ execution, cards, reasonWords: words })
+  if (execution.state !== 'running') return story.state === 'done' ? null
+    : endedOnPersonAnswer(execution) ? `${story.title}. ${story.detail ?? ''}` : story.detail
+  if (story.state === 'needs-you') return story.detail
+  const last = execution.rounds.at(-1)?.state
+  const waits = execution.intake?.heldFor ?? (last === 'waiting-evidence' || last === 'opening' ? execution.reason : null)
+  if (waits) return words(waits)
+  // Its seat stands still while the Run goes on: the card's own words first, as on the seat's row in the window.
+  for (const round of execution.rounds) {
+    const left = round.state === 'running' ? cards.filter(card => round.cards.includes(card.id) && card.state !== 'done' && card.state !== 'abandoned') : []
+    const held = left.find(card => card.blockedBy === 'hand' && card.blockedReason?.trim())?.blockedReason ?? left.map(card => holds?.get(card.id)).find(Boolean)
+    if (held) return `${stepName(round.role)}: ${held}`
+  }
+  return null
+}
+
+/** How the desk's own sentences send their reader to Run again, or to wrap the Team. */
+const RUN_AGAIN = /\bchoose Run again\b|\bor Run again\b|^Run again from the first step\b|^Wrap the Team\b/i
+/** `why` for a device that is not offered Run again: whole but for the sentence that sends its person there. */
+export const withoutRunAgain = (why: string): string => why.split('\n').flatMap(line => {
+  const said = line.split(/(?<=[.!?][”"’)]?)\s+/), left = said.filter(one => !RUN_AGAIN.test(one))
+  return left.length === said.length ? [line] : left.length ? [left.join(' ')] : []
+}).join('\n')
 
 /** The light form a Team's item carries in the snapshot: the same derivation, so the list and the page agree. */
 export const phoneTeamRunLight = (run: PhoneTeamRun): PhoneTeamRunLight =>

@@ -20,13 +20,13 @@ import { cleanedOnce, folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSe
 import { HomeFileReadError } from './home-file.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
-import { canonicalPath } from './path-identity.js'
+import { canonicalPath, sameCanonicalPath } from './path-identity.js'
 import { samePath } from './worktree.js'
 import type { AssistantProjects } from './assistant-device.js'
 import type { StateStore } from './state.js'
 import type { PhoneCallerDevice, PhoneFlowDoor } from './phone-flow-door.js'
 import { PhoneActUnsettled } from './phone-acts.js'
-import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from './phone-team-run.js'
+import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts, withoutRunAgain } from './phone-team-run.js'
 import type { PhoneWorkspace } from './phone-workspace.js'
 import type { TranscriptStore } from './transcripts.js'
 
@@ -137,6 +137,8 @@ export interface PhoneTeamRunSource {
   readonly seats: readonly { readonly id: string; readonly runtime: RuntimeId; readonly session: SessionId; readonly name: string }[]
   /** The writing seat's conversation, when the Run's change is in exactly one checkout. */
   readonly writer: { readonly runtime: RuntimeId; readonly session: SessionId } | null
+  /** The project, the Flow's text and the inputs this Run was made of, where a start with nothing else would do its work again. */
+  readonly ran?: { readonly root: string; readonly source: string; readonly vars: Readonly<Record<string, string>> }
 }
 
 export interface PhoneWorkPorts {
@@ -1496,7 +1498,24 @@ export class PhoneWork {
 
   /** The Team's latest Flow run, every state derived from what the host recorded. */
   async teamRunRead(params: HostParams<'workspace/team/run/read'>): Promise<HostResult<'workspace/team/run/read'>> {
-    return (await this.#teamRun(params.id)).run
+    const { run, source } = await this.#teamRun(params.id), { phone } = params
+    if (!phone || this.#ports.deviceKind?.(phone) === 'assistant') return run
+    const door = this.#ports.flowDoorOf?.(phone) ?? this.#ports.flowDoor
+    // What `teamStop` would do for this device now, and nothing it would refuse.
+    const canStop = !!this.#ports.stopTeamRun && this.#ports.runOf?.(run.run)?.state === 'running' && door?.mayRun(phone) === true
+    const again = door ? await this.#again(phone, door, run, source) : null
+    const { why: said, ...rest } = run, why = said && !again ? withoutRunAgain(said) : said
+    return { ...rest, ...(why ? { why } : {}), ...(canStop ? { canStop } : {}), ...(again ? { canRunAgain: true, again } : {}) }
+  }
+
+  /** The start that does a Run's work again, for one that stands still or ended short of its end, as this device would name it. */
+  async #again(device: string, door: PhoneFlowDoor, run: PhoneTeamRun, { ran, facts: { execution } }: PhoneTeamRunSource): Promise<PhoneTeamRun['again'] | null> {
+    if (!ran || execution.state === 'running' || execution.end?.kind === 'complete' || run.landing !== 'not-ready') return null
+    try {
+      const open = [...this.#projectNames()].find(([, roots]) => roots.length === 1 && sameCanonicalPath(roots[0]!, ran.root))
+      const flow = open && await door.again(device, open[1][0]!, ran)
+      return flow ? { project: open[0], ...flow } : null
+    } catch { return null }
   }
 
   /** The Run's change: the writing seat's, read by the desk from that seat's own checkout, as a session's change is. */

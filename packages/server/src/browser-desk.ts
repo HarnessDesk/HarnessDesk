@@ -4,7 +4,7 @@ import {
   RUNTIME_BRAND_KEY,
   type BrowserAgent, type BrowserAgentChoice, type BrowserAgentModels, type BrowserAllowance, type BrowserCapabilities, type BrowserDeskItem, type BrowserDeskSnapshot, type BrowserDeskTeamRun,
   type BrowserFlowPreview, type BrowserFlowSeat, type BrowserGrants, type BrowserLead, type BrowserLeadAction, type BrowserLeadCard, type BrowserLeadMessage, type BrowserLeadPlan, type BrowserLeadSchedule, type BrowserSessionsPage,
-  type BrowserThread, type BrowserTurn, type LeadStage, type LeadThreadState, type PhoneApprovalState, type PhoneModelChoice, type PhonePermissionControl,
+  type BrowserTeamRun, type BrowserThread, type BrowserTurn, type LeadStage, type LeadThreadState, type PhoneApprovalState, type PhoneModelChoice, type PhonePermissionControl,
   type PhoneProjectChoice, type PhoneQuestionCard, type PhoneQueuedReply, type PhoneSessionPermission, type PhoneStartDefaults, type PhoneTeamAsk, type PhoneTier, type PhoneWorkFileChange, type PhoneWorkQueue, type PhoneWorkStep, type UsageStandingStatus,
 } from '@harnessdesk/protocol'
 import type { Device, DeviceSurface } from '@harnessdesk/phone-link'
@@ -158,15 +158,25 @@ const thread = shape<BrowserThread>({
 
 // ------------------------------------------------------------------- a Team
 
-/** The Run as a browser already reads it, and where each thing it waits for is answered. */
+/** What only this browser is told of a Run: why it stands still, and what may be done to it from here. */
+const runAdded = shape<Omit<BrowserDeskTeamRun, keyof BrowserTeamRun>>({
+  why: maybe(str), canStop: maybe(yes), canRunAgain: maybe(yes), again: maybe(shape<NonNullable<BrowserDeskTeamRun['again']>>({ project: str, flow: str, task: str })),
+  round: maybe(shape<NonNullable<BrowserDeskTeamRun['round']>>({ now: num, of: num })),
+})
+/**
+ * The Run as a browser already reads it, with that, and with the conversations it may read here: each step's own, and
+ * the one each thing the Run waits for is answered in.
+ */
 const deskTeamRun = (page: unknown): BrowserDeskTeamRun => {
-  const run = browserTeamRun(page), needs = record(page)?.['needs']
+  const run = browserTeamRun(page), from = record(page)
   // The same rows in the same order, each cut on its own: one that cannot be read is in neither.
-  const where = (Array.isArray(needs) ? needs : []).flatMap(need => { const kept = browserTeamRun({ ...record(page), needs: [need] }).needs[0]; return kept ? [{ kept, from: record(need)! }] : [] })
-  return { ...run, needs: where.map(({ kept, from }) => {
-    const session = str(from['session']), request = str(from['request'])
-    return { ...kept, ...(session && request && kept.kind !== 'desk' ? { session, request } : {}) }
+  const rows = <K extends 'needs' | 'steps'>(key: K) => { const given = from?.[key]; return (Array.isArray(given) ? given : []).flatMap(row => {
+    const kept = browserTeamRun({ ...from, needs: [], steps: [], checks: [], reviews: [], [key]: [row] })[key][0] as BrowserTeamRun[K][number] | undefined
+    return kept ? [{ kept, session: str(row['session']), request: str(row['request']) }] : []
   }) }
+  return { ...run, ...runAdded(page),
+    needs: rows('needs').map(({ kept, session, request }) => ({ ...kept, ...(session && request && kept.kind !== 'desk' ? { session, request } : {}) })),
+    steps: rows('steps').map(({ kept, session }) => ({ ...kept, ...(session ? { session } : {}) })) }
 }
 
 const flowSeat = shape<BrowserFlowSeat>({ role: str, kind: word('writer', 'reviewer', 'other'), independent: maybe(yes), grant: maybe(word('read', 'edit', 'publish', 'merge')), agent: maybe(agent('runs')) })
@@ -395,8 +405,9 @@ const withoutAccounts = (text: string, names: AccountNames): string => {
     let found = 0, by = ''
     // An agent's own name that is there already stays whole: an account's may be the first word of it.
     const given = inside ? undefined : names.find(({ agent }) => text.startsWith(agent, at) && !LETTER.test(text[at + agent.length] ?? ''))?.agent
-    if (given !== undefined) { made += given; at += given.length; continue }
     if (!inside) for (const { name, agent } of spelled) { const length = standsAt(at, name); if (length > found) { found = length; by = agent } }
+    // And the other way round: an account's name that begins with its agent's own goes whole.
+    if (given !== undefined && given.length >= found) { made += given; at += given.length; continue }
     if (found) { made += by; at += found } else { made += text[at]; at++ }
   }
   return made
@@ -406,12 +417,13 @@ const withoutAccounts = (text: string, names: AccountNames): string => {
  * its agent's own name. Every refusal goes through here, one that was answered and one that was thrown.
  */
 export const browserRefusalWords = (text: string, names: AccountNames): string => browserWords(withoutAccounts(text, names))
-/** An answer's own sentences, a refusal's and a preview's, in those words. What agents and people wrote is left alone. */
+/** An answer's own sentences, a refusal's, a preview's and a Run's, in those words. What agents and people wrote is left alone. */
 const inBrowserWords = (made: unknown, names: AccountNames): unknown => {
   const from = record(made)
-  if (!from || (typeof from['problem'] !== 'string' && typeof from['unavailable'] !== 'string' && !Array.isArray(from['notes']))) return made
-  return { ...from, ...(typeof from['problem'] === 'string' ? { problem: browserRefusalWords(from['problem'], names) } : {}),
-    ...(typeof from['unavailable'] === 'string' ? { unavailable: browserRefusalWords(from['unavailable'], names) } : {}), ...(Array.isArray(from['notes']) ? { notes: from['notes'].map(one => typeof one === 'string' ? browserRefusalWords(one, names) : one) } : {}) }
+  const said = ['problem', 'unavailable', 'why'].filter(key => typeof from?.[key] === 'string')
+  if (!from || (!said.length && !Array.isArray(from['notes']))) return made
+  return { ...from, ...Object.fromEntries(said.map(key => [key, browserRefusalWords(from[key] as string, names)])),
+    ...(Array.isArray(from['notes']) ? { notes: from['notes'].map(one => typeof one === 'string' ? browserRefusalWords(one, names) : one) } : {}) }
 }
 
 /** A browser's answer to a call in its table. One that cannot be read is said to be, never passed on. */
