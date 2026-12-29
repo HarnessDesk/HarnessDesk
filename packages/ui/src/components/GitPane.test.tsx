@@ -789,8 +789,35 @@ it('a stash row applies through the menu and reports the outcome', async () => {
   )!
   await rightClick(row)
   await act(async () => button('Apply').click())
-  expect(request).toHaveBeenCalledWith('git/stashApply', { root: '/repo/app', ref: 'stash@{0}' })
+  expect(request).toHaveBeenCalledWith('git/stashApply', { root: '/repo/app', ref: 'stash@{0}', sha: 'eeee555' })
   expect(notice).toHaveBeenCalledWith('info', 'Applied the stash.')
+})
+
+it('names the stash that is on screen by its commit, and reads the list again when it is refused', async () => {
+  const refused = new Error('The stash list changed. Look again.')
+  const { request, notice } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    refs: { ...REFS, stashes: [{ ref: 'stash@{0}', sha: 'eeee555', at: 1, message: 'work in flight' }] },
+    on: { 'git/stashApply': refused, 'git/stashDrop': refused },
+  })
+  const open = (): Promise<void> => rightClick([...document.body.querySelectorAll('button')].find((node) => node.textContent?.includes('work in flight'))!)
+  const reads = (): number => request.mock.calls.filter(([method]) => method === 'git/refs').length
+  const stash = { root: '/repo/app', ref: 'stash@{0}', sha: 'eeee555' }
+
+  await open()
+  let before = reads()
+  await act(async () => button('Apply and drop').click())
+  expect(request).toHaveBeenCalledWith('git/stashApply', { ...stash, pop: true })
+  expect(notice).toHaveBeenCalledWith('error', refused.message)
+  expect(reads()).toBe(before + 1)
+
+  await open()
+  await act(async () => button('Drop…').click())
+  before = reads()
+  await act(async () => button('Drop stash').click())
+  expect(request).toHaveBeenCalledWith('git/stashDrop', stash)
+  expect(document.body.textContent).toContain(refused.message)
+  expect(reads()).toBe(before + 1)
 })
 
 // ------------------------------------------------------------- worktrees

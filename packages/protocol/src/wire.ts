@@ -3928,12 +3928,18 @@ export interface HostMethods {
   'git/cherryPick': { params: { readonly root: string; readonly sha: string }; result: GitMergeOutcome }
   /** Sets the working tree aside, untracked files included. */
   'git/stashSave': { params: { readonly root: string; readonly message?: string }; result: null }
-  /** Applies a stash (`pop` drops it too); on conflict the entry is kept. */
+  /**
+   * Applies a stash (`pop` drops it too); on conflict the entry is kept.
+   * `sha` is the stash that was shown: its place in the list, `ref`, moves
+   * whenever any worktree of the repository makes or drops one. Gone from the
+   * list is a refusal. Without it the place alone counts, as from an older caller.
+   */
   'git/stashApply': {
-    params: { readonly root: string; readonly ref: string; readonly pop?: boolean }
+    params: { readonly root: string; readonly ref: string; readonly sha?: string; readonly pop?: boolean }
     result: GitMergeOutcome
   }
-  'git/stashDrop': { params: { readonly root: string; readonly ref: string }; result: null }
+  /** Drops a stash for good; `sha` as in `git/stashApply`. */
+  'git/stashDrop': { params: { readonly root: string; readonly ref: string; readonly sha?: string }; result: null }
   /** One commit as a mail-format patch, the text `git am` takes. */
   'git/patch': {
     params: { readonly root: string; readonly sha: string }

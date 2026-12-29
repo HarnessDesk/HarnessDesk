@@ -1481,6 +1481,69 @@ test('stashes save with untracked files, apply, pop, and drop', async () => {
   await assert.rejects(stashApply(dir, '--not-a-ref'), /not a stash reference/)
 })
 
+/** A repository with a stash the person was shown, and a second worktree that shares its list of stashes. */
+const shownStash = async (): Promise<{ dir: string; side: string; shown: { ref: string; sha: string }; stashBeside: () => Promise<string>; list: () => Promise<string[]> }> => {
+  const dir = await seedRepo()
+  const side = join(await tempDir(), 'side')
+  await git(dir, 'worktree', 'add', '-q', '-b', 'side', side)
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\nshown\n')
+  await git(dir, 'stash', 'push', '-q', '-m', 'the one shown')
+  return {
+    dir,
+    side,
+    shown: { ref: 'stash@{0}', sha: await sha(dir, 'stash@{0}') },
+    stashBeside: async () => {
+      await writeFile(join(side, 'a.txt'), 'one\ntwo\nbeside\n')
+      await git(side, 'stash', 'push', '-q', '-m', 'made beside it')
+      return sha(side, 'stash@{0}')
+    },
+    list: async () => (await git(dir, 'stash', 'list', '--format=%H')).split('\n').filter(Boolean),
+  }
+}
+
+const stashMethod = (verb: 'drop' | 'pop' | 'apply', root: string, stash: { ref: string; sha: string }): Promise<unknown> => {
+  const ctx = { workspaces: { confineGitRoot: async (path: string) => path } } as unknown as Parameters<typeof gitMethods['git/stashDrop']>[0]
+  return verb === 'drop'
+    ? Promise.resolve(gitMethods['git/stashDrop'](ctx, { root, ...stash }))
+    : Promise.resolve(gitMethods['git/stashApply'](ctx, { root, ...stash, ...(verb === 'pop' ? { pop: true } : {}) }))
+}
+
+for (const verb of ['drop', 'pop', 'apply'] as const) {
+  test(`${verb} takes the stash that was shown, when another worktree stashed since`, async () => {
+    const { dir, shown, stashBeside, list } = await shownStash()
+    const beside = await stashBeside()
+    await stashMethod(verb, dir, shown)
+    assert.deepEqual(await list(), verb === 'apply' ? [beside, shown.sha] : [beside])
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), verb === 'drop' ? 'one\ntwo\n' : 'one\ntwo\nshown\n')
+  })
+
+  test(`${verb} is refused when the stash that was shown is gone, and touches no other`, async () => {
+    const { dir, side, shown, stashBeside, list } = await shownStash()
+    await git(side, 'stash', 'drop', '-q', 'stash@{0}')
+    const beside = await stashBeside()
+    await assert.rejects(stashMethod(verb, dir, shown), { message: 'The stash list changed. Look again.' })
+    assert.deepEqual(await list(), [beside])
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'one\ntwo\n')
+  })
+}
+
+for (const verb of ['drop', 'pop'] as const) {
+  test(`a stash made while Git is asked to ${verb} the shown one is still there after it`, async () => {
+    const { dir, shown, stashBeside, list } = await shownStash()
+    let beside = ''
+    setGitRunnerForTest(async (root, args) => {
+      // Between the host's look at the list and Git's own.
+      if (!beside && args[0] === 'stash' && args[1] === verb || !beside && args[0] === 'stash' && args[1] === 'drop') beside = await stashBeside()
+      return git(root, ...args)
+    })
+    await stashMethod(verb, dir, shown).finally(() => setGitRunnerForTest(null))
+    assert.ok(beside)
+    assert.deepEqual(await list(), [beside])
+    assert.match(await git(dir, 'stash', 'list'), /On side: made beside it/)
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), verb === 'drop' ? 'one\ntwo\n' : 'one\ntwo\nshown\n')
+  })
+}
+
 // ---------------------------------------------------------- patch and diff
 
 test('patch is mail-format text and diffRange compares two revisions', async () => {

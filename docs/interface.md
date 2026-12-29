@@ -214,6 +214,11 @@ comparison's summary. Nothing drops the stash but the person. A rebase that
 stops says "nothing changed" only after the disk was read again, ignored files
 included.
 
+**Apply**, **Apply and drop** and **Drop…** in a stash's menu act on the stash
+that is on screen, wherever it stands in the list by then: all worktrees share
+one list, and an agent may have stashed since. If it is no longer there, the
+action says that the list changed and the list is read again.
+
 With `submodule.recurse` on, Pull also moves the submodules to the commits the
 project names, as `git pull` does, and says which it updated and which not.
 

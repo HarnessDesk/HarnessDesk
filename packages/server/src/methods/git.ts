@@ -172,10 +172,10 @@ export const gitMethods = {
   },
 
   'git/stashApply': async (ctx, params) =>
-    gitActions.stashApply(await ctx.workspaces.confineGitRoot(params.root), params.ref, params.pop === true),
+    gitActions.stashApply(await ctx.workspaces.confineGitRoot(params.root), params.ref, params.pop === true, params.sha),
 
   'git/stashDrop': async (ctx, params) => {
-    await gitActions.stashDrop(await ctx.workspaces.confineGitRoot(params.root), params.ref)
+    await gitActions.stashDrop(await ctx.workspaces.confineGitRoot(params.root), params.ref, params.sha)
     return null
   },
 

@@ -650,6 +650,13 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
     [store, root, refsSummary],
   )
 
+  /** A stash is named by its commit, as another worktree may have stashed since. When that is refused, the list on screen is old: read it again. */
+  const orLookAgain = <T,>(asked: Promise<T>): Promise<T> =>
+    asked.catch((raised: unknown) => {
+      refresh()
+      throw raised
+    })
+
   const currentRef = refsSummary?.branches.find((branch) => branch.current) ?? null
   const branchName = refsSummary?.branch ?? null
   const headSha = refsSummary?.headSha ?? null
@@ -1522,7 +1529,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
                 verb('Applying the stash…', async () =>
                   settled(
                     'stash apply',
-                    await request('git/stashApply', { root, ref: railTarget.stash.ref }),
+                    await orLookAgain(request('git/stashApply', { root, ref: railTarget.stash.ref, sha: railTarget.stash.sha })),
                   ),
                 )
               }
@@ -1535,7 +1542,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
                 verb('Applying the stash…', async () =>
                   settled(
                     'stash apply',
-                    await request('git/stashApply', { root, ref: railTarget.stash.ref, pop: true }),
+                    await orLookAgain(request('git/stashApply', { root, ref: railTarget.stash.ref, sha: railTarget.stash.sha, pop: true })),
                   ),
                 )
               }
@@ -1554,7 +1561,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
                   body: `“${railTarget.stash.message || railTarget.stash.ref}” is discarded for good — the work it holds is nowhere else.`,
                   confirmLabel: 'Drop stash',
                   act: async () => {
-                    await request('git/stashDrop', { root, ref: railTarget.stash.ref })
+                    await orLookAgain(request('git/stashDrop', { root, ref: railTarget.stash.ref, sha: railTarget.stash.sha }))
                     return 'Dropped the stash.'
                   },
                 })
