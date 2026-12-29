@@ -16,6 +16,7 @@ import {
   worktreeHome,
   isManagedWorktree,
   managedWorktreePath,
+  notMade,
   openRepositoryRoot,
   parseWorktreeList,
   putBack,
@@ -1421,4 +1422,9 @@ test('checkout identity reads a repository whose path holds a newline or trailin
     gitDir: join(base, 'plain', '.git', 'worktrees', 'linked-checkout'),
   })
   assert.equal((await repositoryOf(linked))?.root, join(base, 'plain'))
+})
+
+test('git cut off for taking too long says what to do about it', () => {
+  const cut = Object.assign(new Error('Command failed: git -C /repo read-tree'), { killed: true, code: null })
+  assert.equal((notMade(cut) as Error).message, 'Could not make the worktree: git took too long. Try again when the disk is less busy.')
 })

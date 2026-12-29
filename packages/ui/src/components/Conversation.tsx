@@ -177,14 +177,14 @@ const focusAtRisk = (scroller: HTMLElement): Element | null => {
  * first prompt — a worktree cut, an agent started — and an empty pane in that
  * time reads as a message lost.
  */
-const FirstMessageStarting = ({ text, attached = [] }: FirstSend) => (
+const FirstMessageStarting = ({ text, attached = [], writingWorktree }: FirstSend) => (
   <Page width="reading" gutter="none" role="status" aria-label="Starting the session">
     {(text.trim() !== '' || attached.length > 0) && (
       <ItemView item={{ id: 'first-message' as UserMessageItem['id'], type: 'userMessage', content: [...(text.trim() !== '' ? [{ type: 'text' as const, text }] : []), ...attached] }} />
     )}
     <ConversationEmptyState row height="content">
       <Spinner size="sm" tone="brand" />
-      <Text role="prose" ink="muted">Starting the session…</Text>
+      <Text role="prose" ink="muted">{writingWorktree ? 'Writing the worktree’s files…' : 'Starting the session…'}</Text>
     </ConversationEmptyState>
   </Page>
 )

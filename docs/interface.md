@@ -2410,6 +2410,12 @@ Escape, Tab or a click outside leave it on the picker.
   reason, such as that it may have arrived, stays with the message until it is
   sent or cleared, also after a reload. When the desk cannot save the message
   while its chat starts, a notice says that closing or reloading would lose it.
+  While it starts the pane reads **Starting the session…**. A worktree that is
+  still in the making after four seconds reads **Writing the worktree’s files…**
+  until it is made. Git cut off for taking too long is said as **Could not make
+  the worktree: git took too long. Try again when the disk is less busy.**, and
+  the notice adds **Your message is back in the box.** when the message returned
+  there by itself.
   The Permissions chip names the choice the person moved off the adapter's
   `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
   else the first permission option.

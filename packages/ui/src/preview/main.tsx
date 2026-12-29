@@ -245,6 +245,11 @@ const startingConversationStore = SHOW_EMPTY ? previewStore({
   ...emptyConversationStore.getSnapshot(),
   firstSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add a dark mode toggle to the settings page.' }]]),
 }) : store
+/* The same send, after its worktree has been in the making for more than a moment. */
+const writingWorktreeStore = SHOW_EMPTY ? previewStore({
+  ...emptyConversationStore.getSnapshot(),
+  firstSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add a dark mode toggle to the settings page.', writingWorktree: true }]]),
+}) : store
 const sidebarProjectsStore = previewStore(sidebarProjectsFixture(store.getSnapshot()))
 const sidebarFolderlessStore = previewStore(sidebarFolderlessFixture(store.getSnapshot()))
 const sidebarProjectsSearchStore = previewStore(sidebarProjectsUnloadedSearchFixture(store.getSnapshot()))
@@ -1055,6 +1060,28 @@ const PreviewContent = () => {
               <PaneProvider
                 scope={{
                   paneId: 'preview-starting' as never,
+                  view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
+                  sessionKey: PREVIEW_EMPTY_SESSION_KEY,
+                }}
+              >
+                <ConversationFrame><Conversation
+                  onChooseProject={() => {}}
+                  onSignIn={() => {}}
+                  onOpenUsage={() => {}}
+                  onOpenRuntimes={() => {}}
+                /></ConversationFrame>
+              </PaneProvider>
+            </StoreProvider>
+          </div>
+        </Frame>
+      )}
+      {SHOW_EMPTY && (
+        <Frame id="conversation-starting-worktree" title="Conversation — its worktree takes long">
+          <div className="h-[560px]">
+            <StoreProvider store={writingWorktreeStore}>
+              <PaneProvider
+                scope={{
+                  paneId: 'preview-starting-worktree' as never,
                   view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
                   sessionKey: PREVIEW_EMPTY_SESSION_KEY,
                 }}

@@ -521,6 +521,17 @@ it('a draft whose first message is making its conversation says so, and holds th
   expect(container.querySelector<HTMLTextAreaElement>('textarea')!.placeholder).toBe('Starting the session — you can keep typing')
 })
 
+it('a draft whose worktree takes long says its files are being written', () => {
+  const { store } = rig(null, new Map(), {
+    workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },
+    draftsStarting: new Map([[0, { text: 'Write a haiku about rain.', writingWorktree: true }]]),
+  })
+  render(store, null)
+
+  expect(container.textContent).toContain('Writing the worktree\u2019s files…')
+  expect(container.textContent).not.toContain('Starting the session…')
+})
+
 it('a draft starting shows the message it sent, not an empty pane', () => {
   const { store } = rig(null, new Map(), {
     workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },

@@ -677,10 +677,10 @@ const namingInTurn = <T>(main: string, work: () => Promise<T>): Promise<T> => {
 }
 
 /** git's own reason a worktree could not be made, without the command around it. A refusal of ours is said as it is. */
-const notMade = (error: unknown): unknown => {
+export const notMade = (error: unknown): unknown => {
   if (!(error instanceof Error) || !error.message.startsWith('Command failed')) return error
   const { killed, code } = error as { killed?: boolean; code?: unknown }
-  const why = killed && code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'git took too long.' : gitReason(error)
+  const why = killed && code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'git took too long. Try again when the disk is less busy.' : gitReason(error)
   return new Error(`Could not make the worktree: ${why.startsWith('Command failed') ? 'git did not say why.' : why}`, { cause: error })
 }
 

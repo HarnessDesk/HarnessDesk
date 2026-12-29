@@ -477,7 +477,7 @@ export type {
 import { Drafts, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
 import type { DraftStartPlace, FailedStart, StartMade } from '@harnessdesk/protocol'
 import { cacheFailedStart, clearCachedFailedStart, pendingFailedStarts } from './failed-start-cache'
-import { FirstStart, SettingsRefused, STARTING_PICK, startNeeds, StartStopped, type DraftPick } from './first-start'
+import { FirstStart, SettingsRefused, SLOW_WORKTREE_MS, STARTING_PICK, startNeeds, StartStopped, type DraftPick } from './first-start'
 export type { RecoverableDraft } from './drafts'
 export { defaultRuntimeOf, emptySnapshot } from './snapshot'
 
@@ -6057,6 +6057,7 @@ export class AppStore {
         // in: asking for the name again would cut a second one beside it. It
         // is the setup's, so a stopped start does not take it away.
         const setupMakes = start?.page.checkout
+        const waited = this.#worktreeWait(start)
         const created = await step(setupMakes ?? (() => this.transport.request('worktree/create', {
           root: workspace,
           ...(expectedFolder ? { expectedFolder } : {}),
@@ -6074,8 +6075,9 @@ export class AppStore {
             options.reveal !== false && attemptedPlace?.kind === 'worktree' && attemptedPlace.fromDefault &&
             (attemptedPlace.root === workspace || attemptedPlace.root === options.cwd) && attemptedPlace.name === worktree &&
             this.#snapshot.draftPlace === attemptedPlace) this.#patch({ draftPlace: null })
+          if (start && !(error instanceof StartStopped)) start.noWorktree = true
           throw error
-        })
+        }).finally(waited)
         cwd = created.path
         if (options.onCheckout) await step(async () => options.onCheckout!(created))
         void this.loadWorktrees()
@@ -6217,6 +6219,26 @@ export class AppStore {
       const message = describe(error)
       if (!options.onFailure?.(message, error)) this.resultNotice('error', message)
       return null
+    }
+  }
+
+  /**
+   * Says on the draft that its worktree's files are being written, once the
+   * worktree has been in the making for more than a moment. Call what it
+   * answers when the making is over: what is waited for then is something else.
+   */
+  #worktreeWait(start: FirstStart | undefined): () => void {
+    if (!start) return () => {}
+    const say = (writing: boolean): void => {
+      const sent = this.#snapshot.draftsStarting.get(start.page.id)
+      if (!sent || this.#starts.get(start.page.id) !== start || Boolean(sent.writingWorktree) === writing) return
+      const { writingWorktree: _, ...rest } = sent
+      this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(start.page.id, writing ? { ...rest, writingWorktree: true } : rest) })
+    }
+    const slow = setTimeout(() => say(true), SLOW_WORKTREE_MS)
+    return () => {
+      clearTimeout(slow)
+      say(false)
     }
   }
 
@@ -6745,7 +6767,10 @@ export class AppStore {
         onFailure: (message, error) => {
           detail = message
           if (error instanceof SettingsRefused) taken = error.taken
-          return left()
+          if (left()) return true
+          if (!start.noWorktree || !start.returnsToBox?.()) return false
+          this.resultNotice('error', `${message} Your message is back in the box.`)
+          return true
         },
       })
       return key
