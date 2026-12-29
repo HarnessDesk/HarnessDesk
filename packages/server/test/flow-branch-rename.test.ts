@@ -13,7 +13,7 @@ import { git, LIMIT, openDesk, settled } from './fixtures/held-card.js'
  * does not rename a branch that a Team which is not wrapped has on record, and renames every other branch.
  */
 
-const IN_USE = (team: string): RegExp => new RegExp(`^Error: “${team}” works on this branch\\. Rename it after you wrap the Team\\.$`)
+const IN_USE = (team: string): RegExp => new RegExp(`^Error: “${team}” works on this branch\\. After you wrap the Team you can rename it, but its restored chats may then open in the main checkout\\.$`)
 
 test('the branch of a Team is not renamed on the desk until the Team is wrapped, and its card goes on', LIMIT, async (t) => {
   const { repo, host, rename, team } = await openDesk(t)

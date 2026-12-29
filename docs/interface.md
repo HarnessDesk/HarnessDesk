@@ -1633,8 +1633,11 @@ stays beside the model in the composer, with its own usage card.
   **worktree** badge, HarnessDesk's own or not — and in a narrow header the
   words fold away and the glyph stays.
 - **Rename…** on a branch in the Git pane is refused while a Team that is not wrapped
-  works on it, or worked on it: *“Fix the sign-in” works on this branch. Rename it
-  after you wrap the Team.* Every other branch is renamed. A branch renamed in a
+  works on it, or worked on it: *“Fix the sign-in” works on this branch. After you
+  wrap the Team you can rename it, but its restored chats may then open in the main
+  checkout.* A chat's worktree is made again from the branch name on record, so after a
+  rename one whose worktree is gone cannot have it back. Every other branch is renamed.
+  A branch renamed in a
   terminal stops the Team's commits, and its card goes to **Needs you** with the whole
   command that gives the branch its name back, and how to go on. The branch a card
   finished on is held in the same way.

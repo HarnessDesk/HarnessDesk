@@ -3008,7 +3008,9 @@ keeps the name it was made with, for good.
 - **So the desk does not rename a branch a Team works on.** The person could rename
   it in the desk's own Git screen, and then every commit was refused on the branch
   they had just named. `git/renameBranch` now refuses a branch that a lane, a
-  Seat or a finished card of a Team in this project has on record, and says to wrap the Team first. A
+  Seat or a finished card of a Team in this project has on record, and says to wrap the Team first.
+  It says too what the rename costs after that: the record keeps the old name, so Restore of
+  a chat whose worktree is gone opens in the main checkout. A
   finished or stopped Team refuses too, until it is wrapped. It is asked from
   memory, when the rename is asked for and again directly before Git runs, and
   waits for nothing. When the desk could not read its Teams, it names the file; when

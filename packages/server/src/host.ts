@@ -16148,7 +16148,7 @@ export class Host {
         if (!lanes.includes(id) && !finished) continue
       }
       const line = goal.sentence.trim().split(/[\r\n]/, 1)[0]!.replace(/\s+/g, ' ')
-      throw new Error(`“${line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line}” works on this branch. Rename it after you wrap the Team.`)
+      throw new Error(`“${line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line}” works on this branch. After you wrap the Team you can rename it, but its restored chats may then open in the main checkout.`)
     }
     if (stopping) throw unknown('is recording where a card of a Team here finished, and that may be this branch. Try again in a moment.')
     if (this.#evidence.seats.recording().some((place) => samePath(place, project))) throw unknown('is recording a Team that starts here, and it may work on this branch. Try again in a moment.')
