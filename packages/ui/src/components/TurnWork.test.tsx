@@ -822,7 +822,7 @@ it('shows the quiet line by the live line and addresses both actions to the newe
     const buttons = [...line!.querySelectorAll('button')]
     act(() => buttons.find(button => button.textContent === 'Stop')!.click())
     act(() => buttons.find(button => button.textContent === 'Keep waiting')!.click())
-    expect(interrupt).toHaveBeenCalledExactlyOnceWith(activeKey)
+    expect(interrupt).toHaveBeenCalledExactlyOnceWith(activeKey, 'working')
     expect(keepWaiting).toHaveBeenCalledExactlyOnceWith(activeKey, 60_000)
     draw({ ...turn, status: 'completed' })
     expect(container.querySelector('[data-slot="conversation-quiet"]')).toBeNull()

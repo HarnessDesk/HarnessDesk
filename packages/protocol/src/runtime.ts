@@ -1280,6 +1280,13 @@ export interface AgentRuntime {
   /** A folder-specific explanation when desk tools are withheld, when the runtime can distinguish causes. */
   pluginToolsProblemAt?(cwd: string): Promise<string | null>
 
+  /**
+   * A conversation's options, read while no handle of it is open, with the risk of a permission choice marked where the
+   * agent left it out and the adapter knows it: what `AgentSession.markedOptions` says of an open one. For the desk's own
+   * decisions about a conversation it only read. Absent: the options say it all.
+   */
+  markOptions?(options: readonly ConfigOption[]): readonly ConfigOption[]
+
   /** Bring the runtime up. Safe to call more than once. */
   start(): Promise<void>
   /** Stop an idle helper process while preserving the runtime's learned state. */

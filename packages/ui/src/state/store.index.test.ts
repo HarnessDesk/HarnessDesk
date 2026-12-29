@@ -664,7 +664,8 @@ it.each(['success', 'failure'] as const)('keeps a settled search settled during 
     id: runtime, capabilities: { searchHistory: true }, presentation: { name: 'Demo agent' },
   } } } as unknown as WireNotification)
   await store.selectRuntime(runtime)
-  request.mockResolvedValueOnce({ data: [row('match')], nextCursor: null })
+  request.mockImplementation((async (method: HostMethodName) =>
+    method === 'session/search' ? { data: [row('match')], nextCursor: null } : { named: [] }) as never)
   await store.searchHistory('needle')
   expect(store.getSnapshot().historyLoading).toBe(false)
   const page = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()

@@ -20,7 +20,7 @@ import { tempDir } from './scratch.js'
 type Line = { readonly new?: string; readonly set?: string; readonly value?: string; readonly takes?: boolean; readonly sent?: string; readonly on?: string | null; readonly closed?: string }
 
 /** A real host on the real ACP adapter, with an agent whose conversations open on what its own file says. */
-const desk = async (t: TestContext, file: { readonly opens: string | null; readonly plain?: 'modes' | 'sandbox' | 'native' | 'switch'; readonly home?: string; readonly models?: readonly string[] }) => {
+const desk = async (t: TestContext, file: { readonly opens: string | null; readonly plain?: 'modes' | 'sandbox' | 'native' | 'switch'; readonly home?: string; readonly models?: readonly string[]; readonly lacks?: readonly string[]; readonly network?: 'on' | 'off' }) => {
   const at = tempDir('hd-careful-start-'), settings = join(at, 'agent.json'), log = join(at, 'agent.log')
   const write = (next: object) => writeFileSync(settings, JSON.stringify(next))
   write(file)
@@ -52,8 +52,9 @@ const desk = async (t: TestContext, file: { readonly opens: string | null; reado
 type Desk = Awaited<ReturnType<typeof desk>>
 type OnHost = Pick<Desk, 'host' | 'folder'>
 type Started = { readonly id: string; readonly problem?: string }
+type Picks = { readonly permissions?: Readonly<Record<string, string>>; readonly agent?: string; readonly worktree?: true }
 
-const phone = (rig: OnHost) => async (project: boolean, picks: { readonly permissions?: Readonly<Record<string, string>> } = {}): Promise<Started> =>
+const phone = (rig: OnHost) => async (project: boolean, picks: Picks = {}): Promise<Started> =>
   await rig.host.call('workspace/session/start', { text: 'Look around', ...picks, ...(project ? { project: rig.folder.split('/').at(-1)! } : {}) })
 
 /** A paired browser that may start work and not answer. Each start is one press: a key of its own unless it is given one. */
@@ -62,7 +63,7 @@ const browser = (rig: OnHost) => {
     state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1', devices: [{ id: 'browser-1', name: 'Jane’s browser', tiers: ['read', 'run'], kind: 'browser', createdAt: 1, lastSeenAt: null, route: null }] }),
     onChange: () => () => {}, refresh: () => {}, signIns: { device: () => null, onDevicesChanged: () => () => {}, publish: () => {} },
   } as unknown as PhoneLinkControl)
-  return async (project: boolean, picks: { readonly permissions?: Readonly<Record<string, string>> } = {}, key: string = randomUUID()): Promise<Started> =>
+  return async (project: boolean, picks: Picks = {}, key: string = randomUUID()): Promise<Started> =>
     await rig.host.call('workspace/session/start', { text: 'Look around', key, phone: 'browser-1', device: { id: 'phone:browser-1', label: 'Jane’s browser' }, ...picks,
       ...(project ? { project: rig.folder.split('/').at(-1)! } : {}) })
 }
@@ -560,4 +561,139 @@ test('one that appears before the first message leaves is judged so as well, and
   // The person saved the sandbox off, and the start was worked out with it.
   await sends([sandbox])
   await assert.rejects(sends([sandbox, list('mode', 'mode', 'yolo', ['default', 'yolo'])]), /stays on “yolo”/)
+})
+
+/** The agent is not the desk's own choice, and nobody has opened it since the desk started. */
+const picked = async (t: TestContext, file: Parameters<typeof desk>[1]) => {
+  const rig = await desk(t, file)
+  await rig.host.call('app/state/set', { patch: { activeRuntime: rig.runtime.info.id } })
+  const project = rig.folder.split('/').at(-1)!
+  /** Asked again while it is still being read, as a phone does. */
+  const look = (named: boolean) => until(async () => {
+    const made = await rig.host.call('workspace/agent/models', { agent: 'own', ...(named ? { project } : {}) })
+    return made.loading ? null : made
+  }, 'the agent to have been read')
+  const shown = async (named: boolean) => (await look(named)).startDefaults?.permissions?.[0]?.value
+  return { ...rig, look, shown }
+}
+
+test('what a phone and a browser are shown of an agent they pick is what its chat opens on and is sent on', async t => {
+  // A home folder with a setting of its own is not where a chat with no project opens.
+  for (const [opens, value] of [['ask', 'ask'], ['edits', 'edits'], ['all', 'ask']] as const) for (const from of [phone, browser]) for (const project of [false, true]) {
+    const rig = await picked(t, { opens, home: opens === 'edits' ? 'ask' : 'edits' }), at = `${opens}, ${from === phone ? 'phone' : 'browser'}, ${project ? 'project' : 'no project'}`
+    assert.equal(await rig.shown(project), value, at)
+    assert.deepEqual(rig.lines().filter(line => line.sent), [], `${at}: a look sends nothing`)
+    const { id, problem } = await from(rig)(project, { agent: 'own' })
+    assert.equal(problem, undefined, at)
+    assert.equal(rig.stands(id), value, at)
+    assert.deepEqual(await rig.sent(1), [value], at)
+  }
+})
+
+test('what an agent says now is shown of it when it is picked, not what was read of it before', async t => {
+  const rig = await picked(t, { opens: 'ask' })
+  await rig.host.call('runtime/sessionDefaults', { runtime: runtimeId('own') })
+  await rig.boxOpen()
+  rig.write({ opens: 'edits' })
+  assert.deepEqual([await rig.shown(false), await rig.shown(true)], ['edits', 'edits'])
+})
+
+test('a permission picked for an agent that is not the desk\'s own choice is what its chat is held to, and one that is not offered starts nothing', async t => {
+  const rig = await picked(t, { opens: 'ask' }), onPhone = phone(rig), inBrowser = browser(rig)
+  assert.deepEqual((await rig.look(true)).startDefaults?.permissions?.[0]?.choices.map(choice => choice.value), ['ask', 'edits'], 'never the one that asks nothing')
+  const before = await rig.listed()
+  for (const [why, start, mode, said] of [
+    ['a phone, the riskiest', onPhone, 'all', /not available on this desk/], ['a phone, one that is gone', onPhone, 'gone', /not available on this desk/],
+    ['a browser, the riskiest', inBrowser, 'all', /not available on this desk/], ['a browser, wider than it opens', inBrowser, 'edits', /only start as it would by itself or more careful/],
+  ] as const) {
+    const refused = await start(true, { agent: 'own', permissions: { mode } })
+    assert.equal(refused.id, '', why)
+    assert.match(refused.problem!, said, why)
+    await rig.caughtUp()
+    assert.deepEqual(rig.lines().filter(line => line.sent), [], `${why}: nothing was sent`)
+    assert.deepEqual(await rig.listed(), before, `${why}: no chat was made`)
+  }
+  // The agent opens on something wider by then: the pick still holds, or the start ends.
+  rig.opening(() => rig.write({ opens: 'all' }))
+  const { id, problem } = await onPhone(true, { agent: 'own', permissions: { mode: 'edits' } })
+  assert.equal(problem, undefined)
+  assert.equal(rig.stands(id), 'edits')
+  assert.deepEqual(await rig.sent(1), ['edits'])
+})
+
+/** What the project says for itself and has not committed: a new worktree, cut from the default branch, is without it. */
+const projectSays = (rig: Pick<Desk, 'folder'>, setting: object) => writeFileSync(join(rig.folder, '.own.json'), JSON.stringify(setting))
+const trees = async (rig: Pick<Desk, 'folder' | 'host'>) => (await rig.host.call('worktree/list', { root: rig.folder })).filter(one => one.managed).map(one => one.path)
+
+test('a chat in a new worktree opens on nothing freer than the same start in the project does', async t => {
+  for (const [agent, project, value] of [
+    [{ opens: 'edits' }, { opens: 'ask' }, 'ask'], [{ opens: 'all' }, { opens: 'ask' }, 'ask'],
+    // What is more careful in the worktree stays so.
+    [{ opens: 'ask' }, { opens: 'edits' }, 'ask'],
+    // Nothing ranks these, so any other than the project's is one more.
+    [{ opens: 'code', plain: 'modes' }, { opens: 'default' }, 'default'],
+  ] as const) for (const from of [phone, browser]) {
+    const rig = await desk(t, agent), at = `${agent.opens} there, ${project.opens} in the project, ${from === phone ? 'phone' : 'browser'}`
+    projectSays(rig, project)
+    const { id, problem } = await from(rig)(true, { worktree: true })
+    assert.equal(problem, undefined, at)
+    assert.equal(rig.stands(id), value, at)
+    assert.deepEqual(await rig.sent(1), [value], at)
+    assert.equal((await trees(rig)).length, 1, at)
+  }
+})
+
+test('that holds for an agent that is picked, and a pick from the phone is the person\'s there too', async t => {
+  const rig = await picked(t, { opens: 'edits' })
+  projectSays(rig, { opens: 'ask' })
+  const shown = await rig.shown(true), { id } = await phone(rig)(true, { agent: 'own', worktree: true })
+  assert.deepEqual([shown, rig.stands(id)], ['ask', 'ask'])
+  const chosen = await phone(rig)(true, { agent: 'own', worktree: true, permissions: { mode: 'edits' } })
+  assert.equal(chosen.problem, undefined)
+  assert.equal(rig.stands(chosen.id), 'edits')
+  assert.deepEqual(await rig.sent(2), ['ask', 'edits'])
+})
+
+test('what the project itself refuses is refused before there is a worktree', async t => {
+  const rig = await desk(t, { opens: 'edits' })
+  projectSays(rig, { opens: 'ask' })
+  // Wider than the project opens on, though it is what the agent opens on in a worktree.
+  const wider = await browser(rig)(true, { worktree: true, permissions: { mode: 'edits' } })
+  assert.equal(wider.id, '')
+  assert.match(wider.problem!, /only start as it would by itself or more careful/)
+  assert.deepEqual(await trees(rig), [])
+  projectSays(rig, { opens: 'all', lacks: ['ask', 'edits'] })
+  await assert.rejects(phone(rig)(true, { worktree: true }), /no ordinary permission setting/)
+  assert.deepEqual([await trees(rig), await rig.listed(), rig.lines().filter(line => line.sent)], [[], [], []])
+})
+
+test('an agent that cannot be held to the project\'s setting in a worktree ends the start with the reason and says the worktree is there', async t => {
+  const rig = await desk(t, { opens: 'edits', lacks: ['ask'] }), inBrowser = browser(rig), key = randomUUID()
+  projectSays(rig, { opens: 'ask', lacks: [] })
+  const ended = await inBrowser(true, { worktree: true }, key)
+  assert.equal(ended.id, '')
+  assert.match(ended.problem!, /Permissions cannot be on “Ask first” in a new worktree, as it is in the project\. .*no chat was kept.*worktree was left on the computer\.$/)
+  await rig.caughtUp()
+  const made = await trees(rig)
+  assert.deepEqual([made.length, existsSync(made[0]!), await rig.listed(), rig.lines().filter(line => line.sent)], [1, true, [], []])
+  // The same request asked again, as after a dropped link, has the same answer and makes no second one.
+  assert.deepEqual(await inBrowser(true, { worktree: true }, key), ended)
+  assert.deepEqual(await trees(rig), made)
+})
+
+test('a permission only the worktree has goes ahead on its most careful choice, and else ends the start with words of its own', async t => {
+  for (const from of [phone, browser]) {
+    const rig = await desk(t, { opens: 'ask', network: 'on' })
+    projectSays(rig, { network: null })
+    const ended = await from(rig)(true, { worktree: true })
+    assert.equal(ended.id, '')
+    assert.match(ended.problem!, /^Network is on “On” in a new worktree, and the project has no such setting to go by\. .*worktree was left on the computer\.$/)
+    await rig.caughtUp()
+    assert.deepEqual([await rig.listed(), rig.lines().filter(line => line.sent)], [[], []])
+    rig.write({ opens: 'ask', network: 'off' })
+    const { id, problem } = await from(rig)(true, { worktree: true })
+    assert.equal(problem, undefined)
+    assert.deepEqual(rig.live(id)?.options().filter(one => one.category === '_permissions').map(one => one.currentValue), ['ask', 'off'])
+    assert.deepEqual(await rig.sent(1), ['ask'])
+  }
 })

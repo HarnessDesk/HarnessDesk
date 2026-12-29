@@ -48,7 +48,7 @@ import { useSessionBranches } from '../lib/session-branches'
 import { ltr } from '../lib/projects'
 import styles from './GitWorktrees.module.css'
 import { SessionBranchesDialog } from './SessionBranches'
-import { LOSES_THAT_PART, PartlyInGitFiles } from './WorktreeAlerts'
+import { LostCommits, LOSES_THAT_PART, losesCommits, PartlyInGitFiles } from './WorktreeAlerts'
 
 /**
  * Worktrees, managed.
@@ -422,13 +422,14 @@ const RemoveAsk = ({
   const gone = entry.prunable !== null
   const blocked = held?.removalBlocked
   const discards = (held?.changeCount ?? 0) > 0 || (held?.ignoredCount ?? 0) > 0
+  const commits = losesCommits(held)
   const partly = held?.partlyInGit
   const discardLabel = 'Remove and discard', partLabel = `Remove ${LOSES_THAT_PART}`
   const consequence = held === null
     ? 'Reading what is in it…'
     : gone
       ? 'The folder is already gone; this drops git’s record of it.'
-      : discards ? `${lost(held)} would be deleted.` : partly ? 'The folder goes.' : 'The folder goes, and there is nothing in it to lose.'
+      : discards ? `${lost(held)} would be deleted.` : partly || commits ? 'The folder goes.' : 'The folder goes, and there is nothing in it to lose.'
   return (
     <ConfirmDialog
       title="Remove worktree"
@@ -440,7 +441,7 @@ const RemoveAsk = ({
       busyLabel="Removing…"
       busy={busy}
       pending={held === null || Boolean(blocked)}
-      onConfirm={() => onRemove((held?.changeCount ?? 0) > 0, held?.stateId, partly?.id)}
+      onConfirm={() => onRemove((held?.changeCount ?? 0) > 0 || commits, held?.stateId, partly?.id)}
       onCancel={onKeep}
     >
       <p>
@@ -460,6 +461,7 @@ const RemoveAsk = ({
         </Text>
       )}
       {!blocked && held && <PartlyInGitFiles changes={held} />}
+      {!blocked && held && <LostCommits changes={held} />}
       {failed && <ActionError>{failed}</ActionError>}
     </ConfirmDialog>
   )

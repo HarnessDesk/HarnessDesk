@@ -17,10 +17,11 @@ export const shouldConfirmQuit = ({ working, answered = false, fromSignal = fals
   Number.isInteger(working) && working > 0 && !answered && !fromSignal && !installing && !(env[QUIT_WITHOUT_ASKING] ?? '').trim().replace(/^0$/, '')
 
 /**
- * The message box for a quit over `working` conversations; button 0 quits, button 1 stays. Replies that wait behind a
- * turn are kept, so it names only one on its way to the agent. `starting` of them are new chats whose first message has
- * not left yet. Where the desk has `kept` it, that message waits in the Inbox. `left` is the background work that cannot
- * be continued as a turn can (`Host.workLeftRunning`): named, and all there is to ask about when no other chat works.
+ * The message box for a quit over `working` conversations; button 0 quits, button 1 stays. Replies that wait, behind a
+ * turn or for a time the person set, are kept, so it names only one on its way to the agent. `starting` of them are new
+ * chats whose first message has not left yet. Where the desk has `kept` it, that message waits in the Inbox. `left` is the
+ * background work that cannot be continued as a turn can (`Host.workLeftRunning`): named, and all there is to ask about
+ * when no other chat works.
  */
 export const quitPrompt = (all, starting = 0, kept = true, left = null) => {
   const working = all - (left?.chats ?? 0)

@@ -22,6 +22,7 @@ import {
 } from './git-ignored.js'
 import { concluding, gitlinkPaths, mergeAttempt } from './git.js'
 import { withGitMutation } from './git-mutation.js'
+import { assertNoCommitLeft } from './git-ops.js'
 import { gitReason } from './git-reason.js'
 import { isRevisionName, isSha } from './git-revision.js'
 import { lstat, readdir, realpath, stat } from './plain-fs.js'
@@ -1134,8 +1135,9 @@ export const reset = async (root: string, to: string, mode: ResetMode, overwrite
  * The same dirty-tree refusal every checkout gets applies; the caller runs
  * that preflight, the way `git/createBranch` composes it.
  */
-export const checkoutCommit = async (root: string, sha: string): Promise<void> => withGitMutation(root, async () => {
+export const checkoutCommit = async (root: string, sha: string, leave?: string): Promise<void> => withGitMutation(root, async () => {
   if (!isSha(sha)) throw new Error(`"${sha}" is not a commit id.`)
+  await assertNoCommitLeft(root, sha, leave)
   await assertIgnoredFilesPreserved(root, [sha])
   try {
     await personGit(root, ['checkout', '--detach', keepIgnored, sha])
@@ -1223,16 +1225,61 @@ export const stashSave = async (root: string, message?: string): Promise<void> =
 })
 
 /**
+ * The stash a person was shown, as the commit it is and where it stands now.
+ * All worktrees share one list, so its place moves whenever a stash is made or
+ * dropped in any of them; the commit does not. A caller that names no commit
+ * means whatever stands at `ref`.
+ */
+const stashShown = async (root: string, ref: string, sha: string | undefined, doing: string): Promise<{ readonly ref: string; readonly commit: string }> => {
+  checkStashRef(ref)
+  const all = (await git(root, ['stash', 'list', '--format=%gd%x00%H'])).split('\n').flatMap((line) => {
+    const [at, commit] = line.split('\0')
+    return at && commit ? [{ ref: at, commit }] : []
+  })
+  const found = sha === undefined ? all.find((stash) => stash.ref === ref) : all.find((stash) => stash.commit === sha)
+  if (found) return found
+  throw new Error(sha === undefined ? `${doing}: there is no ${ref}.` : 'The stash list changed. Look again.')
+}
+
+/**
+ * Drops the stash that is `commit`. Git drops by place, and reads the place
+ * itself a moment after the host did, so a stash made in between moves it. Git
+ * says which commit it took: one that was not meant goes back on the list, and
+ * the right one is looked for again.
+ */
+const dropStash = async (root: string, ref: string, sha: string | undefined): Promise<void> => {
+  const doing = 'Could not drop the stash'
+  let { ref: place, commit } = await stashShown(root, ref, sha, doing)
+  for (let tries = 3; ; tries -= 1) {
+    const said = await personGit(root, ['stash', 'drop', place]).catch((error: unknown) => fail(doing, error))
+    const took = /\(([0-9a-f]{40,64})\)/.exec(said)?.[1]
+    if (!took || took === commit) return
+    try {
+      const message = (await git(root, ['show', '-s', '--format=%s', took])).trim()
+      await personGit(root, ['stash', 'store', '-m', message, took])
+    } catch (error) {
+      fail(`Another stash took this one's place and was dropped instead. Its work is still in the commit ${took}. Putting it back`, error)
+    }
+    if (tries === 1) throw new Error('The stash list changed. Look again.')
+    ;({ ref: place, commit } = await stashShown(root, ref, commit, doing))
+  }
+}
+
+/**
  * Applies a stash — dropping it too when `pop`. On conflict git itself
  * keeps the entry, pop or not, so nothing set aside is ever lost to a
  * conflicted apply; the files are named and the tree shows them.
+ *
+ * It is applied by its commit, and a pop drops afterwards: `git stash pop`
+ * keeps only the place in mind, and another worktree can stash while the files
+ * are being written.
  */
-export const stashApply = async (root: string, ref: string, pop = false): Promise<MergeOutcome> => withGitMutation(root, async () => {
-  checkStashRef(ref)
-  const [stash, base, , untracked] = (await git(root, ['show', '-s', '--format=%H %P', ref])).trim().split(' ')
+export const stashApply = async (root: string, ref: string, pop = false, sha?: string): Promise<MergeOutcome> => withGitMutation(root, async () => {
+  const { commit } = await stashShown(root, ref, sha, 'Could not apply the stash')
+  const [stash, base, , untracked] = (await git(root, ['show', '-s', '--format=%H %P', commit])).trim().split(' ')
   if (stash && base) await assertChangeKeepsFiles(root, base, stash, untracked)
   try {
-    await personGit(root, ['stash', pop ? 'pop' : 'apply', ref])
+    await personGit(root, ['stash', 'apply', commit])
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {
@@ -1243,17 +1290,15 @@ export const stashApply = async (root: string, ref: string, pop = false): Promis
     }
     fail('Could not apply the stash', error)
   }
-  return { summary: pop ? 'Applied and dropped the stash.' : 'Applied the stash.', conflicts: [] }
+  if (!pop) return { summary: 'Applied the stash.', conflicts: [] }
+  // The files are back, so a drop that did not happen is said beside that and is no failure.
+  const kept = await dropStash(root, ref, commit).then(() => null, (error: unknown) => error instanceof Error ? error.message : String(error))
+  return { summary: kept === null ? 'Applied and dropped the stash.' : `Applied the stash. ${kept}`, conflicts: [] }
 })
 
-export const stashDrop = async (root: string, ref: string): Promise<void> => {
-  checkStashRef(ref)
-  try {
-    await personGit(root, ['stash', 'drop', ref])
-  } catch (error) {
-    fail('Could not drop the stash', error)
-  }
-}
+/** Drops the stash that was shown, `sha`; the last copy of what it holds. */
+export const stashDrop = async (root: string, ref: string, sha?: string): Promise<void> =>
+  withGitMutation(root, () => dropStash(root, ref, sha))
 
 // ---------------------------------------------------------- patch and diff
 

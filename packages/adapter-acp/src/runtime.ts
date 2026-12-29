@@ -2176,6 +2176,8 @@ export class AcpRuntime implements AgentRuntime {
     this.#opening = null
   }
 
+  markOptions(options: readonly ConfigOption[]): readonly ConfigOption[] { return markAcpOptions(options) }
+
   /** Stop only the helper process; the host keeps the session and catalogue records. */
   async stopForIdle(released?: AgentSession): Promise<boolean> {
     if (this.#health.state !== 'ready' || this.#acpLogins.size > 0 || this.#opening !== null || this.#optionReads > 0 || this.#sessionOpens > 0 || this.#resuming.size > 0 || this.#closing.size > 0) return false

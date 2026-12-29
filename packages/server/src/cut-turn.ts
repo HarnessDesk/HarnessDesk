@@ -10,6 +10,12 @@ export const QUIT_CUT_MESSAGE = 'Stopped when HarnessDesk quit. Send a message t
 /** Why a reply that waited behind that turn is held when the app opens again. */
 export const QUIT_HELD = 'Stopped when HarnessDesk quit.'
 
+/** Why a message set for later is held when the app opens again after its time. */
+export const LATE_HELD = 'The time to send passed while HarnessDesk was closed.'
+
+/** Why a waiting message is held when the disk would not let go of it: sent all the same, the next start could send it again. */
+export const UNWRITTEN_HELD = 'HarnessDesk could not write to the disk.'
+
 /** A turn the host recorded as cut off, rather than one that finished or failed. */
 export const isCutOff = (turn: Turn): boolean => turn.status === 'failed' && turn.error?.code === 'interrupted'
 

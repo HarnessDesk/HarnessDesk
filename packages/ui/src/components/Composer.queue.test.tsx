@@ -822,11 +822,27 @@ describe('the composer while a turn is running', () => {
 })
 
 describe('stopping a running turn', () => {
+  it('stops, and adds words to, the turn on the screen', async () => {
+    mount({ busy: true, steer: true })
+    type('Not that file')
+    await act(async () => { enter({ meta: true }); await Promise.resolve() })
+    expect(calls.steer).toHaveBeenCalledWith([{ type: 'text', text: 'Not that file' }], KEY, expect.any(Function), 't1')
+    // The next turn takes its place: a Stop pressed from now on is for that one.
+    act(() => {
+      const [one] = [...mountedSnapshot.sessions.values()]
+      const next = { ...one!, turns: [{ ...one!.turns[0]!, status: 'completed' }, { ...one!.turns[0]!, id: 't2' }] } as unknown as Session
+      mountedSnapshot = { ...mountedSnapshot, sessions: new Map([[KEY, next]]) }
+      mountedListeners.forEach((listener) => listener())
+    })
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't2')
+  })
+
   it('stops on Escape from the composer, and keeps what was typed', () => {
     mount({ busy: true })
     type('half a thought')
     act(() => { textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-    expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
     expect(textarea().value).toBe('half a thought')
   })
 
@@ -893,7 +909,7 @@ describe('stopping a running turn', () => {
     const stop = container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')
     expect(stop?.disabled).toBe(false)
     act(() => stop!.click())
-    expect(calls.interrupt).toHaveBeenLastCalledWith(other)
+    expect(calls.interrupt).toHaveBeenLastCalledWith(other, 't1')
     // Back on the first, still waiting on its host: still Stopping.
     act(() => {
       mountedSnapshot = { ...mountedSnapshot, activeSessionKey: KEY }
@@ -967,7 +983,7 @@ describe('stopping a running turn', () => {
       act(() => { button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })) })
       expect(calls.interrupt).not.toHaveBeenCalled()
       act(() => { button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
-      expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+      expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
     } finally {
       clock.mockRestore()
     }
@@ -1080,7 +1096,7 @@ describe('the composer when the turn is over and its sub-agents are not', () => 
     // Nothing typed: the corner is Stop's alone, as beside a running turn.
     expect(container.querySelector('[aria-label="Send"]')).toBeNull()
     act(() => button!.click())
-    expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, undefined)
     expect(calls.send).not.toHaveBeenCalled()
     expect(calls.queue).not.toHaveBeenCalled()
   })
@@ -1115,7 +1131,7 @@ describe('the composer when the turn is over and background work is not', () => 
   it('stops the turn while background work is also running', () => {
     mount({ busy: true, tasks: [running('t1')] })
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
-    expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
     expect(calls.stopTasks).not.toHaveBeenCalled()
   })
 })
@@ -1148,7 +1164,7 @@ describe('the composer when nothing is running', () => {
       },
     })
     expect(textarea().placeholder).toBe('Adds to the 1 message already waiting')
-    expect(container.querySelector('[aria-label="Queue"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Queue after 1 waiting"]')).not.toBeNull()
     expect(container.querySelector('[aria-label="Send"]')).toBeNull()
   })
 
@@ -1196,7 +1212,7 @@ describe('the composer when nothing is running', () => {
  * one that starts a turn.
  */
 describe('what the action button says about when the message goes', () => {
-  const action = (label: 'Send' | 'Queue' | 'Queue for after this turn'): HTMLButtonElement => {
+  const action = (label: 'Send' | `Queue after ${number} waiting` | 'Queue for after this turn'): HTMLButtonElement => {
     const element = container.querySelector(`[aria-label="${label}"]`)
     if (!element) throw new Error(`no ${label} button`)
     return element as HTMLButtonElement
@@ -1227,7 +1243,38 @@ describe('what the action button says about when the message goes', () => {
   it('draws the deferred weight when a held queue is ahead of it', () => {
     mount({ busy: false, queue: held })
     type('go')
-    expect(action('Queue').dataset.when).toBe('later')
+    expect(action('Queue after 1 waiting').dataset.when).toBe('later')
+  })
+
+  /**
+   * The placeholder says how many are ahead, and is gone with the first letter typed. So the button says it too, and
+   * for a held queue the other half: this press lets none of them go (`queue.test.ts` in the server has that).
+   */
+  it('says how many go first once there is something to send, and that a held queue sends nothing yet', () => {
+    const row = (id: string, more: object = {}) => ({ id, input: [{ type: 'text', text: id }], queuedAt: 0, state: 'queued', ...more })
+    const later = { sendAt: Date.now() + 3_600_000 }
+    const three = [row('q0'), row('q1'), row('q2'), row('q3', later)]
+    const paused = { status: 'paused', reason: 'stopped', messages: three } as unknown as SessionQueue
+    mount({ busy: false, queue: paused })
+    type('go')
+    expect(action('Queue after 3 waiting').title).toBe('Queue after 3 waiting. It waits until you press Send now.')
+    act(() => action('Queue after 3 waiting').focus())
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe('Queue after 3 waiting · ↵')
+    act(() => action('Queue after 3 waiting').click())
+    expect(calls.queue).toHaveBeenCalledTimes(1)
+    // One reply held by the agent's refusal, ahead of others that are not: this one is held behind it.
+    mount({ busy: false, queue: { status: 'waiting', reason: null, messages: [row('q0', { held: 'Refused.' }), row('q1')] } as unknown as SessionQueue })
+    type('go')
+    expect(action('Queue after 2 waiting').title).toBe('Queue after 2 waiting. It waits until you press Send now.')
+    // Not held: they go by themselves, and this one after them.
+    mount({ busy: false, queue: { status: 'waiting', reason: null, messages: [row('q0')] } as unknown as SessionQueue })
+    type('go')
+    expect(action('Queue after 1 waiting').title).toBe('Queue after 1 waiting')
+    // While a turn runs, the turn is what it waits for, as before.
+    mount({ busy: true, queue: paused })
+    type('go')
+    expect(action('Queue for after this turn').title).toBe('Queue for after this turn')
   })
 
   /**
@@ -1292,7 +1339,7 @@ it('a wrapped Seat cannot type, send or queue while a turn runs, but can still s
  expect(button!.parentElement!.children).toHaveLength(1)
  act(()=>button!.click())
  expect(calls.interrupt).toHaveBeenCalledTimes(1)
- expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+ expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
  expect(calls.send).not.toHaveBeenCalled()
  expect(calls.queue).not.toHaveBeenCalled()
  expect(calls.steer).not.toHaveBeenCalled()

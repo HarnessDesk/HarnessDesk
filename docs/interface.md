@@ -214,6 +214,18 @@ comparison's summary. Nothing drops the stash but the person. A rebase that
 stops says "nothing changed" only after the disk was read again, ignored files
 included.
 
+**Apply**, **Apply and drop** and **Drop…** in a stash's menu act on the stash
+that is on screen, wherever it stands in the list by then: all worktrees share
+one list, and an agent may have stashed since. If it is no longer there, the
+action says that the list changed and the list is read again.
+
+A checkout on no branch can have commits that no branch, tag or remote has. A
+switch from there, to a branch, a commit or a new branch somewhere else, says how
+many there are before it moves. In History the question takes a name: **Keep and
+switch** makes that branch first, **Leave them** goes without them. In the branch
+menu the sentence stands above **Create and checkout new branch…**, which takes
+them along. "Bring it back" is refused for such a main checkout.
+
 With `submodule.recurse` on, Pull also moves the submodules to the commits the
 project names, as `git pull` does, and says which it updated and which not.
 
@@ -1734,7 +1746,11 @@ It waits while a conversation in the worktree is still working, asked again righ
 If the incoming branch would overwrite a file Git does not track in the main checkout,
 the dialog names the file and leaves both checkouts in place. Both checkouts
 also stay in place if Git cannot finish checking the incoming paths.
-If Git refuses the switch after the worktree has been removed, its message says why. The
+The same goes for uncommitted changes in the main checkout to a file the branch changed
+too, conflicts still to settle there, a Git command that is at work or stopped half way,
+and a branch that is checked out somewhere else as well: all of it is asked before the
+worktree goes, and once more right before its folder does.
+If the switch still fails after the worktree has been removed, its message says why. The
 worktree is put back from its branch, and the message names what git ignored there
 — and on the rare occasion git will not allow even that, the message says the
 folder is gone and the branch kept, and what lived in it closes. A switch git
@@ -1753,6 +1769,11 @@ asks again even when its size stays the same. The reading has twenty seconds.
 Past that the removal is refused
 with "Couldn't list what this worktree holds in time; nothing was removed", and
 nothing is taken.
+
+Remove here and in History also names the commits that only Git's record of the
+worktree has, as Discard does: the changes a stopped rebase set aside, for one.
+A commit that comes after the question is asked about again. When they cannot be
+looked for, the question says that.
 
 If only the detached checkout holds its commits, Remove asks you to create a
 branch at its current commit first. History prunes other stale records and
@@ -2648,9 +2669,11 @@ stay paused after a restart.
 clock button times the message instead of sending it: **In 1 hour** (its clock
 time shown beside it), **Tomorrow at 9:00** (local time) or **At a time…**,
 which asks for a date and time up to 7 days ahead. The menu says, in one line,
-*Sent only while HarnessDesk is running.* Timed messages in a waiting queue
-are kept in memory until the app quits. The message joins the strip with its
-time on the row (*Sends at 2:00 AM*, *Sends tomorrow, 9:00 AM*,
+*Sent only while HarnessDesk is running.* A timed message is kept over a quit
+and goes at its time when the app is open again by then; when it is not, the
+queue is held with *The time to send passed while HarnessDesk was closed.* until
+the person sends or removes it. The message joins the strip with its time on the
+row (*Sends at 2:00 AM*, *Sends tomorrow, 9:00 AM*,
 *Sends Fri, 9:00 AM*, and the date from six
 days out: *Sends Dec 22, 9:00 AM*); a strip of only timed
 messages reads *N messages scheduled*. It can be edited, removed or sent with

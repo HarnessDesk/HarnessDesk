@@ -879,3 +879,12 @@ export const runtimeOptions = (
 
 export const featureNameOf = (optionId: string): string | null =>
   optionId.startsWith(FEATURE_PREFIX) ? optionId.slice(FEATURE_PREFIX.length) : null
+
+/**
+ * A thread's options as the desk decides on them, never as a window draws them: the mode control names its planning
+ * mode, so that the desk knows a thread left planning may come back planning, and that leaving it lets the agent do more.
+ */
+export const markCodexOptions = (options: readonly ConfigOption[]): readonly ConfigOption[] => options.map(option =>
+  option.type === 'select' && option.id === 'mode' && !option.collaboration &&
+    option.choices.some(choice => choice.value === 'plan') && option.choices.some(choice => choice.value === 'default')
+    ? { ...option, collaboration: { planValue: 'plan', actValue: 'default' } } : option)
