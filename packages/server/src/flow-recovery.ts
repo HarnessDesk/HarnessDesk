@@ -336,6 +336,8 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
   const start = (authorization as Record<string, unknown>)['start']
   if (start !== undefined && start !== 'front-door') bad('has an unknown start')
   if (raw['requireHeld'] !== undefined && raw['requireHeld'] !== true) bad('has an unreadable held-seat policy')
+  if (raw['starts'] !== undefined && !(object(raw['starts']) && Object.values(raw['starts']).every((one) =>
+    object(one) && text(one['model']) && !!one['model'] && (one['effort'] === undefined || text(one['effort']))))) bad('has an unreadable starting model')
   if (start === 'front-door' && raw['requireHeld'] !== true) bad('was started from the front door and no longer says its Seats must hold their ceilings')
   const lead = raw['lead']
   if (lead !== undefined && (!object(lead) || raw['requireHeld'] !== true ||

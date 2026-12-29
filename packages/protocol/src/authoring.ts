@@ -1,6 +1,6 @@
 import type { CeilingLevel } from './evidence.js'
 import type { FlowSeat } from './flow.js'
-import type { FlowFileEdit, FlowPreview, FlowUpdateResult } from './flow-policy.js'
+import type { FlowFileEdit, FlowPreview, FlowUpdateResult, SeatStarts } from './flow-policy.js'
 
 /**
  * Authoring: the files a person edits to start an Agent, a Goal or a team —
@@ -177,6 +177,8 @@ export interface FrontDoorPreviewInput {
    * sends the same ones.
    */
   readonly seats?: Readonly<Record<string, readonly FlowSeat[]>>
+  /** What a seat that names no model starts on; the dry run says it back, and the token holds it for Start. */
+  readonly starts?: SeatStarts
   readonly context: StartContext
   readonly source: string
   readonly vars: Readonly<Record<string, string>>

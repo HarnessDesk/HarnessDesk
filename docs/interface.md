@@ -3973,11 +3973,40 @@ reviews the work — so *have another agent review the work* finds **Write and
 review** without knowing its name. Choosing one replaces the picker with a compact selected
 Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
-A role that names no model shows the model the agent's own configuration starts
-it with in the project, read from the agent's new-session defaults, and the
-agent's note on that model under **Model** when it gives one. The two pickers
-name what choosing nothing gives, **Default · *model*** and **Default ·
-*effort***, and read just **Default** where that is not known.
+A role nobody chose a model or an effort for, and that says nothing of thinking,
+starts on what a new conversation
+with that agent in the project would start on: the last ones you chose for the
+agent, else what the agent recommends, else its own setting. The dry run holds
+that value for the role, and it is what runs. The role's button names the model
+and the effort and nothing more, and in the two pickers the row that picks
+nothing reads **As in new conversations · *name***. After a choice
+that row still says what picking it gives: the name held for that seat before,
+remembered while the dialog is open; **Default** where nothing was held; and no
+name where the choice came before any dry run without one, or the last read of
+the agent was late or failed. A model you or the Flow chose stays when the
+effort goes back, so its effort row reads **Default**. **Default** is not used
+for it: beside a model or an effort that word means only what the agent starts with
+by itself. The dialog asks each agent once while it is open, again after you
+pick something else for it, and waits a few seconds at most. An agent that could
+not say is asked again a few seconds later, when the dry run next runs. A value
+nobody chose never refuses a start: if the agent will not take it, the seat opens
+without it. A model is still tried when the agent's model list cannot be read as
+the seat opens. An effort is sent only to an agent whose effort control the desk
+can set; others take the model alone. A model or an effort the Flow's file names,
+or one you pick here, is what starts, and a role whose file names only an effort
+is left as it is.
+
+Where nothing is held (the agent did not answer in time, or the desk cannot use
+what it said), the seat opens as its agent has it. The button names what the
+agent's own configuration starts it with in the project, read from the agent's
+new-session defaults, and the agent's note on that model shows under **Model**
+when it gives one. The two pickers then name what choosing nothing gives,
+**Default · *model*** and **Default · *effort***, and read just **Default** where
+that is not known. Just a Team and **Seat an Agent in this Team** have no dry run
+to hold a value, so they always read this way. A Team started from an assistant,
+the command line or a trigger, and **Run again**, leave such a role to the
+agent's own configuration. The button keeps one line: a long name is cut and the
+effort stays whole.
 **Runtime** also lists each agent installed on this Mac but not yet added, as
 **Add …**: choosing one registers it the way Settings › Runtimes › Add a
 runtime does and seats the role on it, with the rest of the draft kept, so a

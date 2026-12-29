@@ -835,6 +835,8 @@ export type TextProps = Omit<HTMLAttributes<HTMLElement>, 'role'> & {
   weight?: keyof typeof TEXT_WEIGHT
   align?: 'start' | 'center' | 'end'
   truncate?: boolean
+  /** Beside a text that truncates in the same row: this one never gives way. */
+  whole?: boolean
   /** A list summary; its full sentence remains available in detail. 6 is a passage compared side by side (attempts' answers). */
   lines?: 2 | 3 | 6
   /** Put the ellipsis at the beginning, so a path keeps the filename end. */
@@ -857,6 +859,7 @@ export const Text = ({
   weight,
   align = 'start',
   truncate,
+  whole,
   lines,
   truncateFrom,
   fade,
@@ -888,6 +891,7 @@ export const Text = ({
               : TEXT_ROLE_INK[role],
         align === 'center' ? 'text-center' : align === 'end' ? 'text-right' : 'text-left',
         (truncate || truncateFrom) && 'truncate',
+        whole && 'shrink-0',
         lines === 2 ? 'line-clamp-2' : lines === 3 ? 'line-clamp-3' : lines === 6 ? 'line-clamp-6' : false,
         truncateFrom === 'start' && '[direction:rtl] text-left',
         fade && 'overflow-hidden whitespace-nowrap [mask-image:var(--hd-fade)]',

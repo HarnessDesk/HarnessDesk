@@ -148,6 +148,8 @@ export interface GoalRig {
   seatAsked: (() => void) | null
   /** Whether each opening asked for a held-only Seat, in order (phase 10). */
   readonly strictAsks: boolean[]
+  /** What each opening was told a Seat that names no model starts on. */
+  readonly startsAsked: unknown[]
   /** False, a held-only opening is refused the way seating refuses a Seat that cannot hold (phase 10). */
   holdsCeilings: boolean
   /** An existing empty Goal's reservation, as the Goal plane decides it; throw to refuse (phase 10). */
@@ -267,7 +269,7 @@ export const goalRig = async (
     checkContexts: [] as (string | undefined)[],
     facts: new Map<string, EvidenceRecord[]>(),
     staleFacts: new Set<string>(),
-    goalSerial: new Serial(), seatAsked: null, strictAsks: [] as boolean[], holdsCeilings: true, reserve: null,
+    goalSerial: new Serial(), seatAsked: null, strictAsks: [] as boolean[], startsAsked: [] as unknown[], holdsCeilings: true, reserve: null,
     refuseReplace: null, closeFails: null, carryOnHolds: null, beforeOpen: null, beforeClaim: null, opensAs: null, failOrder: false, failOrderTimes: 0, turnsEndLater: false, turnEndDelayMs: 120, comesBackAs: null, busySeats: new Set<string>(), lastTurns: new Map<string, string>(), raceReleaseOnce: new Set<string>(), onOrder: null, onReseat: null, agentIs: 'up', turnCutOff: false,
     orderTexts: new Map<string, string[]>(),
     sentences: new Map<string, string>(),
@@ -310,6 +312,7 @@ export const goalRig = async (
   /* Inside the Goal queue, as `GoalPlane.seat` and `GoalPlane.release` run: the host's own order. */
   const openSeat = async (input: Parameters<FlowExecutionPort['openSeat']>[0]): Promise<SeatRecord> => {
     rig.strictAsks.push(input.requireHeld === true)
+    rig.startsAsked.push(input.starts)
     if (input.requireHeld === true && !rig.holdsCeilings) throw new Error('This seat cannot hold the previewed ceiling. Choose a seat that can.')
     opened += 1
     const n = opened

@@ -7,6 +7,25 @@ the rule is the last line of its section.
 
 ---
 
+## A role nobody chose a model for starts as a new conversation would — 2026-12-28
+
+New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.
+
+The first fix filled the value into the seat as it was planned, so everything that judges a choice judged it too, and seats that had always opened were refused: an effort control under another name, a model the catalogue did not list, a slow agent, a Flow that named only an effort.
+
+- **The composer's question, not a second rule.** The window asks `newSessionDefaultsFor` for the model and effort, with the saved picks, remembering nothing: once per agent and folder while the dialog is open, again after a new pick, and waited for a few seconds. A failure is not kept: an agent signed out or still starting is asked again on a dry run a few seconds later, not on each letter typed. With nothing saved that is what the agent recommends, never a model the app ranks.
+- **Offered, never chosen.** The dry run takes the values by agent (`starts`) and plans and checks every seat without them. It notes them beside a candidate that names no model and no effort and says nothing of thinking (`leftToChoose`, `SeatCandidate.starts`), since whether an agent can think depends on its model; and it notes a value only when the catalogue offers the model, it is not spent, and the effort is one of its levels. The token and the run keep what the winning candidates hold.
+- **What nobody chose never keeps a seat shut.** Opening tries the held model and effort, then the model alone, then the seat as its list has it, and goes straight to the next candidate when the failure was neither: a sign-in, another control, an agent that is gone. Only a model list that was read and leaves the model out, or says it is spent, is a no there; with no list the model is tried, where the dry run holds nothing. Nothing about them enters what a token compares, so a world that moved refuses no start.
+- **What is shown is what is held.** Where a note is held, the closed button names its model and effort and no more, and the pickers' first row says **As in new conversations**. It says so after a choice too, from what the dialog saw held for that seat, since picking it brings that back. Where none is, everything reads as it does anywhere else: the button names what the agent starts with and the row says **Default**. That word keeps its one meaning (`lib/agent-default`), so a held value is never called it. Add member and Just a Team have no dry run and no call that answers what the host would use for one seat, so they offer nothing: naming the window's own value named models the seat did not open on.
+- **The effort only where the desk can set it.** A seat's effort is set on the control called `effort`. Under another name, none is sent.
+- **An automatic Seat stays automatic,** and a fallback agent opens as before: its list of agents and the file's text are unchanged.
+- **Only the window sends them.** A start from an assistant, the command line or a trigger is unchanged: nobody was shown a value there, and changing what unattended work costs is its own decision.
+- **Rejected:** writing the model into the Run's seat overrides. It pins an automatic Seat to one agent for the life of the run and records a choice the person never made.
+
+**The rule:** a value nobody chose is named only where it is held for the seat, and may never be the reason a seat does not open.
+
+---
+
 ## Git writes over a person's file only when they have read its name — 2026-12-28
 
 A hard reset to a commit that held an `.env` replaced the person's own ignored `.env` and reported success. The dialog said it erases uncommitted work, and an ignored file is in no list of changes, so nothing had told them. The first answer compared the names in `git status` with the names Git would write, and still lost files: a name composed another way, a folder where a file goes, a repository inside the checkout, an ignore rule that changes halfway through a rebase.

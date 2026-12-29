@@ -9,6 +9,8 @@ import {
   isCeilingLevel,
   isNarrowed,
   OptionRefusedError,
+  isSignInRefusal,
+  leftToChoose,
   parseGrant,
   SeatRefusedError,
   UNREADABLE_GRANT,
@@ -24,6 +26,7 @@ import {
   type ModelInfo,
   type RuntimeHealth,
   type SeatPlan,
+  type SeatStarts,
   type SeatGrant,
   type SeatId,
   type SeatLeft,
@@ -77,6 +80,7 @@ import {
   type PassedOver,
   type SeatOffer,
   type SeatWords,
+  startingSeat,
 } from '../agent-seating.js'
 import { AGENT_FILE_LIMIT, PROJECT_AGENT_DIR } from '../agents.js'
 import { sameSeat } from '../flow.js'
@@ -473,6 +477,8 @@ export interface AgentSeatContext {
    * unheld-ceiling policy — refuse unless a person chose otherwise — applies.
    */
   unattended?: boolean
+  /** Set by the Goal plane from a run's own stored policy: what a seat that names no model starts on. */
+  starts?: SeatStarts
   /**
    * Set by the Goal plane from a front-door run's own stored policy, never by
    * a wire caller: this Seat is kept only once its ceiling reads back held at
@@ -659,7 +665,7 @@ export async function seatAgent(
       : undefined
     const attachmentsInput: SessionAttachments | undefined =
       prepared && prepared.declarations.length > 0 ? prepared.input : undefined
-    const opened = await openAsAsked(ctx, selected, {
+    const where = {
       cwd: await workspaceActionPath(params.cwd, params.expectedFolder, CONFINE_DEADLINE_MS), project, title: definition.name,
       ...(params.expectedFolder ? { expectedFolder: params.expectedFolder } : {}),
       ceiling: level,
@@ -669,7 +675,26 @@ export async function seatAgent(
       withheldTools: context.offersAsk ? [] : ['ask_agent'],
       // Its agent is told limits narrow it as it opens, before there is a record of them to say it: it answers none of its own requests.
       ...(isNarrowed(limits ?? null) ? { narrowed: true as const } : {}),
-    }, words)
+    }
+    /* What nobody chose never keeps a seat from opening: what the window held for it is tried first, then its model
+       alone, then the seat as its list has it. Only that last answer is the candidate's. */
+    const start = startingSeat(selected, context.starts, offers, 'try')
+    let spec = selected
+    let opened: OpenedSeat | Unopened | null = null
+    if (start !== selected) {
+      for (const one of start.effort ? [start, { ...selected, model: start.model! }] : [start]) {
+        const answer = await openAsAsked(ctx, one, where, words)
+        if (!('reason' in answer)) {
+          spec = one
+          opened = answer
+        } else if (answer.about === 'else') {
+          // Nothing held for it was at fault, so it would fail the same way again: this is the candidate's answer.
+          opened = { ...passedFor(selected, answer.reason), ...(answer.left ? { left: answer.left } : {}) }
+        } else if (answer.about !== 'model') continue
+        break
+      }
+    }
+    opened ??= await openAsAsked(ctx, selected, where, words)
     if ('reason' in opened) {
       passed.push(opened)
       // The runtime refused the effort itself: stop here, on this candidate's
@@ -722,7 +747,7 @@ export async function seatAgent(
         agent: { id: definition.id, name: definition.name, origin: entry.origin },
         briefDigest: digest,
         ...(definition.runtimeServers !== undefined ? { runtimeServers: definition.runtimeServers } : {}),
-        seat: selected,
+        seat: spec,
         seatLabel: seated.seatLabel,
         passedOver: seated.passedOver,
         standing: seated.standing,
@@ -1100,6 +1125,20 @@ const refusedEffort = (seat: FlowSeat, error: unknown): boolean =>
 const noEffortWhy = (words: SeatWords, seat: FlowSeat): string =>
   `${words.runtime(seat.runtime)} does not offer ${words.effort(seat.runtime, seat.model, seat.effort!)} effort.`
 
+/** A candidate that did not open, with what the failure was about where the desk can tell; absent, it cannot. */
+type Unopened = PassedOver & { readonly about?: 'model' | 'effort' | 'else' }
+
+/**
+ * What a refused opening was about, from the failure itself: the model or the effort asked for, or neither: a sign-in
+ * the agent wants, a conversation it answered with that the desk already holds, another control it refused, or an agent
+ * that is no longer there to ask.
+ */
+const failedOn = (ctx: HostContext, runtime: string, error: unknown): Unopened['about'] => {
+  if (isSignInRefusal(error) || leftOnFailure(error)?.kind === 'alreadyHeld') return 'else'
+  if (error instanceof OptionRefusedError) return error.optionId === 'model' || error.optionId === 'effort' ? error.optionId : 'else'
+  return ctx.runtimes.get(runtimeId(runtime))?.health().state === 'unavailable' ? 'else' : undefined
+}
+
 /**
  * Opens one candidate and holds it to what it asked for: the open seat, or the
  * candidate passed over with why — and then nothing the seating opened is left
@@ -1150,16 +1189,17 @@ const openAsAsked = async (
     readonly narrowed?: true
   },
   words: SeatWords,
-): Promise<OpenedSeat | PassedOver> => {
+): Promise<OpenedSeat | Unopened> => {
   let opened: OpenedSeat
   try {
     opened = await ctx.seats.open(seat, where)
   } catch (error) {
     if (refusedEffort(seat, error)) {
-      return { seat, why: noEffortWhy(words, seat), reason: { kind: 'noEffort', effort: seat.effort! }, fatal: true as const }
+      return { seat, why: noEffortWhy(words, seat), reason: { kind: 'noEffort', effort: seat.effort! }, fatal: true as const, about: 'effort' as const }
     }
     const left = leftOnFailure(error)
-    return { ...passedFor(seat, { kind: 'couldNotOpen', detail: messageOf(error) }), ...(left ? { left } : {}) }
+    const about = failedOn(ctx, seat.runtime, error)
+    return { ...passedFor(seat, { kind: 'couldNotOpen', detail: messageOf(error) }), ...(left ? { left } : {}), ...(about ? { about } : {}) }
   }
   const found = differencesOf(seat, opened.running)
   if (found.length === 0) return opened
@@ -1185,9 +1225,11 @@ const openAsAsked = async (
     // that stops the seating here appends more prose after `why` (`seatAgent`'s
     // "N more candidates were not tried…"), which needs two sentences, not a
     // run-on one, and `sentenceOf`'s own `openedOtherwise` phrase carries none.
-    return { seat, why: `${sentenceOf(seat.runtime, reason)}.`, reason, fatal: true as const, left }
+    return { seat, why: `${sentenceOf(seat.runtime, reason)}.`, reason, fatal: true as const, left, about: 'effort' as const }
   }
-  return { ...passedFor(seat, { kind: 'openedOtherwise', differences: found }), left }
+  // What runs differently goes with the model, a thinking switch included: the seat is worth opening again without it.
+  const about = found.some(one => one.field === 'effort') && !found.some(one => one.field === 'model') ? 'effort' as const : 'model' as const
+  return { ...passedFor(seat, { kind: 'openedOtherwise', differences: found }), left, about }
 }
 
 /**
@@ -1475,7 +1517,7 @@ export const previewAgent = async (
   entry: AgentEntry,
   seats: readonly FlowSeat[],
   grant: CeilingLevel,
-  options: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true } = {},
+  options: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true; readonly starts?: SeatStarts } = {},
 ): Promise<SeatPlan> => {
   if (!entry.definition || entry.digest === null) return blockedPlan(entry, unusable(entry))
   const machine = await ctx.seating.read()
@@ -1497,7 +1539,17 @@ export const previewAgent = async (
   // A role's own explicit `seats:` reads like `prefer` here: `SeatPlan.from` tells
   // a person "the machine" or "the Agent" chose this list, and a role's own list is
   // the flow author's choice, presented the way an Agent's own `prefer` is.
-  return planSeats(entry, list.seats, nativeServerOffers(ctx, entry.definition, desk.offers), words, list.from === 'seats' ? 'prefer' : list.from, need, {
+  const offers = nativeServerOffers(ctx, entry.definition, desk.offers)
+  const plan = planSeats(entry, list.seats, offers, words, list.from === 'seats' ? 'prefer' : list.from, need, {
     includeCandidateCeilings: options.includeCandidateCeilings,
   })
+  // Planned without it, so nothing nobody chose can pass a candidate over: it is only noted beside the ones that can use it.
+  return { ...plan, candidates: plan.candidates.map((candidate) => {
+    const offered = options.starts?.[candidate.seat.runtime]
+    // With no list read there is nothing to say either way: neither held nor refused.
+    if (!offered || !leftToChoose(candidate.seat) || !offers.find(one => one.runtime === candidate.seat.runtime)?.models) return candidate
+    const start = startingSeat(candidate.seat, options.starts, offers)
+    return { ...candidate, starts: start === candidate.seat ? null
+      : { model: start.model!, ...(start.effort ? { effort: start.effort } : {}), label: describeSeat(start, words) } }
+  }) }
 }
