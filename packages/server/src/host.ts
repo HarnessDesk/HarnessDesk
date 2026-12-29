@@ -9764,6 +9764,7 @@ export class Host {
           this.#pushQueue(record)
         },
         drain: (record) => this.#drain(record),
+        ownResume: (record) => { this.#ownResumes.add(record) },
         nextId: () => this.#nextQueuedId(),
         retiredPersonSeat: (record) => this.#retiredPersonSeat(record),
         busy: (record) => this.#queueBusy(record),
@@ -14316,6 +14317,8 @@ export class Host {
    *   cannot make the agent's own, perhaps wider, permission the remembered one with nobody told.
    */
   readonly #unplacedPicks = new Map<string, UnplacedPicks>()
+  /** Queues the person asked to go on, until the message at the head is tried (`ownResume`). */
+  readonly #ownResumes = new WeakSet<SessionRecord>()
 
   /** A choice the person made of `chose` settles the part of a hold it answers, and nothing else of it. */
   #settleUnplaced(key: string, chose: ConfigOption): void {
@@ -14337,6 +14340,12 @@ export class Host {
     // says why.
     if (own && held.said) { this.#unplacedPicks.delete(key); return }
     if (own || waiting) held.said = true
+    // A message nobody typed and no queue shows (a job's end waking the agent, the Lead's) is refused where no person
+    // sees the refusal: the words go into the conversation, once for the hold.
+    else if (!held.noticed) {
+      held.noticed = true
+      this.#onEvent(record.runtime, { type: 'notice', class: 'conversation', sessionId: record.session.id, level: 'warning', message: `${unplacedWords(held)} Choose another, or send a message to go on as it is.` })
+    }
     // A message that waited is not typed again: it is sent from where it waits.
     throw Object.assign(new Error(`${unplacedWords(held)} Choose another, or ${waiting ? 'send the waiting message' : 'send again'} to go on as it is.`), { wireCode: 'pickUnplaced' })
   }
@@ -14400,8 +14409,12 @@ export class Host {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
       const standing = this.#evidence.seats.latestOf(runtime.info.id, String(id))?.standing
+      // A seat under a ceiling: nothing holds the ceiling's own settings again after this (`#holdOpenedNow` leaves at once for
+      // a conversation that takes no grant, which a Seat is), so a pick that names another value for one of them is not put back.
+      const ceiling = standing?.kind === 'ceiling' ? this.#infoOf(runtime).ceilings?.[standing.level]?.settings ?? [] : []
       for (const [optionId, value] of ordered) {
         check()
+        if (ceiling.some(setting => setting.option === optionId && setting.value !== value)) continue
         const option = live.options().find(one => one.id === optionId)
         if (option?.currentValue === value) continue
         // Kept in the file: put back only where that is known not to widen what the agent brought the conversation back on. A
@@ -14488,7 +14501,12 @@ export class Host {
         if (this.#evidence.seats.of(runtime.info.id, String(id)).some(seat => !seat.closed)) {
           this.#unplacedPicks.delete(sessionKey(runtime.info.id, id))
           this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', sessionId: id, level: 'warning', message: `${unplacedWords(unplaced)} It goes on as it is. Choose another to change it.` })
-        } else this.#unplacedPicks.set(sessionKey(runtime.info.id, id), unplaced)
+        } else {
+          this.#unplacedPicks.set(sessionKey(runtime.info.id, id), unplaced)
+          // A Resume pressed before this hold was set is no word about it.
+          const record = this.registry.get(runtime.info.id, id)
+          if (record) this.#ownResumes.delete(record)
+        }
       }
       if (rewrite) void this.#lastPicks.set(runtime.info.id, id, rewrite)
         .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
@@ -15807,7 +15825,8 @@ export class Host {
             return
           }
           this.registry.queuedHold(record, sending.id)?.()
-          const handoff = this.#beginSegmentSend(record, current, scope, true, explicit)
+          // The person's Resume counts for the message at the head as their Send now does, once; a resume by anything else leaves no mark.
+          const handoff = this.#beginSegmentSend(record, current, scope, true, this.#ownResumes.delete(record) || explicit)
           admit?.dispatchStarted?.()
           const pending = this.#markSendPending(record, true)
           releaseSend = pending.release
@@ -15889,6 +15908,8 @@ export class Host {
       }
     } finally {
       this.#draining.delete(key)
+      // The person's Resume was for this drain: a mark it did not use, having nothing to send, counts for no later one.
+      this.#ownResumes.delete(record)
       if (!this.#disposed) void this.#carryOn.reachable(String(record.runtime), String(record.session.id)).catch(() => {})
       const ended = accepted && record.session.turns.some(turn => turn.id === accepted && turn.status !== 'inProgress')
       // After a message taken back, the rest waits while the agent still reports work: its idle signal drains then.
@@ -20666,7 +20687,7 @@ export class Host {
         this.#noteReach(params)
         const admission = this.#scopedLiveAdmission(params, admitCwd)
         const judged = settled && !this.#sessionIndex.testCheckout(params.runtime, params.sessionId)
-        await sendTurn(this.#context, params, judged ? sendAsSettled(settled, admission) : admission, false, effectStarted, true).catch(async (error: unknown) => {
+        await sendTurn(this.#context, params, judged ? sendAsSettled(settled, admission) : admission, false, effectStarted).catch(async (error: unknown) => {
           throw error instanceof StartRefused && !await removeUnsent(this.#context, params) ? new StartRefused(error.why, true) : error
         })
       },
@@ -20732,6 +20753,7 @@ export class Host {
           else this.registry.releaseHolds(record)
           this.registry.resumeQueue(record, () => true)
           this.#pushQueue(record)
+          this.#ownResumes.add(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
           if (!this.#queueBusy(record)) void this.#drain(record)
           return

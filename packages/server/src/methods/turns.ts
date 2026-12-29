@@ -210,6 +210,7 @@ export const turnMethods = {
     ctx.registry.releaseHolds(record)
     ctx.registry.resumeQueue(record, () => true)
     ctx.queue.push(record)
+    ctx.queue.ownResume(record)
     await ctx.queue.drain(record)
     return null
   },

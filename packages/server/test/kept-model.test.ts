@@ -326,3 +326,12 @@ test('a waiting message refused at Send now does not go by itself when its time 
   await second.client.call('turn/queue/now', { ...chat, id: queuedId })
   await until('the waiting message', async () => (await second.ran()).length === 2)
 })
+
+test('resuming the queue is the person\'s word for the message at its head', async (t) => {
+  const { second, chat } = await heldAfterRestart(t)
+  await second.client.call('turn/queue', { ...chat, input: [{ type: 'text', text: 'later' }], sendAt: Date.now() + 150 })
+  await until('the queue to say why it waits', () => /send the waiting message to go on as it is/.test(second.record(chat.sessionId)?.queue.reason ?? ''))
+  assert.equal((await second.ran()).length, 1)
+  await second.client.call('turn/queue/flush', chat)
+  await until('the waiting message', async () => (await second.ran()).length === 2)
+})

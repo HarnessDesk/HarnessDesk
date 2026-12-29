@@ -734,6 +734,8 @@ export interface HostContext {
     push(record: SessionRecord): void
     /** Sends the next queued message, if the conversation is idle and the queue is not held. */
     drain(record: SessionRecord): Promise<void>
+    /** The person asked for the queue to go on: for the message at its head that is their own word, as Send now is. */
+    ownResume(record: SessionRecord): void
     nextId(): string
     retiredPersonSeat(record: SessionRecord): string | null
     /** Replaces one queued message in place, refusing stale or currently delivering ids. */
