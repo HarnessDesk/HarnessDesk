@@ -3546,8 +3546,10 @@ shells use 8px padding and a 12px left inset. Labelled actions keep enough
 width for their text. The Notice board shows all three hosts; the existing composer,
 sidebar, strip and Inbox hosts retain their presentation until their migration.
 
-Runtime information belongs quietly in the Inbox. The bell shows an unread
-dot. One row per kind and content keeps a count and the latest time; reading
+The bell shows how many things need you, the number the desk counts. With none, a
+dot says that something is unread.
+
+Runtime information belongs quietly in the Inbox. One row per kind and content keeps a count and the latest time; reading
 or clearing unchanged content prevents another unread notification, including
 after a restart. The host retains startup information before a window connects.
 Configuration warnings keep the runtime's summary, settings and file as separate

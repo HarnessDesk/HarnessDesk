@@ -29,7 +29,7 @@ const mount = async (projection: LeadWindowProjection, inbox: LeadInbox) => {
   await act(async () => { vi.advanceTimersByTime(1000) })
   clean.push(() => { act(() => root.unmount()); box.remove() })
   const lead = box.querySelector('[data-slot="left-column-row"], [role="button"], a, button')?.textContent ?? ''
-  const bell = box.querySelector('[data-slot="inbox-button"]')?.textContent ?? ''
+  const bell = box.querySelector('[data-slot="inbox-button"] .sr-only')?.textContent ?? ''
   return { text: box.textContent ?? '', lead, bell }
 }
 const action = (id: string) => ({ id, kind: 'approve-publication', title: `Approve ${id}` })

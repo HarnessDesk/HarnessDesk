@@ -805,8 +805,9 @@ export const InboxList = ({
 }
 
 /**
- * The bell and the inbox behind it. The bell carries the unread count in its
- * own tint; the wide menu keeps complete message facts and their actions.
+ * The bell and the inbox behind it. The bell draws how many things need the
+ * person, in the colour every waiting row has, and a dot for what is only
+ * unread; the wide menu keeps complete message facts and their actions.
  */
 export const InboxPanel = ({
   side = 'right',
@@ -827,7 +828,8 @@ export const InboxPanel = ({
       label={
         <span className={styles.bell} data-slot="inbox-button" data-size={size} {...(unread + needs > 0 ? { 'data-unread': '' } : {})}>
           <span className="sr-only">{name}</span><BellIcon />
-          {unread + needs > 0 ? <span className={styles.bellCount} data-slot="inbox-dot" aria-hidden /> : null}
+          {needs > 0 ? <span className={styles.bellNeeds} data-slot="inbox-count" aria-hidden>{needs > 99 ? '99+' : needs}</span>
+            : unread > 0 ? <span className={styles.bellCount} data-slot="inbox-dot" aria-hidden /> : null}
         </span>
       }
       panelWidth="wide" icons="none">
