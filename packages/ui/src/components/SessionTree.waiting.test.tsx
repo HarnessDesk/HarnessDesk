@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { runtimeId, sessionId, sessionKey, type RuntimeInfo, type SessionSummary, type WorkspaceEntry } from '@harnessdesk/protocol'
 
+import { FRAME, LeftColumnBody } from '../design'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { SessionTree, useConversationOrder } from './SessionTree'
@@ -18,16 +19,21 @@ import { SessionTree, useConversationOrder } from './SessionTree'
 
 let container: HTMLDivElement
 let root: Root
+/** How many rows the column has room for; null where nothing is measured. */
+let rowsHigh: number | null
 
 beforeEach(() => {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
+  rowsHigh = null
 })
 
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 const runtime = runtimeId('demo')
@@ -53,7 +59,7 @@ const draw = async (first: AppSnapshot) => {
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
     getSnapshot: () => state, setListPrefs: vi.fn(),
   } as unknown as AppStore
-  await act(async () => root.render(<StoreProvider store={store}><SessionTree now={20} /><Walk /></StoreProvider>))
+  await act(async () => root.render(<StoreProvider store={store}><LeftColumnBody><SessionTree now={20} /></LeftColumnBody><Walk /></StoreProvider>))
   return (next: AppSnapshot) => act(() => { state = next; listeners.forEach(listener => listener()) })
 }
 const projects = () => [...container.querySelectorAll<HTMLElement>('[data-project-root]')].map(one => one.dataset.projectRoot)
@@ -139,4 +145,30 @@ it('folds no project with chats because of added ones without any', async () => 
   await draw(stateWith(THREE.slice(0, 2), { workspaces: ['/notes', '/big', '/labels'].map(path => folder(path)) }))
   expect(projects()).toEqual(['/notes', '/shop'])
   expect(mark('Other projects')).toBe('2 other projects')
+})
+
+/** A column `rowsHigh` rows high, whose content is as high as the rows drawn in it. */
+const measureColumn = () => {
+  const isBody = (element: Element) => element.getAttribute('data-region') === 'sidebar-content'
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) { return isBody(this) && rowsHigh !== null ? rowsHigh * FRAME.rail.rowPitch : 0 })
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const bottom = this.parentElement && isBody(this.parentElement) ? this.parentElement.querySelectorAll('[data-left-row]').length * FRAME.rail.rowPitch : 0
+    return { top: 0, left: 0, right: 0, width: 0, bottom, height: bottom, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+  })
+}
+const place = (label: string) => [...container.querySelectorAll('[data-left-row]')].indexOf(line(label)!) + 1
+
+it('makes room for a project that comes up when the open one fills the list', async () => {
+  measureColumn(); rowsHigh = 20
+  const history = [...Array.from({ length: 40 }, (_, index) => chat(`note ${index}`, '/notes', 100 - index)), chat('price', '/shop', 7), chat('snake', '/game', 5)]
+  const publish = await draw(stateWith(history))
+  expect(container.querySelectorAll('[data-left-row]')).toHaveLength(20)
+  publish(stateWith(history, { approvals: waitsIn('snake') }))
+  expect(place('snake')).toBeGreaterThan(0)
+  expect(place('Other projects')).toBeLessThanOrEqual(20)
+  // It takes what it needs once: what the person opens after that stays open.
+  const shown = container.querySelectorAll('[data-left-row]').length
+  publish(stateWith([...history], { approvals: waitsIn('snake') }))
+  expect(container.querySelectorAll('[data-left-row]')).toHaveLength(shown)
 })
