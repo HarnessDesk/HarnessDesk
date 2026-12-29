@@ -3,7 +3,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { sameWorkspaceFolderIdentity, browserProfileStorageName, hasEveryWord, meaningfulWords, sessionIndexCompare, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
 
-import { dropSessionBody, openSessionDatabase } from './session-database.js'
+import { answersKey, dropSessionBody, openSessionDatabase } from './session-database.js'
 
 import { ConversationSegments, type CarriedGrant } from './conversation-segments.js'
 import type { AnsweredQuestion } from './phone-thread.js'
@@ -92,7 +92,6 @@ interface PendingFacts { title?: string | null; archived?: boolean | null; teamI
 const pendingKey = (runtime: RuntimeId, id: SessionId): string => `pending:${JSON.stringify([runtime, id])}`
 const startCommitKey = (runtime: RuntimeId, id: SessionId): string => `start-commit:${JSON.stringify([runtime, id])}`
 const placeKey = (runtime: RuntimeId, id: SessionId): string => `worktree-place:${JSON.stringify([runtime, id])}`
-const answersKey = (runtime: RuntimeId, id: SessionId): string => `answers:${JSON.stringify([runtime, id])}`
 /** How many answered questions are kept with a conversation, the newest. */
 const ANSWERS_KEPT = 100
 /** A conversation that went on without its own worktree: what its window says of that, and what its agent has still to be told. */

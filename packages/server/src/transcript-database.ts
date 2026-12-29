@@ -2,7 +2,7 @@ import { statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { canonicalTranscriptBody, typedUserText, type AgentItem, type RuntimeId, type SessionSource, type SessionId, type Turn, type TurnInsightContext } from '@harnessdesk/protocol'
-import { dropSessionBody, openSessionDatabase, transaction } from './session-database.js'
+import { answersKey, dropSessionBody, openSessionDatabase, transaction } from './session-database.js'
 import type { Stored } from './transcripts.js'
 
 export const TOOL_INDEX_CAP = 3000
@@ -147,8 +147,10 @@ export class TranscriptDatabase {
       !!this.db.prepare('SELECT 1 FROM meta WHERE key=?').get(`deleted:${JSON.stringify([runtime, id])}`)
   }
 
+  /** The removed conversations that still have something of theirs here: a body, or what the person answered in one without. */
   removedBodies(): readonly { runtime: RuntimeId; id: SessionId; removed_at: number }[] {
-    return this.db.prepare("SELECT runtime,id,removed_at FROM sessions WHERE removed_at IS NOT NULL AND body <> 'none'").all() as unknown as { runtime: RuntimeId; id: SessionId; removed_at: number }[]
+    return this.db.prepare(`SELECT runtime,id,removed_at FROM sessions WHERE removed_at IS NOT NULL
+      AND (body <> 'none' OR EXISTS (SELECT 1 FROM meta WHERE key='answers:'||json_array(sessions.runtime,sessions.id)))`).all() as unknown as { runtime: RuntimeId; id: SessionId; removed_at: number }[]
   }
 
   write(stored: Stored, runtime = stored.runtime, id = stored.id, options: {
@@ -273,6 +275,8 @@ export class TranscriptDatabase {
         if (at == null || Number(at) > options.removedBefore) return false
       }
       dropSessionBody(this.db, runtime, id)
+      // What the person answered in it is part of what was said there. A cached body let go of for space keeps it.
+      this.db.prepare('DELETE FROM meta WHERE key=?').run(answersKey(runtime, id))
       if (options.deleteIndex) {
         this.db.prepare('DELETE FROM sessions WHERE runtime=? AND id=?').run(runtime, id)
         this.db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT DO NOTHING').run(`deleted:${JSON.stringify([runtime, id])}`, '1')
