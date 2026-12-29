@@ -64,6 +64,23 @@ export interface AnsweredQuestion {
 const QUESTION_SHOWN = 300, ANSWER_SHOWN = 1_000
 /** What a person may be asked to type that is a secret, in more words and languages than a command names one in. */
 const TYPED_SECRET = /\b(?:pin|passcode|passkey|passwort|otp|2fa|mfa|one[- ]time|verification|seed phrase|mot de passe|contraseña|senha)\b|\b(?:api|private|access|signing|encryption|recovery|deploy|ssh|licen[cs]e) keys?\b|密[码碼钥鑰]|口令|令牌|[验驗][证證][码碼]|パスワード|비밀번호/i
+/** A code somebody was sent or was given, told apart from a program's code by the words around it. */
+const TYPED_CODE = new RegExp([
+  String.raw`\b(?:enter|paste|input|type in|type the) (?:[\w'-]+ ){0,4}codes?\b`,
+  String.raw`\bcodes?\b[^.?!\n]{0,40}\b(?:sent|send|receiv\w*|got|get|texted|e?-?mail\w*|sms|text message|phone|authenticator|expires?)\b`,
+  String.raw`\b(?:sent|receiv\w*|texted|e?-?mailed|sms|authenticator|security|confirmation|access|activation|backup|recovery|pairing|device|invit\w*|unlock|door|gate|entry|gift|promo|voucher|sort|zip|postal|(?:\d+|four|six|eight)[- ]digit)\b[^.?!\n]{0,20}\bcodes?\b`,
+  String.raw`^\W*(?:(?:what(?:'s|\u2019s| is)|your|the) )*code\W*$`,
+  String.raw`(?:校[验驗]|[动動][态態]|激活|邀[请請]|安全)[码碼]|短信[码碼]|(?:認証|確認|暗証|招待)(?:コード|番号)|인증 ?(?:번호|코드)|\bc[oó]digo (?:que|de)\b|\bcode (?:reçu|envoyé|de)|\w*(?:bestätigungs|sicherheits|zugangs)code`,
+].join('|'), 'i')
+/** Who somebody signs in as, and the numbers of their cards, accounts and papers. */
+const TYPED_IDENTITY = new RegExp([
+  String.raw`\b(?:log[- ]?in|sign[- ]?in|user ?(?:name|id)|account (?:number|name|id)|e-?mail address|phone number)s?\b`,
+  String.raw`\b(?:credit|debit|bank|payment|gift|id|insurance)[- ]?cards?\b|\bcard(?:holder| number| no\b| details| expiry)|\bcv[vc]2?\b|\biban\b|\brouting number|\bbank account|\bsocial security|\bssn\b|\bpassport|\btax (?:id|number)|\bdriv(?:er['\u2019]?s?|ing) licen[cs]e|\bdate of birth`,
+  String.raw`登[录錄入]|[帐帳账賬][号號户戶]|用[户戶]名|使用者名|[银銀]行卡|信用卡|卡[号號]|身[份分][证證]|ログイン|ユーザー名|カード番号|口座番号|로그인|아이디|카드 ?번호|계좌 ?번호`,
+  String.raw`\bidentifiant|\bnuméro de (?:carte|compte)|\bbenutzername|\bkartennummer|\bkontonummer|\bnúmero de (?:tarjeta|cuenta)|\bnombre de usuario|\bnúmero do cartão|\bnome de usuário`,
+].join('|'), 'i')
+/** Only a number, however it is grouped: it can be a code whatever was asked. */
+const ONLY_DIGITS = /^[\s()+-]*\p{Nd}[\p{Nd}\s()+-]*$/u
 
 /**
  * What a question's step says of it. The choices are the agent's own words. What the person typed is theirs, and is
@@ -75,7 +92,7 @@ export const answeredQuestion = (ask: Approval, decision: ApprovalDecision, deci
   const asked = ask.questions.map(({ id, question, header, options, text }) => {
     const chosen = decision.type !== 'answers' ? [] : (decision.answers[id] ?? []).flatMap(one => options.find(option => option.id === one)?.label ?? [])
     const typed = decision.type === 'answers' && text ? decision.text?.[id]?.trim() : undefined
-    const secret = !!typed && ([question, header ?? '', id].some(words => CREDENTIAL_WORD.test(words) || TYPED_SECRET.test(words)) || hasSecret(typed))
+    const secret = !!typed && ([question, header ?? '', id].some(words => [CREDENTIAL_WORD, TYPED_SECRET, TYPED_CODE, TYPED_IDENTITY].some(one => one.test(words))) || ONLY_DIGITS.test(typed) || hasSecret(typed))
     const words = [...chosen, ...typed && !secret ? [typed] : []]
     const answer = [words.length ? `You chose: ${scrubText(words.join(', '), ANSWER_SHOWN)}` : '', secret ? 'What you typed may hold a secret, so it is not shown.' : ''].filter(Boolean).join('\n')
     return { question: scrub(question, QUESTION_SHOWN) || 'A question', answer: answer || 'You gave no answer.' }

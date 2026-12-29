@@ -864,6 +864,18 @@ test('an answer that may hold a secret is never shown', () => {
   assert.equal(said({ question: '数据库密码是什么？', text: true }, 'correct horse'), hidden)
   assert.equal(said({ question: 'Anything else?', text: true }, 'use sk-placeholderSecret123 for it'), hidden) // hd-secrets-ok: made up
   assert.equal(said({ question: 'Which token store?', options: ['Keychain', 'File'], text: true, multiSelect: true }, 'correct horse'), hidden)
+  // A code, a login or a card is as private as a password, whatever it is called.
+  for (const question of ['Enter the code we sent to your phone', 'What code did you receive?', 'Type the 6-digit code', 'What is the code?', 'Paste the confirmation code here', 'The code from your authenticator?', 'Which login should I use?', 'Your user name for the test site?', 'How do I sign in to staging?',
+    'What is the card number?', 'Which credit card do we test with?', 'What is the CVV?', 'What is your account number?', 'What is the IBAN?', 'Your social security number?', '请输入短信中的校验码', '登录名是什么？', '请输入银行卡号', '確認コードを入力してください', 'ログイン名は？', '인증 번호를 입력하세요', 'Introduce el código que recibiste', 'Votre numéro de carte ?', 'Wie lautet der Bestätigungscode?'])
+    assert.equal(said({ question, text: true }, 'blue-kite'), hidden, question)
+  assert.equal(said({ question: 'What next?', header: 'Code', text: true }, 'blue-kite'), hidden)
+  // Digits alone may be a code whatever was asked.
+  for (const typed of ['482913', '4111 1111 1111 1111', '482-913', '+1 (555) 010-0199', '４８２９']) assert.equal(said({ question: 'Anything else?', text: true }, typed), hidden, typed)
+  // Words about the program's own code are an answer like any other.
+  for (const [question, typed] of [['Which code style do you want?', 'Two spaces'], ['What should the code do when the file is missing?', 'Stop and say so'], ['Which postcard should the page show?', 'The sea'], ['How many retries?', '3 at most'], ['Which release?', 'v1.2.3']] as const) {
+    const result = askedThread(items, [], {}, { answers: [answeredAt(asksFor([{ question, text: true }]), answers({}, { q0: typed }))] })
+    assert.equal(stepsOf(result)[0]!.detail, `You chose: ${typed}`, question)
+  }
   // Words for a question that takes none were never handed to the agent: they are no answer.
   assert.equal(said({ question: 'Which color?', options: ['Blue'] }, 'correct horse'), 'You gave no answer.')
 })

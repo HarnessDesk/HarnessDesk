@@ -12,8 +12,8 @@ the rule is the last line of its section.
 On a phone and in a browser, a question's card left once it was answered, and its step read "Used a tool". A week later nobody could tell that anything had been asked, or what the person had picked.
 
 - **The step it already had says it:** "Asked: …" and "You chose: …". Not a new kind of step, which an older phone would refuse. A question asked without a step of its own gets one in the work around the moment it was asked.
-- **The desk keeps the answer itself, with the conversation,** the newest 100, cleaned before they are written, and deletes them with it. The agent's history has them only in the agent's own words, which no surface should read an answer out of, and an answer kept in memory is gone at the next update.
-- **What the person typed is shown only when nothing says it is a secret.** It is left out when the question asks for a password, a key or a code, or when the words may hold one, and the step says that. A field an agent marks as secret takes no words here at all.
+- **The desk keeps the answer itself, with the conversation,** the newest 100, cleaned before they are written. They go with the conversation's text, when it is deleted or when it is removed and Undo is over. The agent's history has them only in the agent's own words, which no surface should read an answer out of, and an answer kept in memory is gone at the next update.
+- **What the person typed is shown only when nothing says it is a secret.** It is left out when the question asks for a password, a key, a code somebody was sent, a login or the number of a card, an account or a paper; when it is only digits, which may be a code whatever was asked; and when the words may hold a secret. The step says that. A field an agent marks as secret takes no words here at all.
 - **Without a kept answer** (a chat from before this, or a fork) the step says what was asked, from the call's own arguments, and nothing about a choice.
 
 **Rule:** what a person decided in a conversation can be read in it afterwards.

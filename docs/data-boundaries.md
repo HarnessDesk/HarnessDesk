@@ -433,9 +433,11 @@ can still decline and the allow decision stays on the desk.
 A question the person answered stays in the thread, on the step it was asked
 through: its words, the choices they picked and what they typed, scrubbed like
 transcript text. What they typed is left out when the question asks for a
-password, a key or a code, or when the words may hold a secret. The desk keeps
-the newest 100 of a conversation with it, already scrubbed, and deletes them
-with it.
+password, a key, a code somebody was sent, a login or the number of a card, an
+account or a paper, when it is only digits, or when the words may hold a secret.
+The desk keeps the newest 100 of a conversation with it, already scrubbed, and
+deletes them with the conversation's text: when it is deleted, or when it is
+removed and Undo is over.
 A thread read of a conversation in a linked worktree says that it is one, and
 the name of the branch the worktree was made on, scrubbed like transcript text
 and left out when that changes it. Never the worktree's folder.
