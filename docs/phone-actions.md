@@ -48,11 +48,12 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
     same call and the same session, project, check or findings. Everything else,
     another device's key included, is `tierNotGranted` in the same words as ever;
   - in the answer the call would give again: what it came to, or `keyUsed`,
-    "look before sending again". One that is still under way is waited for. One
-    that was refused did nothing and is not kept, so it reads as not allowed;
+    "look before sending again". One that is still under way is waited for a few
+    seconds, and is `keyUsed` after that. One that was refused did nothing and is
+    not kept, so it reads as not allowed;
   - while it may read, checked again as the answer leaves. The answer says that
     words went, or the id of a conversation or a Run, and Read shows both. A
-    device that was removed is told only that.
+    device that was removed by then is told that in its place.
 
   Nothing is started or sent, and no key is taken. It holds for a new session, a
   message, words for a turn, a copy, a check run again and decided findings. A

@@ -554,6 +554,44 @@ test('what a key came to is looked up for the same device, action and target alo
   assert.equal(await acts.kept('browser-1', key(3), 'session-send', SESSION, 0), null)
 })
 
+test('an action that stays under way is waited for a few seconds, and then said to be taken and not settled', async t => {
+  const dir = await scratch(t), acts = new PhoneActs(join(dir, 'phone-acts.json'), () => 1_000)
+  let begun = () => {}, finish = () => {}
+  const began = new Promise<void>(resolve => { begun = resolve }), gate = new Promise<void>(resolve => { finish = resolve })
+  const act = acts.once('browser-1', key(1), 'session-send', SESSION, async () => { begun(); await gate; return { queued: true } })
+  await began
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  /** What a look says once `ms` have gone by, or `waits`. */
+  const after = async (look: Promise<unknown>, ms: number) => {
+    let said: unknown = 'waits'
+    void look.then(answer => { said = answer })
+    t.mock.timers.tick(ms)
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve))
+    return said
+  }
+  const look = (since = 0) => acts.kept('browser-1', key(1), 'session-send', SESSION, since)
+  assert.equal(await after(look(), 1_000), 'waits')
+  assert.deepEqual(await after(look(), 5_000), { problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.equal(await after(look(1_001), 5_000), null, 'let in again since')
+  finish()
+  assert.deepEqual(await act, { queued: true })
+  assert.deepEqual(await look(), { queued: true }, 'and what it came to once it is over')
+})
+
+test('an action whose key is still being written down is not said to be unknown', async t => {
+  const dir = await scratch(t), acts = new PhoneActs(join(dir, 'phone-acts.json'))
+  let finish = () => {}
+  const gate = new Promise<void>(resolve => { finish = resolve })
+  const first = acts.once('browser-1', key(1), 'steer', SESSION, async () => { await gate; return { state: 'added' as const } })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  // Asked in the same turn, so that nothing of it is on the disk or in hand yet.
+  const look = acts.kept('browser-1', key(1), 'steer', SESSION, 0)
+  t.mock.timers.tick(5_000)
+  assert.deepEqual(await look, { problem: NOT_SETTLED, code: 'keyUsed' })
+  finish()
+  assert.deepEqual(await first, { state: 'added' })
+})
+
 test('a copy, and a start that made its session and lost its answer, are told again as they were', async t => {
   const { work, state } = await rig(t)
   const copy = { id: SESSION, text: 'Pick up here', key: key(1) }, start = { text: 'Fix the importer', key: key(2) }
