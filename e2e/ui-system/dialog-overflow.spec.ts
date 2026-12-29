@@ -17,7 +17,7 @@ for (const theme of ['light', 'dark'] as const) test(`Storage cleanup keeps its 
         subscribe: () => () => {}, getSnapshot: () => storageSnapshot,
         subscribeStorageUsage: () => () => {},
         transport: { request: async method => {
-          if (method === 'storage/usage') return { database: reading, snapshots: reading, cachedPreviews: reading, worktrees: reading };
+          if (method === 'storage/usage') return { database: reading, snapshots: { ...reading, files: [] }, cachedPreviews: reading, worktrees: reading };
           if (method === 'storage/kept') return [];
           if (method === 'storage/cleanupPreview') return {
             cleanBytes: 12288, dirtyBytes: 0, inventoryToken: 'storage-dialog-fixture', // hd-secrets-ok: synthetic storage preview inventory stamp
