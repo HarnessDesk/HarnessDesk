@@ -87,7 +87,9 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   reply the person sent: they win over a carry-on, and start the job-notice
   count again. A phone or browser can add them to an open Team seat under the
   same device rights as any session. With no running turn, or with an agent
-  that cannot take words while it works, the draft stays with the device.
+  that cannot take words while it works, the draft stays with the device. A
+  refusal from before the words were handed to the agent, such as a project
+  folder that is another one now, is said as that and frees the key.
 - **"Send now" refuses before it touches the queue.** The desk's own "send
   now" stops the turn for an agent that cannot take words; a phone's leaves
   the reply waiting, in its place and with its time. A reply held for a
@@ -189,6 +191,10 @@ visibility and eligibility to fork, sign-in, and the settings on the copy
 before sending. A browser with Start work alone can send only if the copy
 leaves approvals to the person. A copy that inherited elevated permissions
 needs its message sent on the desk.
+
+A source whose project folder is another one now is refused before anything is
+copied, with the same words as a reply there. The key is free: the same request
+goes through once the folder has been opened again on the desk.
 
 - `{"id":"agent:copy"}` confirms the reply and names the copy to open using
   `workspace/thread/read`. The native fork keeps the history, folder, model

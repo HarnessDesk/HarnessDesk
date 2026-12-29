@@ -65,7 +65,7 @@ const laneContext = (supported: boolean) => {
     },
     evidence: { seats: { latestKeptOf: () => null, latestOf: () => seat } },
     registry: { forReopen: () => undefined, get: () => ({ session: transcript }), opening: () => () => {}, upsert: (session: Session, live: AgentSession) => ({ session, live }) },
-    sessionIndex: { archived: () => false, refreshMissingFolder: async () => {}, reopen: () => {}, record: () => {} },
+    sessionIndex: { archived: () => false, folder: () => null, copyFolderSince: () => {}, refreshMissingFolder: async () => {}, reopen: () => {}, record: () => {} },
     sessionWorktrees: { test: () => undefined, prepare: async () => ({}), inMain: () => undefined },
     sessions: {
       opening: () => {},

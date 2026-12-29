@@ -1,12 +1,38 @@
-import { sessionKey, sameWorkspaceFolderIdentity, workspaceFolderIdentityKey, type SessionSummary } from '@harnessdesk/protocol'
+import { currentTurn, fromEarlierFolder, sessionKey, sameWorkspaceFolderIdentity, workspaceFolderIdentityKey, type Session, type SessionKey, type SessionSummary, type Turn, type WorkspaceEntry } from '@harnessdesk/protocol'
 
 import type { AppSnapshot } from '../state/snapshot'
+import { isPathInside } from './paths'
 
-type Folder = Pick<SessionSummary, 'cwd' | 'folderBinding' | 'folderGone'>
+type Folder = Pick<SessionSummary, 'cwd' | 'folderBinding' | 'folderGone' | 'folderReplaced'>
 type History = Pick<AppSnapshot, 'history' | 'historyIdentity'>
 type Availability = Pick<AppSnapshot, 'foldersGone' | 'boundFolderStates'>
 
 export const measuredSessionFolder = (row: Folder): string => row.folderBinding?.path ?? row.cwd
+
+/**
+ * What *Open again* opens for a conversation whose folder is another one now: the nearest saved project at or above it,
+ * else the folder itself. A project in another checkout than the folder's would not bring the conversation along.
+ */
+export function folderToOpenAgain(row: Pick<SessionSummary, 'cwd' | 'folderBinding' | 'repo'>, workspaces: readonly WorkspaceEntry[]): string {
+  const folder = measuredSessionFolder(row), root = row.repo?.root
+  const at = (entry: WorkspaceEntry): string => entry.realPath ?? entry.path
+  const holds = (entry: WorkspaceEntry): boolean => isPathInside(folder, at(entry)) &&
+    (isPathInside(at(entry), folder) || !root || (row.repo?.worktree ? !isPathInside(root, at(entry)) : isPathInside(at(entry), root)))
+  const nearest = workspaces.filter(holds).sort((a, b) => at(b).length - at(a).length)[0]
+  return nearest?.path ?? folder
+}
+
+/** Whether a turn's changes were made in another folder than the one now at its conversation's path. */
+export function fromAnotherFolder(snapshot: Pick<AppSnapshot, 'sessions' | 'history'>, key: SessionKey, turn: Turn): boolean {
+  const row = snapshot.history.find(one => sessionKey(one.runtime, one.id) === key)
+  return row?.folderReplaced !== undefined || fromEarlierFolder(row?.folderSince ?? snapshot.sessions.get(key)?.folderSince, turn)
+}
+
+/** The latest turn, unless it ran in another folder than the one there now: its changes are not this tree's. */
+export function latestTurnHere(snapshot: Pick<AppSnapshot, 'sessions' | 'history'>, session: Session | null | undefined): Turn | undefined {
+  const turn = session ? currentTurn(session) : undefined
+  return session && turn && !fromAnotherFolder(snapshot, sessionKey(session.runtime, session.id), turn) ? turn : undefined
+}
 
 /** Two different directories can occupy the same pathname over a conversation's lifetime. */
 export const sameSessionFolder = (a: Folder, b: Folder): boolean =>
@@ -27,7 +53,10 @@ export function sessionFolderRecord(snapshot: History, row: SessionSummary): Ses
 const unavailable = (path: string): string => `This conversation's original folder is unavailable (${path}).`
 
 export function missingSessionFolder(row: Folder & Pick<SessionSummary, 'runtime' | 'id'>, snapshot: Availability & Pick<AppSnapshot, 'retainedFolderSessions'>): string | null {
+  // There, and another folder: said as that, never as gone. Its replies are refused, also where its agent still has it open.
+  if (row.folderGone && row.folderReplaced) return 'Folder changed'
   if (snapshot.retainedFolderSessions.has(sessionKey(row.runtime, row.id))) return null
+  if (row.folderGone && row.folderReplaced === false) return 'Folder changed'
   const path = measuredSessionFolder(row), identity = workspaceFolderIdentityKey(row.folderBinding?.identity)
   if (identity) {
     const observed = snapshot.boundFolderStates.get(path)?.get(identity)
@@ -64,7 +93,8 @@ export function measureSessionFolders(snapshot: Availability, rows: readonly Fol
         changed.set(path, updated)
       }
     }
-    goneByPath.set(path, gone || goneByPath.get(path) === true)
+    // A folder that is there, though it is another one, leaves its path in use.
+    goneByPath.set(path, (gone && row.folderReplaced === undefined) || goneByPath.get(path) === true)
   }
 
   let foldersGone: Map<string, string> | undefined

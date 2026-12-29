@@ -22,7 +22,7 @@ export const folderWayBack = (where: AbsentFolder, home: string): { readonly kin
     : where.found ? { kind: 'use', label: `Use ${shortPath(where.found, home)}`, path: where.found } : { kind: 'locate', label: 'Locate folder…' }
 
 /** Takes the way back: opens the folder found, or raises the folder picker every Open Folder uses. */
-export const takeFolderWayBack = (store: { openWorkspace: (path: string) => Promise<boolean>; requestFolderPicker: () => void }, way: ReturnType<typeof folderWayBack>): void => {
-  if (way.kind === 'use') void store.openWorkspace(way.path)
+export const takeFolderWayBack = (store: { openWorkspace: (path: string, how: { readonly chosen: true }) => Promise<boolean>; requestFolderPicker: () => void }, way: ReturnType<typeof folderWayBack>): void => {
+  if (way.kind === 'use') void store.openWorkspace(way.path, { chosen: true })
   else store.requestFolderPicker()
 }

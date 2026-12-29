@@ -202,7 +202,7 @@ export interface HostContext {
   /** Set while an assistant's request is answered: what it may still do, and the projects it may read. */
   readonly assistant?: import('../assistant-door.js').AssistantRequest
   observe(listener: (event: WireNotification) => void): () => void
-  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'get' | 'everIn' | 'removeSimulator' | 'turnReverted' | 'setTurnReverted'> & {
+  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'get' | 'everIn' | 'removeSimulator' | 'turnReverted' | 'setTurnReverted' | 'folder' | 'folderSince' | 'copyFolderSince'> & {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     /** The listed conversations whose name matches, on any page of `list`, of every registered agent. */
     named(query: string, limit: number): { readonly data: readonly SessionSummary[]; readonly complete: boolean }
@@ -852,7 +852,8 @@ export interface HostContext {
     admitTeamProject(folder: string, expected?: WorkspaceFolderBinding, already?: true): Promise<void>
     /** Opens a folder, which becomes one of the open roots. A relative path is refused. */
     /** With `listed`, only a folder that is a project now is opened, so one the person has just closed is not added back. */
-    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed?: boolean, restore?: boolean): Promise<HostResult<'workspace/open'>>
+    /** `chosen` is the person's own press in the window, which brings the folder's conversations along. */
+    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed?: boolean, restore?: boolean, chosen?: boolean): Promise<HostResult<'workspace/open'>>
     /**
      * A folder's git status, shelling out to `git` itself. `signal`, when
      * given, kills that process the moment it fires, rather than leaving it

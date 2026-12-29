@@ -1,6 +1,7 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
 import { sameWorkspaceFolderIdentity, browserProfileStorageName, hasEveryWord, meaningfulWords, sessionIndexCompare, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
+import { otherFolderIdentity, unpackedInto } from './folder-identity.js'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, revisedQueued, tryParse, userContentValidator, type SessionQueue, type UserContent } from '@harnessdesk/protocol'
 
 import { PICTURE_HELD } from './cut-turn.js'
@@ -43,6 +44,7 @@ interface Row {
   worktree_branch: string | null
   worktree_state: SessionWorktreeRecord['state'] | null
   worktree_work: string | null
+  worktree_branch_gone: number | null
   made_for: string | null
   status: string
   git: string | null
@@ -55,6 +57,10 @@ interface Row {
   unbound_alias: number
   folder_path: string | null
   folder_identity: string | null
+  /** Set where another folder stands at the saved path: the repository there now, or '' outside one. */
+  replaced_root: string | null
+  measured_worktree: number | null
+  folder_since: string | null
   last_opened_at: number | null
   last_completed_at: number | null
   pinned_order: number | null
@@ -145,7 +151,7 @@ const FOLDER_JOINS = `LEFT JOIN session_folders f ON f.runtime=s.runtime AND f.i
   LEFT JOIN repos raw ON raw.cwd=s.cwd
   LEFT JOIN repos measured ON measured.cwd=f.path
   LEFT JOIN repos r ON r.cwd=COALESCE(f.path,s.cwd) AND (f.path IS NULL OR
-    (r.physical_path=f.path AND (f.identity IS NULL OR r.folder_identity=f.identity OR same_folder_identity(r.folder_identity,f.identity))))`
+    (r.physical_path=f.path AND (f.identity IS NULL OR r.folder_identity=f.identity OR same_folder_identity(f.identity,r.folder_identity))))`
 /**
  * Whether a phone's open list has a conversation: not one whose folder is gone, unless it is pinned or named in the one
  * parameter, a JSON array of `runtime:session`. Read over `sessions s` with `FOLDER_JOINS`.
@@ -156,6 +162,7 @@ const PHONE_LISTED = `((${FOLDER_EXISTS}) IS NOT 0
 
 const SELECT = `SELECT s.*,
   (SELECT value FROM meta WHERE key='worktree-work:'||${worktreeKey}) AS worktree_work,
+  EXISTS(SELECT 1 FROM meta WHERE key='worktree-branch-gone:'||${worktreeKey}) AS worktree_branch_gone,
   COALESCE(
     (SELECT ${CHAT_OBJECT} FROM (${CHATS} o.runtime=json_extract(${FIRST_NAMED},'$[0]') AND o.id=json_extract(${FIRST_NAMED},'$[1]')) m),
     (SELECT ${CHAT_OBJECT} FROM (${MADE_FOR} o.path=s.worktree_path ORDER BY ${OLDEST} LIMIT 1) m)) AS made_for,
@@ -168,6 +175,10 @@ const SELECT = `SELECT s.*,
   ${FOLDER_EXISTS} AS "exists",
   CASE WHEN f.path IS NULL THEN raw.available_project_folder WHEN r."exists" AND f.path<>s.cwd THEN f.path END AS available_project_folder,
   (f.path IS NULL AND (raw.physical_path<>s.cwd OR raw.available_project_folder IS NOT NULL)) AS unbound_alias,
+  CASE WHEN f.identity IS NOT NULL AND s.team_id IS NULL AND w.id IS NULL AND measured."exists" AND measured.physical_path=f.path
+    AND measured.folder_identity IS NOT NULL AND NOT same_folder_identity(f.identity,measured.folder_identity)
+    THEN COALESCE(measured.repo_root,'') END AS replaced_root, measured.worktree AS measured_worktree,
+  (SELECT value FROM meta WHERE key='folder-since:'||s.runtime||':'||s.id) AS folder_since,
   f.path AS folder_path, f.identity AS folder_identity, p.position AS pinned_order, w.root AS worktree_root
   FROM sessions s ${FOLDER_JOINS}
   LEFT JOIN session_pins p ON p.runtime=s.runtime AND p.id=s.id
@@ -183,6 +194,7 @@ const storedDollars = (usage: string | null): number | null => {
 const worktreeOf = (row: Row, path: string, state: SessionWorktreeRecord['state']): SessionSummary['worktree'] => {
   const madeFor = row.made_for ? JSON.parse(row.made_for) as WorktreeChat : null
   return { path, branch: row.worktree_branch, state,
+    ...(row.worktree_branch && row.worktree_branch_gone ? { branchGone: true as const } : {}),
     ...(row.worktree_work && (JSON.parse(row.worktree_work) as WorktreeWork).done ? { done: true as const } : {}),
     ...(madeFor && (madeFor.runtime !== row.runtime || madeFor.sessionId !== row.id) ? { madeFor } : {}) }
 }
@@ -199,12 +211,16 @@ const summaryOf = (row: Row): SessionSummary => ({
     // row stays under that project rather than one named after the folder.
     : row.worktree_root && row.worktree_path && worktreePathWithin(row.worktree_path, row.cwd)
       ? { root: row.worktree_root, worktree: true }
+      // Another folder at the saved path: the conversation stays under the project that is at that path.
+      : row.replaced_root ? { root: row.replaced_root, worktree: Boolean(row.measured_worktree) }
       : null,
   ...(row.worktree_path && row.worktree_state ? { worktree: worktreeOf(row, row.worktree_path, row.worktree_state) } : {}),
   ...(row.last_opened_at === null ? {} : { lastOpenedAt: row.last_opened_at }),
   ...(row.last_completed_at === null ? {} : { lastCompletedAt: row.last_completed_at }),
   pinned: row.pinned_order !== null,
   archived: Boolean(row.archived), ...(row.exists === null ? {} : { folderGone: !row.exists }),
+  ...(row.replaced_root === null ? {} : { folderReplaced: true }),
+  ...(row.folder_since === null ? {} : { folderSince: Number(row.folder_since) }),
   ...(row.folder_path ? { folderBinding: { path: row.folder_path, ...(row.folder_identity ? { identity: row.folder_identity } : {}) } } : row.unbound_alias ? { folderBinding: null } : {}),
   ...(row.available_project_folder ? { availableProjectFolder: row.available_project_folder } : {}),
 })
@@ -284,8 +300,9 @@ export class SessionIndex {
         END;`)
     this.conversations = new ConversationSegments(this.#db, (runtime, id) => this.#notify(runtime, id, false))
     if (windowsPaths) this.#db.function('worktree_path_key', { deterministic: true }, path => worktreePathKey(String(path)))
-    this.#db.function('same_folder_identity', { deterministic: true }, (a, b) =>
-      Number(typeof a === 'string' && typeof b === 'string' && sameWorkspaceFolderIdentity(a, b)))
+    this.#db.function('same_folder_identity', { deterministic: true }, (saved, read) =>
+      // The rule the check before a reply uses, so the list never calls replaced what a reply is taken by.
+      Number(typeof saved === 'string' && typeof read === 'string' && !otherFolderIdentity(saved, read)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
     this.#write = this.#db.prepare(`INSERT INTO sessions
       (runtime,id,origin,title,preview,cwd,repo_root,created_at,updated_at,archived,team_id,status,git)
@@ -1145,6 +1162,71 @@ export class SessionIndex {
     return row ? { cwd: row.cwd, binding: { path: row.path, ...(row.identity ? { identity: row.identity } : {}) } } : null
   }
 
+  /** An older folder was unpacked into this one: its earlier birth is saved with its conversations, so that a later one is another folder. */
+  keepFolderBirth({ path, identity }: WorkspaceFolderBinding): void {
+    if (!identity) return
+    const moved = (this.#db.prepare('SELECT runtime,id,identity FROM session_folders WHERE path=?').all(path) as unknown as { runtime: RuntimeId; id: SessionId; identity: string | null }[])
+      .filter(row => unpackedInto(row.identity ?? undefined, identity))
+    if (moved.length === 0) return
+    this.#transaction(() => {
+      for (const { runtime, id } of moved) {
+        this.#db.prepare('UPDATE session_folders SET identity=? WHERE runtime=? AND id=?').run(identity, runtime, id)
+        this.conversations.moveScope({ runtime, sessionId: id }, path, identity)
+      }
+      // The last reading with it, or the list would call this folder another one until it is measured again.
+      for (const row of this.#db.prepare('SELECT cwd,folder_identity FROM repos WHERE physical_path=?').all(path) as { cwd: string; folder_identity: string | null }[]) {
+        if (unpackedInto(row.folder_identity ?? undefined, identity)) this.#db.prepare('UPDATE repos SET folder_identity=? WHERE cwd=?').run(identity, row.cwd)
+      }
+    })
+    for (const { runtime, id } of moved) this.#notify(runtime, id, false)
+  }
+
+  /** Conversations saved at a folder or inside it, but for a Team's and those with a worktree of their own. */
+  foldersUnder(path: string): readonly { readonly runtime: RuntimeId; readonly id: SessionId; readonly path: string; readonly identity: string }[] {
+    const column = windowsPaths ? 'worktree_path_key(f.path)' : 'f.path', key = worktreePathKey(path)
+    return this.#db.prepare(`SELECT f.runtime,f.id,f.path,f.identity FROM session_folders f JOIN sessions s USING(runtime,id)
+      LEFT JOIN session_worktrees w USING(runtime,id)
+      WHERE f.identity IS NOT NULL AND s.team_id IS NULL AND w.id IS NULL AND (${column}=? OR (${column}>=? AND ${column}<?))`)
+      .all(key, key + '/', key + '0') as unknown as { runtime: RuntimeId; id: SessionId; path: string; identity: string }[]
+  }
+
+  /**
+   * The conversations go on in the folder now at their saved path, from now. What was noted or allowed of the folder
+   * before ends: the servers allowance, the reported branch and commit, and the review's start.
+   */
+  moveToFolder(rows: readonly { readonly runtime: RuntimeId; readonly id: SessionId; readonly identity: string }[]): void {
+    const since = Date.now()
+    this.#transaction(() => {
+      for (const { runtime, id, identity } of rows) {
+        this.#db.prepare('UPDATE session_folders SET identity=? WHERE runtime=? AND id=?').run(identity, runtime, id)
+        this.#db.prepare('DELETE FROM server_permissions WHERE runtime=? AND id=?').run(runtime, id)
+        this.#db.prepare('UPDATE sessions SET git=NULL WHERE runtime=? AND id=?').run(runtime, id)
+        this.#db.prepare('DELETE FROM meta WHERE key=?').run(startCommitKey(runtime, id))
+        this.#saveFolderSince(runtime, id, since)
+      }
+    })
+    for (const row of rows) this.#notify(row.runtime, row.id)
+  }
+
+  #saveFolderSince(runtime: RuntimeId, id: SessionId, since: number): void {
+    this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .run(`folder-since:${runtime}:${id}`, String(since))
+  }
+
+  /** When the folder now at a conversation's saved path was opened for it; undefined while it is the one it began in. */
+  folderSince(runtime: RuntimeId, id: SessionId): number | undefined {
+    const row = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(`folder-since:${runtime}:${id}`)
+    return row ? Number(row.value) : undefined
+  }
+
+  /** A copy of a conversation holds its turns, and so where one folder ends and the next begins. */
+  copyFolderSince(from: { readonly runtime: RuntimeId; readonly id: SessionId }, to: { readonly runtime: RuntimeId; readonly id: SessionId }): void {
+    const since = this.folderSince(from.runtime, from.id)
+    if (since === undefined) return
+    this.#saveFolderSince(to.runtime, to.id, since)
+    this.#notify(to.runtime, to.id)
+  }
+
   storageWorktrees(path?: string): readonly IndexedWorktree[] {
     const indexedPath = windowsPaths ? 'worktree_path_key(w.path)' : 'w.path'
     const rows = this.#db.prepare(`SELECT w.runtime,w.id,w.path,w.branch,w.root,w.state,COALESCE(s.title,w.title) AS title,s.preview,
@@ -1335,6 +1417,7 @@ export class SessionIndex {
    */
   endWorktrees(tree: { readonly path: string; readonly branch: string | null }): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-work:${worktreePathKey(tree.path)}`)
+    this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-branch-gone:${worktreePathKey(tree.path)}`)
     // The old worktree's names go with it: the new one's first chat is its own.
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-names:${tree.path}`)
     for (const record of this.worktreesAt(tree.path)) this.rememberWorktree({ ...record, state: 'removed', branch: record.branch === tree.branch ? null : record.branch })
@@ -1370,6 +1453,14 @@ export class SessionIndex {
     this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
       .run(`worktree-work:${worktreePathKey(path)}`, JSON.stringify(work))
     if (work.done !== before.done) for (const record of this.worktreesAt(path)) if (record.state !== 'removed') this.#notify(record.runtime, record.id, false)
+  }
+
+  /** Whether a worktree with no folder has lost its branch as well. Kept, so the list says it after a restart. */
+  setWorktreeBranchGone(path: string, gone: boolean): void {
+    const key = `worktree-branch-gone:${worktreePathKey(path)}`
+    const { changes } = gone ? this.#db.prepare('INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)').run(key, '1')
+      : this.#db.prepare('DELETE FROM meta WHERE key=?').run(key)
+    if (changes) for (const record of this.worktreesAt(path)) this.#notify(record.runtime, record.id, false)
   }
 
   /** The conversations the mark of the last worktree at this path named, kept for when that worktree is put back. */
@@ -1469,6 +1560,7 @@ export class SessionIndex {
         Number(value.repo?.worktree ?? false), Number(value.exists), value.checkedAt, value.identity ?? null, value.availableProjectFolder ?? null, value.folder?.path ?? null, value.folder?.identity ?? null)
       this.#db.prepare('UPDATE sessions SET repo_root=? WHERE cwd=?').run(value.repo?.root ?? null, cwd)
     })
+    if (value.folder) this.keepFolderBirth(value.folder)
     if (previous && previous.exists === value.exists && previous.folder?.path === value.folder?.path && sameWorkspaceFolderIdentity(previous.folder?.identity, value.folder?.identity) && previous.availableProjectFolder === value.availableProjectFolder && JSON.stringify(previous.repo) === JSON.stringify(value.repo)) return
     for (const row of this.#db.prepare(`${SELECT} WHERE (s.cwd=? OR f.path=?) AND s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL`).all(cwd, cwd) as unknown as Row[]) {
       this.#notify(row.runtime, row.id)

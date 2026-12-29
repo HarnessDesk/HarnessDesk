@@ -189,6 +189,8 @@ export interface CodexRuntimeOptions {
    * `CodexSession.setOption`.
    */
   readonly settleMs?: number
+  /** How long a reopen that has to be a new session waits for Codex to close the one it still holds; see `openAfresh`. */
+  readonly afreshMs?: number
 }
 
 /**
@@ -204,6 +206,8 @@ const OPT_OUT_NOTIFICATIONS = [
 /** How often, and for how long each time, a resume that Codex refused as closing is asked again. */
 const CLOSING_ATTEMPTS = 6
 const CLOSING_WAIT_MS = 2_000
+/** Codex closes a thread nobody listens to after a minute; a reopen that needs it closed waits that long and a little more. */
+const AFRESH_MS = 75_000
 
 const CAPABILITIES = {
   sourceTranscript: true,
@@ -429,6 +433,7 @@ export class CodexRuntime implements AgentRuntime {
   readonly #unverifiedIdleAccount: boolean
   /** How long a thread's settings change waits for Codex's word on it; see `CodexSession.setOption`. */
   readonly #settleMs: number | undefined
+  readonly #afreshMs: number
   /** Source paths observed on native reads, creates and resumes. */
   readonly #sourcePaths = new Map<SessionId, string>()
   /** Where this instance's Codex keeps its rollouts, for `salvageSession`. */
@@ -454,6 +459,7 @@ export class CodexRuntime implements AgentRuntime {
     this.#sharesHistory = options.sharesHistory ?? false
     this.#unverifiedIdleAccount = options.unverifiedIdleAccount ?? false
     this.#settleMs = options.settleMs
+    this.#afreshMs = options.afreshMs ?? AFRESH_MS
     this.#codexHome = options.codexHome ?? null
     this.#sessionStore = sessionStoreOf(this.#codexHome)
     this.#launch = { env: { ...(options.baseEnv ? options.baseEnv() : process.env), ...options.env }, overrides: options.configOverrides ?? [] }
@@ -1544,6 +1550,35 @@ export class CodexRuntime implements AgentRuntime {
     return session
   }
 
+  /** Conversations whose next open must not join the thread Codex may still have loaded; a new process has none. */
+  readonly #afresh = new Set<string>()
+
+  openAfresh(id: SessionId): void {
+    if (this.#server.state.type === 'ready') this.#afresh.add(id)
+  }
+
+  /**
+   * Waits until Codex no longer has the thread loaded. An unsubscribe says whether it does, and `thread/closed` when it
+   * stops; one that is still loaded at the end is refused rather than joined, with every yes it was given.
+   */
+  async #closedForGood(id: SessionId, check: () => void): Promise<void> {
+    const until = Date.now() + this.#afreshMs
+    while (this.#afresh.has(id)) {
+      await this.#sessions.get(id)?.close()
+      if (await this.#unsubscribe(id) === 'notLoaded') return
+      check()
+      const left = until - Date.now()
+      if (left <= 0) throw new Error('its earlier session has not ended yet. Try again in a minute, or restart HarnessDesk.')
+      // Without an answer nothing says the close will be announced, so it is asked again soon.
+      const closed = this.#releases.closed(id)
+      await new Promise<void>((resolve) => {
+        const later = setTimeout(resolve, closed ? left : Math.min(left, CLOSING_WAIT_MS))
+        void closed?.then(() => { clearTimeout(later); resolve() })
+      })
+      check()
+    }
+  }
+
   resumeSession(id: SessionId, options: Partial<SessionOptions> = {}): Promise<AgentSession> {
     return this.#opened(() => this.#resumeSession(id, options))
   }
@@ -1571,6 +1606,8 @@ export class CodexRuntime implements AgentRuntime {
       throw new Error('An already-open session cannot acquire a lane environment.')
     }
     if (held && !options.environment) options = { ...options, environment: held }
+    await this.#closedForGood(id, check)
+    check()
     const existing = this.#sessions.get(id)
     if (existing) return existing
     options = await this.#nativeSelectionFolder(id, options)
@@ -1604,6 +1641,7 @@ export class CodexRuntime implements AgentRuntime {
     check()
     // Subscribed again: a thread that was waiting out its minute stays loaded.
     this.#releases.cancel(id)
+    this.#afresh.delete(id)
     // An older close no longer owns this root's descendants, even while registering.
     this.#delegateSweeps.delete(id)
     // `dynamicTools` is only accepted on thread/start, so a resumed thread keeps
@@ -2731,6 +2769,7 @@ export class CodexRuntime implements AgentRuntime {
       // differently — or be a different binary.
       const lost = [...this.#sessions.keys()]
       this.#sessions.clear()
+      this.#afresh.clear()
       this.#releases.clear()
       this.#delegateSweeps.clear()
       // A child id can be reused by the next app-server. Its parent came from

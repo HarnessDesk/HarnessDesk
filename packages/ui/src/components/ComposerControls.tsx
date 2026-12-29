@@ -2015,7 +2015,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
       {projects.size > 0 && <MenuSeparator />}
       {[...projects.values()].map(project => <MenuItem key={project.path} label={project.name} title={project.path}
         selected={project.path === (carried ?? workspace?.path)}
-        onSelect={() => chooseProjectForDraft(store, options => store.openWorkspace(project.path, options))} />)}
+        onSelect={() => chooseProjectForDraft(store, options => store.openWorkspace(project.path, { ...options, chosen: true }))} />)}
       {onChooseProject && <MenuItem label="Choose folder…" icon={<FolderOpenIcon size={14} />} onSelect={onChooseProject} />}
     </Menu>}
   </Popover>

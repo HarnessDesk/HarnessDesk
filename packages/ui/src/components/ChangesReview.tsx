@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { currentTurn, splitSessionKey, type GitFileStatus, type WalkthroughRange } from '@harnessdesk/protocol'
 
+import { latestTurnHere } from '../lib/session-folders'
 import { COLLAPSE_AFTER, countChanges, DiffOptions, isBinaryDiff, splitByFile, splitHunks, type DiffHunk, DiffView, useDiffPreferences } from '../editor'
 import { GIT_NOT_INSTALLED_TITLE, inView } from '../lib/git-view'
 import { Banner, Button, Card, ChangeStats, CodeText, EmptyState, Note, Page, PageColumns, PageOptions, PageStack, PatchHeader, Section, Separator, SummaryList, SummaryItem, MiddleTruncate, Text, ToolbarGap } from '../design'
@@ -165,7 +166,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   // panel's Changes does: an agent that amends its commit moves HEAD and
   // nothing else, and a window that is not in front never polls, so the page
   // went on showing the first commit's lines (blind test round 9, G4).
-  const turn = noteKey && session ? currentTurn(session) : undefined
+  const turn = noteKey ? latestTurnHere(snapshot, session) : undefined
   const busy = noteKey !== null && session?.status?.type === 'active'
   // The turn's diff keys the read by a fingerprint taken once per new diff,
   // not by the text itself, which the trigger would serialize every render.

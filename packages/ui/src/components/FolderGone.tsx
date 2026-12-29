@@ -22,7 +22,13 @@ import { WorktreeGone } from './WorktreeGone'
  * Keep the agent's refusal, shortening only the folder path to its name. The
  * full path stays on hover; a refusal that omits it gets the name as a prefix.
  */
-export const FolderGone = ({ folder, said, binding }: { readonly folder: string; readonly said: string; readonly binding?: WorkspaceFolderBinding | null }) => {
+export const FolderGone = ({ folder, said, binding, replaced, project }: {
+  readonly folder: string; readonly said: string; readonly binding?: WorkspaceFolderBinding | null
+  /** Set where another folder stands at the path: true where opening it brings this conversation along. */
+  readonly replaced?: boolean
+  /** What Open again opens (`folderToOpenAgain`). */
+  readonly project?: string
+}) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const key = useSessionKey()
@@ -54,9 +60,30 @@ export const FolderGone = ({ folder, said, binding }: { readonly folder: string;
   const own = key ? snapshot.history.find(summary => String(sessionKey(summary.runtime, summary.id)) === key) : undefined
   const recreatable = recreatableWorktree(own && sameSessionFolder(own, target) ? own : undefined)
   if (key && recreatable) {
-    return <WorktreeGone branch={recreatable.branch} onRecreate={() => store.recreateWorktree(key)}
+    return <WorktreeGone branch={recreatable.branch} branchGone={recreatable.branchGone} onRecreate={() => store.recreateWorktree(key)}
       onCopy={() => void store.openCopyElsewhere(key)} onArchive={archive} />
   }
+
+  const copy = <BannerAction
+    {...(replaced ? { variant: 'secondary' as const } : {})}
+    title="Starts a new conversation with this one's summary; you choose the folder."
+    onClick={() => { if (key) void store.openCopyElsewhere(key) }}
+  >Open a copy in another folder</BannerAction>
+
+  if (replaced !== undefined) return (
+    <Banner
+      tone="warning"
+      role="status"
+      title="Folder changed"
+      actions={<>
+        {replaced && <BannerAction onClick={() => void store.openWorkspace(project ?? folder, { chosen: true })}>Open again</BannerAction>}
+        {copy}
+        <BannerAction variant="secondary" onClick={archive}>Archive</BannerAction>
+      </>}
+    >
+      {folderName} changed since you opened it.{replaced ? ' Open it again to use it.' : ' The transcript is here to read; nothing more can be sent to it.'}
+    </Banner>
+  )
 
   return (
     <Banner
@@ -64,10 +91,7 @@ export const FolderGone = ({ folder, said, binding }: { readonly folder: string;
       role="status"
       title="This conversation's folder is gone"
       actions={<>
-        <BannerAction
-          title="Starts a new conversation with this one's summary; you choose the folder."
-          onClick={() => { if (key) void store.openCopyElsewhere(key) }}
-        >Open a copy in another folder</BannerAction>
+        {copy}
         <BannerAction variant="secondary" onClick={archive}>Archive</BannerAction>
       </>}
     >

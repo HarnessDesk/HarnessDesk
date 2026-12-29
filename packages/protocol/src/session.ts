@@ -614,6 +614,8 @@ export interface Session {
   readonly cwd: string
   /** Physical working directory the host captured when this conversation was created. */
   readonly folderBinding?: WorkspaceFolderBinding | null
+  /** As `SessionSummary.folderSince`. */
+  readonly folderSince?: number
   readonly status: SessionStatus
   readonly createdAt: number
   readonly updatedAt: number
@@ -653,6 +655,12 @@ export interface SessionWorktree {
   readonly path: string
   readonly branch: string | null
   readonly state: 'present' | 'removed' | 'kept'
+  /**
+   * Its folder is gone and so is the branch it was on, so there is nothing to
+   * make it from again. Absent while that has not been looked at, and from a
+   * host that does not say.
+   */
+  readonly branchGone?: true
   /** Known to hold nothing more to merge: committed, and in the branch it was made from. Absent also while that is not known. */
   readonly done?: true
   /** The conversation it was made for, when that is another one: this one came to it later. */
@@ -701,6 +709,17 @@ export interface SessionSummary {
   readonly archived?: boolean
   /** Whether the folder this session ran in no longer exists on disk. */
   readonly folderGone?: boolean
+  /**
+   * A folder stands at the saved path and it is another one than the conversation ran in: never counted as gone. True
+   * where opening it brings the conversation along, false where the conversation stays with the folder that was there.
+   */
+  readonly folderReplaced?: boolean
+  /** When the folder now at the saved path was opened for this conversation: what a turn did before then, it did in another. */
+  readonly folderSince?: number
   /** The physical directory an explicitly opened alias referred to, verified on disk by the host. */
   readonly availableProjectFolder?: string
 }
+
+/** Whether a turn ran in the folder that was at a conversation's path before the one that is there now. */
+export const fromEarlierFolder = (since: number | undefined, turn: { readonly startedAt?: number | null; readonly completedAt?: number | null }): boolean =>
+  since !== undefined && (turn.completedAt ?? turn.startedAt ?? 0) <= since

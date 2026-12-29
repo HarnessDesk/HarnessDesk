@@ -962,6 +962,12 @@ const playTurn = (openingAlreadySent = false) => {
   }
   notify('item/started', { threadId: THREAD, turnId: TURN, item: command, startedAtMs: nowMs() })
 
+  // FAKE_CODEX_REMEMBERS_ALWAYS=1: a yes "for this session" holds for as long as the thread stays loaded, as Codex keeps it.
+  if (loadedThreads.get(THREAD)?.always) {
+    finishTurn()
+    return
+  }
+
   // Ask before running, then finish once the client answers.
   const id = ++approvalRequestId
   askedBy.set(id, THREAD)
@@ -1597,6 +1603,8 @@ rl.on('line', (line) => {
       TURN = `turn-${THREAD}`
     }
     const decision = message.result?.decision
+    const asking = loadedThreads.get(THREAD)
+    if (asking && decision === 'acceptForSession' && process.env.FAKE_CODEX_REMEMBERS_ALWAYS) asking.always = true
     if (decision === 'decline') {
       notify('turn/completed', {
         threadId: THREAD,
