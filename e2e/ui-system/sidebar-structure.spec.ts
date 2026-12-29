@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import path from 'node:path'
 import type { AppSnapshot } from '../../packages/ui/src/state/store'
+import { expectCutName } from './cut-name'
 
 for (const theme of ['light', 'dark'] as const) test(`activation reveals a folderless conversation beyond overflow and respects a later fold in ${theme}`, async ({ page }) => {
   await page.emulateMedia({ colorScheme: theme })
@@ -383,7 +384,7 @@ for (const theme of ['light', 'dark'] as const) test(`nested seats keep their ic
     })
     await expect(working.locator('[data-slot="spinner"]')).toHaveCount(1)
     expect(await fixture.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
-    expect(await idle.locator('[data-slot="sidebar-menu-label-content"]').evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+    await expectCutName(idle)
     console.log(JSON.stringify({ theme, width, measurement: before, disclosure: { before: foldedParent, after: parent }, spinnerToggle: { before: labelBefore, after: labelAfter } }))
     await page.mouse.move(1000, 0)
     await page.evaluate(() => (document.activeElement as HTMLElement)?.blur())
@@ -521,7 +522,7 @@ for (const theme of ['light', 'dark'] as const) test(`long Team and Seat names k
     expect(await label.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
     await expect(label).toHaveCSS('text-overflow', 'ellipsis')
     const seat = fixture.getByRole('button', { name: 'Writer with a long seat label that must truncate', exact: true })
-    expect(await seat.locator('[data-slot="sidebar-menu-label-content"]').evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+    await expectCutName(seat)
     if (process.env.SIDEBAR_SEATS_FRAMES) await fixture.screenshot({ path: path.join(process.env.SIDEBAR_SEATS_FRAMES, `long-names-${theme}-${width}-rest.png`) })
     await team.hover({ position: { x: 8, y: 16 } })
     await expect(control).toHaveCSS('visibility', 'visible')
