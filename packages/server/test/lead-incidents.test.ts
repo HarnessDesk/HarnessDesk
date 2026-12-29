@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { initialLeadState, reduceLeadBudget } from '@harnessdesk/lead'
 import { turnId, type RateLimits, type Turn } from '@harnessdesk/protocol'
 import { WHO, told, type Who } from './fixtures/who-ran-out.js'
 
+/** What was put aside of this file, oldest first. */
+const putAside = async (file: string): Promise<string[]> => Promise.all((await readdir(dirname(file))).filter(name => name.startsWith(`${basename(file)}.damaged-`)).sort()
+  .map(name => readFile(join(dirname(file), name), 'utf8')))
 type Told = readonly [id: string, status: Turn['status'], code?: string]
 const rig = async (t: TestContext) => {
   const { LeadChatIncidents } = await import('../src/lead/' + 'incidents.js')
@@ -241,6 +244,21 @@ for (const content of ['{private truncated', JSON.stringify({ version: 99, proje
   assert.equal(r.problems.length, 1)
   assert.doesNotMatch(r.problems.join(''), /private|99/)
   assert.equal(JSON.parse(await readFile(r.file, 'utf8')).records.length, 1)
+  assert.deepEqual(await putAside(r.file), [content], 'and what could not be read is kept beside the new file')
+  await r.service.ended('fixture:chat', 'two', { code: 'credits', message: 'No credit' })
+  assert.equal((await putAside(r.file)).length, 1, 'once')
+})
+
+test('an incident file that may not be read is kept as well, and stays in its place until there is a new one', async t => {
+  const r = await rig(t), content = JSON.stringify({ version: 1, project: 'fixture-project', records: [] })
+  await writeFile(r.file, content); await chmod(r.file, 0o000)
+  await r.service.restore()
+  assert.deepEqual((await readdir(dirname(r.file))), [basename(r.file)], 'reading it moves nothing')
+  await r.service.ended('fixture:chat', 'one', { code: 'credits', message: 'No credit' })
+  assert.equal(r.wakes.length, 1)
+  const [kept] = (await readdir(dirname(r.file))).filter(name => name.includes('.damaged-'))
+  await chmod(join(dirname(r.file), kept!), 0o600)
+  assert.deepEqual(await putAside(r.file), [content])
 })
 
 test('loading salvages valid records individually and bounds an oversized record list', async t => {

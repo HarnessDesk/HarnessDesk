@@ -14,6 +14,7 @@ import {
   type CarryOnSide,
   type CarryOnState,
 } from '@harnessdesk/protocol'
+import { setFileAside } from '../home-file.js'
 import { readBoundedJsonResult, writeAtomicJson } from '../lead/bounded-json.js'
 
 /**
@@ -73,6 +74,8 @@ export interface IncidentLedgerOptions<T> {
 export class IncidentLedger<T> {
   #records = new Map<string, T>()
   #loaded = false
+  /** The file that is there could not be read. It goes aside as the first save takes its place, never before. */
+  #unreadable = false
   constructor(private readonly options: IncidentLedgerOptions<T>) {}
 
   get loaded(): boolean { return this.#loaded }
@@ -87,12 +90,13 @@ export class IncidentLedger<T> {
     const limit = this.options.limit ?? INCIDENT_LIMIT
     const read = await readBoundedJsonResult(file, MAX_FILE_BYTES)
     if (read.kind === 'missing') { this.#loaded = true; return }
-    if (read.kind !== 'value') { problem?.(`${label} could not be read; starting empty.`); this.#loaded = true; return }
+    if (read.kind !== 'value') { problem?.(`${label} could not be read; starting empty.`); this.#unreadable = true; this.#loaded = true; return }
     const value = read.value as Record<string, unknown> | null
     const headerOk = !!value && typeof value === 'object' && value['version'] === 1 && Array.isArray(value['records']) &&
       Object.entries(this.options.header?.() ?? {}).every(([key, expected]) => typeof value[key] === typeof expected)
     if (!headerOk) {
       problem?.(`${label} were invalid; starting empty.`)
+      this.#unreadable = true
     } else if (!accepts || accepts(value!)) {
       let dropped = false
       for (const record of value!['records'] as unknown[]) {
@@ -113,7 +117,8 @@ export class IncidentLedger<T> {
     next.delete(key); next.set(key, record)
     const evicted: string[] = []
     while (next.size > limit) { const oldest = next.keys().next().value!; next.delete(oldest); evicted.push(oldest) }
-    await writeAtomicJson(this.options.file, { version: 1, ...this.options.header?.(), records: [...next.values()] }, async () => {})
+    await writeAtomicJson(this.options.file, { version: 1, ...this.options.header?.(), records: [...next.values()] }, async () => { if (this.#unreadable) setFileAside(this.options.file) })
+    this.#unreadable = false
     this.#records = next
     for (const key of evicted) this.options.evicted?.(key)
   }

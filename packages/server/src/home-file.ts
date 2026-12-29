@@ -129,6 +129,7 @@ const BY_NAME = new Map(Object.entries(SAVED).map(([file, what]) => [basename(fi
 const whatIsIn = (file: string): string | undefined => {
   const name = basename(file)
   if (/^account-.+\.desk\.json$/.test(name)) return 'This computer’s sign-in record'
+  if (basename(dirname(file)) === 'incidents') return 'Chats that wait for a usage limit'
   if (name.endsWith('.ndjson')) return basename(dirname(file)) === 'seats' ? 'What a Seat was given' : 'What a conversation was started with'
   return BY_NAME.get(name)
 }
