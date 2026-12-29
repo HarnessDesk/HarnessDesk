@@ -213,6 +213,14 @@ test('a commit Git cannot read is held, and said to be that', LIMIT, async (t) =
   assert.notEqual(await look([tip]), null, 'whoever had it')
 })
 
+test('a folder and a project Git cannot read hold a card that lacked commits', LIMIT, async () => {
+  const made = { project: tempDir('hd-strayed-none-'), lane: true, branches: [OWN] }, folder = tempDir('hd-strayed-none-')
+  assert.equal(await strayed(folder, made), null, 'what is refused then has its own words')
+  const found = await strayed(folder, made, ['1'.repeat(40)])
+  assert.match(found?.why ?? '', /^Git could not read this Seat’s folder$/)
+  assert.deepEqual(found?.lacks, ['1'.repeat(40)])
+})
+
 /* A branch that still stands did not go: what counts is what it has now, never a version it no longer has. */
 for (const [what, change] of [
   ['amended', (x) => x.away(['commit', '-q', '--amend', '--allow-empty', '-m', 'Better words'])],

@@ -238,43 +238,47 @@ const leftBehind = async (t: TestContext, stopped = true) => {
 }
 
 /* Commits thrown away on purpose do not hold their card for good, and are never left out without a word to the person. */
-for (const [who, stopped] of [['the person, while the Run is stopped', true], ['the agent, in the turn it made them in', false]] as const) {
-  test(`commits thrown away hold the card once, and the Run says so: ${who}`, LIMIT, async (t) => {
-    const { repo, restart, team } = await openDesk(t)
-    const { lane, branch, board, handed, endTurn, commit, finish, run, sent, tell } = await team()
-    await handed()
-    await git(lane, 'switch', '-q', '-c', 'elsewhere')
-    await writeFile(join(lane, 'one.md'), '1\n')
-    assert.match(await commit('Part one'), /^Refused: /)
-    await git(lane, 'add', '.')
-    await git(lane, 'commit', '-q', '-m', 'Part one')
-    assert.match(await finish(), /^Refused: /)
-    if (stopped) {
-      endTurn()
-      await settled(async () => run().state !== 'running', 'the Run stops')
-    }
-    await git(lane, 'switch', '-q', branch)
-    if (stopped) await tell('Go on without it.')
-    assert.match(await finish(), /without 1 commit/, 'while the other branch has it, the card is held')
-    await repo.git('branch', '-D', 'elsewhere')
+const GONE = '1 commit it had when it was not is on no branch any more: it will not be part of the result'
 
-    const gone = '1 commit it had when it was not is on no branch any more: it will not be part of the result'
-    for (let tries = 2; tries; tries--) {
-      const refused = await finish()
-      assert.ok(refused.startsWith('Refused: ') && refused.includes(gone), refused)
-    }
-    endTurn()
-    await settled(async () => run().state === 'stalled' && (run().reason ?? '').includes(gone), 'the Run says it')
-    assert.deepEqual([sent(), (await board()).board.intents.length], [1, 1])
-    assert.match(run().reason ?? '', /tell it to go on/)
+test('commits the agent threw away in the turn it made them in stop the Run, which says so, before the card is finished', LIMIT, async (t) => {
+  const { repo, board, endTurn, finish, run, sent, tell } = await leftBehind(t, false)
+  await repo.git('branch', '-D', 'elsewhere')
+  for (let tries = 2; tries; tries--) {
+    const refused = await finish()
+    assert.ok(refused.startsWith('Refused: ') && refused.includes(GONE), refused)
+    assert.match(refused, /End your turn and say so: the person is told first/)
+  }
+  endTurn()
+  await settled(async () => run().state === 'stalled', 'the Run stops')
+  assert.ok((run().reason ?? '').includes(GONE), run().reason ?? '')
+  assert.deepEqual([sent(), (await board()).board.intents.length], [1, 1])
+  await tell('Go on.')
+  assert.match(await finish(), /^Completed #1/)
+  await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
+})
 
-    if (stopped) await restart()
-    await tell('Go on.')
-    assert.match(await finish(), /^Completed #1/)
-    await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
-    assert.equal(run().state, 'running')
-  })
-}
+test('commits the person threw away while the Run is stopped hold the card until the stop has said so for a turn', LIMIT, async (t) => {
+  const { repo, host, restart, goal, board, endTurn, finish, run, sent, tell } = await leftBehind(t)
+  await repo.git('branch', '-D', 'elsewhere')
+  assert.ok((await finish()).includes(GONE))
+  assert.ok(!(run().reason ?? '').includes(GONE), 'the agent being refused tells the person nothing')
+  const nudged = t.mock.method(host().teamPlane, 'nudgeRoom')
+  endTurn()
+  await settled(async () => (run().reason ?? '').includes(GONE), 'the stop says it')
+  assert.match(run().reason ?? '', /tell it to go on/)
+  assert.deepEqual(nudged.mock.calls.map((call) => call.arguments), [[goal]])
+  assert.deepEqual([run().state, sent()], ['stalled', 1])
+
+  // A message may have been on its way before the stop said it, so this turn does not finish the card either.
+  await restart()
+  await tell('Go on.')
+  assert.ok((await finish()).includes(GONE))
+  endTurn()
+  await settled(async () => sent() === 2, 'the card is handed out again')
+  assert.deepEqual([run().state, run().reason], ['running', null])
+  assert.match(await finish(), /^Completed #1/)
+  await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
+})
 
 test('a commit Git cannot read holds the card until the person marks it done', LIMIT, async (t) => {
   const { repo, host, goal, made, board, endTurn, finish, run, sent, tell } = await leftBehind(t)

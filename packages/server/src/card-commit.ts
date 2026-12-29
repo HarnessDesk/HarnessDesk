@@ -266,7 +266,9 @@ export interface Strayed {
 }
 
 /** What the agent is told to do about it: by `commit_work`, and by `complete_claim` in the same words. */
-export const strayedAdvice = ({ back }: Strayed): string => `${back}. Then try again. If you cannot, end your turn and say so: the card then waits for the person.`
+export const strayedAdvice = ({ back, gone }: Strayed): string => gone
+  ? `End your turn and say so: the person is told first, and the card can be finished after that. ${back}.`
+  : `${back}. Then try again. If you cannot, end your turn and say so: the card then waits for the person.`
 
 /** One word of a command somebody will type: quoted unless it is plain, so no name can become another option or command. */
 const word = (value: string): string => /^[\w/.][\w/.:@%+-]*$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`

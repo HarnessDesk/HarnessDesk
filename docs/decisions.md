@@ -3049,7 +3049,7 @@ keeps the name it was made with, for good.
   the card was finished without it in silence. It is held like a missing one, and the words
   say that Git could not read it. A merge cannot bring back what is not there, so a stop
   over missing commits also names the other way out: Mark done on the card.
-- **Commits somebody threw away hold it once.** With their branch deleted
+- **Commits somebody threw away hold it until the person was told.** With their branch deleted
   on purpose the card could never be finished. They count as thrown away only when the
   branch that had them at the refusal is gone, under that name and any it was renamed to, and
   no ref, no stash and no worktree has any of them: a history that names one does not count,
@@ -3060,15 +3060,17 @@ keeps the name it was made with, for good.
   longer has the commits from the refusal, and nobody threw them away. What it has now is
   asked for, never the version from before, and once that is there the card is free. A commit
   taken back on it, with nothing in its place, is asked for as before.
-- **The person hears of it before the card goes.** The finish is still refused, for the whole of
-  that turn, and when it ends the Run stops and says how many will not be part of the result,
-  with the command that brings them back. Only from that stop on do they hold nothing, so
-  an agent cannot delete a branch and finish without the person hearing of it.
+- **The person hears of it at a turn's end, never in the middle of one.** The finish is
+  refused for the whole of that turn. When it ends the Run stops and says how many will not be
+  part of the result, with the command that brings them back. A Run already stopped for the
+  branch gets those words in its stop, and only the end of the next turn lets the card go:
+  that turn's message may have been on its way before the words were there. So an agent cannot
+  delete a branch and finish without the person hearing of it.
 - **The same Run then goes on.** The next commit on the right branch, or a finish with
   nothing left to commit, puts it back to running. So does a turn that ends once the
   worktree is right: the stop would otherwise go on naming a branch it is no longer on.
   While it is not right, each turn's end makes the stop say what is so then. A folder
-  Git cannot read changes nothing. The stop does not advise Run
+  Git cannot read never puts it back to running. The stop does not advise Run
   again: that starts over in a new worktree without this work.
 - **A Seat that may publish stays on the branch of its own worktree.** It was told
   that it may branch and to commit with `commit_work`, which refuses there. The

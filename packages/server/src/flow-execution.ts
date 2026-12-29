@@ -1106,10 +1106,10 @@ const stoppedStrayed = (run: StoredFlowExecution, card: number): boolean =>
   run.state === 'stalled' && !!run.reason?.startsWith(strayedStart(card)) && run.reason.endsWith(GO_ON)
 /**
  * The Run with what a card refused for its branch leaves on it: the commits that branch lacks, and a stop on it that says what is so
- * now. `told`: the Run stops on those words, so commits that somebody threw away hold the card no longer.
+ * now. `told`: the person was stopped on those words, so commits that somebody threw away hold the card no longer.
  */
 const withStrayed = (run: StoredFlowExecution, card: number, strayed: Strayed, files: number, told = false): StoredFlowExecution => {
-  const had = run.lacked?.[card], lacks = told && strayed.gone ? [] : [...new Set([...had ?? [], ...strayed.lacks])]
+  const had = run.lacked?.[card], lacks = told && strayed.gone && stoppedStrayed(run, card) ? [] : [...new Set([...had ?? [], ...strayed.lacks])]
   const named = run.lackedNamed?.[card] ?? []
   const more = (strayed.named ?? []).filter((one) => !named.some(({ commit, branch }) => commit === one.commit && branch === one.branch))
   return {
@@ -2690,6 +2690,8 @@ export class FlowExecutions {
   /** Keeps that a card was refused for its branch, for the end of the turn and for its finish. */
   async #keepStrayed(id: string, card: number, strayed: Strayed, files: number): Promise<void> {
     this.#strayed.add(`${this.#get(id).goal}#${card}`)
+    // That commits were thrown away is for the turn's end to say: said now, in place, nobody would hear of it.
+    if (strayed.gone) return
     await this.#queue.within(id, async () => {
       const run = this.#get(id)
       if (!this.#continued(run)) await this.#put(withStrayed(run, card, strayed, files))
@@ -2777,14 +2779,19 @@ export class FlowExecutions {
     try {
       const finished = done(this.#team.stateFor(run.goal).intents.find((one) => one.id === card))
       const now = finished ? null : await this.#strayedNow(id, card, seat)
-      if (now) {
-        const left = this.#get(id), next = withStrayed(left, card, now.strayed, now.files, true)
+      const left = this.#get(id)
+      // Commits thrown away hold the card until the stop has said so through a whole turn: this one may have begun before it did.
+      const told = !!now?.strayed.gone && !!left.reason?.startsWith(strayedStart(card, now.strayed.why))
+      if (now && !told) {
+        const next = withStrayed(left, card, now.strayed, now.files)
         if (next.reason !== left.reason || next.lacked !== left.lacked || next.lackedNamed !== left.lackedNamed) await this.#put(next)
+        if (now.strayed.gone) this.#team.nudgeRoom(run.goal)
         return
       }
       // A folder Git cannot read says nothing about its branch.
       if (!finished && (await this.#port.headOf(seat.checkout.cwd, null)).at === null) return
-      await this.#put({ ...this.#get(id), state: 'running', reason: null })
+      const on = now ? withStrayed(this.#get(id), card, now.strayed, now.files, true) : this.#get(id)
+      await this.#put({ ...on, state: 'running', reason: null })
       await this.#resumeOtherSeats(id, String(seat.id))
       if (finished) await this.#advance(id)
     } catch (error) {
@@ -7172,6 +7179,7 @@ export class FlowExecutions {
       const { strayed, files } = away
       await this.#put(withStrayed(this.#get(id), card.id, strayed, files))
       await this.#stall(id, strayedStall(card.id, strayed, files))
+      // A new stop, which the person hears of.
       if (strayed.gone && stoppedStrayed(this.#get(id), card.id)) await this.#put(withStrayed(this.#get(id), card.id, strayed, files, true))
       return
     }
