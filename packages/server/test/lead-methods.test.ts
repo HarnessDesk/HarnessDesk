@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRepo } from './fixtures/evidence-desk.js'
 import { readChecks } from '../src/evidence/checks-file.js'
 import { readLeadEvidence } from '../src/lead/assembly.js'
 import { createLeadLoop, createLeadJournal, canBeginLeadGoal, leadBudgetProjection, leadCheckpoint, parseLeadCheckpoint, type LeadJournalRecord } from '@harnessdesk/lead'
-import { LEAD_LIMITS, parseLeadAcceptanceContract, parseLeadWindowProjection, type LeadCard, type WireNotification } from '@harnessdesk/protocol'
+import { LEAD_LIMITS, LEAD_WAITING_LIMITS, parseLeadAcceptanceContract, parseLeadWindowProjection, type LeadCard, type LeadWaitingChange, type LeadWindowProjection, type WireNotification } from '@harnessdesk/protocol'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { leadProgress, leadRunTeam } from '../src/lead/projection.js'
 import { LeadBudgets } from '../src/lead/budgets.js'
+import { LeadWaitingMessages } from '../src/lead/waiting.js'
 import { LeadPrFollow } from '../src/lead/pr-follow.js'
 import { GitGateway } from '../src/git-gateway/index.js'
 import { tempDir } from './scratch.js'
@@ -45,7 +46,7 @@ const rig = async (over: { configured?: boolean; manage?: boolean; service?: Rec
   let nextCard = 0
   const controls = new LeadControls({ journal, service, project, model: 'fixture-model', now: () => 100, nextId: () => `card-${++nextCard}`,
     push: (value: WireNotification) => notifications.push(value), decidePerson: async (...args: unknown[]) => { answers.push(args) }, decideResult: async (...args: unknown[]) => { answers.push(args) }, ...over.controls })
-  const ctx = { leadWakesRead: () => controls.readWakes(), leadThreadRead: () => controls.readThread(), leadThreadSend: (p: unknown) => controls.send(p),
+  const ctx = { leadWakesRead: () => controls.readWakes(), leadThreadRead: () => controls.readThread(), leadThreadSend: (p: unknown) => controls.send(p), leadThreadWaiting: (p: unknown) => controls.changeWaiting(p),
     leadBudgetRaise: (p: unknown) => controls.raiseBudget(p), leadSpendLimitSet: (p: unknown) => controls.setSpendLimit(p),
     leadCardDecide: (p: unknown) => controls.decide(p), leadSettingsRead: () => controls.readSettings(),
     leadSettingsUpdate: (p: unknown) => controls.updateSettings(p), leadResume: (p: unknown) => controls.resume(p), leadStop: (p: unknown) => controls.stop(p) } as unknown as HostContext
@@ -227,6 +228,146 @@ test('window handlers reach named context operations and thread sends are durabl
   assert.deepEqual(await (reopened as any).appendMessage('send-1', 'a retry', 'person'), first)
   const checkpoint = parseLeadCheckpoint(leadCheckpoint(reopened.state, '0'.repeat(64)))
   assert.deepEqual(checkpoint.state, reopened.state)
+})
+
+/** A rig whose replies end when the test says so, with a list for what is sent meanwhile. */
+const waitingRig = async (over: { configured?: boolean } = {}) => {
+  const file = join(tempDir('lead-waiting-'), 'lead', 'waiting.json')
+  const said: string[] = []
+  let sends: readonly { key: string }[] = [], reply: ((value: unknown) => void) | null = null
+  const list = () => LeadWaitingMessages.open(file, id => sends.some(send => send.key === id), () => 100)
+  const s = await rig({ configured: true, ...over, controls: { waiting: list(), stopEffects: async () => {}, stopRequest: async () => { reply?.({ status: 'cancelled', text: '' }); reply = null } },
+    service: { async send(value: any) {
+      const messages = value.messages.filter((turn: any) => turn.role === 'user')
+      said.push(turnText(messages.at(-1)))
+      return await new Promise(resolve => { reply = resolve })
+    } } })
+  sends = s.journal.state.sends
+  const until = async (met: () => boolean | Promise<boolean>) => { for (let i = 0; i < 400 && !await met(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(await met()) }
+  const waiting = async () => (await s.call('lead/thread/read')).waiting as LeadWindowProjection['waiting']
+  return { ...s, said, until, waiting, file,
+    list: () => { sends = s.journal.state.sends; return list() },
+    send: (id: string, text: string, queue = true) => s.call('lead/thread/send', { idempotencyKey: id, text, ...(queue ? { queue: true } : {}) }),
+    change: (input: LeadWaitingChange) => s.call('lead/thread/waiting', input),
+    asked: (n: number) => until(() => said.length === n && reply !== null),
+    finish: (value: unknown = { status: 'completed', text: 'Done.' }) => { const settle = reply!; reply = null; settle(value) },
+    persons: () => s.journal.state.messages.filter(message => message.role === 'user').map(message => message.text) }
+}
+
+test('a message sent while the Lead works waits, in order, and goes when the Lead is done', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await assert.rejects(s.send('phone', 'From a phone', false), code('lead-request-in-flight'))
+  assert.deepEqual(await s.send('two', 'Second'), { messageId: 'two', revision: s.journal.state.seq, waiting: true })
+  await s.send('three', 'Third'); await s.send('two', 'A retry adds nothing')
+  assert.deepEqual((await s.waiting()), { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }, { id: 'three', text: 'Third', at: 100, rev: 0 }] })
+  assert.deepEqual(s.persons(), ['First'], 'nobody has said it yet')
+  s.finish(); await s.asked(2)
+  assert.deepEqual(s.persons(), ['First', 'Second'])
+  assert.deepEqual((await s.waiting())?.messages.map(message => message.id), ['three'])
+  s.finish(); await s.asked(3)
+  assert.equal(await s.waiting(), undefined)
+  assert.match(s.said[2]!, /Third/)
+  s.finish(); await s.controls.idle()
+  assert.deepEqual(s.persons(), ['First', 'Second', 'Third'])
+})
+
+test('a waiting message can be changed, moved and taken back; one changed elsewhere since is left alone', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  for (const id of ['two', 'three', 'four']) await s.send(id, id)
+  await s.change({ action: 'edit', id: 'two', rev: 0, text: 'Two, said better' })
+  await assert.rejects(s.change({ action: 'edit', id: 'two', rev: 0, text: 'From an older window' }), code('lead-waiting-changed'))
+  await assert.rejects(s.change({ action: 'remove', id: 'two', rev: 0 }), code('lead-waiting-changed'))
+  await assert.rejects(s.change({ action: 'edit', id: 'three', rev: 0, text: key }), code('lead-secret-refused'))
+  await s.change({ action: 'move', id: 'four', to: 0 })
+  await s.change({ action: 'remove', id: 'three', rev: 0 })
+  await s.change({ action: 'remove', id: 'three', rev: 0 })
+  assert.deepEqual((await s.waiting())?.messages.map(({ id, text }) => [id, text]), [['four', 'four'], ['two', 'Two, said better']])
+  s.finish(); await s.asked(2)
+  await assert.rejects(s.change({ action: 'edit', id: 'four', rev: 0, text: 'Too late' }), code('lead-waiting-changed'))
+  assert.equal((await s.change({ action: 'clear' })).waiting, undefined)
+  s.finish(); await s.controls.idle()
+  assert.deepEqual(s.persons(), ['First', 'four'])
+})
+
+test('Stop holds what waits until the person lets it go', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second'); await s.send('three', 'Third')
+  await s.call('lead/stop', { expectedRevision: s.journal.state.seq }); await s.controls.idle()
+  assert.equal(s.said.length, 1)
+  assert.equal((await s.waiting())?.held, 'stopped')
+  assert.equal((await s.send('four', 'Fourth')).waiting, true, 'a message typed now goes behind them')
+  await s.controls.idle()
+  assert.equal(s.said.length, 1)
+  await s.change({ action: 'now', id: 'three', rev: 0 }); await s.asked(2)
+  assert.deepEqual((await s.waiting())?.messages.map(message => message.id), ['two', 'four'])
+  await s.call('lead/stop', { expectedRevision: s.journal.state.seq }); await s.controls.idle()
+  assert.equal(s.said.length, 2)
+  await s.change({ action: 'continue' }); await s.asked(3)
+  s.finish(); await s.asked(4)
+  s.finish(); await s.controls.idle()
+  assert.deepEqual(s.persons(), ['First', 'Third', 'Second', 'Fourth'])
+})
+
+test('Send now stops the reply under way and sends that one; the others wait for its answer', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second'); await s.send('three', 'Third')
+  await s.change({ action: 'now', id: 'three', rev: 0 }); await s.asked(2)
+  assert.deepEqual(await s.waiting(), { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }] })
+  s.finish(); await s.asked(3)
+  assert.deepEqual(s.persons(), ['First', 'Third', 'Second'])
+  s.finish(); await s.controls.idle()
+})
+
+test('Send now does not end an agreed goal', async () => {
+  const s = await waitingRig()
+  await s.journal.offerCard(plan); await s.call('lead/card/decide', planClick); await s.asked(1)
+  await s.send('two', 'Second')
+  await assert.rejects(s.change({ action: 'now', id: 'two', rev: 0 }), code('lead-request-in-flight'))
+  assert.equal(s.journal.state.phase, 'running')
+  assert.deepEqual(await s.waiting(), { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }] })
+  await s.call('lead/stop', { expectedRevision: s.journal.state.seq }); await s.controls.idle()
+})
+
+test('what waits is held when the Lead ends without an answer, or refuses it', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second')
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-failed')
+  s.finish({ status: 'cancelled', text: '' }); await s.controls.idle()
+  assert.equal((await s.waiting())?.held, 'unfinished')
+  await s.call('lead/settings/update', { expectedRevision: s.journal.state.seq, credential: { provider: 'anthropic', key: null } })
+  assert.deepEqual((await s.change({ action: 'continue' })).waiting, { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }], held: 'refused', refusal: 'lead-key-missing' })
+  assert.deepEqual(s.persons(), ['First'])
+})
+
+test('what waits is there after a quit, held, and never sent twice', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second')
+  assert.deepEqual(s.list().shown(() => false), { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }], held: 'restarted' })
+  const before = await readFile(s.file, 'utf8')
+  s.finish(); await s.asked(2)
+  assert.deepEqual(s.list().messages, [])
+  await writeFile(s.file, before)
+  assert.deepEqual(s.list().messages, [], 'a quit between the two writes leaves it in both')
+  s.finish(); await s.controls.idle()
+})
+
+test('there is an end to what can wait, and the words that do not fit are refused', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  for (let i = 0; i < LEAD_WAITING_LIMITS.messages; i++) await s.send(`more-${i}`, 'x')
+  await assert.rejects(s.send('over', 'x'), code('lead-request-in-flight'))
+  await s.change({ action: 'clear' })
+  const wide = '字'.repeat(LEAD_LIMITS.textChars)
+  await s.send('wide-1', wide); await s.send('wide-2', wide)
+  await assert.rejects(s.send('wide-3', wide), code('lead-request-in-flight'))
+  assert.equal((await s.waiting())?.messages.length, 2)
+  await s.change({ action: 'clear' }); s.finish(); await s.controls.idle()
 })
 
 test('stale, changed-digest and double clicks cannot change a plan gate', async () => {

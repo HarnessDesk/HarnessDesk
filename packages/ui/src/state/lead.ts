@@ -1,5 +1,5 @@
 import type {
-  CheckUnseen, LeadAgentChoose, LeadAgentView, LeadWorkCard, LeadWorkJudge, LeadWorkProved, LeadAutonomySet, LeadAutonomyView, LeadSettingsDecide, LeadDeadlineSet, LeadRulesUpdate, LeadRulesView, LeadBriefSettings, LeadDeviceRef, LeadPresenceView, LeadChatControl, LeadWorkBoard, LeadWorkOutcome, LeadSavedApproval, LeadChatControlList, LeadWakeRecord, HostMethodName, HostParams, HostResult, LeadAction, LeadActionInput, LeadCardDecision, LeadChanged, LeadMemory, LeadMemoryChange, LeadMemoryView, LeadPresence, LeadSchedule, LeadProgress, LeadSteer, LeadWindowProjection, LeadSettingsProjection, LeadSettingsUpdate, LeadThread, WireNotification,
+  CheckUnseen, LeadAgentChoose, LeadAgentView, LeadWorkCard, LeadWorkJudge, LeadWorkProved, LeadAutonomySet, LeadAutonomyView, LeadSettingsDecide, LeadDeadlineSet, LeadRulesUpdate, LeadRulesView, LeadBriefSettings, LeadDeviceRef, LeadPresenceView, LeadChatControl, LeadWorkBoard, LeadWorkOutcome, LeadSavedApproval, LeadChatControlList, LeadWakeRecord, HostMethodName, HostParams, HostResult, LeadAction, LeadActionInput, LeadCardDecision, LeadChanged, LeadMemory, LeadMemoryChange, LeadMemoryView, LeadPresence, LeadSchedule, LeadProgress, LeadSteer, LeadWaitingChange, LeadWindowProjection, LeadSettingsProjection, LeadSettingsUpdate, LeadThread, WireNotification,
 } from '@harnessdesk/protocol'
 
 interface LeadTransport {
@@ -46,6 +46,8 @@ export interface LeadState {
   readonly presence: LeadPresence | null
   /** The person's steers to the running worker in this goal. */
   readonly steers: readonly LeadSteer[] | null
+  /** What was written here while the Lead was at work, not said yet. */
+  readonly waiting?: LeadWindowProjection['waiting']
   readonly error: 'lead-projection-failed' | null
   /**
    * The host refused a read because no folder is open yet, so it has no Lead
@@ -99,12 +101,12 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
       // the journal revision used by settings and Resume stays unchanged. So
       // may what a wait is shown as, once more is known of the stored key.
       const approvals = (thread: LeadThread | null) => thread?.cards.filter(card => card.type === 'waiting' && card.kind === 'worker-approval') ?? []
-      if (projection.canStop === state.canStop && projection.recordedStepInFlight === state.recordedStepInFlight && JSON.stringify(projection.activity) === JSON.stringify(state.activity) && projection.requestInFlight === state.requestInFlight && projection.stage === state.stage && projection.stageReason === state.stageReason && projection.waitReason === state.waitReason && projection.wayOut === state.wayOut && projection.settings.key.unreadable === state.settings?.key.unreadable && JSON.stringify(approvals(projection.thread)) === JSON.stringify(approvals(state.thread)) && JSON.stringify(projection.personActions ?? []) === JSON.stringify(state.personActions)) return
+      if (projection.canStop === state.canStop && JSON.stringify(projection.waiting) === JSON.stringify(state.waiting) && projection.recordedStepInFlight === state.recordedStepInFlight && JSON.stringify(projection.activity) === JSON.stringify(state.activity) && projection.requestInFlight === state.requestInFlight && projection.stage === state.stage && projection.stageReason === state.stageReason && projection.waitReason === state.waitReason && projection.wayOut === state.wayOut && projection.settings.key.unreadable === state.settings?.key.unreadable && JSON.stringify(approvals(projection.thread)) === JSON.stringify(approvals(state.thread)) && JSON.stringify(projection.personActions ?? []) === JSON.stringify(state.personActions)) return
     }
     state = 'error' in projection
       ? { ...state, revision: projection.revision, canStop: undefined, wayOut: null, error: projection.error }
       : structuredClone({ chats: state.chats, chatControlProblem: state.chatControlProblem, wakes: state.wakes ?? [], work: state.work ?? null, agent: state.agent ?? null, memory: state.memory ?? null, autonomy: state.autonomy ?? null, savedApprovals: projection.savedApprovals ?? [], revokedApprovals: projection.revokedApprovals ?? [], personActions: projection.personActions ?? [], stage: projection.stage, stageReason: projection.stageReason, revision: projection.revision, thread: projection.thread, settings: projection.settings, wayOut: projection.wayOut,
-        requestInFlight: projection.requestInFlight, recordedStepInFlight: projection.recordedStepInFlight, activity: projection.activity, canStop: projection.canStop, waitReason: projection.waitReason, failure: projection.failure, planConsentExpiresAt: projection.planConsentExpiresAt, progress: projection.progress ?? null, team: projection.team ?? null, presence: projection.presence ?? null, steers: projection.steers ?? null, error: null })
+        requestInFlight: projection.requestInFlight, recordedStepInFlight: projection.recordedStepInFlight, activity: projection.activity, canStop: projection.canStop, waitReason: projection.waitReason, failure: projection.failure, planConsentExpiresAt: projection.planConsentExpiresAt, progress: projection.progress ?? null, team: projection.team ?? null, presence: projection.presence ?? null, steers: projection.steers ?? null, waiting: projection.waiting, error: null })
     for (const listener of listeners) listener()
   }
   // Every board the host sends is whole, so the latest one simply replaces the last.
@@ -273,10 +275,13 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     readThread,
     async readSettings() { check(); const before = state; const result = await transport.request('lead/settings/read', {}).catch(refusedRead); apply(result, before); return result.settings },
     async send(text: string, idempotencyKey: string, ask?: string) {
-      check(); const receipt = await transport.request('lead/thread/send', { text, idempotencyKey, device: device(), ...(ask ? { ask } : {}) })
+      // A tapped option answers what was just asked, so it never waits; typed words do while the Lead is at work.
+      check(); const receipt = await transport.request('lead/thread/send', { text, idempotencyKey, device: device(), ...(ask ? { ask } : { queue: true as const }) })
       check()
       const before = state, result = await transport.request('lead/thread/read', {}); apply(result, before); return receipt
     },
+    /** Changes what waits: its words, its place, its going at all or at once. */
+    async changeWaiting(change: LeadWaitingChange) { check(); const before = state, result = await transport.request('lead/thread/waiting', change); apply(result, before); return result },
     async revokeApproval(input: { readonly id: string; readonly contractDigest: string }) { check(); const before = state, result = await transport.request('lead/approval/revoke', input); apply(result, before); return result },
     async perform(input: LeadActionInput) { check(); const before = state, result = await transport.request('lead/action/perform', input); apply(result, before); return result },
     async decide(decision: LeadCardDecision) { check(); const before = state, result = await transport.request('lead/card/decide', decision); apply(result, before); return result },

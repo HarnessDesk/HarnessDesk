@@ -104,26 +104,28 @@ test('phone response filtering does not remove coincident fields from other doma
   assert.deepEqual(phoneResult('workspace/read', value), value)
 })
 
-test('phone receives the old Lead reply state without the desktop-only recorded-step field', async () => {
+test('phone receives the old Lead reply state without the desktop-only fields', async () => {
   const s = await rig()
   try {
     await s.journal.stop(); await s.journal.runStopEffects(async () => {}); await s.controls.idle()
     const host = s.host as { call: (method: string, params: unknown) => Promise<unknown> }
-    const call = host.call
+    const call = host.call, waiting = { messages: [{ id: 'next', text: 'Typed on the computer', at: 1, rev: 0 }] }
     host.call = async (method, params) => {
       const result = await call(method, params)
-      return method === 'lead/thread/read' ? { ...result as object, recordedStepInFlight: true } : result
+      return method === 'lead/thread/read' ? { ...result as object, recordedStepInFlight: true, waiting } : result
     }
     const phone = await s.pair()
     const read = await phone.request('lead/thread/read', {})
     assert.equal(read.ok, true)
     assert.equal(read.result.requestInFlight, false)
     assert.equal('recordedStepInFlight' in read.result, false)
+    assert.equal('waiting' in read.result, false)
     const view = await s.controls.readThread()
-    s.broadcast({ method: 'lead/changed', params: { ...view, recordedStepInFlight: true } } as never)
+    s.broadcast({ method: 'lead/changed', params: { ...view, recordedStepInFlight: true, waiting } } as never)
     const event = await phone.next(m => m.t === 'evt' && m.topic === 'lead')
     assert.equal(event.data.requestInFlight, false)
     assert.equal('recordedStepInFlight' in event.data, false)
+    assert.equal('waiting' in event.data, false)
     phone.close()
   } finally { await s.done() }
 })

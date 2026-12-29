@@ -21,6 +21,7 @@ export const leadMethods = {
   'lead/wakes/read': ctx => ctx.leadWakesRead(),
   'lead/thread/read': ctx => ctx.leadThreadRead(),
   'lead/thread/send': (ctx, params) => ctx.leadThreadSend(params),
+  'lead/thread/waiting': (ctx, params) => ctx.leadThreadWaiting(params),
   'lead/card/decide': (ctx, params) => ctx.leadCardDecide(params),
   'lead/approval/revoke': (ctx, params) => ctx.leadApprovalRevoke(params),
   'lead/action/perform': (ctx, params) => ctx.leadActionPerform(params),

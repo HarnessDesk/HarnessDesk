@@ -365,7 +365,7 @@ const phoneLeadCard = (card: LeadCard): LeadCard => card.type === 'plan' ? { ...
  * the file or folder they are about: that is what the person says yes to.
  */
 const phoneWindow = (view: LeadWindowProjection): LeadWindowProjection => {
-  const { recordedStepInFlight: _desktopOnly, ...phone } = view, { thread } = view
+  const { recordedStepInFlight: _desktopOnly, waiting: _waiting, ...phone } = view, { thread } = view
   return !thread ? phone : { ...phone, thread: { ...thread, project: phoneProject(thread.project),
     ...(thread.contract === undefined ? {} : { contract: phoneContract(thread.contract) }),
     ...(thread.cards && { cards: thread.cards.map(phoneLeadCard) }),
@@ -384,7 +384,7 @@ const answers = <T>(as: (result: T) => T, methods: Record<Answering<T>, true>): 
  */
 const PHONE_RESULTS = new Map<string, (result: never) => unknown>([
   ...answers<LeadAutonomyView>(phoneAutonomy, { 'lead/autonomy/read': true, 'lead/autonomy/set': true, 'lead/deadline/set': true, 'lead/settings/decide': true }),
-  ...answers<LeadWindowProjection>(phoneWindow, { 'lead/thread/read': true, 'lead/settings/read': true, 'lead/settings/update': true, 'lead/card/decide': true, 'lead/action/perform': true, 'lead/approval/revoke': true, 'lead/stop': true, 'lead/resume': true, 'lead/steer': true, 'lead/budget/raise': true, 'lead/spendLimit/set': true }),
+  ...answers<LeadWindowProjection>(phoneWindow, { 'lead/thread/read': true, 'lead/thread/waiting': true, 'lead/settings/read': true, 'lead/settings/update': true, 'lead/card/decide': true, 'lead/action/perform': true, 'lead/approval/revoke': true, 'lead/stop': true, 'lead/resume': true, 'lead/steer': true, 'lead/budget/raise': true, 'lead/spendLimit/set': true }),
   ...answers<LeadSchedule>(phoneSchedule, { 'lead/schedule/read': true, 'lead/schedule/update': true, 'lead/repeat/control': true }),
   ...answers<LeadWorkBoard>(phoneWorkBoard, { 'lead/work/list': true, 'lead/work/close': true, 'lead/reminder/cancel': true, 'lead/reminder/clear': true }),
   ...answers<LeadWorkCard>(phoneWorkCard, { 'lead/work/read': true, 'lead/work/note': true, 'lead/work/judge': true }),

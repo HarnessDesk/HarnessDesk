@@ -7,6 +7,20 @@ the rule is the last line of its section.
 
 ---
 
+## A message to a busy Lead waits, as in a conversation — 2026-12-29
+
+A second message to the Lead while it worked did nothing on Enter and said nothing. The host refused it (`lead-request-in-flight`), and the window did not even ask.
+
+- **The host keeps it, not the window.** A list in the window would be lost with it, and two windows would each send their own. It is in a small file of its own (`lead/waiting.json`), written before the send is answered. It is not in the thread: nobody has said it yet, so it can still be changed or taken back.
+- **Only where it is asked for.** `lead/thread/send` keeps a message waiting when it carries `queue`. A phone and a browser do not send that and cannot show the list, so they are refused as before, and what waits is left out of what a phone is sent.
+- **The rules of a conversation's queue.** One message per reply, in order; a change of one that was changed elsewhere is refused; a Stop, a quit or a reply that ended without an answer holds the rest, and says which; a message typed behind held ones goes behind them; Send now lets the others follow.
+- **Send now does not end a goal.** It stops the reply under way to make room. With an agreed goal, Stop ends the goal, which is more than a message asks for, so there it is off.
+- **What waits answers no question.** Words written before the Lead asked something are sent as words, never as the answer to it.
+- **Sent once.** The id it waits under is the send's own key, so a quit between the thread and the file cannot send it twice.
+- **Limits:** 20 messages and 128 KB together, since they share the frame the thread is sent in. Past that a message is refused and stays in the box. They hold text only, as the Lead's box does.
+
+**The rule:** what the person wrote for later is kept by the host, and goes only while nothing they did says otherwise.
+
 ## Picking an agent on a phone asks that agent — 2026-12-29
 
 In New session on a phone or in a browser, an agent that was not the default and had not run since the desk opened offered no model, no effort and no permission, and nothing said why. After it had run once its models came, and still no permission: only the default agent's were read, and a permission picked for another one was refused.

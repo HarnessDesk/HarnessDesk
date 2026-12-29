@@ -230,7 +230,7 @@ it('offers the rail toggle only where a shell draws the rail, and only while som
   expect((await mount(leadProjection(), false, true)).box.querySelector('[aria-label="Toggle rail"]')).toBeNull()
   expect((await mount(waiting, false, true)).box.querySelector('[aria-label="Toggle rail"]')).not.toBeNull()
 })
-it('has no rail and no allowance on screen before there is work, and disables Send during requestInFlight', async () => {
+it('has no rail and no allowance on screen before there is work, and keeps Send for typed words during requestInFlight', async () => {
   const { box, update } = await mount()
   expect(box.querySelector('[data-testid="lead-rail"]')?.textContent ?? '').toBe('')
   expect(box.querySelector('[data-work-rail-toggle]')).toBeNull()
@@ -238,6 +238,9 @@ it('has no rail and no allowance on screen before there is work, and disables Se
   await input(box.querySelector('textarea')!, 'Inspect the empty state')
   expect(button('Send').disabled).toBe(false)
   await update({ requestInFlight: true })
+  expect(button('Send').disabled).toBe(false)
+  expect(button('Stop reply').disabled).toBe(false)
+  await input(box.querySelector('textarea')!, '')
   expect(button('Send')).toBeUndefined()
   expect(button('Stop reply').disabled).toBe(false)
 })
@@ -614,6 +617,90 @@ it('says the Lead is thinking while its request runs, and goes quiet when it wai
   // A plan on the table is not planning; the line would only flash under it.
   await update({ wayOut: 'decide-plan', thread: { ...base.thread, state: 'awaiting-plan', messages: [goalMessage], cards: [leadPlan], cardPositions: { plan: 2 } } })
   expect(liveLine(box)).toBeNull()
+})
+
+const waitingOne = { id: 'w1', text: 'And check the docs', at: 1, rev: 0 }, waitingTwo = { id: 'w2', text: 'Then tell me', at: 2, rev: 3 }
+const press = async (node: HTMLElement, key: string) => act(async () => { node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+const waitingRows = (box: Element) => [...box.querySelectorAll('[data-queue-id]')].map(row => row.getAttribute('data-queue-id'))
+
+it('a second message while Dex works waits: Enter takes it out of the box and asks the desk to keep it', async () => {
+  const base = leadProjection(), { box, request, update } = await mount({ ...base, requestInFlight: true, thread: { ...base.thread, state: 'draft', messages: [goalMessage] } })
+  const text = box.querySelector('textarea')!
+  expect(text.placeholder).toBe('Type the next message — it is sent when Dex is done')
+  expect(button('Stop reply')).toBeDefined()
+  await input(text, 'And check the docs')
+  expect(button('Stop reply'), 'Stop stays beside Send').toBeDefined()
+  expect(button('Send').disabled).toBe(false)
+  await press(text, 'Enter')
+  expect(request.mock.calls.find(([method]) => method === 'lead/thread/send')?.[1]).toMatchObject({ text: 'And check the docs', queue: true })
+  expect(text.value).toBe('')
+  await update({ waiting: { messages: [waitingOne] } })
+  expect(waitingRows(box)).toEqual(['w1'])
+  expect(box.querySelector('[data-queue="waiting"]')?.textContent).toContain('1 message waiting — sent when Dex is done')
+  expect(box.querySelector('[data-queue]')?.closest('[data-slot="composer-notices"]')).not.toBeNull()
+  // It is not in the thread: nobody has said it yet.
+  expect(box.querySelectorAll('[data-slot="lead-working"]')).toHaveLength(1)
+  await update({ waiting: undefined })
+  expect(waitingRows(box)).toEqual([])
+})
+
+it('what waits for Dex can be changed, taken back, thrown away and sent now', async () => {
+  const base = leadProjection(), { box, request } = await mount({ ...base, requestInFlight: true, waiting: { messages: [waitingOne, waitingTwo] }, thread: { ...base.thread, state: 'draft', messages: [goalMessage] } })
+  const row = (id: string) => box.querySelector<HTMLElement>(`[data-queue-id="${id}"]`)!
+  const asked = () => request.mock.calls.filter(([method]) => method === 'lead/thread/waiting').map(([, params]) => params)
+  await act(async () => row('w1').querySelector<HTMLButtonElement>('[aria-label="Edit queued message"]')!.click())
+  await input(row('w1').querySelector('textarea')!, 'And check the README')
+  await press(row('w1').querySelector('textarea')!, 'Enter')
+  await act(async () => row('w2').querySelector<HTMLButtonElement>('[aria-label="Remove"]')!.click())
+  const now = [...row('w2').querySelectorAll('button')].find(node => node.textContent === 'Send now')!
+  expect(now.title).toBe('Stop this reply and send this message')
+  await act(async () => now.click())
+  await act(async () => button('Discard all').click())
+  expect(asked()).toEqual([{ action: 'edit', id: 'w1', rev: 0, text: 'And check the README' }, { action: 'remove', id: 'w2', rev: 3 }, { action: 'now', id: 'w2', rev: 3 }, { action: 'clear' }])
+})
+
+it('an edit whose message has gone meanwhile comes back to the box', async () => {
+  const base = leadProjection(), { box, update } = await mount({ ...base, requestInFlight: true, waiting: { messages: [waitingOne] }, thread: { ...base.thread, state: 'draft', messages: [goalMessage] } })
+  await input(box.querySelector('textarea[aria-label="Goal or message"]') as HTMLTextAreaElement, '')
+  await act(async () => box.querySelector<HTMLButtonElement>('[aria-label="Edit queued message"]')!.click())
+  await input(box.querySelector<HTMLTextAreaElement>('[data-queue-id="w1"] textarea')!, 'And check the README')
+  await update({ waiting: undefined })
+  expect(box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Goal or message"]')?.value).toBe('And check the README')
+  expect(box.querySelector('[role="alert"]')?.textContent).toContain('Your edit wasn’t saved')
+})
+
+it('an agreed goal is not ended to send a message now', async () => {
+  const base = leadProjection(), { box } = await mount({ ...base, requestInFlight: true, waiting: { messages: [waitingOne] }, thread: { ...base.thread, state: 'running', messages: [goalMessage], contract: leadPlan.contract } })
+  const now = [...box.querySelectorAll<HTMLButtonElement>('[data-queue-id="w1"] button')].find(node => node.textContent === 'Send now')!
+  expect(now.disabled).toBe(true)
+  expect(now.title).toBe('Goes when Dex is done')
+})
+
+it.each([
+  [{ held: 'stopped' as const }, 'Dex was stopped. 1 message waiting.'],
+  [{ held: 'restarted' as const }, 'Stopped when HarnessDesk quit. 1 message waiting.'],
+  [{ held: 'unfinished' as const }, 'Dex did not finish. 1 message waiting.'],
+  [{ held: 'refused' as const, refusal: 'lead-budget-stopped' as const }, 'This goal has used its allowance. Stop it to begin a new one. 1 message waiting.'],
+])('held messages say why, and Continue lets them go: %o', async (over, line) => {
+  const base = leadProjection(), { box, request } = await mount({ ...base, waiting: { messages: [waitingOne], ...over }, thread: { ...base.thread, state: 'stopped', messages: [goalMessage] } })
+  expect(box.querySelector('[data-queue="paused"]')?.textContent).toContain(line)
+  expect(box.querySelector('textarea')?.placeholder).toBe('Adds to the 1 message already waiting')
+  await act(async () => [...box.querySelector('[data-queue]')!.querySelectorAll('button')].find(node => node.textContent === 'Continue')!.click())
+  expect(request.mock.calls.filter(([method]) => method === 'lead/thread/waiting')).toEqual([['lead/thread/waiting', { action: 'continue' }]])
+})
+
+it('after a Stop with nothing waiting, Continue under the stopped line asks Dex to go on', async () => {
+  const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, messages: [goalMessage] }
+  const { box, request, update } = await mount({ ...base, thread: stopped })
+  const goOn = () => [...liveLine(box)?.querySelectorAll('button') ?? []].find(node => node.textContent === 'Continue')
+  expect(liveLine(box)?.textContent).toContain('Dex was stopped.')
+  await act(async () => goOn()!.click())
+  expect(request.mock.calls.find(([method]) => method === 'lead/thread/send')?.[1]).toMatchObject({ text: 'Continue where you stopped.' })
+  // One Continue is enough: with messages held theirs is the way on. A stopped goal is not begun again by a word.
+  await update({ waiting: { messages: [waitingOne], held: 'stopped' } })
+  expect(goOn()).toBeUndefined()
+  await update({ waiting: undefined, thread: { ...stopped, contract: leadPlan.contract } })
+  expect(goOn()).toBeUndefined()
 })
 
 it('says which step a running goal is on and how many runs it has started', async () => {
@@ -1322,9 +1409,9 @@ const stillRunning = (box: Element) => box.querySelector('[data-slot="lead-still
 it('#2982: without an agreed plan it is the Lead that was stopped, by the name it has', async () => {
   const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, contract: null, messages: [goalMessage] }
   const { box, update } = await mount({ ...base, thread: stopped })
-  expect(liveLine(box)?.textContent).toBe('Dex was stopped.')
+  expect(liveLine(box)?.textContent).toMatch(/^Dex was stopped\./)
   await update({ settings: { ...base.settings, name: 'lex' } })
-  expect(liveLine(box)?.textContent).toBe('Lex was stopped.')
+  expect(liveLine(box)?.textContent).toMatch(/^Lex was stopped\./)
   await update({ thread: { ...stopped, pr: { repository: 'acme/widgets', number: 12, branch: 'repair-focus', head: 'b'.repeat(40), state: 'open', at: 1, branchOwner: 'lead' } } as never })
   expect(liveLine(box)?.textContent).toBe('This goal was stopped.')
 })
@@ -1444,7 +1531,7 @@ it('#2982: with no agreed plan the question, its button and the thread name the 
   expect(dialog.textContent).not.toContain('goal')
   await act(async () => button('Keep working').click())
   await update({ waitReason: null, thread: { ...waiting, state: 'stopped' } })
-  expect(liveLine(box)?.textContent).toBe('Dex was stopped.')
+  expect(liveLine(box)?.textContent).toMatch(/^Dex was stopped\./)
   await update({ waitReason: 'lead-predecessor-unavailable', thread: { ...waiting, contract: leadPlan.contract } })
   expect(box.textContent).toContain('or stop this goal.')
   await act(async () => button('Stop goal').click())

@@ -169,7 +169,24 @@ it('does not read again after an accepted Send loses the capability', async () =
   const facade = createLeadState({ request }, () => available)
   await expect(facade.send('Inspect', 'send-1')).rejects.toMatchObject({ code: 'lead-unavailable' })
   expect(request).toHaveBeenCalledTimes(1)
-  expect(request).toHaveBeenCalledWith('lead/thread/send', { text: 'Inspect', idempotencyKey: 'send-1', device: expect.objectContaining({ id: expect.stringMatching(/^window:/), label: 'Desktop' }) })
+  expect(request).toHaveBeenCalledWith('lead/thread/send', { text: 'Inspect', idempotencyKey: 'send-1', queue: true, device: expect.objectContaining({ id: expect.stringMatching(/^window:/), label: 'Desktop' }) })
+})
+
+it('shows what waits when only that changed, and an answer to a tapped option never waits', async () => {
+  const { createLeadState } = await load()
+  const request = vi.fn(async (method: string) => method === 'lead/thread/send' ? { messageId: 'm', revision: 1 } : { ...projection(3), waiting })
+  const waiting = { messages: [{ id: 'next', text: 'Then this', at: 1, rev: 0 }] }
+  const facade = createLeadState({ request: request as never }, () => true)
+  facade.changed({ method: 'lead/changed', params: projection(3) })
+  facade.changed({ method: 'lead/changed', params: { ...projection(3), waiting } as never })
+  expect(facade.state.waiting).toEqual(waiting)
+  facade.changed({ method: 'lead/changed', params: projection(3) })
+  expect(facade.state.waiting).toBeUndefined()
+  await facade.changeWaiting({ action: 'move', id: 'next', to: 0 })
+  expect(request).toHaveBeenLastCalledWith('lead/thread/waiting', { action: 'move', id: 'next', to: 0 })
+  expect(facade.state.waiting).toEqual(waiting)
+  await facade.send('Both', 'send-2', 'ask-1')
+  expect(request.mock.calls.find(([method]) => method === 'lead/thread/send')?.[1 as never]).not.toHaveProperty('queue')
 })
 
 it.each(['code', 'wireCode'])('retries a stale name-only update once using a fresh read (%s)', async field => {
