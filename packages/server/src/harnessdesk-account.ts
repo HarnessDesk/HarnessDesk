@@ -15,7 +15,7 @@ import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { accountUserActor, type HarnessDeskAccountStatus, type HostParams } from '@harnessdesk/protocol'
 import { accountCloudUrl, accountRecordFile, accountSecretsFile } from './cloud-origin.js'
 import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
-import type { CredentialCipher } from './credentials.js'
+import { openSealed, storeAnswers, type CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
 
 /**
@@ -265,14 +265,18 @@ export class HarnessDeskAccount {
         try { bytes = await readFile(join(this.#options.state.directory, 'account.sealed')); legacy = true }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.#blockStorage(); return }
       }
-      let validated = false
+      // Lost: the store is open and this file is not a sign-in it can read. Only then may the person set the file aside.
+      let lost = false
       try {
-        const data = JSON.parse(this.#encrypted().decrypt(bytes)) as Secrets
+        const opened = openSealed(this.#encrypted(), bytes)
+        lost = !('problem' in opened) || opened.problem === 'lost'
+        if ('problem' in opened) throw new Error('sealed identity did not open')
+        const data = JSON.parse(opened.value) as Secrets
         // A readable legacy identity belonging to another origin is left for that origin to migrate.
         if (legacy && typeof data?.origin === 'string' && data.origin !== this.#base.origin) return
         if (data.version !== 1 || data.origin !== this.#base.origin || typeof data.key !== 'string') throw new Error('invalid sealed identity')
         this.#identity = await signingIdentityFromPkcs8(fromB64u(data.key))
-        validated = true
+        lost = false
         this.#secrets = { version: 1, origin: data.origin, key: data.key,
           ...(DeskId.safeParse(data.deskId).success ? { deskId: data.deskId } : {}),
           ...(data.session && typeof data.session.token === 'string' && Number.isSafeInteger(data.session.expiresAt)
@@ -297,7 +301,7 @@ export class HarnessDeskAccount {
         }
       } catch {
         this.#identity = undefined; this.#secrets = undefined
-        if (!validated && this.#storageAnswers()) this.#unreadableFile = legacy ? join(this.#options.state.directory, 'account.sealed') : this.#file
+        if (lost) this.#unreadableFile = legacy ? join(this.#options.state.directory, 'account.sealed') : this.#file
         this.#blockStorage(); return
       }
       if (!legacy) await this.#removeLegacyDuplicate()
@@ -422,11 +426,7 @@ export class HarnessDeskAccount {
     this.#emit(this.#signedOut(this.#blocked()))
   }
   #storageAnswers(): boolean {
-    try {
-      const cipher = this.#encrypted()
-      const probe = randomUUID()
-      return cipher.decrypt(cipher.encrypt(probe)) === probe
-    } catch { return false }
+    try { return storeAnswers(this.#encrypted()) } catch { return false }
   }
   async #retryStorage() {
     if (!this.#storageBlocked) return
@@ -462,7 +462,7 @@ export class HarnessDeskAccount {
   /** Why the saved account cannot be opened, read when it is said: a keystore's reason can change while the app runs. */
   #blocked(): string | undefined {
     if (!this.#storageBlocked) return undefined
-    if (this.#unreadableFile) return 'The saved account file cannot be read on this computer. It was kept.'
+    if (this.#unreadableFile) return 'This sign-in can no longer be read. Open Settings › Account to sign in again. The old file is kept.'
     const unavailable = this.#options.cipher?.unavailable
     return unavailable
       ? `Your encrypted account could not be opened, and the saved file was kept. ${unavailable}`

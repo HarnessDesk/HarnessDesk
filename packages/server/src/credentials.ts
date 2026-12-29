@@ -45,6 +45,39 @@ export const unavailableCipher: CredentialCipher = {
   decrypt: () => { throw new Error('Encrypted credential storage is not available on this machine.') },
 }
 
+/** What a store is asked to seal and open again. Fixed, harmless and written nowhere. */
+const STORE_WORD = 'keystore check'
+/**
+ * A keystore that takes this long over one answer is waiting for something: a prompt, or a bus that does not reply. The
+ * keystore is asked synchronously, so nothing can cut an answer short; what a slow one gets is no second question.
+ */
+const STORE_SLOW_MS = 500
+
+/** Whether the store can seal a word and give the same word back now: it is open, whatever it says of one old blob. */
+export const storeAnswers = (cipher: CredentialCipher): boolean => {
+  if (cipher.unavailable !== undefined) return false
+  const began = performance.now()
+  try {
+    const sealed = cipher.encrypt(STORE_WORD)
+    return performance.now() - began < STORE_SLOW_MS && cipher.decrypt(sealed) === STORE_WORD
+  } catch { return false }
+}
+
+/**
+ * A sealed blob as its value, or why there is none. `locked`: the store did not open it and does not answer otherwise
+ * either, which may pass. `lost`: the store is open and this blob alone stays closed, sealed with a key it no longer
+ * has. The blob is tried once more before it is called lost, since the store may have been unlocked in between.
+ */
+export const openSealed = (cipher: CredentialCipher, blob: Buffer): { readonly value: string } | { readonly problem: 'lost' | 'locked' } => {
+  const open = () => { try { return cipher.decrypt(blob) } catch { return '' } }
+  const began = performance.now()
+  let value = open()
+  if (value) return { value }
+  if (performance.now() - began >= STORE_SLOW_MS || !storeAnswers(cipher)) return { problem: 'locked' }
+  value = open()
+  return value ? { value } : { problem: 'lost' }
+}
+
 /**
  * Who is writing a secret, said by the writer at the moment it writes.
  *

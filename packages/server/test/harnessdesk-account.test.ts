@@ -16,12 +16,13 @@ import { accountRecordFile, accountSecretsFile } from '../src/cloud-origin.js'
 
 const directories: string[] = []
 after(async () => { for (const dir of directories) await rm(dir, { recursive: true, force: true }) })
-const cipherKey = randomBytes(32)
-const cipher = {
+/** A pretend keystore holding one key: what another key sealed, it refuses. */
+const keystoreWith = (key: Buffer) => ({
   protection: 'Test keystore',
-  encrypt(text: string) { const iv = randomBytes(12); const c = createCipheriv('aes-256-gcm', cipherKey, iv); return Buffer.concat([iv, c.update(text, 'utf8'), c.final(), c.getAuthTag()]) },
-  decrypt(blob: Buffer) { const d = createDecipheriv('aes-256-gcm', cipherKey, blob.subarray(0, 12)); d.setAuthTag(blob.subarray(-16)); return Buffer.concat([d.update(blob.subarray(12, -16)), d.final()]).toString('utf8') },
-}
+  encrypt(text: string) { const iv = randomBytes(12); const c = createCipheriv('aes-256-gcm', key, iv); return Buffer.concat([iv, c.update(text, 'utf8'), c.final(), c.getAuthTag()]) },
+  decrypt(blob: Buffer) { const d = createDecipheriv('aes-256-gcm', key, blob.subarray(0, 12)); d.setAuthTag(blob.subarray(-16)); return Buffer.concat([d.update(blob.subarray(12, -16)), d.final()]).toString('utf8') },
+})
+const cipher = keystoreWith(randomBytes(32))
 async function until(condition: () => Promise<boolean> | boolean) {
   const deadline = Date.now() + 2000
   while (!await condition()) {
@@ -826,6 +827,75 @@ test('a temporarily locked cipher does not offer recovery and keeps a file that 
   await service.recoverStorage()
   assert.deepEqual(await readFile(file), blob)
   assert.equal((await readdir(r.dir)).filter(name => name.includes('.preserved-')).length, 0)
+  service.close()
+})
+/** A signed-in desk whose app closed, to be opened again over another pretend keystore. */
+async function savedSignIn() {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  const file = accountSecretsFile(r.dir, 'https://cloud.example.com')
+  const reopen = (storage: typeof cipher | undefined, fetch: typeof globalThis.fetch = async () => { assert.fail('no account request over a file that does not open') }) =>
+    new HarnessDeskAccount({ state: r.state, cipher: storage, cloudUrl: 'https://cloud.example.com', now: () => 1_000_000, fetch, openExternal: async () => {}, changed: () => {} })
+  return { ...r, file, blob: await readFile(file), reopen }
+}
+const signInLost = 'This sign-in can no longer be read. Open Settings › Account to sign in again. The old file is kept.'
+const storageClosed = 'Your encrypted account could not be opened. The saved file was kept; restore access to secure storage before signing in again.'
+test('a sign-in sealed with an older key says it can no longer be read and leads to Settings › Account', async () => {
+  const r = await savedSignIn()
+  const words: string[] = []
+  const newer = keystoreWith(randomBytes(32))
+  const service = r.reopen({ ...newer, encrypt(text: string) { words.push(text); return newer.encrypt(text) } }, r.request)
+  const before = await readdir(r.dir)
+  for (let read = 0; read < 2; read++) {
+    const status = await service.status()
+    assert.equal(status.status, 'signedOut'); assert.equal(status.held, true)
+    assert.equal(status.error, signInLost)
+    assert.equal(status.recoverableStorage, true)
+  }
+  await assert.rejects(service.signIn(), (error: Error) => error.message === signInLost)
+  // Nothing is set aside, and nothing written, until the person presses.
+  assert.deepEqual(await readdir(r.dir), before)
+  assert.deepEqual(await readFile(r.file), r.blob)
+  // The store was asked with one fixed word, which is in no file.
+  assert.equal(new Set(words).size, 1)
+  for (const name of before) assert.ok(!(await readFile(join(r.dir, name))).includes(words[0]!), name)
+  await service.recoverStorage()
+  const kept = (await readdir(r.dir)).find(name => name.includes('.preserved-'))!
+  assert.deepEqual(await readFile(join(r.dir, kept)), r.blob)
+  assert.equal((await service.signIn()).status, 'pending')
+  service.close()
+})
+const refuse = (): never => { throw new Error('refused') }
+for (const [name, storage] of [
+  ['a locked keychain', { ...cipher, encrypt: refuse, decrypt: refuse }],
+  ['a store that is not there', undefined],
+  ['a store that seals and opens nothing', { ...cipher, decrypt: refuse }],
+  ['a store that gives back another word', { ...cipher, decrypt: (blob: Buffer) => blob.length > 100 ? refuse() : 'another word' }],
+] as const) {
+  test(`${name} keeps the words about secure storage and offers nothing to set aside`, async () => {
+    const r = await savedSignIn()
+    const service = r.reopen(storage)
+    const status = await service.status()
+    assert.equal(status.error, storageClosed); assert.equal(status.recoverableStorage, undefined); assert.equal(status.held, true)
+    await assert.rejects(service.recoverStorage())
+    assert.deepEqual(await readFile(r.file), r.blob)
+    service.close()
+  })
+}
+test('a store that hung before it refused is not asked a second question', async () => {
+  const r = await savedSignIn()
+  let asked = 0
+  const service = r.reopen({ ...cipher, encrypt(text: string) { asked++; return cipher.encrypt(text) },
+    decrypt() { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600); return refuse() } })
+  assert.equal((await service.status()).error, storageClosed)
+  assert.equal(asked, 0)
+  service.close()
+})
+test('a keychain unlocked right after it refused opens the sign-in instead of calling it lost', async () => {
+  const r = await savedSignIn()
+  let refusals = 1
+  const service = r.reopen({ ...cipher, decrypt(blob: Buffer) { if (refusals-- > 0) refuse(); return cipher.decrypt(blob) } }, r.request)
+  assert.equal((await service.status()).status, 'signedIn')
+  assert.deepEqual((await readdir(r.dir)).filter(name => name.includes('.preserved-')), [])
   service.close()
 })
 test('a file that becomes readable after recovery was offered is never moved', async () => {

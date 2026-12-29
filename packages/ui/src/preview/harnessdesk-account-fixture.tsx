@@ -44,7 +44,7 @@ export const HarnessDeskAccountPreview = () => {
       ],
       ...(pending ? { pending: { userCode: 'ABCD-EFGH', verifyUrl: `https://${stage === 'pending-staging' ? 'staging.example.com' : 'app.harnessdesk.app'}/link#code=ABCD-EFGH`, expiresAt: Math.floor(Date.now() / 1000) + 600, ...(stage === 'pending-no-browser' ? { openFailed: true } : {}) } }
         : stage === 'signed-out' || stage === 'settings-unreadable' ? {} : { signInGeneration: 'preview-sign-in', account: { id: 'jane', name: 'Jane Doe', nickname: 'Jane at work', email: 'jane@example.com', pictureUrl: null } }),
-      ...(stage === 'settings-unreadable' ? { held: true as const, recoverableStorage: true as const, error: 'The saved account file cannot be read on this computer. It was kept.' } : {}),
+      ...(stage === 'settings-unreadable' ? { held: true as const, recoverableStorage: true as const, error: 'This sign-in can no longer be read. Open Settings › Account to sign in again. The old file is kept.' } : {}),
       ...(stage === 'settings-offline' ? { error: 'Your account is unavailable. Retrying when connected.' } : {}),
     }
     const mobile = params.get('feature-mobile')

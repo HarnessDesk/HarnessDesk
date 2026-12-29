@@ -13024,3 +13024,13 @@ A request for approval comes up by itself, above the box a person is typing in o
 - **Declining and Cancel wait like allowing.** They answer too, and so do a question's choices. What only opens something to read or a question of its own does not answer and does not wait.
 - **What it costs.** An answer that keeps moving takes no press until it holds still: the Lead's result card in its thread, while something under it is still arriving. A card that holds still beside or below streaming words is not held up. The cards are looked at ten times a second; ten of them measured about 3 ms of work a second and no extra layout.
 - **Not covered:** the Lead's quick replies, and composer lines that are not one of the questions above (taking a chat over or handing it back, for one).
+
+## A keystore that is open is not asked to be unlocked — 2026-12-28
+
+A person's keychain worked, but its item had been made anew after the desk saved their sign-in and Dex's key. Neither opens again, and both messages sent them to unlock or restore a store that was open.
+
+- **The store is asked, not guessed at.** When a saved blob does not open, the desk has the store seal one fixed word and open it again (`openSealed`, `credentials.ts`). If the word comes back, the store is open and only the old blob is lost to it. The blob is tried once more first, since the store may have been unlocked in between: calling a good key lost would have the person replace it.
+- **The account says that sign-in can no longer be read and names Settings › Account**, where **Set aside and sign in…** is. The sentence also shows in the sidebar, which had no way on. Nothing is set aside before the press.
+- **Anything less than the word coming back keeps the old sentence**: a locked keychain, no store, one that seals and does not open, one that gives back something else.
+- **A slow store gets no second question.** The keystore is asked synchronously, so a waiting answer cannot be cut short. One that took half a second to refuse is waiting for a prompt or a bus, and asking again would wait as long again. It reads as locked, and the next read asks afresh.
+- **Rejected:** Electron's asynchronous availability question as the test. It says yes once it has started, whether or not it holds a key.
