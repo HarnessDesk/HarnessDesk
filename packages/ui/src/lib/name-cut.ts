@@ -3,9 +3,10 @@
  *
  * A list is scanned by its names' beginnings, so a long name ends in an
  * ellipsis after its last whole word that fits. Where that would leave two
- * names reading the same, the words they share give way instead and the part
- * that differs stays: `Checkout summary on … upright` beside
- * `Checkout summary on … sideways`.
+ * names reading the same, the words between their beginning and the part that
+ * differs give way: `Checkout summary on … upright` beside
+ * `Checkout summary on … sideways`. The beginning itself stays, so a row still
+ * says what it is.
  */
 const words = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null
 const letters = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null
@@ -43,34 +44,82 @@ const last = (count: number, fits: (step: number) => boolean): number => {
 /** What is left before a cut, with nothing hanging in front of the ellipsis. */
 const trimmed = (text: string): string => text.replace(/[\s,;:.·–—-]+$/u, '')
 
+/** Every beginning of a text that stops before one of its words, shortest first. */
+const beginnings = (text: string): readonly string[] => {
+  const read = text.slice(0, READ)
+  return starts(read).slice(1).map((end) => trimmed(read.slice(0, end))).filter(Boolean)
+}
+
 /** The longest beginning, a whole word at a time, that `fits`; null when not one word does. */
 const beginning = (text: string, fits: (part: string) => boolean): string | null => {
-  const read = text.slice(0, READ)
-  const parts = starts(read).slice(1).map((end) => trimmed(read.slice(0, end))).filter(Boolean)
+  const parts = beginnings(text)
   return parts[last(parts.length, (step) => fits(parts[step]!))] ?? null
+}
+
+const graphemes = (text: string): readonly string[] => letters ? Array.from(letters.segment(text), (part) => part.segment) : Array.from(text)
+
+/** A beginning shorter than this, "A" or "The", does not say what a row is. */
+const SAYS = 4
+/** The fewest letters of a word worth showing of it. */
+const TELLS = 2
+
+/**
+ * The beginning of a name, then where it differs from another, from `differs`
+ * on. The first words always stay. Null when there is no room for them and
+ * enough of the difference to tell it by.
+ */
+const toldApart = (name: string, differs: number, fits: (text: string) => boolean): string | null => {
+  const shared = name.slice(0, differs), rest = name.slice(differs)
+  const all = trimmed(shared)
+  const heads = beginnings(shared).filter((head) => head !== all)
+  // Past the last head stands the whole shared part, with nothing left out after it.
+  const whole = heads.length
+  const draw = (head: number, tail: string): string => head < whole ? `${heads[head]} … ${tail}` : `${shared}${tail}`
+  const says = heads.findIndex((head) => head.length >= SAYS)
+  const least = says < 0 ? whole : says
+  /** The most of the beginning that fits before `tail`; null when the least of it does not. */
+  const before = (tail: string): number | null => {
+    if (shared.length <= READ && fits(draw(whole, tail))) return whole
+    const more = last(whole - least, (step) => fits(draw(least + step, tail)))
+    return more < 0 ? null : least + more
+  }
+  if (rest.length <= READ) {
+    const head = before(rest)
+    if (head !== null) return draw(head, rest)
+  }
+  const tails = beginnings(rest)
+  const word = tails[0] ?? (rest.length <= READ ? rest : null)
+  const wordTail = word === null ? null : word === rest ? rest : `${word}…`
+  const head = wordTail === null ? null : before(wordTail)
+  if (head !== null) {
+    // One whole word of the difference, then the beginning, then more of the difference.
+    const more = last(tails.length, (step) => fits(draw(head, `${tails[step]}…`)))
+    return draw(head, more < 0 ? wordTail! : `${tails[more]}…`)
+  }
+  // Not one whole word of it fits: cutting into it is the only way left to show it.
+  const parts = graphemes((tails[0] ?? rest).slice(0, READ))
+  const part = (step: number): string => `${parts.slice(0, TELLS + step).join('')}…`
+  const short = least < whole || shared.length <= READ
+  const more = short ? last(parts.length - TELLS + 1, (step) => fits(draw(least, part(step)))) : -1
+  return more < 0 ? null : draw(least, part(more))
 }
 
 /**
  * A name as it is drawn in `width`. `differs` is where it stops being the same
- * as another name in its list (`whereNamesDiffer`), 0 when none starts like it.
+ * as another name in its list (`whereNamesDiffer`), 0 when none starts like it:
+ * that one is cut only at its end.
  */
 export const cutName = (name: string, width: number, measure: (text: string) => number, differs = 0): string => {
   const fits = (text: string): boolean => measure(text) <= width
   if (name.length <= READ && fits(name)) return name
   const plain = beginning(name, (part) => fits(`${part}…`))
   if (differs > 0 && (plain?.length ?? 0) <= differs) {
-    const rest = name.slice(differs)
-    if (rest.length <= READ && fits(`… ${rest}`)) {
-      const head = beginning(name.slice(0, differs), (part) => fits(`${part} … ${rest}`))
-      return head ? `${head} … ${rest}` : `… ${rest}`
-    }
-    const part = beginning(rest, (one) => fits(`… ${one}…`))
-    if (part) return `… ${part}…`
+    const told = toldApart(name, differs, fits)
+    if (told) return told
   }
   if (plain) return `${plain}…`
   // One word wider than the row: the only cut there is runs through it, between its letters.
-  const read = name.slice(0, READ)
-  const parts = letters ? Array.from(letters.segment(read), (part) => part.segment) : Array.from(read)
+  const parts = graphemes(name.slice(0, READ))
   return `${parts.slice(0, last(parts.length, (step) => fits(`${parts.slice(0, step + 1).join('')}…`)) + 1).join('')}…`
 }
 

@@ -320,15 +320,25 @@ beginning of a name even where the beginning already told the two apart.
 `NameTruncate` measures instead, as `MiddleTruncate` does for a path. It keeps
 the whole words that fit. `whereNamesDiffer` says where a name stops being like
 the one most like it in the list; only when a cut would hide that point do the
-shared words give way, and what room is left goes back to the beginning. The
-text in the row stays the whole name, with the cut drawn over it, so a search
+shared words give way. The text in the row stays the whole name, with the cut drawn over it, so a search
 and a screen reader are not given half a title. The cut has the name's own
 direction, so a right-to-left name ends in its ellipsis on the left. No more
 than the first 300 characters are split or measured: no row shows more, and a
 pasted prompt can be a title.
 
-**The rule:** a cut falls between words, and never on what tells two names in
-one list apart.
+The first drawing of this gave up the beginning when not even one shared word
+fitted beside the difference, and a sidebar read `… removal safety` and `…
+deletion review`: what set the rows apart, and nothing to say what they were. So
+the beginning stays at every width, at least its first word (two, where the
+first is as short as "The"). After it comes the first word that differs, then as
+much more of the beginning as fits, then more of the difference. Where not one
+whole word of the difference fits, it is cut into, from two letters up: the only
+other choice is two rows that read the same. With less room than that the name
+is cut at its end, as a name no other resembles always is.
+
+**The rule:** a row keeps its beginning, and shows what tells it from its
+neighbour as far as the room allows. A cut falls between words while a whole
+word can do that.
 
 ---
 

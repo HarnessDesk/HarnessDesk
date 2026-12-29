@@ -6018,14 +6018,18 @@ export class AppStore {
       }
       if (worktree !== undefined && workspace) {
         const attemptedPlace = this.#snapshot.draftPlace
-        const created = await step(() => this.transport.request('worktree/create', {
+        // A worktree Run setup is making for this draft is the one to start
+        // in: asking for the name again would cut a second one beside it. It
+        // is the setup's, so a stopped start does not take it away.
+        const setupMakes = start?.page.checkout
+        const created = await step(setupMakes ?? (() => this.transport.request('worktree/create', {
           root: workspace,
           ...(expectedFolder ? { expectedFolder } : {}),
           name: worktree!,
           ...(options.base ? { base: options.base } : {}),
           ...(fromDefault ? { fromDefault: true } : {}),
           ...named,
-        }), (tree) => ({ worktree: tree.path })).catch((error: unknown) => {
+        })), setupMakes ? undefined : (tree) => ({ worktree: tree.path })).catch((error: unknown) => {
           // Failed allocation made no usable checkout. Restore only this
           // automatic choice; a newer or explicitly armed place belongs to
           // the person. Successful allocations still survive runtime refusal.
@@ -6587,10 +6591,13 @@ export class AppStore {
     if (snapshot.draftsStarting.has(id)) return null
     const runtime = snapshot.activeRuntime ?? undefined
     const picks = (runtime && this.#draftPicks.get(runtime)) || []
+    // Taken at the press: the setup may be over by the time this start needs its worktree.
+    const setup = this.#worktreeSetupOpening
     const start = new FirstStart({ pane, id, draftKey: newSessionDraftKey(snapshot), navigation: this.#navigationEpoch, runtime,
       routeId: snapshot.draftRouteId, ...this.#composerApprovals(),
       place: { draftPlace: snapshot.draftPlace, draftHandoff: snapshot.draftHandoff, workspace: snapshot.workspace },
-      values: runtime ? this.#pickedDraftValues(runtime) : {}, options: snapshot.draftOptions ?? [], picks })
+      values: runtime ? this.#pickedDraftValues(runtime) : {}, options: snapshot.draftOptions ?? [], picks,
+      ...(setup && setup.place === snapshot.draftPlace ? { checkout: setup.checkout } : {}) })
     for (const pick of picks) pick.start = start
     // The page goes back to the choice made on it, unless the person has made another since.
     start.onStop(() => {
@@ -9519,7 +9526,7 @@ export class AppStore {
    * starts its own setup rather than waiting for one the navigation has
    * already made moot (#2560).
    */
-  #worktreeSetupOpening: { readonly place: DraftPlace | null; readonly navigation: number; readonly runtime: RuntimeId | null; readonly done: Promise<boolean> } | null = null
+  #worktreeSetupOpening: { readonly place: DraftPlace | null; readonly navigation: number; readonly runtime: RuntimeId | null; readonly done: Promise<boolean>; readonly checkout: () => Promise<Worktree> } | null = null
 
   /** Explicit setup is the one draft action that creates its checkout before Send. */
   runWorktreeSetup(command: string): Promise<boolean> {
@@ -9530,12 +9537,16 @@ export class AppStore {
     const automatic = this.#snapshot.draftPlace === null && !this.#snapshot.draftHandoff?.cwd && canIsolateDraft(this.#snapshot.workspace)
     const place = automatic ? this.#armAutomaticWorktree(this.#snapshot.workspace!.path) : this.#snapshot.draftPlace
     if (place?.kind !== 'worktree') return Promise.resolve(false)
+    const make = async (): Promise<Worktree> => {
+      const expectedFolder = workspaceFolderAt(this.#snapshot.workspace, place.root)
+      return this.transport.request('worktree/create', { root: expectedFolder?.path ?? place.root, name: place.name,
+        ...(expectedFolder ? { expectedFolder } : {}),
+        ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) })
+    }
+    const made = make()
     const run = async (): Promise<boolean> => {
       try {
-        const expectedFolder = workspaceFolderAt(this.#snapshot.workspace, place.root)
-        const created = await this.transport.request('worktree/create', { root: expectedFolder?.path ?? place.root, name: place.name,
-          ...(expectedFolder ? { expectedFolder } : {}),
-          ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) })
+        const created = await made
         void this.loadWorktrees()
         // Allocation belongs to the click, but a newer draft or runtime must
         // not inherit its command or be repointed by its late answer.
@@ -9549,7 +9560,8 @@ export class AppStore {
       } catch (error) { this.resultNotice('error', describe(error)); return false }
     }
     // Keyed by the place it cuts, which the automatic case has just armed as the draft's.
-    const entry = { place, navigation, runtime, done: run() }
+    const done = run()
+    const entry = { place, navigation, runtime, done, checkout: () => done.then(() => made) }
     this.#worktreeSetupOpening = entry
     void entry.done.finally(() => { if (this.#worktreeSetupOpening === entry) this.#worktreeSetupOpening = null })
     return entry.done
