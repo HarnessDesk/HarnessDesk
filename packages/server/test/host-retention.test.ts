@@ -899,6 +899,12 @@ test('a verified transcript import invalidates the current Host cache watermark'
   assert.deepEqual(reconciled.session.turns, host.registry.get(created.runtime, created.id)!.session.turns)
 })
 
+/** An unsaved body with a row the held view lacks. Only then is a replay that disagrees set aside, and the saving with it. */
+const holdsMoreUnsaved = (t: import('node:test').TestContext, record: { readonly session: Session }): void => {
+  t.mock.method(TranscriptStore.prototype, 'pendingBodies', () => [record.session, { ...record.session, turns: [...record.session.turns,
+    { id: turnId('elsewhere'), status: 'completed' as const, items: [{ id: itemId('elsewhere'), type: 'assistantMessage' as const, text: 'held nowhere else' }] }] }])
+}
+
 test('a stale session-started replay cannot replace an unsaved equal-count item', async t => {
   const root = tempDir('hd-retention-pending-same-item-')
   const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')), builtinAgents: root, catalogRefreshMs: 0 })
@@ -922,6 +928,7 @@ test('a stale session-started replay cannot replace an unsaved equal-count item'
   runtime.emit({ type: 'item/completed', sessionId: created.id, turnId: turn.id,
     item: { id: itemId('one'), type: 'assistantMessage', text: 'unsaved newer text' } })
   const record = host.registry.get(created.runtime, created.id)!
+  holdsMoreUnsaved(t, record)
   const stale: Session = { ...record.session, turns: [{ ...record.session.turns[0]!,
     items: [{ id: itemId('one'), type: 'assistantMessage', text: 'stale replay' }] }] }
   runtime.emit({ type: 'session/started', session: stale })
@@ -969,6 +976,7 @@ test('explicit deletion clears quarantined activity without lending it to a late
   runtime.emit({ type: 'item/completed', sessionId: created.id, turnId: turn.id,
     item: { id: itemId('one'), type: 'assistantMessage', text: 'unsaved' } })
   const record = host.registry.get(created.runtime, created.id)!
+  holdsMoreUnsaved(t, record)
   runtime.emit({ type: 'session/started', session: { ...record.session, turns: [{ ...record.session.turns[0]!,
     items: [{ id: itemId('one'), type: 'assistantMessage', text: 'conflict' }] }] } })
   assert.equal(record.transcriptIncomplete, true)
@@ -997,6 +1005,7 @@ for (const stage of ['start', 'close', 'remember'] as const) {
       runtime.emit({ type: 'item/completed', sessionId: created.id, turnId: turn.id,
         item: { id: itemId('one'), type: 'assistantMessage', text: 'unsaved' } })
       const record = host.registry.get(created.runtime, created.id)!, live = record.live!
+      holdsMoreUnsaved(t, record)
       const stale: Session = { ...record.session, turns: [{ ...record.session.turns[0]!,
         items: [{ id: itemId('one'), type: 'assistantMessage', text: 'conflicting replay' }] }] }
       const close = live.close.bind(live)
@@ -1044,6 +1053,7 @@ test('deletion does not discard a new authority epoch that arrives during the de
   runtime.emit({ type: 'item/completed', sessionId: created.id, turnId: turn.id,
     item: { id: itemId('one'), type: 'assistantMessage', text: 'unsaved' } })
   const record = host.registry.get(created.runtime, created.id)!
+  holdsMoreUnsaved(t, record)
   runtime.emit({ type: 'session/started', session: { ...record.session, turns: [{ ...record.session.turns[0]!,
     items: [{ id: itemId('one'), type: 'assistantMessage', text: 'conflict' }] }] } })
   const remove = runtime.deleteSession.bind(runtime)

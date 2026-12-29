@@ -8,7 +8,7 @@ import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { TranscriptDatabase } from '../src/transcript-database.js'
 import { TranscriptStore } from '../src/transcripts.js'
-import { adoptNativeReplay, replayCoversPeople } from '../src/adopt-replay.js'
+import { adoptNativeReplay, HISTORY_DIFFERS, replayCoversPeople } from '../src/adopt-replay.js'
 import { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 
@@ -102,17 +102,20 @@ test('an unreconcilable complete replay is adopted as the body and saved', async
   assert.deepEqual(words(storedTurns(dir, runtime, created.id)), adoptedWords, 'saved through the transcript store')
 })
 
-test('the same replay from a runtime without a complete replay is still quarantined', async t => {
+test('the same replay from a runtime without a complete replay leaves the desk\'s copy, which goes on being saved', async t => {
   const dir = await scratch(t, 'lossy')
   const runtime = makeRuntime(false), host = await makeHost(t, dir, runtime)
   const { created, held, flush } = await heldConversation(t, host, runtime, dir)
   runtime.emit({ type: 'session/started', session: { ...created, itemsLoaded: true, turns: native() } })
-  assert.equal(held.transcriptIncomplete, true, 'quarantined, as before')
-  assert.deepEqual(words(held.session.turns), savedWords)
+  const shown = [...savedWords, `notice: ${HISTORY_DIFFERS.message}`]
+  assert.equal(held.transcriptIncomplete, false)
+  assert.deepEqual(words(held.session.turns), shown)
+  runtime.emit({ type: 'session/started', session: { ...created, itemsLoaded: true, turns: native() } })
+  assert.deepEqual(words(held.session.turns), shown, 'said once')
   const read = await host.call('session/read', { runtime: runtime.info.id, sessionId: created.id }) as Session
-  assert.equal(read.historyPending, true)
+  assert.notEqual(read.historyPending, true)
   await flush()
-  assert.deepEqual(words(storedTurns(dir, runtime, created.id)), savedWords)
+  assert.deepEqual(words(storedTurns(dir, runtime, created.id)), shown)
 })
 
 test('a complete replay is never adopted mid-turn, and is once the turn ends', async t => {
@@ -123,14 +126,14 @@ test('a complete replay is never adopted mid-turn, and is once the turn ends', a
   runtime.emit({ type: 'turn/started', sessionId: created.id, turn: running })
   assert.equal(held.running.has(turnId('three')), true)
   runtime.emit({ type: 'session/started', session: { ...created, itemsLoaded: true, turns: native() } })
-  assert.equal(held.transcriptIncomplete, true, 'today\'s protection holds while the turn runs')
+  assert.equal(held.transcriptIncomplete, false, 'and the turn goes on being saved')
   assert.deepEqual(words(held.session.turns), [...savedWords, 'third ask'])
   runtime.emit({ type: 'item/completed', sessionId: created.id, turnId: running.id, item: answer('a3', 'third answer') })
   runtime.emit({ type: 'turn/completed', sessionId: created.id, turn: { ...running, status: 'completed', items: [ask('u3', 'third ask'), answer('a3', 'third answer')] } })
   assert.equal(held.running.size, 0)
-  // The quarantined conversation's next full replay is adopted and released.
+  // The next full replay is adopted.
   runtime.emit({ type: 'session/started', session: { ...created, itemsLoaded: true, turns: native() } })
-  assert.equal(held.transcriptIncomplete, false, 'released from quarantine')
+  assert.equal(held.transcriptIncomplete, false)
   assert.deepEqual(words(held.session.turns), adoptedWords)
   const read = await host.call('session/read', { runtime: runtime.info.id, sessionId: created.id }) as Session
   assert.notEqual(read.historyPending, true)
@@ -139,14 +142,16 @@ test('a complete replay is never adopted mid-turn, and is once the turn ends', a
   assert.deepEqual(words(storedTurns(dir, runtime, created.id)), adoptedWords)
 })
 
-test('a complete replay missing an ask the desk holds is not adopted', async t => {
+test('a complete replay missing an ask the desk holds is adopted around it', async t => {
   const dir = await scratch(t, 'missing')
   const runtime = makeRuntime(true), host = await makeHost(t, dir, runtime)
-  const { created, held } = await heldConversation(t, host, runtime, dir)
+  const { created, held, flush } = await heldConversation(t, host, runtime, dir)
   const thinner = native().filter(one => one.id !== turnId('native-2'))
   runtime.emit({ type: 'session/started', session: { ...created, itemsLoaded: true, turns: thinner } })
-  assert.equal(held.transcriptIncomplete, true, 'a person message only the desk holds keeps the quarantine')
-  assert.deepEqual(words(held.session.turns), savedWords)
+  assert.equal(held.transcriptIncomplete, false)
+  assert.deepEqual(words(held.session.turns), adoptedWords)
+  await flush()
+  assert.deepEqual(words(storedTurns(dir, runtime, created.id)), adoptedWords)
 })
 
 for (const announces of [true, false]) test(`a retained body older than the agent's record reopens with the record after a restart (${announces ? 'announced' : 'silent'} read)`, async t => {
@@ -199,7 +204,12 @@ test('host-only rows keep their place, and a row with none is kept at the end', 
     ['n1', ['carry', 'n-u1', 'n-a1', 'after-1', 'orphan-note']],
     ['n2', ['n-u2']],
   ])
-  assert.equal(adoptNativeReplay({ ...read, turns: [turn('n2', [ask('n-u2', 'next ask')])] }, { turns: held }), null, 'a missing ask refuses adoption')
+  const without = adoptNativeReplay({ ...read, turns: [turn('n2', [ask('n-u2', 'next ask')])] }, { turns: held })
+  assert.deepEqual(without?.turns.map(one => [String(one.id), one.items.map(item => String(item.id))]), [
+    ['notice:start', ['before-all']],
+    ['one', ['carry', 'u1', 'a1', 'after-1']],
+    ['n2', ['n-u2', 'orphan-note']],
+  ], 'an ask it lacks keeps its turn')
 })
 
 test('an ask is the same ask when the replay counts a stop as a turn and hands its context back beside the words', () => {
@@ -225,7 +235,8 @@ test('an ask is the same ask when the replay counts a stop as a turn and hands i
   const resumed = adopted.turns[2]!.items[0]!
   assert.ok(resumed.type === 'userMessage' && sent.type === 'userMessage')
   assert.deepEqual([resumed.id, resumed.content, resumed.context], [itemId('turn-3-user'), sent.content, undefined], 'what the desk sent is kept as it was sent')
-  assert.equal(adoptNativeReplay(replay('Good job'), { turns: held }), null, 'other words are still another ask')
+  const other = words(adoptNativeReplay(replay('Good job'), { turns: held })!.turns)
+  assert.ok(other.some(text => text.includes('Good job')) && other.some(text => text.includes('Good work')), 'other words are still another ask, and both stay')
 })
 
 test('an ask saved with its spacing closed up is the ask the agent has as it was typed', () => {
@@ -305,13 +316,14 @@ test('an ask that opens like an agent\'s summary is not taken for one the replay
   const named: AgentItem = { id: itemId('named'), type: 'notice', text: COMPACTION_NOTICE }
   const read = (...first: AgentItem[]): Session => ({ ...base, turns: [turn('turn-1', [...first, ask('turn-1-user', 'Which file changed?'), answer('n1', 'None.')])] })
   const held = (...first: AgentItem[]) => [turn('turn-1', [...first, ask('turn-1-user', typed), answer('a1', 'They agree.')])]
-  assert.equal(adoptNativeReplay(read(), { turns: held() }), null)
+  const keeps = (record: Session, desk: { turns: Turn[] }) => words(adoptNativeReplay(record, desk)!.turns).includes(typed)
+  assert.ok(keeps(read(), { turns: held() }))
   assert.equal(replayCoversPeople(read(), [{ turns: [] }], [ask('turn-1-user', typed)]), false)
-  assert.equal(adoptNativeReplay(read(named), { turns: held(named) }), null, 'the desk has that one already')
+  assert.ok(keeps(read(named), { turns: held(named) }), 'the desk has that one already')
   const later = (...items: AgentItem[]): Session => ({ ...base, turns: [turn('turn-2', [...items, ask('turn-2-user', 'Keep working.'), answer('n2', 'Working.'), { ...named, id: itemId('later') }])] })
   const both = (...first: AgentItem[]) => ({ turns: [...held(...first), turn('turn-2', [ask('turn-2-user', 'Keep working.'), answer('a2', 'Working.')])] })
-  assert.equal(adoptNativeReplay(later(), both()), null, 'one the replay names after the next ask stands for something else')
-  assert.equal(adoptNativeReplay(later(named), both(named)), null, 'also beside one the desk has')
+  assert.ok(keeps(later(), both()), 'one the replay names after the next ask stands for something else')
+  assert.ok(keeps(later(named), both(named)), 'also beside one the desk has')
   assert.ok(adoptNativeReplay({ ...base, turns: [turn('turn-1', [ask('turn-1-user', typed), answer('n1', 'They agree.')])] }, { turns: held() }), 'and is itself where the replay has it')
 })
 

@@ -2313,13 +2313,32 @@ that ask; a host-made notice turn stays a turn of its own after the ask it
 followed; a row with no ask to place it by goes at the end of the body. Turns
 are matched by the person message's words, never by turn or item ID, which a
 replay may renumber. Saved work the replay does not carry (a command, reasoning)
-is not kept: the agent's record is the authority.
+is not kept where the replay has an answer of its own to that ask: the agent's
+record is the authority. Under an ask the replay has nothing for, it stays.
 
-Two limits keep it safe. Nothing is adopted while a turn runs; today's
-protection holds, and the next full replay after the turn ends is adopted. And
-a replay that is missing any person message the desk holds, in the held view, an
-unsaved body or the quarantine's capture, is not adopted at all; that conflict is
-quarantined as before.
+Nothing is adopted while a turn runs: the next full replay after the turn ends
+is.
+
+**A chat the two tell differently goes on being saved (2026-12-28).** Until then
+a replay that lacked one message the desk held, or any conflict in a runtime
+without a complete replay, set the conversation aside: it was shown, but what was
+written from then on was in memory only and the next restart lost it. Now:
+
+- **A complete replay is joined with the desk's copy.** Asks are paired in order,
+  as many as can be, and of asks in the same words the one with the same work
+  after it. An ask only the desk holds stays a turn of its own where it was, with
+  what followed it. An ask told in two ways is one ask when the agent ran the same
+  step for it, when only marks, quotes or spacing differ, or when the same long
+  answer follows; the desk's words are the ones kept. An ID the replay uses for
+  another row is given up by the desk's. Joining a second time changes nothing.
+- **It is joined also where nothing disagrees** but the replay is the thinner
+  one: a message that never reached the agent used to vanish on a reopen.
+- **In any other runtime the desk's copy stays the body** and goes on being
+  saved, and so it does during a turn. The chat says once, in a line of its own,
+  that the agent's own history of it is different. Neither record is changed to
+  make them agree.
+- **Set aside is the last resort**, only where an unsaved copy holds a row that
+  neither the shown body nor the replay has.
 
 **What counts as the same message (2026-12-28).** A copy that is set aside no
 longer saves new turns, so a message that both records hold must never look
