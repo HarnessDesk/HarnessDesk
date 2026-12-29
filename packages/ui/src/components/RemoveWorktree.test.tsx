@@ -224,7 +224,7 @@ it('does not promise that a file somebody put into a build folder comes back', a
 })
 
 it('calls nothing rebuildable when the computer did not tell', async () => {
-  await ignoredHere({ ignored: ['.env', 'node_modules/', 'uploads/'], ignoredCount: 3 })
+  await ignoredHere({ ignored: ['.env', 'node_modules/', 'uploads/'], ignoredCount: 3, rebuildableCount: 1 })
   const text = document.body.textContent ?? ''
   expect(text).toContain('.env, node_modules/, uploads/ are not in git')
   expect(text).toContain('could not tell')

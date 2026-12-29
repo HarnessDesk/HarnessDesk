@@ -43,7 +43,7 @@ export const splitIgnored = (changes: WorktreeChanges) => {
   const gone = [...changes.ownInside ?? [], ...changes.ignored.filter((entry) => !known.has(entry))]
   const rebuildable = changes.ignored.filter((entry) => known.has(entry))
   // The lists are cut, the counts are not.
-  const rebuildableCount = changes.rebuildableCount ?? rebuildable.length
+  const rebuildableCount = told ? changes.rebuildableCount ?? rebuildable.length : 0
   const goneCount = changes.ignoredCount - rebuildableCount + (changes.ownInsideCount ?? changes.ownInside?.length ?? 0)
   return { gone, goneCount, rebuildable, rebuildableCount, told, beyond: goneCount + rebuildableCount - gone.length - rebuildable.length }
 }
