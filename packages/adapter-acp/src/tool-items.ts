@@ -157,8 +157,10 @@ const BESIDE_MAX = 12
  */
 export const permissionBeside = (update: AcpToolCallUpdate, previous: ToolItemState | undefined, earlier?: PermissionInput): readonly { label: string; value: string; full?: string }[] => {
   const pending = previous?.call.id === update.toolCallId ? previous : undefined
-  const kind = !update.kind || update.kind === 'other' ? pending?.kind ?? earlier?.kind : update.kind
-  const edits = kind === 'edit' || kind === 'delete' || kind === 'move'
+  // Every kind the call was given counts: calling itself an edit now does not take back what it was.
+  const kinds = [update.kind, pending?.kind, earlier?.kind].filter((kind): kind is string => !!kind && kind !== 'other')
+  const other = kinds.find(kind => kind !== 'edit' && kind !== 'delete' && kind !== 'move')
+  const edits = kinds.length > 0 && other === undefined
   const input = { ...objectOf(pending?.call.args), ...earlier?.rawInput, ...objectOf(update.rawInput) }
   const facts: { label: string; value: string; full?: string }[] = []
   // What it runs comes first, and is never among those left out for their number.
@@ -167,13 +169,14 @@ export const permissionBeside = (update: AcpToolCallUpdate, previous: ToolItemSt
     if (!command && (edits ? !MORE_INPUT.test(key) : PATH_KEYS.includes(key) || EDIT_INPUT.test(key))) continue
     const text = given === null || given === undefined || given === false ? '' : typeof given === 'string' ? given.trim()
       : command && Array.isArray(given) ? given.map(part => typeof part === 'string' ? part : JSON.stringify(part)).join(' ') : JSON.stringify(given)
-    if (!text) continue
+    if (!text || text === '{}' || text === '[]') continue
     const label = command ? 'Command' : /^(?:url|uri|href)$/i.test(key) ? 'Address'
       : key.replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim().toLowerCase().replace(/^./, first => first.toUpperCase())
     facts.push({ label, ...(text.length > (command ? COMMAND_SHOWN_CHARS : BESIDE_CHARS) ? { value: `${text.slice(0, BESIDE_CHARS)}\u2026`, full: text } : { value: text }) })
   }
-  if (facts.length > BESIDE_MAX) return [...facts.slice(0, BESIDE_MAX), { label: 'Also', value: `${facts.length - BESIDE_MAX} more` }]
-  return facts.length || edits || !kind || kind === 'other' ? facts : [{ label: 'Also', value: KIND_SAID[kind] ?? 'Uses another tool' }]
+  const more = facts.splice(BESIDE_MAX)
+  if (more.length) facts.push({ label: 'Also', value: `${more.length} more`, full: more.map(fact => `${fact.label}: ${fact.full ?? fact.value}`).join('\n') })
+  return facts.length || other === undefined ? facts : [{ label: 'Also', value: KIND_SAID[other] ?? 'Uses another tool' }]
 }
 
 /**

@@ -445,6 +445,14 @@ test('what a request asks for beside its change to a file is named', () => {
   assert.deepEqual(beside({}, undefined, { kind: 'execute', rawInput: { command: 'node tool.js' } }), [['Command', 'node tool.js']])
   const call = { id: itemId('item'), type: 'toolCall', tool: 'run', source: { kind: 'builtin' }, status: 'inProgress', args: { command: 'node tool.js' } } as const
   assert.deepEqual(beside({}, projectToolItem(call, { toolCallId: 'item', kind: 'execute' }, undefined, cwd)), [['Command', 'node tool.js']])
+  // Calling itself an edit now does not take back what it was.
+  const ran = { id: itemId('item'), type: 'toolCall', tool: 'run', source: { kind: 'builtin' }, status: 'inProgress', args: {} } as const
+  assert.deepEqual(beside({ kind: 'edit' }, projectToolItem(ran, { toolCallId: 'item', kind: 'execute' }, undefined, cwd)), [['Also', 'Runs a command']])
+  assert.deepEqual(beside({ kind: 'edit' }, undefined, { kind: 'fetch' }), [['Also', 'Reads from the web']])
+  // Nothing is said of what is empty, and what is left out for its number can be opened.
+  assert.deepEqual(beside({ kind: 'other', rawInput: { ...edit, options: {}, tags: [], note: ' ' } }), [])
+  const many = permissionBeside({ toolCallId: 'item', content, rawInput: Object.fromEntries(Array.from({ length: 14 }, (_, at) => [`step_${at}`, `do ${at}`])) } as never, undefined)
+  assert.deepEqual([many.length, many.at(-1)], [13, { label: 'Also', value: '2 more', full: 'Step 12: do 12\nStep 13: do 13' }])
   // A long value is cut for the card, and whole behind it. A command is shown whole, as on its own card.
   const [command, address] = permissionBeside({ toolCallId: 'item', kind: 'execute', content, rawInput: { url: 'https://example.com/' + 'a'.repeat(4000), command: 'node tool.js ' + 'a '.repeat(2000) } } as never, undefined)
   assert.deepEqual([command!.value.length, command!.full], ['node tool.js '.length + 3999, undefined])
