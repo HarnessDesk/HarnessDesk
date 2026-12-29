@@ -74,13 +74,24 @@ const TYPED_CODE = new RegExp([
 ].join('|'), 'i')
 /** Who somebody signs in as, and the numbers of their cards, accounts and papers. */
 const TYPED_IDENTITY = new RegExp([
-  String.raw`\b(?:log[- ]?in|sign[- ]?in|user ?(?:name|id)|account (?:number|name|id)|e-?mail address|phone number)s?\b`,
+  String.raw`\b(?:user ?(?:name|id)|account (?:number|name|id)|e-?mail address|phone number)s?\b|\bnumbers? (?:of|on) (?:your|my|the|this|that) (?:[\w'-]+ ){0,2}(?:card|account|phone|passport|licen[cs]e)`,
+  // Signing in is as often a page of the program: it is the person's own only beside a word for that.
+  String.raw`\b(?:your|account)\b[^.?!\n]{0,40}\b(?:log[- ]?in|sign[- ]?in)\b|\b(?:log[- ]?in|sign[- ]?in)\b[^.?!\n]{0,40}\b(?:your|account)\b|[你您][的]?[^。？！?!\n]{0,10}登[录錄入]|登[录錄入](?:名|密)`,
   String.raw`\b(?:credit|debit|bank|payment|gift|id|insurance)[- ]?cards?\b|\bcard(?:holder| number| no\b| details| expiry)|\bcv[vc]2?\b|\biban\b|\brouting number|\bbank account|\bsocial security|\bssn\b|\bpassport|\btax (?:id|number)|\bdriv(?:er['\u2019]?s?|ing) licen[cs]e|\bdate of birth`,
-  String.raw`登[录錄入]|[帐帳账賬][号號户戶]|用[户戶]名|使用者名|[银銀]行卡|信用卡|卡[号號]|身[份分][证證]|ログイン|ユーザー名|カード番号|口座番号|로그인|아이디|카드 ?번호|계좌 ?번호`,
+  String.raw`[帐帳账賬][号號户戶]|用[户戶]名|使用者名|[银銀]行卡|信用卡|卡[号號]|身[份分][证證]|ログイン(?:名|ID)|ユーザー名|カード番号|口座番号|아이디|카드 ?번호|계좌 ?번호`,
   String.raw`\bidentifiant|\bnuméro de (?:carte|compte)|\bbenutzername|\bkartennummer|\bkontonummer|\bnúmero de (?:tarjeta|cuenta)|\bnombre de usuario|\bnúmero do cartão|\bnome de usuário`,
 ].join('|'), 'i')
-/** Only a number, however it is grouped: it can be a code whatever was asked. */
+/** Only a number, however it is grouped: from four digits on it can be a code whatever was asked. */
 const ONLY_DIGITS = /^[\s()+-]*\p{Nd}[\p{Nd}\s()+-]*$/u
+
+/** A question whose answer is a number of its own: a port, how many of something, an issue, a line. */
+const NUMBER_ASKED = /\b(?:ports?|how (?:many|much|long|often|big|large)|numbers? of|count|limit|maximum|minimum|issues?|tickets?|pull requests?|prs?|lines?)\b|端口|[多几幾]少?[个個行条條次秒天页頁]|[数數]量|(?<![银銀])行[号號]|ポート|いくつ|何[行個件]|포트|몇/i
+/** Longer than any such number: a card's or a phone's. */
+const NUMBER_DIGITS = 9
+const digitsMayBeCode = (typed: string, asked: string): boolean => {
+  const digits = ONLY_DIGITS.test(typed) ? typed.match(/\p{Nd}/gu)!.length : 0
+  return digits >= 4 && (digits > NUMBER_DIGITS || !NUMBER_ASKED.test(asked))
+}
 
 /**
  * What a question's step says of it. The choices are the agent's own words. What the person typed is theirs, and is
@@ -92,7 +103,7 @@ export const answeredQuestion = (ask: Approval, decision: ApprovalDecision, deci
   const asked = ask.questions.map(({ id, question, header, options, text }) => {
     const chosen = decision.type !== 'answers' ? [] : (decision.answers[id] ?? []).flatMap(one => options.find(option => option.id === one)?.label ?? [])
     const typed = decision.type === 'answers' && text ? decision.text?.[id]?.trim() : undefined
-    const secret = !!typed && ([question, header ?? '', id].some(words => [CREDENTIAL_WORD, TYPED_SECRET, TYPED_CODE, TYPED_IDENTITY].some(one => one.test(words))) || ONLY_DIGITS.test(typed) || hasSecret(typed))
+    const secret = !!typed && ([question, header ?? '', id].some(words => [CREDENTIAL_WORD, TYPED_SECRET, TYPED_CODE, TYPED_IDENTITY].some(one => one.test(words))) || digitsMayBeCode(typed, question) || hasSecret(typed))
     const words = [...chosen, ...typed && !secret ? [typed] : []]
     const answer = [words.length ? `You chose: ${scrubText(words.join(', '), ANSWER_SHOWN)}` : '', secret ? 'What you typed may hold a secret, so it is not shown.' : ''].filter(Boolean).join('\n')
     return { question: scrub(question, QUESTION_SHOWN) || 'A question', answer: answer || 'You gave no answer.' }
@@ -697,25 +708,31 @@ const insideProject = (path: string, cwd: string | null | undefined): boolean =>
  * The checkouts and chats kept in such a folder are projects of their own.
  */
 const AGENT_SETTINGS = /(?:^|\/)(?:\.(?:claude|codex|cursor|gemini|grok|opencode|agents?|harnessdesk|kimi|qwen|copilot|windsurf|continue|clinerules|cline|roo|kiro|amp|goose|junie|trae)(?:$|\/(?!(?:worktrees|chats)\/))|\.?mcp\.json$|\.claude\.json$|opencode\.jsonc?$|\.roomodes$|\.aider[^/]*$)/i
+/** Tools whose settings are a program of their own, by the name in front of `.config`. */
+const CONFIGURED_TOOL = 'astro|ava|babel|commitlint|craco|cypress|drizzle|electron|esbuild|eslint|farm|gatsby|jest|karma|lint-staged|metro|next|nuxt|playwright|postcss|prettier|prisma|react-router|release|remix|rolldown|rollup|rsbuild|rspack|semantic-release|size-limit|snowpack|stylelint|svelte|tailwind|tsdown|tsup|unocss|vite|vitest|vue|wdio|webpack'
+/** The build files whose name is one word, told from a file of that name by their capitals. */
+const BUILD_FILE = /(?:^|\/)(?:BUILD|WORKSPACE)$/
 /**
  * Files that run later, or that an agent follows later, though nobody asks again then: an editor's and a build server's
  * settings, hooks, a shell's start-up, a build's and a package's own files, and the instructions an agent reads.
  */
 const RUNS_LATER = new RegExp(`(?:^|/)(?:${[
   String.raw`\.(?:vscode|idea|zed|devcontainer|circleci|buildkite|gitlab|woodpecker|githooks|lefthook|yarn|cargo|mvn|gradle|bundle)/.*`,
-  String.raw`\.gitlab-ci[^/]*|\.(?:travis|drone|appveyor)\.ya?ml|(?:azure|bitbucket)-pipelines[^/]*|(?:appveyor|codemagic|cloudbuild|buildspec)\.ya?ml|jenkinsfile[^/]*`,
-  String.raw`\.?lefthook[^/]*|\.pre-commit-(?:config|hooks)\.yaml|\.huskyrc[^/]*|\.?lint-?staged[^/]*|\.git(?:attributes|modules|config)`,
+  String.raw`\.gitlab-ci[^/]*|\.(?:travis|drone|appveyor)\.ya?ml|(?:azure|bitbucket)-pipelines[^/]*\.ya?ml|(?:appveyor|codemagic|cloudbuild|buildspec)\.ya?ml|jenkinsfile(?:\.[^/]+)?`,
+  String.raw`\.?lefthook(?:-local)?\.(?:ya?ml|toml|jsonc?)|\.pre-commit-(?:config|hooks)\.yaml|\.huskyrc[^/]*|\.lintstagedrc[^/]*|\.git(?:attributes|modules|config)`,
   String.raw`(?:pre|post)-(?:commit|push|rebase|receive|merge|merge-commit|checkout|rewrite|update|applypatch|auto-gc)|(?:prepare-)?commit-msg|applypatch-msg`,
   String.raw`\.(?:ba|z|k|c|tc)?sh(?:rc|env)|\.(?:bash_|z)?(?:profile|login|logout)|\.bash_aliases|config\.fish|[^/]*profile\.ps1|\.(?:vim|input)rc|\.?mise\.toml|\.tool-versions`,
   String.raw`package\.json|(?:package-lock|npm-shrinkwrap)\.json|pnpm-(?:lock|workspace)\.yaml|\.pnpmfile\.c?js|yarn\.lock|\.yarnrc[^/]*|bunfig\.toml|bun\.lockb?|deno\.(?:jsonc?|lock)|(?:turbo|nx)\.json`,
-  String.raw`(?:gnu)?makefile|[^/]+\.mk|\.?justfile|[^/]+\.just|taskfile\.ya?ml|(?:docker|container)file[^/]*|[^/]+\.dockerfile|(?:docker-)?compose[^/]*\.ya?ml|procfile|vagrantfile|tiltfile`,
+  String.raw`(?:gnu)?makefile|[^/]+\.mk|\.?justfile|[^/]+\.just|taskfile\.ya?ml|(?:docker|container)file(?:\.[^/]+)?|[^/]+\.dockerfile|(?:docker-)?compose[^/]*\.ya?ml|procfile|vagrantfile|tiltfile`,
   String.raw`cargo\.(?:toml|lock)|build\.rs|go\.(?:mod|sum|work)|package\.swift|project\.pbxproj|mix\.exs|composer\.(?:json|lock)|flake\.(?:nix|lock)|(?:default|shell)\.nix`,
   String.raw`pyproject\.toml|setup\.(?:py|cfg)|(?:conftest|noxfile|sitecustomize)\.py|tox\.ini|requirements[^/]*\.txt|pipfile(?:\.lock)?|(?:uv|poetry)\.lock`,
   String.raw`[^/]+\.gradle(?:\.kts)?|gradle\.properties|gradlew(?:\.bat)?|mvnw(?:\.cmd)?|pom\.xml|build\.sbt|[^/]+\.(?:cs|fs|vb)proj|[^/]+\.(?:props|targets)`,
-  String.raw`gemfile(?:\.lock)?|rakefile|[^/]+\.gemspec|podfile|fastfile|brewfile|cmakelists\.txt|[^/]+\.cmake|meson\.build|(?:build|workspace|module)(?:\.bazel)?|[^/]+\.bzl`,
-  String.raw`[^/]+\.config\.[cm]?[jt]s|\.[^/]+rc\.[cm]?[jt]s|(?:gulp|grunt)file[^/]*|(?:vercel|netlify|wrangler|fly)\.(?:jsonc?|toml)`,
+  String.raw`gemfile(?:\.lock)?|rakefile|[^/]+\.gemspec|podfile|fastfile|brewfile|cmakelists\.txt|[^/]+\.cmake|meson\.build|(?:build|workspace|module)\.bazel|[^/]+\.bzl`,
+  String.raw`(?:${CONFIGURED_TOOL})(?:[.-][^/]+)?\.config\.[cm]?[jt]s|\.[^/]+rc\.[cm]?[jt]s|(?:gulp|grunt)file(?:\.[^/]+)?|(?:vercel|netlify|wrangler|fly)\.(?:jsonc?|toml)`,
   String.raw`agents(?:\.override)?\.md|claude(?:\.local)?\.md|gemini\.md|\.(?:cursor|windsurf)rules`,
 ].join('|')})$`, 'i')
+const runsLater = (path: string): boolean => RUNS_LATER.test(path) || BUILD_FILE.test(path)
+
 /** A changed file as its project names it, whatever way there its path was written. */
 const plainPath = (path: string): string => posix.normalize(path.split('\\').join('/'))
 
@@ -726,14 +743,27 @@ const changeIsLowRisk = (change: FileChange, cwd: string | null | undefined): bo
   change.kind.type !== 'delete' && placesOf(change).every(path =>
     insideProject(path, cwd) && !SENSITIVE_PATH.test(path.split('\\').join('/')) && !AGENT_SETTINGS.test(plainPath(path)))
 
-/** Words an agent names an edit with, and nothing else. */
-const EDIT_WORDS = /^(?:edit|write|create|update|change|modify|add|replace|patch|apply|str|multi|file|files|to|in|and|the|a)$/i
+/** Words an agent names an edit with, and nothing else: its verbs, the names of the tools it edits with, and what joins them to a file. */
+const EDIT_WORDS = /^(?:edit(?:ing)?|writ(?:e|ing)|creat(?:e|ing)|updat(?:e|ing)|chang(?:e|ing)|modify(?:ing)?|add(?:ing)?|insert(?:ing)?|replac(?:e|ing)|patch(?:ing)?|apply(?:ing)?|search|str|multi|based|hashline|tool|notebook|file|files|cell|to|in|and|the|a)$/i
+/** The lines, or the cell of a notebook, an edit says it is about. */
+const EDIT_PLACE = /\(?\blines? \d+(?:(?: ?[-\u2013] ?| to )\d+)?\b\)?|\bcell [\w-]{1,64}(?= in )/gi
+/** An edit said by what it takes out and puts in, each cut short or not: `<file>: <before> => <after>`. */
+const EDIT_LINES = /^\s*: (.*?)(?:\.{3})? => (.*?)(?:\.{3})?$/
+
+/** Whether both sides of such a sentence are in the change itself, which the card shows. */
+const saysItsLines = (rest: string, changes: readonly FileChange[]): boolean => {
+  const [, before, after] = EDIT_LINES.exec(rest) ?? []
+  if (before === undefined || after === undefined || changes.length !== 1) return false
+  const lines = changes[0]!.diff.split('\n')
+  const holds = (sign: string, text: string): boolean => lines.some(line => (line.startsWith(sign) || line.startsWith(' ')) && line.slice(1).startsWith(text))
+  return holds('-', before) && holds('+', after)
+}
 
 /** Whether a request's sentence says only that these files are edited. Any other word may be more than the change shown, and one with a full stop in it may be another file. */
 const saysOnlyTheEdit = (summary: string, changes: readonly FileChange[], cwd: string): boolean => {
   const names = changes.flatMap(({ path }) => [path, fileOf(path, cwd), basename(path)]).sort((a, b) => b.length - a.length)
   const rest = names.reduce((text, name) => text.replace(new RegExp(`(?<![\\w./-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/-])`, 'g'), ' '), summary)
-  return rest.split(/[\s_,:;?"'`“”‘’()]+/).every(word => word === '' || EDIT_WORDS.test(word))
+  return saysItsLines(rest, changes) || rest.replace(EDIT_PLACE, ' ').replace(/(?:\.|\.{3}|\u2026)\s*$/, '').split(/[\s_,:;?"'`“”‘’()]+/).every(word => word === '' || EDIT_WORDS.test(word))
 }
 
 /** Whether a request's fact only names one of the files it changes. */
@@ -752,7 +782,7 @@ const isPlainEdit = (approval: Extract<Approval, { type: 'permission' }>, cwd: s
   if ([reason, filesystem, network, networkAccess, browser, gateway, flowBoardTool, step, command].some(Boolean)) return false
   if (!facts.every(fact => namesChangedFile(fact, changes))) return false
   return changes.length <= PREVIEW_FILES && saysOnlyTheEdit(approval.summary, changes, cwd) && changes.every(change =>
-    changeIsLowRisk(change, cwd) && !holdsCredentials(change.path) && !RUNS_LATER.test(plainPath(change.path)) &&
+    changeIsLowRisk(change, cwd) && !holdsCredentials(change.path) && !runsLater(plainPath(change.path)) &&
     // The card says no new name for a file that moves, and shows no line of a change it cannot read.
     !(change.kind.type === 'update' && change.kind.movePath) && changesWithHunks([change], cwd, () => {}).some(file => file.hunks.length > 0))
 }

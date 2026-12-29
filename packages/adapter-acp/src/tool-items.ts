@@ -137,11 +137,23 @@ export const permissionChanges = (update: AcpToolCallUpdate, previous: ToolItemS
 /** Words that say a request reaches past the sandbox, wherever the agent puts them. */
 const ESCALATION = /sandbox|escalat|permission|full[\s_-]*access/i
 
-/** What an edit's input holds of the edit itself, by any agent's names: the file, what was there and what comes there. */
-const EDIT_INPUT = /^(?:(?:old|new)_?(?:str|string|text|source|content)|contents?|text|file_?text|stream_?content|code_?edit|edits|diff|patch|changes|replace_?all|insert_?line|cell_?(?:id|type|number)|edit_?mode)$/i
+/**
+ * What an edit's input holds of the edit itself, by any agent's names: what was there, what comes there and where in the
+ * file. Whatever is not here is no part of the edit, and is named on the card (`permissionBeside`).
+ */
+const EDIT_INPUT = /^(?:(?:old|new)_?(?:str|string|text|source|content)|contents?|text|file_?text|insert_?text|stream_?content|code_?edit|edits|diff|patch|changes|instructions?|search|replace(?:ment)?|(?:replace|allow)_?(?:all|multiple)|expected_?(?:replacements|occurrences)|insert_?line|(?:start|end)_?line|cell_?(?:id|type|number)|edit_?mode)$/i
+/** The key an edit's input names its file under. */
+const PATH_INPUT = /^(?:(?:target|absolute|relative|file|notebook)_?)?(?:file|path|name|uri)$/i
 const COMMAND_INPUT = /^(?:command|cmd|script)$/i
-/** What an edit's input holds when it asks for more than the edit. */
-const MORE_INPUT = new RegExp(`${ESCALATION.source}|^(?:justification|reason)$`, 'i')
+/** What an editor tool calls its own edits, under a key others keep a command in. */
+const EDIT_COMMAND = /^(?:str_replace|create|insert)$/
+/** The files a patch says it changes, in either of the forms agents write one. */
+const PATCHED_FILE = /^--- .*\r?\n\+\+\+ (?:b\/)?([^\t\r\n]+).*\r?\n@@|^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)/gm
+/** What each of several changes can say it is, and what it then says. One that deletes is named. */
+const CHANGE_KIND = /^(?:type|kind|action|operation)$/i, CHANGE_SAID = /^(?:add|create|edit|insert|modify|replace|update|write)$/i
+/** How deep an edit's own parts are read; anything below is named whole. */
+const EDIT_DEPTH = 4
+const EDIT_KIND = /^(?:edit|delete|move)$/
 const KIND_SAID: Readonly<Record<string, string>> = { execute: 'Runs a command', fetch: 'Reads from the web' }
 /** The longest command line a permission card shows; a longer one keeps the card's title and summary only, or opens behind the start of it. */
 export const COMMAND_SHOWN_CHARS = 65_536
@@ -149,34 +161,50 @@ export const COMMAND_SHOWN_CHARS = 65_536
 const BESIDE_CHARS = 500
 const BESIDE_MAX = 12
 
+type Beside = { readonly label: string; readonly value: string; readonly full?: string }
+
+/** Everything an input holds that is no part of a change to these files, under the name it came with. */
+const besideIn = (input: Record<string, unknown>, shown: (path: string) => boolean, edits: boolean, depth = 0): Beside[] => Object.entries(input).flatMap(([key, given]): Beside[] => {
+  const text = given === null || given === undefined ? '' : typeof given === 'string' ? given.trim() : ''
+  if (typeof given === 'string' ? !text : given === null || given === undefined || typeof given === 'object' && Object.keys(given).length === 0) return []
+  if (typeof given === 'string' && PATH_INPUT.test(key) && shown(given)) return []
+  if (typeof given === 'string' && edits && COMMAND_INPUT.test(key) && EDIT_COMMAND.test(text)) return []
+  if (typeof given === 'string' && depth > 0 && CHANGE_KIND.test(key) && CHANGE_SAID.test(text)) return []
+  // A change can also be listed under the file it is for.
+  if (EDIT_INPUT.test(key) || depth > 0 && shown(key)) {
+    if (typeof given !== 'object') return [...text.matchAll(PATCHED_FILE)].map(found => (found[1] ?? found[2]!).trim()).filter(path => path !== '/dev/null' && !shown(path)).map(value => ({ label: 'Path', value }))
+    if (depth < EDIT_DEPTH) return (Array.isArray(given) ? given : [given]).flatMap(part => { const inner = objectOf(part); return inner ? besideIn(inner, shown, edits, depth + 1) : [] })
+  }
+  const command = COMMAND_INPUT.test(key)
+  const value = typeof given === 'string' ? text
+    : command && Array.isArray(given) ? given.map(part => typeof part === 'string' ? part : JSON.stringify(part)).join(' ') : JSON.stringify(given)
+  const label = command ? 'Command' : /^(?:url|uri|href)$/i.test(key) ? 'Address' : /[/\\]/.test(key) ? key
+    : key.replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim().toLowerCase().replace(/^./, first => first.toUpperCase())
+  return [{ label, ...(value.length > (command ? COMMAND_SHOWN_CHARS : BESIDE_CHARS) ? { value: `${value.slice(0, BESIDE_CHARS)}\u2026`, full: value } : { value }) }]
+})
+
 /**
  * What a request that names a change to files asks for besides it, for the card to show: a command it runs, an address,
  * wider access. An agent may put a change on a request of any kind, and the change alone would then stand for all of
- * it. A request that says it is an edit shows what is no part of one; any other shows all of its input but the change,
- * or at least what kind of step it is. Display facts, never a grant.
+ * it. What is known to belong to an edit of these files says nothing; everything else in the input is named, and where
+ * nothing is, a call that ever was more than an edit says at least what kind of step it was. Display facts, never a grant.
  */
-export const permissionBeside = (update: AcpToolCallUpdate, previous: ToolItemState | undefined, earlier?: PermissionInput): readonly { label: string; value: string; full?: string }[] => {
+export const permissionBeside = (update: AcpToolCallUpdate, previous: ToolItemState | undefined, earlier: PermissionInput | undefined, files: readonly string[], cwd: string): readonly Beside[] => {
   const pending = previous?.call.id === update.toolCallId ? previous : undefined
-  // Every kind the call was given counts: calling itself an edit now does not take back what it was.
-  const kinds = [update.kind, pending?.kind, earlier?.kind].filter((kind): kind is string => !!kind && kind !== 'other')
-  const other = kinds.find(kind => kind !== 'edit' && kind !== 'delete' && kind !== 'move')
-  const edits = kinds.length > 0 && other === undefined
-  const input = { ...objectOf(pending?.call.args), ...earlier?.rawInput, ...objectOf(update.rawInput) }
-  const facts: { label: string; value: string; full?: string }[] = []
+  // Every kind and every input the call was given counts: calling itself an edit now does not take back what it was.
+  // The call's own notice can still be half written, or name a file the request corrects: there the request's word stands.
+  const sent = objectOf(update.rawInput) ?? {}
+  const notice = Object.fromEntries(Object.entries(objectOf(pending?.call.args) ?? {}).filter(([key, value]) =>
+    !(key in sent) || !PATH_INPUT.test(key) && !(typeof value === 'string' && typeof sent[key] === 'string' && sent[key].startsWith(value))))
+  const asked = [{ kind: pending?.kind, rawInput: notice }, ...earlier?.asked ?? [], { kind: earlier?.kind, rawInput: earlier?.rawInput }, { kind: update.kind, rawInput: sent }]
+  const other = asked.map(one => one.kind).find(kind => kind && kind !== 'other' && !EDIT_KIND.test(kind))
+  const shown = (path: string): boolean => files.includes(resolve(cwd, path))
+  const facts = new Map(asked.flatMap(one => besideIn(one.rawInput ?? {}, shown, !one.kind || one.kind === 'other' || EDIT_KIND.test(one.kind))).map(fact => [JSON.stringify(fact), fact]))
   // What it runs comes first, and is never among those left out for their number.
-  for (const [key, given] of Object.entries(input).sort(([a], [b]) => Number(COMMAND_INPUT.test(b)) - Number(COMMAND_INPUT.test(a)))) {
-    const command = COMMAND_INPUT.test(key)
-    if (!command && (edits ? !MORE_INPUT.test(key) : PATH_KEYS.includes(key) || EDIT_INPUT.test(key))) continue
-    const text = given === null || given === undefined || given === false ? '' : typeof given === 'string' ? given.trim()
-      : command && Array.isArray(given) ? given.map(part => typeof part === 'string' ? part : JSON.stringify(part)).join(' ') : JSON.stringify(given)
-    if (!text || text === '{}' || text === '[]') continue
-    const label = command ? 'Command' : /^(?:url|uri|href)$/i.test(key) ? 'Address'
-      : key.replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim().toLowerCase().replace(/^./, first => first.toUpperCase())
-    facts.push({ label, ...(text.length > (command ? COMMAND_SHOWN_CHARS : BESIDE_CHARS) ? { value: `${text.slice(0, BESIDE_CHARS)}\u2026`, full: text } : { value: text }) })
-  }
-  const more = facts.splice(BESIDE_MAX)
-  if (more.length) facts.push({ label: 'Also', value: `${more.length} more`, full: more.map(fact => `${fact.label}: ${fact.full ?? fact.value}`).join('\n') })
-  return facts.length || other === undefined ? facts : [{ label: 'Also', value: KIND_SAID[other] ?? 'Uses another tool' }]
+  const all = [...facts.values()].sort((a, b) => Number(b.label === 'Command') - Number(a.label === 'Command'))
+  const more = all.splice(BESIDE_MAX)
+  if (more.length) all.push({ label: 'Also', value: `${more.length} more`, full: more.map(fact => `${fact.label}: ${fact.full ?? fact.value}`).join('\n') })
+  return all.length || other === undefined ? all : [{ label: 'Also', value: KIND_SAID[other] ?? 'Uses another tool' }]
 }
 
 /**
@@ -189,7 +217,10 @@ export interface PermissionInput {
   readonly rawInput?: Record<string, unknown>
   /** A request for this call, of this kind, hinted at an escalation, in its title or its input. */
   readonly escalates?: true
+  /** The requests for this call that were more than an edit, whatever a later one calls itself: the first `ASKED_KEPT` of them. */
+  readonly asked?: readonly { readonly kind?: string; readonly rawInput?: Record<string, unknown> }[]
 }
+const ASKED_KEPT = 8
 
 /**
  * The request's own word on its call, over what an earlier request said. A
@@ -216,7 +247,9 @@ export const rememberPermissionInput = (
   // hint out must not read as a plain run.
   const escalates = same && earlier?.escalates || [update.title, JSON.stringify(objectOf(update.rawInput) ?? {})]
     .some(text => typeof text === 'string' && ESCALATION.test(text))
-  return { ...(kind ? { kind } : {}), ...(input ? { rawInput: input } : {}), ...(escalates ? { escalates: true as const } : {}) }
+  const more = kind && kind !== 'other' && !EDIT_KIND.test(kind) || sent && besideIn(sent, () => true, true).length > 0
+  const asked = [...earlier?.asked ?? [], ...(more ? [{ ...(kind ? { kind } : {}), ...(sent ? { rawInput: sent } : {}) }] : [])].slice(0, ASKED_KEPT)
+  return { ...(kind ? { kind } : {}), ...(input ? { rawInput: input } : {}), ...(escalates ? { escalates: true as const } : {}), ...(asked.length ? { asked } : {}) }
 }
 
 /**

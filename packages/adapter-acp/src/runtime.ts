@@ -8573,7 +8573,7 @@ class AcpSession implements AgentSession {
       // A skill's shell line, asked by the bridge's own hook before the skill
       // reaches the model: which skill, and the exact command it would run.
       ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
-      ...(files.length ? { facts: [...files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })), ...permissionBeside(request.toolCall, pendingTool, earlier)], changes: permissionChanges(request.toolCall, pendingTool, this.#cwd, files) } : {}),
+      ...(files.length ? { facts: [...files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })), ...permissionBeside(request.toolCall, pendingTool, earlier, files, this.#cwd)], changes: permissionChanges(request.toolCall, pendingTool, this.#cwd, files) } : {}),
       ...(inputFacts.length ? { facts: inputFacts } : {}),
       ...(command ? { asks: 'command' as const, ...(command.line.length <= COMMAND_SHOWN_CHARS ? { command: command.line } : {}) } : plan ? { asks: 'plan' as const } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the

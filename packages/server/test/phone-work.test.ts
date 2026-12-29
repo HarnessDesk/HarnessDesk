@@ -1025,6 +1025,8 @@ test('an edit inside the project asked as a permission carries no warning mark, 
     ['by its full path', ask([edit()], { summary: `Edit ${CWD}/src/data.js` })],
     ['by its name', ask([edit()], { summary: 'Edit `data.js`' })],
     ['by the tool', ask([edit()], { summary: 'edit_file' })],
+    ...['Edit src/data.js.', 'Editing src/data.js\u2026', 'Editing src/data.js...', 'Writing to src/data.js', 'Create src/data.js', 'Edit src/data.js (lines 3-9)', 'Edit src/data.js (line 3)', 'Edit src/data.js, lines 3 to 9', 'str_replace_based_edit_tool', 'str_replace src/data.js', 'insert src/data.js',
+      'search_replace src/data.js', 'Edit cell 4f2a-b in src/data.js', 'Replace cell in src/data.js', 'src/data.js: const n = 1 => const n = 2', 'src/data.js: const n... => const n = 2'].map((summary): [string, ReturnType<typeof ask>] => [summary, ask([edit()], { summary })]),
     ['a new file', ask([edit(`${CWD}/notes.md`, { kind: { type: 'add' }, diff: 'one\ntwo\n' })], { summary: 'Write notes.md' })],
     ['two files', ask([edit(), edit(`${CWD}/test/data.js`)], { summary: 'Edit src/data.js, test/data.js' })],
     ['a question', ask([edit()], { summary: 'Edit src/data.js?' })],
@@ -1051,6 +1053,7 @@ test('an edit inside the project asked as a permission carries no warning mark, 
     ['one of two not sent', ask([edit(), edit(`${CWD}/test/data.js`, { diff: '' })], { summary: 'Edit' })],
     ['a change with no lines to show', ask([edit(undefined, { diff: '-const n = 1\n+const n = 2\n' })])],
     ['more files than the card shows', ask(Array.from({ length: 4 }, (_, at) => edit(`${CWD}/src/${at}.js`)), { summary: 'Edit' })],
+    ...['src/data.js: const n = 1 => node tool.js', 'src/data.js: rm => const n = 2', 'Edit src/data.js (lines 3-9) ./add', 'Edit src/data.js lines in build', 'Editing... src/data.js. node tool.js.', 'Edit cell 4f2a; node tool.js in src/data.js'].map((summary): [string, ReturnType<typeof ask>] => [summary, ask([edit()], { summary })]),
     ['another file, named like an edit', ask([edit()], { summary: 'Edit src/data.js.file' })],
     ['words joined by full stops', ask([edit()], { summary: 'Edit.and.write src/data.js' })],
     ['a file of the same name elsewhere', ask([edit()], { summary: 'Edit ../data.js' })],
@@ -1079,12 +1082,13 @@ test('an edit inside the project asked as a permission carries no warning mark, 
   }
   for (const file of ['.vscode/tasks.json', '.idea/runConfigurations/a.xml', '.devcontainer/devcontainer.json', '.gitlab-ci.yml', '.circleci/config.yml', 'azure-pipelines.yml', 'Jenkinsfile', '.github/workflows/ci.yml', '.husky/pre-commit', '.githooks/pre-push', 'tools/git/post-checkout',
     'lefthook.yml', '.pre-commit-config.yaml', '.gitattributes', '.zshrc', 'home/.bash_profile', '.profile', 'package.json', 'packages/api/package.json', 'pnpm-lock.yaml', 'Makefile', 'src/build.mk', 'justfile', 'Dockerfile', 'compose.yaml', 'Cargo.toml', 'build.rs', 'pyproject.toml', 'setup.py', 'conftest.py',
-    'build.gradle.kts', 'Gemfile', 'Rakefile', 'CMakeLists.txt', 'vite.config.ts', 'AGENTS.md', 'CLAUDE.md', '.cursorrules']) {
+    'build.gradle.kts', 'Gemfile', 'Rakefile', 'CMakeLists.txt', 'vite.config.ts', 'web/vitest.unit.config.mts', 'eslint.config.js', 'BUILD', 'pkg/BUILD.bazel', 'Dockerfile.dev', 'lefthook-local.yml', 'gulpfile.babel.js',  'AGENTS.md', 'CLAUDE.md', '.cursorrules']) {
     const named = ask([edit(`${CWD}/${file}`)], { summary: `Edit ${file}` })
     assert.deepEqual([named.turn.highRisk, named.turn.caution], [true, true], file)
   }
   // Files that only look like them.
-  for (const file of ['src/hooks/useData.ts', 'docs/claude.md.txt', 'src/package.ts', 'src/profile.ts', 'src/makefile-reader.ts', 'src/config.ts', 'README.md', 'src/agents/list.ts', 'data/package-list.json'])
+  for (const file of ['src/hooks/useData.ts', 'docs/claude.md.txt', 'src/package.ts', 'src/profile.ts', 'src/makefile-reader.ts', 'src/config.ts', 'README.md', 'src/agents/list.ts', 'data/package-list.json',
+    'build', 'src/module', 'workspace', 'src/user.config.ts', 'src/app/app.config.ts', 'src/dockerfile-reader.ts', 'src/jenkinsfileParser.ts', 'docs/lefthook-notes.md', 'src/gulpfile-reader.js'])
     assert.equal(ask([edit(`${CWD}/${file}`)], { summary: `Edit ${file}` }).turn.caution, false, file)
   assert.deepEqual([asChange(`${CWD}/src/data.js`).turn.highRisk, asChange(`${CWD}/src/data.js`).turn.sessionGrant], [false, 'Yes, and stop asking this session'])
   // A worktree or a chat's own folder can lie inside such a folder: what counts is where the file is in the project.

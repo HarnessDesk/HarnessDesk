@@ -865,14 +865,18 @@ test('an answer that may hold a secret is never shown', () => {
   assert.equal(said({ question: 'Anything else?', text: true }, 'use sk-placeholderSecret123 for it'), hidden) // hd-secrets-ok: made up
   assert.equal(said({ question: 'Which token store?', options: ['Keychain', 'File'], text: true, multiSelect: true }, 'correct horse'), hidden)
   // A code, a login or a card is as private as a password, whatever it is called.
-  for (const question of ['Enter the code we sent to your phone', 'What code did you receive?', 'Type the 6-digit code', 'What is the code?', 'Paste the confirmation code here', 'The code from your authenticator?', 'Which login should I use?', 'Your user name for the test site?', 'How do I sign in to staging?',
+  for (const question of ['Enter the code we sent to your phone', 'What code did you receive?', 'Type the 6-digit code', 'What is the code?', 'Paste the confirmation code here', 'The code from your authenticator?', 'What is your login?', 'Which account do I sign in with?', 'Your user name for the test site?', 'How do I log in to your staging site?', 'What is the number of your card?', '你的登录信息是什么？',
     'What is the card number?', 'Which credit card do we test with?', 'What is the CVV?', 'What is your account number?', 'What is the IBAN?', 'Your social security number?', '请输入短信中的校验码', '登录名是什么？', '请输入银行卡号', '確認コードを入力してください', 'ログイン名は？', '인증 번호를 입력하세요', 'Introduce el código que recibiste', 'Votre numéro de carte ?', 'Wie lautet der Bestätigungscode?'])
     assert.equal(said({ question, text: true }, 'blue-kite'), hidden, question)
   assert.equal(said({ question: 'What next?', header: 'Code', text: true }, 'blue-kite'), hidden)
-  // Digits alone may be a code whatever was asked.
+  // Four digits or more may be a code whatever was asked, but for a question that asks for a number of its own.
   for (const typed of ['482913', '4111 1111 1111 1111', '482-913', '+1 (555) 010-0199', '４８２９']) assert.equal(said({ question: 'Anything else?', text: true }, typed), hidden, typed)
+  for (const question of ['Which port for your card number service?', 'What is the port of your phone number?']) assert.equal(said({ question, text: true }, '4111 1111 1111 1111'), hidden, question)
+  assert.equal(said({ question: 'Which issue?', text: true }, '4111 1111 1111 1111'), hidden)
+  assert.equal(said({ question: '短信里的数字是多少？', text: true }, '482913'), hidden)
   // Words about the program's own code are an answer like any other.
-  for (const [question, typed] of [['Which code style do you want?', 'Two spaces'], ['What should the code do when the file is missing?', 'Stop and say so'], ['Which postcard should the page show?', 'The sea'], ['How many retries?', '3 at most'], ['Which release?', 'v1.2.3']] as const) {
+  for (const [question, typed] of [['Which code style do you want?', 'Two spaces'], ['What should the code do when the file is missing?', 'Stop and say so'], ['Which postcard should the page show?', 'The sea'], ['How many retries?', '3 at most'], ['Which release?', 'v1.2.3'], ['How many retries?', '3'], ['Anything else?', '482'], ['Which port should it listen on?', '8080'], ['How many rows at most?', '10000'], ['What number of workers?', '2048'], ['Which issue is it?', '2979'], ['From which line?', '1204'], ['监听哪个端口？', '8080'], ['最多多少行？', '10000'],
+    ['What color should the login page have?', 'Sea green'], ['Where should sign-in go afterwards?', 'The start page'], ['登录页面用什么颜色？', 'Sea green']] as const) {
     const result = askedThread(items, [], {}, { answers: [answeredAt(asksFor([{ question, text: true }]), answers({}, { q0: typed }))] })
     assert.equal(stepsOf(result)[0]!.detail, `You chose: ${typed}`, question)
   }

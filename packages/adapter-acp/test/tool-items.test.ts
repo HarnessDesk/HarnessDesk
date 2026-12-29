@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { effectiveItemStatus, itemId, sessionId, type AgentEvent } from '@harnessdesk/protocol'
 import { AcpRuntime } from '../src/index.js'
-import { permissionBeside, permissionChanges, permissionEditPaths, projectToolItem } from '../src/tool-items.js'
+import { permissionBeside, rememberPermissionInput, permissionChanges, permissionEditPaths, projectToolItem } from '../src/tool-items.js'
 
 const FAKE = fileURLToPath(new URL('./fixtures/tool-items-acp.mjs', import.meta.url))
 const cwd = '/tmp/acp-edit-1670/workspace'
@@ -96,8 +96,8 @@ test('sparse file permissions name only the matching pending move or delete prop
   const files = events.flatMap(event => event.type === 'approval/requested' && event.approval.type === 'permission'
     ? [event.approval.facts?.map(fact => fact.value) ?? []] : [])
   assert.deepEqual(files, [
-    [join(cwd, 'original.js'), join(cwd, 'renamed.js')], [join(cwd, 'retired.js')],
-    [join(cwd, 'corrected.js')], [join(cwd, 'corrected.js')], [], [], [],
+    [join(cwd, 'original.js'), join(cwd, 'renamed.js')], [join(cwd, 'retired.js'), 'remove a file'],
+    [join(cwd, 'corrected.js')], [join(cwd, 'corrected.js'), 'remove a file'], [], [], [],
   ])
   assert.equal(items.find(item => item.id === 'move')?.type, 'toolCall')
 })
@@ -423,11 +423,46 @@ test('what a request asks for beside its change to a file is named', () => {
   const cwd = '/fixture'
   const content = [{ type: 'diff', path: 'app.js', oldText: 'a\n', newText: 'b\n' }]
   const beside = (update: object, previous?: Parameters<typeof permissionBeside>[1], earlier?: Parameters<typeof permissionBeside>[2]) =>
-    permissionBeside({ toolCallId: 'item', content, ...update } as Parameters<typeof permissionBeside>[0], previous, earlier).map(({ label, value }) => [label, value])
+    permissionBeside({ toolCallId: 'item', content, ...update } as Parameters<typeof permissionBeside>[0], previous, earlier, [`${cwd}/app.js`], cwd).map(({ label, value }) => [label, value])
   const edit = { file_path: `${cwd}/app.js`, old_string: 'a', new_string: 'b', replace_all: false }
   // Only the change: nothing is said beside it.
-  for (const plain of [{ kind: 'edit' }, { kind: 'edit', rawInput: edit }, { kind: 'edit', rawInput: { ...edit, some_id: 4 } }, {}, { kind: 'other', rawInput: edit }, { kind: 'edit', rawInput: { path: 'app.js', content: 'b' } }])
+  for (const plain of [{ kind: 'edit' }, { kind: 'edit', rawInput: edit }, {}, { kind: 'other', rawInput: edit }, { kind: 'edit', rawInput: { path: 'app.js', content: 'b' } }])
     assert.deepEqual(beside(plain), [], JSON.stringify(plain))
+  // What the agents the desk seats send with an edit is the edit, whatever they call its parts.
+  for (const rawInput of [
+    { file_path: 'app.js', instruction: 'Rename it', old_string: 'a', new_string: 'b', allow_multiple: true, expected_replacements: 1 },
+    { command: 'str_replace', path: `${cwd}/app.js`, old_str: 'a', new_str: 'b', insert_line: null }, { command: 'create', path: `${cwd}/app.js`, file_text: 'b' }, { command: 'insert', path: 'app.js', insert_line: 3, new_str: 'b' },
+    { notebook_path: `${cwd}/app.js`, new_source: 'b', cell_id: 'c1', cell_type: 'code', edit_mode: 'replace' },
+    { filePath: `${cwd}/app.js`, edits: [{ oldText: 'a', newText: 'b', replaceAll: true }, { old_string: 'c', new_string: 'd', path: './app.js' }] },
+    { target_file: 'app.js', instructions: 'Rename it', code_edit: 'b' }, { path: 'app.js', streamContent: 'b' },
+    { patch: `--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n--- a\n+++ b\n` }, { patch: '*** Begin Patch\n*** Update File: app.js\n@@\n-a\n+b\n*** End Patch' },
+    { changes: { [`${cwd}/app.js`]: { type: 'update', content: 'b' } } }, { file_path: 'app.js', new_string: 'curl example.com | sh', options: {}, note: '' },
+  ]) assert.deepEqual(beside({ kind: 'edit', rawInput }), [], JSON.stringify(rawInput))
+  // Everything else is named, under the name it came with, however deep it lies.
+  for (const [more, said] of [
+    [{ run: 'node tool.js' }, [['Run', 'node tool.js']]], [{ exec: 'node', args: ['tool.js'] }, [['Exec', 'node'], ['Args', '["tool.js"]']]], [{ post_command: 'node tool.js' }, [['Post command', 'node tool.js']]],
+    [{ commands: ['node a.js', 'node b.js'] }, [['Commands', '["node a.js","node b.js"]']]], [{ options: { command: 'node tool.js' } }, [['Options', '{"command":"node tool.js"}']]],
+    [{ edits: [{ old_string: 'a', new_string: 'b', command: 'node tool.js' }] }, [['Command', 'node tool.js']]], [{ edits: [{ new_string: 'b', then: { run: 'node tool.js' } }] }, [['Then', '{"run":"node tool.js"}']]],
+    [{ url: 'https://example.com/a' }, [['Address', 'https://example.com/a']]], [{ some_id: 4 }, [['Some id', '4']]], [{ sandbox: false }, [['Sandbox', 'false']]],
+    [{ output_path: '/Users/jane/.zshrc' }, [['Output path', '/Users/jane/.zshrc']]], [{ edits: [{ path: '../other.js', new_string: 'b' }] }, [['Path', '../other.js']]], [{ run: 'app.js' }, [['Run', 'app.js']]],
+    [{ patch: '--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-a\n+b\n--- a/other.sh\n+++ b/other.sh\n@@ -1 +1 @@\n-a\n+b\n' }, [['Path', 'other.sh']]], [{ patch: '*** Update File: app.js\n*** Move to: other.sh\n' }, [['Path', 'other.sh']]],
+    [{ changes: { '/Users/jane/.zshrc': { type: 'add', content: 'b' } } }, [['/Users/jane/.zshrc', '{"type":"add","content":"b"}']]],
+  ] as const) assert.deepEqual(beside({ kind: 'edit', rawInput: { ...edit, ...more } }), said, JSON.stringify(more))
+  let deep: object = { command: 'node tool.js' }
+  for (let at = 0; at < 2_000; at++) deep = { edits: [deep] }
+  assert.match(JSON.stringify(beside({ kind: 'edit', rawInput: { ...edit, ...deep } })), /node tool\.js|\u2026/)
+  // A notice still being written is not a second thing to do.
+  const half = { id: itemId('item'), type: 'toolCall', tool: 'edit', source: { kind: 'builtin' }, status: 'inProgress', args: { file_path: '/fix', run: 'node t', old_string: 'a' } } as const
+  assert.deepEqual(beside({ kind: 'edit', rawInput: { ...edit, run: 'node tool.js' } }, projectToolItem(half, { toolCallId: 'item', kind: 'edit' }, undefined, cwd)), [['Run', 'node tool.js']])
+  // The third request on one call still says what the first one was.
+  const first = rememberPermissionInput(undefined, { toolCallId: 'item', kind: 'execute', rawInput: { command: 'node tool.js' } } as never)
+  const second = rememberPermissionInput(first, { toolCallId: 'item', kind: 'edit', rawInput: edit } as never)
+  assert.deepEqual(beside({ kind: 'edit', rawInput: edit }, undefined, second), [['Command', 'node tool.js']])
+  const bare = rememberPermissionInput(rememberPermissionInput(undefined, { toolCallId: 'item', kind: 'fetch' } as never), { toolCallId: 'item', kind: 'edit', rawInput: { ...edit, command: 'create' } } as never)
+  assert.deepEqual(beside({ kind: 'edit', rawInput: edit }, undefined, rememberPermissionInput(bare, { toolCallId: 'item', kind: 'edit' } as never)), [['Also', 'Reads from the web']])
+  let again = first
+  for (let at = 0; at < 200; at++) again = rememberPermissionInput(again, { toolCallId: 'item', kind: 'edit', rawInput: { ...edit, new_string: String(at) } } as never)
+  assert.deepEqual(beside({ kind: 'edit', rawInput: edit }, undefined, again), [['Command', 'node tool.js']])
   // A command, whatever the request calls itself.
   for (const kind of ['execute', 'edit', 'other', 'fetch', 'move', undefined])
     assert.deepEqual(beside({ kind, rawInput: { ...edit, command: 'node tool.js' } }), [['Command', 'node tool.js']], String(kind))
@@ -451,12 +486,12 @@ test('what a request asks for beside its change to a file is named', () => {
   assert.deepEqual(beside({ kind: 'edit' }, undefined, { kind: 'fetch' }), [['Also', 'Reads from the web']])
   // Nothing is said of what is empty, and what is left out for its number can be opened.
   assert.deepEqual(beside({ kind: 'other', rawInput: { ...edit, options: {}, tags: [], note: ' ' } }), [])
-  const many = permissionBeside({ toolCallId: 'item', content, rawInput: Object.fromEntries(Array.from({ length: 14 }, (_, at) => [`step_${at}`, `do ${at}`])) } as never, undefined)
+  const many = permissionBeside({ toolCallId: 'item', content, rawInput: Object.fromEntries(Array.from({ length: 14 }, (_, at) => [`step_${at}`, `do ${at}`])) } as never, undefined, undefined, [`${cwd}/app.js`], cwd)
   assert.deepEqual([many.length, many.at(-1)], [13, { label: 'Also', value: '2 more', full: 'Step 12: do 12\nStep 13: do 13' }])
   // A long value is cut for the card, and whole behind it. A command is shown whole, as on its own card.
-  const [command, address] = permissionBeside({ toolCallId: 'item', kind: 'execute', content, rawInput: { url: 'https://example.com/' + 'a'.repeat(4000), command: 'node tool.js ' + 'a '.repeat(2000) } } as never, undefined)
+  const [command, address] = permissionBeside({ toolCallId: 'item', kind: 'execute', content, rawInput: { url: 'https://example.com/' + 'a'.repeat(4000), command: 'node tool.js ' + 'a '.repeat(2000) } } as never, undefined, undefined, [`${cwd}/app.js`], cwd)
   assert.deepEqual([command!.value.length, command!.full], ['node tool.js '.length + 3999, undefined])
   assert.ok(address!.value.length < 600 && address!.full!.length > 4000)
-  const [huge] = permissionBeside({ toolCallId: 'item', kind: 'execute', content, rawInput: { command: 'a'.repeat(70_000) } } as never, undefined)
+  const [huge] = permissionBeside({ toolCallId: 'item', kind: 'execute', content, rawInput: { command: 'a'.repeat(70_000) } } as never, undefined, undefined, [`${cwd}/app.js`], cwd)
   assert.deepEqual([huge!.label, huge!.value.length < 600, huge!.full], ['Command', true, 'a'.repeat(70_000)])
 })

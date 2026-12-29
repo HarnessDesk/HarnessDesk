@@ -427,7 +427,7 @@ takes one and otherwise next, the way a deny with a reason on the desk's own
 card does, and refuses one on a Team seat's request.
 A request that names a change to files shows what else it asks for under them, on
 the phone's and the browser's card as on the desk's: a command it runs, an
-address, a wish for wider access. A command there is screened as any command on
+address, another file, any part of its input that is not the change itself. A command there is screened as any command on
 a card is, the rest like transcript text, and a request with anything cut short
 or hidden is allowed on the desk only.
 An MCP confirmation with no fields uses that same approval call. The phone and
@@ -438,8 +438,10 @@ can still decline and the allow decision stays on the desk.
 A question the person answered stays in the thread, on the step it was asked
 through: its words, the choices they picked and what they typed, scrubbed like
 transcript text. What they typed is left out when the question asks for a
-password, a key, a code somebody was sent, a login or the number of a card, an
-account or a paper, when it is only digits, or when the words may hold a secret.
+password, a key, a code somebody was sent, their login or the number of a card,
+an account or a paper, when it is four digits or more and nothing else (unless
+the question asks for a number such as a port, an issue or a line), or when the
+words may hold a secret.
 The desk keeps the newest 100 of a conversation with it, already scrubbed, and
 deletes them with the conversation's text: when it is deleted, or when it is
 removed and Undo is over.
