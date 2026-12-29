@@ -191,6 +191,14 @@ describe('a conversation whose own worktree was removed (#2443)', () => {
     expect(store.recreateWorktree).toHaveBeenCalledWith(KEY)
   })
 
+  it('says the branch is gone too, and does not offer to recreate from it', () => {
+    mount({ history: [own({ path: FOLDER, branch: 'harnessdesk/synthetic-task', state: 'present', branchGone: true })] })
+    expect(container.textContent).toContain('Its branch harnessdesk/synthetic-task is gone too.')
+    expect(container.textContent).not.toContain('every commit')
+    const buttons = [...container.querySelectorAll('button')].map(button => button.textContent)
+    expect(buttons).toEqual(['Open a copy in another folder', 'Archive'])
+  })
+
   it('shows the host refusal where the click was', async () => {
     mount({ history: [own({ path: FOLDER, branch: 'harnessdesk/synthetic-task', state: 'present' })],
       recreated: 'The branch harnessdesk/synthetic-task is gone, so the worktree cannot be recreated.' })

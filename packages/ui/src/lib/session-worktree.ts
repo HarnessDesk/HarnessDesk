@@ -13,15 +13,15 @@ import { projectRootOf } from './projects'
  * worktree — a deleted project, a checkout someone else made — and for one
  * kept on disk, which is not gone.
  *
- * The record may be older than the branch: one deleted outside the app is
- * still named here, and the host's Recreate says so in words.
+ * `branchGone`: the host has looked and the branch is gone too, so the folder
+ * cannot be made again. The row is still this conversation's worktree.
  */
 export const recreatableWorktree = (
   summary: Pick<SessionSummary, 'cwd' | 'worktree'> | null | undefined,
-): { readonly path: string; readonly branch: string } | null => {
+): { readonly path: string; readonly branch: string; readonly branchGone: boolean } | null => {
   const worktree = summary?.worktree
   if (!summary || !worktree?.branch || worktree.state === 'kept') return null
-  return isPathInside(summary.cwd, worktree.path) ? { path: worktree.path, branch: worktree.branch } : null
+  return isPathInside(summary.cwd, worktree.path) ? { path: worktree.path, branch: worktree.branch, branchGone: !!worktree.branchGone } : null
 }
 
 /**

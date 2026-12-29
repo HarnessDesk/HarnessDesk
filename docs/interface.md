@@ -2592,7 +2592,8 @@ Escape, Tab or a click outside leave it on the picker.
   is what says so before the click.
   When the deleted folder was the conversation's own worktree and its branch
   is still recorded, the notice is a decision instead: *Recreate worktree*
-  first, then *Open a copy in another folder* and *Archive*. That row stays
+  first, then *Open a copy in another folder* and *Archive*; with the branch gone
+  as well, it says that and offers only the last two. That row stays
   under its project in the sidebar rather than joining the folders-gone line.
 
 **Typing while the runtime works.** Full behaviour, scenario by scenario,

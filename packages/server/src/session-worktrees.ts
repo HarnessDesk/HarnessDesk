@@ -598,6 +598,8 @@ export class SessionWorktrees {
       check()
       const record = this.index.worktree(runtime, id)
       if (!record) return {}
+      await this.#lookForBranch(record)
+      check()
       // It goes on where it is. Only Restore looks for its worktree again: a chat at work is not moved by being opened.
       // The folder is always named, or the agent would go by its own record of where it was.
       const said = this.inMain(runtime, id), there = this.#opensInMain(record) && record.state !== 'removed' && await this.#hasManagedCheckout(record).catch(() => false)
@@ -649,6 +651,14 @@ export class SessionWorktrees {
       if (cwd !== saved) await this.#locate(runtime, id, cwd, check)
       return { cwd }
     })
+  }
+
+  /** Says with the conversation's row whether a worktree with no folder has lost its branch too, so none is offered from it. */
+  async #lookForBranch({ root, path, branch }: SessionWorktreeRecord): Promise<void> {
+    if (!branch) return
+    const there = await stat(path).then(info => info.isDirectory(), () => false)
+    // A repository that cannot be asked says nothing about its branches.
+    this.index.setWorktreeBranchGone(path, !there && !await branchExists(root, branch).catch(() => true))
   }
 
   /**
@@ -794,6 +804,8 @@ export class SessionWorktrees {
       if (record.state !== 'removed' && await access(record.path).then(() => true, () => false)) {
         throw new Error('The worktree is already there. Reopen the conversation to carry on.')
       }
+      check()
+      await this.#lookForBranch(record)
       check()
       if (!this.test(runtime, id) && (!record.branch || !await branchExists(record.root, record.branch))) {
         throw new Error(record.branch

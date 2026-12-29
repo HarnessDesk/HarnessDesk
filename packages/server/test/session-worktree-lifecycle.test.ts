@@ -127,6 +127,21 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     assert.equal(await exists(tree.path), false)
   })
 
+  test('its row says when the branch is gone too, once the conversation is read', async t => {
+    const { host, repo, tree, pointer } = await fixture(t)
+    const read = async () => {
+      await host.call('session/read', pointer)
+      return (await rowOf(host, pointer, () => true)).worktree
+    }
+    git(repo, 'worktree', 'remove', tree.path)
+    await rowOf(host, pointer, one => one.folderGone === true)
+    assert.equal((await read())?.branchGone, undefined)
+    git(repo, 'branch', '-D', tree.branch!)
+    assert.equal((await read())?.branchGone, true)
+    git(repo, 'branch', tree.branch!)
+    assert.equal((await read())?.branchGone, undefined)
+  })
+
   test('Recreate reopens ACP in the worktree root when the old subfolder is gone', async t => {
     const { host, repo, tree, pointer, loadedFolders } = await recreateAcpWorktree(t)
     await assert.rejects(host.call('session/resume', { ...pointer, options: { cwd: repo } }), /folder no longer exists/)

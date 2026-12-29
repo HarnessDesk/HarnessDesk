@@ -41,6 +41,7 @@ interface Row {
   worktree_branch: string | null
   worktree_state: SessionWorktreeRecord['state'] | null
   worktree_work: string | null
+  worktree_branch_gone: number | null
   made_for: string | null
   status: string
   git: string | null
@@ -152,6 +153,7 @@ const PHONE_LISTED = `((${FOLDER_EXISTS}) IS NOT 0
 
 const SELECT = `SELECT s.*,
   (SELECT value FROM meta WHERE key='worktree-work:'||${worktreeKey}) AS worktree_work,
+  EXISTS(SELECT 1 FROM meta WHERE key='worktree-branch-gone:'||${worktreeKey}) AS worktree_branch_gone,
   COALESCE(
     (SELECT ${CHAT_OBJECT} FROM (${CHATS} o.runtime=json_extract(${FIRST_NAMED},'$[0]') AND o.id=json_extract(${FIRST_NAMED},'$[1]')) m),
     (SELECT ${CHAT_OBJECT} FROM (${MADE_FOR} o.path=s.worktree_path ORDER BY ${OLDEST} LIMIT 1) m)) AS made_for,
@@ -179,6 +181,7 @@ const storedDollars = (usage: string | null): number | null => {
 const worktreeOf = (row: Row, path: string, state: SessionWorktreeRecord['state']): SessionSummary['worktree'] => {
   const madeFor = row.made_for ? JSON.parse(row.made_for) as WorktreeChat : null
   return { path, branch: row.worktree_branch, state,
+    ...(row.worktree_branch && row.worktree_branch_gone ? { branchGone: true as const } : {}),
     ...(row.worktree_work && (JSON.parse(row.worktree_work) as WorktreeWork).done ? { done: true as const } : {}),
     ...(madeFor && (madeFor.runtime !== row.runtime || madeFor.sessionId !== row.id) ? { madeFor } : {}) }
 }
@@ -1213,6 +1216,7 @@ export class SessionIndex {
    */
   endWorktrees(tree: { readonly path: string; readonly branch: string | null }): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-work:${worktreePathKey(tree.path)}`)
+    this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-branch-gone:${worktreePathKey(tree.path)}`)
     // The old worktree's names go with it: the new one's first chat is its own.
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-names:${tree.path}`)
     for (const record of this.worktreesAt(tree.path)) this.rememberWorktree({ ...record, state: 'removed', branch: record.branch === tree.branch ? null : record.branch })
@@ -1248,6 +1252,14 @@ export class SessionIndex {
     this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
       .run(`worktree-work:${worktreePathKey(path)}`, JSON.stringify(work))
     if (work.done !== before.done) for (const record of this.worktreesAt(path)) if (record.state !== 'removed') this.#notify(record.runtime, record.id, false)
+  }
+
+  /** Whether a worktree with no folder has lost its branch as well. Kept, so the list says it after a restart. */
+  setWorktreeBranchGone(path: string, gone: boolean): void {
+    const key = `worktree-branch-gone:${worktreePathKey(path)}`
+    const { changes } = gone ? this.#db.prepare('INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)').run(key, '1')
+      : this.#db.prepare('DELETE FROM meta WHERE key=?').run(key)
+    if (changes) for (const record of this.worktreesAt(path)) this.#notify(record.runtime, record.id, false)
   }
 
   /** The conversations the mark of the last worktree at this path named, kept for when that worktree is put back. */
