@@ -48,6 +48,7 @@ import { useSessionBranches } from '../lib/session-branches'
 import { ltr } from '../lib/projects'
 import styles from './GitWorktrees.module.css'
 import { SessionBranchesDialog } from './SessionBranches'
+import { LOSES_THAT_PART, PartlyInGitFiles } from './WorktreeAlerts'
 
 /**
  * Worktrees, managed.
@@ -342,13 +343,18 @@ export const WorktreeDialog = ({
                 onLook={() => look(entry.path)}
                 onOpen={() => open(entry.path)}
                 onReveal={() => void store.revealWorkspace(entry.path)}
-                onRemove={(force, expect) =>
+                onRemove={(force, expect, partlyInGit) =>
                   act(entry.path, async () => {
                     const { branch } = await store.transport.request('git/worktreeRemove', {
                       root: base,
                       path: entry.path,
                       ...(force ? { force: true } : {}),
                       ...(expect ? { expect } : {}),
+                      ...(partlyInGit ? { partlyInGit } : {}),
+                    }).catch((raised: unknown) => {
+                      // Something has come that the question did not name, so it is asked again with it.
+                      if ((raised as { code?: unknown } | null)?.code === 'worktreeChanged') look(entry.path)
+                      throw raised
                     })
                     return branch
                       ? `Removed ${folderOf(entry.path)}. The branch ${branch} is still here.`
@@ -410,30 +416,31 @@ const RemoveAsk = ({
   held: GitWorktreeInventory | null
   failed: string | null | undefined
   busy: boolean
-  onRemove: (force: boolean, expect: string | undefined) => void
+  onRemove: (force: boolean, expect: string | undefined, partlyInGit: string | undefined) => void
   onKeep: () => void
 }) => {
   const gone = entry.prunable !== null
   const blocked = held?.removalBlocked
   const discards = (held?.changeCount ?? 0) > 0 || (held?.ignoredCount ?? 0) > 0
-  const discardLabel = 'Remove and discard'
+  const partly = held?.partlyInGit
+  const discardLabel = 'Remove and discard', partLabel = `Remove ${LOSES_THAT_PART}`
   const consequence = held === null
     ? 'Reading what is in it…'
     : gone
       ? 'The folder is already gone; this drops git’s record of it.'
-      : discards ? `${lost(held)} would be deleted.` : 'The folder goes, and there is nothing in it to lose.'
+      : discards ? `${lost(held)} would be deleted.` : partly ? 'The folder goes.' : 'The folder goes, and there is nothing in it to lose.'
   return (
     <ConfirmDialog
       title="Remove worktree"
       icon={<BranchIcon size={15} />}
       tone="destructive"
-      confirmLabel={discards ? discardLabel : 'Remove'}
-      reserveConfirmLabel={discardLabel}
+      confirmLabel={discards ? discardLabel : partly ? partLabel : 'Remove'}
+      reserveConfirmLabel={partLabel}
       reserveHeight
       busyLabel="Removing…"
       busy={busy}
       pending={held === null || Boolean(blocked)}
-      onConfirm={() => onRemove((held?.changeCount ?? 0) > 0, held?.stateId)}
+      onConfirm={() => onRemove((held?.changeCount ?? 0) > 0, held?.stateId, partly?.id)}
       onCancel={onKeep}
     >
       <p>
@@ -452,6 +459,7 @@ const RemoveAsk = ({
           </CodeText>
         </Text>
       )}
+      {!blocked && held && <PartlyInGitFiles changes={held} />}
       {failed && <ActionError>{failed}</ActionError>}
     </ConfirmDialog>
   )
@@ -487,7 +495,7 @@ const WorktreeRow = ({
   onLook: () => void
   onOpen: () => void
   onReveal: () => void
-  onRemove: (force: boolean, expect: string | undefined) => void
+  onRemove: (force: boolean, expect: string | undefined, partlyInGit: string | undefined) => void
   onMove: (to: string) => void
   onLock: (locked: boolean, reason?: string) => void
 }) => {

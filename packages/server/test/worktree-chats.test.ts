@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { access, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
@@ -226,6 +226,81 @@ test('a chat’s work is done only when it is known to be: committed, and in the
   await worktrees.list(repo)
   await worktrees.settled(repo)
   assert.deepEqual(done(), [])
+})
+
+test('worktrees from before any of this was kept are looked at once, and what cannot be told stays in view', async (t) => {
+  const { repo, index, worktrees, chat } = await desk(t)
+  // As an older build left them: made by git itself, with nothing on record but where some were cut from.
+  const home = await worktreeHome(repo, join(repo, '..', 'state'))
+  const made = async (id: string, start: string | null = 'main') => {
+    const path = join(home, `session-${id}`), branch = `harnessdesk/session-${id}`
+    await git(repo, 'worktree', 'add', '-q', '-b', branch, path, 'main')
+    if (start) await git(repo, 'config', `branch.${branch}.harnessdeskStartBranch`, start)
+    chat(id, path, branch, 1)
+    return { path, branch, root: repo }
+  }
+  const done = () => index.list().data.filter(row => row.worktree?.done).map(row => String(row.id)).sort()
+  const [merged, ahead, unsaved, unrecorded, gone, working, archived] = [await made('merged'), await made('ahead'), await made('unsaved'), await made('unrecorded', null), await made('gone'), await made('working'), await made('archived')]
+  for (const tree of [merged, ahead, unrecorded]) await commit(tree.path, `${tree.branch.split('/').at(-1)}.txt`)
+  await writeFile(join(unsaved.path, 'draft.txt'), 'not committed\n')
+  for (const tree of [merged, unrecorded]) await git(repo, 'merge', '-q', '--no-edit', tree.branch)
+  await rm(gone.path, { recursive: true })
+  index.setArchived(runtime, sessionId('archived'), true)
+  await worktrees.list(repo)
+  await worktrees.settled(repo)
+  assert.deepEqual(done(), [], 'a listing does not look inside them')
+
+  worktrees.turnStarted(working)
+  await worktrees.lookAtOlder(() => false)
+  assert.deepEqual(done(), ['merged', 'unrecorded'], 'with no start on record it is the branch the project has checked out')
+  assert.equal(index.worktreeWork(archived.path).clean, null, 'one in the archive takes no room in the list')
+  const again = await gitStarted(t, () => worktrees.lookAtOlder(() => false))
+  assert.deepEqual(again.filter(line => line.includes('status')), [], 'each is looked at once')
+
+  // The project is on another branch by now: work that is in its default branch is done, work that is in neither is not.
+  const [usual, later] = [await made('usual', null), await made('later', null)]
+  for (const tree of [usual, later]) await commit(tree.path, `${tree.branch.split('/').at(-1)}.txt`)
+  await git(repo, 'branch', 'topic')
+  await git(repo, 'merge', '-q', '--no-edit', usual.branch)
+  await git(repo, 'switch', '-q', 'topic')
+  await git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+  await worktrees.lookAtOlder(() => false)
+  assert.deepEqual(done(), ['merged', 'unrecorded', 'usual'])
+  // Merged after it was looked at, and with a tag in the way of the short name.
+  await git(repo, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD')
+  await git(repo, 'switch', '-q', 'main')
+  await git(repo, 'tag', 'main')
+  await git(repo, 'merge', '-q', '--no-edit', later.branch)
+  await worktrees.settled(repo)
+  await git(repo, 'tag', '-d', 'main')
+  assert.deepEqual(done(), ['later', 'merged', 'unrecorded', 'usual'])
+  await git(repo, 'switch', '-q', 'topic')
+  await worktrees.settled(repo)
+  assert.deepEqual(done(), ['later', 'merged', 'unrecorded', 'usual'], 'what the project is on afterwards changes nothing')
+  await commit(later.path, 'by-hand.txt')
+  await worktrees.settled(repo)
+  assert.deepEqual(done(), ['merged', 'unrecorded', 'usual'])
+
+  // A quit in between leaves the rest for the next start: before the look, and before the question about merges.
+  await made('late')
+  await worktrees.lookAtOlder(() => true)
+  assert.deepEqual(done(), ['merged', 'unrecorded', 'usual'])
+  let asked = 0
+  await worktrees.lookAtOlder(() => ++asked > 2)
+  assert.deepEqual(done(), ['merged', 'unrecorded', 'usual'])
+  await worktrees.lookAtOlder(() => false)
+  assert.deepEqual(done(), ['late', 'merged', 'unrecorded', 'usual'])
+})
+
+test('a worktree nothing can be said of is looked at once too', async (t) => {
+  const { repo, index, worktrees, chat } = await desk(t)
+  const home = await worktreeHome(repo, join(repo, '..', 'state')), path = join(home, 'session-loose')
+  await git(repo, 'worktree', 'add', '-q', '--detach', path, 'main')
+  chat('loose', path, null, 1)
+  await git(repo, 'checkout', '-q', '--detach')
+  assert.ok((await gitStarted(t, () => worktrees.lookAtOlder(() => false))).some(line => line.includes('status')))
+  assert.deepEqual(await gitStarted(t, () => worktrees.lookAtOlder(() => false)), [])
+  assert.ok(!index.list().data[0]!.worktree?.done)
 })
 
 test('a start branch that is gone takes no other chat’s place in the question', posix, async (t) => {

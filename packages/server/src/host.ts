@@ -423,7 +423,7 @@ import { carryCardWork } from './card-claims.js'
 import { declinedRequest, recoverTeamMail, Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
 import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } from './transcripts.js'
 import { conflictsWithRunningPrompt, reconcileProseReplay, replayDifferences } from './reconcile-prose.js'
-import { adoptNativeReplay, replayCoversPeople, summaryWasAnAsk } from './adopt-replay.js'
+import { adoptNativeReplay, HISTORY_DIFFERS, holdsRows, needsJoining, replayCoversPeople } from './adopt-replay.js'
 import { HistoryImport } from './history-import.js'
 import { sessionSnapshots } from './session-snapshots.js'
 import { SESSION_REMOVE_UNDO_MS, SessionIndex, type SessionWorktreeRecord } from './session-index.js'
@@ -1338,6 +1338,7 @@ export class Host {
   /** Account statuses waiting to go to the window behind one that is still reading the saved device list: they keep their order. */
   #accountQueue: Promise<void> | null = null
   #phoneWorkspace: PhoneWorkspace | null = null
+  #goneFoldersMeasuredAt = 0
   #phoneWork: PhoneWork | null = null
   #leadAssembly: LeadAssembly | null = null
   #leadManagerOpen: LeadManager | null = null
@@ -1902,7 +1903,8 @@ export class Host {
       undefined,
       path => this.registry.all().some(({ session, live }) => live !== null &&
         pathWithin(path, canonicalPath(session.cwd))),
-      { idle: async path => await this.#stillRunning.idleTerminals(path) !== null, closingTakesFolder: () => archiveWorktreeOf(this.#state.state.preferences) !== 'keep' })
+      { idle: async path => await this.#stillRunning.idleTerminals(path) !== null, closingTakesFolder: () => archiveWorktreeOf(this.#state.state.preferences) !== 'keep' },
+      (runtime, sessionId, message) => this.#push({ method: 'session/worktreeKept', params: { runtime, sessionId, message } }))
     this.#storage = new Storage(this.#sessionIndex, this.#state.directory, usage => this.#push({ method: 'storage/usageChanged', params: usage }))
     this.#reviewBase = new ReviewBase(this.#sessionIndex)
     this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex, { savedFolder: cwd => {
@@ -2199,8 +2201,9 @@ export class Host {
           async (live) => {
             this.#assertDispatchable({ runtime, sessionId: makeSessionId(id) })
             const input: readonly UserContent[] = from ? [deskContextContent(text)] : [{ type: 'text', text }]
-            if (from) await this.#startTurn(runtime, id, from, () => live.send(input))
-            else await live.send(input)
+            const send = () => this.#sendToldOfFolder(runtime, makeSessionId(id), input, told => live.send(told))
+            if (from) await this.#startTurn(runtime, id, from, send)
+            else await send()
           },
         ), id))
       },
@@ -4527,6 +4530,9 @@ export class Host {
     this.#startIdleReaper()
     this.onDispose(() => this.#closeLead())
     await this.#features.initialize()
+    // Behind everything else, so that no start waits for git.
+    void this.#listedWorktrees.lookAtOlder(() => this.#disposed).catch((error: unknown) =>
+      this.#logger.warn('the worktrees from before this version could not be looked at', { error: describeError(error) }))
   }
 
   /**
@@ -9104,6 +9110,7 @@ export class Host {
           this.#scheduleRemovalSweep()
           if (restored) this.#pushQueue(restored)
         },
+        flush: (runtime, id) => this.#flushSessionIndex(runtime, id),
         setTitle: (runtime, id, title) => {
           this.#flushSessionIndex(runtime, id)
           this.#sessionIndex.setTitle(runtime, id, title)
@@ -11642,12 +11649,12 @@ export class Host {
       check()
       const raw = await runtime.readSession(live.id)
       check()
-      const advancedWithoutUsage = await this.#gateReplayRead(runtime, raw, check)
+      const { body, proof: advancedWithoutUsage } = await this.#gateReplayRead(runtime, raw, check)
       check()
       const replayed = this.registry.get(runtime.info.id, live.id)
       if (replayed?.transcriptIncomplete) return this.#pendingTranscriptView(replayed)
-      this.#admitFirstReadBase(raw)
-      const enriched = await this.#transcripts.enrichForRefresh(raw)
+      this.#admitFirstReadBase(body)
+      const enriched = await this.#transcripts.enrichForRefresh(body)
       check()
       this.#clearAdvancedReplayUsage(runtime.info.id, live.id, advancedWithoutUsage)
       if (source) return this.#cacheRead(enriched.session, source.source, enriched.base, check)
@@ -14681,7 +14688,8 @@ export class Host {
       const indexed = this.#sessionIndex.get(runtime.info.id, id)
       const cwd = restored.cwd || indexed?.cwd || read.cwd
       const binding = indexed?.folderBinding
-      const session = this.#preserveReadRecency({ ...read, cwd, ...(binding !== undefined ? { folderBinding: binding } : {}),
+      const { worktreeWarning: _before, ...body } = read
+      const session = this.#preserveReadRecency({ ...body, cwd, ...(binding !== undefined ? { folderBinding: binding } : {}),
         ...(restored.warning ? { worktreeWarning: restored.warning } : {}) })
       if (read.historyPending) {
         return session
@@ -14810,9 +14818,11 @@ export class Host {
   }
 
   /** Check a silent read against the exact retained body before it can be saved. */
-  async #gateReplayRead(runtime: AgentRuntime, raw: Session, check: () => void = () => {}): Promise<{ record: SessionRecord; revision: number; epoch: number } | undefined> {
+  async #gateReplayRead(runtime: AgentRuntime, raw: Session, check: () => void = () => {}): Promise<{ body: Session; proof?: { record: SessionRecord; revision: number; epoch: number } }> {
     const held = this.registry.get(runtime.info.id, raw.id)
-    if (!held || held.transcriptIncomplete || held.running.size > 0) return undefined
+    if (!held || held.transcriptIncomplete) return { body: raw }
+    // A turn began while the agent answered: the two are joined once it is over.
+    if (held.running.size > 0) return { body: this.#lacksWhatTheDeskHolds(raw, held) ? held.session : raw }
     const revision = held.bodyRevision, epoch = held.bodyAuthorityEpoch
     const descriptor = this.#recoveryDescriptors.get(held.bodyGeneration)
     const turns = held.session.itemsLoaded ? held.session.turns : descriptor
@@ -14828,11 +14838,14 @@ export class Host {
     }
     const basis = verified ? turns : durable?.itemsLoaded ? durable.turns : null
     const replay = basis ? reconcileProseReplay(raw, { turns: basis }) : null
-    if (replay?.kind === 'ambiguous' || (!basis && !held.session.itemsLoaded && !!descriptor)) {
+    const joins = !!basis && replay?.kind !== 'ambiguous' && this.#joinsReplay(runtime.info.id, raw, { turns: basis })
+    if (replay?.kind === 'ambiguous' || joins || (!basis && !held.session.itemsLoaded && !!descriptor)) {
       // The ordinary event path owns hydration, conflict capture and fencing.
       this.#onEvent(runtime.info.id, { type: 'session/started', session: raw }, runtime)
+      // It has settled which body stands: the read goes on with that one.
+      if (this.registry.get(runtime.info.id, raw.id) === held && held.session.itemsLoaded && !held.transcriptIncomplete) return { body: held.session }
     }
-    return replay?.kind !== 'ambiguous' && replay?.advanced === true && !raw.usage ? { record: held, revision, epoch } : undefined
+    return { body: raw, ...(replay?.kind !== 'ambiguous' && replay?.advanced === true && !raw.usage ? { proof: { record: held, revision, epoch } } : {}) }
   }
 
   /** Clear only an unchanged owner's stale usage, after enrichment succeeds. */
@@ -14880,7 +14893,7 @@ export class Host {
       check()
       const raw = await runtime.readSession(id)
       check()
-      const advancedWithoutUsage = await this.#gateReplayRead(runtime, raw, check)
+      const { body, proof: advancedWithoutUsage } = await this.#gateReplayRead(runtime, raw, check)
       check()
       const replayed = this.registry.get(runtime.info.id, id)
       if (replayed?.transcriptIncomplete) {
@@ -14891,8 +14904,8 @@ export class Host {
       // transcript's scope. Check the body being returned before replacing cwd.
       await admitCwd?.(raw.cwd)
       check()
-      this.#admitFirstReadBase(raw)
-      const enriched = await this.#transcripts.enrichForRefresh(raw)
+      this.#admitFirstReadBase(body)
+      const enriched = await this.#transcripts.enrichForRefresh(body)
       check()
       // A silent read must not let the registry carry an older usage value
       // forward. Clear only that fact after enrichment, under the same owner
@@ -15208,6 +15221,19 @@ export class Host {
     return this.#sessionIndex.conversations.beginSend({ runtime: record.runtime, sessionId: record.session.id }, record.session.turns)
   }
 
+  /**
+   * A conversation that goes on in the main checkout, or is back in its worktree, works in another folder than its agent
+   * knows, so the agent is told with the next message. A command stays as it was typed, or it would be none any more: the
+   * message after it carries the words.
+   */
+  async #sendToldOfFolder(runtime: RuntimeId, id: SessionId, input: readonly UserContent[], send: (input: readonly UserContent[]) => Promise<TurnId>): Promise<TurnId> {
+    const text = this.#sessionWorktrees.untold(runtime, id)
+    if (!text || /^\/[A-Za-z0-9][\w:.-]*(\s|$)/.test(splitContextContent(input).text.trim())) return send(input)
+    const turn = await send([deskContextContent(wrapContext('The folder of this conversation changed', text)), ...input])
+    this.#sessionWorktrees.told(runtime, id, text)
+    return turn
+  }
+
   async #sendWithPersonMarker(record: SessionRecord, live: AgentSession, input: readonly UserContent[], admittedSeat: string | null, packet?: string): Promise<TurnId> {
     const retiredId = admittedSeat && this.#retiredPersonSeat(record) === admittedSeat ? admittedSeat : null
     const seen = retiredId ? this.#seenTurnIds.get(record) : null
@@ -15216,8 +15242,8 @@ export class Host {
     const test = this.#sessionIndex.testCheckout(at.runtime, at.sessionId)
     const message = packet ? [deskContextContent(packet), ...input] : input
     this.registry.turnBegins(record, live)
-    const turn = await live.send(test ? [deskContextContent(wrapContext('Test this commit',
-      `Test commit ${test.hash} in this read-only checkout. Run the app and checks here. Do not edit source or change revisions. Include the full commit hash in every report and handoff.`)), ...message] : message)
+    const turn = await this.#sendToldOfFolder(at.runtime, at.sessionId, test ? [deskContextContent(wrapContext('Test this commit',
+      `Test commit ${test.hash} in this read-only checkout. Run the app and checks here. Do not edit source or change revisions. Include the full commit hash in every report and handoff.`)), ...message] : message, told => live.send(told))
     if (packet) this.#sessionIndex.conversations.acceptSend(at)
     const active = [...record.running].some(id => String(id) === String(turn))
     const completed = record.session.turns.some(one => String(one.id) === String(turn) && one.status !== 'inProgress')
@@ -16965,13 +16991,22 @@ export class Host {
     return [...byBrand.values()]
   }
 
+  /** Whether a runtime's complete record has to be joined with the desk's copy even where the two agree. */
+  #joinsReplay(runtime: RuntimeId, read: Session, held: Pick<Session, 'turns'>): boolean {
+    return this.#runtimes.get(runtime)?.info.capabilities.completeReplay === true && needsJoining(read, held)
+  }
+
+  /** Whether a record read or announced while a turn runs lacks a message, from before that turn or in it. */
+  #lacksWhatTheDeskHolds(read: Session, held: SessionRecord): boolean {
+    return held.session.itemsLoaded && (conflictsWithRunningPrompt(read, held.session, held.running) || needsJoining(read, { turns: held.session.turns.filter(turn => !held.running.has(turn.id)) }))
+  }
+
   /**
    * The agent's complete replay as this conversation's body, when the desk's
    * copy and the agent's record cannot be reconciled (decisions, 2026-12-12).
-   * Only for a runtime that declares `completeReplay`, a full replay, no turn
-   * running, and a replay that holds every person message the desk holds —
-   * in the held view, in each unsaved body and in a quarantine's capture.
-   * Otherwise undefined, and the caller keeps its quarantine.
+   * Only for a runtime that declares `completeReplay`, a full replay and no
+   * turn running. What a person wrote is all in it: in the held view, in each
+   * unsaved body and in a quarantine's capture. Otherwise undefined.
    */
   #adoptableReplay(held: SessionRecord, runtime: RuntimeId, read: Session, capture?: PendingTranscript): Session | undefined {
     if (this.#runtimes.get(runtime)?.info.capabilities.completeReplay !== true) return undefined
@@ -16981,12 +17016,31 @@ export class Host {
     const loose = captured ? [captured.local, captured.quarantine, captured].flatMap(material => material.turns.flatMap(turn =>
       turn.items.flatMap(item => [...item.candidates, ...(item.replacement ? [item.replacement] : [])]))) : []
     const bodies = [held.session, ...this.#transcripts.pendingBodies(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch)]
-    if (!replayCoversPeople(read, bodies, loose)) return undefined
     const adopted = adoptNativeReplay(read, held.session)
-    if (!adopted) return undefined
+    if (!adopted || !replayCoversPeople(adopted, bodies, loose)) return undefined
     const { historyPending: _pending, ...body } = adopted
-    this.#logger.warn('Conversation history restored from the agent', { reason: 'replay-conflict', runtime, sessionId: held.session.id })
+    if (!isDeepStrictEqual(body.turns, held.session.turns)) this.#logger.warn('Conversation history restored from the agent', { reason: 'replay-conflict', runtime, sessionId: held.session.id })
     return body
+  }
+
+  /**
+   * Where the agent tells a conversation otherwise and the two cannot be
+   * joined, the desk's copy stays the body and goes on being saved, and the
+   * chat says so once (decisions, 2026-12-28), unless the two differ
+   * in a time or a line of the desk's own only, or a turn still runs. The agent keeps its own record.
+   * Refused where an unsaved body holds what the held view does not: that is
+   * protected as before.
+   */
+  #keepsDeskBody(held: SessionRecord, runtime: RuntimeId, replay: Session): 'differs' | 'agrees' | undefined {
+    if (!this.#transcripts.pendingBodies(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch).every(body => holdsRows(held.session, body))) return undefined
+    if (held.running.size > 0) return 'agrees'
+    if (held.session.turns.some(turn => turn.items.some(item => item.id === HISTORY_DIFFERS.id))) return 'differs'
+    const differences = replayDifferences(held.session.turns, replay.turns)
+    // The desk's own lines are never in the agent's record.
+    const { notice: _notice, publication: _publication, carryOn: _carryOn, ...ours } = differences.deskItems
+    if (!Object.keys(ours).length && !Object.keys(differences.replayItems).length) return 'agrees'
+    this.#logger.warn('The agent tells a conversation otherwise', { reason: 'replay-conflict', runtime, sessionId: held.session.id, kept: 'desk', differences })
+    return 'differs'
   }
 
   /** Keep the retained body and all pending observations until a replay is proven safe. */
@@ -17052,8 +17106,9 @@ export class Host {
       !this.#sessionIndex.isRemoved(runtime, event.session.id) && this.#transcripts.mayObserveInitialBase(event.session)
       ? this.#transcripts.observeBase(event.session, true) : undefined
     let ambiguousProse = false, replaceReplayTurns = false, clearReplayUsage = false, adoptedReplay = false, pendingConflict = false
+    let keptDesk: 'differs' | 'agrees' | undefined
     if (held && event.type === 'session/started' && held.session.itemsLoaded && !held.transcriptIncomplete) {
-      if (held.running.size > 0) ambiguousProse = conflictsWithRunningPrompt(event.session, held.session, held.running)
+      if (held.running.size > 0) ambiguousProse = this.#lacksWhatTheDeskHolds(event.session, held)
       else if (!this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session)) {
         const candidate = reconcileProseReplay(event.session, held.session)
         ambiguousProse = candidate.kind === 'ambiguous'
@@ -17062,8 +17117,10 @@ export class Host {
       } else pendingConflict = true
       // The agent's complete record wins where the two cannot be reconciled
       // and no turn is running (decisions, 2026-12-12).
-      const adopted = held.running.size === 0 && (ambiguousProse || pendingConflict || summaryWasAnAsk(event.session, held.session))
-        ? this.#adoptableReplay(held, runtime, event.session) : undefined
+      const joins = held.running.size === 0 && this.#joinsReplay(runtime, event.session, held.session)
+      const adopted = held.running.size === 0 && (ambiguousProse || pendingConflict || joins) ? this.#adoptableReplay(held, runtime, event.session) : undefined
+      // It lacks what the desk holds and cannot be joined: it does not become the body by itself either.
+      if (joins && !adopted) ambiguousProse = true
       if (adopted) { event = { ...event, session: adopted }; ambiguousProse = false; replaceReplayTurns = true; adoptedReplay = true }
     }
     if (held && event.type === 'session/started' && !ambiguousProse && !adoptedReplay) {
@@ -17119,7 +17176,9 @@ export class Host {
       if (!conflict && ((event.type === 'session/started' && !held.transcriptIncomplete && !adoptedReplay &&
           (ambiguousProse || this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session))) ||
           (held.transcriptIncomplete && hasOldConflict))) {
-        conflict = this.#quarantineTranscriptReplay(held, runtime, !hasOldConflict && event.type === 'session/started' ? event.session : undefined)
+        if (!hasOldConflict && event.type === 'session/started') keptDesk = this.#keepsDeskBody(held, runtime, event.session)
+        if (keptDesk) event = { type: 'session/started', session: { ...held.session } }
+        else conflict = this.#quarantineTranscriptReplay(held, runtime, !hasOldConflict && event.type === 'session/started' ? event.session : undefined)
       }
       if (conflict) {
         if (event.type === 'session/started') conflict.capture.quarantine(event, conflict.owner)
@@ -17165,14 +17224,16 @@ export class Host {
     // A released body is only comparable after its exact base is hydrated.
     // Decide before registry.apply can fold the replay into that base.
     if (wasUnloaded && held?.session.itemsLoaded && !held.transcriptIncomplete && held.running.size === 0 && event.type === 'session/started') {
-      const candidate = reconcileProseReplay(event.session, held.session)
-      const adopted = candidate.kind === 'ambiguous' || summaryWasAnAsk(event.session, held.session) ? this.#adoptableReplay(held, runtime, event.session) : undefined
+      const reconciled = reconcileProseReplay(event.session, held.session)
+      const candidate = this.#joinsReplay(runtime, event.session, held.session) ? { kind: 'ambiguous' as const } : reconciled
+      const adopted = candidate.kind === 'ambiguous' ? this.#adoptableReplay(held, runtime, event.session) : undefined
       if (adopted) {
         // The retained body was older than the agent's record: the record
         // wins, and is saved, so a restart shows it (decisions, 2026-12-12).
         event = { ...event, session: adopted }; replaceReplayTurns = true; adoptedReplay = true
       } else if (candidate.kind === 'reconciled') { event = { ...event, session: candidate.session }; replaceReplayTurns = candidate.replaceTurns === true; clearReplayUsage = candidate.advanced === true && !candidate.session.usage }
       else if (candidate.kind === 'ordinary') { if (candidate.advanced) clearReplayUsage = !event.session.usage }
+      else if ((keptDesk = this.#keepsDeskBody(held, runtime, event.session))) event = { ...event, session: { ...held.session } }
       else {
         const conflict = this.#quarantineTranscriptReplay(held, runtime, event.session)
         conflict.capture.quarantine(event, conflict.owner)
@@ -17182,7 +17243,8 @@ export class Host {
     let replayOnlyBody = false
     // An adopted replay already carries what only the desk knows; pairing it
     // with the body it replaced by turn ID would put old items back.
-    if (held && !held.transcriptIncomplete && event.type === 'session/started' && !adoptedReplay) {
+    if (keptDesk) replayOnlyBody = !this.#transcripts.hasOutstandingWrite(runtime, held!.session.id)
+    if (held && !held.transcriptIncomplete && event.type === 'session/started' && !adoptedReplay && !keptDesk) {
       const enriched = this.#transcripts.enrichReplay(event.session, held.session)
       // Restoring an unchanged body from a lossy replay adds no source work.
       // Recording it would invalidate the last reconciled source fingerprint.
@@ -17217,6 +17279,7 @@ export class Host {
       this.#recoveryDescriptors.remove(held.bodyGeneration)
       this.#descriptorOwners.delete(held.bodyGeneration)
     }
+    if (keptDesk === 'differs' && held) this.#onEvent(runtime, { type: 'notice', class: 'conversation', level: 'warning', sessionId: held.session.id, ...HISTORY_DIFFERS })
   }
 
   #invalidateTranscriptCache(record: SessionRecord): void {
@@ -18740,6 +18803,13 @@ export class Host {
     for (const key of collectIndexFolderKeys(rows)) this.#sessionIndexRepos.read(key, refresh)
   }
 
+  /** A chat a phone's list leaves out for its folder is on no page to be measured with, so its folder is asked here. */
+  #measureGoneFolders(): void {
+    if (Date.now() - this.#goneFoldersMeasuredAt < GONE_FOLDERS_REMEASURE_MS) return
+    this.#goneFoldersMeasuredAt = Date.now()
+    for (const folder of this.#sessionIndex.phoneGoneFolders()) this.#sessionIndexRepos.read(folder, true)
+  }
+
   #repoOf(cwd: string): Promise<RepoInfo | null> {
     const cached = this.#sessionIndex.repo(cwd)
     if (cached) return Promise.resolve(cached.repo)
@@ -19248,10 +19318,11 @@ export class Host {
         page: (options) => {
           const page = this.#sessionIndex.phoneList(options)
           this.#measureSessionFolders(page.rows.map(row => row.summary), true)
+          if (!options.archived && !options.cursor) this.#measureGoneFolders()
           return { ...page, rows: page.rows.map(row => ({ ...row, summary: this.#phoneSummary(row.summary) })) }
         },
         isOwn: (runtime, id) => this.#sessionIndex.isOwn(runtime, id),
-        counts: () => this.#sessionIndex.phoneCounts(),
+        counts: (keep) => this.#sessionIndex.phoneCounts(keep),
         touchedSince: (since) => this.#sessionIndex.touchedSince(since),
         isTouchedSince: (runtime, id, since) => this.#sessionIndex.isTouchedSince(runtime, id, since),
         coldStoppedSince: (since, live) => this.#sessionIndex.coldStoppedSince(since, live),
@@ -19273,6 +19344,7 @@ export class Host {
           // "Nothing running" in between is told something untrue.
           running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
           stopped,
+          ...(record.live === null ? { unheld: true } : {}),
           cost: cost && cost.currency === 'USD' ? cost.amount : null,
           preview: record.session.preview || firstAsk(record.session) }]
       }),
@@ -20697,6 +20769,9 @@ export class Host {
  * gets either way.
  */
 const ACCOUNT_NAME_DEADLINE_MS = 2_000
+
+/** How often a phone's reads ask again about the folders of the chats its list leaves out. */
+const GONE_FOLDERS_REMEASURE_MS = 30_000
 
 /** What an agent says of a sign-in that is no person's: the same words for everybody, and so nobody's name. */
 const SHARED_SIGN_INS: ReadonlySet<string> = new Set(['API key', 'ChatGPT account', 'Amazon Bedrock', 'Google Cloud'])

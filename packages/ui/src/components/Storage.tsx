@@ -155,6 +155,10 @@ export const StorageSection = () => {
             {dirty.map(row => candidate(row, includeDirty))}
           </Rows>
         </>}
+        {!!preview.kept?.length && <>
+          <SectionHead level="label" name="Worktrees that stay" />
+          <Rows>{preview.kept.map(row => <Row key={row.path} title={<span title={row.path}>{sessionLabel(row.title, null)}</span>} desc={row.reason} />)}</Rows>
+        </>}
         <Row title="Space freed" control={<RowValue>{bytes(selected.reduce((sum, row) => sum + row.bytes, 0))}</RowValue>} />
       </>}
       {result && <><SectionHead level="label" name="Worktrees kept" /><FormStack>{result.refused.map(row => <Note key={row.path} tone="bad"><span title={row.path}><MiddleTruncate>{row.path}</MiddleTruncate></span>: {row.reason}</Note>)}</FormStack></>}

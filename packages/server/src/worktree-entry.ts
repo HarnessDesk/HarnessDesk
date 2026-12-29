@@ -30,3 +30,22 @@ export const worktreeEntryOf = async (path: string): Promise<Checkout> => {
   if (basename(dirname(entry)) !== 'worktrees' || !samePath(await target(join(entry, 'gitdir')), file)) throw new Error(`${path} is not the worktree Git has there.`)
   return { folder, entry }
 }
+
+/**
+ * The file in Git's entry for a worktree that says whose it is: a line for each
+ * conversation, none until the first one starts there. It goes where the entry
+ * goes (`git worktree move`, a branch switch, a remount) and ends with it, so
+ * a later worktree at the same path never inherits it.
+ */
+export const MARK = 'harnessdesk'
+
+/** The conversations the mark in an entry names, or null when it has none. One that cannot be read throws. */
+export const markIn = async (entry: string): Promise<readonly string[] | null> => {
+  const text = await readFile(join(entry, MARK), 'utf8').catch((error: unknown) => {
+    if ((error as { code?: string }).code === 'ENOENT') return null
+    throw error
+  })
+  const names = text?.split('\n').filter(line => line) ?? null
+  for (const name of names ?? []) JSON.parse(name)
+  return names
+}

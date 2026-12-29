@@ -16,7 +16,7 @@ import { tempDir } from './scratch.js'
 test('a wrapped writer and reviewer can replay their brief and steer after quitting', { timeout: 60_000 }, async t => {
   const conflicts: unknown[] = []
   t.mock.method(Logger.prototype, 'warn', (message: string, details: unknown) => {
-    if (message === 'Conversation history pending') conflicts.push(details)
+    if (message === 'Conversation history pending' || message === 'The agent tells a conversation otherwise') conflicts.push(details)
   })
   const d = await desk(t, undefined, { beforeHost: async stateDir => {
     await writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'),
@@ -93,12 +93,15 @@ test('a wrapped writer and reviewer can replay their brief and steer after quitt
       }
     }
   }
+  /** The same turns, but for the line that says the agent tells them otherwise. */
+  const sameTurns = (one: Pick<Session, 'turns'>, held: Pick<Session, 'turns'>) => canonicalTranscriptBody(one.turns.map(turn => ({ ...turn, items: turn.items.filter(item => item.id !== 'history-differs') }))).canonical === canonicalTranscriptBody(held.turns).canonical
+  const said = (one: Session) => one.turns.flatMap(turn => turn.items).filter(item => item.id === 'history-differs').length
   const readBoth = async (host: Host) => {
     const shown = []
     for (const { address, held } of copies) {
       const session = await host.call('session/read', address)
       assert.equal(session.keptArchived, true)
-      assert.ok(canonicalTranscriptBody(session.turns).canonical === canonicalTranscriptBody(held.turns).canonical,
+      assert.ok(sameTurns(session, held),
         'the desk keeps the original turns and their items')
       shown.push(session.historyPending ?? false)
     }
@@ -127,19 +130,20 @@ test('a wrapped writer and reviewer can replay their brief and steer after quitt
     item.type === 'assistantMessage' && item.id === itemId('a-2') ? { ...item, text: 'Different replayed answer.' } : item,
   ) })) }
   for (let i = 0; i < 2; i++) runtime.emit({ type: 'session/started', session: different })
-  assert.deepEqual(await readBoth(reopened), [true, false])
+  assert.deepEqual(await readBoth(reopened), [false, false], 'the chat goes on being saved')
+  assert.equal(said(await reopened.call('session/read', address)), 1, 'and says once that the agent tells it otherwise')
   assert.deepEqual(conflicts, [{ reason: 'replay-conflict', ...address, kept: 'desk', differences: {
     deskTurns: held.turns.length, replayTurns: replay.turns.length, deskItems: { assistantMessage: 1 }, replayItems: { assistantMessage: 1 },
   } }])
   runtime.emit({ type: 'session/started', session: replay })
-  assert.deepEqual(await readBoth(reopened), [false, false], 'the same content clears the pending state')
+  assert.deepEqual(await readBoth(reopened), [false, false])
   assert.equal(await quit(reopened), null)
 
   const db = new TranscriptDatabase(join(d.stateDir, 'sessions.sqlite'))
   try {
     for (const { address, held } of copies) {
       const saved = db.read(address.runtime, address.sessionId)
-      assert.ok(saved && canonicalTranscriptBody(saved.turns).canonical === canonicalTranscriptBody(held.turns).canonical,
+      assert.ok(saved && sameTurns(saved, held),
         'the durable body keeps the original turns and their items')
     }
   } finally { db.close() }

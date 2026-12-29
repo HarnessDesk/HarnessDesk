@@ -112,6 +112,20 @@ it('keeps cleanup candidates directly in their row cards so neighboring candidat
   expect(button('Remove 3 worktrees').getAttribute('data-variant')).toBe('danger')
   expect(request.mock.calls.some(([method]) => method === 'storage/cleanup')).toBe(false)
 })
+it('names the worktrees that stay with their reason, and does not count them', async () => {
+  await mount()
+  await act(async () => button('Review…').click())
+  expect(document.body.textContent).not.toContain('Worktrees that stay')
+  await act(async () => button('Close').click())
+  const reason = 'It could not be checked, because only the Git filter of logo.png can tell whether it holds more than the commit.'
+  request.mockImplementation(async (method: string) => method === 'storage/cleanupPreview' ? { ...preview,
+    kept: [{ runtime: info.id, sessionId: sessionId('filtered'), title: 'Draw the logo', path: '/preview/worktrees/filtered', reason }] } : null)
+  await act(async () => button('Review…').click())
+  const row = [...document.querySelectorAll<HTMLElement>('[data-slot="row"]')].find(one => one.querySelector('[data-slot="row-title"]')?.textContent === 'Draw the logo')!
+  expect(row.textContent).toBe(`Draw the logo${reason}`)
+  expect(row.querySelector('[title="/preview/worktrees/filtered"]')).not.toBeNull()
+  expect(button('Remove 1 worktree').disabled).toBe(false)
+})
 it('names the commits that would go with a worktree', async () => {
   await mount()
   const kept = { ...preview.candidates[1]!, changes: { ...changes, commits: ['0123456789 Tidy the shelf'] } }

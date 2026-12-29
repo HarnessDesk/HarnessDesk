@@ -3,6 +3,7 @@ import type { HostResult, StorageUsage } from '@harnessdesk/protocol'
 import { Button, Chip, ConfirmDialog, InlineName, InlineParts, Note, NoteList, Row, Rows, RowValue, Section } from '../design'
 import { countOf } from '../lib/archived'
 import { runsSaid } from '../lib/runs-unseen'
+import { sanitizeText } from '../lib/sanitize'
 import { sessionLabel } from '../lib/sessions'
 import { storageSize } from '../lib/storage-size'
 import { stayOn, staysOn } from '../lib/worktree-commit'
@@ -18,9 +19,15 @@ const PATIENCE_MS = 5_000
 const FIRST = 2
 /** How often the desk is asked which of them are in use. It knows without looking into a folder. */
 const IN_USE_MS = 2_000
+/** What Clear waits for: a commit of the project can be kept by a branch, and the rest is only named. */
+const clearWaits = ({ own, commit }: Review): string => {
+  const only = [...commit && !commit.on ? [`commit ${commit.id}`] : [], ...own]
+  return only.every(name => /^commit \S+$/.test(name)) ? `Put a branch on ${only.join(', ')} first` : `Only Git’s record of it has ${only.join(', ')}`
+}
 /** Why one stays, in the words of a count: `5 with an .env`. */
 const usedFor = (runs: Review['usedBy'][number]['runs']): string => !runs ? 'in use' : runs.kind === 'waits' ? 'waiting for your answer' : runs.kind === 'later' ? 'with a message set for later' : 'still running'
 const staysFor = (review: Review | null): string => !review ? 'that could not be read' : review.usedBy.length ? usedFor(review.usedBy[0]!.runs)
+  : review.gone ? 'with its folder gone'
   : review.terminal?.goes ? 'with an open terminal'
   : review.aside ? 'that could not be put back' : review.otherDisk ? 'with another disk in it' : review.own.some(path => /(?:^|\/)\.env[^/]*$/i.test(path)) ? 'with an .env'
   : review.modified ? 'with uncommitted work' : review.ownCount ? review.own.every(name => name.startsWith('commit ')) ? 'with commits on no branch' : 'with files only there'
@@ -248,13 +255,13 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
 
   const candidates = kept.flatMap(({ path, summary, label }) => {
     const review = byPath.get(path)
-    return review?.stamp ? [{ path, summary, label, stamp: review.stamp, bytes: sizes.get(path) ?? null, ...(review.commit ? { commit: review.commit } : {}) }] : []
+    return review?.stamp && !review.gone ? [{ path, summary, label, stamp: review.stamp, bytes: sizes.get(path) ?? null, ...(review.commit ? { commit: review.commit } : {}) }] : []
   })
   // One look at all of them, then one question: a number that grows under the pointer is not one to press.
   const looked = kept.filter(({ path }) => byPath.has(path)).length
   const late = kept.filter(({ path }) => !byPath.has(path) && slow.has(path)), looking = looked + late.length < kept.length
   /** Looked into, and not for the batch. */
-  const staying = kept.filter(({ path }) => byPath.has(path) && !byPath.get(path)?.stamp)
+  const staying = kept.filter(({ path }) => byPath.has(path) && (!byPath.get(path)?.stamp || byPath.get(path)?.gone))
   const [onlyStaying, setOnlyStaying] = useState(false)
   const filtered = onlyStaying && staying.length > 0
   const lateSaid = late.length === 1 ? `“${late[0]!.label}” is still being checked` : late.length ? `${late.length} are still being checked` : ''
@@ -267,6 +274,21 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     await store.stopArchived(user, terminal)
     // Whatever it left, the row says what is true now.
     await look(row, AbortSignal.timeout(30_000))
+    setEnding(was => new Set([...was].filter(one => one !== row.path)))
+  }
+  /** One whose folder is gone: there is nothing to ask about, so a press takes it off the list. */
+  const clear = async (row: Kept[number], { stamp, commit }: Review): Promise<void> => {
+    if (!stamp) return
+    setEnding(was => new Set(was).add(row.path))
+    try {
+      await store.transport.request('session/discardIgnoredWorktree', { ...pointerOf(row.summary), stamp })
+      onDiscarded(new Set([row.path]))
+      const branch = row.summary.worktree?.branch
+      store.resultNotice('info', `Cleared the worktree of “${row.label}”. ${commit ? staysOn(commit) : `Its branch ${branch ? `${branch} ` : ''}is kept.`}`)
+    } catch (error) {
+      store.resultNotice('warning', sanitizeText(error instanceof Error ? error.message : String(error)))
+      await look(row, AbortSignal.timeout(30_000))
+    }
     setEnding(was => new Set([...was].filter(one => one !== row.path)))
   }
   const done = batch ? batch.discarded.size + batch.problems.length : 0
@@ -299,7 +321,7 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
           const { path, label, summary } = row, review = byPath.get(path), bytes = sizes.get(path), user = review?.usedBy[0]
           const mine = user?.sessionId === summary.id && user.runtime === summary.runtime
           const status = review === undefined ? 'Checking…' : review === null ? 'Unavailable'
-            : review.aside ? 'Could not be put back' : review.unread ? review.unread[0]!.toUpperCase() + review.unread.slice(1) : (review.modified ? 'Uncommitted changes' : review.commit && !review.commit.on ? `Commit ${review.commit.id} is on no branch` : null)
+            : review.aside ? 'Could not be put back' : review.gone ? `Folder is gone${review.commit && !review.commit.on ? `, and commit ${review.commit.id} is on no branch` : ''}` : review.unread ? review.unread[0]!.toUpperCase() + review.unread.slice(1) : (review.modified ? 'Uncommitted changes' : review.commit && !review.commit.on ? `Commit ${review.commit.id} is on no branch` : null)
           const said = user?.runs && runsSaid(user.runs), others = review && review.usedBy.length > 1 ? `+${review.usedBy.length - 1}` : '', closes = user ? undefined : review?.terminal
           const chips = (status || review?.ownCount || user || closes || review?.holdsRepository) && <InlineParts>
             {status && <Chip size="sm" tone={review ? 'warning' : 'neutral'} title={review?.aside && review.unread}>{status}</Chip>}
@@ -312,8 +334,8 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
           </InlineParts>
           return <Row key={path} kind="record" layout="record" title={label} tooltip={review?.aside ?? path}
             titleChip={chips} control={<>
-              <RowValue numeric>{bytes !== undefined ? storageSize(bytes)
-                : <span title={!usage || usage.computing ? 'Measuring size' : 'Size unavailable'}>—</span>}</RowValue>
+              {!review?.gone && <RowValue numeric>{bytes !== undefined ? storageSize(bytes)
+                : <span title={!usage || usage.computing ? 'Measuring size' : 'Size unavailable'}>—</span>}</RowValue>}
               {review?.aside ? <Button variant="outline" size="sm" aria-label={`Open the folder of ${label}`} onClick={() => void store.revealWorktree(summary.runtime, summary.id)}>Open folder</Button>
                 : user ? <>
                   <Button variant="outline" size="sm" aria-label={`Open ${titleOf(user)}`} onClick={() => void store.openSession(user.sessionId, { runtime: user.runtime })}>Open</Button>
@@ -322,6 +344,9 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
                 </>
                 : closes ? <Button variant="outline" size="sm" focusableWhenDisabled disabled={ending.has(path)}
                   onClick={() => void stopUse(row, { ...pointerOf(summary), title: labelOf(summary) }, true)}>{ending.has(path) ? 'Closing…' : closes.goes ? 'Close terminal and discard' : 'Close terminal'}</Button>
+                : review?.gone ? <Button variant="outline" size="sm" aria-label={`Clear ${label} worktree`} focusableWhenDisabled disabled={!review.stamp || ending.has(path)}
+                  title={review.stamp ? review.commit ? staysOn(review.commit) : 'Its branch is kept.' : clearWaits(review)}
+                  onClick={() => void clear(row, review)}>Clear</Button>
                 : review !== undefined && <Button variant="outline" size="sm" aria-label={`Review ${label} worktree`}
                   disabled={held.has(path)} onClick={() => onReview(summary)}>Review</Button>}
             </>} />

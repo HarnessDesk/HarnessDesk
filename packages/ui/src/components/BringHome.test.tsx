@@ -250,3 +250,21 @@ it('names what git ignores there, rather than alluding to the category (#209)', 
   // The control: ignored files are named, not a refusal — the move still goes.
   expect(button('Bring it back')).toBeDefined()
 })
+
+it('names a file Git has only in part, and asks again when another one has come since', async () => {
+  const { store, onClose } = await rig({ changes: { ...CLEAN, partlyInGit: { files: ['run.ipynb'], id: 'one' } } })
+  expect(document.body.textContent).toContain('Git has run.ipynb, but not all that is in it')
+  expect(button('Bring it back')).toBeUndefined()
+
+  vi.mocked(store.bringWorktreeHome).mockResolvedValueOnce('changed')
+  vi.mocked(store.transport.request).mockResolvedValueOnce({ ...CLEAN, partlyInGit: { files: ['more.ipynb', 'run.ipynb'], id: 'two' } })
+  await act(async () => button('Bring it back and lose that part')!.click())
+  expect(store.bringWorktreeHome).toHaveBeenLastCalledWith(TREE.path, 'one')
+  expect(document.body.textContent).toContain('more.ipynb')
+  expect(document.activeElement).toBe(button('Keep it there'))
+  expect(onClose).not.toHaveBeenCalled()
+
+  await act(async () => button('Bring it back and lose that part')!.click())
+  expect(store.bringWorktreeHome).toHaveBeenLastCalledWith(TREE.path, 'two')
+  expect(onClose).toHaveBeenCalledOnce()
+})

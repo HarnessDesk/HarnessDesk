@@ -187,11 +187,11 @@ for (const mode of ['announcement', 'read return', 'resume', 'new ids'] as const
   if (mode === 'resume') next.resumeSession = async () => { next.emit({ type: 'session/started', session: replay }); return new FakeSession(next, sid, { cwd: dir, model: 'fake-1' }, {}) }
   cold = makeHost(); cold.register(next); await cold.start()
   const read = await cold.call(mode === 'resume' ? 'session/resume' : 'session/read', { runtime: next.info.id, sessionId: sid }) as Session
-  assert.equal(read.historyPending, true, 'the ambiguous replay is held for recovery')
-  assert.deepEqual(read.turns, saved, 'the protected view does not guess or graft a marker')
+  assert.notEqual(read.historyPending, true, 'the desk\'s copy stands, and goes on being saved')
+  assert.deepEqual(read.turns, saved, 'nothing is guessed, and no difference is told where only the marker is the desk\'s own')
   const db = new TranscriptDatabase(join(dir, 'sessions.sqlite'))
   try { assert.deepEqual(db.read(runtime.info.id, sid)!.turns, saved, 'SQLite remains the previous exact body') } finally { db.close() }
-  await assert.rejects(cold.dispose(), /unsaved|protected/i)
+  await cold.dispose()
   cold = undefined
 })
 
@@ -259,7 +259,7 @@ test('an ambiguous replay cannot overwrite a released durable body during rehydr
     turn('two', [message('new-u2', 'repeat', 'user'), message('new-a2', 'answer', 'assistant')]),
   ] }
   runtime.emit({ type: 'session/started', session: replay })
-  assert.equal(held.transcriptIncomplete, true)
+  assert.equal(held.transcriptIncomplete, false)
   assert.deepEqual(held.session.turns, saved)
   const db = new TranscriptDatabase(join(dir, 'sessions.sqlite'))
   try { assert.deepEqual(db.read(runtime.info.id, created.id)!.turns, saved) } finally { db.close() }
@@ -285,7 +285,7 @@ test('an ambiguous replay cannot overwrite a released durable body on a silent r
   ] }
   runtime.readSession = async () => replay
   const read = await host.call('session/read', { runtime: runtime.info.id, sessionId: created.id }) as Session
-  assert.equal(read.historyPending, true)
+  assert.notEqual(read.historyPending, true)
   assert.deepEqual(read.turns, saved)
   const db = new TranscriptDatabase(join(dir, 'sessions.sqlite'))
   try { assert.deepEqual(db.read(runtime.info.id, created.id)!.turns, saved) } finally { db.close() }

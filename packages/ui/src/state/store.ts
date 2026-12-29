@@ -7550,11 +7550,10 @@ export class AppStore {
     try {
       const result = await this.transport.request('session/archive', { runtime: owner, sessionId: id, archived: false })
       this.#leftArchive(sessionKey(owner, id))
-      if (result?.warning) this.resultNotice('info', result.warning)
+      if (result?.warning) this.resultNotice('info', result.warning, result.aside ? this.#openFolder(owner, id) : undefined)
       return true
     } catch (error) {
-      const aside = (error as { code?: unknown } | null)?.code === 'worktreeAside'
-      this.resultNotice('error', describe(error), aside ? this.#openFolder(owner, id) : undefined)
+      this.resultNotice('error', describe(error))
       return false
     }
   }
@@ -7579,7 +7578,10 @@ export class AppStore {
 
   async undoRemoveSession(id: SessionId, owner: RuntimeId): Promise<void> {
     this.#bringBack(id, owner)
-    try { await this.transport.request('session/remove', { runtime: owner, sessionId: id, removed: false }) }
+    try {
+      const { warning } = await this.transport.request('session/remove', { runtime: owner, sessionId: id, removed: false })
+      if (warning) this.resultNotice('info', warning)
+    }
     catch (error) {
       this.broughtBackShown([sessionKey(owner, id)])
       this.resultNotice('error', describe(error))
@@ -9686,7 +9688,8 @@ export class AppStore {
    * (`worktree/bringHome`). Resolves to null when it is done, or to what
    * went wrong in the host's own words — the dialog that asked shows the
    * refusal where the click was, not as a toast gone by the time anyone
-   * looks for it.
+   * looks for it. 'changed' when a file Git has only in part is there that the
+   * question did not name: nothing moved, and the dialog asks again.
    *
    * A conversation cannot follow its folder: its working directory was
    * fixed when it began, and the folder is gone. So the one in front, if it
@@ -9694,7 +9697,7 @@ export class AppStore {
    * packet — the same agent, the packet any hand-off sends — and every other
    * pane still pointed at the folder is closed, as removal closes them.
    */
-  async bringWorktreeHome(path: string): Promise<string | null> {
+  async bringWorktreeHome(path: string, partlyInGit?: string): Promise<string | null> {
     const key = this.#snapshot.activeSessionKey
     const inside = (cwd: string): boolean => isPathInside(cwd, path)
     // Read before asking: a refusal can take the folder with it, and then the
@@ -9702,8 +9705,13 @@ export class AppStore {
     const listed = this.#snapshot.worktrees.some((entry) => entry.path === path)
     const main = this.#snapshot.worktrees.find((entry) => entry.isMain)?.path
     const home = await this.transport
-      .request('worktree/bringHome', { path })
-      .catch((error: unknown) => describe(error))
+      .request('worktree/bringHome', { path, ...(partlyInGit ? { partlyInGit } : {}) })
+      .catch((error: unknown) => {
+        if ((error as { code?: unknown } | null)?.code !== 'worktreeChanged') return describe(error)
+        this.resultNotice('warning', describe(error))
+        return null
+      })
+    if (home === null) return 'changed'
     if (typeof home === 'string') {
       // A refusal usually moves nothing. But a switch refused after the
       // worktree had gone, with git refusing to put it back, leaves the folder
@@ -11524,7 +11532,7 @@ export class AppStore {
   /**
    * Removes a worktree against the inventory shown in the confirmation.
    */
-  async removeWorktree(path: string, force: boolean, expect: string): Promise<boolean | 'changed'> {
+  async removeWorktree(path: string, force: boolean, expect: string, partlyInGit?: string): Promise<boolean | 'changed'> {
     // Read before asking: once the folder is gone, the list read before it is
     // the one place that still says where the project's own checkout is.
     const main = this.#snapshot.worktrees.find((entry) => entry.isMain && !isPathInside(entry.path, path))?.path
@@ -11534,6 +11542,7 @@ export class AppStore {
         path,
         expect,
         ...(force ? { force: true } : {}),
+        ...(partlyInGit ? { partlyInGit } : {}),
       })
       this.resultNotice('info', branch ? `Worktree removed. Branch ${branch} was kept.` : 'Worktree removed.')
       // Nothing may go on pointing at the folder that just went. A worktree

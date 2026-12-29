@@ -222,7 +222,7 @@ export const gitMethods = {
       params.force === true,
       params.expect,
       ctx.state.directory,
-      { assertUnused },
+      { assertUnused, ...(params.partlyInGit === undefined ? {} : { partlyInGit: params.partlyInGit }) },
     )
     await ctx.sessionWorktrees.removedByHand(target)
     return removed

@@ -316,6 +316,58 @@ it('a folder that could not be put back says so, and opens where it is', async (
   expect(reveal).toHaveBeenCalledWith('fake', 'moved')
 })
 
+it('a kept worktree whose folder is gone says so, and one press takes it off the list', async () => {
+  const row = (state: 'kept' | 'removed') => ({ ...summary('away', 'fake'), worktree: { path: '/synthetic/worktrees/away', branch: 'harnessdesk/away', state } })
+  const rows = { fake: [row('kept')] }
+  const gone = { modified: false, holdsRepository: false, detached: false, own: [], ownCount: 0, gone: true, stamp: 'gone' }
+  const { request, store } = await mount([runtime('fake', 'Demo Agent')], rows, {}, async method => {
+    if (method === 'session/discardIgnoredWorktree') rows.fake = [row('removed')]
+    return method === 'session/keptWorktreeReview' ? gone : null
+  })
+  const notice = store.resultNotice = vi.fn() as never
+  const section = container.querySelector('section[aria-label="Kept worktrees"]')!
+  expect(section.textContent).toContain('Folder is gone')
+  expect(section.textContent).toContain('1 stays: with its folder gone')
+  // It holds no packages or build output, so the batch and its question are not about it.
+  expect(button('Discard 1')).toBeUndefined()
+  expect(section.querySelector('button[aria-label^="Review"]')).toBeNull()
+  await act(async () => button('Clear')!.click())
+  expect(request).toHaveBeenCalledWith('session/discardIgnoredWorktree', { runtime: 'fake', sessionId: 'away', stamp: 'gone' })
+  expect(container.querySelector('section[aria-label="Kept worktrees"] [data-slot="row"]')).toBeNull()
+  expect(notice).toHaveBeenCalledWith('info', 'Cleared the worktree of “Conversation away”. Its branch harnessdesk/away is kept.')
+})
+
+it('a worktree whose folder is gone stays while only Git’s record of it has a commit', async () => {
+  const row = { ...summary('away', 'fake'), worktree: { path: '/synthetic/worktrees/away', branch: 'harnessdesk/away', state: 'kept' as const } }
+  const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: [row] }, {}, async () => ({ modified: false, holdsRepository: false, detached: false, own: ['commit 0123456789'], ownCount: 1, gone: true, stamp: null }))
+  expect(container.querySelector('section[aria-label="Kept worktrees"]')!.textContent).toContain('commit 0123456789')
+  expect(button('Clear')!.getAttribute('aria-disabled')).toBe('true')
+  expect(button('Clear')!.title).toContain('Put a branch on commit 0123456789 first')
+  await act(async () => button('Clear')!.click())
+  expect(request.mock.calls.some(([method]) => method === 'session/discardIgnoredWorktree')).toBe(false)
+})
+
+it('Clear names staged work and a submodule’s commit that only Git’s record has, and waits', async () => {
+  const row = { ...summary('away', 'fake'), worktree: { path: '/synthetic/worktrees/away', branch: 'harnessdesk/away', state: 'kept' as const } }
+  await mount([runtime('fake', 'Demo Agent')], { fake: [row] }, {}, async () => ({ modified: false, holdsRepository: false, detached: false, own: ['commit 0123456789 in lib', 'staged notes.md'], ownCount: 2, gone: true, stamp: null }))
+  expect(button('Clear')!.getAttribute('aria-disabled')).toBe('true')
+  expect(button('Clear')!.title).toBe('Only Git’s record of it has commit 0123456789 in lib, staged notes.md')
+})
+
+it('the Discard question says that the folder is gone already, and clears it', async () => {
+  const row = { ...summary('kept', 'fake'), worktree: { path: '/synthetic/worktrees/task', branch: 'harnessdesk/task', state: 'kept' as const } }
+  const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: [row] })
+  request.mockImplementation(async (method: string) => method === 'session/keptWorktreeReview' ? unread : method === 'session/worktreePreview'
+    ? { changes: { modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0 }, holdsRepository: false, gone: true, stamp: 'preview-1' } : { discarded: true })
+  await act(async () => (container.querySelector('button[aria-label="Conversation kept actions"]') as HTMLButtonElement).click())
+  await act(async () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Discard worktree…')!.click())
+  const said = document.querySelector('[role="alertdialog"]')!.textContent
+  expect(said).toContain('Its folder is gone already. This takes the worktree off the list. The branch is kept.')
+  expect(said).not.toContain('There is no undo')
+  await act(async () => dialogButton('Clear')!.click())
+  expect(request).toHaveBeenCalledWith('session/discardWorktree', { runtime: 'fake', sessionId: 'kept', stamp: 'preview-1' })
+})
+
 it('lists a folder a writer and its reader shared once, with both names', async () => {
   const worktree = { path: '/synthetic/worktrees/shared', branch: 'harnessdesk/shared', state: 'kept' as const }
   await mount([runtime('fake', 'Demo Agent')], { fake: [{ ...summary('writer', 'fake'), worktree }, { ...summary('reader', 'fake'), worktree }] }, {}, async () => ({

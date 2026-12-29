@@ -289,6 +289,7 @@ test('a conversation whose worktree went on no branch opens in the main checkout
   const { repo, host, keep } = await fixture(t), { tree, chat } = await keep('On none', PACKAGES)
   git(tree.path, 'checkout', '-q', '--detach')
   await host.call('session/discardIgnoredWorktree', { ...chat, stamp: (await host.call('session/keptWorktreeReview', chat)).stamp! })
+  await host.call('session/archive', { ...chat, archived: false })
   const opened = await host.call('session/resume', chat)
   assert.deepEqual([opened.cwd, opened.worktreeWarning], [repo, 'The worktree had no branch; this conversation opens in the main checkout.'])
   assert.equal(git(repo, 'branch', '--list', tree.branch!).trim(), tree.branch, 'its first one is still there')
@@ -296,6 +297,7 @@ test('a conversation whose worktree went on no branch opens in the main checkout
   const other = await keep('On one', PACKAGES)
   await host.call('session/discardIgnoredWorktree', { ...other.chat, stamp: (await host.call('session/keptWorktreeReview', other.chat)).stamp! })
   git(repo, 'branch', '-qD', other.tree.branch!)
+  await host.call('session/archive', { ...other.chat, archived: false })
   assert.equal((await host.call('session/resume', other.chat)).worktreeWarning, 'The worktree branch is gone; this conversation opens in the main checkout.')
 })
 
@@ -605,7 +607,7 @@ process.exit(require('node:child_process').spawnSync(${JSON.stringify(real)}, ar
   assert.equal(await exists(home), true)
 })
 
-test('a worktree whose folder could not be put back is told where it stands, opens there, and Restore does not pretend', async t => {
+test('a worktree whose folder could not be put back is told where it stands, opens there, and Restore brings the chat back without it', async t => {
   const { host, hosts, desk, repo, open, state } = await fixture(t), { tree, chat } = await open('Task', PACKAGES), home = dirname(tree.path)
   const revealed: string[] = [], readdirNow = fsPromises.readdir as unknown as (...args: unknown[]) => Promise<unknown>
   let made = false
@@ -631,9 +633,12 @@ test('a worktree whose folder could not be put back is told where it stands, ope
   assert.deepEqual(await host.call('session/worktreesAside', {}), [{ ...chat, title: row!.title, path: tree.path, folder }])
   await assert.rejects(host.call('session/revealWorktree', chat), /needs the desktop app/)
 
-  const refused = await host.call('session/archive', { ...chat, archived: false }).then(() => '', (error: Error) => error.message)
-  assert.ok(refused.includes(folder) && refused.includes(tree.path), refused)
-  assert.equal((await host.call('session/index', { archived: 'only' })).data.some(row => row.id === chat.sessionId), true, 'it is still in the archive')
+  const back = await host.call('session/archive', { ...chat, archived: false })
+  assert.equal(back?.aside, folder)
+  assert.ok(back!.warning!.startsWith('This conversation opens in the main checkout, because ') && back!.warning!.includes(folder), back!.warning!)
+  assert.equal((await host.call('session/index', { archived: 'only' })).data.some(row => row.id === chat.sessionId), false)
+  assert.equal((await host.call('session/read', chat)).cwd, repo)
+  assert.deepEqual((await host.call('storage/kept', {})).map(row => row.path), [tree.path], 'its files are still on the list')
 
   // The next start says it again, and shows the folder where it is.
   await host.dispose()
