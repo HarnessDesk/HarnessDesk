@@ -9884,14 +9884,18 @@ them when it creates, reopens or forks a conversation. A person changes them
 through `session/grant/set`. A conversation nothing limits is sent no view,
 since the host lays one over its settings only where a limit stands, so the fold
 asks the host for it (`session/grant`), and when the host says that the
-conversation may be limited it reads "Access · No extra limits" and offers the switch.
+conversation may be limited it offers the switch, and its line says what the
+message box says: "Access · Auto", the word of the agent's own permission
+setting, or a saved preset's name. Only where the agent names no level does it
+read "Access · No extra limits".
 It said "No limits" until a tester read it beside a composer chip saying
 "Workspace write" for the same conversation and took one for a contradiction
-of the other (2026-12-15). They are two layers: the chip is the agent's own
-permission setting, the sandbox it runs under, and this fold is what
-HarnessDesk lays over it, which can only narrow it. So the line says "extra",
-and the open fold says once that the agent's own setting still applies and
-that a limit here never widens it.
+of the other (2026-12-15), then "No extra limits", which was still a second
+word for what the chip calls "Auto" (2026-12-28). There are two layers, the
+chip's permission setting and what HarnessDesk lays over it, which can only
+narrow it; where nothing is laid over it there is one thing to name, so there
+is one word, and the open fold says once that the agent's own setting applies
+and that a limit here never widens it.
 It asks again whenever the limits it was shown are gone or the conversation's
 settings change, and never shows what it was told before it asked again, so a
 conversation whose limits a person cleared can be limited again, and one that

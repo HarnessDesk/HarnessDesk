@@ -21,15 +21,14 @@ import { brandOf } from '../lib/identity'
 import { draftLastModel } from '../lib/last-models'
 import { agentDefault, defaultsFolder, effortRows, isDefaultModel, modelMarks, startKey } from '../lib/agent-default'
 import { useAskAgentStart } from '../lib/use-agent-start'
-import { compactModelLabels, levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
-import { matchPreset, presetsFor } from '../state/presets'
+import { compactModelLabels, currentLabel, levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
 import { describeChecked, describeUpdate, describeVersion } from '../lib/versions'
 import { openExternal } from '../lib/desktop'
 import { useActiveSession, usePane, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { STARTING_PICK } from '../state/first-start'
 import { draftIdOf } from '../state/snapshot'
 import { useSeatAgent } from '../state/seat-agent'
-import { optionsBySlot, slotForCategory, speedInUse, type ComposerOptionSlot, type StaleDefault } from '../lib/composer-slots'
+import { namedPermission, optionsBySlot, slotForCategory, speedInUse, type ComposerOptionSlot, type StaleDefault } from '../lib/composer-slots'
 import {
   AlertIcon,
   AgentIcon,
@@ -759,9 +758,6 @@ const ModelMenu = ({ option, marked, refused, folder, close, children }: {
   </Menu>
 }
 
-const currentLabel = (option: SelectOption): string =>
-  selectedChoice(option)?.label ?? `${option.currentValue} — Unavailable`
-
 /** Said where a new chat starts on a level kept from the project's last conversation. */
 const CARRIED_NOTE = 'From your last chat in this project.'
 
@@ -791,16 +787,8 @@ export const PermissionControl = () => {
     )
   }
 
-  const presets = presetsFor(runtime, snapshot.customPresets)
-  const preset = matchPreset(runtime ?? '', all, presets)
   const tone = riskTone(options)
-  // The chip names the setting the person moved: a runtime with several
-  // permission options (sandbox, approvals, reviewer) shows the first one
-  // that is off its recommendation, so "Ask for everything" is what reads
-  // after choosing it rather than the sandbox that did not change.
-  const moved = options.find((option) => option.type === 'select' && option.recommendedValue !== undefined && option.currentValue !== option.recommendedValue)
-  const first = moved ?? options[0]
-  const current = preset?.name ?? (first?.type === 'select' ? (selectedChoice(first)?.label ?? (first.currentValue === first.collaboration?.planValue ? 'Permissions' : currentLabel(first))) : first?.label)
+  const { presets, preset, first, word: current } = namedPermission(all, runtime, snapshot.customPresets)
   // What the chosen mode does, on hover: a chip reading "Auto" said nothing
   // about what Auto lets through until the menu was opened (blind test round
   // 6, G5). The runtime's own words, in `title` rather than a second line.
