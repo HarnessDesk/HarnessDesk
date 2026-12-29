@@ -13014,7 +13014,10 @@ of them.
   sentence answers every menu, folder and timer, over a restart of the desk too.
   Sign in, **Refresh models**, a key given to it and the person's own message still
   reach it, and nothing else is asked beside them. Only a refusal counts, never an
-  empty account: some agents open conversations with nobody signed in. Where a
+  empty account: some agents open conversations with nobody signed in. Nor is the
+  desk's own sign-out one, where a record names the account: the agent is still
+  asked for its models. If it refuses that question, it is left alone and its row
+  goes on reading "Signed out.", which the refusal only confirms. Where a
   command can say who is signed in, that is asked at launch as before: it shows
   nobody a page.
 - **A sign-in made in a terminal is seen when the person says so.** The window
