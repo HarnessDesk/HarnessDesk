@@ -18,8 +18,9 @@ import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
  * An answer turned on or off moves nothing, so it starts over alone: picking
  * one choice must not hold up the next because it turned Send on.
  *
- * The second half of a double press belongs to what the first half was on: a
- * row of a menu that stood over the card and closed, say, which moved nothing.
+ * A press right after one on something else at that spot belongs to it: the
+ * second half of a double press on a menu's row that stood over the card and
+ * closed, say, which moved nothing.
  *
  * A card in a thread that is being written in would never stand still; there
  * the thread does, while the pointer is on the card (`ConversationThread`).
@@ -81,15 +82,14 @@ const startOver = (since: Clock): void => {
    handle it does not move. One that does not (a test page) counts from now. */
 const timeOf = (event: Event): number => event.timeStamp > 0 && event.timeStamp <= performance.now() ? event.timeStamp : performance.now()
 
-/** `first` is the press that a run of quick presses on one spot began with, no longer ago than an answer has to stand. */
-type Press = { readonly at: number; readonly on: Node; readonly x: number; readonly y: number; readonly first: Press | null }
+/** `run` is the presses on one spot that led up to it, none longer ago than an answer has to stand. */
+type Press = { readonly at: number; readonly on: Node; readonly x: number; readonly y: number; readonly run: readonly Press[] }
 /** Two presses this close together are on one spot. */
 const SPOT_PX = 4
 const pressed = (event: globalThis.MouseEvent, last: Press | null): Press => {
   const at = timeOf(event), { clientX: x, clientY: y } = event
-  const first = last && (last.first ?? last)
-  const again = last !== null && at >= last.at && at - first!.at < ANSWER_SETTLE_MS && Math.abs(x - last.x) <= SPOT_PX && Math.abs(y - last.y) <= SPOT_PX
-  return { at, on: event.target as Node, x, y, first: again ? first : null }
+  const again = last !== null && at >= last.at && Math.abs(x - last.x) <= SPOT_PX && Math.abs(y - last.y) <= SPOT_PX
+  return { at, on: event.target as Node, x, y, run: again ? [...last.run, { ...last, run: [] }].filter(one => at - one.at < ANSWER_SETTLE_MS) : [] }
 }
 const answerOf = (on: Node): Element | null => (on as Element).closest?.(ANSWERS) ?? null
 let last: Press | null = null
@@ -154,8 +154,8 @@ export const useAnswerPress = (request: string | undefined) => {
     const judge = (press: Press, event: Event): void => {
       if (!surface.contains(press.on)) return
       const answer = answerOf(press.on)
-      // The second half of a double press belongs to what the first half was on.
-      const taken = !early(press.at, answer) && !(answer && press.first && answerOf(press.first.on) !== answer)
+      // Right after a press on something else at this spot, it belongs to that one.
+      const taken = !early(press.at, answer) && !(answer && press.run.some(one => answerOf(one.on) !== answer))
       if (!taken) refused.add(event)
       judged.current = { press, request, taken }
     }
