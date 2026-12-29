@@ -104,6 +104,7 @@ const SAVED: Readonly<Record<string, string>> = {
   'sessions.sqlite': 'Conversations',
   'accounts.json': 'The list of accounts',
   'names.json': 'Conversation names',
+  'chat-names.json': 'The names agents gave to conversations',
   'archive.json': 'Archived marks',
   'session-picks.json': 'What each conversation last ran on',
   'seat-held-cards.json': 'Which cards each Seat held',

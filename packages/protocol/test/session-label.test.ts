@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { firstAsk, isBareCommand, labelMatches, namingOpeningOf, sessionLabel, sessionOpening } from '../src/session-label.js'
+import { firstAsk, isBareCommand, isNamed, labelMatches, namingOpeningOf, sessionLabel, sessionOpening } from '../src/session-label.js'
 import type { Session } from '../src/session.js'
 
 /**
@@ -63,4 +63,12 @@ test('a search finds a chat by a word its short name left out', () => {
   // Also where it has a name: the person may remember only what they typed.
   assert.equal(labelMatches('Rounding', ASKED, 'gift card'), true)
   assert.equal(labelMatches('Rounding', null, 'gift card'), false)
+})
+
+test('a chat counts as named only when its title says something its first message and the short name of it do not', () => {
+  const line = 'Hi, can you please fix the checkout total, it rounds twice and the receipt shows the wrong sum for every order'
+  for (const title of [null, undefined, '', '  ', line, sessionLabel(null, line)]) assert.equal(isNamed(title, line), false, String(title))
+  for (const title of ['Checkout total', 'Rounding of the checkout total']) assert.equal(isNamed(title, line), true, title)
+  assert.equal(isNamed('Checkout total', null), true)
+  assert.equal(isNamed(null, null), false)
 })

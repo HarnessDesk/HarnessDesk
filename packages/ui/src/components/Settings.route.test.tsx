@@ -121,6 +121,9 @@ const makeStore = (runtimes: readonly RuntimeInfo[], profile: Profile = {}): App
     // Whether a job's end wakes the agent: a machine setting on the same page.
     loadJobWake: vi.fn(async () => true),
     setJobWake: vi.fn(async () => true),
+    // Whether chats are named by their agents: a machine setting on General.
+    loadNameChats: vi.fn(async () => true),
+    setNameChats: vi.fn(async () => true),
     // The Library page's own Agent filter roster read.
     loadAgents: vi.fn(async () => {}),
     loadHooks: vi.fn(async () => []),

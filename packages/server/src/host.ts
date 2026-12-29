@@ -136,7 +136,9 @@ import {
   lanePreferences,
   questionWaitMs,
   questionWaitOf,
+  isNamed,
   jobWakeOf,
+  nameChatsOf,
   itemId,
   classifyNotice,
   runtimeNoticeKey,
@@ -399,6 +401,9 @@ import {
   paceRankOf,
   type CarryOnItem,
 } from '@harnessdesk/protocol'
+import { ChatNamer, type ChatNamerOptions, type NamingChat } from './chat-namer.js'
+import { ChatNames, ChatNamingUsage } from './chat-names.js'
+import { projectRootOf } from './ledger/scan.js'
 import { SessionNames } from './names.js'
 import { SessionPicks, withApprovalsPick } from './session-picks.js'
 import { redactorFor, redactLog } from './diagnostics.js'
@@ -781,6 +786,8 @@ export interface HostOptions {
   /** The launcher holds this writer from before construction through shutdown. */
   readonly deskWriter?: DeskWriter
   readonly quietRunClock?: QuietRunClock
+  /** Shorter waits for naming a chat, and when the last one is over, for tests. */
+  readonly chatNaming?: Pick<ChatNamerOptions, 'settleMs' | 'askMs' | 'waiting'>
   readonly computer?: ComputerControl
   /** This computer's apps on a paired phone; the phone link attaches to it while Mobile is on. */
   readonly phoneScreen?: import('./phone-screen.js').PhoneScreen
@@ -1409,6 +1416,9 @@ export class Host {
   /** The archive for runtimes with none of their own. See `SessionArchive`. */
   readonly #archive: SessionArchive
   readonly #names: SessionNames
+  /** The names chats got from their own agents, and what asks for them. */
+  readonly #chatNames: ChatNames
+  readonly #chatNamer: ChatNamer
   /** What each conversation's last turn ran on, so a restart reopens it there (#2349). */
   readonly #lastPicks: SessionPicks
   #unsubscribeFilesAside: () => void = () => {}
@@ -1932,6 +1942,8 @@ export class Host {
 
     this.#seatHeldCards = new SeatHeldCards(join(this.#state.directory, 'seat-held-cards.json'))
     this.#names = new SessionNames(join(this.#state.directory, 'names.json'))
+    this.#chatNames = new ChatNames(join(this.#state.directory, 'chat-names.json'))
+    this.#chatNamer = this.#makeChatNamer()
     this.#lastPicks = new SessionPicks(join(this.#state.directory, 'session-picks.json'))
     // Beside `agents.json` and everything else the desk keeps, so a test rig or
     // a HARNESSDESK_HOME that moves the state directory moves these with it.
@@ -4138,6 +4150,8 @@ export class Host {
     // Cursor's own transcript-free corpus: rows a network call fetches
     // rather than a file this machine already has. See `usage/cursor-events.ts`.
     if (binding.remote) this.#remoteSources.push(binding.remote)
+    if (!this.#remoteSources.some(source => source instanceof ChatNamingUsage && source.runtime === String(runtime)))
+      this.#remoteSources.push(new ChatNamingUsage(String(runtime), this.#chatNames))
     if (binding.deskTurns && !binding.corpus) {
       this.#remoteSources.push(new DeskTranscriptTurnsSource(runtime, this.#transcripts))
       this.#turnRuntimes.add(runtime)
@@ -4436,6 +4450,7 @@ export class Host {
     // wearing its agent's name and settle only on the next refresh.
     await this.#names.load()
     await this.#lastPicks.load()
+    await this.#chatNames.load()
     if (this.#disposed) return
     await this.#restorePausedReplies()
     if (this.#disposed) return
@@ -5434,6 +5449,7 @@ export class Host {
     const phoneScreenGone = this.options.phoneScreen?.dispose().catch(() => {})
     const serversGone = this.#servers.dispose()
     this.#jobNotices.dispose()
+    const namerGone = this.#chatNamer.close()
     if (this.#pluginToolsLook) clearTimeout(this.#pluginToolsLook)
     this.#pluginToolsLook = null
     // Fence dispatch and withdraw questions before cancelling their jobs.
@@ -5521,6 +5537,7 @@ export class Host {
         }),
       ),
     )
+    await namerGone
     const removedGone = Promise.all([...this.#removalDisposals].map(stopping => stopping.catch(() => {}))).then(async () => {
       const failed = [...this.#failedRuntimeDisposals]
       this.#failedRuntimeDisposals.clear()
@@ -9276,6 +9293,7 @@ export class Host {
         },
       },
       names: this.#names,
+      chatNames: this.#chatNames,
       lastPicks: this.#lastPicks,
       terminals: this.#terminals,
       servers: this.#servers,
@@ -16381,7 +16399,7 @@ export class Host {
     const forgets: [string, () => Promise<void>][] = [['transcript', () => this.#transcripts.forget(runtime, id)]]
     if (left === null) {
       forgets.push(['pictures', () => this.#pictures.forget({ runtime, sessionId: id })])
-      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['last picks', () => this.#lastPicks.forget(runtime, id)])
+      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['name its agent gave', () => this.#chatNames.forget(runtime, id)], ['last picks', () => this.#lastPicks.forget(runtime, id)])
     }
     for (const [what, forget] of forgets) {
       try {
@@ -16997,7 +17015,7 @@ export class Host {
       : this.#sessionIndex.get(session.runtime, session.id)?.preview ?? null)
     this.#sessionIndex.upsert({
       id: session.id, runtime: session.runtime, cwd: session.cwd,
-      title: named ?? session.title ?? null, preview: opening,
+      title: named ?? this.#titleBesideOwn(session.runtime, session.id, session.title, opening), preview: opening,
       createdAt: session.createdAt, updatedAt: session.updatedAt,
       status: session.status, git: session.git ?? null,
     }, { origin: 'imported', teamId: this.#indexTeamOf(session.runtime, session.id) })
@@ -17704,6 +17722,9 @@ export class Host {
     ) {
       return
     }
+    // An agent that only says the person's message again, or no name at all, leaves the one it was asked for standing.
+    if (event.type === 'session/title' && source)
+      event = { ...event, title: this.#titleBesideOwn(runtime, event.sessionId, event.title, this.#sessionIndex.get(runtime, event.sessionId)?.preview) }
     if (event.type === 'session/title') this.#sessionIndex.setTitle(runtime, event.sessionId, event.title)
     this.#noteDelegation(runtime, event)
     // The turn's tool calls share its life from here until it completes.
@@ -17988,6 +18009,7 @@ export class Host {
       if (ranHere && event.type === 'turn/completed') {
         this.#recordTurnFiles(record, String(event.turn.id))
         this.#worktreeTurn(record, 'ended')
+        if (!this.#disposed) this.#chatNamer.turnEnded(runtime, record.session.id)
         // A Team's turn may have moved the branch a person's step is waiting to merge.
         const goal = this.#disposed ? undefined : this.#evidence.seats.latestKeptOf(String(runtime), String(record.session.id))?.board
         if (goal) void this.#flows.lookForMoved(goal).catch((error: unknown) =>
@@ -19103,9 +19125,46 @@ export class Host {
    * written for one that does, so this never shadows an agent's own title.
    */
   #named(runtime: AgentRuntime, row: SessionSummary): SessionSummary {
-    if (runtime.info.capabilities.nameHistory) return row
-    const name = this.#names.nameOf(runtime.info.id, row.id)
-    return name === null ? row : { ...row, title: name }
+    const name = runtime.info.capabilities.nameHistory ? null : this.#names.nameOf(runtime.info.id, row.id)
+    const title = name ?? this.#titleBesideOwn(runtime.info.id, row.id, row.title, row.preview)
+    return title === (row.title ?? null) ? row : { ...row, title }
+  }
+
+  /** A chat's title where its agent may have been asked for one: a name somebody gave it first, then the one the agent gave when asked. */
+  #titleBesideOwn(runtime: RuntimeId, id: SessionId, title: string | null | undefined, preview: string | null | undefined): string | null {
+    return (isNamed(title, preview) ? null : this.#chatNames.nameOf(runtime, id)) ?? title ?? null
+  }
+
+  #makeChatNamer(): ChatNamer {
+    return new ChatNamer({
+      names: this.#chatNames, home: this.#state.directory, ...this.options.chatNaming,
+      on: () => nameChatsOf(this.#state.state.preferences),
+      chat: (runtime, id) => this.#chatToName(runtime, id),
+      // The question is asked on the agent's own sign-in, so an agent that may be talking to somebody else's models is not asked.
+      agent: async (runtime, id) => {
+        const agent = this.#runtimes.get(runtime), cwd = this.registry.get(runtime, id)?.session.cwd
+        if (!agent?.info.manager || !agent.openManager || agent.info.provider === null) return null
+        return cwd && agent.providerAt && await agent.providerAt(cwd) === null ? null : agent
+      },
+      models: async agent => this.#runtimeCache.get(agent.info.id).models ?? await agent.listModels().catch(() => []),
+      rates: () => this.#ledgerService.knownRates(),
+      spent: (runtime, model) => allowanceOfReport(this.#usageService.cached(runtime), Date.now(),
+        { model, catalogue: this.#runtimeCache.get(runtime).models ?? null }) === 'spent',
+      mayAsk: runtime => this.#mayGoOn(String(runtime)),
+      named: (runtime, id, title) => this.#onEvent(runtime, { type: 'session/title', sessionId: id, title }),
+      log: (message, details) => this.#logger.info(message, details),
+    })
+  }
+
+  /** A chat its agent may be asked to name: the person's own, open and unnamed, on the agent's own models, its first message at hand. */
+  #chatToName(runtime: RuntimeId, id: SessionId): NamingChat | null {
+    const record = this.registry.get(runtime, id), row = this.#sessionIndex.get(runtime, id)
+    if (this.#disposed || !record || !row || record.transcriptIncomplete || !record.session.itemsLoaded || record.session.partialHistory) return null
+    if (!this.#sessionIndex.isOwn(runtime, id) || this.#indexTeamOf(runtime, id) !== null || this.#consultOf(String(runtime), String(id)) !== null ||
+      this.#hiddenConsult(sessionKey(runtime, id)) || this.#sessionIndex.conversations.restricted({ runtime, sessionId: id })) return null
+    if (this.#names.nameOf(runtime, id) !== null || this.#chatNames.settled(runtime, id) ||
+      isNamed(record.session.title ?? row.title, row.preview ?? firstAsk(record.session))) return null
+    return { turns: record.session.turns, project: projectRootOf(record.session.cwd ?? '') }
   }
 
   /**

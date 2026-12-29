@@ -1300,7 +1300,7 @@ for (const [verb, params] of [
   } as unknown as HostContext['sessionIndex'], registry: { get: () => undefined } as unknown as HostContext['registry'], conversations: { read: at => f.index.conversations.read(at) } as HostContext['conversations'], runtimes: {
     resolve: () => ({ info: { id: agent, capabilities: { deleteHistory: 'erase' }, presentation: { name: 'Agent' } } }),
     ensureStarted: async () => {},
-  } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'],
+  } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'], chatNames: { settle: async () => {} } as unknown as HostContext['chatNames'],
     archive: { requireReadable: async () => {}, set: async () => {} } as unknown as HostContext['archive'],
     servers: { close: async () => {} } as unknown as HostContext['servers'], sessionWorktrees: {
       remember: async () => {}, prepare: async () => ({}), comeBack: async () => ({}), endingFolder: () => null, cleanup: async () => ({}),

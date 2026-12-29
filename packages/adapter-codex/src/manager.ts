@@ -161,9 +161,9 @@ export class CodexManager implements ManagerSession {
       developerInstructions: instructions,
       ...(model ? { model } : {}),
       config: { ...VENDOR_SURFACES_OFF, mcp_servers: switchedOff(tables['mcp_servers']), plugins: switchedOff(tables['plugins']) } as CodexProtocol.v2.ThreadStartParams['config'],
-      dynamicTools: [{ type: 'namespace', name: NAMESPACE, description: 'What the desk can do for the person.',
+      ...(tools.length ? { dynamicTools: [{ type: 'namespace' as const, name: NAMESPACE, description: 'What the desk can do for the person.',
         tools: tools.map(tool => ({ type: 'function' as const, name: tool.name, description: tool.description,
-          inputSchema: tool.inputSchema as CodexProtocol.v2.DynamicToolFunctionSpec['inputSchema'] })) }],
+          inputSchema: tool.inputSchema as CodexProtocol.v2.DynamicToolFunctionSpec['inputSchema'] })) }] } : {}),
     }
     const started = await this.#server.request('thread/start', params)
     const missing = unheld(started) ?? (await this.#instructed(started.instructionSources, home) ? null : 'instructions')

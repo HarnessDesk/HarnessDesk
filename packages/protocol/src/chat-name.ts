@@ -18,7 +18,8 @@ const READ = 600
 const HEAD_LINES = 300, TAIL_LINES = 100
 
 const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u4dbf\u4e00-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u
-const widthOf = (text: string): number => {
+/** How wide a name is drawn, in the room of a Latin letter: a Chinese, Japanese or Korean character takes two. */
+export const nameWidthOf = (text: string): number => {
   let width = 0
   for (const char of text) width += WIDE.test(char) ? 2 : 1
   return width
@@ -178,7 +179,7 @@ const askOf = (sentence: string): Ask => {
       }
     }
     if (asked) text = text.replace(/^a way to\s+/i, '')
-    const whether = widthOf(text) > CHAT_NAME_WIDTH ? WHETHER.exec(text) : null
+    const whether = nameWidthOf(text) > CHAT_NAME_WIDTH ? WHETHER.exec(text) : null
     if (whether) { text = text.slice(whether[0].length).replace(GAP, ''); asked = true }
     const look = LOOK_FIRST.exec(text)
     if (look && refsOf(look[1]!).length > 0) text = text.slice(look[0].length)
@@ -219,7 +220,7 @@ const pointsOnly = (text: string): boolean => {
 }
 
 const saysEnough = (text: string): boolean =>
-  /\S\s+\S/.test(text) || refsOf(text).length > 0 || (/[\p{L}]/u.test(text) && widthOf(text) >= 6 && /[^\u0000-\u024f]/u.test(text))
+  /\S\s+\S/.test(text) || refsOf(text).length > 0 || (/[\p{L}]/u.test(text) && nameWidthOf(text) >= 6 && /[^\u0000-\u024f]/u.test(text))
 
 const sentencesOf = (line: string): readonly string[] =>
   line.split(/(?<=[.!?…؟](?<!\b(?:e\.g|i\.e|vs|etc|approx|cf|no|dr|mrs?|ms|st|z\.B|bzw)\.))\s+|(?<=[。！？])\s*|\s+\d{1,2}[.)]\s+/iu).filter((part) => part && part.trim() !== '')
@@ -266,7 +267,7 @@ const segments = (text: string, granularity: 'word' | 'grapheme'): readonly stri
 const fit = (pieces: readonly string[], width: number): string => {
   let said = '', room = width
   for (const piece of pieces) {
-    room -= widthOf(piece)
+    room -= nameWidthOf(piece)
     if (room < 0) break
     said += piece
   }
@@ -295,23 +296,23 @@ const SLACK = 4
 
 /** `open`: the text was cut before it got here, so where it ends is no end either. */
 const cut = (text: string, width: number, open = false): string => {
-  if (widthOf(text) <= width && !open) return text
+  if (nameWidthOf(text) <= width && !open) return text
   for (const match of text.slice(0, width + 1).matchAll(CLAUSE)) {
     const clause = text.slice(0, match.index)
-    if (widthOf(clause) <= width && widthOf(clause) >= width / 2) return closed(clause).replace(ENDING, '')
+    if (nameWidthOf(clause) <= width && nameWidthOf(clause) >= width / 2) return closed(clause).replace(ENDING, '')
   }
   // By spaces where the line has them; a word wider than the name, or a script without spaces, by its own words.
   let said = fit(text.split(/(?<=\s)/), width + 1).trimEnd()
-  if (widthOf(said) > width) said = said.slice(0, said.lastIndexOf(' '))
-  if (widthOf(said) < width / 2) {
+  if (nameWidthOf(said) > width) said = said.slice(0, said.lastIndexOf(' '))
+  if (nameWidthOf(said) < width / 2) {
     const pieces = fit(segments(text.slice(0, width * 4), 'word'), width).trimEnd()
-    if (widthOf(pieces) > widthOf(said)) said = pieces
+    if (nameWidthOf(pieces) > nameWidthOf(said)) said = pieces
   }
-  if (widthOf(said) < width / 4) return `${fit(segments(text.slice(0, width * 8), 'grapheme'), width - 1)}…`
+  if (nameWidthOf(said) < width / 4) return `${fit(segments(text.slice(0, width * 8), 'grapheme'), width - 1)}…`
   const end = ended(said)
   // A thought that is whole with one more word takes it, rather than lose its verb for a letter too many.
   const longer = end === said ? '' : text.slice(0, said.length + 1 + text.slice(said.length + 1).search(/\s|$/))
-  return longer !== '' && widthOf(longer) <= width + SLACK && ended(longer) === longer ? longer : end
+  return longer !== '' && nameWidthOf(longer) <= width + SLACK && ended(longer) === longer ? longer : end
 }
 
 /** Written small on purpose, so a name that begins with one is not given a capital. */
@@ -335,8 +336,8 @@ const named = (line: string): string => {
   const open = !pasted && whole.endsWith('…') && whole.slice(0, -1).trimEnd().endsWith(words)
   let name = cut(words, CHAT_NAME_WIDTH, open)
   const lost = name === words && words === whole ? undefined : refs.find((ref) => !name.includes(ref))
-  if (lost && widthOf(lost) <= CHAT_NAME_WIDTH / 2) {
-    const room = CHAT_NAME_WIDTH - widthOf(lost) - 3
+  if (lost && nameWidthOf(lost) <= CHAT_NAME_WIDTH / 2) {
+    const room = CHAT_NAME_WIDTH - nameWidthOf(lost) - 3
     name = `${cut(words, room, open).replace(/[?？]$/, '')} (${lost})`
   }
   return pasted || (!/\s/.test(whole) && whole !== plain(line)) ? name : capital(name)

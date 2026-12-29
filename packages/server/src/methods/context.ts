@@ -237,6 +237,8 @@ export interface HostContext {
     clearCached(): Promise<HostResult<'history/clearCached'>>
   }
   readonly names: SessionNames
+  /** The names chats got from their own agents, when the desk asked. */
+  readonly chatNames: import('../chat-names.js').ChatNames
   /** The model and effort each conversation last ran a turn on, read back after a restart. */
   readonly lastPicks: import('../session-picks.js').SessionPicks
   readonly terminals: Terminals

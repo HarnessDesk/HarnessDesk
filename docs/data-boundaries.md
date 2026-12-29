@@ -1189,6 +1189,17 @@ deletion (`deleteSession`). The answer is kept only in the caller's
 transcript; the audit log records which agent was asked, how the ask ended
 and its sizes in bytes, never the words.
 
+**Naming a chat.** After the first answer in a chat of yours that has no name,
+the desk asks that chat's own agent once for a few words to call it by, and a
+second time after a later answer if the first gave none. The question holds
+the start and the end of your first message and the start of the answer,
+which that agent has seen already, and goes over the agent's own sign-in to
+its own vendor and to nobody else. It runs apart from your chats: no tools, an
+empty folder, and nothing kept in the agent's history. The name, how often the
+agent was asked and the tokens it used are kept in `chat-names.json` in the
+state folder. Only agents that can be held to this are asked. **Name chats
+automatically** in Settings › General turns it off.
+
 **Retention:** the vendor's, under the vendor's policy. Not ours to state.
 
 ---

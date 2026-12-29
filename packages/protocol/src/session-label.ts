@@ -79,6 +79,15 @@ export const sessionLabel = (
   return line ? nameFrom(line) : fallback
 }
 
+/**
+ * Whether somebody named the chat, the person or its agent. A title that is only the kept line again, or the short name
+ * the desk makes of it, is nobody's.
+ */
+export const isNamed = (title: string | null | undefined, preview: string | null | undefined): boolean => {
+  const titled = givenName(title, preview), line = lineOf(preview)
+  return titled !== '' && titled !== line && titled !== nameFrom(line)
+}
+
 /** What a chat's short name was made from: the whole line, as its person typed it. Null where somebody named the chat. */
 export const sessionOpening = (title: string | null | undefined, preview: string | null | undefined): string | null => {
   const titled = givenName(title, preview), line = lineOf(preview)

@@ -174,6 +174,12 @@ export class Pricing {
     if (this.#catalogue === null || this.#now() - this.#fetchedAt > ttl) await this.refresh()
   }
 
+  /** Loads what is on this machine: the overlay and the last copy of the catalogue. Asks the network for nothing. */
+  async recall(): Promise<void> {
+    await this.#loadOverlay()
+    if (this.#catalogue === null) await this.#loadCache()
+  }
+
   async refresh(): Promise<void> {
     if (this.#refreshing) return this.#refreshing
     this.#refreshing = this.#doRefresh().finally(() => {

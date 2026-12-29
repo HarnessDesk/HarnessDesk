@@ -1,0 +1,345 @@
+import assert from 'node:assert/strict'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+import { ManagerError, NAME_CHATS_PREFERENCE, runtimeId, sessionId, sessionLabel, type ManagerSessionOptions, type ModelInfo, type SessionId, type SessionOptions, type SessionSummary, type UserContent } from '@harnessdesk/protocol'
+
+import { Host, Logger, StateStore, serve } from '../src/index.js'
+import { cheapestModel, nameFromAnswer } from '../src/chat-namer.js'
+import { ChatNames, ChatNamingUsage } from '../src/chat-names.js'
+import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { Client } from './fixtures/harness.js'
+import { tempDir } from './scratch.js'
+import { WORK } from './fixtures/work-folder.js'
+
+/**
+ * A name from the chat's own agent, asked for once after the first answer. What is held here: it is asked quietly, of
+ * nobody else, at most twice, and a name the person or the agent gave is never touched.
+ */
+
+const silent = new Logger('test', { level: 'error', console: false })
+
+const MODELS: readonly ModelInfo[] = [
+  { id: 'big', displayName: 'Big', reasoningLevels: [], supportsImages: false, isDefault: true },
+  { id: 'small', aliasOf: 'claude-small-9', displayName: 'Small', reasoningLevels: [], supportsImages: false },
+  { id: 'gone', displayName: 'Gone', reasoningLevels: [], supportsImages: false, hidden: true },
+]
+/** USD per million tokens, the way a person writes prices down for the desk. */
+const PRICES = { 'claude-small-9': { input: 1, output: 5 }, big: { input: 5, output: 25 }, gone: { input: 0.1, output: 0.1 } }
+
+interface Asked { readonly options: ManagerSessionOptions; readonly text: string }
+
+class NamingRuntime extends FakeRuntime {
+  readonly asked: Asked[] = []
+  opened = 0
+  closed = 0
+  /** What the agent answers to the next question; a function may take its time, or fail. */
+  answer: string | (() => Promise<string>) = 'Checkout total rounding'
+  async openManager(options: ManagerSessionOptions) {
+    this.opened += 1
+    return {
+      model: options.model ?? 'big', ended: null,
+      usage: () => ({ inputTokens: 900, cachedInputTokens: 100, outputTokens: 12 }),
+      turn: async (text: string) => {
+        this.asked.push({ options, text })
+        return { text: typeof this.answer === 'string' ? this.answer : await this.answer() }
+      },
+      close: async () => { this.closed += 1 },
+    }
+  }
+}
+
+const desk = async (t: TestContext, given: { readonly nameHistory?: boolean; readonly quiet?: boolean; readonly preferences?: Record<string, unknown>; readonly provider?: string | null; readonly here?: boolean; readonly stateDir?: string; readonly settleMs?: number } = {}) => {
+  const stateDir = given.stateDir ?? tempDir('hd-chat-naming-')
+  await writeFile(join(stateDir, 'pricing.json'), JSON.stringify(PRICES))
+  const runtime = new NamingRuntime({ capabilities: { nameHistory: given.nameHistory ?? false }, models: MODELS, ...(given.provider === undefined ? {} : { provider: given.provider }) })
+  if (given.quiet !== false) Object.assign(runtime, { info: { ...runtime.info, manager: { how: 'Nothing to use.' } } })
+  let waiting = 0
+  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), version: '9.9.9', chatNaming: { settleMs: given.settleMs ?? 5, askMs: 2_000, waiting: chats => { waiting = chats } } })
+  host.register(runtime)
+  await host.start()
+  const server = await serve({ host, logger: silent, port: 0 }), client = await Client.connect(server)
+  let open = true
+  const close = async () => { if (open) { open = false; client.close(); await server.close(); await host.dispose() } }
+  t.after(close)
+  if (given.preferences) await client.call('app/state/set', { patch: given.preferences })
+  if (given.here !== false) await client.call('app/here', {})
+  const start = async (more: Partial<SessionOptions> = {}): Promise<SessionId> => (await client.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK, ...more } }) as { id: SessionId }).id
+  const say = async (id: SessionId, text: string | UserContent, answer: string | null = 'Done, the total is rounded once.') => {
+    await client.call('turn/send', { runtime: runtime.info.id, sessionId: id, input: [typeof text === 'string' ? { type: 'text', text } : text] })
+    const session = runtime.sessions.get(String(id))!
+    if (answer === null) await session.interrupt()
+    else session.answer(answer)
+  }
+  const row = async (id: SessionId) => (await client.call('session/index', {}) as { data: readonly SessionSummary[] }).data.find(one => one.id === id)
+  /** Until no chat waits for a question or is in one: a turn's end counts a chat in before `say` returns. */
+  const quiet = () => until('every question over', () => waiting === 0)
+  return { host, client, runtime, stateDir, start, say, row, close, quiet,
+    label: async (id: SessionId) => { const one = await row(id); return sessionLabel(one?.title, one?.preview) } }
+}
+
+const until = async (what: string, done: () => boolean | Promise<boolean>): Promise<void> => {
+  for (const end = Date.now() + 5_000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 10))) if (await done()) return
+  assert.fail(`never happened: ${what}`)
+}
+
+test('after the first answer a chat gets the name its own agent gives it', async t => {
+  const { runtime, start, say, label, row, stateDir, client, quiet } = await desk(t)
+  const id = await start()
+  await say(id, 'Hi, can you please fix the checkout total, it rounds twice and the customers complain')
+  assert.equal(await label(id), 'Fix the checkout total, it rounds twice', 'the person’s own words name it at once')
+  const before = await row(id)
+  await until('the name', async () => await label(id) === 'Checkout total rounding')
+  assert.equal((await row(id))?.updatedAt, before?.updatedAt, 'a name that comes later moves nothing in a list')
+  assert.ok(client.events.some(one => one.type === 'session/title' && one.title === 'Checkout total rounding'), 'and an open window hears of it')
+
+  const [question] = runtime.asked
+  assert.equal(question?.options.model, 'small', 'the cheapest model the agent offers, a hidden one left out')
+  assert.deepEqual(question?.options.tools, [])
+  assert.notEqual(question?.options.cwd, WORK)
+  assert.deepEqual(readdirSync(question!.options.cwd), [], 'an empty folder, not the project')
+  assert.match(question!.text, /rounds twice and the customers complain/)
+  assert.match(question!.text, /rounded once/)
+  assert.equal(runtime.closed, 1, 'nothing is left running')
+
+  await say(id, 'and add a test')
+  await quiet()
+  assert.equal(runtime.asked.length, 1, 'once per chat')
+  assert.equal(await label(id), 'Checkout total rounding')
+  const kept = JSON.parse(await readFile(join(stateDir, 'chat-names.json'), 'utf8')) as { entries: unknown[] }
+  assert.deepEqual(kept.entries, [{ runtime: 'fake', sessionId: id, tries: 1, name: 'Checkout total rounding' }])
+})
+
+test('the name is there after a restart, and in a list the agent answers', async t => {
+  const first = await desk(t, { nameHistory: true })
+  const id = await first.start()
+  await first.say(id, 'fix the checkout total')
+  await until('the name', async () => await first.label(id) === 'Checkout total rounding')
+  await first.close()
+  const again = await desk(t, { nameHistory: true, stateDir: first.stateDir })
+  assert.equal(await again.label(id), 'Checkout total rounding')
+  again.runtime.history.push({ id, runtime: again.runtime.info.id, title: null, preview: 'fix the checkout total', cwd: WORK, status: { type: 'idle' }, createdAt: 1, updatedAt: 2 })
+  const listed = await again.client.call('session/list', { runtime: again.runtime.info.id }) as { data: readonly SessionSummary[] }
+  assert.equal(listed.data.find(one => one.id === id)?.title, 'Checkout total rounding')
+})
+
+test('a chat the person named is not asked about, and a rename while the agent thinks wins', async t => {
+  for (const nameHistory of [false, true]) {
+    const { client, runtime, start, say, label, quiet } = await desk(t, { nameHistory })
+    const named = await start()
+    await say(named, 'fix the checkout total', null)
+    await client.call('session/setTitle', { runtime: runtime.info.id, sessionId: named, title: 'Mine' })
+    await say(named, 'go on')
+    await quiet()
+    assert.equal(runtime.asked.length, 0)
+
+    let answer = (_text: string): void => {}
+    runtime.answer = () => new Promise<string>(resolve => { answer = resolve })
+    const during = await start()
+    await say(during, 'fix the login page')
+    await until('the question', () => runtime.asked.length === 1)
+    await client.call('session/setTitle', { runtime: runtime.info.id, sessionId: during, title: 'Also mine' })
+    answer('Login page repair')
+    await quiet()
+    assert.equal(await label(during), 'Also mine')
+    await say(during, 'thanks')
+    await quiet()
+    assert.equal(runtime.asked.length, 1, 'and it is not asked about again')
+  }
+})
+
+test('a name the agent gives by itself stands, whenever it comes', async t => {
+  const { runtime, start, say, label, quiet } = await desk(t)
+  const own = await start()
+  await say(own, 'fix the checkout total')
+  runtime.emit({ type: 'session/title', sessionId: own, title: 'The agent’s own name' })
+  await quiet()
+  assert.equal(runtime.asked.length, 0, 'it named the chat before anybody asked')
+  const late = await start()
+  await say(late, 'fix the login page')
+  await until('the name', async () => await label(late) === 'Checkout total rounding')
+  runtime.emit({ type: 'session/title', sessionId: late, title: 'Login page repair' })
+  assert.equal(await label(late), 'Login page repair')
+  // One that only says the person's message again is no name.
+  const echoed = await start()
+  const message = 'please fix the search page, it forgets the filter whenever somebody goes back'
+  await say(echoed, message)
+  await until('the name', async () => await label(echoed) === 'Checkout total rounding')
+  runtime.emit({ type: 'session/title', sessionId: echoed, title: message })
+  assert.equal(await label(echoed), 'Checkout total rounding')
+})
+
+test('nobody is asked where it is switched off, where the agent cannot be asked quietly, or where it could reach another vendor', async t => {
+  for (const [why, given] of [
+    ['off', { preferences: { [NAME_CHATS_PREFERENCE]: false } }],
+    ['no quiet session', { quiet: false }],
+    ['a provider nobody can tell', { provider: null }],
+    ['nobody at the desk', { here: false }],
+  ] as const) {
+    const { runtime, start, say, label, quiet } = await desk(t, given)
+    const id = await start()
+    await say(id, 'fix the checkout total')
+    await quiet()
+    assert.equal(runtime.opened, 0, why)
+    assert.equal(await label(id), 'Fix the checkout total', why)
+  }
+})
+
+test('a chat opened apart from the agent’s own sign-in and history is not asked about', async t => {
+  const { runtime, start, say, quiet } = await desk(t)
+  await say(await start({ ephemeral: true }), 'fix the checkout total')
+  await quiet()
+  assert.equal(runtime.opened, 0)
+})
+
+test('a Team’s seat is never asked about', async t => {
+  const { client, runtime, stateDir, start, say, quiet } = await desk(t), root = join(stateDir, 'acme-api')
+  await mkdir(join(stateDir, 'agents', 'fixer'), { recursive: true })
+  await writeFile(join(stateDir, 'agents', 'fixer', 'AGENT.md'), ['---', 'name: Fixer', 'ceiling: read', `prefer: [${runtime.info.id}]`, '---', 'Fix the thing.', ''].join('\n'))
+  await mkdir(root)
+  await client.call('workspace/open', { path: root })
+  const goal = await client.call('goal/create', { root, sentence: 'Fix the pause' }) as { goal: { id: string } }
+  const card = await client.call('team/add', { room: goal.goal.id, title: 'Pause on blur' }) as { id: string }
+  const seat = await client.call('goal/seat', { goal: goal.goal.id, card: card.id, agent: 'fixer' }) as { session: { sessionId: SessionId } }
+  await say(seat.session.sessionId, 'fix the pause on blur')
+  await quiet()
+  assert.equal(runtime.asked.length, 0)
+  await say(await start(), 'fix the checkout total')
+  await until('a chat of the person’s own is asked about', () => runtime.asked.length === 1)
+})
+
+test('a chat begun with only a picture gets its name from the answer', async t => {
+  const { runtime, start, say, label } = await desk(t)
+  const id = await start()
+  await say(id, { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=' }, 'The footer covers the cookie banner on this page.')
+  assert.equal(await label(id), 'Untitled session')
+  await until('the name', async () => await label(id) === 'Checkout total rounding')
+  assert.match(runtime.asked[0]!.text, /covers the cookie banner/)
+})
+
+test('a question that gives no name is asked once more, later, and never a third time', async t => {
+  const { runtime, start, say, label, quiet } = await desk(t)
+  runtime.answer = 'Sorry, I cannot help with that.'
+  const id = await start()
+  await say(id, 'fix the checkout total')
+  await until('the first question', () => runtime.asked.length === 1)
+  await quiet()
+  assert.equal(runtime.asked.length, 1, 'not again by itself')
+  await say(id, 'go on')
+  await until('the second question', () => runtime.asked.length === 2)
+  await quiet()
+  await say(id, 'go on')
+  await quiet()
+  assert.equal(runtime.asked.length, 2)
+  assert.equal(await label(id), 'Fix the checkout total')
+})
+
+test('an agent that could not answer is left alone for a while, whichever chat asks', async t => {
+  const { runtime, start, say, stateDir, quiet } = await desk(t)
+  runtime.answer = async () => { throw new ManagerError('limit', 'Used up.') }
+  for (const text of ['fix the checkout total', 'fix the login page', 'fix the footer']) await say(await start(), text)
+  await until('the question', () => runtime.asked.length === 1)
+  await quiet()
+  assert.equal(runtime.opened, 1)
+  assert.equal(runtime.closed, 1)
+  const kept = JSON.parse(await readFile(join(stateDir, 'chat-names.json'), 'utf8')) as { entries: { tries: number }[] }
+  assert.equal(kept.entries.length, 1, 'a chat nobody was asked about has used no try')
+})
+
+test('an archived chat and one that was deleted keep nothing, and a chat with no answer yet waits for one', async t => {
+  const { client, runtime, start, say, stateDir, quiet } = await desk(t, { settleMs: 600 })
+  const archived = await start()
+  await say(archived, 'fix the checkout total')
+  await client.call('session/archive', { runtime: runtime.info.id, sessionId: archived, archived: true })
+  const stopped = await start()
+  await say(stopped, 'fix the login page', null)
+  await quiet()
+  assert.equal(runtime.asked.length, 0)
+  await say(stopped, 'go on')
+  await until('the question', () => runtime.asked.length === 1)
+  assert.match(runtime.asked[0]!.text, /fix the login page/, 'the first message says what the chat is about')
+  await quiet()
+  await client.call('session/delete', { runtime: runtime.info.id, sessionId: stopped })
+  const kept = JSON.parse(await readFile(join(stateDir, 'chat-names.json'), 'utf8')) as { entries: unknown[] }
+  assert.deepEqual(kept.entries, [])
+})
+
+test('a desk that closes in the middle of a question ends it and names nothing', async t => {
+  const { host, runtime, start, say, stateDir } = await desk(t)
+  runtime.answer = () => new Promise<string>(() => {})
+  await say(await start(), 'fix the checkout total')
+  await until('the question', () => runtime.asked.length === 1)
+  const began = Date.now()
+  await host.dispose()
+  assert.ok(Date.now() - began < 1_500)
+  assert.equal(runtime.closed, 1)
+  assert.doesNotMatch(await readFile(join(stateDir, 'chat-names.json'), 'utf8'), /"name"/)
+})
+
+test('what a question used is counted with the project of its chat', async () => {
+  const names = new ChatNames(join(tempDir('hd-chat-names-'), 'chat-names.json'))
+  assert.equal(await names.load(), true)
+  const source = new ChatNamingUsage('fake', names)
+  assert.equal(await source.resolveFile(), null, 'nothing was asked, so nothing is read')
+  const at = new Date(2026, 5, 3, 10).getTime(), day = new Date(2026, 5, 3).getTime()
+  const use = { runtime: 'fake', model: 'claude-small-9', project: '/work/shop', input: 900, cached: 100, output: 12 }
+  await names.used({ ...use, at })
+  await names.used({ ...use, at: at + 1_000 })
+  await names.used({ ...use, at, runtime: 'other' })
+  const file = (await source.resolveFile())!
+  assert.deepEqual((await source.sync({ from: day, to: day + 86_400_000 }, file))?.rows, [{ file, day, runtime: 'fake', model: 'claude-small-9', project: '/work/shop',
+    input: 1_800, output: 24, cacheRead: 200, cacheWrite: 0, reasoning: 0, requests: 2, turns: 0, vendorCost: null }])
+  assert.deepEqual((await source.sync({ from: day - 86_400_000, to: day }, file))?.rows, [])
+})
+
+test('once the person named a chat, nothing that comes later makes it anybody else’s', async () => {
+  const names = new ChatNames(join(tempDir('hd-chat-names-'), 'chat-names.json')), agent = runtimeId('fake'), id = sessionId('one')
+  await names.asking(agent, id)
+  await names.settle(agent, id)
+  await names.asking(agent, id)
+  await names.keep(agent, id, 'Too late')
+  assert.equal(names.nameOf(agent, id), null)
+  assert.equal(names.settled(agent, id), true)
+})
+
+test('a file of names that cannot be read asks nobody', async t => {
+  const stateDir = tempDir('hd-chat-naming-')
+  await writeFile(join(stateDir, 'chat-names.json'), JSON.stringify({ version: 99, entries: [] }))
+  const { runtime, start, say, quiet } = await desk(t, { stateDir })
+  await say(await start(), 'fix the checkout total')
+  await quiet()
+  assert.equal(runtime.opened, 0)
+  assert.match(await readFile(join(stateDir, 'chat-names.json'), 'utf8'), /99/)
+})
+
+test('an answer is only a name when it is one short plain line', () => {
+  for (const [answer, name] of [
+    ['Checkout total rounding', 'Checkout total rounding'],
+    ['"Checkout total rounding."', 'Checkout total rounding'],
+    ['**Title: Fix cart.ts rounding**\n\nThis name says…', 'Fix cart.ts rounding'],
+    ['# Webhook retries for #412', 'Webhook retries for #412'],
+    ['\n\n  Dark   mode\ttoggle  ', 'Dark mode toggle'],
+    ['标题：修复登录超时', '修复登录超时'],
+    ['「ログイン画面の修正」', 'ログイン画面の修正'],
+    ['إصلاح تسجيل الدخول', 'إصلاح تسجيل الدخول'],
+    ['\u202eevil\u0007 name\u200b', 'evil name'],
+    ['[Checkout](https://example.com) rounding', 'Checkout rounding'],
+    ['```\nCheckout rounding\n```', 'Checkout rounding'],
+    ['<img src=x onerror=alert(1)>', null],
+    ['See https://example.com/pay', null],
+    ['Sorry, I can’t name this conversation', null],
+    ['I cannot help with that', null],
+    ['The person asks for the total to be rounded once and for a test to be added to it', null],
+    ['请把结账页面的总价改成只四舍五入一次并且为它再补上一个覆盖所有货币的自动化测试用例好吗谢谢', null],
+    ['', null],
+    ['…', null],
+  ] as const) assert.equal(nameFromAnswer(answer), name, answer)
+})
+
+test('the cheapest model is chosen by price, and nobody guesses where no price is known', () => {
+  const rate = (input: number, output: number) => ({ input, output, cacheRead: 0, cacheWrite: 0 })
+  assert.equal(cheapestModel(MODELS, model => model === 'claude-small-9' ? rate(1, 5) : rate(5, 25))?.id, 'small')
+  assert.equal(cheapestModel(MODELS, model => model === 'gone' ? rate(0, 0) : null), null)
+})

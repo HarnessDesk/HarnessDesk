@@ -7,6 +7,24 @@ the rule is the last line of its section.
 
 ---
 
+## An agent is asked once, quietly, for its own chat's name — 2026-12-29
+
+The short name made of the person's words says how a chat began, not what it became. A summary needs a model, and the only one that may see the chat is the agent it is with.
+
+`ChatNamer` (`packages/server/src/chat-namer.ts`) asks after the first completed answer. The question goes through the session an agent already has for managing (`AgentRuntime.openManager`), with no tools handed over: a process of its own, which keeps no conversation, sits in an empty folder and has nothing to ask permission for.
+
+- **Which agents.** Those that declare `RuntimeInfo.manager`, today Codex and Claude Code. For any other agent a question is an ordinary conversation in its own list, so it is not asked and the chat keeps its short name. A hidden conversation that is deleted afterwards was rejected: a crash in between leaves it behind, and not every agent can delete.
+- **Which chats.** The person's own, open, unnamed, on the agent's own sign-in. Never a Team's seat, a consult, an archived chat, one opened on another provider or with limits of its own, nor any where the agent may be talking to another vendor's models (`provider` is null).
+- **When.** Six seconds after the answer, so an agent that names its chats itself does so first. One question at a time on the whole desk. An agent out of allowance is not asked, and one that may not work alone is not asked while nobody is at the desk.
+- **How often.** Once, and once more after a later answer when the first gave nothing. The try is written down before the question. An agent that failed is left alone for half an hour, whichever chat comes next.
+- **What it is told.** The first message and the start of the answer, both cut. The model is the cheapest of the agent's own by the prices this machine last knew, or the agent's default where none is known; no price is fetched for it.
+- **What comes back is untrusted.** One line, no markup, link or unseen character, at most ten words and 64 columns. Anything else counts as no name.
+- **Who wins.** The person's name, then the agent's own, then this one, then the short name. A rename settles the chat for good, also while the question is out. The name is kept in `chat-names.json`, never in the agent's own store, and goes when the chat is deleted.
+- **It moves nothing.** The name arrives as an ordinary `session/title` event, without touching when the chat was last used.
+- **What it used** is a row of the usage ledger under the chat's agent and project. The row is not a turn. No screen speaks of it.
+
+**The rule:** nothing the desk asks an agent on its own may leave a trace in the agent's list, and a name from an agent never replaces one from a person.
+
 ## A chat nobody named has a short name in its person's own words — 2026-12-29
 
 Most agents never name a conversation. Every list then showed the first line of the first message, whole: a sidebar, and more so a phone, of rows that all began "Can you please" and ended in an ellipsis before the part that told them apart.

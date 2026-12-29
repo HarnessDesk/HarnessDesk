@@ -830,7 +830,7 @@ folders when no project is chosen), `logs/` (`host.ndjson`, set aside at 10 MB a
 `audit.ndjson`, `run/` (`tools.sock`), `accounts.json`, `account-links.json` (what the last look for conversations of removed accounts saw),
 `archive.json`,
 `names.json`, `session-picks.json` (the model and effort each conversation's
-last turn ran on), `team/`, `acp-registry.json`, `downloads/`,
+last turn ran on), `chat-names.json` (the names agents gave when asked), `team/`, `acp-registry.json`, `downloads/`,
 `attachment-trust.json` and `attachments/seats/` (a person's local approvals
 and every Seat's frozen attachment history), and `goals/memory-archive/`
 (retained citation snapshots, beside `goals/` itself).

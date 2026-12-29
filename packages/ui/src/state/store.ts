@@ -59,6 +59,8 @@ import {
   type QuestionWait,
   JOB_WAKE_PREFERENCE,
   jobWakeOf,
+  NAME_CHATS_PREFERENCE,
+  nameChatsOf,
   ARCHIVE_WORKTREE_PREFERENCE,
   DEFAULT_ARCHIVE_WORKTREE,
   archiveWorktreeOf,
@@ -825,6 +827,19 @@ export class AppStore {
 
   async setJobWake(value: boolean): Promise<boolean> {
     return this.#writePreference({ [JOB_WAKE_PREFERENCE]: value }, 'Whether a job’s end wakes the agent')
+  }
+
+  /** Whether a chat nobody named gets a name from its own agent (Settings › General). */
+  async loadNameChats(): Promise<boolean> {
+    try {
+      return nameChatsOf(await this.transport.request('app/state/get', {}))
+    } catch {
+      return true
+    }
+  }
+
+  async setNameChats(value: boolean): Promise<boolean> {
+    return this.#writePreference({ [NAME_CHATS_PREFERENCE]: value }, 'Whether chats are named automatically')
   }
 
   /** What archiving does with a conversation's worktree and its branch (Settings › Archive). */

@@ -66,6 +66,16 @@ test('a manager session is opened with nothing but the desk’s tools, and nothi
   for (const override of MANAGER_OVERRIDES) assert.ok(thread!.argv!.some((word, at) => word === override && thread!.argv![at - 1] === '-c'), override)
 })
 
+test('one that is only asked something is handed no tools at all, on the model it was told', async t => {
+  const { open, logged } = await rig(t, [[{ say: 'Checkout rounding' }]], { session: { tools: [], model: 'gpt-small' } })
+  const session = await open()
+  assert.deepEqual(await session.turn('Name this.', never), { text: 'Checkout rounding' })
+  const params = (await logged())[0]!.params!
+  assert.equal('dynamicTools' in params, false, 'a group with nothing in it is not a tool')
+  assert.equal(params['model'], 'gpt-small')
+  assert.deepEqual(params['environments'], [])
+})
+
 test('a tool call waits for the desk’s answer, and only the words after the last one are the reply', async t => {
   const { open, calls, logged } = await rig(t, [[{ comment: 'Looking.' }, { say: 'Not yet the answer.' }, { call: 'desk_summary' },
     { calls: [{ call: 'chat_start', input: { task: 'a' } }, { call: 'chat_start', input: { task: 'b' } }] }, { comment: 'Nearly.' }, { say: 'Two chats started.' }, { tokens: [900, 600, 40] }]])
