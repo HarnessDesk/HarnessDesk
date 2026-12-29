@@ -63,7 +63,7 @@ test('opening in a folder without runtime board tools sends a session-linked not
   const ctx = contextWith({
     loadouts: { observe: () => {} },
     sessionIndex: { archived: () => false, refreshMissingFolder: async () => {}, reopen: () => {}, record: (session: unknown) => indexed.push(session) },
-    sessionWorktrees: { test: () => undefined, prepare: async () => ({}) },
+    sessionWorktrees: { test: () => undefined, prepare: async () => ({}), inMain: () => undefined },
     runtimes: { resolve: () => runtime, get: () => runtime, ensureStarted: async () => {} },
     laneEnvironment: { forCheckout: () => undefined, forSession: async () => undefined },
     sessions: {
@@ -126,7 +126,7 @@ const runningIn = (sessions: readonly unknown[], more: object = {}): StillRunnin
 const contextWith = (overrides: object): HostContext => ({
   state: { directory: tempDir('hd-methods-state-') },
   logger: { warn: () => {} }, conversations: { project: (session: unknown) => session }, grants: { view: () => null, hold: async () => {} },
-  stillRunning: runningIn([]), briefs: { readOnly: () => false }, sessionWorktrees: { namesAt: async () => [], removedByHand: async () => {} }, ...overrides,
+  stillRunning: runningIn([]), briefs: { readOnly: () => false }, sessionWorktrees: { namesAt: async () => [], removedByHand: async () => {}, inMain: () => undefined }, ...overrides,
 }) as unknown as HostContext
 
 test('client methods belong only to the client door', async () => {

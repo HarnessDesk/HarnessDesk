@@ -115,23 +115,24 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
       title={preview ? 'Review receipt' : 'Wrap this Team'}
       size="lg"
       onClose={onClose}
-      // Beside the button it keeps grey, not below cards that may run past the edge.
-      footerAside={missing && <Note role="status">{`${missing}`}</Note>}
+      // Beside the button it keeps grey, not below cards that may run past the edge. And what the press takes away.
+      footerAside={missing ? <Note role="status">{`${missing}`}</Note>
+        : preview?.branchesGo ? <Note>{preview.branchesGo === 1 ? '1 merged branch is deleted with it.' : `${preview.branchesGo} merged branches are deleted with it.`}</Note> : null}
       footer={preview ? (
         <>
-          <Button disabled={busy || record} title={record ? RECORD_REASON : undefined} onClick={() => void commit()}>Wrap Team</Button>
+          <Button disabled={busy || record} title={record ? RECORD_REASON : undefined} onClick={() => void commit()}>{busy ? 'Wrapping…' : 'Wrap Team'}</Button>
           <Button variant="secondary" disabled={busy} onClick={() => setPreview(null)}>Edit</Button>
         </>
       ) : (
         <>
-          <Button disabled={!choices || busy || record} title={record ? RECORD_REASON : undefined} onClick={() => void review()}>Review receipt</Button>
+          <Button disabled={!choices || busy || record} title={record ? RECORD_REASON : undefined} onClick={() => void review()}>{busy ? 'Reading receipt…' : 'Review receipt'}</Button>
           <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
         </>
       )}
     >
       {/* First, because a refused wrap comes back to the top of this question. */}
       {problem ? <Note tone="bad">{problem}</Note> : null}
-      {preview ? <GoalReceiptView receipt={preview.receipt} root={view.goal.root} /> : (
+      {preview ? <GoalReceiptView receipt={preview.receipt} root={view.goal.root} inDialog /> : (
         <FormStack>
           {initial.interrupted && <Note>{`${initial.earlier ? 'An earlier Run' : 'The Run'} stopped short (${initial.interrupted}), so the cards it did not accept are not marked Finished for you. Choose what each one became.`}</Note>}
           <Field label="What finished">

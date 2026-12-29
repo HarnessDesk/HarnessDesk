@@ -1,6 +1,7 @@
 import type { EvidenceRecord, GoalReceipt, SeatId } from '@harnessdesk/protocol'
 
 import type { SeatOpening } from '../evidence/records.js'
+import type { LaneClearing } from './leftovers.js'
 
 /** Written before any cross-store mutation. A retry keeps these ids. */
 export type GoalOperation =
@@ -36,6 +37,8 @@ export type GoalOperation =
        * Optional so a wrap staged before this shipped still replays.
        */
       stops?: Readonly<Record<string, string | null>>
+      /** The lanes' branches that may go, each at the commit it was looked at with. Absent on a wrap staged before the desk looked: none goes. */
+      lanes?: LaneClearing
     }
   /**
    * A person carrying unresolved findings into this Goal: the dependency it
@@ -66,8 +69,14 @@ export interface GoalOperationPort {
   releaseReadingLane?(seat: SeatId): Promise<void>
   wake(goal: string): void
   finish(goal: string, operation: string): Promise<void>
-  finishWrap(operation: Extract<GoalOperation, { kind: 'wrap' }>): Promise<void>
+  /** Archives the members and lets their lanes go. Safe to do again. */
+  clearWrap?(operation: Extract<GoalOperation, { kind: 'wrap' }>): Promise<WrapLeft>
+  /** Writes the receipt. Without `left`, as after a restart, it clears first. */
+  finishWrap(operation: Extract<GoalOperation, { kind: 'wrap' }>, left?: WrapLeft): Promise<void>
 }
+
+/** What a wrap's receipt says of its members and lanes once they are cleared. */
+export type WrapLeft = Pick<GoalReceipt, 'conversations' | 'kept'>
 
 /** A carry's two sides: its events, appended once each, and the Goal's own finish. */
 export interface CarryPort {

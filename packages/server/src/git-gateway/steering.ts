@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { accessSync, constants, mkdirSync, writeFileSync, readFileSync, realpathSync } from 'node:fs'
 import { open, realpath, lstat } from 'node:fs/promises'
 import { delimiter, join, resolve, relative, isAbsolute, dirname } from 'node:path'
+import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
-import { CREDENTIAL_READS, CREDENTIAL_REFUSAL, gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type CredentialRead, type GitAliasResolver, type GitSteerMode, type GitWrite, type ToolResult, type TurnId } from '@harnessdesk/protocol'
+import { CREDENTIAL_READS, CREDENTIAL_REFUSAL, gitRepositoryOptions, gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type CredentialRead, type GitAliasResolver, type GitSteerMode, type GitWrite, type ToolResult, type TurnId } from '@harnessdesk/protocol'
 import type { HeldQuestion } from '../ceilings/gate.js'
 import type { GitGateway, GitRecordEntry } from './index.js'
 import { gitSteerContext } from './steer-context.js'
@@ -12,6 +13,9 @@ const exec = promisify(execFile)
 const FORGE_OPERATIONS: Readonly<Record<string, GitRecordEntry['op']>> = { pr_create: 'pr.create', pr_update: 'pr.update', pr_merge: 'pr.merge', pr_comment: 'pr.comment', pr_review: 'pr.review', issue_comment: 'issue.comment' }
 export interface SteerScope { readonly runtime: string; readonly sessionId: string; readonly cwd: string; readonly root: string; readonly turn: string; readonly activeTurn?: TurnId; readonly name: string; readonly owner?: object }
 export interface SteerReply { readonly action: 'done' | 'own'; readonly ok?: boolean; readonly output?: string; readonly ticket?: string }
+/** What the notes on refused pushes into throwaway repositories fold under. */
+const THROWAWAY_FOLD = 'Not pushed in temporary folders'
+
 export interface SteeringPort {
   preferences(): Record<string, unknown>
   projectOf(cwd: string): Promise<string>
@@ -28,7 +32,7 @@ export interface SteeringPort {
   ask(scope: SteerScope, question: HeldQuestion, signal?: AbortSignal): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'>
   admit(scope: SteerScope, tool: string, args: unknown): Promise<void>
   invoke(scope: SteerScope, tool: string, args: unknown): Promise<ToolResult>
-  say(scope: SteerScope, text: string, banner?: boolean): void
+  say(scope: SteerScope, text: string, banner?: boolean, fold?: string): void
 }
 const quoted = (value: string) => /^[A-Za-z0-9_./:@%+=,-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
 export const gitCommandText = (binary: string, argv: readonly string[]) => [binary, ...argv].map(quoted).join(' ')
@@ -187,7 +191,8 @@ export class GitSteering {
     const command = gitCommandText(params['binary'], params['argv']), write = parseGitWrite(params['binary'], params['argv'], (verb, globals) => this.#aliases(verb, ['-C', cwd, ...globals]))
     if (!write) return { action: 'own' }
     if (!await this.sameCheckout(scope.cwd, cwd)) return { action: 'done', ok: false, output: 'HarnessDesk: this command is in a different repository; use its own conversation.' }
-    return this.steer(scope, command, write, true, signal, cwd, typeof params['caller'] === 'string' ? params['caller'] : undefined)
+    return this.steer(scope, command, write, true, signal, cwd, typeof params['caller'] === 'string' ? params['caller'] : undefined,
+      params['binary'] === 'git' ? gitRepositoryOptions(params['argv']) : [])
   }
   async inside(root: string, cwd: string): Promise<boolean> {
     try { const path = relative(await realpath(root), await realpath(cwd)); return path === '' || !path.startsWith('../') && path !== '..' && !isAbsolute(path) } catch { return false }
@@ -199,6 +204,22 @@ export class GitSteering {
       return await top(root) === await top(cwd)
     } catch { return false }
   }
+  /**
+   * Whether a command's own options aim it at a throwaway repository: one in a temporary folder that is neither
+   * the conversation's repository nor a copy of its project. What cannot be told is taken for the person's own.
+   */
+  async #throwaway(scope: SteerScope, cwd: string, options: readonly string[]): Promise<boolean> {
+    if (!options.length) return false
+    try {
+      const commonDir = async (from: string, aim: readonly string[]): Promise<string> => realpath((await exec(this.#git,
+        ['-C', from, ...aim, '-c', 'core.fsmonitor=false', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 5000 })).stdout.trim())
+      const there = await commonDir(cwd, options)
+      if (there === await commonDir(scope.cwd, [])) return false
+      if (!await this.inside(tmpdir(), there) && !await this.inside('/tmp', there)) return false
+      const copied = await this.gateway.proposedRepository(there)
+      return copied === null || copied !== (await this.gateway.pins.pinned(scope.root) ?? await this.gateway.proposedRepository(scope.cwd))
+    } catch { return false }
+  }
   async #refuse(scope: SteerScope, command: string, write: GitWrite | null, reason: string): Promise<void> {
     const repository = await this.gateway.pins.pinned(scope.root)
     if (!repository || !write || write.kind === 'unmappable' && !write.tool) return
@@ -206,7 +227,7 @@ export class GitSteering {
     await this.gateway.refuse(op, { repository, requester: { kind: 'session', id: `${scope.runtime}/${scope.sessionId}`, conversation: { runtime: scope.runtime, sessionId: scope.sessionId } },
       steeredFrom: command, ...(write.kind === 'push' && write.branch ? { branch: write.branch } : {}), ...(write.kind === 'forge' && typeof write.args['number'] === 'number' ? { number: write.args['number'] } : {}) }, reason)
   }
-  async steer(scope: SteerScope, command: string, write = this.parseCommand(command, scope.cwd), allowOwn = true, signal?: AbortSignal, cwd = scope.cwd, caller?: string): Promise<SteerReply> {
+  async steer(scope: SteerScope, command: string, write = this.parseCommand(command, scope.cwd), allowOwn = true, signal?: AbortSignal, cwd = scope.cwd, caller?: string, aim: readonly string[] = []): Promise<SteerReply> {
     if (this.port.available?.(scope) === false) return { action: 'done', ok: false, output: 'HarnessDesk: this caller has no live conversation.' }
     this.#expireTickets()
     const mode = this.steerFor(scope.root)
@@ -241,18 +262,18 @@ export class GitSteering {
           if (this.#tickets.size >= 2000) throw new Error('Too many own-git commands are waiting for a result.')
           this.#expireTickets()
           this.#tickets.set(ticket, { expiresAt: Date.now() + 10 * 60_000, scope, command, op: translated.tool === 'git_push' ? 'push' : FORGE_OPERATIONS[translated.tool] ?? 'observed', ...(typeof translated.args['number'] === 'number' ? { number: translated.args['number'] } : {}), repository, ...(translated.branch ? { branch: translated.branch } : {}), ...(translated.sha ? { sha: translated.sha } : {}) })
-          this.port.say(scope, `Own git allowed · ${command}`)
+          this.port.say(scope, `Own git allowed · ${command}`, false, 'Own git allowed')
           return { action: 'own', ticket }
         }
         if (answer === 'allowed' && repository && translated.branch && translated.sha) approved = { repository, branch: translated.branch, sha: translated.sha }
         if (answer !== 'allowed') {
           await this.#refuse(scope, command, write, 'The person declined.')
-          if (!push) { this.port.say(scope, `Forge change declined · ${command} · the person declined`); return { action: 'done', ok: false, output: 'HarnessDesk: forge change not made — the person declined.' } }
+          if (!push) { this.port.say(scope, `Forge change declined · ${command} · the person declined`, false, 'Forge change declined'); return { action: 'done', ok: false, output: 'HarnessDesk: forge change not made — the person declined.' } }
           this.port.say(scope, `Not pushed · ${command} · the person declined`); return { action: 'done', ok: false, output: 'HarnessDesk: not pushed — the person declined.' }
         }
       }
       signal?.throwIfAborted()
-      this.port.say(scope, mode === 'redirect' ? `Sent through HarnessDesk · ${command} · your choice for this project` : `Sent through HarnessDesk · ${command} · you approved`)
+      this.port.say(scope, mode === 'redirect' ? `Sent through HarnessDesk · ${command} · your choice for this project` : `Sent through HarnessDesk · ${command} · you approved`, false, 'Sent through HarnessDesk')
       if (translated.sha && await this.#gitRead(scope, ['rev-parse', 'HEAD']) !== translated.sha) throw new Error('The checkout head changed while the steering question waited; retry the push.')
       if (this.port.available?.(scope) === false) throw new Error('This conversation is still completing its reopen.')
       invoked = true
@@ -266,15 +287,16 @@ export class GitSteering {
       if (!invoked) await this.#refuse(scope, command, write, reason)
       // Say what the command was: a credential read, a forge change, or a push; one that ran and failed is a failure, not a refusal.
       const forgeKind = write.kind === 'forge' || write.kind === 'unmappable' && (write.tool || write.forge)
-      if (invoked && forgeKind) { this.port.say(scope, `Forge change failed · ${command} · ${reason}`); return { action: 'done', ok: false, output: `HarnessDesk: forge change failed — ${reason}` } }
+      if (invoked && forgeKind) { this.port.say(scope, `Forge change failed · ${command} · ${reason}`, false, 'Forge change failed'); return { action: 'done', ok: false, output: `HarnessDesk: forge change failed — ${reason}` } }
       if (write.kind === 'unmappable' && write.credential) {
         // An agent's program reads one by itself as it starts. Before its model has asked for anything,
         // that is nobody's act in the conversation: the audit record has it and no row does.
-        if (!caller || !await this.port.unasked?.(scope, caller).catch(() => false)) this.port.say(scope, `Refused · ${command} · ${reason}`)
+        if (!caller || !await this.port.unasked?.(scope, caller).catch(() => false)) this.port.say(scope, `Refused · ${command} · ${reason}`, false, 'Refused')
         return { action: 'done', ok: false, output: `HarnessDesk: refused — ${reason}` }
       }
-      if (forgeKind) { this.port.say(scope, `Forge change refused · ${command} · ${reason}`); return { action: 'done', ok: false, output: `HarnessDesk: forge change refused — ${reason}` } }
-      this.port.say(scope, `Not pushed · ${command} · ${reason}`)
+      if (forgeKind) { this.port.say(scope, `Forge change refused · ${command} · ${reason}`, false, 'Forge change refused'); return { action: 'done', ok: false, output: `HarnessDesk: forge change refused — ${reason}` } }
+      // A push refused in the person's own project stays a line of its own, never one of a test run's hundreds.
+      this.port.say(scope, `Not pushed · ${command} · ${reason}`, false, await this.#throwaway(scope, cwd, aim) ? THROWAWAY_FOLD : undefined)
       return { action: 'done', ok: false, output: `HarnessDesk: not pushed — ${reason}` }
     }
   }

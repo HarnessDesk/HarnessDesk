@@ -66,7 +66,7 @@ const laneContext = (supported: boolean) => {
     evidence: { seats: { latestKeptOf: () => null, latestOf: () => seat } },
     registry: { forReopen: () => undefined, get: () => ({ session: transcript }), opening: () => () => {}, upsert: (session: Session, live: AgentSession) => ({ session, live }) },
     sessionIndex: { archived: () => false, refreshMissingFolder: async () => {}, reopen: () => {}, record: () => {} },
-    sessionWorktrees: { test: () => undefined, prepare: async () => ({}) },
+    sessionWorktrees: { test: () => undefined, prepare: async () => ({}), inMain: () => undefined },
     sessions: {
       opening: () => {},
       coordinatedResume: async (agent: AgentRuntime, session: typeof id, optionsOf: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>, complete: (live: AgentSession, authority: { current(): boolean }) => Promise<Session>) => {

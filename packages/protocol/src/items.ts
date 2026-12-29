@@ -256,6 +256,12 @@ export interface NoticeItem extends ItemBase {
   readonly count?: number
   readonly lastEventId?: string
   readonly contentKey?: string
+  /**
+   * Set by the host on a note of its own that may stand with its neighbours:
+   * those that follow each other with the same words here are drawn as one line
+   * of these words and a number. Each is still kept and searched as itself.
+   */
+  readonly fold?: string
   readonly text: string
 }
 

@@ -29,6 +29,9 @@ export class StartStopped extends Error {}
 /** How long a stopped start may stay without an answer before the person is told what it still holds. */
 export const STOP_PATIENCE_MS = 10_000
 
+/** How long a worktree may be in the making before the pane says what is being waited for. */
+export const SLOW_WORKTREE_MS = 4_000
+
 /** How the store clears up behind a stopped start. */
 export interface ClearingUp {
   takeAway(made: StartMade): Promise<unknown>
@@ -82,6 +85,10 @@ export class FirstStart {
   record: FailedStart | null = null
   /** The place this start put on the page: the worktree it is making, then the one it made. */
   put: DraftPlace | null = null
+  /** The worktree this start asked for could not be made. */
+  noWorktree = false
+  /** Asked of the composer it was sent from: will the words go back into its box by themselves? */
+  returnsToBox?: () => boolean
 
   constructor(readonly page: StartPage) {}
 

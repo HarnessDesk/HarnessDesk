@@ -260,8 +260,33 @@ export const stagedOnly = async (git: CheckoutReader, disk: Disk): Promise<strin
   return [...now].filter(file => !seen || seen.has(file)).sort()
 }
 
-/** The commits only a branch's own history names. `common` is the repository's own Git folder. */
-export const unnamedOnBranch = async (git: CheckoutReader, common: string, branch: string): Promise<string[]> =>
-  unnamedOf(git, [...await loggedIn(join(common, 'logs', 'refs', 'heads', branch), 'the branch', read => read())], [])
+/** Every commit a branch's own history names. `common` is the repository's own Git folder. */
+export const branchHistory = (common: string, branch: string): Promise<ReadonlySet<string>> => loggedIn(join(common, 'logs', 'refs', 'heads', branch), 'the branch', read => read())
+
+/** A full ref and what it pointed at when it was read. */
+export interface RefAt { readonly ref: string; readonly at: string }
+/** What a branch's own history names, those of it that nothing else has, and the refs that have the rest. */
+export interface BranchHistory { readonly names: ReadonlySet<string>; readonly alone: readonly string[]; readonly on: readonly RefAt[] }
+
+/**
+ * The histories of branches that go together, none of which counts for another.
+ * Null for one Git has no record of. `into` is where their work is, and nearly
+ * always has all they name, so Git is asked once. Only what it lacks is looked
+ * for on every other branch and tag; those that have it are answered as well,
+ * since whoever deletes the branch then depends on them.
+ */
+export const branchHistories = async (git: CheckoutReader, common: string, branches: readonly string[], into: readonly RefAt[]): Promise<ReadonlyMap<string, BranchHistory | null>> => {
+  const logs = await Promise.all(branches.map(async branch => [branch, await branchHistory(common, branch)
+    .catch((error: unknown) => { if (error instanceof HistoryUnread) return null; throw error })] as const))
+  const all = new Set(logs.flatMap(([, names]) => [...names ?? []]))
+  const beyond = async (ids: readonly string[], refs: readonly RefAt[]): Promise<string[]> => ids.length
+    ? (await git.run(['rev-list', '--ignore-missing', '--stdin'], [...ids, ...refs.map(({ at }) => `^${at}`)].map(id => `${id}\n`).join(''))).split('\n').filter(id => all.has(id)) : []
+  const lacking = await beyond([...all], into)
+  const not = new Set([...branches.map(branch => `refs/heads/${branch}`), ...into.map(({ ref }) => ref)])
+  const others = lacking.length ? (await git.run(['for-each-ref', '--format=%(objectname) %(refname) %(symref)', ...lacking.map(id => `--contains=${id}`), 'refs/heads', 'refs/tags', 'refs/remotes']))
+    .split('\n').flatMap(line => { const [at = '', ref = '', alias] = line.split(' '); return ref && !alias && !not.has(ref) ? [{ ref, at }] : [] }) : []
+  const alone = others.length ? await beyond(lacking, others) : lacking
+  return new Map(logs.map(([branch, names]) => [branch, names && { names, alone: alone.filter(id => names.has(id)), on: lacking.some(id => names.has(id)) ? [...into, ...others] : into }]))
+}
 
 export const shortCommit = (id: string): string => id.slice(0, 10)

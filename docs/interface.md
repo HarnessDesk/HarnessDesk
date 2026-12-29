@@ -1463,7 +1463,21 @@ a worktree Archive would keep anyway stays under every choice.
 Wrapping a Team archives its idle conversations too. A working member stays,
 and the receipt counts how many stayed. While the summary is written and
 **Review receipt** still waits, the dialog names the cards that need a choice
-or a reason.
+or a reason. Reading the receipt and wrapping take seconds in a real project,
+so the pressed button says so: **Reading receipt…**, **Wrapping…**.
+
+The branches the desk cut for the Team's lanes (`harnessdesk/lane-…`) go with
+their worktrees once every commit on them is on the branch the change was
+merged into. The review says how many go, beside **Wrap Team**: “2 merged
+branches are deleted with it.” Under **Kept**, the receipt names what stays,
+the same before the press and after it. A row is one reason and the lanes it is
+true of, by whose they were: “Writer’s worktree: files that are nowhere else”.
+Below it stands what you can do, where there is something, and the
+names. A lane whose worktree stays is that one row, its branch included.
+Nothing kept, no section. A branch stays as well while a rebase or a bisect
+goes back to it. One you renamed or made in a lane is yours, stays too, and is
+named there.
+A Team wrapped by an older version shows its **Retained lanes** as recorded.
 
 **Every runtime can archive, whether or not it has an archive.** When a runtime
 supports archiving natively (like Codex), HarnessDesk triggers it directly. For
@@ -1736,8 +1750,9 @@ chip measured against the main checkout's branch. A merged branch has nothing
 that branch lacks: its Delete, and **Delete N merged** in the footer, delete
 without asking, with `git branch -d`'s care. An unmerged branch's **Delete…**
 asks first, saying its commits go with it. A branch you made yourself is never
-listed, even under the same prefix; a branch checked out anywhere, or moved
-since the list was read, is refused in words and stays. Done goes back to
+listed, even under the same prefix; a branch checked out anywhere, in the
+middle of a rebase or a bisect, or moved since the list was read, is refused in
+words and stays. Done goes back to
 Worktrees.
 
 **Background work has a chip, then a panel.** While an agent has work running
@@ -2091,6 +2106,16 @@ gets **A push went around HarnessDesk**, or **A forge write went around
 HarnessDesk**, in the conversation's existing warning notice placement.
 Mentioning git in prose and dry runs do not raise this warning.
 
+Notes on git and forge writes that follow each other in a turn and open with the
+same words fold to one line, those words and a number (**Forge change refused
+×3**), opened with a click like a fold of steps. One note alone is drawn as
+itself. A test run's pushes into throwaway repositories fold as **Not pushed in
+temporary folders ×213**. A push counts as one of those only when its own
+options aim it at a repository in a temporary folder that is neither the
+project's nor a copy of it; every other refused push stays a line of its own.
+Folding changes only what is drawn: each note is kept, and found by search, as
+itself.
+
 A pull request's hover card has a **Record** section, also present in the
 Lead's PR panel. `SectionHead`, `Rows`, `Row` and `RowMark` show each write's
 operation and who, where and when. An outside head has an **Outside** title
@@ -2410,6 +2435,12 @@ Escape, Tab or a click outside leave it on the picker.
   reason, such as that it may have arrived, stays with the message until it is
   sent or cleared, also after a reload. When the desk cannot save the message
   while its chat starts, a notice says that closing or reloading would lose it.
+  While it starts the pane reads **Starting the session…**. A worktree that is
+  still in the making after four seconds reads **Writing the worktree’s files…**
+  until it is made. Git cut off for taking too long is said as **Could not make
+  the worktree: git took too long. Try again when the disk is less busy.**, and
+  the notice adds **Your message is back in the box.** when the message returned
+  there by itself.
   The Permissions chip names the choice the person moved off the adapter's
   `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
   else the first permission option.

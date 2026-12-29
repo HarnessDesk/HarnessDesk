@@ -601,7 +601,12 @@ sample.
   or addressing the conversation resumes its own history; wrap, release and
   deletion still own closing the durable Seat record.
 - **Reviewed receipts** — wrapping snapshots cards, Seats, answers, evidence,
-  revisions, lanes and citations before committing an immutable receipt. A
+  revisions, lanes and citations before committing an immutable receipt. The
+  lanes' merged branches go once the members are archived
+  (`packages/server/src/goals/leftovers.ts`), each deletion held to the commits
+  it was decided on (`packages/server/src/branch-removal.ts`), and the receipt's
+  `kept` says what stays. The queue all Teams share is held to stage the wrap and to write
+  its receipt, not while Git is read or the members are archived. A
   small operation journal makes restart recovery idempotent; wrapped and
   backup-restored Goals are read-only.
 - **Spend ledger and usage** — token counts, cache hit ratios, and vendor
@@ -1604,7 +1609,7 @@ has their rules.
 `workspace/team/wrap` needs Run, as stopping does, and wraps only a Team the Lead started
 whose result the person accepted, once every card on it is finished or
 dropped; the desk writes the receipt from the board, and wrapping keeps every
-branch. The Lead itself never wraps. A Lead's Team row carries the plan
+branch that is not merged. The Lead itself never wraps. A Lead's Team row carries the plan
 `step` it was started for, `canWrap` once that wrap would be taken (never while
 a posting of its findings the pull request could not confirm waits on the desk), and
 `relayed` while one of its seats waits on an approval the Lead puts to the

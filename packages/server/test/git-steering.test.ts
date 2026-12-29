@@ -25,7 +25,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }) {
   const gateway = new GitGateway({ directory: join(state, 'gateway'), stateDirectory: state, localRemote: () => remote, recordOutside: () => (prefs['gitWrites'] as { recordOutside?: boolean })?.recordOutside !== false,
     gh: async (_cwd, args) => ({ stdout: args.some(arg => arg.includes('/branches/')) ? '{"protected":false}' : '{"defaultBranchRef":{"name":"main"}}', stderr: '', exitCode: 0 }) })
   const scope: SteerScope = { runtime: 'fixture', sessionId: 's1', cwd, root: cwd, turn: 't1', name: 'Test Agent' }
-  const questions: HeldQuestion[] = [], rows: string[] = [], tools: { name: string; args: unknown }[] = []
+  const questions: HeldQuestion[] = [], rows: string[] = [], folds: (string | undefined)[] = [], tools: { name: string; args: unknown }[] = []
   const audited: { runtime: string; sessionId: string; command: string; reason: string }[] = []
   let unasked: (caller?: string) => Promise<boolean> = async () => false
   let admitted = true
@@ -33,7 +33,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }) {
   const plane = new ForgePlane({ gitGateway: gateway, checkoutOf: async () => ({ cwd, root: cwd }), admitWrite: async () => {}, askPerson: async (_scope, question) => { questions.push(question); return 'allowed' }, agentOf: () => ({ name: 'Test Agent', version: null }), optionsOf: () => [], toolsOffered: () => true, record: () => true })
   const steer = new GitSteering(state, gateway, { preferences: () => prefs, projectOf: async () => cwd, scope: async () => scope,
     admit: async () => { if (!admitted) throw new Error('Read ceiling refused') },
-    ask: async (_scope, question) => { questions.push(question); return choice }, say: (_scope, text) => { rows.push(text) },
+    ask: async (_scope, question) => { questions.push(question); return choice }, say: (_scope, text, _banner, fold) => { rows.push(text); folds.push(fold) },
     unasked: (_scope, caller) => unasked(caller), audit: (runtime, sessionId, refusal) => { audited.push({ runtime, sessionId, ...refusal }) },
     invoke: async (_scope, name, input) => {
       tools.push({ name, args: input })
@@ -53,7 +53,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }) {
     try { const out = await run(join(steer.directory, binary), args, { cwd, env: { ...env, ...override } }); return { code: 0, ...out } }
     catch (error) { const failure = error as { code: number; stdout: string; stderr: string }; return { code: failure.code, stdout: failure.stdout, stderr: failure.stderr } }
   }
-  return { home, cwd, state, remote, gateway, plane, prefs, scope, steer, env, command, rows, questions, tools, audited, unasked: (value: typeof unasked) => { unasked = value }, admit: (value: boolean) => { admitted = value }, choose: (value: typeof choice) => { choice = value } }
+  return { home, cwd, state, remote, gateway, plane, prefs, scope, steer, env, command, rows, folds, questions, tools, audited, unasked: (value: typeof unasked) => { unasked = value }, admit: (value: boolean) => { admitted = value }, choose: (value: typeof choice) => { choice = value } }
 }
 
 test('PATH reads preserve stdout and exit code without a socket round trip', async t => {
@@ -437,6 +437,24 @@ test('only a credential read is ever quiet: every other refusal stays a row, and
   f.admit(false); await f.command('git', ['push', 'origin', 'x']); f.admit(true)
   assert.deepEqual(f.rows.map(row => row.split(' · ')[0]), ['Not pushed', 'Forge change refused', 'Not pushed'])
   assert.deepEqual(f.audited, [])
+})
+
+test('only a push refused in a throwaway folder may fold with others: one aimed at the project never does', async t => {
+  const f = await rig(t), other = join(f.home, 'throwaway'), copy = join(f.home, 'copy'), linked = join(f.home, 'linked')
+  git(f.home, 'init', '-q', '-b', 'main', other)
+  // A clone of the project in a temporary folder, and a linked worktree of it: both push the person's own work.
+  git(f.home, 'init', '-q', '-b', 'main', copy); git(copy, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git')
+  git(f.cwd, 'worktree', 'add', '-q', '-b', 'side', linked)
+  for (const args of [['-C', other, 'push', 'origin', 'main'], ['push', '--tags'], ['-C', f.cwd, 'push', 'origin', 'x'],
+    ['-C', copy, 'push', 'origin', 'main'], ['-C', linked, 'push', 'origin', 'side'], [`--git-dir=${join(other, '.git')}`, 'push']]) {
+    assert.equal((await f.command('git', args)).code, 1, args.join(' '))
+  }
+  assert.deepEqual(f.rows.map(row => row.split(' · ')[0]), Array(6).fill('Not pushed'), JSON.stringify(f.rows))
+  const throwaway = 'Not pushed in temporary folders'
+  assert.deepEqual(f.folds, [throwaway, undefined, undefined, undefined, undefined, throwaway], JSON.stringify(f.rows))
+  // Other notes of the desk's fold with their own kind.
+  await f.command('gh', ['release', 'create', 'v1'])
+  assert.equal(f.folds.at(-1), 'Forge change refused')
 })
 
 test('every refused credential read is audited, also the ones that never had a row', async t => {

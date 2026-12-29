@@ -353,6 +353,22 @@ export const groupItems = (
   })
 }
 
+/**
+ * Items in their order, with the desk's notes that follow each other under one
+ * `fold` made a group, the node a burst of steps is. Two make a group: one note
+ * stands as it did.
+ */
+export const foldNotes = (items: readonly AgentItem[]): DisplayNode[] => {
+  const foldOf = (item: AgentItem | undefined): string | undefined => item?.type === 'notice' ? item.fold : undefined
+  const nodes: DisplayNode[] = []
+  for (let from = 0, to = 1; from < items.length; from = to, to = from + 1) {
+    const first = items[from] as AgentItem, fold = foldOf(first)
+    while (fold !== undefined && foldOf(items[to]) === fold) to += 1
+    nodes.push(to - from > 1 ? { kind: 'group', id: `notes-${String(first.id)}`, items: items.slice(from, to), running: false } : { kind: 'item', item: first })
+  }
+  return nodes
+}
+
 export { PATH_KEYS, SHELL_TOOLS, shellCommandOf, toolCallVerb, editedPathOf, type ToolCallVerb } from '@harnessdesk/protocol'
 
 /** A short summary of what a group did, for its collapsed header. */

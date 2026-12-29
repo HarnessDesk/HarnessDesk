@@ -1293,16 +1293,17 @@ for (const [verb, params] of [
   const work = new PhoneWork({ seatName: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? 'Agent' : null,
     isOwn: (runtime: import('@harnessdesk/protocol').RuntimeId, id: import('@harnessdesk/protocol').SessionId, archived = false) => f.index.isOwn(runtime, id, archived) } as never)
   const d = await door(f.workspace, { phoneWork: work, sessionIndex: {
-    setPinned: (runtime, id, pinned) => f.index.setPinned(runtime, id, pinned),
-    setTitle: (runtime, id, title) => f.index.setTitle(runtime, id, title),
-    setArchived: (runtime, id, archived) => f.index.setArchived(runtime, id, archived),
-  } as HostContext['sessionIndex'], conversations: { read: at => f.index.conversations.read(at) } as HostContext['conversations'], runtimes: {
+    setPinned: (runtime: ReturnType<typeof runtimeId>, id: ReturnType<typeof sessionId>, pinned: boolean) => f.index.setPinned(runtime, id, pinned),
+    setTitle: (runtime: ReturnType<typeof runtimeId>, id: ReturnType<typeof sessionId>, title: string | null) => f.index.setTitle(runtime, id, title),
+    setArchived: (runtime: ReturnType<typeof runtimeId>, id: ReturnType<typeof sessionId>, archived: boolean) => f.index.setArchived(runtime, id, archived),
+    flush: () => {},
+  } as unknown as HostContext['sessionIndex'], registry: { get: () => undefined } as unknown as HostContext['registry'], conversations: { read: at => f.index.conversations.read(at) } as HostContext['conversations'], runtimes: {
     resolve: () => ({ info: { id: agent, capabilities: { deleteHistory: 'erase' }, presentation: { name: 'Agent' } } }),
     ensureStarted: async () => {},
   } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'],
     archive: { requireReadable: async () => {}, set: async () => {} } as unknown as HostContext['archive'],
     servers: { close: async () => {} } as unknown as HostContext['servers'], sessionWorktrees: {
-      remember: async () => {}, prepare: async () => ({}), endingFolder: () => null, cleanup: async () => ({}),
+      remember: async () => {}, prepare: async () => ({}), comeBack: async () => ({}), endingFolder: () => null, cleanup: async () => ({}),
     } as unknown as HostContext['sessionWorktrees'],
     // Archive says what still runs; here nothing is open.
     stillRunning: { of: async () => ({ terminals: [] }) } as unknown as HostContext['stillRunning'],
