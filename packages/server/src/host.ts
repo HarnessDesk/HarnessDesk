@@ -6048,10 +6048,9 @@ export class Host {
     adoptLeadIncidents(leadFiles)
     this.#leadChats = new LeadDeskChats({
       selected: () => project,
-      projects: async () => this.#phoneWorkView().openProjects(),
+      projects: () => this.#phoneWorkView().listedProjects(),
       folder: id => this.#leadChatFolder(id),
       checkout: id => this.#leadTestFolder(id),
-      realPath: path => this.#realPath(path),
       followed: () => watches.projects(),
       open: (project, lane) => new LeadChats({ project, lane, state: () => journal.state, slots: this.#leadSlots(journal), now: options.recovery?.now ?? Date.now, pacing,
       away: runtime => this.#leadAway([runtime]),

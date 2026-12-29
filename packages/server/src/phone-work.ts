@@ -8,7 +8,7 @@ import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
 import { brandKeyField, HOST_APPROVALS_OPTION_ID, NO_MODELS_AVAILABLE, openedNone, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
 import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, FindingDecisionRow, FindingRunView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
-import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, LeadWorkCard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneAgentModels, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
+import type { LeadAutonomyView, LeadChatControl, LeadDeskSummary, LeadInbox, LeadWorkBoard, LeadWorkCard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneAgentModels, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, sessionKey, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type ApprovalDecision, type HostParams, type HostResult, type PhoneActProblem, type PhoneApprovalState, type PhoneDeviceKind, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
@@ -22,6 +22,8 @@ import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
 import { canonicalPath, sameCanonicalPath, worktreePathWithin } from './path-identity.js'
 import { samePath } from './worktree.js'
+import { folderPlace } from './folder-place.js'
+import type { LeadListedProject } from './lead/chats-desk.js'
 import type { AssistantProjects } from './assistant-device.js'
 import type { StateStore } from './state.js'
 import type { PhoneCallerDevice, PhoneFlowDoor } from './phone-flow-door.js'
@@ -380,8 +382,10 @@ const withTreeLeft = (why: string): string => `${why}${/[.!?…]$/.test(why) ? '
 
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
 
-/** Wire codes a phone acts on that survive the phone's refusal wrapper; everything else stays `methodFailed`. */
-const PHONE_KEPT_CODES: ReadonlySet<string> = new Set(['historyUnavailable', 'sessionBusy', NO_MODELS_AVAILABLE])
+/** Wire codes that survive the phone's refusal wrapper: the ones a phone acts on, and the ones that tell the Lead, whose
+ * chats go through here too, what the person decided. Everything else stays `methodFailed`. */
+const PHONE_KEPT_CODES: ReadonlySet<string> = new Set(['historyUnavailable', 'sessionBusy', NO_MODELS_AVAILABLE,
+  'leadChatHeld', 'leadChatDeclined', 'leadAnswerNeeded', 'leadPlanNotApproved'])
 
 /** A refusal with a code the phone can act on, its sentence already in product words. */
 const refuseWith = (code: string, message: string): never => { throw Object.assign(new PhoneWorkRefusal(message), { wireCode: code }) }
@@ -944,6 +948,15 @@ export class PhoneWork {
   /** The person's open projects by the name a call may use, each name one folder. */
   openProjects(): readonly { readonly name: string; readonly root: string }[] {
     return [...this.#projectNames()].flatMap(([name, roots]) => roots.length === 1 ? [{ name, root: roots[0]! }] : [])
+  }
+  /** The same projects with where each folder is now, asked of the disk within a deadline (`folderPlace`). */
+  async listedProjects(): Promise<readonly LeadListedProject[]> {
+    return Promise.all(this.openProjects().map(async ({ name, root }) => { const { state, path } = await folderPlace(root); return { name, root: path, state } }))
+  }
+  /** A desk summary as the Lead reads it: a folder that is gone is no project, so its name is not one a call may use. */
+  async offeredProjects(summary: LeadDeskSummary): Promise<LeadDeskSummary> {
+    const gone = new Set((await this.listedProjects()).filter(one => one.state === 'gone').map(one => one.name))
+    return { ...summary, open: (summary.open ?? []).filter(name => !gone.has(name)) }
   }
   /** The one folder a project's name means for a call that starts in it, or why it means none. */
   #folderOf(project: string): string {

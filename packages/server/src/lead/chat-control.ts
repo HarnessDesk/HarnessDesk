@@ -8,6 +8,7 @@ export const LEAD_CONTROL_UNREADABLE = 'The Lead chat control record cannot be r
 export const LEAD_CONTROL_FULL = 'All 64 chat control slots are in use, by chats the person holds or chats still working. Hand back a chat, or wait for one to end, before the Lead starts another.'
 /** A host-origin refusal, distinct from runtime errors or user-supplied text. */
 export class LeadChatHeldError extends Error {
+  readonly wireCode = 'leadChatHeld'
   constructor() { super('The person has taken this chat over. Wait until they hand it back.'); this.name = 'LeadChatHeldError' }
 }
 

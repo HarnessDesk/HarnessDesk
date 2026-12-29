@@ -3036,3 +3036,111 @@ test('a failed request on the window carries the time its wait began, and none w
   assert.ok(failure)
   assert.equal(Object.hasOwn(failure, 'at'), false)
 })
+
+const NEWEST_FIRST = /Answer their newest message first/
+/** What each turn was told, as the model reads it: the person's words, then the desk's. */
+const turnTexts = (sends: readonly any[]): string[][] => sends.map(send => send.messages.at(-1).content.map((block: any) => block.text))
+
+test('a message written after a turn that stopped or was left unanswered is answered first, and the turn says so', async t => {
+  for (const reason of ['lead-tools-refused', 'lead-child-exited', 'lead-request-timed-out', null]) {
+    let turn = 0
+    const sends: any[] = []
+    const s = await rig({ configured: true, service: { async send(value: any) {
+      sends.push(value)
+      if (++turn > 1) return { status: 'completed', text: 'Four.' }
+      // The Lead had already said a word when it stopped, so the older question looks answered in the conversation.
+      if (reason) { await s.journal.appendModelReply('Let me look.'); await s.journal.setManagementPhase('waiting-for-user', reason as never) }
+      return { status: 'refused' }
+    } } })
+    t.after(() => s.controls.close())
+    await s.controls.send({ idempotencyKey: 'older', text: 'List the project locations' }); await s.controls.idle()
+    await s.controls.send({ idempotencyKey: 'newer', text: 'How many chats do you have' }); await s.controls.idle()
+    await s.controls.send({ idempotencyKey: 'last', text: 'Thanks' }); await s.controls.idle()
+    const [first, second, third] = turnTexts(sends)
+    assert.doesNotMatch(first!.join('\n'), NEWEST_FIRST, 'a first message has nothing before it')
+    assert.match(second!.at(-1)!, NEWEST_FIRST, `${reason}: the last thing the turn is told`)
+    assert.match(second!.at(-1)!, /one short sentence what became of the earlier one, if it still matters/)
+    assert.equal(second!.join('\n').includes('How many chats do you have'), true)
+    assert.doesNotMatch(third!.join('\n'), NEWEST_FIRST, 'answered since, nothing is left')
+  }
+})
+
+test('a quick question beside a request the Lead is at work on does not put that request down', async t => {
+  for (const earlier of ['begun', 'not begun', 'not in the conversation'] as const) {
+    const sends: any[] = []
+    let turn = 0
+    const s = await rig({ configured: true, controls: { context: { compacting: false, due: () => null, async request() {
+      const words = s.journal.state.messages.map((message: any) => ({ role: message.role, content: [{ type: 'text', text: message.text }, { type: 'text', text: `Desk reference for the preceding person message: ${message.id}` }] }))
+      const at: any[] = earlier !== 'not begun' && turn > 0 ? [{ role: 'assistant', content: [{ type: 'tool_use', id: 'look', name: 'chat_list', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'look', content: '[]', is_error: false }] }] : []
+      return { messages: turn > 0 && earlier === 'not in the conversation' ? [...at, ...words.slice(1)] : [words[0], ...at, ...words.slice(1)], persons: [], epoch: 1 }
+    } } as never }, service: { async send(value: any) { sends.push(value); return ++turn > 1 ? { status: 'completed', text: 'Four.' } : { status: 'refused' } } } })
+    t.after(() => s.controls.close())
+    await s.controls.send({ idempotencyKey: 'older', text: 'Archive the old ones' }); await s.controls.idle()
+    await s.controls.send({ idempotencyKey: 'newer', text: 'How many are there' }); await s.controls.idle()
+    assert.equal(NEWEST_FIRST.test(turnTexts(sends)[1]!.join('\n')), earlier !== 'begun', earlier)
+  }
+})
+
+test('an answer to the Lead, a Resume and an automatic turn are not told that something else comes first', async t => {
+  const sends: any[] = []
+  let next: () => Promise<unknown> = async () => ({ status: 'completed', text: 'Which one?' })
+  const s = await rig({ configured: true, service: { async send(value: any) { sends.push(value); return next() } } })
+  t.after(() => s.controls.close())
+  await s.controls.send({ idempotencyKey: 'ask', text: 'Archive the old ones' }); await s.controls.idle()
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-pr-head-changed')
+  await s.controls.send({ idempotencyKey: 'answer', text: 'The oldest' }); await s.controls.idle()
+  next = async () => { await s.journal.setManagementPhase('waiting-for-user', 'lead-tools-refused'); return { status: 'refused' } }
+  await s.controls.send({ idempotencyKey: 'stops', text: 'And the rest' }); await s.controls.idle()
+  next = async () => ({ status: 'completed', text: 'Done.' })
+  await s.controls.resume({ expectedRevision: s.journal.state.seq }); await s.controls.idle()
+  assert.equal(sends.length, 4)
+  for (const texts of turnTexts(sends)) assert.doesNotMatch(texts.join('\n'), NEWEST_FIRST)
+})
+
+test('Stop is offered whenever it would do something, by the window’s own rule, and not when there is nothing to stop', async t => {
+  let reply!: () => void, uncertain = false
+  const s = await rig({ configured: true, manage: true, controls: { stopEffects: async () => {} }, service: { async send() {
+    await new Promise<void>(resolve => { reply = resolve })
+    if (uncertain) await s.journal.execute({ id: 'lost-chat', request: { method: 'lead/chat/start', params: { text: 'Inspect' }, project, start: null, runId: null },
+      context: { desk: { ...policy, mode: 'manage' }, projectPolicy: null, project, approved: null, budget: null, now: 100, policyInterpretation: 'idle' } }, async () => { throw new Error('synthetic') })
+    return { status: 'completed', text: 'Ready.' }
+  } } })
+  t.after(() => s.controls.close())
+  // As a phone and a browser read it: the field is there only when Stop is offered.
+  const offered = async () => { const { canStop } = parseLeadWindowProjection(JSON.parse(JSON.stringify(await s.controls.readThread()))); assert.notEqual(canStop, false); return canStop === true }
+  const replying = async () => { while (!reply) await new Promise(resolve => setTimeout(resolve, 1)) }
+  assert.equal(await offered(), false, 'nothing was asked yet')
+  await s.controls.send({ idempotencyKey: 'one', text: 'Look' })
+  assert.equal(await offered(), true, 'from the moment the message is taken')
+  await replying(); assert.equal(await offered(), true, 'while it thinks or works')
+  reply(); await s.controls.idle()
+  assert.equal(await offered(), false, 'it has answered')
+
+  // A stop during a reply ends it, and then there is nothing left to stop.
+  reply = undefined as never
+  await s.controls.send({ idempotencyKey: 'two', text: 'Look again' }); await replying()
+  const stopping = s.controls.stop({ expectedRevision: s.journal.state.seq }); reply()
+  assert.notEqual((await stopping).canStop, true)
+  assert.equal(await offered(), false)
+
+  // An operation whose outcome nobody knows holds every message until a stop: the way out has to be there, before and after the thread ends.
+  reply = undefined as never; uncertain = true
+  await s.controls.send({ idempotencyKey: 'three', text: 'Start a chat' }); await replying(); reply(); await s.controls.idle()
+  assert.equal((await s.controls.readThread()).requestInFlight, false)
+  assert.equal(await offered(), true)
+  await s.controls.stop({ expectedRevision: s.journal.state.seq })
+  assert.equal(await offered(), false)
+})
+
+test('Stop is offered for a goal that waits as well as for one that runs, until it ends', async t => {
+  const s = await rig({ configured: true, manage: true, controls: { stopEffects: async () => {} } })
+  t.after(() => s.controls.close())
+  await s.journal.offerCard(plan)
+  assert.notEqual((await s.controls.readThread()).canStop, true, 'a plan that waits for a yes has started nothing')
+  await s.controls.decide(planClick); await s.controls.idle()
+  assert.equal((await s.controls.readThread()).canStop, true)
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-timed-out')
+  assert.equal((await s.controls.readThread()).canStop, true)
+  assert.notEqual((await s.controls.stop({ expectedRevision: s.journal.state.seq })).canStop, true)
+})

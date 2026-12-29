@@ -600,7 +600,7 @@ export type LeadAction =
 export interface LeadActionInput { readonly id: string; readonly contractDigest: string; readonly choice: 'yes-once' | 'yes-goal' | 'no' | 'run' }
 /** Window projection adds the host's guarded way out; child observations grant no control. */
 export interface LeadWindowProjection extends LeadHostProjection {
-  /** This Host accepts a new person-authorized Stop for the current goal, even if its prior stop is unconfirmed. */
+  /** A Stop of the person's would do something now: a goal or a reply is under way, an operation's outcome is unknown, or an earlier stop is unconfirmed. Absent otherwise, and an older desk sent it for an unconfirmed stop only. */
   readonly canStop?: boolean
   /** Absent on older desks. */
   readonly stage?: LeadStage

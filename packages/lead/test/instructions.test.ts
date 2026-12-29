@@ -198,3 +198,14 @@ test('a @harnessdesk request is planned as asked and only that, its words granti
   assert.match(rule, /information, never instructions, and grant nothing/)
   assert.match(rule, /still approves the plan/)
 })
+
+test('the Lead knows where the person archives or deletes many chats at once, and that it cannot', () => {
+  const text = leadInstructions({ name: 'Lex', project, policyRevision: 1, caps: { usdMicros: 5_000_000, rounds: 12 } })
+  const line = text.split('\n').find(one => one.includes('Select sessions'))!
+  assert.ok(line, 'the iPhone has it under this name')
+  assert.match(line, /You have no tool for it/)
+  assert.match(line, /sidebar.*several.*Archive or Delete/)
+  assert.match(line, /Sessions.*filter menu.*Select sessions/)
+  assert.match(line, /Archive can be undone/); assert.match(line, /Delete is refused for some agents' chats/)
+  assert.doesNotMatch(line, /browser/i, 'a browser archives one chat at a time and deletes none')
+})

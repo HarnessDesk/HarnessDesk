@@ -186,6 +186,34 @@ On a real desk the Lead was moved from a model key to a signed-in agent. The fir
 
 ---
 
+## A project the Lead cannot reach costs one call, not the Lead — 2026-12-29
+
+Asked where the projects were, the Lead looked at one whose folder had been deleted. Reading that project's rules failed, the failure had no name, and the desk took it for a broken Lead and ended it. Resume did the same thing again. A project that was only closed was refused without a reason, so the model tried three times and then said it could not find out.
+
+- **The refusal comes first and grants nothing.** Every reason stands where the project is found, before a permission is derived. Rules that cannot be read, are not valid or allow more than the desk's still mean no look and no start there.
+- **Gone is only what the disk calls gone.** A disk that does not answer in time is said as that, and the project keeps its name in the list.
+- **The Lead's own rules still stop everything it could do.** They are read before every call, whichever project it is about. What changed is that it can say so. Before the first call of a new process they still keep the Lead from starting at all.
+- **Hearing why is an answer, once.** Asked about five projects that are all closed, the Lead hears it of each. Asking for the same one three more times stops the turn, as it did.
+- **After a stop the newest message comes first.** The older request is still in the conversation, and an agent that stopped in the middle of it went on with it, with the new message as a remark at the end. That turn is now put down. It costs one reading of the conversation anew, and only when the person writes after such a stop.
+- **Folder paths stay out of what the model reads.** So "where are my projects" is answered with their names. The desk summary's project is a name by contract, and a path tells an outside model about the person's disk.
+
+---
+
+## The Lead says why it was refused, in one last reply — 2026-12-29
+
+The person asked for something, the Lead wrote "Verify now", its one call was refused, and the turn ended there. The reason had been written for the model, and the model never got to speak again. The person read that the computer had refused an operation. Stopping after a refused start, stop or message was the intended behaviour, and it still is: what must not happen is a second try. But a second try and a word to the person are different things, and the stop had taken both.
+
+- **One more request, in which nothing can run.** The desk does not rely on the model to hold back: a tool call in that reply is never resolved, judged or sent. So the refusal is exactly as hard as before.
+- **It cannot repeat.** The request is part of the step that was refused, not a new turn, and the turn stops after it whatever it says. If it fails, the wait for the refusal stands.
+- **It costs little.** It is the same conversation with a few lines more, read from the cache, and an agent that runs the Lead is only given the answer its call was waiting for. It counts in the budget like any request, and none is made when the budget is held.
+- **The Lead's words, not a sentence of the desk's.** The desk's own would need one for every refusal on every screen, and a phone that is already installed would not have them. The Lead's reply is a message, which every device shows. The sentence of the wait stays where it was.
+- **Not after three rounds without progress.** There the Lead had two replies in which to say what was wrong.
+- **What the person decided has a code of its own.** That they took the chat over, said no, or have not answered yet reached the model as "could not complete", so it could not have told them.
+
+**The rule:** a turn may end on a refusal, never on one that only the model was told the reason for.
+
+---
+
 ## The Lead asks for its project folder, not for permissions — 2026-12-28
 
 After a disk was replaced, the Lead's project was no longer an open folder. Reading the thread still worked, so the Lead looked ready. Every tool of its chats was refused in words without a code, so the model read "could not complete", tried three times, and the thread stopped on "Your computer refused the requested operation. Check its permissions." The permissions had nothing to do with it, Resume repeated it, and the log had no reason. Opening the folder put it right at once.

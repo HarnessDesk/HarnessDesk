@@ -6,7 +6,7 @@ import {
   parseLeadBudgetRaise, parseLeadSpendLimitSet, leadNoSpendLimit, leadStoppedAtCeiling, type LeadBudgetRaise, type LeadSpendLimitSet, type LeadScheduledTask, type LeadAcceptanceContract, type LeadCard, type LeadCardDecision, type LeadWindowProjection, type LeadControlRefusal, type LeadProject,
   type LeadSettingsProjection, type LeadSettingsUpdate, type LeadNameReceipt, type LeadThreadSend, type WireNotification, type LeadPresence,
 } from '@harnessdesk/protocol'
-import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetWorkHeld, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
+import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetWorkHeld, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, LEAD_NEWEST_FIRST, LEAD_PERSON_REFERENCE, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
 import type { LeadService, LeadServiceStatus } from './service.js'
 import { admitLeadCard, leadApprovalCards, leadProgress, leadRunTeam, leadWindowThread } from './projection.js'
 import { leadContainsSecret } from './secrets.js'
@@ -49,6 +49,9 @@ const leadEffectsObservation = ({ started, sent, stopped }: { readonly started: 
     .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')
   return `Desk observation: since your last reply to the person you already ${did}. Those actions are done: do not repeat them. Use chat_list to see where each chat stands, then tell the person what you did and what happens next.`
 }
+/** Waits that cut a turn short before its answer. A desk that closed, or a wait for the person's own answer, is not one. */
+const cutShort = (reason: string | null): boolean => reason !== null &&
+  (reason.startsWith('lead-request-') || ['lead-tools-refused', 'lead-send-deadline', 'lead-child-exited', 'lead-child-exited-again', 'lead-activity-failed'].includes(reason))
 export const LEAD_OUTPUT_TOKENS = 4096
 
 /**
@@ -363,10 +366,20 @@ export class LeadControls {
     // The wait's own time, when the record that began it carried one: a failure the journal dated, never the read time.
     const failure = failed && waitReason === state.managementReason && state.managementAt !== null ? { ...failed, at: state.managementAt } : failed
     const result = parseLeadWindowProjection({ stage, stageReason, version: 1, revision: state.seq, thread, settings, wayOut, waitReason,
-      ...(state.phase === 'stopped' && (state.mentionStopOneShot || state.personStopAfterMention || state.personStopProcessSeq !== null) ? { canStop: true } : {}), ...(failure && { failure }),
+      ...(this.#canStop(state) ? { canStop: true } : {}), ...(failure && { failure }),
       planConsentExpiresAt: state.consent?.expiresAt ?? null, requestInFlight, ...(recordedStepInFlight && { recordedStepInFlight }), ...(activity && { activity }), personActions, savedApprovals: approvalHistory.filter(rule => !rule.revoked).map(({ id, target, count, entries, dispatch }) => ({ id, target, count, ...(dispatch && auditFailed ? { uncertain: true } : {}), ...(entries?.length ? { entries } : {}) })), revokedApprovals: approvalHistory.filter(rule => rule.revoked).map(({ id, target, count, entries }) => ({ id, target, count, ...(entries?.length ? { entries } : {}) })), ...(progress && { progress }), ...(team && { team }), ...(presence && { presence }), ...(steers.length && { steers }) })
     try { await this.options.service.assertPublic(result, state.seq) } catch (error) { this.#publicFailure(error) }
     return result
+  }
+  /**
+   * Whether the person's Stop would do something now: end a goal or a reply under way, settle an operation whose outcome
+   * nobody knows, or finish a stop that was not confirmed. The window offers its own Stop by the same facts (`LeadPage`),
+   * so every surface that goes by this one offers it at the same moments.
+   */
+  #canStop(state: LeadState): boolean {
+    if (hasUncertainLeadChatEffect(state) && !state.chatEffectsAcknowledged) return true
+    if (['stopped', 'accepted', 'declined'].includes(state.phase)) return state.phase === 'stopped' && (state.mentionStopOneShot || state.personStopAfterMention || state.personStopProcessSeq !== null)
+    return leadHasGoal(state) || this.#inFlight()
   }
   /** Whether a reply is under way, from the message that asked for it until the Lead has said or done all it will. */
   get answering(): boolean { return this.#inFlight() }
@@ -443,6 +456,18 @@ export class LeadControls {
     // A desk wake the Lead let pass is not the person's message left unanswered: Resume would only wake it again.
     const last = state.messages.findLast(message => message.role === 'user' || message.role === 'assistant')
     return !this.#continuation && last?.role === 'user' && !last.wake
+  }
+  /**
+   * Whether the person wrote more than once since the Lead last answered, and it had not begun on the earlier message:
+   * one it has called a tool for is under way in `conversation`, and goes on beside the new one.
+   */
+  #leftUnanswered(conversation: readonly MessagesTurn[]): boolean {
+    const { messages } = this.options.journal.state
+    const answered = messages.findLastIndex(message => message.role === 'assistant' && message.reminded === undefined)
+    const waiting = messages.slice(answered + 1).filter(message => message.role === 'user' && !message.wake && (message.source ?? 'person') === 'person')
+    if (waiting.length < 2) return false
+    const from = conversation.findLastIndex(turn => turn.content.some(block => block.type === 'text' && block.text === `${LEAD_PERSON_REFERENCE}${waiting[0]!.id}`))
+    return from < 0 || !conversation.slice(from + 1).some(turn => turn.content.some(block => block.type === 'tool_use'))
   }
   /**
    * What became of the wake sent under `key`: `pending` while a request (the host's or the Lead's own tool loop) or a
@@ -660,6 +685,9 @@ export class LeadControls {
           if (note && typeof note === 'object') settingsShownAt = note.settingsShownAt
         } catch { /* A request without it still answers. */ }
         if (memory) desk.push({ type: 'text', text: memory })
+        // The conversation still holds the older request, so a Lead that stopped on it goes back to that and never says a
+        // word about the new one. Only for a message just written: Resume and the desk's own turns are for the older one.
+        if (person && this.#requestConversation && (cutShort(waitReason) || this.#leftUnanswered(messages))) desk.push({ type: 'text', text: LEAD_NEWEST_FIRST })
         // One user turn: the person's words, the plan and the desk's context of this moment are never two turns in a row.
         messages = leadAppendUser(messages, desk)
         return { maxTokens: LEAD_OUTPUT_TOKENS, messages, conversation: this.#requestConversation,
