@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A stopped Run says it once.** Its page had a line above the Flow and, under it, a card saying the same. The card stays, with **Run again…**.
 - **A saved Lead key that can't be read says so on an agent too.** With an agent chosen under **Runs on**, Settings › Lead called the same key **Configured**. It now reads **Can't be read on this computer** either way. Dex goes on running on the agent, and the saved key is not touched.
 - **The model's name is whole in Dex's message box.** A longer name was cut short, so **GPT-6.2-Sol** read **GPT-6**, which is another model. It is now cut only when the row has no more room, and then ends in an ellipsis.
 - **An answer that Quit or Stop cut off still says so after a restart.** In a chat with a file or a picture, the half answer looked finished when you opened it again: the line saying it was stopped was gone, and so was **Continue**. Both now stay, with the time it really ended, also after a crash. An answer the agent did finish later reads as finished. Chats already saved as finished stay that way.

@@ -4652,6 +4652,8 @@ the assistant gave, **By the Lead** or **By the desk**, with their reason. A
 stop of yours from elsewhere adds **From the command line** or **From a phone**.
 A reason that only says who stopped it is left out, so that is said once. With no
 other reason, Details and the line beside **Run again…** say it whole: **Stopped by you**.
+On the Run's page that card under the Flow is where a stop is said: no line
+above the Flow repeats it.
 A claimed card in an ended Run
 reads **Stopping** while its Seat finishes the current turn, then quiet
 **Stopped**. Its time stops at the Run’s end, with no running clock; the
