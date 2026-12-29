@@ -156,6 +156,9 @@ const NO_MODELS = process.env.FAKE_ACP_NO_MODELS === '1'
 // and offers `session/resume`, which restores a conversation without replaying
 // it, and has no `session/load` at all.
 const RESUME_ONLY = process.env.FAKE_ACP_RESUME_ONLY === '1'
+// FAKE_ACP_RESUME_NO_MODES=1 has that resume leave out its modes, as an agent does that comes back without saying which
+// permission it is on.
+const RESUME_NO_MODES = process.env.FAKE_ACP_RESUME_NO_MODES === '1'
 // FAKE_ACP_LIST_ONLY plays an agent that lists what it keeps and can open none of it again.
 const LIST_ONLY = process.env.FAKE_ACP_LIST_ONLY === '1'
 // FAKE_ACP_LOAD_REPLAYS_NOTHING=1 plays the bridge whose transcript cannot be
@@ -2145,7 +2148,11 @@ const handlers = {
     }
     if (process.env.FAKE_ACP_DELEGATION_REPLAY) staleDelegations(state.id)
     // No replay: resume restores the context and says nothing about it.
-    reply(id, { configOptions: configOptionsOf(state), ...writeRootsEcho(params?._meta, 'session/resume') })
+    reply(id, {
+      ...(RESUME_NO_MODES ? {} : { modes: { currentModeId: state.modeId, availableModes: availableModes() } }),
+      configOptions: configOptionsOf(state),
+      ...writeRootsEcho(params?._meta, 'session/resume'),
+    })
     if (heldFirst) writeFileSync(`${firstGate}.replied`, 'replied')
     if (process.env.FAKE_ACP_DELEGATION_REPLAY) setTimeout(() => staleDelegations(state.id), 20)
   },

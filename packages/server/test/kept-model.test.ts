@@ -169,6 +169,24 @@ test('a permission that cannot be put back holds the next message and says so', 
   await until('the second message', async () => (await at.ran()).length === 2)
 })
 
+test('an agent that comes back without naming its permission is asked about once, not after every start of the app', async (t) => {
+  const env = { FAKE_ACP_RESUME_ONLY: '1', FAKE_ACP_RESUME_NO_MODES: '1' }
+  const first = await desk(t, {}, env)
+  const chat = await chosen(first)
+  await first.host.dispose()
+  const second = await desk(t, {}, env, first.dir)
+  const two = { ...chat, input: [{ type: 'text', text: 'two' }] }
+  await assert.rejects(second.client.call('turn/send', two),
+    (error: Error) => /Reader no longer offers the permission this conversation was on \(Terse\)\. Choose another, or send again to go on as it is\./.test(error.message))
+  assert.equal((await second.ran()).length, 1, 'nothing ran on a permission nobody could name')
+  await second.client.call('turn/send', two)
+  await until('the second reply', () => second.record(chat.sessionId)!.session.turns.filter(turn => turn.status === 'completed').length === 2)
+  await second.host.dispose()
+  const third = await desk(t, {}, env, first.dir)
+  await third.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'three' }] })
+  await until('the third message', async () => (await third.ran()).length === 3)
+})
+
 /** A chat left on `auto_edit` that its agent brings back on its widest mode with the control greyed, after the app started again: opened, not yet sent to. */
 const heldAfterRestart = async (t: TestContext) => {
   const first = await desk(t, {}, RANKED)
