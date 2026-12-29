@@ -2092,6 +2092,22 @@ test('a replayed user message is speech, housekeeping, or nothing', () => {
   assert.match(annotated?.text ?? '', /too big …/)
 })
 
+test('a replayed message keeps the spacing it was typed with', () => {
+  const typed = 'Use this:\n\n\n\tif (a) {\n\t    b()\n\t}\n\nname    kind\nid      number'
+  assert.deepEqual(classifyReplayed(typed), { kind: 'prompt', text: typed })
+  // What Claude Code wrote into it goes, and leaves one gap, not two.
+  const reminder = '<system-reminder>be  nice</system-reminder>'
+  assert.deepEqual(classifyReplayed(`${typed}\n\n${reminder}`), { kind: 'prompt', text: typed })
+  assert.deepEqual(classifyReplayed(`before ${reminder} after`), { kind: 'prompt', text: 'before after' })
+  assert.deepEqual(classifyReplayed(`before\n\n${reminder}\n\n    b()`), { kind: 'prompt', text: 'before\n\n    b()' })
+  // The first line's indent is typed too, and a tag that is never closed is a word of the question.
+  assert.deepEqual(classifyReplayed('    if ready:\n        go()'), { kind: 'prompt', text: '    if ready:\n        go()' })
+  assert.deepEqual(classifyReplayed(`    if ready:\n        go()\n\n${reminder}`), { kind: 'prompt', text: '    if ready:\n        go()' })
+  assert.deepEqual(classifyReplayed(`${reminder}\n    if ready:\n        go()`), { kind: 'prompt', text: '    if ready:\n        go()' })
+  const asked = 'Why does the log contain <system-reminder> before my request?'
+  assert.deepEqual(classifyReplayed(asked), { kind: 'prompt', text: asked })
+})
+
 test('tool-call content is made schema-safe; valid updates pass by reference', () => {
   const entry = (content: unknown): unknown => ({ type: 'content', content })
   const update = (content: unknown[]): Parameters<typeof acpSafeToolContent>[0] =>
@@ -2382,6 +2398,32 @@ test('a reopened conversation keeps a stop as a notice when the adapter undernea
   assert.deepEqual(items.map((item) => `${item.type}: ${textIn(item)}`), ['userMessage: Build a game', 'assistantMessage: Working on it', 'notice: Interrupted'])
 })
 
+for (const names of ['a message in the file', 'a message the file does not hold'] as const) test(`a reopened conversation has what came before a compaction whose boundary names ${names}`, async () => {
+  const config = scratch('claude-config-')
+  const id = '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f90'
+  const typed = 'Build this:\n\n  one    two\n  three  four'
+  const says = (n: number, text: string) => ({ ...answered(text), ...chained(n), message: { id: `msg_${n}`, role: 'assistant', model: 'claude-x', content: [{ type: 'text', text }] } })
+  storedSession(config, id, WORKDIR, [
+    { ...said(typed), ...chained(1) },
+    says(2, 'Built.'),
+    { ...said('Now test it'), ...chained(3) },
+    says(4, 'Testing.'),
+    // Taken back and sent again otherwise: written last, and no part of the conversation.
+    { ...said('Now ship it'), ...chained(8), parentUuid: chained(2)['uuid'] },
+    { type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', ...chained(5), parentUuid: null,
+      logicalParentUuid: names === 'a message in the file' ? chained(4)['uuid'] : '00000000-0000-4000-8000-0000000000ff',
+      compactMetadata: { trigger: 'auto', preTokens: 1000, preservedSegment: { headUuid: chained(3)['uuid'], anchorUuid: chained(6)['uuid'], tailUuid: chained(4)['uuid'] } } },
+    { type: 'user', isCompactSummary: true, isVisibleInTranscriptOnly: true, ...chained(6), message: { role: 'user',
+      content: 'This session is being continued from a previous conversation that ran out of context.\n\n<system-reminder>\n<tools-used-before-summary>Bash</tools-used-before-summary>\n</system-reminder>\nSummary:\n1. Primary Request…' } },
+    says(7, 'All tests pass.'),
+  ])
+  const items = await reopened(config, id)
+  assert.deepEqual(items.map((item) => `${item.type}: ${textIn(item)}`), [
+    `userMessage: ${typed}`, 'assistantMessage: Built.', 'userMessage: Now test it', 'assistantMessage: Testing.',
+    'notice: Continued from a previous conversation', 'assistantMessage: All tests pass.',
+  ])
+})
+
 test('a stored conversation the adapter underneath cannot replay is replayed by the bridge, once, past a sidecar folder', async () => {
   const config = scratch('claude-config-')
   const id = '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f96'
@@ -2482,6 +2524,17 @@ test('a load names what Claude Code added once, keeps the person\'s same words t
     'user_message_chunk (notice): Set model to opus',
     `user_message_chunk: ${added}`,
   ])
+})
+
+test('a load tells what Claude Code added from the same words the person spaced otherwise', async (t) => {
+  const typed = 'Caveat: the hook said the tests are  slow.', added = 'Caveat: the hook said the tests are slow.'
+  const shown = await loadWith(t, '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f93', [{ ...said(typed) }, { ...said(added), isMeta: true }],
+    [typed, added].map((text) => ({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } })))
+  assert.deepEqual(shown, [`user_message_chunk: ${typed}`, `user_message_chunk (notice): Claude Code added: ${added}`])
+  // Only line breaks at the end tell these two apart: the order of the file does.
+  const both = await loadWith(t, '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f89', [{ ...said(`${added}\n\n<system-reminder>be nice</system-reminder>`), isMeta: true }, { ...said(`${added}\n\n`) }],
+    [added, added].map((text) => ({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: `${text}\n\n` } })))
+  assert.deepEqual(both.map((line) => line.trimEnd()), [`user_message_chunk (notice): Claude Code added: ${added}`, `user_message_chunk: ${added}`])
 })
 
 test('a reopened conversation interrupted before a Lead message reads once, with the Lead message whole (#2090)', async () => {

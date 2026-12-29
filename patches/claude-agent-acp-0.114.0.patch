@@ -19,6 +19,40 @@ diff --git a/dist/lib.js b/dist/lib.js
 +export { ClaudeAcpAgent, v1AgentApp } from "./v1/acp-agent.js";
 +export { nodeToWebReadable, nodeToWebWritable } from "./utils.js";
  export { AUTH_STATUS_UPDATE_METHOD, } from "./auth-status.js";
+diff --git a/dist/resumed-session.js b/dist/resumed-session.js
+--- a/dist/resumed-session.js
++++ b/dist/resumed-session.js
+@@ -81,7 +81,7 @@ export async function readHistoryAcrossCompactions(sessionId, messages, logger,
+     if (!isCompactSummaryMessage(messages[0]))
+         return messages;
+     try {
+-        const entries = (snapshot ?? (await loadFullSessionHistory(sessionId, dir))).map(linkCompactBoundary);
++        const entries = linkCompactBoundaries(snapshot ?? (await loadFullSessionHistory(sessionId, dir)));
+         const history = await getSessionMessages(sessionId, {
+             dir,
+             sessionStore: { append: async () => { }, load: async () => entries },
+@@ -117,6 +117,21 @@ export async function loadFullSessionHistory(sessionId, dir) {
+     await importSessionToStore(sessionId, store, { dir, includeSubagents: false });
+     return entries;
+ }
++/** The records with each compaction boundary linked to the message before it.
++ *  A boundary can name a message that the transcript does not hold. It is then
++ *  linked to the last message it says the compaction kept. */
++function linkCompactBoundaries(entries) {
++    const known = new Set(entries.map((entry) => entry.uuid));
++    const before = new Set();
++    return entries.map((entry) => {
++        const linked = linkCompactBoundary(entry);
++        const kept = entry.compactMetadata?.preservedSegment?.tailUuid;
++        if (linked !== entry && !known.has(linked.parentUuid) && before.has(kept))
++            linked.parentUuid = kept;
++        before.add(entry.uuid);
++        return linked;
++    });
++}
+ /** The record unchanged, or a compaction boundary linked to the message before it. */
+ function linkCompactBoundary(entry) {
+     if (entry.type !== "system" ||
 diff --git a/dist/v1/acp-agent.d.ts b/dist/v1/acp-agent.d.ts
 --- a/dist/v1/acp-agent.d.ts
 +++ b/dist/v1/acp-agent.d.ts

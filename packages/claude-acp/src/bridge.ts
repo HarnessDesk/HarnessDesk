@@ -29,7 +29,7 @@ import {
 import { resolveSettings } from '@anthropic-ai/claude-agent-sdk'
 import type { CanUseTool, ResolvedSettings, ResolveSettingsOptions, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { ClaudeAcpAgent, nodeToWebReadable, nodeToWebWritable, v1AgentApp } from '@agentclientprotocol/claude-agent-acp'
-import { parseGitCommand, gitCommandDirectories, gitAliasResolver, testRunTool, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, withoutCompaction } from '@harnessdesk/protocol'
+import { parseGitCommand, gitCommandDirectories, gitAliasResolver, testRunTool, COMPACTION_NOTICE, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, withoutCompaction } from '@harnessdesk/protocol'
 
 import { sessionFiles, sourceOf, trash } from './store.js'
 import { DELEGATION_CAPABILITY, DELEGATION_LIST, DELEGATION_NOTIFICATION } from './delegation-wire.js'
@@ -147,6 +147,22 @@ const isInterruption = (text: string): boolean => INTERRUPTIONS.some((marker) =>
 export type Replayed = { readonly kind: 'prompt'; readonly text: string } | { readonly kind: 'notice'; readonly text: string; readonly echo?: true } | null
 export type StoredKind = 'meta' | 'compact'
 
+/** Joins the words on both sides of something taken out, with one gap where there were two. The first line keeps its indent. */
+const closeGap = (before: string, after: string): string => {
+  const left = before.trimEnd(), right = after.trimStart()
+  if (!left) return /^\s*\n/.test(after) ? after.replace(/^\s*\n/, '') : right
+  if (!right) return left
+  const gap = `${before.slice(left.length)}${after.slice(0, after.length - right.length)}`.split('\n')
+  return `${left}${gap.length === 1 ? ' ' : `${gap.length === 2 ? '\n' : '\n\n'}${gap.at(-1)}`}${right}`
+}
+/**
+ * The person's words without what Claude Code wrote around them. The words
+ * keep their own spacing: indented code, a table or blank lines are part of
+ * what was typed, and a replay that changes them is no longer the message the
+ * desk saved. A tag that is never closed is a word of theirs.
+ */
+const withoutPlumbing = (text: string): string =>
+  PLUMBING_TAGS.reduce((said, tag) => said.split(new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*?</${tag}>`)).reduce(closeGap), text)
 export const classifyReplayed = (raw: string, stored?: StoredKind): Replayed => {
   const text = raw.trim()
   if (text.length === 0) return null
@@ -158,12 +174,10 @@ export const classifyReplayed = (raw: string, stored?: StoredKind): Replayed => 
     const said = oneLine(tagContents(text, tag) ?? '')
     return said.length > 0 ? { kind: 'notice', text: said, echo: true } : null
   }
-  let stripped = text
-  for (const tag of PLUMBING_TAGS) stripped = stripped.replace(new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*?(?:</${tag}>|$)`, 'g'), ' ')
-  const spoken = stripped.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
-  if (spoken.length === 0) return null
+  const spoken = withoutPlumbing(raw)
+  if (spoken.trim().length === 0) return null
   if (stored === undefined) return { kind: 'prompt', text: spoken }
-  if (stored === 'compact') return { kind: 'notice', text: 'Continued from a previous conversation' }
+  if (stored === 'compact') return { kind: 'notice', text: COMPACTION_NOTICE }
   const worth = spoken.replace(IMAGE_NOTES, ' ').replace(/[ \t]+/g, ' ').trim()
   return worth.length > 0 ? { kind: 'notice', text: `Claude Code added: ${oneLine(worth)}` } : null
 }
@@ -1111,14 +1125,16 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
   return configOptions || controls ? { ...response, configOptions: [...(configOptions ?? []), ...(controls ? customOptions(controls) : [])] } : response
 }
 
+type StoredTexts = Map<string, { readonly text: string; readonly kind: StoredKind | undefined }[]>
+
 /** What a load knows while the adapter underneath replays a stored conversation. */
 type LoadReplay = {
   /**
-   * The stored kind of each user text the person did not type, by its trimmed
-   * text, with how many times it is stored. A match is used up, so the same
-   * words the person typed later stay theirs.
+   * The stored user texts with the words of one the person did not type, by
+   * `kindKey`, in the order of the file, the person's own among them. A match
+   * is used up, so the same words the person typed stay theirs.
    */
-  readonly kinds: Map<string, { readonly kind: StoredKind; left: number }>
+  readonly kinds: StoredTexts
   /** Echoed command output already shown once. */
   readonly noticed: Set<string>
   /** The turns Claude Code started itself that are still to be replayed, in order. */
@@ -1141,28 +1157,35 @@ const storedEntries = (sessionId: string): readonly Record<string, unknown>[] =>
   } catch { return [] }
 }
 
-const storedKinds = (entries: readonly Record<string, unknown>[]): Map<string, { readonly kind: StoredKind; left: number }> => {
-  const kinds = new Map<string, { readonly kind: StoredKind; left: number }>()
+/**
+ * What a stored text and its replay are both known by. The adapter underneath
+ * takes the reminders out before it sends one, so the two are compared
+ * without them: a summary that lists the tools used so far in a reminder was
+ * otherwise not recognised, and was shown as something the person had typed.
+ */
+const kindKey = (text: string): string => withoutPlumbing(text).replace(/\s+/g, ' ').trim()
+
+const storedKinds = (entries: readonly Record<string, unknown>[]): StoredTexts => {
+  const kinds: StoredTexts = new Map()
   for (const entry of entries) {
-    const kind = entry.type === 'user' ? storedKindOf(entry) : undefined
-    if (!kind) continue
+    if (entry.type !== 'user' || entry.isSidechain === true) continue
+    const kind = storedKindOf(entry)
     for (const text of userTexts(entry)) {
-      const key = text.trim()
-      const known = kinds.get(key)
-      if (known) known.left++
-      else kinds.set(key, { kind, left: 1 })
+      const key = kindKey(text)
+      if (!key) continue
+      const stored = { text: withoutPlumbing(text).trimEnd(), kind }, known = kinds.get(key)
+      if (known) known.push(stored)
+      else kinds.set(key, [stored])
     }
   }
+  for (const [key, stored] of kinds) if (stored.every((one) => one.kind === undefined)) kinds.delete(key)
   return kinds
 }
 
-/** The stored kind of a replayed user text, used up once it is matched. */
+/** The stored kind of a replayed user text, used up once it is matched: the one spaced the same before one that only says the same. */
 const takeKind = (loading: LoadReplay, text: string): StoredKind | undefined => {
-  const key = text.trim()
-  const known = loading.kinds.get(key)
-  if (!known) return undefined
-  if (--known.left === 0) loading.kinds.delete(key)
-  return known.kind
+  const known = loading.kinds.get(kindKey(text)), said = withoutPlumbing(text).trimEnd()
+  return known?.splice(Math.max(0, known.findIndex((one) => one.text === said)), 1)[0]?.kind
 }
 
 /** What a replay of stored history is made of: hearing any of it means the replay is the history. */
