@@ -266,6 +266,14 @@ test('two long chats with nothing in common are joined without holding up the de
   assert.ok(performance.now() - began < 10_000)
 })
 
+test('a long question full of opened tags does not hold up the desk', () => {
+  for (const opened of ['<system-reminder> ', '<system-reminder ', '<command-name>x']) {
+    const long = `look here ${opened.repeat(30_000)}`, began = performance.now()
+    assert.deepEqual(words(joined([turn('r1', [ask('n1', 'look here'), answer('b1', 'a short answer')])], [turn('t1', [ask('u1', long), answer('a1', 'a short answer')])])).at(-1), 'a short answer')
+    assert.ok(performance.now() - began < 1_500, `${opened}: ${Math.round(performance.now() - began)} ms`)
+  }
+})
+
 const hosts = new WeakMap<TestContext, Host[]>()
 async function makeHost(t: TestContext, dir: string, runtime: FakeRuntime): Promise<Host> {
   const host = new Host({ logger: silent, state: new StateStore(join(dir, 'state.json')), builtinAgents: dir, catalogRefreshMs: 0, idleStopMs: 0 })

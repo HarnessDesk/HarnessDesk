@@ -354,14 +354,29 @@ const isStep = (item: AgentItem): boolean => item.type === 'command' || item.typ
 /** From how many characters on an answer is the agent's work on one ask. Shorter ones, a limit or an error, are given to any. */
 const LONG_ANSWER = 200
 
+/** A tag an agent adds itself, opened. No `<` inside it, so a text full of half-written ones is read once. */
+const OPENED_TAG = /<(system-reminder|task-notification|command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat))(?:\s[^<>]*)?>/g
+
 /**
  * The words that are left of a question where an agent takes a tag typed in it
  * for one of its own: without what stands between a pair of them, and, where a
- * block of its own followed, without all from an open one on.
+ * block of its own followed, without all from an open one on. It walks the
+ * words once: a tag that is not closed is looked for no second time.
  */
-const asCut = (words: string): string =>
-  words.replace(/<(system-reminder|task-notification|command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat))(?:\s[^>]*)?>.*?<\/\1>/g, '')
-    .replace(/<(?:system-reminder|task-notification|command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat))(?:\s[^>]*)?>.*$/, '')
+const asCut = (words: string): string => {
+  const open = new Set<string>()
+  let left = '', from = 0
+  for (const { 0: tag, 1: name, index } of words.matchAll(OPENED_TAG)) {
+    if (index < from || open.has(name!)) continue
+    const close = `</${name}>`, end = words.indexOf(close, index + tag.length)
+    if (end < 0) { open.add(name!); continue }
+    left += words.slice(from, index)
+    from = end + close.length
+  }
+  left += words.slice(from)
+  const cut = left.search(OPENED_TAG)
+  return cut < 0 ? left : left.slice(0, cut)
+}
 
 /** What tells one ask from another: its words, what the agent said after it, and the steps it ran. */
 const told = (ask: Ask) => {
