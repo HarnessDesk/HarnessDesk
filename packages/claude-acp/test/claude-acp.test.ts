@@ -44,6 +44,8 @@ const make = (extra: Record<string, string> = {}, toolServer?: AcpAgentConfig['t
       CLAUDE_CONFIG_DIR: scratch('claude-config-'),
       CLAUDE_ACP_STATE_DIR: scratch('claude-acp-state-'),
       CLAUDECODE: '',
+      // Unknown unless a test says otherwise: a shell inside the app names its own copy's version.
+      CLAUDE_ACP_CLI_VERSION: '',
       ...extra,
     },
   })

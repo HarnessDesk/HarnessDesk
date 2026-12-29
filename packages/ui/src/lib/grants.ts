@@ -34,7 +34,7 @@ const FROM: Readonly<Record<string, string>> = {
 const origin = (source: string, editable: boolean): string | null =>
   source === 'carried' ? `Kept from the conversation this was copied from.${editable ? ' Clear the limits to lift them.' : ''}` : FROM[source] ?? null
 
-/** What the fold says of a conversation nothing here limits: the agent's own permission setting is all that holds it. */
+/** What the fold says of a conversation nothing here limits, where its agent gives no word for its own permission setting. */
 export const NO_EXTRA_LIMITS = 'No extra limits'
 
 /** Said once inside that fold, so its one line is read as a layer over the agent's setting, not in place of it. */
@@ -50,6 +50,8 @@ export const accessModel = (
   view: GrantView | undefined,
   control: GrantControl | undefined,
   names: (id: string) => string,
+  /** The message box's word for the agent's own permission setting, where it has one. */
+  word?: string,
 ): AccessModel | null => {
   if (!view) return null
   if (view.pending) {
@@ -61,9 +63,9 @@ export const accessModel = (
   // limits already held may still be changed.
   const editable = view.editable && (grant !== null || offered.length > 0)
   const reason = editable ? null : view.reason ?? null
-  // "No extra limits", never "No limits": these are HarnessDesk's own limits, laid over the agent's permission setting, and a
-  // conversation the composer's chip says runs on "Workspace write" read as contradicted by an "Access · No limits" beside it.
-  if (!grant) return { limited: false, editable, summary: NO_EXTRA_LIMITS, from: null, reason, hold: null, folders: [], readsOnlyThese: false, asks: null, facts: [] }
+  // Where nothing is laid over the agent's permission setting, that setting is the whole answer, so it is said in the message
+  // box's word for it: one thing with two words read as two. Never "No limits", which contradicted a chip saying "Workspace write".
+  if (!grant) return { limited: false, editable, summary: word ?? NO_EXTRA_LIMITS, from: null, reason, hold: null, folders: [], readsOnlyThese: false, asks: null, facts: [] }
   const write = view.dims.write
   const list = grant.write === 'any' ? null : grant.write
   const roots = list ?? []

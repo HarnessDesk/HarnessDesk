@@ -3,6 +3,7 @@ import type { CapabilityGrant, GrantView, RuntimeInfo, Session } from '@harnessd
 
 import { Row, Switch, ToolFold, ToolGroup, ToolProse } from '../design'
 import { ShieldIcon } from './Icons'
+import { namedPermission } from '../lib/composer-slots'
 import { accessModel, limited, ON_TOP_OF_PERMISSIONS, withFolder } from '../lib/grants'
 import { folderName } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
@@ -43,7 +44,9 @@ export const AccessFold = ({ session, runtime }: { session: Session; runtime: Ru
   const store = useStore(), snapshot = useSnapshot()
   const view = useGrantView(session)
   const name = (id: string) => sanitizeText(snapshot.runtimes.find((one) => one.id === id)?.presentation.name ?? id)
-  const model = accessModel(view, runtime?.grantControls?.write, name)
+  const { word } = namedPermission(session.options, session.runtime, snapshot.customPresets)
+  // "Permissions" is the chip's stand-in where the agent names no level: it says nothing about what the chat may do.
+  const model = accessModel(view, runtime?.grantControls?.write, name, word && word !== 'Permissions' ? sanitizeText(word) : undefined)
   // A conversation nothing limits, that the host will not take limits on, has nothing to offer: no switch that cannot be turned.
   if (!model || !model.limited && !model.editable) return null
   const grant = view?.grant ?? null

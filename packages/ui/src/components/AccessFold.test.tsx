@@ -1,16 +1,19 @@
 import { act, useLayoutEffect, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { NO_LIMITS, runtimeId, sessionId, type GrantControl, type GrantView, type RuntimeInfo, type Session } from '@harnessdesk/protocol'
+import { NO_LIMITS, runtimeId, sessionId, type ConfigOption, type GrantControl, type GrantView, type RuntimeInfo, type Session } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
 import { previewStore, PREVIEW_SESSION_KEY } from '../preview/harness'
 import { AccessFold } from './AccessFold'
+import { PermissionControl } from './ComposerControls'
 import { ON_TOP_OF_PERMISSIONS } from '../lib/grants'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const roots: ReturnType<typeof createRoot>[] = []
 afterEach(() => { for (const root of roots.splice(0)) act(() => root.unmount()); document.body.replaceChildren() })
 
+/** The one line of a conversation nothing extra limits: the preview chat's own permission word, as its message box says it. */
+const UNLIMITED = 'Access · When it asks'
 const FOLDER_OFF = 'Turning this off removes this folder for this agent.'
 const control: GrantControl = { settings: [], how: 'Held', includesCwd: true, folderOff: FOLDER_OFF }
 /** What the host says of a conversation it works in `/w` and `/lib` for: the folders a person may choose are the ones it holds. */
@@ -21,11 +24,11 @@ const view = (over: Partial<GrantView> = {}): GrantView => ({ grant: null, sourc
  * which limits it holds, for a conversation it announced none for; null when it cannot say. `cwd` and `roots` are what the agent
  * announced of itself, which the fold never lists: the folders it offers are the host's, in the view.
  */
-const mount = async (grant: GrantView | undefined, options: { roots?: readonly string[]; control?: GrantControl | null; cwd?: string; asked?: GrantView | null | Promise<GrantView | null> } = {}) => {
+const mount = async (grant: GrantView | undefined, options: { roots?: readonly string[]; control?: GrantControl | null; cwd?: string; asked?: GrantView | null | Promise<GrantView | null>; options?: readonly ConfigOption[] } = {}) => {
   const seed = previewStore().getSnapshot()
   const saved = seed.sessions.get(PREVIEW_SESSION_KEY)!
   const session: Session = {
-    ...saved, cwd: options.cwd ?? '/w',
+    ...saved, cwd: options.cwd ?? '/w', ...(options.options ? { options: options.options } : {}),
     settings: { ...saved.settings!, workspaceRoots: options.roots ?? ['/lib'], ...(grant ? { grant } : {}) },
   }
   if (!grant) delete (session.settings as { grant?: unknown }).grant
@@ -173,7 +176,7 @@ it('does not name a runtime, and lists a folder only once however often the host
 it('asks the host which limits it holds when it announced none, and offers to limit a conversation nothing limits', async () => {
   const { fold, open, flip, box, grantView, setGrant, session } = await mount(undefined, { asked: view() })
   expect(grantView).toHaveBeenCalledWith(session.runtime, session.id)
-  expect(fold()!.textContent).toBe('Access · No extra limits')
+  expect(fold()!.textContent).toBe(UNLIMITED)
   await open()
   // A layer over the agent's own permission setting, said so: never read as contradicting the composer's chip.
   expect(box.textContent).toContain(ON_TOP_OF_PERMISSIONS)
@@ -200,12 +203,12 @@ it('asks again when the limits it was announced are gone, so that a cleared conv
   delete (cleared.settings as { grant?: unknown }).grant
   await render(cleared)
   expect(grantView).toHaveBeenCalledWith(session.runtime, session.id)
-  expect(fold()!.textContent).toBe('Access · No extra limits')
+  expect(fold()!.textContent).toBe(UNLIMITED)
 })
 
 it('never shows what the host said of one conversation on another', async () => {
   const { fold, grantView, render, session } = await mount(undefined, { asked: view() })
-  expect(fold()!.textContent).toBe('Access · No extra limits')
+  expect(fold()!.textContent).toBe(UNLIMITED)
   grantView.mockImplementation(() => new Promise(() => {}))
   await render({ ...session, id: sessionId('another') })
   expect(grantView).toHaveBeenLastCalledWith(session.runtime, 'another')
@@ -214,7 +217,7 @@ it('never shows what the host said of one conversation on another', async () => 
 
 it('never shows what the host said of one conversation, not even for the moment before it asks about another', async () => {
   const { box, grantView, render, session } = await mount(undefined, { asked: view() })
-  expect(box.textContent).toContain('Access · No extra limits')
+  expect(box.textContent).toContain(UNLIMITED)
   grantView.mockImplementation(() => new Promise(() => {}))
   // The window as the move is committed, read before anything the fold does about it has run: a switch there would be the one it was
   // showing, acting on the conversation it has just been moved to.
@@ -231,9 +234,9 @@ it('ignores a late answer about a conversation it has left', async () => {
   const { fold, grantView, render, session } = await mount(undefined, { asked: late })
   grantView.mockImplementation(async () => view())
   await render({ ...session, id: sessionId('another') })
-  expect(fold()!.textContent).toBe('Access · No extra limits')
+  expect(fold()!.textContent).toBe(UNLIMITED)
   await act(async () => release(view({ editable: false })))
-  expect(fold()!.textContent).toBe('Access · No extra limits')
+  expect(fold()!.textContent).toBe(UNLIMITED)
 })
 
 // ----------------------------------------------------------------------------------- the folders are the host's, not the agent's
@@ -352,7 +355,7 @@ it('says nothing on hover where the host has no reason, and a change is allowed'
 
 it('never shows what it was told before the host announced limits, once they are gone and it asks again', async () => {
   const { fold, grantView, render, session } = await mount(undefined, { asked: view() })
-  expect(fold()!.textContent).toBe('Access · No extra limits')
+  expect(fold()!.textContent).toBe(UNLIMITED)
   await render({ ...session, settings: { ...session.settings!, grant: view({ grant: { ...NO_LIMITS, write: ['/w'] }, source: 'person' }) } })
   expect(fold()!.textContent).toContain('Can change files in one folder')
   grantView.mockImplementation(() => new Promise(() => {}))
@@ -363,15 +366,61 @@ it('never shows what it was told before the host announced limits, once they are
 
 it('asks again when the conversation\'s settings change while nothing is announced, and shows only what it is then told', async () => {
   const { fold, grantView, render, session } = await mount(undefined, { asked: view() })
-  expect(fold()!.textContent).toBe('Access · No extra limits')
+  expect(fold()!.textContent).toBe(UNLIMITED)
   let answer!: (view: GrantView | null) => void
   grantView.mockImplementation(() => new Promise<GrantView | null>((resolve) => { answer = resolve }))
   await render({ ...session, settings: { ...session.settings!, model: 'another-model' } })
   expect(grantView).toHaveBeenCalledTimes(2)
   expect(fold()).toBeNull()
   await act(async () => answer(view({ folders: ['/w', '/lib', '/added'] })))
-  expect(fold()!.textContent).toBe('Access · No extra limits')
+  expect(fold()!.textContent).toBe(UNLIMITED)
   grantView.mockImplementation(async () => view({ editable: false, folders: undefined }))
   await render({ ...session, settings: { ...session.settings!, model: 'a-third-model' } })
   expect(fold()).toBeNull()
+})
+
+// ----------------------------------------------------------------------------------- one word, the message box's
+
+/** An agent's own permission setting, in its own words: what the message box's chip reads. */
+const levels = (currentValue: string): ConfigOption => ({
+  id: 'levels', type: 'select', category: '_permissions', label: 'Mode', currentValue,
+  choices: [{ value: 'ask', label: 'Manual' }, { value: 'auto', label: 'Auto' }],
+})
+
+/** The card and the message box's chip, on the same conversation. */
+const besideTheChip = async (options: readonly ConfigOption[], grant: GrantView) => {
+  const shown = await mount(grant, { options })
+  await shown.render({ ...shown.session }, <PermissionControl />)
+  const chip = () => shown.box.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.getAttribute('aria-label')
+  return { ...shown, chip }
+}
+
+it('says of a conversation nothing extra limits the word the message box says', async () => {
+  const { fold, chip } = await besideTheChip([levels('auto')], view())
+  expect(chip()).toBe('Permissions: Auto')
+  expect(fold()!.textContent).toBe('Access · Auto')
+})
+
+it('follows the message box to whichever setting it names, where the agent has several', async () => {
+  const sandbox: ConfigOption = {
+    id: 'sandbox', type: 'select', category: '_permissions', label: 'Permissions', currentValue: 'workspace', recommendedValue: 'workspace',
+    choices: [{ value: 'workspace', label: 'Workspace write' }],
+  }
+  const approvals: ConfigOption = {
+    id: 'approvals', type: 'select', category: '_permissions', label: 'Approvals', currentValue: 'never', recommendedValue: 'on-request',
+    choices: [{ value: 'on-request', label: 'Agent decides' }, { value: 'never', label: 'Never ask' }],
+  }
+  const { fold, chip } = await besideTheChip([sandbox, approvals], view())
+  expect(chip()).toBe('Permissions: Never ask')
+  expect(fold()!.textContent).toBe('Access · Never ask')
+})
+
+it('keeps its own words where the message box has none to give', async () => {
+  const { fold } = await mount(view(), { options: [] })
+  expect(fold()!.textContent).toBe('Access · No extra limits')
+})
+
+it('still says what the host limits, where it limits something', async () => {
+  const { fold } = await mount(view({ grant: { ...NO_LIMITS, write: ['/w'] }, source: 'person' }), { options: [levels('auto')] })
+  expect(fold()!.textContent).toBe('Access · Can change files in one folder')
 })
