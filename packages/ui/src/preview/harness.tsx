@@ -2306,6 +2306,9 @@ class PreviewStore {
       thinking: 'optional',
     },
   ]
+  // Nobody has said what a new conversation starts on, which the real store answers with an empty record: New Team
+  // reads it, and the nothing an unwritten method answers here stopped the form halfway with an error of its own.
+  startsFor = async (): Promise<Awaited<ReturnType<AppStore['startsFor']>>> => ({})
   loadSeating = async (): Promise<void> => {}
   setSeating = async (id: string, seats: readonly FlowSeat[] | null): Promise<void> => {
     const seating = this.#snapshot.seating
@@ -2562,8 +2565,10 @@ class PreviewStore {
       if (method === 'session/keptWorktreeReview') return folderGone ? { modified: false, own: goneHolds, ownCount: goneHolds.length, holdsRepository: false, detached: false, usedBy: [], gone: true, stamp: goneHolds.length ? null : 'gone' } : {
         modified: true, own: ['src/settings.ts', 'notes.txt', '.env'], ownCount: 3, holdsRepository: true, detached: false, usedBy: [], stamp: null,
       }
+      // `?lost-commits`: commits only the worktree's own history has.
+      const lostCommits = new URLSearchParams(location.search).has('lost-commits') ? { commits: ['3929aa7e28 Keep the older settings beside the new ones'] } : {}
       if (method === 'session/worktreePreview') return folderGone ? { changes: { modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0 }, stamp: 'gone', holdsRepository: false, gone: true } : { changes: {
-        ...(new URLSearchParams(location.search).has('partly') ? { partlyInGit: { files: ['analysis/run.ipynb'], id: 'preview' } } : {}),
+        ...(new URLSearchParams(location.search).has('partly') ? { partlyInGit: { files: ['analysis/run.ipynb'], id: 'preview' } } : {}), ...lostCommits,
         modified: 1, untracked: 1, unpushedCommits: 2, files: ['src/settings.ts', 'notes.txt'],
         ignored: ['.env', 'build/'], ignoredCount: 2,
       }, stamp: 'synthetic-confirmation', holdsRepository: true }

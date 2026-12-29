@@ -932,6 +932,12 @@ export const FrameWall = () => {
           items: [{ id: itemId('long-code'), type: 'assistantMessage', text: code, phase: 'final' }] }],
       }) })
     }
+    // A chat that came back from its agent without part of what this window had shown.
+    if (destination === 'conversation' && session && query.has('frame-missing-copy')) {
+      Object.assign(snapshot, { missingFromCopy: new Map([[PREVIEW_SESSION_KEY, {
+        words: 'The retry now checks the order status before charging.', after: session.turns[session.turns.length - 1]!.id,
+      }]]) })
+    }
     if (destination === 'conversation' && session && query.has('frame-chat-review')) {
       const team = teamStartStore()
       const base = 'a83d210f'.repeat(5)

@@ -777,6 +777,26 @@ describe('the composer while a turn is running', () => {
     expect(container.querySelectorAll('[data-slot="composer-notice"]')).toHaveLength(2)
   })
 
+  it('says a draft set aside was kept, and only the refused message was not sent', async () => {
+    calls.queue.mockImplementationOnce(async () => false)
+    mount({ busy: true })
+    type('refused words')
+    await act(async () => {
+      enter()
+      type('newer words')
+      await Promise.resolve()
+    })
+    const notices = () => [...container.querySelectorAll('[data-slot="composer-notice"]')].map(node => node.textContent ?? '')
+    expect(notices()).toHaveLength(1)
+    expect(notices()[0]).toContain('Message not sent.')
+    act(() => container.querySelector<HTMLButtonElement>('[data-slot="composer-notice"] button')!.click())
+    expect(textarea().value).toBe('refused words')
+    const kept = notices().filter(text => text.includes('Restore it to swap with the current draft.'))
+    expect(kept).toHaveLength(1)
+    expect(kept[0]).toContain('Draft kept.')
+    expect(kept[0]).not.toContain('Message not sent.')
+  })
+
   it('clears recovery after an accepted steer', async () => {
     calls.steer.mockImplementationOnce(async () => true)
     mount({ busy: true, steer: true })

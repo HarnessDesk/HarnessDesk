@@ -109,7 +109,8 @@ for (const theme of ['light', 'dark'] as const) test(`the model keeps its name a
   const chevron = model.locator('svg.lucide-chevron-right')
   expect((await chevron.boundingBox())!.x + (await chevron.boundingBox())!.width).toBeLessThanOrEqual((await track.boundingBox())!.x + (await track.boundingBox())!.width + 1)
   await model.click()
-  await expect(page.getByRole('menuitemradio', { name, exact: true })).toBeVisible()
+  // The whole name, and the mark that says the agent starts on it.
+  await expect(page.getByRole('menuitemradio', { name: `${name} Default`, exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(model).toBeFocused()
 })

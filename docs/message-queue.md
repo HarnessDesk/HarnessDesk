@@ -169,6 +169,9 @@ Composer drafts and refused messages use a
 separate, tab-scoped `sessionStorage` mirror: they survive a window reload but
 are cleared when the app window closes. Text and path-based chips are mirrored;
 pasted images are not, so Restore explains that an image was not kept.
+Restoring a refused message swaps it with the words in the box. Its reason goes
+with it, under **Message not sent.**; the words that made way were never sent and
+wait under **Draft kept.**, with a Restore of their own.
 
 ### One message, one turn
 
