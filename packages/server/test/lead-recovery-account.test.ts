@@ -191,8 +191,30 @@ test('a chat that has worked again since is compared no more, whoever held it an
     if (how === 'the Lead off') await r.service.setEnabled(true)
     await r.idle()
     await r.journal.appendMessage('next', 'And the menu, please', 'person'); await r.idle()
-    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'One more thing' } }, then === 'works' ? 'succeeded' : 'failed')
-    assert.equal(r.prompts.length, then === 'works' ? 3 : 2, name)
+    // The desk still hears of the chat while a stop holds, so it knows the account the person went on with ran out too.
+    const goes = then === 'works' || how === 'the request over' && then === 'runs out again'
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'One more thing' } }, goes ? 'succeeded' : 'failed')
+    assert.equal(r.prompts.length, goes ? 3 : 2, name)
+  }
+})
+
+test('a chat the person took to another account belongs to that one once it ran out too, with a stop holding as without', async t => {
+  for (const stopped of [false, true]) for (const [now, goes] of [['two', true], ['one', false], ['three', false], ['?', false]] as const) {
+    const r = await rig(t), created = await r.start(), id = created.id.slice(created.id.indexOf(':') + 1), name = `${stopped ? 'stopped' : 'not stopped'}, ${now} now`
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    if (stopped) { await r.journal.stop(); await r.idle() }
+    signIn(r.runtime, 'two')
+    await r.host.call('turn/send', { runtime: r.runtime.info.id, sessionId: sessionId(id), input: [{ type: 'text', text: 'Go on, this is mine' }] })
+    r.fail(created.id, 'credits'); await r.idle()
+    if (stopped) await r.journal.beginGoal('next-request', Date.now())
+    await r.idle()
+    assert.equal(r.incident().length, stopped ? 1 : 2, `${name}: under the stop nobody is asked`)
+    await r.journal.appendMessage('next', 'And the menu, please', 'person'); await r.idle()
+    assert.equal(r.incident().length, 2, `${name}: back again, the person is asked, once`)
+    signIn(r.runtime, now)
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'One more thing' } }, goes ? 'succeeded' : 'failed')
+    assert.equal(r.prompts.length, goes ? 3 : 2, name)
   }
 })
 
