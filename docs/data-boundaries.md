@@ -391,7 +391,9 @@ folders the desk makes for no-folder chats are omitted, and no project root
 paths are sent. A session with no title of its own is named, as on the desk,
 from the scrubbed first line of its opening message.
 A conversation it reads carries the name of the model the session is on, as
-the session's own list names it.
+the session's own list names it. Of a conversation nobody holds open, that and
+its permissions are what its next message runs on, from what the desk keeps
+for it; what the desk cannot say is left out.
 The Team row in `workspace/read` and the `workspace` event can preview a
 readable seat's pending request as `team.ask`. When the request has a
 conversation card, the preview also carries `session` (the runtime and

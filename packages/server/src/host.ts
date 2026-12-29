@@ -389,6 +389,7 @@ import { carryOnKey, type CarryOnAccount } from './carry-on/incidents.js'
 import { asksThePerson, isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
 import { withKeptPicks } from './kept-picks.js'
+import { keptOptions } from './phone-kept.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
@@ -14269,6 +14270,16 @@ export class Host {
     return withKeptPicks(session, kept, (optionId, value) => seatApprovalsRefusal(optionId, value, standing))
   }
 
+  /** `#asKept` for a phone, which also reads conversations no agent has listed the controls of since the app started. */
+  #asNextRun(session: Session): Session {
+    const { runtime, id } = session
+    if (session.options || this.registry.get(runtime, id)?.live) return this.#asKept(session)
+    // Opened as a Team seat, an Agent or for reading only, a conversation takes its model and its permissions from there.
+    if (this.registry.get(runtime, id)?.seatedAs || this.#evidence.seats.latestOf(runtime, String(id)) || this.#sessionIndex.testCheckout(runtime, id) || this.#sessionIndex.readOnlyBrief(runtime, id)) return session
+    const options = keptOptions(this.#lastPicks.of(runtime, id), this.#runtimeCache.get(String(runtime)).models, this.#storedNarrowed(runtime, id))
+    return options.length ? { ...session, options } : session
+  }
+
   /**
    * Puts back the picks a conversation held when it was released.
    *
@@ -20401,8 +20412,7 @@ export class Host {
         if (!this.#sessionIndex.isOwn(runtime, id, true) && !this.#phoneSeat(runtime, id)) throw new Error('That is not a session this desk can show.')
         this.#backfillOpening(session)
         const protectedBase = this.#protectedReadBases.get(session)
-        if (protectedBase) return this.#holdProtectedRead(session, protectedBase)
-        return session
+        return this.#asNextRun(protectedBase ? this.#holdProtectedRead(session, protectedBase) : session)
       },
       live: (runtime, id) => {
         const record = this.registry.get(runtime, id)
@@ -20414,10 +20424,8 @@ export class Host {
           pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record && (record.queue.messages.length || record.queue.unconfirmedSend) ? { queue: record.queue } : {}) }
       },
       respond: (params, admitReason) => this.#call('approval/respond', params, this.#context, admitReason),
-      options: (runtime, id) => {
-        const record = this.registry.get(runtime, id)
-        return record ? record.live?.options() ?? record.session.options ?? null : null
-      },
+      // Of one nobody holds open, `read` says what it will run on: the record only says what a window was last told.
+      options: (runtime, id) => this.registry.get(runtime, id)?.live?.options() ?? null,
       liveOptions: async (runtime, id) => (await this.#live({ runtime, sessionId: id })).options(),
       // The same hold agent switching refuses on; `session/options/set` itself has no Lead rule.
       leadHolds: (runtime, id) => !!this.#leadOwnsWorker?.(runtime, id, false) || !!this.#leadChatControl?.directs(`${runtime}:${id}`),

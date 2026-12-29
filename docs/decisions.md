@@ -7,6 +7,17 @@ the rule is the last line of its section.
 
 ---
 
+## A phone is told what the next message runs on, or nothing — 2026-12-29
+
+A chat nobody held open named another model on the phone and in the browser than the one its next message ran on: reading it loads it in its agent, and the agent answers with its own defaults. After the app was started again, a chat read from the desk's own copy named no model and no permission at all, so the next message went out unseen.
+
+- **Read as the window's read is.** The phone's read lays the kept choice over what the agent answered, by the same rule, and no longer takes what the record was last told for a chat that is not open.
+- **Without a list, only what the desk decides itself.** After a restart the desk keeps the model by its name, and its own Approvals. Both are put back before the next message, so both are shown, the model only while the agent is not known to have dropped it.
+- **An agent's own permission mode is left out there.** The agent says what it brings a chat back on, and that can be more careful than what was last seen. A wrong word about permissions is worse than none. So is a Team seat's, an Agent's and a read-only chat's, which take theirs from how they were opened.
+- **Rejected:** opening the chat to ask. Reading never starts work.
+
+**The rule:** what a reader is told a chat runs on is what the next message runs on, proved by the message, or it is left out.
+
 ## A long word is not a key — 2026-12-29
 
 Any run of 40 letters, digits and hyphens left the desk as an ellipsis, since a key looks like that. So did a chat named with hyphens, a project folder with a long name, a file path in an answer and a line of one letter. On the phone the chat kept 19 of its 197 characters, and the project was `…`.

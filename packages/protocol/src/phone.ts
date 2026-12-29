@@ -1119,8 +1119,10 @@ export interface PhoneWorkThread {
   readonly turns: readonly PhoneWorkTurn[]
   /**
    * The session's permission controls as the desk's composer shows them under its Permissions chip, with their current
-   * values; the phone changes one through `workspace/session/option`. Left out when the desk holds no option list for
-   * the session (it was never opened since the desk started), and by a desk older than this field.
+   * values; the phone changes one through `workspace/session/option`. Of a session nobody holds open they are what its
+   * next message runs under: what was chosen, not what its agent starts it on. Left out where the desk cannot say (the
+   * agent keeps the session's permission mode itself and has not been asked since the desk started), and by a desk
+   * older than this field.
    */
   readonly permissions?: readonly PhoneSessionPermission[]
   /** What waits to be sent to the session, in order. Left out while nothing waits, and by a desk older than this field. */
