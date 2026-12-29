@@ -603,8 +603,9 @@ sample.
 - **Reviewed receipts** — wrapping snapshots cards, Seats, answers, evidence,
   revisions, lanes and citations before committing an immutable receipt. The
   lanes' merged branches go once the members are archived
-  (`packages/server/src/goals/leftovers.ts`), and the receipt's `kept` says
-  what stays. The queue all Teams share is held to stage the wrap and to write
+  (`packages/server/src/goals/leftovers.ts`), each deletion held to the commits
+  it was decided on (`packages/server/src/branch-removal.ts`), and the receipt's
+  `kept` says what stays. The queue all Teams share is held to stage the wrap and to write
   its receipt, not while Git is read or the members are archived. A
   small operation journal makes restart recovery idempotent; wrapped and
   backup-restored Goals are read-only.

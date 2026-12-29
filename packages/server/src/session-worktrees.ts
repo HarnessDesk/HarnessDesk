@@ -6,7 +6,7 @@ import { findOption, sessionKey, SessionFolderGoneError, type AgentSession, type
 import type { HostParams, HostResult, RunsUnseen, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree, Worktree, WorktreeChanges, WorktreeCommit } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
 import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
-import { dropBranch } from './branch-removal.js'
+import { dropBranch, type BranchGrounds } from './branch-removal.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { gitCommandsOff } from './git-hardening.js'
 import { withGitMutationAt } from './git-mutation.js'
@@ -377,14 +377,25 @@ export class SessionWorktrees {
   }
 
   /**
-   * The branches of a wrapped Team's lanes, each held to the commit it was looked at with. Each takes its own turn, so
-   * that whoever waits for a worktree or the repository meanwhile waits for one deletion and never for a look.
+   * The branches of a wrapped Team's lanes, each held to what it was decided on. Each takes its own turn, so that
+   * whoever waits for a worktree or the repository meanwhile waits for one deletion. Where one is refused, `again` looks
+   * at all that are left in that same turn, and it is tried once more if it still may go.
    */
-  async dropLaneBranches(root: string, common: string, branches: readonly { readonly name: string; readonly tip: string }[]): Promise<ReadonlySet<string>> {
-    const gone = new Set<string>(), off = await gitCommandsOff(root)
-    for (const branch of branches) {
-      await this.#serial(() => withGitMutationAt(common, () => dropBranch(root, common, branch, off)))
-        .then(() => { gone.add(branch.name); this.#forget(root, branch.name) }, () => { /* It stays, and the receipt says so. */ })
+  async dropLaneBranches(root: string, common: string, branches: readonly BranchGrounds[],
+    again: (left: ReadonlySet<string>) => Promise<readonly BranchGrounds[]> = async () => []): Promise<ReadonlySet<string>> {
+    const gone = new Set<string>(), left = new Set(branches.map(({ name }) => name)), off = await gitCommandsOff(root)
+    let may = branches
+    for (const { name } of branches) {
+      const drop = async (): Promise<void> => {
+        const branch = may.find(one => one.name === name)
+        if (!branch) return
+        await dropBranch(root, common, branch, off)
+        gone.add(name)
+        this.#forget(root, name)
+      }
+      await this.#serial(() => withGitMutationAt(common, () => drop().catch(async () => { may = await again(left); await drop() })))
+        .catch(() => { /* It stays, and the receipt says so. */ })
+      left.delete(name)
     }
     return gone
   }

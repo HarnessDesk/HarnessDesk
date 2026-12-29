@@ -3,14 +3,14 @@ import { dirname } from 'node:path'
 import type { FlowExecution, GoalKept, Intent, Lane, Worktree } from '@harnessdesk/protocol'
 import { comparisonMergeOf } from '@harnessdesk/client/views'
 
-import { branchHolds, type BranchHold } from '../branch-removal.js'
+import { branchHolds, type BranchGrounds, type BranchHold } from '../branch-removal.js'
 import { commonDir } from '../git-ops.js'
 import { readCheckout, readGit } from '../git-read.js'
 import { samePath } from '../path-identity.js'
 import { access, rmdir } from '../plain-fs.js'
 import { worktreeContents } from '../worktree-contents.js'
 import { removalsSettled } from '../worktree-removal.js'
-import { unnamedOnBranches } from '../worktree-written.js'
+import { branchHistories, type RefAt } from '../worktree-written.js'
 import { list, SESSION_BRANCH_PREFIX, worktreeHomePath } from '../worktree.js'
 
 /*
@@ -24,7 +24,7 @@ import { list, SESSION_BRANCH_PREFIX, worktreeHomePath } from '../worktree.js'
  * All lanes are looked at together, so the look costs as many starts of Git
  * for forty as for four. Only a worktree's files are read one by one, and only
  * where a person waits for the answer. Nothing here deletes a branch: it says
- * which may go, and the port's deletion holds each to the commit named here.
+ * which may go and on what grounds, and the port's deletion holds each to those.
  */
 
 /** A branch that may go: every commit it has at `tip` is on a branch the change was merged into. */
@@ -52,8 +52,8 @@ export interface LeftoversPort {
   inUse?(cwd: string, goal: string): Promise<'conversation' | 'running' | null>
   /** The branch this worktree was on when the archive took it, once it has. */
   branchLeft?(cwd: string): string | null
-  /** The desk's one deletion of a branch, for each in turn. Answers those that went. */
-  dropBranches(root: string, common: string, branches: readonly LaneBranch[]): Promise<ReadonlySet<string>>
+  /** The desk's one deletion of a branch, for each in turn. Answers those that went. Where the grounds of one no longer hold, `again` says which of those left may still go. */
+  dropBranches(root: string, common: string, branches: readonly BranchGrounds[], again: (left: ReadonlySet<string>) => Promise<readonly BranchGrounds[]>): Promise<ReadonlySet<string>>
 }
 
 /** Why something stays, in words that fit one and many, and what a person can do about it where there is something. */
@@ -65,7 +65,8 @@ const WHY = {
   intoGone: { why: 'the branch it was merged into is gone', todo: MERGE },
   history: { why: 'earlier versions of commits are nowhere else', todo: `Delete the branch ${PLACE} when you do not need them.` },
   noHistory: { why: 'Git kept no history of it', todo: `Delete the branch ${PLACE} when you do not need it.` },
-  moved: { why: 'it changed after the review', todo: MERGE },
+  // Only ever said of one that has nothing of its own.
+  moved: { why: 'it changed after the review', todo: `Delete the branch ${PLACE} when you do not need it.` },
   refused: { why: 'it could not be deleted safely', todo: `Delete the branch ${PLACE}.` },
   elsewhere: { why: 'checked out in another folder' },
   alias: { why: 'another name for a different branch' },
@@ -100,7 +101,7 @@ export interface LanesRepository {
   readonly common: string
   readonly trees: readonly Worktree[]
   readonly refs: ReadonlyMap<string, Ref>
-  /** The lanes' branches, with their tips, every commit of which this commit or full ref has. Asked of Git once for each. */
+  /** The lanes' branches, with their tips, every commit of which this commit has. Asked of Git once for each. */
   merged(of: string): Promise<ReadonlyMap<string, string>>
 }
 
@@ -134,6 +135,13 @@ class Kept {
     line.names.add(name)
     if (lane.seat) line.seats.add(lane.seat)
     this.#lines.set(key, line)
+  }
+  with(other: Kept): this {
+    for (const [key, { names, seats, ...line }] of other.#lines) {
+      const mine = this.#lines.get(key)
+      this.#lines.set(key, { ...line, names: new Set([...mine?.names ?? [], ...names]), seats: new Set([...mine?.seats ?? [], ...seats]) })
+    }
+    return this
   }
   lines(): GoalKept[] {
     return [...this.#lines.values()].map(({ what, why, names, seats }) => ({ what, names: [...names].sort(), ...(seats.size ? { seats: [...seats].sort() } : {}), ...why }))
@@ -176,7 +184,7 @@ export const mergedInto = async ({ root, trees, refs, merged }: LanesRepository,
   for (const { branch, at } of began) {
     if (!refs.has(branch) || into.has(branch)) continue
     // A commit it began at that Git no longer has proves nothing.
-    const [now, before] = await Promise.all([merged(HEADS + branch), merged(at)]).catch(() => [])
+    const [now, before] = await Promise.all([merged(refs.get(branch)!.tip), merged(at)]).catch(() => [])
     if (now && before && [...own].some(name => now.has(name) && !before.has(name))) into.add(branch)
   }
   const places = [...new Set([trees[0]?.branch, ...began.map(one => one.branch)])].filter((one): one is string => !!one && refs.has(one) && !own.has(one))
@@ -191,7 +199,7 @@ export const mergedInto = async ({ root, trees, refs, merged }: LanesRepository,
 }
 
 type When = 'review' | 'press' | 'after'
-interface Seen { readonly rows: Kept; readonly may: readonly (LaneBranch & { readonly lane: Lane })[]; readonly others: readonly LaneOther[] }
+interface Seen { readonly rows: Kept; readonly may: readonly (BranchGrounds & { readonly lane: Lane })[]; readonly others: readonly LaneOther[] }
 
 /**
  * One look at every lane. `review`: the worktrees still stand, and it says
@@ -200,8 +208,8 @@ interface Seen { readonly rows: Kept; readonly may: readonly (LaneBranch & { rea
  */
 const seen = async (repository: LanesRepository, lanes: readonly Lane[], clearing: LaneClearing, port: LeftoversPort, when: When): Promise<Seen> => {
   const { root, common, trees, refs } = repository, holds = await branchHolds(common)
-  const into = clearing.into.filter(branch => refs.has(branch))
-  const merged = await Promise.all(into.map(branch => repository.merged(HEADS + branch)))
+  const into = clearing.into.flatMap((branch): RefAt[] => refs.has(branch) ? [{ ref: HEADS + branch, at: refs.get(branch)!.tip }] : [])
+  const merged = await Promise.all(into.map(({ at }) => repository.merged(at)))
   const rows = new Kept(), others = new Map<string, LaneOther>(), may: (LaneBranch & { readonly lane: Lane })[] = []
   const looked = new Map(clearing.branches.map(({ name, tip }) => [name, tip]))
 
@@ -234,19 +242,20 @@ const seen = async (repository: LanesRepository, lanes: readonly Lane[], clearin
       : hold && !mine ? (hold.doing ? WHY[hold.doing] : WHY.elsewhere)
       : !clearing.into.length ? WHY.noMerge
       : !merged.some(one => one.get(name) === ref.tip) ? (into.length ? WHY.unmerged : WHY.intoGone)
-      : when === 'after' && looked.get(name) !== ref.tip ? (looked.has(name) ? WHY.moved : WHY.refused)
       : null
     if (why) rows.add('branch', name, lane, why)
     else may.push({ name, tip: ref.tip, lane })
   }
   for (let at = 0; at < lanes.length; at += CONTENTS_AT_ONCE) await Promise.all(lanes.slice(at, at + CONTENTS_AT_ONCE).map(lookAt))
 
-  if (!may.length) return { rows, may, others: [...others.values()] }
-  const history = await readCheckout({ folder: root, entry: common }, { timeout: 30_000 }, view => unnamedOnBranches(view, common, may.map(one => one.name))).catch(() => null)
-  const go = may.filter(({ name, lane }) => {
-    const alone = history?.get(name)
-    if (!alone || alone.length) rows.add('branch', name, lane, !history ? WHY.unread : alone ? WHY.history : WHY.noHistory)
-    return alone?.length === 0
+  if (!may.length) return { rows, may: [], others: [...others.values()] }
+  const histories = await readCheckout({ folder: root, entry: common }, { timeout: 30_000 }, view => branchHistories(view, common, may.map(one => one.name), into)).catch(() => null)
+  const go = may.flatMap(({ name, tip, lane }) => {
+    const history = histories?.get(name)
+    const why = !histories ? WHY.unread : !history ? WHY.noHistory : history.alone.length ? WHY.history : when === 'after' && looked.get(name) !== tip ? WHY.moved : null
+    if (!why) return [{ name, tip, lane, on: history!.on, history: history!.names }]
+    rows.add('branch', name, lane, why)
+    return []
   })
   return { rows, may: go, others: [...others.values()] }
 }
@@ -268,8 +277,9 @@ export const lookAtLanes = async (cwd: string, lanes: readonly Lane[], into: Int
 
 /**
  * After the members are archived: looks once more, deletes the branches that
- * may still go, and says what is left. Asked again after a stop it does the
- * rest. It never throws.
+ * may still go, and says what is left. One that was refused all the same had
+ * changed since, so its row is what a last look finds. Asked again after a
+ * stop it does the rest. It never throws.
  */
 export const clearLanes = async (cwd: string, lanes: readonly Lane[], clearing: LaneClearing, port: LeftoversPort): Promise<readonly GoalKept[]> => {
   if (!lanes.length) return []
@@ -278,9 +288,14 @@ export const clearLanes = async (cwd: string, lanes: readonly Lane[], clearing: 
     // First, so that the look finds what is left in the ones that do not go.
     await dropEmptyFolders(repository, lanes, port.stateDir)
     const { rows, may } = await seen(repository, lanes, clearing, port, 'after')
-    const gone = may.length ? await port.dropBranches(root, common, may.map(({ name, tip }) => ({ name, tip }))).catch(() => null) : null
-    for (const { name, lane } of may) if (!gone?.has(name)) rows.add('branch', name, lane, WHY.refused)
-    return rows.lines()
+    if (!may.length) return rows.lines()
+    const again = async (left: readonly Lane[]): Promise<Seen> => seen(await readRepository(cwd, port.stateDir), left, clearing, port, 'after')
+    const gone = await port.dropBranches(root, common, may, async left => (await again(may.filter(one => left.has(one.name)).map(one => one.lane))).may).catch(() => null)
+    const stay = may.filter(({ name }) => !gone?.has(name))
+    if (!stay.length) return rows.lines()
+    const now = await again(stay.map(one => one.lane)).catch(() => null)
+    for (const { name, lane } of now ? now.may : stay) rows.add('branch', name, lane, now ? WHY.refused : WHY.unread)
+    return (now ? rows.with(now.rows) : rows).lines()
   } catch { return unread(lanes) }
 }
 

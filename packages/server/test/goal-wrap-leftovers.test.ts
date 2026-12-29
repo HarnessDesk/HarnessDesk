@@ -1,4 +1,7 @@
+import { beforeDeletion } from './fixtures/git-starts.js'
+
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -133,6 +136,23 @@ test('a branch renamed in a terminal, and one made in a lane, are on the receipt
   assert.deepEqual(said((await d.host.call('goal/receipt', { goal: run.goal }))!), theirs)
   assert.deepEqual(await Promise.all(lanes.map(one => exists(one.cwd))), [false, false])
   assert.deepEqual(await branches(d), ['harnessdesk/better-name'], 'and the one the desk cut for the other lane is gone')
+})
+
+test('a merge taken back right before the lanes go keeps their work, and the saved receipt says so', TIMED, async t => {
+  const { d, run, lanes } = await finished(t)
+  const tips = await Promise.all(lanes.map(one => git(d.root, 'rev-parse', one.branch)))
+  const before = await git(d.root, 'rev-parse', 'main~1')
+  let taken = 0
+  beforeDeletion(() => { taken++; execFileSync('git', ['-C', d.root, 'reset', '-q', '--hard', before]) })
+  const { reviewed, receipt } = await wrap(d, run.goal)
+  assert.deepEqual([taken, reviewed.kept], [1, []], 'the review was right when it was read')
+  for (const tip of tips) assert.notEqual(await git(d.root, 'for-each-ref', `--contains=${tip}`), '', 'every lane’s work is still on a branch')
+  const onMain = await Promise.all(tips.map(tip => git(d.root, 'merge-base', '--is-ancestor', tip, 'main').then(() => true, () => false)))
+  const stay = lanes.filter((_, at) => !onMain[at]).map(one => one.branch).sort()
+  assert.ok(stay.length > 0)
+  assert.deepEqual(await branches(d), stay)
+  assert.deepEqual(said(receipt), stay.map(name => `${name}: commits that were not merged`))
+  assert.deepEqual((await d.host.call('goal/receipt', { goal: run.goal }))?.kept, receipt.kept)
 })
 
 test('a wrap the desk was stopped in while it archived goes on at the next start', TIMED, async t => {

@@ -1,3 +1,5 @@
+import { beforeDeletion } from './fixtures/git-starts.js'
+
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
@@ -150,6 +152,39 @@ test('when the merged branch goes too, a commit only its history has keeps the f
   await assert.rejects(dropped(), /no record of the commits/)
   git(repo, 'update-ref', '--create-reflog', '-m', 'again', `refs/heads/${tree.branch}`, tree.head!)
   await deleteSessionBranch(repo, { name: tree.branch! }, { stateDir: state, isSession: () => true })
+})
+
+test('Archive and the list of branches hold a deletion to what it was decided on', async t => {
+  const { repo, path, commit, state, tree } = await fixture(t), name = tree.branch!, ref = `refs/heads/${name}`
+  commit({ 'tracked.txt': 'merged\n' })
+  const tip = git(path, 'rev-parse', 'HEAD'), main = git(repo, 'branch', '--show-current')
+  git(repo, 'merge', '-q', '--no-ff', '-m', 'Merged', name)
+  git(repo, 'worktree', 'remove', path)
+  const archive = () => deleteSessionBranch(repo, { name }, { stateDir: state, isSession: () => true, keepsCommits: true })
+  const listed = () => deleteSessionBranch(repo, { name, tip }, { stateDir: state, isSession: () => true })
+  for (const drop of [archive, listed]) {
+    beforeDeletion(() => { git(repo, 'reset', '-q', '--hard', 'HEAD~1') })
+    await assert.rejects(drop(), new RegExp(`has commits ${main} does not have`))
+    assert.equal(git(repo, 'rev-parse', ref), tip)
+    git(repo, 'merge', '-q', '--no-ff', '-m', 'Merged', name)
+  }
+  // Only its own history has this one, and Archive asks nobody.
+  let made = ''
+  beforeDeletion(() => {
+    made = git(repo, 'commit-tree', `${tip}^{tree}`, '-p', tip, '-m', 'Taken back')
+    git(repo, 'update-ref', ref, made); git(repo, 'update-ref', ref, tip)
+  })
+  await assert.rejects(archive(), (error: Error) => error.message.includes(`still has ${made.slice(0, 10)}`))
+  // Another branch that has it is held as well.
+  git(repo, 'branch', 'spare', made)
+  beforeDeletion(() => { git(repo, 'branch', '-D', 'spare') })
+  await assert.rejects(archive(), (error: Error) => error.message.includes(`still has ${made.slice(0, 10)}`))
+  assert.equal(git(repo, 'rev-parse', ref), tip)
+  git(repo, 'branch', 'spare', made)
+  // One that only went on still has the work: it is decided anew, and the branch goes.
+  beforeDeletion(() => { git(repo, 'commit', '-q', '--allow-empty', '-m', 'Next') })
+  await archive()
+  assert.equal(git(repo, 'branch', '--list', name), '')
 })
 
 test('a branch a rebase or a bisect goes back to is not deleted, nor is an alias', async t => {

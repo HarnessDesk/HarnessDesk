@@ -11,7 +11,7 @@ import { defaultStateDir } from './state.js'
 import { assertAbsolute } from './workspace.js'
 
 import { parsePorcelain } from './porcelain.js'
-import { branchHolds, dropBranch, heldWords } from './branch-removal.js'
+import { branchHolds, dropBranch, heldWords, type BranchGrounds } from './branch-removal.js'
 import { gitCommandsOff, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { assertIgnoredFilesPreserved } from './git-ignored.js'
 import { automaticCheckout, GitWarning, readCheckout, readGit } from './git-read.js'
@@ -25,7 +25,7 @@ import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, worktreeEntryOf, type Chec
 import { cutOffContents, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeContents, type WorktreeLook } from './worktree-contents.js'
 import { worstFirst } from './worktree-output.js'
 import { prepareRemoval } from './worktree-removal.js'
-import { looseCommit, noteWritten, rewritten, shortCommit, trackedFile, unnamedCommits, unnamedOnBranch, type TrackedFile } from './worktree-written.js'
+import { looseCommit, noteWritten, rewritten, shortCommit, trackedFile, unnamedCommits, branchHistories, type RefAt, type TrackedFile } from './worktree-written.js'
 
 export { samePath } from './path-identity.js'
 
@@ -1466,9 +1466,9 @@ const branchTips = async (main: string): Promise<Map<string, string>> => {
   return tips
 }
 
-/** Whether the branch `base` already has the commit `tip`, as `git branch -d` asks before deleting. */
-const containedIn = async (main: string, tip: string, base: string): Promise<boolean> =>
-  git(main, ['merge-base', '--is-ancestor', tip, `refs/heads/${base}`]).then(() => true, (error: unknown) => {
+/** Whether `base`, a branch or the commit it was at, already has the commit `tip`, as `git branch -d` asks before deleting. */
+const containedIn = async (main: string, tip: string, base: string | RefAt): Promise<boolean> =>
+  git(main, ['merge-base', '--is-ancestor', tip, typeof base === 'string' ? `refs/heads/${base}` : base.at]).then(() => true, (error: unknown) => {
     if ((error as { code?: number }).code === 1) return false
     throw error
   })
@@ -1509,8 +1509,9 @@ export const sessionBranchFacts = async (root: string, names: readonly string[],
  * without `force` only when the main checkout's branch already has that
  * commit. `-d` measures against the branch's upstream when it has one; a
  * session branch pushed for review has one, and "merged" here means merged
- * where the work goes, so the check is this one. The ref goes in one
- * compare-and-delete, then its configuration (`dropBranch`).
+ * where the work goes, so the check is this one. The ref goes in one change
+ * that holds all this was decided on, then its configuration (`dropBranch`).
+ * Where that is no longer so, it is decided anew, once.
  */
 export const deleteSessionBranch = async (
   root: string,
@@ -1525,7 +1526,7 @@ export const deleteSessionBranch = async (
   if (!name.startsWith(SESSION_BRANCH_PREFIX) || !options.isSession(name)) {
     throw new Error(`${name} is not a branch a conversation's worktree was cut on, so it is not deleted from here.`)
   }
-  await withGitMutation(main, async () => {
+  const decided = async (): Promise<BranchGrounds & { readonly common: string }> => {
     const listed = await list(main, options.stateDir)
     const holder = listed.find((entry) => entry.branch === name)
     if (holder) throw new Error(`${name} is checked out in ${holder.path}, so it stays.`)
@@ -1533,19 +1534,32 @@ export const deleteSessionBranch = async (
     if (common === null) throw new Error(`Git’s own folder for ${main} could not be read, so ${name} stays.`)
     const hold = (await branchHolds(common)).get(name)
     if (hold) throw new Error(`${name} ${heldWords(hold)}, so it stays.`)
-    const tip = (await branchTips(main)).get(name)
+    const tips = await branchTips(main), tip = tips.get(name)
+    let on: readonly RefAt[] = [], history: ReadonlySet<string> | null = null
     if (tip === undefined) throw new Error(`${name} is already gone.`)
     if (branch.tip !== undefined && tip !== branch.tip) throw new Error(`${name} has moved since the list was read. Look again before deleting it.`)
     if (!options.force) {
       const base = await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
       if (base === null) throw new Error(`The main checkout is not on a branch, so whether ${name} is merged cannot be told. It stays.`)
-      if (!await containedIn(main, tip, base)) throw new Error(`${name} has commits ${base} does not have, so it stays unless you delete it anyway.`)
+      on = [{ ref: `refs/heads/${base}`, at: tips.get(base) ?? '' }]
+      if (!await containedIn(main, tip, on[0]!)) throw new Error(`${name} has commits ${base} does not have, so it stays unless you delete it anyway.`)
     }
     if (options.keepsCommits) {
-      const left = await readCheckout({ folder: main, entry: common }, { timeout: 30_000 }, view => unnamedOnBranch(view, common, name))
-      if (left.length) throw new Error(`Only ${name} still has ${named(left.map(shortCommit))}, so it stays.`)
+      const own = (await readCheckout({ folder: main, entry: common }, { timeout: 30_000 }, view => branchHistories(view, common, [name], on))).get(name)
+      if (!own) throw new Error(`Git has no record of the commits ${name} was at, so it stays.`)
+      if (own.alone.length) throw new Error(`Only ${name} still has ${named(own.alone.map(shortCommit))}, so it stays.`)
+      on = own.on
+      history = own.names
     }
-    await dropBranch(main, common, { name, tip }, await gitCommandsOff(main))
+    return { name, tip, on, history, common }
+  }
+  await withGitMutation(main, async () => {
+    const drop = async (): Promise<unknown> => {
+      const { common, ...grounds } = await decided()
+      return dropBranch(main, common, grounds, await gitCommandsOff(main)).then(() => null, (error: unknown) => error)
+    }
+    const refused = await drop() && await drop()
+    if (refused) throw refused
   })
 }
 
