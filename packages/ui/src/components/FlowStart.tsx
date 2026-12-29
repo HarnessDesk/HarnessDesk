@@ -1058,25 +1058,30 @@ const SAME_RACE = 'Both attempts run the same agent with the same model, so this
 
 type TeamSeatChoice = { readonly value: string; readonly label: string; readonly title?: string; readonly hint?: string; readonly disabled?: string
   /** Out of reach while another Add runs; the running row says so, so it shows no reason. */
-  readonly busy?: boolean }
+  readonly busy?: boolean
+  /** A sentence rather than a name: the closed picker wraps it, so what it ends on is not cut off. */
+  readonly sentence?: boolean }
 
 const TeamSeatPicker = ({ label, title, value, choices, addChoices, disabled, onChange, onOpenChange }: {
   readonly label: string; readonly title?: string; readonly value: string; readonly choices: readonly TeamSeatChoice[]
   readonly addChoices?: { readonly note: string; readonly items: readonly TeamSeatChoice[] }
   readonly disabled?: boolean; readonly onChange: (value: string) => void; readonly onOpenChange?: (open: boolean) => void
-}) => <Popover fullWidth aria-label={label} title={title ?? label} disabled={disabled} focusableWhenDisabled align="left" onOpenChange={onOpenChange}
-  triggerVariant={{ variant: 'outline', size: 'sm' }}
-  label={<><Text role="row" truncate>{choices.find(one => one.value === value)?.label ?? value}</Text><CaretIcon size={13} /></>}>
-  {close => <Menu close={close}>
-    {choices.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled}
-      label={choice.label} hint={choice.hint} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}
-    {!!addChoices?.items.length && <>
-      <MenuNote>{addChoices.note}</MenuNote>
-      {addChoices.items.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled} busy={choice.busy}
-        label={choice.label} onSelect={() => onChange(choice.value)} />)}
-    </>}
-  </Menu>}
-</Popover>
+}) => {
+  const picked = choices.find(one => one.value === value)
+  return <Popover fullWidth aria-label={label} title={title ?? label} disabled={disabled} focusableWhenDisabled align="left" onOpenChange={onOpenChange}
+    triggerVariant={{ variant: 'outline', size: picked?.sentence ? 'wrap' : 'sm' }}
+    label={<><Text role="row" truncate={!picked?.sentence}>{picked?.label ?? value}</Text><CaretIcon size={13} /></>}>
+    {close => <Menu close={close}>
+      {choices.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled}
+        label={choice.label} hint={choice.hint} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}
+      {!!addChoices?.items.length && <>
+        <MenuNote>{addChoices.note}</MenuNote>
+        {addChoices.items.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled} busy={choice.busy}
+          label={choice.label} onSelect={() => onChange(choice.value)} />)}
+      </>}
+    </Menu>}
+  </Popover>
+}
 
 export const TeamSeatControls = ({ flowRole, label, root, start: offered, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, passed, manual, onChange }: {
   readonly flowRole?: string
@@ -1231,12 +1236,12 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, seat, 
           onChange={chooseRuntime} onOpenChange={checkUnknown} />} />
         {effectiveSeat && <>
           <Row layout="aligned-control" title="Model" desc={held && held.model !== defaults?.model ? undefined : defaults?.note ?? undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
-            choices={[{ value: '', label: held ? asNewConversations(modelLabel(held.model)) : defaultNamed(modelLabel(byDefault?.model)) },
+            choices={[{ value: '', ...(held ? { label: asNewConversations(modelLabel(held.model)), sentence: true } : { label: defaultNamed(modelLabel(byDefault?.model)) }) },
               ...(effectiveSeat.model && !models.some(one => one.id === effectiveSeat.model) ? [{ value: effectiveSeat.model, label: effectiveSeat.model }] : []),
               ...listedModels.map(one => ({ value: one.value, label: one.label, hint: (modelNames.get(one.label) ?? 0) > 1 ? one.value : undefined }))]}
             onChange={changeModel} />} />
           {(!!model?.reasoningLevels.length || effectiveSeat.effort || effortDropped) && <Row layout="aligned-control" title="Effort" desc={effortDropped ?? undefined} control={<TeamSeatPicker label={`Effort for ${label}`} disabled={disabled} value={pickedEffort ?? ''}
-            choices={[{ value: '', label: held?.effort ? asNewConversations(heldEffort) : defaultNamed(effortByDefault) },
+            choices={[{ value: '', ...(held?.effort ? { label: asNewConversations(heldEffort), sentence: true } : { label: defaultNamed(effortByDefault) }) },
               ...(pickedEffort && !model?.reasoningLevels.some(one => one.id === pickedEffort) ? [{ value: pickedEffort, label: pickedEffort }] : []),
               ...(model?.reasoningLevels.filter(one => !leavesEffortToAgent(one.label)).map(one => ({ value: one.id, label: one.label })) ?? [])]}
             onChange={value => { setEffortDropped(null); onChange({ ...effectiveSeat, ...(value && held ? { model: held.model } : {}), effort: value || undefined }) }} />} />}

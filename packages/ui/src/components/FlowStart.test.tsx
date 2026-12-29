@@ -367,6 +367,23 @@ it('names what the dry run holds for a role nobody chose a model for, on one lin
   expect(menu).not.toContain('About the strongest.')
 })
 
+it('wraps the held row in a closed picker rather than cutting the name off it (#2979)', async () => {
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
+    runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
+  vi.mocked(theStore.modelsFor).mockResolvedValue([{ id: 'usual', displayName: 'Usual', hidden: false, supportsImages: false, reasoningLevels: [{ id: 'medium', label: 'Medium' }] }])
+  await writes(theStore, held('writer', { model: 'usual', effort: 'medium' }))
+  await openConfiguration('Writes')
+  for (const name of ['Model for Writes', 'Effort for Writes']) {
+    const picker = document.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!
+    // A sentence wraps; only a name is cut (the picker was too narrow for "… · Medium" on one line).
+    expect(picker.querySelector('[data-slot="text"]')!.className).not.toContain('truncate')
+    expect(picker.className).toContain('whitespace-normal')
+  }
+  // A plain name still keeps its one line.
+  const runtime = document.querySelector<HTMLButtonElement>('[aria-label="Runtime for Writes"]')!
+  expect(runtime.querySelector('[data-slot="text"]')!.className).toContain('truncate')
+})
+
 it('calls the default only what the agent starts with where an effort alone is not held (#2979)', async () => {
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
