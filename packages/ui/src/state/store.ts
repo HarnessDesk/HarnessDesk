@@ -7476,11 +7476,10 @@ export class AppStore {
     try {
       const result = await this.transport.request('session/archive', { runtime: owner, sessionId: id, archived: false })
       this.#leftArchive(sessionKey(owner, id))
-      if (result?.warning) this.resultNotice('info', result.warning)
+      if (result?.warning) this.resultNotice('info', result.warning, result.aside ? this.#openFolder(owner, id) : undefined)
       return true
     } catch (error) {
-      const aside = (error as { code?: unknown } | null)?.code === 'worktreeAside'
-      this.resultNotice('error', describe(error), aside ? this.#openFolder(owner, id) : undefined)
+      this.resultNotice('error', describe(error))
       return false
     }
   }
@@ -7505,7 +7504,10 @@ export class AppStore {
 
   async undoRemoveSession(id: SessionId, owner: RuntimeId): Promise<void> {
     this.#bringBack(id, owner)
-    try { await this.transport.request('session/remove', { runtime: owner, sessionId: id, removed: false }) }
+    try {
+      const { warning } = await this.transport.request('session/remove', { runtime: owner, sessionId: id, removed: false })
+      if (warning) this.resultNotice('info', warning)
+    }
     catch (error) {
       this.broughtBackShown([sessionKey(owner, id)])
       this.resultNotice('error', describe(error))

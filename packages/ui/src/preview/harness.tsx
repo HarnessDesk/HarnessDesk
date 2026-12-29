@@ -2548,10 +2548,11 @@ class PreviewStore {
         worktrees: { count: 1, kept: 1, bytes: 3_854_732, unmeasured: 0, computing: false, sizes: [{ path: '/synthetic/worktrees/storefront/review-settings', bytes: 3_854_732 }] } }
       if (method === 'storage/kept') return []
       if (method === 'session/keptWorktreesInUse') return []
-      if (method === 'session/keptWorktreeReview') return {
+      const folderGone = new URLSearchParams(location.search).has('gone')
+      if (method === 'session/keptWorktreeReview') return folderGone ? { modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, usedBy: [], gone: true, stamp: 'gone' } : {
         modified: true, own: ['src/settings.ts', 'notes.txt', '.env'], ownCount: 3, holdsRepository: true, detached: false, usedBy: [], stamp: null,
       }
-      if (method === 'session/worktreePreview') return { changes: {
+      if (method === 'session/worktreePreview') return folderGone ? { changes: { modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0 }, stamp: 'gone', holdsRepository: false, gone: true } : { changes: {
         ...(new URLSearchParams(location.search).has('partly') ? { partlyInGit: { files: ['analysis/run.ipynb'], id: 'preview' } } : {}),
         modified: 1, untracked: 1, unpushedCommits: 2, files: ['src/settings.ts', 'notes.txt'],
         ignored: ['.env', 'build/'], ignoredCount: 2,

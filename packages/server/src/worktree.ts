@@ -20,7 +20,8 @@ import { gitReason, gitSaid } from './git-reason.js'
 import { mergeBack, mergeState } from './merge-back.js'
 import { pathWithin, samePath, worktreePathKey } from './path-identity.js'
 import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, realpath, realpathNativeSync, rm, rmdir, stat } from './plain-fs.js'
-import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, MARK, markIn, worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { WorktreeStaysAway } from './worktree-gone.js'
 import { cutOffContents, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeContents, type WorktreeLook } from './worktree-contents.js'
 import { worstFirst } from './worktree-output.js'
 import { prepareRemoval } from './worktree-removal.js'
@@ -195,26 +196,8 @@ const assertProjectInPlace = (path: string): void => {
   throw new Error(`Nothing was deleted, because the project folder was moved or is gone; if it was moved, running git worktree repair ${JSON.stringify(path)} in it joins them again.`)
 }
 
-/**
- * The file in Git's entry for a worktree that says whose it is: a line for each
- * conversation, none until the first one starts there. It goes where the entry
- * goes (`git worktree move`, a branch switch, a remount) and ends with it, so
- * a later worktree at the same path never inherits it.
- */
-const MARK = 'harnessdesk'
-
 /** The conversations a worktree's mark names, or null when it has no mark. A mark that cannot be read throws. */
 export const worktreeMark = async (path: string): Promise<readonly string[] | null> => markIn((await worktreeEntryOf(path)).entry)
-
-const markIn = async (entry: string): Promise<readonly string[] | null> => {
-  const text = await readFile(join(entry, MARK), 'utf8').catch((error: unknown) => {
-    if ((error as { code?: string }).code === 'ENOENT') return null
-    throw error
-  })
-  const names = text?.split('\n').filter(line => line) ?? null
-  for (const name of names ?? []) JSON.parse(name)
-  return names
-}
 
 /** Adds conversations to a worktree's mark. `fresh` refuses one that has a mark already. */
 export const markWorktree = async (path: string, names: readonly string[], fresh = false): Promise<void> =>
@@ -1592,7 +1575,8 @@ export const restore = async (root: string, path: string, branch: string, stateD
   const free = await isFree(target)
   await personGit(root, ['worktree', 'add', target, branch], timeoutMs).then(() => noteWritten(target), async (error: unknown) => {
     const left = free && !await isComplete(target) ? await leftAfter(root, target) : ''
-    throw new Error(`The worktree could not be put back: ${gitSaid(error)}${left}`, { cause: error })
+    throw new WorktreeStaysAway(`${left ? `a folder with some of its files stands at ${target}, and ` : ''}Git could not make its worktree again: ${gitSaid(error).replace(/\.$/, '')}`,
+      `The worktree could not be put back: ${gitSaid(error)}${left}`, { cause: error })
   })
 }
 
@@ -1628,14 +1612,15 @@ export const clearHalfRestored = async (main: string, path: string): Promise<boo
   const found = await worktreeEntryOf(target).catch(() => null)
   if (!found || !await isUnfinished(found.entry)) return false
   // The Git that writes it can outlive the desk that asked for it.
-  if (Date.now() - (await stat(join(found.entry, 'locked'))).mtimeMs < CHECKOUT_TIMEOUT_MS) throw new Error('The worktree is still being put back. Try again in a few minutes.')
+  if (Date.now() - (await stat(join(found.entry, 'locked'))).mtimeMs < CHECKOUT_TIMEOUT_MS) throw new WorktreeStaysAway('its worktree is still being put back', 'The worktree is still being put back. Try again in a few minutes.')
   if (await lstat(join(found.entry, 'index')).then(() => true, () => false)) {
     await rm(join(found.entry, 'locked'), { force: true })
     return false
   }
   await discardHalfMade(main, target).catch((error: unknown) => {
     if (!(error instanceof WorktreeHeldError)) throw error
-    throw new Error(`The worktree at ${path} was put back only in part, and it stays as it is, because ${whyKept(error.contents)}.`, { cause: error })
+    throw new WorktreeStaysAway(`its worktree at ${path} was put back only in part, and stays as it is because ${whyKept(error.contents)}`,
+      `The worktree at ${path} was put back only in part, and it stays as it is, because ${whyKept(error.contents)}.`, { cause: error })
   })
   return true
 }

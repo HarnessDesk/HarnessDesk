@@ -30,10 +30,11 @@ export const DiscardWorktree = ({ summary, onClose }: { summary: Pick<SessionSum
     finally { setBusy(false) }
   }
   const changes = preview?.changes, commit = preview?.commit, lost = commit && !commit.on
-  return <ConfirmDialog title="Discard worktree?" confirmLabel="Discard worktree" busyLabel="Discarding…"
-    tone="destructive" busy={busy} pending={!preview || !!lost} onConfirm={() => void discard()} onCancel={onClose}>
+  return <ConfirmDialog title="Discard worktree?" confirmLabel={preview?.gone ? 'Clear' : 'Discard worktree'} busyLabel={preview?.gone ? 'Clearing…' : 'Discarding…'}
+    tone={preview?.gone ? 'default' : 'destructive'} busy={busy} pending={!preview || !!lost} onConfirm={() => void discard()} onCancel={onClose}>
     <p><Text as="span" role="subject"><MiddleTruncate>{summary.worktree?.path ?? ''}</MiddleTruncate></Text><br />
-      The folder and its uncommitted and ignored content go. {!preview || lost ? '' : commit ? `${staysOn(commit)} ` : 'The branch is kept. '}There is no undo.</p>
+      {preview?.gone ? `Its folder is gone already. This takes the worktree off the list. ${commit ? staysOn(commit) : 'The branch is kept.'}`
+        : <>The folder and its uncommitted and ignored content go. {!preview || lost ? '' : commit ? `${staysOn(commit)} ` : 'The branch is kept. '}There is no undo.</>}</p>
     {error && <Note tone="bad">{error}</Note>}
     {error && !preview && <Button variant="outline" size="sm" onClick={() => {
       setError(null)

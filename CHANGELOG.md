@@ -9,6 +9,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 - **Restart to Update says that it is working.** After the press macOS unpacks the new version, for minutes, with nothing on screen, so the press looked dead. The sidebar, the application menu and Settings now read **Updating, restarts by itself**, and a second press does nothing. Quitting while it unpacks asks about working chats like any quit, and nothing restarts after it. If the install fails, or no restart comes in ten minutes, the offer comes back with the reason and the next press tries again.
 - **A file that Git has only in part no longer blocks a worktree.** Results that a filter keeps out of a notebook's commits, or other line ends, made **Bring it back** and **Remove** refuse with "Commit or stash them", which cannot be done. The question now names the file beforehand, "Git has run.ipynb, but not all that is in it", and its button is the yes to that. It covers only the files it named: when another one comes, it asks again.
+- **A conversation comes back even when its worktree's folder is gone.** With the folder deleted in the Finder, **Restore** and **Recreate worktree** failed. They now make the worktree again from its branch. When that cannot be, such as after **Bring it back** or with the disk unplugged, the conversation opens in the main checkout and says why. In Settings › Archive a kept worktree without a folder says **Folder is gone**, and **Clear** takes it off the list; its branch is kept.
 
 ## 0.8.0-beta.7 — 2026-12-27
 

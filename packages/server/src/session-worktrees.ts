@@ -16,6 +16,7 @@ import type { RunsHere } from './still-running.js'
 import { access, lstat, realpath, stat } from './plain-fs.js'
 import { worstFirst } from './worktree-output.js'
 import { HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { forgetGoneWorktree, goneWorktree, WorktreeStaysAway } from './worktree-gone.js'
 import { assertNoOtherDisk } from './worktree-mounts.js'
 import { putBackAside, setAsideOf, WorktreeAsideError } from './worktree-removal.js'
 
@@ -48,6 +49,19 @@ const assertSameCommit = (told: WorktreeCommit | null, now: WorktreeCommit): voi
   if (!isDeepStrictEqual(told, now)) throw new Error(`The commit ${now.id} of the worktree is on ${now.tag ? 'the tag ' : ''}${now.on} now. Review it again.`)
 }
 
+/** The stamp of a kept worktree whose folder is gone. It is good for nothing else: a folder that is there never has it. */
+const GONE = 'gone'
+const NOTHING: WorktreeChanges = { files: [], modified: 0, untracked: 0, unpushedCommits: 0, ignored: [], ignoredCount: 0 }
+
+/** What a program says to a program: a failed read of the disk, or Git's own exit. */
+const isRaw = (error: unknown): boolean => !(error instanceof Error) || typeof (error as { code?: unknown }).code === 'string' || 'cmd' in error
+const plainly = (error: unknown): never => {
+  if (!isRaw(error)) throw error
+  throw new Error('The worktree could not be read. Look at its folder, then try again.', { cause: error })
+}
+/** What an answer about a return says: where the conversation opens, and in one sentence why that is not its worktree. */
+interface Return { readonly cwd?: string; readonly warning?: string; readonly aside?: string }
+
 /** A conversation, as a worktree's mark names it. */
 const nameOf = (row: { runtime: RuntimeId; id: SessionId }): string => JSON.stringify([row.runtime, row.id])
 
@@ -57,6 +71,8 @@ export class SessionWorktrees {
   #tail: Promise<unknown> = Promise.resolve()
   #alone: Promise<unknown> = Promise.resolve()
   readonly #previews = new Map<string, { path: string; inventory: string; commits: string; partlyInGit: string | undefined; commit: WorktreeCommit | null; stamp: string }>()
+  /** Why a conversation opens in the main checkout, as its return said it, for as long as the desk runs. */
+  readonly #inMain = new Map<string, string>()
   readonly #looks = atMost(AT_ONCE)
   readonly #discards = atMost(AT_ONCE)
   readonly #discarding = new Map<string, Promise<void>>()
@@ -278,7 +294,7 @@ export class SessionWorktrees {
     return this.#serial(async () => {
       await this.#remember(runtime, id).catch(() => {})
       const record = this.index.worktree(runtime, id)
-      if (!record || record.state === 'removed' || await setAsideOf(record.path)) return
+      if (!record || record.state === 'removed' || this.#stillKept(record) || await setAsideOf(record.path)) return
       if (!await access(record.path).then(() => true, () => false)) this.index.worktreeState(record.path, 'removed')
     })
   }
@@ -301,6 +317,7 @@ export class SessionWorktrees {
       // Remove): nothing is left to keep, and the branch is, so it is in the
       // state Archive itself would leave, and a return puts it back.
       if (!await access(record.path).then(() => true, () => false)) {
+        if (this.#stillKept(record)) return {}
         this.index.worktreeState(record.path, 'removed')
         // A conversation still open on this worktree keeps its branch, and
         // with it the way back (Recreate), however merged it is.
@@ -523,12 +540,22 @@ export class SessionWorktrees {
     } }
   }
 
-  prepare(runtime: RuntimeId, id: SessionId, check: () => void = () => {}, reopen?: { cwd?: string }): Promise<{ cwd?: string; warning?: string }> {
+  prepare(runtime: RuntimeId, id: SessionId, check: () => void = () => {}, reopen?: { cwd?: string }): Promise<Return> {
     return this.#serial(async () => {
       check()
       const record = this.index.worktree(runtime, id)
       if (!record) return {}
-      if (record.state === 'removed') return this.#putBack(runtime, id, record, check)
+      // It goes on where it is. Only Restore looks for its worktree again: a chat at work is not moved by being opened.
+      if (this.#opensInMain(record) && (record.state === 'removed' || !await this.#hasManagedCheckout(record).catch(() => false))) {
+        const warning = this.#inMain.get(nameOf(record)) ?? await this.#noneToMake(record).catch(() => null)
+        check()
+        return { cwd: record.root, ...(warning ? { warning } : {}) }
+      }
+      if (record.state === 'removed') {
+        const back = await this.#comeBack(record, check)
+        if (reopen && !back.cwd) throw new Error(back.warning)
+        return back
+      }
       // It never opens in what else stands there, and says so instead of opening.
       await putBackAside(record.path)
       check()
@@ -563,6 +590,67 @@ export class SessionWorktrees {
     })
   }
 
+  /**
+   * Restore, and Undo after a removal: the conversation comes back whatever
+   * became of its worktree. One that cannot be put back stays as it is, with
+   * Git's entry for it, and the conversation opens in the main checkout.
+   */
+  comeBack(runtime: RuntimeId, id: SessionId, check: () => void = () => {}): Promise<Return> {
+    return this.#serial(async () => {
+      check()
+      const record = this.index.worktree(runtime, id)
+      return record ? this.#comeBack(record, check) : {}
+    })
+  }
+
+  async #comeBack(record: SessionWorktreeRecord, check: () => void): Promise<Return> {
+    const { runtime, id } = record, test = this.test(runtime, id)
+    try {
+      if (record.state !== 'removed') {
+        await putBackAside(record.path)
+        check()
+        if (!this.#opensInMain(record) && await access(record.path).then(() => true, () => false)) {
+          if (test) await this.verifyTest(test, record.path)
+          check()
+          return test ? { cwd: test.path } : {}
+        }
+      }
+      return await this.#putBack(runtime, id, record, check)
+    } catch (error) {
+      check()
+      const aside = error instanceof WorktreeAsideError ? { aside: error.folder } : {}
+      const because = error instanceof WorktreeStaysAway ? error.because : error instanceof WorktreeAsideError ? `the files of its worktree are in ${error.folder}`
+        : 'its worktree could not be read'
+      const settled = 'archive and restore it once that is settled to get its worktree back.'
+      // A test belongs to its commit and never opens anywhere else. Nor is there a main checkout while the project is away.
+      if (!test && await this.#locate(runtime, id, record.root, check).then(() => true, () => false)) {
+        const warning = `This conversation opens in the main checkout, because ${because}; ${settled}`
+        this.#inMain.set(nameOf(record), warning)
+        return { cwd: record.root, warning, ...aside }
+      }
+      check()
+      return { warning: `This conversation is back without its worktree, because ${because}; ${settled}`, ...aside }
+    }
+  }
+
+  /** Its conversation came back without it. It may only be out of reach, so it stays on the list of the kept, where Clear takes one off that is gone. */
+  #stillKept(record: SessionWorktreeRecord): boolean {
+    return record.state === 'kept' && this.#opensInMain(record)
+  }
+
+  #opensInMain(record: SessionWorktreeRecord): boolean {
+    const cwd = this.index.get(record.runtime, record.id)?.cwd
+    return !!cwd && samePath(cwd, record.root) && !this.test(record.runtime, record.id)
+  }
+
+  /** Why no worktree is to be made for it and the main checkout is its place: its branch is gone, or is checked out there. */
+  async #noneToMake({ root, branch }: SessionWorktreeRecord): Promise<string | null> {
+    if (!branch || !await branchExists(root, branch)) return `The worktree ${branch ? 'branch is gone' : 'had no branch'}; this conversation opens in the main checkout.`
+    const holder = (await list(root, this.stateDir)).find(tree => tree.branch === branch)
+    if (holder && !holder.isMain) throw new WorktreeStaysAway(`its branch ${branch} is checked out in ${holder.path}`)
+    return holder ? `Its branch ${branch} is checked out in the main checkout, so this conversation opens there.` : null
+  }
+
   async #hasManagedCheckout(record: SessionWorktreeRecord, expectedBranch?: string | null): Promise<boolean> {
     const target = await worktreeEntryPath(record.path)
     const registered = (await list(record.root, this.stateDir)).some(tree =>
@@ -580,7 +668,8 @@ export class SessionWorktrees {
    * stayed (History › Worktrees › Remove): the same put-back an unarchive
    * makes, from the branch git kept, at the same path. Never automatic — a
    * read or a reopen leaves a hand removal alone — and refused, rather than
-   * opened in the main checkout, when there is nothing to put back from.
+   * opened in the main checkout, when there is nothing to put back from. After
+   * Bring it back the main checkout has the branch, and it opens there.
    */
   recreate(runtime: RuntimeId, id: SessionId, check: () => void = () => {}): Promise<{ cwd: string }> {
     return this.#serial(async () => {
@@ -598,22 +687,22 @@ export class SessionWorktrees {
           : 'The worktree had no branch, so it cannot be recreated. Open a copy in another folder instead.')
       }
       check()
-      const restored = await this.#putBack(runtime, id, record, check)
-      if (!restored.cwd || restored.warning) throw new Error(restored.warning ?? 'The worktree could not be recreated.')
-      return { cwd: restored.cwd }
+      return { cwd: (await this.#putBack(runtime, id, record, check).catch(plainly)).cwd }
     })
   }
 
   /** Recreates a removed managed worktree from its retained branch; shared by every return path. */
-  async #putBack(runtime: RuntimeId, id: SessionId, record: SessionWorktreeRecord, check: () => void): Promise<{ cwd?: string; warning?: string }> {
+  async #putBack(runtime: RuntimeId, id: SessionId, record: SessionWorktreeRecord, check: () => void): Promise<{ readonly cwd: string; readonly warning?: string }> {
     const test = this.test(runtime, id)
     const exists = await access(record.path).then(() => true, () => false) && (!!test || !await clearHalfRestored(record.root, record.path))
     check()
     if (exists) {
       if (test) await this.verifyTest(test, record.path)
-      const matches = await this.#hasManagedCheckout(record, record.branch)
+      // One that was only out of reach may be on another branch by now, and says itself whose it is.
+      const matches = record.state === 'removed' ? await this.#hasManagedCheckout(record, record.branch)
+        : await this.#hasManagedCheckout(record) && await assertOwnWorktree(record.path, this.#claim(record)).then(() => true, () => false)
       check()
-      if (!matches) throw new Error('The managed worktree path is occupied. Review it before reopening.')
+      if (!matches) throw new WorktreeStaysAway(`something else stands at ${record.path}`, 'The managed worktree path is occupied. Review it before reopening.')
     } else if (test) {
       if (!samePath(record.path, test.path)) throw new Error('The test checkout path changed.')
       await createDetached(record.root, { name: 'test', at: test.hash, stateDir: this.stateDir, restorePath: test.path })
@@ -621,13 +710,19 @@ export class SessionWorktrees {
       if (!identity) throw new Error('The restored test checkout identity could not be verified.')
       this.index.restoredTest(runtime, id, identity)
       check()
-    } else if (!record.branch || !await branchExists(record.root, record.branch)) {
-      check()
-      await this.#locate(runtime, id, record.root, check)
-      return { cwd: record.root, warning: `The worktree ${record.branch ? 'branch is gone' : 'had no branch'}; this conversation opens in the main checkout.` }
     } else {
+      // Git makes nothing at a path it still has an entry for, nor gives the branch of one to another.
+      if (!await forgetGoneWorktree(record.path, this.#claim(record), { toPutBack: true, ready: check })) throw new WorktreeStaysAway(`something else stands at ${record.path}`)
       check()
-      await restore(record.root, record.path, record.branch, this.stateDir)
+      const warning = await this.#noneToMake(record)
+      check()
+      if (warning) {
+        await this.#locate(runtime, id, record.root, check)
+        this.index.rememberWorktree({ ...record, state: 'removed' })
+        this.#inMain.set(nameOf(record), warning)
+        return { cwd: record.root, warning }
+      }
+      await restore(record.root, record.path, record.branch!, this.stateDir)
       check()
     }
     const old = this.index.get(runtime, id)?.cwd ?? record.path
@@ -644,6 +739,7 @@ export class SessionWorktrees {
     }
     for (const row of this.index.worktreesAt(record.path)) if (names.includes(nameOf(row))) this.index.rememberWorktree({ ...row, state: 'present' })
     await this.#locate(runtime, id, cwd, check)
+    this.#inMain.delete(nameOf(record))
     return { cwd }
   }
 
@@ -660,7 +756,7 @@ export class SessionWorktrees {
   }
 
   preview(runtime: RuntimeId, id: SessionId): Promise<HostResult<'session/worktreePreview'>> {
-    return this.#serial(() => this.#preview(this.#kept(runtime, id)))
+    return this.#serial(() => this.#preview(this.#kept(runtime, id))).catch(plainly)
   }
 
   /** Archived, removed or deleted since, and of any agent: what says that it is in use is asked of the folder. */
@@ -777,7 +873,7 @@ export class SessionWorktrees {
     // Asked at every visit, not kept with the reading: another worktree can be put at its path since.
     await assertOwnWorktree(record.path, this.#folderClaim(record))
     // Asked again means looked again. Nothing read before is answered with.
-    const facts = await this.#looks(async () => this.#archiveFacts(await this.#archiveEntry(record)))
+    const facts = await this.#goneFacts(record) ?? await this.#looks(async () => this.#archiveFacts(await this.#archiveEntry(record)))
     if (!samePath(this.#keptRecord(runtime, id).path, record.path)) throw new Error('The worktree changed. Review it again.')
     const folder = canonicalPath(record.path), open = (): boolean => this.running(folder).some(({ kind }) => kind === 'terminal')
     const idle = open() && await this.terminals.idle(folder)
@@ -785,6 +881,33 @@ export class SessionWorktrees {
     // Such a terminal is nothing at work, but the folder does not go under it unasked.
     if (!usedBy.length && open()) return { ...facts, usedBy, terminal: { goes: facts.stamp !== null && this.terminals.closingTakesFolder() }, stamp: null }
     return { ...facts, usedBy, stamp: usedBy.length ? null : facts.stamp }
+  }
+
+  /** What the review says of one whose folder is not there, or null while something is. */
+  async #goneFacts(record: SessionWorktreeRecord): Promise<Omit<HostResult<'session/keptWorktreeReview'>, 'usedBy'> | null> {
+    const facts = { modified: false, own: [] as readonly string[], ownCount: 0, holdsRepository: false, detached: false, stamp: null }
+    try {
+      const gone = await goneWorktree(record.path, this.#folderClaim(record))
+      if (!gone) return null
+      const { commit, commits } = gone
+      // The commit it was at is said by itself, as for any other.
+      const own = commits.filter(id => commit?.on || id !== commit?.id).map(id => `commit ${id}`)
+      return { ...facts, gone: true as const, own: own.slice(0, OWN_SHOWN), ownCount: own.length, detached: !!commit, ...(commit ? { commit } : {}), stamp: commits.length ? null : GONE }
+    } catch (error) {
+      if (!(error instanceof WorktreeStaysAway)) throw error
+      return { ...facts, unread: error.because }
+    }
+  }
+
+  /** Takes one whose folder is gone off the list, with Git's entry for it and nothing else. False while something stands there. */
+  async #forgetGone(record: SessionWorktreeRecord): Promise<boolean> {
+    const { ownedBy, assertUnused } = this.#asFolder(record)
+    const went = await forgetGoneWorktree(record.path, ownedBy, { ready: () => {
+      if (!samePath(this.#keptRecord(record.runtime, record.id).path, record.path)) throw new Error('The worktree changed.')
+      assertUnused(record.path)
+    } }).catch((error: unknown) => { throw error instanceof WorktreeStaysAway ? new Error(`The worktree stays in the list, because ${error.because}.`, { cause: error }) : error })
+    if (went) this.index.worktreeState(record.path, 'removed')
+    return went
   }
 
   discardIgnored(runtime: RuntimeId, id: SessionId, stamp: string): Promise<void> {
@@ -796,6 +919,7 @@ export class SessionWorktrees {
       if (now?.state === 'removed' && !await access(now.path).then(() => true, () => false)) return
       const record = this.#keptRecord(runtime, id)
       this.#assertUnused(record.path)
+      if (await this.#forgetGone(record)) return
       const { ownedBy, assertUnused } = this.#asFolder(record)
       let commit: WorktreeCommit | null = null
       const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, keepDetached: true, onlyOutput: true, ownedBy,
@@ -810,7 +934,7 @@ export class SessionWorktrees {
         },
       })
       this.index.worktreeState(record.path, 'removed', removed.branch)
-    })
+    }).catch(plainly)
   }
 
   discardStatus(runtime: RuntimeId, id: SessionId, path: string): Promise<HostResult<'session/discardWorktreeStatus'>> {
@@ -824,6 +948,13 @@ export class SessionWorktrees {
 
   async #preview(record: SessionWorktreeRecord): Promise<HostResult<'session/worktreePreview'>> {
     await assertOwnWorktree(record.path, this.#claim(record))
+    const gone = await this.#goneFacts(record)
+    if (gone) {
+      if (!gone.stamp) throw new Error(`The worktree stays in the list, because ${gone.unread ?? `only Git’s record of it has ${[...gone.own, ...gone.commit && !gone.commit.on ? [`commit ${gone.commit.id}`] : []].join(', ')}`}.`)
+      const stamp = randomUUID()
+      this.#previews.set(JSON.stringify([record.runtime, record.id]), { path: record.path, inventory: GONE, commits: '', partlyInGit: undefined, commit: null, stamp })
+      return { changes: NOTHING, stamp, holdsRepository: false, gone: true, ...(gone.commit ? { commit: gone.commit } : {}) }
+    }
     await assertNoOtherDisk(record.path)
     // One reading for the question and its stamp: what the list names, files inside submodules
     // included, is what the discard is held to. A save after it no longer matches the stamp.
@@ -843,6 +974,7 @@ export class SessionWorktrees {
       const approved = this.#previews.get(key)
       if (!approved || approved.stamp !== stamp || !samePath(approved.path, record.path)) throw new Error('Review the worktree before discarding it.')
       this.#previews.delete(key)
+      if (await this.#forgetGone(record)) return { discarded: true }
       if (approved.inventory !== (await inventory(record.path, { exactIgnored: true })).stateId || approved.commits !== await commitsShown(await worktreeEntryOf(record.path))
         || !isDeepStrictEqual(approved.commit, await looseCommitAt(await worktreeEntryOf(record.path)))
         || (await partlyInGitAt(await worktreeEntryOf(record.path)))?.id !== approved.partlyInGit) {
@@ -858,6 +990,6 @@ export class SessionWorktrees {
         assertUnused: target => { this.#assertUnused(this.#kept(runtime, id).path, target) } })
       this.index.worktreeState(record.path, 'removed', removed.branch)
       return { discarded: true }
-    })
+    }).catch(plainly)
   }
 }

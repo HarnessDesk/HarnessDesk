@@ -117,9 +117,12 @@ test('Undo keeps a folder that a cut-off put-back left and the person has worked
     await writeFile(locked, 'initializing'); await utimes(locked, past, past)
     if (!repaired) await rm(join(entry, 'index'))
     await writeFile(join(tree.path, 'tracked.txt'), 'an afternoon of work\n'); await writeFile(join(tree.path, 'notes.md'), 'mine')
-    const answer = host.call('session/archive', { ...pointer, archived: false })
-    if (repaired) await answer
-    else await assert.rejects(answer, /was put back only in part, and it stays as it is, because it has changes that are not committed: notes\.md and tracked\.txt\./)
+    const answer = await host.call('session/archive', { ...pointer, archived: false })
+    if (repaired) assert.equal(answer, null)
+    else {
+      assert.match(answer?.warning ?? '', /opens in the main checkout, because .* was put back only in part, and stays as it is because it has changes that are not committed: notes\.md and tracked\.txt; /)
+      assert.equal((await host.call('session/read', pointer)).cwd, repo)
+    }
     assert.equal(await readFile(join(tree.path, 'tracked.txt'), 'utf8'), 'an afternoon of work\n')
     assert.equal(await readFile(join(tree.path, 'notes.md'), 'utf8'), 'mine')
   })

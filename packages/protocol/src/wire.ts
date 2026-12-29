@@ -802,6 +802,8 @@ export interface SessionWorktreePreview {
   readonly changes: WorktreeChanges
   readonly stamp: string
   readonly holdsRepository: boolean
+  /** Its folder is gone already. To discard it only takes it off the list. */
+  readonly gone?: true
 }
 
 /**
@@ -2391,6 +2393,8 @@ export interface HostMethods {
       readonly otherDisk?: true
       /** Where the folder stands instead, when it could not be put back at its own path. */
       readonly aside?: string
+      /** Its folder is gone. `own` names the commits only Git's record of it has; without any, its stamp takes it off the list. */
+      readonly gone?: true
       readonly holdsRepository: boolean
       readonly detached: boolean
       /** With `detached`. */
@@ -2421,7 +2425,7 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: null
   }
-  /** Discards one the batch may take. One that is gone already is answered as done. */
+  /** Discards one the batch may take, or takes one whose folder is gone off the list. One that is off it already is answered as done. */
   'session/discardIgnoredWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
     result: null
@@ -2436,8 +2440,9 @@ export interface HostMethods {
    * conversation stayed — History › Worktrees › Remove, or a merged
    * worktree's Remove — from the branch git kept, at the same path. Only on
    * the person's word: reading or reopening such a conversation does not
-   * recreate it. Refused, in words, when the worktree is still there or its
-   * branch is gone, and while the conversation is working.
+   * recreate it. After Bring it back the main checkout has the branch, and
+   * `cwd` is the main checkout. Refused, in words, when the worktree is still
+   * there or its branch is gone, and while the conversation is working.
    */
   'session/restoreWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }

@@ -977,8 +977,9 @@ characters of Git's progress.
   the way of a folder that stays. Then all the work is under our name for it, while
   Archive said it was kept, the list called it no worktree of this conversation, and
   Restore opened the program's empty folder and reported success. Now the notice, the row
-  in Archive, Storage and every start name the folder and open it, Restore refuses until
-  the place is free and then puts it back first, and Git's entry stays locked.
+  in Archive, Storage and every start name the folder and open it, Restore brings the
+  conversation back without it until the place is free and then puts it back first, and Git's
+  entry stays locked.
 - **What was cut off is settled at the next start**, before anything looks at
   these folders. Only a folder with the second name was judged, so only that one
   is ever deleted, and only when its entry is gone. Every other gets its own
@@ -2137,6 +2138,39 @@ only a filter's own program could tell about goes as Git lets it, as before.
 
 **The rule:** a refusal says what a person can do about it, and a yes covers what
 it named and nothing that came later.
+
+## A worktree deleted in the Finder: one entry goes, and the conversation always comes back — 2026-12-28
+
+Every test removed the worktree with `git worktree remove`, and people delete
+folders. Git then still has its entry, makes nothing at that path and gives the
+branch to nobody, so Recreate and Restore failed in Git's words, the conversation
+stayed in the archive, and a kept worktree could never be cleared off the list.
+
+- **Only that worktree's entry goes** (`worktree-gone.ts`). `git worktree prune`
+  drops the entry of every folder that is out of reach at that moment, and a disk
+  that is not plugged in looks the same to it. `git worktree remove` would delete a
+  folder that comes back out of the Trash in between. So the entry is renamed out of
+  Git's list in one step, which can be taken back, and then deleted.
+- **Only when the folder is seen to be gone.** The folder it was in has to be there
+  and readable, nothing of ours has it set aside, the entry is not locked, and its mark names
+  the conversation. A missing parent folder counts as a disk that is away.
+- **Nothing goes with the entry.** A commit that only the entry names, as after work
+  on no branch, keeps it, and is named. This is the rule for every other removal.
+- **Restore never leaves a conversation in the archive because of its worktree.** What
+  cannot be put back is left as it is, and the conversation opens in the main checkout, as
+  it did for a branch that is gone. The same goes for a branch the main checkout has
+  after Bring it back. A test is the exception: it belongs to its commit, so it comes
+  back into the list and does not open elsewhere.
+- **Only Restore looks for the worktree again.** A conversation at work in the main
+  checkout that moved back by itself once the disk was there would change folders under
+  its agent.
+
+A project folder that was moved is left as it was: the conversation comes back and
+names the old place. To follow the project would mean to rewrite what is recorded for
+every conversation in it.
+
+**The rule:** what is out of reach is not gone, and a conversation is worth more than
+its folder.
 
 ## The sidebar reads the desk's conversation index
 

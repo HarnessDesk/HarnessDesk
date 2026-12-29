@@ -605,7 +605,7 @@ process.exit(require('node:child_process').spawnSync(${JSON.stringify(real)}, ar
   assert.equal(await exists(home), true)
 })
 
-test('a worktree whose folder could not be put back is told where it stands, opens there, and Restore does not pretend', async t => {
+test('a worktree whose folder could not be put back is told where it stands, opens there, and Restore brings the chat back without it', async t => {
   const { host, hosts, desk, repo, open, state } = await fixture(t), { tree, chat } = await open('Task', PACKAGES), home = dirname(tree.path)
   const revealed: string[] = [], readdirNow = fsPromises.readdir as unknown as (...args: unknown[]) => Promise<unknown>
   let made = false
@@ -631,9 +631,12 @@ test('a worktree whose folder could not be put back is told where it stands, ope
   assert.deepEqual(await host.call('session/worktreesAside', {}), [{ ...chat, title: row!.title, path: tree.path, folder }])
   await assert.rejects(host.call('session/revealWorktree', chat), /needs the desktop app/)
 
-  const refused = await host.call('session/archive', { ...chat, archived: false }).then(() => '', (error: Error) => error.message)
-  assert.ok(refused.includes(folder) && refused.includes(tree.path), refused)
-  assert.equal((await host.call('session/index', { archived: 'only' })).data.some(row => row.id === chat.sessionId), true, 'it is still in the archive')
+  const back = await host.call('session/archive', { ...chat, archived: false })
+  assert.equal(back?.aside, folder)
+  assert.ok(back!.warning!.startsWith('This conversation opens in the main checkout, because ') && back!.warning!.includes(folder), back!.warning!)
+  assert.equal((await host.call('session/index', { archived: 'only' })).data.some(row => row.id === chat.sessionId), false)
+  assert.equal((await host.call('session/read', chat)).cwd, repo)
+  assert.deepEqual((await host.call('storage/kept', {})).map(row => row.path), [tree.path], 'its files are still on the list')
 
   // The next start says it again, and shows the folder where it is.
   await host.dispose()

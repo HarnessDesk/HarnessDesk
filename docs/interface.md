@@ -1338,9 +1338,13 @@ and no other conversation is recorded there. A switched branch or a restored
 folder makes no difference. If it cannot be shown, nothing is deleted and the
 message points to Remove in History's worktree list; after the project folder
 was moved, it points to Git's worktree repair, which joins the two again.
-Returning to the conversation puts the worktree back from its branch; if the
-branch is gone, it opens in the main checkout and says so. A return that is cut
-off leaves nothing half there, says why in one sentence and can be tried again.
+Returning to the conversation puts the worktree back from its branch, also when
+its folder was deleted in the Finder. Restore always brings the conversation
+back. When its worktree cannot come along, it opens in the main checkout and says why
+in one sentence, over the conversation too: the branch is gone, the main checkout is on
+it after Bring it back, the disk is not there, Git has the worktree locked. It stays in
+the main checkout until you archive and restore it again. A put-back that is cut
+off leaves nothing half there and can be tried again.
 When the computer went down in the middle, the next return clears what was left
 first. If somebody has put something in that folder since, it stays, and the
 message names what is in it.
@@ -1358,8 +1362,14 @@ or puts the folder back.
 When something else has taken its place meanwhile, such as a folder a program
 made again, the notice names where the folder with your files is, with **Open
 folder**. Its row in Archive and in Storage says **Could not be put back** and
-opens it too, and so does a notice after the next start. Restore is refused with
-the same words until the place is free, and then puts the folder back first.
+opens it too, and so does a notice after the next start. Until the place is free,
+Restore opens the conversation in the main checkout; after that it puts the folder back first.
+
+A kept worktree whose folder was deleted without Git says **Folder is gone**, and
+**Clear** takes it off the list. That drops Git's entry for this one worktree and
+nothing else; the branch is kept. While a commit is named nowhere but in that entry, the
+row names it and Clear waits until you put a branch on it. When the folder may only be
+out of reach (its disk, a folder that cannot be read, a lock), the row says that and stays.
 
 A file that Git calls clean is still named when a checkout would write it another
 way, such as a notebook whose results a filter keeps out of the commits. So is a
@@ -1394,7 +1404,8 @@ while its conversation stays is different: opening the conversation does not
 undo that removal. The conversation stays under the project it came from, and
 while its branch is recorded it offers **Recreate worktree** in place of the
 composer. Recreate puts the worktree back from the branch, the same way
-Unarchive does, and the conversation carries on there; if the branch was
+Unarchive does, and the conversation carries on there. After Bring it back the main
+checkout has the branch, so it carries on in the main checkout and says so. If the branch was
 deleted outside the app, it says so in words and the copy and Archive stay.
 Archiving it instead records the worktree as removed, so a later Unarchive
 recreates it.

@@ -259,7 +259,7 @@ export const archiveConversation = async (ctx: HostContext, params: HostParams<'
   check()
   const remembered = await ctx.sessionWorktrees.remember(runtime.info.id, id, true, check).then(() => true, () => false)
   check()
-  const restored = params.archived ? {} : await ctx.sessionWorktrees.prepare(runtime.info.id, id, check)
+  const restored = params.archived ? {} : await ctx.sessionWorktrees.comeBack(runtime.info.id, id, check)
   check()
   // Archive removed the worktree, and the archive listing measured its folder
   // as gone. Measure the restored folder before the row returns, or the
@@ -274,7 +274,7 @@ export const archiveConversation = async (ctx: HostContext, params: HostParams<'
   check()
   ctx.sessionIndex.setArchived(runtime.info.id, id, params.archived)
   if (params.archived) return settleArchived(ctx, runtime.info.id, id, !remembered)
-  return restored.warning ? { warning: restored.warning } : null
+  return restored.warning ? { warning: restored.warning, ...(restored.aside ? { aside: restored.aside } : {}) } : null
 }
 
 /** What goes on in an archived conversation that nobody sees any more. */
@@ -829,8 +829,9 @@ export const sessionMethods = {
     const id = makeSessionId(params.sessionId)
     if (params.removed) return (await removeConversation(ctx, { runtime: runtime.info.id, sessionId: id }))!
     const result = ctx.sessionIndex.setRemoved(runtime.info.id, id, false)
-    await ctx.sessionWorktrees.prepare(runtime.info.id, id)
-    return result
+    const { cwd, warning } = await ctx.sessionWorktrees.comeBack(runtime.info.id, id)
+    if (cwd) await ctx.sessionIndex.refreshMissingFolder(cwd, params.runtime, id)
+    return { ...result, ...(warning ? { warning } : {}) }
   },
 
   'session/delete': async (ctx, params) => {
