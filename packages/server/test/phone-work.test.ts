@@ -1193,6 +1193,36 @@ test('a request names what it is about, or is answered on the desk', () => {
   assert.deepEqual(lines('Allow the page?', facts(['Page', 'https://example.com/a', 'https://example.com/a?b=1'])), [['Allow the page?', 'Page: https://example.com/a', '(cut short: review it on the desk)'], false])
   assert.equal(ask('Needs more room', { filesystem: Array.from({ length: 40 }, (_, at) => `/opt/tools/${at}`) }).readable, false)
   assert.deepEqual(lines('List files', { cwd: `${HOME}/other` }), [['List files', 'Folder: ~/other'], true])
+  // Allow never stands beside something the card does not say.
+  for (const [summary, over] of [
+    ['Read', {}], ['files__read', {}], ['Read ...', {}], ['Read src/\u2026/a.ts', {}], ['Read src/.../a.ts', {}], ['Read a file', facts(['Path', ''])], ['Read a file', facts(['Path', ' '])], ['Read', { cwd: `${HOME}/other` }], ['Needs more room', { filesystem: [''] }],
+  ] as [string, Partial<Extract<Approval, { type: 'permission' }>>][]) assert.deepEqual([ask(summary, over).readable, /\(cut short: review it on the desk\)$/.test(ask(summary, over).turn.command)], [false, true], JSON.stringify([summary, over]))
+  assert.equal(ask('Read', facts(['Path', 'src/a.ts'])).readable, true)
+  assert.equal(ask('Continue?', { asks: 'plan' }).readable, true)
+  // Nor beside a text that can read as another one: what nobody sees is shown by its number.
+  const cut = '\n(cut short: review it on the desk)'
+  for (const [summary, shown] of [
+    ['Read /etc/passwd\rRead src/a.ts', 'Read /etc/passwd\u2039U+000D\u203aRead src/a.ts'], ['Read src/a\u200b.ts', 'Read src/a\u2039U+200B\u203a.ts'], ['Read src/\u202est.a', 'Read src/\u2039U+202E\u203ast.a'], ['Read \u2066src/a.ts\u2069', 'Read \u2039U+2066\u203asrc/a.ts\u2039U+2069\u203a'],
+    ['Read src/a.ts\u001b[2K', 'Read src/a.ts\u2039U+001B\u203a[2K'], ['Read a.ts\nNetwork: none\nFolder: ./src', 'Read a.ts\u2039U+000A\u203aNetwork: none\u2039U+000A\u203aFolder: ./src'], ['Read a.ts\u2028Network: none', 'Read a.ts\u2039U+2028\u203aNetwork: none'],
+    ['Read a\u{e0041}.ts', 'Read a\u2039U+E0041\u203a.ts'], [`Read ${HOME}/a.md\rRead b.md`, 'Read ~/a.md\u2039U+000D\u203aRead b.md'],
+  ] as const) assert.deepEqual([ask(summary).turn.command, ask(summary).readable], [shown + cut, false], JSON.stringify(summary))
+  assert.deepEqual(lines('Read a file', facts(['Path: ./src/a.ts\nPath', '/etc/passwd'])), [['Read a file', 'Path: ./src/a.ts\u2039U+000A\u203aPath: /etc/passwd', cut.trim()], false])
+  assert.deepEqual(lines('Read a file', facts(['Path', './a.ts\nFilesystem: nothing'])), [['Read a file', 'Path: ./a.ts\u2039U+000A\u203aFilesystem: nothing', cut.trim()], false])
+  for (const hiddenIn of [`Read /home/d\u200bev/a.md`, 'Read sk-abcdef\u200bghijklmnop.txt', `Read /Volumes/${name}\u200b/a.md`]) assert.doesNotMatch(ask(hiddenIn).turn.command, /d\S{0,9}ev|abcdef/, JSON.stringify(hiddenIn))
+  assert.equal(ask('Read the page about \u{1f468}\u200d\u{1f469}\u200d\u{1f467}').readable, true, 'a joined picture is seen')
+  const step = (summary: string, value = '42') => ask(summary, { asks: 'action', ...facts(['Build', value]) })
+  for (const one of [step('Upload\u200b build 42'), step('Upload build 42\nBuild: 41'), step('Upload build', '42\u202e')]) assert.deepEqual([one.readable, /\u2039U\+/.test(one.turn.command)], [false, true])
+  const diff = '@@ -1 +1 @@\n-const n = 1\n+const n = 2'
+  const edited = (summary: string, more: [string, string][] = [], path = `${CWD}/src/a.ts`) => ask(summary, { changes: [{ path, kind: { type: 'update' }, diff }], ...facts(['File', path], ...more) })
+  assert.equal(edited('Edit src/a.ts').readable, true)
+  for (const one of [edited('Edit src/a.ts\nedit src/b.ts'), edited('Edit src/a\u200b.ts'), edited('Edit src/a.ts', [['Mode', 'plain\rNetwork: none']])]) assert.deepEqual([one.readable, /\u2039U\+/.test(one.turn.command)], [false, true])
+  // A second place outside the project is said by its path, and so is a changed file there.
+  assert.match(edited('Edit src/a.ts', [['Output path', `${HOME}/.zshrc`]]).turn.command, /\nOutput path: ~\/\.zshrc$/)
+  assert.match(edited('Edit it', [], `${HOME}/.zshrc`).turn.command, /\nedit ~\/\.zshrc$/)
+  assert.match(edited('Edit it', [], '/etc/hosts').turn.command, /\nedit \/etc\/hosts$/)
+  // Reading one thing is a step; reaching further is a change of what the agent may do.
+  assert.deepEqual([read('~/a.md'), ask('Search the web for orders'), ask('Fetch https://example.com/a'), ask('Read more', { filesystem: ['/opt/tools'] }), ask('Read more', { network: ['example.com'] }), ask('Write to ./x')].map(one => one.turn.title),
+    ['Approve a step', 'Approve a step', 'Approve a step', 'Change what the agent may do', 'Change what the agent may do', 'Change what the agent may do'])
   // The sentence beside a command, and a plugin's own, are held to the same.
   const served = (summary: string) => ask(summary, facts(['Skill', 'orders'], ['Command', `cat ${HOME}/a.md`]))
   assert.deepEqual([served('Run a command for the skill \u201corders\u201d?').turn.command, served('Run a command for the skill \u201corders\u201d?').readable], ['Run a command for the skill \u201corders\u201d?\nSkill: orders\ncat ~/a.md', true])

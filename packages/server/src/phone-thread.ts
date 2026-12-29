@@ -7,7 +7,7 @@ import type {
   PhoneQuestionCard, PhoneTeamAsk, PlanStep, Session, SessionQueue, SplitText, ToolCallItem, Turn, UserContent,
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
-import { codeLines } from './phone-code.js'
+import { codeLines, unseenByNumber, withoutUnseen } from './phone-code.js'
 import { commandForApproval, commandTitle, endAtBlock, powerShellScript, projectPath, scrub, scrubProjectText, scrubStrict, scrubText, scrubTextStrict, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
@@ -794,10 +794,12 @@ const plural = (count: number, one: string, many = `${one}s`): string => `${coun
 
 /** How many of a write's files its card names. */
 const FILES_NAMED = 6
-const changedFileLines = (changes: readonly FileChange[], cwd: string | null | undefined): string => {
+const changedFileLines = (changes: readonly FileChange[], cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): string => {
   const lines = changes.slice(0, FILES_NAMED).map(change => {
     const verb = change.kind.type === 'add' ? 'add' : change.kind.type === 'delete' ? 'delete' : 'edit'
-    return `${verb} ${projectPath(change.path, cwd)}`
+    // One outside the project is said by where it is: its name alone could be a file of the project.
+    const outside = insideProject(change.path, cwd) ? null : namedLine(change.path, cwd, home, hasSecret)
+    return `${verb} ${outside?.whole ? outside.line : projectPath(change.path, cwd)}`
   })
   return [...lines, ...(changes.length > lines.length ? [`and ${changes.length - lines.length} more`] : [])].join('\n')
 }
@@ -816,28 +818,47 @@ const NAMED_LINES = 12, STEP_SAID = 300
 const BEFORE_PATH = String.raw`(?:(?<=file://)|(?<![\w.~/\\-]))`, AFTER_PATH = String.raw`(?=$|[/\\\s"'\`”’;|&()<>,:?!]|\.(?:\s|$))`
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const ellipses = (text: string): number => text.split('\u2026').length
+/** Something was left out of it before it came here. */
+const CAME_CUT = /\u2026|\.{3}(?=$|[/\\\s"'\`”’)])/
+const placed = (text: string, cwd: string | null | undefined, home: string | null): string => ([[cwd, '.', 'g'], [home, '~', 'gi']] as const).reduce((said, [folder, to, flags]) => {
+  const path = folder?.replace(/[\\/]+$/, '')
+  return path ? said.replace(new RegExp(`${BEFORE_PATH}${path.split(/[\\/]/).map(escaped).join(String.raw`[/\\]`)}${AFTER_PATH}`, flags), to) : said
+}, text)
+
+/**
+ * A text with something in it that nobody sees, or that could make it read as two: shown with that by its number, but
+ * read without it first, so that nothing `clean` takes out comes back in pieces.
+ */
+const withUnseen = (text: string, clean: (text: string) => string, place: (text: string) => string = said => said): string => {
+  const bare = withoutUnseen(text), said = clean(bare), shown = place(unseenByNumber(text))
+  return shown.replace(/\u2039U\+[0-9A-F]{4,6}\u203a/g, '') === said ? shown : said
+}
+const holdsUnseen = (text: string): boolean => withoutUnseen(text) !== text
 
 /**
  * One line of what a request is about, with its files and addresses named as a command's card names them: from the
  * project (`./…`) or the home folder (`~/…`), and as they are elsewhere. A line that would be changed in any other way,
- * shortened or hidden is not `whole`, and neither is one that came cut, one that says nothing, or one with the name of
- * the person's own folder left in a path.
+ * shortened or hidden is not `whole`, and neither is one that came cut, one that says nothing, one with something in it
+ * that nobody sees, or one with the name of the person's own folder left in a path.
  */
-const namedLine = (text: string, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): { readonly line: string; readonly whole: boolean } => {
-  const placed = ([[cwd, '.', 'g'], [home, '~', 'gi']] as const).reduce((said, [folder, to, flags]) => {
-    const path = folder?.replace(/[\\/]+$/, '')
-    return path ? said.replace(new RegExp(`${BEFORE_PATH}${path.split(/[\\/]/).map(escaped).join(String.raw`[/\\]`)}${AFTER_PATH}`, flags), to) : said
-  }, text.trim())
-  const view = commandForApproval(placed, null, null, hasSecret)
+const namedLine = (given: string, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): { readonly line: string; readonly whole: boolean } => {
+  const text = given.trim()
+  if (holdsUnseen(text)) return { line: withUnseen(text, bare => namedLine(bare, cwd, home, hasSecret).line, said => placed(said, cwd, home)), whole: false }
+  const said = placed(text, cwd, home), view = commandForApproval(said, null, null, hasSecret)
   const name = home?.split(/[\\/]/).filter(Boolean).at(-1)
   const named = !!name && new RegExp(String.raw`(?:[/\\~]|-(?:Users|home)-)${escaped(name)}(?![\w.])`, 'i').test(view.text)
-  if (view.whole && !named && placed !== '' && !placed.endsWith('\u2026') && ellipses(view.text) === ellipses(placed) && unwrapPhoneCommand(placed) === placed) return { line: view.text, whole: true }
-  return { line: hasSecret(text) ? shownCommand({ text: '', whole: false }) : scrubStrict(placed, 200), whole: false }
+  if (view.whole && !named && said !== '' && ellipses(view.text) === ellipses(said) && unwrapPhoneCommand(said) === said) return { line: view.text, whole: !CAME_CUT.test(said) }
+  return { line: hasSecret(text) ? shownCommand({ text: '', whole: false }) : scrubStrict(said, 200), whole: false }
 }
 
 /** Whether a sentence ends in this very path or address. Any other word of a fact is said with its label, since the sentence may mean something else by it. */
 const saysAlready = (sentence: string, value: string): boolean =>
   /[/\\.:]/.test(value) && new RegExp(String.raw`(?:^|[\s"'\`“‘])${escaped(value)}["'\`”’]?\??$`).test(sentence.trim())
+
+/** Whether a request is to read, look for or fetch one thing, and reaches no further than that. */
+const onlyReads = ({ summary, asks, filesystem, network, networkAccess, extraGrants, browser, gateway }: Extract<Approval, { type: 'permission' }>): boolean =>
+  asks === undefined && !filesystem?.length && !network?.length && !networkAccess && !extraGrants?.length && !browser && !gateway &&
+  /^(?:read|search|fetch|find|list|view|grep|glob|web ?(?:search|fetch))\b/i.test(summary.trim())
 
 /**
  * Everything the desk's own card names of a request: its sentence, each fact, the folders, files and sites it reaches,
@@ -853,14 +874,17 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
   ].filter(one => one.cut || !saysAlready(summary, one.value))
   const said = [namedLine(summary, cwd, home, hasSecret), ...beside.slice(0, NAMED_LINES).map(({ label, value, cut }) => {
     const one = namedLine(label ? `${label}: ${value}` : value, cwd, home, hasSecret)
-    return { ...one, whole: one.whole && !cut }
+    return { ...one, whole: one.whole && !cut && value.trim() !== '' }
   })]
   // A command among the facts is a command like any other: screened for secrets, and all of it on the card.
   const commands = facts.filter(fact => fact.label === 'Command').map(fact => {
     const view = commandForApproval(fact.value, cwd, home, hasSecret)
     return { line: shownCommand(view), whole: view.whole && fact.full === undefined }
   })
-  const all = [...said, ...commands], whole = beside.length <= NAMED_LINES && all.every(one => one.whole)
+  const all = [...said, ...commands]
+  // One word is what kind of request it is ("Read"), and nothing of what.
+  const says = approval.asks !== undefined || /\s/.test(summary.trim()) || facts.length + filesystem.length + network.length > 0
+  const whole = says && beside.length <= NAMED_LINES && all.every(one => one.whole)
   const text = all.map(one => one.line).filter(Boolean).join('\n')
   return { text: whole || /[Rr]eview it on the desk/.test(text) ? text : [text, CUT_SHORT].filter(Boolean).join('\n'), whole }
 }
@@ -914,7 +938,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     highRisk = true
   } else if (approval.type === 'fileChange') {
     title = `Change ${plural(approval.changes.length, 'file')}`
-    command = changedFileLines(approval.changes, cwd)
+    command = changedFileLines(approval.changes, cwd, context.home, hasSecret)
     // What would be written, before it is: each file's path, its counts and the first lines of its change.
     const secret = keptFromCard(approval.changes, hasSecret), preview = secret ? null : approvalPreview(approval.changes, cwd)
     files = preview?.files
@@ -930,34 +954,37 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     // What the agent said it would do leads, as on the desk's card: a command can change a file too. A project path in it
     // is said from the project; a sentence this card would shorten or hide is decided on the desk.
     const shown = (text: string): { readonly line: string; readonly whole: boolean } => {
-      const said = scrubProjectText(text, cwd ?? '', 200)
-      const whole = !hasSecret(text) && said === (cwd ? text.split(`${cwd}/`).join('') : text).trim()
-      return { whole, line: hasSecret(text) ? shownCommand({ text: '', whole: false }) : whole ? said : `${said}\n${CUT_SHORT}` }
+      const said = withUnseen(text.trim(), bare => scrubProjectText(bare, cwd ?? '', 200))
+      const secret = hasSecret(text) || hasSecret(withoutUnseen(text)), whole = !secret && !holdsUnseen(text.trim()) && said === (cwd ? text.split(`${cwd}/`).join('') : text).trim()
+      return { whole, line: secret ? shownCommand({ text: '', whole: false }) : whole ? said : `${said}\n${CUT_SHORT}` }
     }
     const says = shown(approval.summary)
     // What it asks for beside the change is said under it: a command is screened as any command is.
     const beside = (approval.facts ?? []).filter(fact => !namesChangedFile(fact, approval.changes!)).map(fact => {
-      if (fact.label !== 'Command') { const one = shown(`${fact.label}: ${fact.value}`); return { ...one, whole: one.whole && fact.full === undefined } }
+      if (fact.label !== 'Command') {
+        const one = namedLine(`${fact.label}: ${fact.value}`, cwd, context.home, hasSecret), whole = one.whole && fact.full === undefined
+        return { line: whole || /[Rr]eview it on the desk/.test(one.line) ? one.line : `${one.line}\n${CUT_SHORT}`, whole }
+      }
       const view = commandForApproval(fact.full ?? fact.value, cwd, context.home, hasSecret)
       return { line: `Command: ${shownCommand(view)}`, whole: view.whole }
     })
     readable = says.whole && preview?.hidden === false && beside.every(one => one.whole)
     command = [says.line,
-      changedFileLines(approval.changes, cwd),
+      changedFileLines(approval.changes, cwd, context.home, hasSecret),
       ...beside.map(one => one.line),
       ...(hidden ? [MAY_HOLD_SECRET] : preview?.hidden ? [PART_HIDDEN] : approval.changes.every(change => change.diff !== '') ? [] : ['The agent did not send every change to show here.'])].join('\n')
     files = preview?.files
     plainEdit = isPlainEdit(approval, cwd)
     highRisk = true
   } else {
-    title = approval.asks === 'action' ? 'Approve a step' : 'Change what the agent may do'
+    title = approval.asks === 'action' || onlyReads(approval) ? 'Approve a step' : 'Change what the agent may do'
     if (approval.asks === 'action') {
       // A plugin's step carries its facts — what is uploaded, where — under the sentence, as the desk's card shows them.
       // Every character of both is seen before it is allowed: one the desk's card cut short, or one this card would
       // shorten or hide, is decided on the desk, where the whole of it can be opened.
       const facts = approval.facts ?? [], lines = facts.map(fact => `${fact.label}: ${fact.value}`), said = approval.summary.trim()
-      command = scrubTextStrict([scrubStrict(said, STEP_SAID), ...lines.map(line => scrubStrict(line, 120))].join('\n'), 600)
-      readable = said !== '' && facts.every(fact => fact.full === undefined) && lines.every(line => scrubStrict(line, 120) === line) && command === [said, ...lines].join('\n')
+      command = scrubTextStrict([withUnseen(said, bare => scrubStrict(bare, STEP_SAID)), ...lines.map(line => withUnseen(line, bare => scrubStrict(bare, 120)))].join('\n'), 600)
+      readable = said !== '' && facts.every(fact => fact.full === undefined) && lines.every(line => !holdsUnseen(line) && scrubStrict(line, 120) === line) && !holdsUnseen(said) && command === [said, ...lines].join('\n')
       if (!readable) command = `${command}\n${CUT_SHORT}`
     } else {
       ({ text: command, whole: readable } = namedRequest(approval, cwd, context.home, hasSecret))

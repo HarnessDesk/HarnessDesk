@@ -106,6 +106,10 @@ A request to read a file outside the project came to a phone as "Read …". The 
 - **Named as a command names it.** A path is said from the project (`./src/a.ts`), from the home folder (`~/notes/plan.md`), or as it is anywhere else. A command's card always did this, since nobody can decide on a path they do not see; a request to read the same file is the same question.
 - **Everything the desk names.** The sentence, each fact, the folders and sites it reaches, and the folder it is asked in when that is another one. What the sentence says already is not said twice.
 - **What is not whole is decided on the desk.** A key, a person's address, a link with a password, a long part that may be a token, the name of the person's home folder in another path, or a text that came cut or does not fit: the card says it is cut short and has no Allow. So does the sentence beside a command, and a plugin's own sentence, which keeps the strict rule its values have.
+- **Nothing beside Allow that is not there.** A text with something left out ("Read src/…/a.ts"), an empty value, or one word and nothing else ("Read") does not say what is asked. It is decided on the desk too.
+- **One line reads as one line.** A line break, a control character or a character nobody sees in a sentence, a label or a value could make a request read as another one, or add a line the desk never wrote. It is shown by its number (`‹U+000D›`, as in the lines of a file), and the request is decided on the desk.
+- **Reading is a step.** A request that only reads, looks for or fetches one thing is titled "Approve a step". "Change what the agent may do" is for one that reaches further.
+- **A changed file outside the project** is said by its path, not by its name alone, which could be a file of the project.
 - **The reason stays as it was.** It says why, not what, and is cleaned as prose. A notification keeps its short line without a path; it can only be opened, since such a request is never answered from there.
 - **Cost.** Signing in to a site as an address is now allowed on the desk only, since the card cannot say which account.
 
