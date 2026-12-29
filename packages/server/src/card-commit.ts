@@ -85,7 +85,8 @@ const attributedMessage = async (
 
 export type CardCommit =
   | { readonly commit: string; readonly paths: readonly string[] }
-  | { readonly refused: string }
+  /** `strayed`: the folder is not the checkout and branch the desk recorded, which another try does not change. */
+  | { readonly refused: string; readonly strayed?: true }
 
 /**
  * The environment the checkout is read in: the person's own configuration, as
@@ -244,15 +245,27 @@ export interface MadeCheckout {
   readonly branches: readonly string[]
 }
 
+/** A Seat's folder that is not the checkout the desk made for it: what is wrong, and what puts it right. */
+export interface Strayed {
+  readonly why: string
+  readonly back: string
+}
+
+/** What an agent that cannot put it right itself does, so that the card waits for the person. */
+const FOR_PERSON = 'If you cannot, call release_claim with blocked: true and forPerson: true and say this, so the card waits for the person.'
+
 /**
  * Why `cwd` is not the checkout the desk made, or null when it is. A worktree is found through the one-line `.git` file in it, and an
  * agent that can write the folder may be able to write that file: named to the main checkout, or to another worktree, the desk's own
  * commit would move a branch nobody gave this Seat. So what the folder says of itself is compared with what the desk recorded, and
  * with what the repository says of the worktree, which is kept outside the folder.
  */
-const strayed = async (cwd: string, made: MadeCheckout): Promise<string | null> => {
+export const strayed = async (cwd: string, made: MadeCheckout): Promise<Strayed | null> => {
   const [here, project] = await Promise.all([shellCheckoutIdentity(cwd), shellCheckoutIdentity(made.project)])
-  const gone = made.lane ? 'this Seat’s folder is no longer the worktree the desk made for it' : 'this Seat’s folder is no longer the project the desk opened'
+  const gone: Strayed = {
+    why: made.lane ? 'this Seat’s folder is no longer the worktree the desk made for it' : 'this Seat’s folder is no longer the project the desk opened',
+    back: `Put it back, then try again. ${FOR_PERSON}`,
+  }
   // Neither is a repository: the refusal below says that, in its own words.
   if (!here && !project) return null
   if (!here || !project || !samePath(here.gitCommonDir, project.gitCommonDir)) return gone
@@ -266,7 +279,11 @@ const strayed = async (cwd: string, made: MadeCheckout): Promise<string | null> 
   // The whole name: Git shortens a branch to `heads/…` when a tag has its name too.
   const branch = (await git(folder, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => '')).trim().replace(/^refs\/heads\//, '')
   if (made.branches.includes(branch)) return null
-  return `this Seat’s worktree was made on ${made.branches[0]}: it is on ${branch || 'no branch'}, not ${made.branches[0]}`
+  const own = made.branches[0]!
+  return {
+    why: `this Seat’s worktree belongs on ${own}: it is on ${branch || 'no branch'}, not ${own}`,
+    back: `Go back to ${own}, then try again: switch to it, or give the branch that name again if it was renamed. ${FOR_PERSON}`,
+  }
 }
 
 /** The folders one raw comparison (`-z --raw`) adds as repositories of their own: new there, or something else before. */
@@ -341,7 +358,7 @@ export const commitCardWork = async (
   if (message.includes('\0')) return { refused: 'Refused: the message contains a NUL character, so nothing was committed.' }
   const stray = async (): Promise<CardCommit | null> => {
     const why = made && await strayed(cwd, made)
-    return why ? { refused: `Refused: ${why}, so nothing was committed. Put it back, or ask the person to.` } : null
+    return why ? { refused: `Refused: ${why.why}, so nothing was committed. ${why.back}`, strayed: true } : null
   }
   const atFirst = await stray()
   if (atFirst) return atFirst

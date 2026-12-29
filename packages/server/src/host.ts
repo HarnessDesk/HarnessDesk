@@ -341,7 +341,7 @@ import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLi
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { finishRemovals, removalsSettled } from './worktree-removal.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, removeRunCheckCheckout, repositoryOf } from './worktree.js'
-import { commitCardWork, type MadeCheckout } from './card-commit.js'
+import { commitCardWork, strayed, type MadeCheckout } from './card-commit.js'
 import { BranchNames } from './branch-names.js'
 import { withGitMutation } from './git-mutation.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
@@ -2663,6 +2663,7 @@ export class Host {
         cwd, before, message, this.#runtimes.get(seat.session.runtime)?.info.presentation.coAuthor ?? null, this.#commitCoAuthor(),
         this.#madeCheckout(seat),
       )),
+      strayed: (seat) => this.#branchNames.using(() => strayed(seat.checkout.cwd, this.#madeCheckout(seat))),
       runCheck: (command, where, card) => this.#evidence.runFlowCheck(command, where, card),
       checkResults: (goal, card) => this.#evidence.checkResults(goal, card),
       assertCheckCleanup: (goal, card) => this.#evidence.assertFlowCheckCleanup(goal, card),

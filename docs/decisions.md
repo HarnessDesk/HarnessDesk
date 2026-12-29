@@ -2762,6 +2762,16 @@ refused on the branch the person had just named.
 - **Only the desk's own rename counts.** A rename in a terminal, or by the agent,
   leaves the record alone, and the commit is refused as before. Rejected: asking
   Git what became of the branch, which is asking the folder an agent can write.
+- **Both tools give one answer, and then the card waits for the person.** `commit_work`
+  refused and `complete_claim` said to call `commit_work`, so an agent went from one
+  to the other. `complete_claim` now says the same: which branch to go back to, and
+  how to hand the card to the person. When the turn ends on that refusal and the
+  branch is still another, the Run stops with the card in Needs you, as it does for
+  a card its agent hands to the person. A finish with nothing left to commit is as
+  it was, on any branch.
+- **A Seat that may publish stays on the branch of its own worktree.** It was told
+  that it may branch and to commit with `commit_work`, which refuses there. The
+  words now follow the rule: it branches only in a checkout it shares.
 - A branch nothing on record names is renamed as it always was. The name on the
   remote stays: a pull request keeps the branch it was opened from.
 

@@ -39,10 +39,13 @@ export const heldCard = async (t: TestContext, isolate = true) => {
     '---', 'name: implementer', 'ceiling: edit', 'produces: [diff]', 'prefer: [fake]', '---', 'Do the work.', '',
   ].join('\n'), 'utf8')
   const hosts: Host[] = []
+  const agents = new Map<Host, FakeRuntime>()
   const open = async (): Promise<Host> => {
     const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents, catalogRefreshMs: 0 })
     hosts.push(host)
-    host.register(new FakeRuntime())
+    const runtime = new FakeRuntime()
+    agents.set(host, runtime)
+    host.register(runtime)
     await host.start()
     await host.call('workspace/open', { path: repo.dir })
     return host
@@ -71,7 +74,14 @@ export const heldCard = async (t: TestContext, isolate = true) => {
     : repo.dir
   const branch = await git(lane, 'symbolic-ref', '--short', 'HEAD')
   const close = async (one: Host): Promise<void> => { hosts.splice(hosts.indexOf(one), 1); await one.dispose() }
-  return { repo, stateDir, host, open, close, goal, card, seat, lane, branch, board }
+  /** The writer's turn ends, as its agent reports it. */
+  const endTurn = (): void => { agents.get(host)!.sessions.get(seat.sessionId)!.finish('Stopped.') }
+  /** The turn with its brief ends, and the card is sent to it: the turn it works in. */
+  const handed = async (): Promise<void> => {
+    endTurn()
+    await settled(async () => host.flowsPlane.executionsFor(goal)[0]!.operations.some((one) => one.kind === 'turn' && one.state === 'finished'), 'the card is sent')
+  }
+  return { repo, stateDir, host, open, close, goal, card, seat, lane, branch, board, handed, endTurn }
 }
 
 export const settled = async (read: () => Promise<boolean>, what: string): Promise<void> => {
