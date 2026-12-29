@@ -807,6 +807,7 @@ const changedFileLines = (changes: readonly FileChange[], cwd: string | null | u
 /** A command as a card shows it, or why it does not show all of it. */
 const shownCommand = (view: ReturnType<typeof commandForApproval>): string => {
   if (view.whole) return view.text
+  if (view.text) return `${view.text}\n${CUT_SHORT}`
   return view.tooLong ? 'This command is too long. Review it on the desk.' : 'Hidden: it may hold a secret. Review it on the desk.'
 }
 
@@ -825,13 +826,20 @@ const placed = (text: string, cwd: string | null | undefined, home: string | nul
   return path ? said.replace(new RegExp(`${BEFORE_PATH}${path.split(/[\\/]/).map(escaped).join(String.raw`[/\\]`)}${AFTER_PATH}`, flags), to) : said
 }, text)
 
+const withoutNumbers = (shown: string): string => shown.replace(/\u2039U\+[0-9A-F]{4,6}\u203a/g, '')
+
 /**
  * A text with something in it that nobody sees, or that could make it read as two: shown with that by its number, but
  * read without it first, so that nothing `clean` takes out comes back in pieces.
  */
 const withUnseen = (text: string, clean: (text: string) => string, place: (text: string) => string = said => said): string => {
   const bare = withoutUnseen(text), said = clean(bare), shown = place(unseenByNumber(text))
-  return shown.replace(/\u2039U\+[0-9A-F]{4,6}\u203a/g, '') === said ? shown : said
+  return withoutNumbers(shown) === said ? shown : said
+}
+/** Whether a path in it has the name of the person's own folder. */
+const namesHome = (text: string, home: string | null): boolean => {
+  const name = home?.split(/[\\/]/).filter(Boolean).at(-1)
+  return !!name && new RegExp(String.raw`(?:[/\\~]|-(?:Users|home)-)${escaped(name)}(?![\w.])`, 'i').test(text)
 }
 const holdsUnseen = (text: string): boolean => withoutUnseen(text) !== text
 
@@ -845,10 +853,24 @@ const namedLine = (given: string, cwd: string | null | undefined, home: string |
   const text = given.trim()
   if (holdsUnseen(text)) return { line: withUnseen(text, bare => namedLine(bare, cwd, home, hasSecret).line, said => placed(said, cwd, home)), whole: false }
   const said = placed(text, cwd, home), view = commandForApproval(said, null, null, hasSecret)
-  const name = home?.split(/[\\/]/).filter(Boolean).at(-1)
-  const named = !!name && new RegExp(String.raw`(?:[/\\~]|-(?:Users|home)-)${escaped(name)}(?![\w.])`, 'i').test(view.text)
-  if (view.whole && !named && said !== '' && ellipses(view.text) === ellipses(said) && unwrapPhoneCommand(said) === said) return { line: view.text, whole: !CAME_CUT.test(said) }
+  if (view.whole && !namesHome(view.text, home) && said !== '' && ellipses(view.text) === ellipses(said) && unwrapPhoneCommand(said) === said) return { line: view.text, whole: !CAME_CUT.test(said) }
   return { line: hasSecret(text) ? shownCommand({ text: '', whole: false }) : scrubStrict(said, 200), whole: false }
+}
+
+/**
+ * A command to approve, whose own line ends and tabs are read as they are. With anything else in it that nobody sees, or
+ * that makes a line read as another one, it is not whole: it is read without that first, as a sentence is, and shown
+ * with it by its number.
+ */
+const commandToApprove = (command: string, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): ReturnType<typeof commandForApproval> => {
+  const between = (change: (part: string) => string): string => command.replace(/\r\n/g, '\n').split(/([\n\t])/).map((part, at) => at % 2 ? part : change(part)).join('')
+  const bare = between(withoutUnseen)
+  if (bare === between(part => part)) return commandForApproval(command, cwd, home, hasSecret)
+  const view = commandForApproval(bare, cwd, home, hasSecret)
+  if (!view.whole) return view
+  const marked = commandForApproval(between(unseenByNumber), cwd, home, hasSecret), read = withoutNumbers(marked.text)
+  // One in the shell's own name keeps the line from being read as a shell's: it is shown as it came, without a home folder in it.
+  return { text: read === view.text || marked.whole && !namesHome(read, home) ? marked.text : view.text, whole: false }
 }
 
 /** Whether a sentence ends in this very path or address. Any other word of a fact is said with its label, since the sentence may mean something else by it. */
@@ -878,7 +900,7 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
   })]
   // A command among the facts is a command like any other: screened for secrets, and all of it on the card.
   const commands = facts.filter(fact => fact.label === 'Command').map(fact => {
-    const view = commandForApproval(fact.value, cwd, home, hasSecret)
+    const view = commandToApprove(fact.value, cwd, home, hasSecret)
     return { line: shownCommand(view), whole: view.whole && fact.full === undefined }
   })
   const all = [...said, ...commands]
@@ -909,7 +931,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     (approval.type === 'permission' && approval.asks === 'command')) ? approval : undefined
   if (shell) {
     title = 'Run a command'
-    const view = shell.command === undefined ? null : commandForApproval(shell.command, shell.cwd, context.home, hasSecret)
+    const view = shell.command === undefined ? null : commandToApprove(shell.command, shell.cwd, context.home, hasSecret)
     readable = view?.whole === true
     command = view ? shownCommand(view) : 'Review the command on the desk.'
     const kind = readable && shell.command !== undefined ? lowRiskCommandKind(shell.command, shell.cwd) : null
@@ -965,7 +987,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
         const one = namedLine(`${fact.label}: ${fact.value}`, cwd, context.home, hasSecret), whole = one.whole && fact.full === undefined
         return { line: whole || /[Rr]eview it on the desk/.test(one.line) ? one.line : `${one.line}\n${CUT_SHORT}`, whole }
       }
-      const view = commandForApproval(fact.full ?? fact.value, cwd, context.home, hasSecret)
+      const view = commandToApprove(fact.full ?? fact.value, cwd, context.home, hasSecret)
       return { line: `Command: ${shownCommand(view)}`, whole: view.whole }
     })
     readable = says.whole && preview?.hidden === false && beside.every(one => one.whole)
