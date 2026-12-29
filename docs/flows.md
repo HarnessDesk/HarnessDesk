@@ -1401,6 +1401,18 @@ also when the Flow takes it past a step that the last pass did not need.
 Any further repair the Flow starts on its own uses its ordinary budget.
 The separate limits on unattended trigger work still apply.
 
+While a sent-back change is being redone, the Run does not draw the last pass
+as finished. The person's step, and every step between the one the work went
+back to and it, reads as not reached until it opens again: on the Run's page
+and its Flow, on the Teams board, and in the path a paired phone is sent. The
+same holds when a person's answer is taken by a rule back to a step that writes
+and has run before, and for the steps after the reviewer on **Review again**. A
+step that only repaired the last pass, and does not run again, stays done. The
+rounds already taken stay in the Run's record with their times, where a card
+sent back by its button says so. A Run that is settled or stopped is drawn as
+it ended. `stepsWaitingAgain` in `packages/protocol` is the one rule behind all
+of them.
+
 Write and review's
 person card reads `revision {{evidence.review.short}} on
 {{evidence.review.branch}}`: the approved revision's first seven characters and

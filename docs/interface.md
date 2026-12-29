@@ -3661,6 +3661,12 @@ on the revised commit before the reviewer reads it. Pending findings still ask
 for a decision before the next approval. You can find the requested rounds in
 the Run's record.
 
+A step whose answer sent the work back does not look finished. It reads as a
+step the Run has not reached, as does every step between the writer and it that
+will run again, until its next round opens. The record above keeps the first
+round with its time, and its row reads **Sent back to the writer** (or **Sent
+back for another review**) rather than Done.
+
 A conflict-free merge records its revision, resulting commit, destination and
 time in the person step's handoff. Split then shows that receipt in the
 same tab body, with elapsed time, agents, recorded cost when known, each attempt,

@@ -1,5 +1,5 @@
 import { hostOutcomeWords, pendingFlowCards, shownOutcome, type LiveFlowConsent } from '@harnessdesk/client/views'
-import type { FlowExecution, Intent, Session, SessionKey } from '@harnessdesk/protocol'
+import { sentBackCard, stepsWaitingAgain, type FlowExecution, type Intent, type Session, type SessionKey } from '@harnessdesk/protocol'
 import type { FlowModel, FlowOverlay, FlowRuleRun, FlowStepRun, FlowStepState } from './flow-view'
 export type { FlowOverlay, FlowRuleRun, FlowStepRun, FlowStepState } from './flow-view'
 import { currentRunEnd, runCardTiming, type RunTimelineRow } from './run-timeline'
@@ -10,8 +10,10 @@ export interface OverlayCheckHistory {
   readonly complete: boolean
 }
 export interface FlowOverlayInput {
-  readonly execution: Pick<FlowExecution, 'rounds' | 'operations' | 'state' | 'steps' | 'currentEndedAt' | 'intake'> & Partial<Pick<FlowExecution, 'id'>>
+  readonly execution: Pick<FlowExecution, 'rounds' | 'operations' | 'state' | 'steps' | 'currentEndedAt' | 'intake' | 'document'> & Partial<Pick<FlowExecution, 'id'>>
   readonly continued?: boolean
+  /** One round as the record has it: what a later send-back did to its step is not said of it. */
+  readonly record?: boolean
   readonly pendingConsent?: readonly LiveFlowConsent[] | null
   readonly sessions?: ReadonlyMap<SessionKey, Session>
   readonly model: FlowModel
@@ -21,11 +23,12 @@ export interface FlowOverlayInput {
 }
 
 /** The Run's recorded journey, never a prediction from the current answers. */
-export const flowOverlay = ({ execution, continued, model, cards, attempts, sessions, pendingConsent, waitingSeats }: FlowOverlayInput): FlowOverlay => {
+export const flowOverlay = ({ execution, continued, record, model, cards, attempts, sessions, pendingConsent, waitingSeats }: FlowOverlayInput): FlowOverlay => {
   const pending = pendingFlowCards(execution, pendingConsent)
   const ended = continued || execution.state === 'settled' || execution.state === 'stopped'
   const rounds = [...execution.rounds].sort((a, b) => a.n - b.n)
   const byCard = new Map(cards.map(card => [card.id, card]))
+  const again = continued || record ? new Set<string>() : stepsWaitingAgain(execution, cards)
   const checkOperations = execution.operations.filter(one => one.kind === 'check')
   const hasActiveCard = (id: number): boolean => {
     const card = byCard.get(id)
@@ -35,6 +38,13 @@ export const flowOverlay = ({ execution, continued, model, cards, attempts, sess
   for (const step of model.steps) {
     const visits = rounds.filter(round => round.role === step.id)
     const latest = visits.at(-1)
+    const retry = step.kind === 'check' ? [...visits].reverse().find(round => checkOperations.some(one => one.state === 'started'
+      && one.card !== null && round.cards.includes(one.card) && hasActiveCard(one.card))) : undefined
+    // Sent back, and not opened again: it stands as a step the Run has not reached. A check being run again is at work.
+    if (again.has(step.id) && !retry) {
+      steps.set(step.id, { state: 'future', runs: 0, durationMs: null, since: null, line: null, seats: [] })
+      continue
+    }
     if (step.kind === 'job' || step.kind === 'consent') {
       const events = execution.steps?.filter(event => latest?.cards.includes(event.card) && event.role === step.id)
       const terminal = events?.reverse().find(event => event.phase === 'terminal')
@@ -44,8 +54,6 @@ export const flowOverlay = ({ execution, continued, model, cards, attempts, sess
         line: terminal ? hostOutcomeWords(terminal.output) : null })
       continue
     }
-    const retry = step.kind === 'check' ? [...visits].reverse().find(round => checkOperations.some(one => one.state === 'started'
-      && one.card !== null && round.cards.includes(one.card) && hasActiveCard(one.card))) : undefined
     const current = retry ?? latest
     const held = current?.cards.map(id => byCard.get(id)) ?? []
     const answered = held.length > 0 && held.every(card => card?.state === 'done' || card?.state === 'abandoned')
@@ -86,7 +94,12 @@ export const flowOverlay = ({ execution, continued, model, cards, attempts, sess
     // A closed card's creation time is not the start of its later retry. The
     // overwritten operation keeps no retry timestamp, so that time is unknown.
     const since = ended || stopped || state === 'paused' || retry?.state === 'closed' ? null : liveCards.length && liveCards.every(Boolean) ? Math.min(...liveCards.map(card => timingOf(card!).since!)) : null
-    const answers = latest?.cards.flatMap(id => { const card = byCard.get(id), answer = card && shownOutcome(card, step.kind === 'person'); return answer ? [answer] : [] }) ?? []
+    const answers = latest?.cards.flatMap(id => {
+      const card = byCard.get(id)
+      // In the record, the round that sent the work back says so: its card was set aside, with no outcome.
+      const answer = card && (record && step.kind === 'person' && sentBackCard(card) ? card.note : shownOutcome(card, step.kind === 'person'))
+      return answer ? [answer] : []
+    }) ?? []
     let runs: number | null = visits.length
     if (step.kind === 'check' && visits.length) {
       runs = 0

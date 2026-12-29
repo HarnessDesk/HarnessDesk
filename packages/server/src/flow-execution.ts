@@ -12,7 +12,7 @@ import { isRuntimeDown, reopenAgainAfter, REOPEN_WAITS_MS } from './reopen-again
 import { shownOutcome } from '@harnessdesk/client/views'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
-import { automaticRoundNumber, automaticRoundsClosed, validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep, WRITER_FEEDBACK_LIMIT, writeReviewCheckOf, splitCardTitle } from '@harnessdesk/protocol'
+import { automaticRoundNumber, automaticRoundsClosed, validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep, WRITER_FEEDBACK_LIMIT, writeReviewCheckOf, splitCardTitle, REVIEW_AGAIN_NOTE, REVISE_NOTE } from '@harnessdesk/protocol'
 import type {
   CeilingLevel,
   CompiledFlow,
@@ -181,9 +181,6 @@ export interface ReviewAgain {
  * name, or be named by, a rule in a Flow file.
  */
 export const REVIEW_AGAIN_RULE = ' review-again'
-/** The note a person card carries when it is set aside for another review. */
-export const REVIEW_AGAIN_NOTE = 'Sent back for another review'
-const REVISE_NOTE = 'Sent back to the writer'
 const reviewAgainNote = (again: ReviewAgain): string => again.revision ? REVISE_NOTE : REVIEW_AGAIN_NOTE
 
 const cardFinishedAnswer = (card: number): string => `Card #${card} is already finished, so there is nothing to hand this answer to.`

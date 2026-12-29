@@ -230,3 +230,75 @@ it.each(['refused', 'no', 'withdrawn', 'expired', 'failed', 'interrupted', 'obse
   const model = flowModel({ ...execution.document.flow as import('@harnessdesk/protocol').FlowPolicy, roles: [role] })
   expect(flowOverlay({ execution, model, cards: [] }).steps.get('ask')?.state).not.toBe('done')
 })
+
+/** A first pass that reached the person at the end, who sent it back: what the desk records when the writer opens again. */
+const BACK = 'after:5: review-again'
+const passed = [round(1, 'write', 'seed'), round(2, 'check', 'after:1:written'), round(3, 'review', 'after:2:checked'),
+  round(4, 'land', 'after:3:approved'), { ...round(5, 'you', 'after:4:landed'), personRequested: 5 }]
+const sentBack: Intent = { ...card(5, null), state: 'abandoned', claim: null, note: 'Sent back to the writer' }
+const answered = [card(1), card(2, 'passes'), card(3, 'approve'), card(4, 'landed'), sentBack]
+const again = (n: number, role: string, cause: string, closed = false) => ({ ...round(n, role, cause, closed), personRequested: 5 })
+const states = (execution: FlowExecution, cards: Intent[], extra: Partial<Parameters<typeof flowOverlay>[0]> = {}) =>
+  Object.fromEntries([...draw(execution, cards, extra).steps].map(([id, step]) => [id, step.state]))
+const notReached = { state: 'future', runs: 0, durationMs: null, since: null, line: null, seats: [] }
+
+it('a step whose answer sent the work back waits for the next round, as do the steps between the writer and it', () => {
+  const overlay = draw(run([...passed, again(6, 'write', BACK)]), [...answered, card(6, null)])
+  expect(overlay.steps.get('write')?.state).toBe('working')
+  for (const id of ['check', 'review', 'land', 'you']) expect(overlay.steps.get(id), id).toEqual(notReached)
+  // What the Run travelled is still counted: the next round has not undone the last one.
+  expect(overlay.rules.get('landed')?.count).toBe(1)
+})
+
+it('each of those steps is drawn from its new round once that opens', () => {
+  const execution = run([...passed, again(6, 'write', BACK, true), again(7, 'check', 'after:6:written')])
+  expect(states(execution, [...answered, card(6), card(7, null)])).toMatchObject({ write: 'done', check: 'working', review: 'future', land: 'future', you: 'future' })
+  const asked = run([...passed, again(6, 'write', BACK, true), again(7, 'check', 'after:6:written', true), again(8, 'review', 'after:7:checked', true),
+    again(9, 'land', 'after:8:approved', true), again(10, 'you', 'after:9:landed')])
+  expect(states(asked, [...answered, card(6), card(7, 'passes'), card(8, 'approve'), card(9, 'landed'), { ...card(10, null), state: 'open' } as Intent]))
+    .toMatchObject({ write: 'done', check: 'done', review: 'done', land: 'done', you: 'waiting' })
+})
+
+it('the person’s step stops looking finished before the next round has opened', () => {
+  expect(states(run(passed), answered)).toMatchObject({ write: 'done', land: 'done', you: 'future' })
+})
+
+it('a step that repaired the first pass and does not run again stays done', () => {
+  const execution = run([round(1, 'write', 'seed'), round(2, 'check', 'after:1:written'), round(3, 'review', 'after:2:checked'),
+    round(4, 'fix', 'after:3:changes'), round(5, 'check', 'after:4:fixed'), round(6, 'review', 'after:5:checked'), round(7, 'land', 'after:6:approved'),
+    round(8, 'you', 'after:7:landed'), round(9, 'write', 'after:8: review-again', false)])
+  const cards = [card(1), card(2, 'passes'), card(3, 'request-changes'), card(4, 'fixed'), card(5, 'passes'), card(6, 'approve'), card(7, 'landed'),
+    { ...sentBack, id: 8 }, card(9, null)]
+  expect(states(execution, cards)).toMatchObject({ write: 'working', check: 'future', review: 'future', fix: 'done', land: 'future', you: 'future' })
+})
+
+it('a second look alone leaves the steps before the reviewer as they are', () => {
+  const execution = run([...passed, again(6, 'review', BACK)])
+  const cards = [...answered.slice(0, 4), { ...sentBack, note: 'Sent back for another review' }, card(6, null)]
+  expect(states(execution, cards)).toMatchObject({ write: 'done', check: 'done', review: 'working', land: 'future', you: 'future' })
+})
+
+it('a person’s answer that a rule takes back to the writer reads the same way, and one that goes on does not', () => {
+  const base = flowGraphDocument('blueprint')
+  const document = { ...base, flow: { ...base.flow, rules: [...base.flow.rules,
+    { id: 'back', on: 'you', when: { every: ['send-back'] }, then: { role: 'write', title: 'Revise' } },
+    { id: 'on', on: 'you', when: { every: ['polish'] }, then: { role: 'fix', title: 'Polish' } }] } } as typeof base
+  const cards = (answer: string) => [...answered.slice(0, 4), card(5, answer), card(6, null)]
+  expect(states(run([...passed, round(6, 'write', 'after:5:back', false)], { document }), cards('send-back')))
+    .toMatchObject({ write: 'working', check: 'future', review: 'future', land: 'future', you: 'future' })
+  expect(states(run([...passed, round(6, 'fix', 'after:5:on', false)], { document }), cards('polish')))
+    .toMatchObject({ write: 'done', check: 'done', review: 'done', land: 'done', you: 'done' })
+})
+
+it('a Run that is over is left as it was', () => {
+  const execution = run([...passed, again(6, 'write', BACK, true)])
+  const cards = [...answered, card(6, null)]
+  expect(states({ ...execution, state: 'stopped' }, cards)).toMatchObject({ check: 'done', review: 'done', land: 'done', you: 'stopped' })
+  expect(states({ ...execution, state: 'settled' }, cards)).toMatchObject({ check: 'done', review: 'done', land: 'done', you: 'done' })
+  expect(states(execution, cards, { continued: true })).toMatchObject({ check: 'done', you: 'done' })
+})
+
+it('one round read for the record keeps its time and says the answer that sent it back', () => {
+  const overlay = draw(run([passed[4]!]), answered, { record: true })
+  expect(overlay.steps.get('you')).toMatchObject({ state: 'done', line: 'Sent back to the writer', durationMs: 600 })
+})
