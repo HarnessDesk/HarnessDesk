@@ -6033,7 +6033,10 @@ export class AppStore {
           // Failed allocation made no usable checkout. Restore only this
           // automatic choice; a newer or explicitly armed place belongs to
           // the person. Successful allocations still survive runtime refusal.
-          if (options.reveal !== false && attemptedPlace?.kind === 'worktree' && attemptedPlace.fromDefault &&
+          // Stop on a start that was waiting for a setup's worktree ends the
+          // wait only: that place is still being made, and is the setup's.
+          if (!(setupMakes && error instanceof StartStopped) &&
+            options.reveal !== false && attemptedPlace?.kind === 'worktree' && attemptedPlace.fromDefault &&
             (attemptedPlace.root === workspace || attemptedPlace.root === options.cwd) && attemptedPlace.name === worktree &&
             this.#snapshot.draftPlace === attemptedPlace) this.#patch({ draftPlace: null })
           throw error
