@@ -8,6 +8,29 @@ import { posix, win32 } from 'node:path'
  * It is for what is read. A request a phone may answer is shown by the strict rule of `phone-redact.ts`.
  */
 
+/**
+ * Stands for what is not shown in a line of code: a file's, and one in a block of code in a conversation, where an
+ * ellipsis can be the code's own. Words, for a device that knows no other sign of it. In a sentence it is `…`.
+ */
+export const HIDDEN_HERE = '‹hidden here›'
+/** An ellipsis somebody wrote in a block of code, while the text is cleaned: no character of any script. */
+export const WRITTEN = '\uFDD0'
+const FENCE = /^[ \t>]*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)*(`{3,}|~{3,})([^\n]*)$/
+/** The text with `change` made to each line inside its blocks of code. One that never closes goes on to the end, as Markdown has it. */
+const inBlocks = (text: string, change: (line: string) => string): string => {
+  let open = ''
+  return !/`{3}|~{3}/.test(text) ? text : text.split('\n').map(line => {
+    const [, fence = '', after = ''] = FENCE.exec(line) ?? []
+    if (open === '') { if (fence && !(fence[0] === '`' && after.includes('`'))) open = fence; return line }
+    if (fence[0] === open[0] && fence.length >= open.length && after.trim() === '') { open = ''; return line }
+    return change(line)
+  }).join('\n')
+}
+/** Before a text is cleaned: what its author left out in code is told from what the cleaning will. */
+export const withWritten = (text: string): string => inBlocks(text.replaceAll(WRITTEN, ''), line => line.replaceAll('…', WRITTEN))
+/** After it was: the mark of code where something was hidden in it, and the author's own as they were. */
+export const withMarks = (text: string): string => inBlocks(text, line => line.replaceAll('…', HIDDEN_HERE)).replaceAll(WRITTEN, '…')
+
 /** For each letter, the ones that follow it in words: half of all pairs, and nearly every pair of a text (counted in `docs/` and a word list). */
 const FOLLOWS = new Map(('a:bcdefghiklmnprstuvwxyz b:abeilorsuy c:acehiklorstuy d:adegilnorsuy e:abcdefghilmnopqrstuvwxy f:aefilortuy g:aeghilmnorsuy h:aeilmnortuy ' +
   'i:abcdefgklmnoprstuvxz j:aeou k:aeilnosy l:abcdefgiklmopstuvy m:abeimnopsuy n:abcdefghiklmnoprstuvwy o:abcdefgijklmnoprstuvwxy p:aehiloprstuy q:u ' +
@@ -83,7 +106,7 @@ export const plainPart = (part: string, digits = 12): boolean => {
 /** What a part is called whose next part lets in, or lets write, whoever has it. */
 const DOORS = new Set(('invite invites invitation invitations join joinchat reset recover recovery verify verification confirm confirmation activate activation unsubscribe magic login signin signup ' +
   'token tokens key keys apikey apikeys secret secrets password passwd otp share shared sharing claim redeem signed hook hooks webhook webhooks ' +
-  'pin mfa pair pairing accept approve esign license licence').split(' '))
+  'pin mfa pair pairing accept approve esign license licence pwd gift onboard onboarding').split(' '))
 /** Whether what stands after this part is a key whatever it looks like: `/invite/…`, `/password-reset/…`, `/s/…`. */
 export const opensDoor = (part: string): boolean => {
   const pieces = part.split(/[^A-Za-z]+/).flatMap(one => one.split(CAPITALS)).filter(Boolean).map(one => one.toLowerCase())
@@ -152,7 +175,7 @@ const plainParts = (path: string, forge = false, manual = false): boolean => {
 
 /** What a value is called that is a key, says who somebody is, or was signed with the link. */
 const TELLING_NAME = /code|token|key|sig|auth|secret|pass|pwd|otp|nonce|state|session|ticket|hash|jwt|saml|assert|invit|cred|expir|policy|hmac|challenge|verif|mail|phone|user|login|account|grant|consent|confirm|reset|unlock|access|seed|phrase|redirect|return|callback|magic|share/i
-const TELLING_PIECE = new Set('k pw pin sid mac sign s u id'.split(' '))
+const TELLING_PIECE = new Set('k pw pin sid mac sign s u id se sp sv sr st'.split(' '))
 /** Whether every value of a query is a word or a plain number, and is called nothing that a key is called. */
 const plainQuery = (query: string): boolean => query.split('&').every(pair => {
   // A value with no name is all there is to know of it.
@@ -198,7 +221,7 @@ export const plainLink = (link: string, holds: (text: string) => boolean): boole
   const manual = labels.slice(0, -2).some(one => MANUAL.test(one))
   // Two addresses of public pages by a form of their own.
   const known = (/^(?:www\.)?youtube\.com$/i.test(host) && parts === '/watch' && /^v=[\w-]{11}$/.test(values)) || (/^nodejs\.org$/i.test(host) && values === '' && /^[a-z][a-z_-]{0,99}$/.test(at))
-  return plainParts(parts, /^(?:www\.)?(?:github|gitlab)\.com$/i.test(host), manual) && (known || ((values === '' || plainQuery(values)) && (at === '' || LINE_MARK.test(at) || (/[=&]/.test(at) ? plainQuery(at) : plainParts(at, false, manual)))))
+  return plainParts(parts, /^(?:www\.)?(?:github|gitlab)\.com$/i.test(host), manual) && (known || ((values === '' || plainQuery(values)) && (at === '' || LINE_MARK.test(at) || (/[=&]/.test(at) ? plainQuery(at) : manual && !at.includes('/') ? plainPart(at) && !isBareNumber(at) : plainParts(at, false, manual)))))
 }
 
 /** The line, or lines, a place names in its file: `:12`, `:12:4`, `:12-20`, `#L12-L20`. */

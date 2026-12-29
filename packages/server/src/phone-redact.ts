@@ -4,7 +4,7 @@ import type { LeadSettingsChange } from '@harnessdesk/protocol'
 import { LEAD_SETTINGS_PROPOSAL_LIMITS } from '@harnessdesk/protocol'
 import { parser, Table } from '@lezer/markdown'
 import { basename, isAbsolute, relative, resolve, win32 } from 'node:path'
-import { goesOn, halfOpens, namesThing, opensDoor, plainLink, plainPart, readablePlace, readsAsWords, spacedPlace, type ReadingFolders } from './phone-reading.js'
+import { goesOn, halfOpens, namesThing, opensDoor, plainLink, plainPart, readablePlace, readsAsWords, spacedPlace, withMarks, withWritten, WRITTEN, type ReadingFolders } from './phone-reading.js'
 
 /**
  * What may leave the desk for a paired phone, one rule per kind of text. A phone is the person's own device but a
@@ -50,7 +50,7 @@ const REST_OF_LINE = /^[^\r\n]*/
  * The mark this cleaning leaves, where a whole value stood: at the end of its line or before a separator. Cleaning a
  * cleaned line again then changes nothing, and a mark with more words after it is treated as any other value is.
  */
-const ALREADY_HIDDEN = /^…(?=$|[\r\n,;)}\]>]|["'](?:$|[\r\n,;)}\]>]))/
+const ALREADY_HIDDEN = /^[…\uFDD0](?=$|[\r\n,;)}\]>]|["'](?:$|[\r\n,;)}\]>]))/
 
 /** What an account or a wallet is restored with, by name. It is made of words, so its name is all that tells it from them. */
 const PHRASE_NAME = '(?:recovery|seed|back-?up|wallet|pass)[ _-]?phrases?|(?:recovery|seed|back-?up)[ _-]?words|recovery[ _-]?(?:codes?|keys?)|mnemonic'
@@ -217,7 +217,7 @@ const IN_PATH = '[^\\s"\'`)<>{}\\[\\]\\\\/]+'
  * of bold words too, one with a drive's letter and slashes, one on another computer (`\\\\server\\share\\a`), and one
  * written for a link (`%2FUsers%2F…`). What is cleaned already (`…/a/b.ts`) is none.
  */
-const readTokens = (folders: readonly string[]): RegExp => new RegExp(`${REGEX.source}|(?<!…)${PATH.source}|(?<=[:*])(?=${['/(?:Users|home)/[^\\s/]+', ...folders.map(folder => folder.replace(/[^\w/]/g, '\\$&'))].join('/|')}/)\\/(?:${IN_PATH}\\/)+${IN_PATH}|(?<![\\w:/])[A-Za-z]:\\/(?:${IN_PATH}\\/)+${IN_PATH}|(?<!\\w)%2F(?:Users|home)%2F${IN_PATH}|(?<![\\w\\\\:])\\\\\\\\[\\w.$-]+\\\\(?:${IN_PATH}\\\\)+${IN_PATH}`, 'gi')
+const readTokens = (folders: readonly string[]): RegExp => new RegExp(`${REGEX.source}|(?<![…›${WRITTEN}])${PATH.source}|(?<=[:*])(?=${['/(?:Users|home)/[^\\s/]+', ...folders.map(folder => folder.replace(/[^\w/]/g, '\\$&'))].join('/|')}/)\\/(?:${IN_PATH}\\/)+${IN_PATH}|(?<![\\w:/])[A-Za-z]:\\/(?:${IN_PATH}\\/)+${IN_PATH}|(?<!\\w)%2F(?:Users|home)%2F${IN_PATH}|(?<![\\w\\\\:])\\\\\\\\[\\w.$-]+\\\\(?:${IN_PATH}\\\\)+${IN_PATH}`, 'gi')
 /**
  * The links, regular expressions and paths of a text, in the order they stand: at each place the first of the three
  * that fits, a link before the others. Links are read by `nextLink`; the other two are still one pattern, which
@@ -272,7 +272,8 @@ const withoutSecretValues = (text: string, edit?: Edit): string => {
     const from = match.index + prefix.length
     const length = secretValueLength(prefix, text.slice(from), cookie)
     if (length === 0) continue
-    result += text.slice(at, match.index) + prefix + '…'
+    // What its author left out is not what this hides.
+    result += text.slice(at, match.index) + prefix + (length === 1 && text[from] === WRITTEN ? WRITTEN : '…')
     at = from + length
     edit?.(from, at, 1)
   }
@@ -851,13 +852,13 @@ const withSites = (text: string): string => text.replace(LINK_WITH_WORDS, (link:
 })
 /** The cleaned text to its end or the limit. One with too many links lost more than its keys, and says so as a cut one does. */
 const endedAt = (cleaned: string, source: string, limit: number): { markdown: string; truncated: boolean } => {
-  const whole = withSites(cleaned)
+  const whole = withMarks(withSites(cleaned))
   return { markdown: endAtBlock(whole, limit), truncated: whole.length > limit || tooManyLinks(source) }
 }
 
 /** The phone's answer Markdown. Only whole inline routes can opt out of path redaction. */
-export const scrubAnswer = (text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync, limit = THREAD_TEXT_LIMIT): { markdown: string; truncated: boolean } => {
-  const rule = routeRule(localFolders, lstat)
+export const scrubAnswer = (given: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync, limit = THREAD_TEXT_LIMIT): { markdown: string; truncated: boolean } => {
+  const text = withWritten(given), rule = routeRule(localFolders, lstat)
   const keep: KeepRoute = ({ path, root }) => rule.elsewhere(path, root) && rule.absent(path) && withoutTokenParts(path) === path
   // A route in code that is not kept as it is written may have a part to hide: the rest is shown.
   const reading = readingOf(localFolders, rule, (path, inCode) => {
@@ -916,8 +917,8 @@ const withoutTokenParts = (path: string): string => {
  * A part of the path that could be a token is hidden and the rest is shown, unless it is the first folder itself. What
  * follows its `?` or `#` is hidden.
  */
-export const scrubWords = (text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync, limit = THREAD_TEXT_LIMIT): { markdown: string; truncated: boolean } => {
-  const rule = routeRule(localFolders, lstat)
+export const scrubWords = (given: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync, limit = THREAD_TEXT_LIMIT): { markdown: string; truncated: boolean } => {
+  const text = withWritten(given), rule = routeRule(localFolders, lstat)
   const shown = (written: string): string | null => {
     const query = written.search(/[?#]/), path = query < 0 ? written : written.slice(0, query)
     const root = ROUTE.exec(path)?.[1]

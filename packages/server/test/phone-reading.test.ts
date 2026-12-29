@@ -153,6 +153,7 @@ test('more words that let somebody in, codes and long numbers cut a link, and pa
     ...['code', 'codes', 'pin', 'mfa', '2fa', 'pair', 'device', 'devices', 'meeting', 'meetings', 'room', 'rooms', 'session', 'sessions', 'ticket', 'access', 'accept', 'approve', 'sign', 'link', 'connect', 'license']
       .flatMap(word => [`https://example.com/${word}/happy-tiger`, `https://example.com/${word}/4821`, `https://docs.example.com/${word}/happy-tiger`]),
     'https://example.com/invite-happy-tiger', 'https://example.com/team-invite-happy-tiger', 'https://example.com/invite.happy-tiger', 'https://example.com/invite_river', 'https://example.com/a/room-482913', 'https://example.com/docs/invite/overview',
+    'https://example.com/workspace/orbit/pwd/river', 'https://example.com/gift/river', 'https://example.com/onboard/river', 'https://example.com/report.pdf?se=2026&sp=r&sv=2020',
     'https://example.com/join?happy-tiger', 'https://example.com/a?happy-tiger', 'https://example.com/a?page=2&river',
     'https://example.com/482913', 'https://example.com/j/482913', 'https://example.com/order/482913/track', 'https://example.com/a?p=482913', 'https://example.com/a/482-913', 'https://example.com/a#482913',
   ])
@@ -160,7 +161,7 @@ test('more words that let somebody in, codes and long numbers cut a link, and pa
   whole([
     'https://docs.example.com/sessions', 'https://docs.example.com/sessions/overview', 'https://example.com/docs/devices/getting-started', 'https://example.com/docs/api/sessions/list.html', 'https://example.com/devices', 'https://example.com/docs/how-to-reset-your-password',
     'https://github.com/acme/shop/actions/runs/1234567890/job/9876543210', 'https://stackoverflow.com/questions/12345678/how-to-sort-a-list', 'https://git.example.com/acme/shop/-/merge_requests/123456', 'https://github.com/acme/shop/blob/main/src/session/invite-code.ts#L123456',
-    'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://pkg.go.dev/golang.org/x/tools@v0.21.0', 'https://esm.sh/react@18.2.0', 'https://nodejs.org/api/fs.html#fslstatsyncpath-options', 'https://example.com/changes/2026-12-29',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://pkg.go.dev/golang.org/x/tools@v0.21.0', 'https://esm.sh/react@18.2.0', 'https://nodejs.org/api/fs.html#fslstatsyncpath-options', 'https://example.com/changes/2026-12-29', 'https://docs.python.org/3/library/os.path.html#os.path.join',
   ])
 })
 
@@ -187,5 +188,16 @@ test('a link whose words are another address says where it leads, and a text of 
 
 test('the words of a phrase are hidden in a block of code under its name too', () => {
   const words = 'orbit velvet candle river maple stone'
-  each([[`Seed phrase\n\n\`\`\`\n${words}\n\`\`\`\nThen`, 'Seed phrase\n\n```\n…\n```\nThen'], [`Seed phrase:\n\`\`\`text\n${words}\n\`\`\``, 'Seed phrase:\n```text\n…\n```']])
+  each([[`Seed phrase\n\n\`\`\`\n${words}\n\`\`\`\nThen`, 'Seed phrase\n\n```\n‹hidden here›\n```\nThen'], [`Seed phrase:\n\`\`\`text\n${words}\n\`\`\``, 'Seed phrase:\n```text\n‹hidden here›\n```']])
+})
+
+test('in a block of code what is hidden is marked in words, as a file’s own lines are, and in a sentence by an ellipsis', () => {
+  each([
+    [`Run it:\n\n\`\`\`sh\ncat /Users/jane/notes/plan.md # …\ncurl https://example.com/invite/orbit\n\`\`\`\n\nIt reads /Users/jane/notes/plan.md …`,
+      'Run it:\n\n```sh\ncat ‹hidden here›/plan.md # …\ncurl https://example.com/‹hidden here›\n```\n\nIt reads …/plan.md …'],
+    ['- ~~~\n  PASSWORD=orbit\n  TOKEN=…\n  ~~~\n- `cat /Users/jane/notes/plan.md`', '- ~~~\n  PASSWORD=‹hidden here›\n  TOKEN=…\n  ~~~\n- `cat …/plan.md`'],
+    [`\`\`\`\n${MAIN}/src/a.ts\n${CWD}/src/a.ts\n/usr/bin/env node`, '```\n‹hidden here›/src/a.ts\nsrc/a.ts\n/usr/bin/env node'],
+    ['````\n```\n/Users/jane/x\n````\n/Users/jane/x', '````\n```\n‹hidden here›\n````\n…'],
+    ['> ```\n> [a](/Users/jane/code/x)\n> ```\n/Users/jane/code', '> ```\n> [a](‹hidden here›)\n> ```\n…'],
+  ])
 })

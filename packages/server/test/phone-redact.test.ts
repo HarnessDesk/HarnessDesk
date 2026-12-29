@@ -30,16 +30,16 @@ for (const [name, source, baseline] of [
   ['bare prose path', 'Path: /v2/headers', 'Path: …'],
   ['bare method and path', 'GET /v2/headers', 'GET …'],
   ['link containing a query', '[GET /oauth/callback?code=x](https://example.com/)', '[GET …](https://example.com/)'],
-  ['fenced code', '```text\n`/v2/headers`\n```', '```text\n`…`\n```'],
+  ['fenced code', '```text\n`/v2/headers`\n```', '```text\n`‹hidden here›`\n```'],
   ['indented code', 'Code:\n\n    `/v2/headers`\n\nAfter.', 'Code:\n\n    `…`\n\nAfter.'],
-  ['nested fenced code', '> ~~~\n> `/v2/headers`\n> ~~~', '> ~~~\n> `…`\n> ~~~'],
+  ['nested fenced code', '> ~~~\n> `/v2/headers`\n> ~~~', '> ~~~\n> `‹hidden here›`\n> ~~~'],
   ['escaped opener', '\\`/v2/headers`', '\\`…`'],
   ['two-backtick span', '``/v2/headers``', '``…``'],
   ['legacy key shape', '`/v2/sk-abcdefghijklmnop`', '`…`'],
   // A scheme and its credential: the value may go on, so the rest of that line goes, the route after it included.
   ['a preceding secret removes the candidate’s Markdown context', '`GET /callback?authorization=Bearer placeholder` `/v2/headers`', '`GET /callback?authorization=…'],
   ['email redaction removes the closing delimiter', 'Path: `/v2/headers`@example.com', 'Path: `……'],
-  ['leading whitespace cleanup opens a fence', '    ```\n`/v2/headers`', '```\n`…`'],
+  ['leading whitespace cleanup opens a fence', '    ```\n`/v2/headers`', '```\n`‹hidden here›`'],
 ] as const) {
   test(`an answer keeps development redaction for ${name}`, () => {
     assert.equal(answer(source), baseline)
