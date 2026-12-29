@@ -311,6 +311,53 @@ test('Send now that is still stopping the turn as the desk quits hands nothing o
   assert.deepEqual([again.queue()?.status, again.words(), again.sent], ['paused', ['urgent', 'after it'], []])
 })
 
+test('Send now on a message set for later, cut off by the quit, keeps the message, and it waits for no time', async t => {
+  const { desk, address, record } = await waitingBehind([{ text: 'for later', sendAt: Date.now() + 60_000 }], {}, { steer: false })
+  let current = desk, stopped!: () => void
+  t.after(() => stop(current))
+  const stopping = new Promise<void>(reached => { record.live!.interrupt = () => { reached(); return new Promise<void>(done => { stopped = done }) } })
+  const now = desk.host.call('turn/queue/now', { ...address, id: record.queue.messages[0]!.id }).catch(() => {})
+  await stopping
+  await desk.server.close()
+  const ending = desk.host.dispose()
+  stopped(); await now; await ending
+  const again = await openAgain(desk.stateDir, address)
+  current = again.desk
+  assert.deepEqual([again.queue()?.status, again.words(), again.queue()?.messages[0]?.sendAt], ['paused', ['for later'], undefined])
+})
+
+test('a quit with nothing left to save asks nothing of the database', async t => {
+  const warned: string[] = [], logger = new Logger('test', { console: false })
+  logger.warn = message => { warned.push(message) }
+  const { desk, address } = await waitingBehind([{ text: 'then this' }], { logger })
+  let current = desk
+  t.after(() => stop(current))
+  await desk.host.call('turn/interrupt', address)
+  const other = new DatabaseSync(join(desk.stateDir, 'sessions.sqlite'))
+  other.exec('BEGIN IMMEDIATE')
+  await desk.server.close()
+  const from = Date.now(), ending = desk.host.dispose()
+  const took = Date.now() - from
+  other.exec('ROLLBACK'); other.close()
+  await ending
+  assert.ok(took < 2_000, `${took} ms`)
+  assert.deepEqual(warned.filter(line => line.includes('replies still waiting')), [])
+  const again = await openAgain(desk.stateDir, address)
+  current = again.desk
+  assert.deepEqual([again.queue()?.status, again.words()], ['paused', ['then this']])
+})
+
+test('an agent that starts again holds no message set for later beside a reply with a hold of its own', async t => {
+  const { desk, record } = await waitingBehind([{ text: 'refused before' }, { text: 'for later', sendAt: Date.now() + 1_500 }])
+  t.after(() => stop(desk))
+  const held = record.queue.messages[0]!.id, ready = desk.runtime.health(), sent: string[] = []
+  desk.runtime.onSend = (live, words) => { sent.push(words); live.finish() }
+  desk.host.registry.holdBehind(record, id => id === held, 'The agent refused it.')
+  desk.runtime.setHealth({ state: 'starting' }); desk.runtime.setHealth(ready)
+  await until(() => sent.length > 0)
+  assert.deepEqual([sent, record.queue.messages.map(message => message.held)], [['for later'], ['The agent refused it.']])
+})
+
 test('the reason after a quit is not that of a message still timed for later', async t => {
   const { desk, address, record } = await waitingBehind([{ text: 'then this' }, { text: 'for later', sendAt: Date.now() + 60_000 }])
   let current = desk

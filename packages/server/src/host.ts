@@ -249,6 +249,7 @@ import {
   trackedUsage,
   type LeadInbox, type LeadDeskSummary,
   type UsageReport,
+  type QueuedMessage,
 } from '@harnessdesk/protocol'
 
 import { packagedPath, type AgentDirectory } from './agent-registry.js'
@@ -5363,19 +5364,29 @@ export class Host {
   /**
    * A quit holds the person's replies that wait behind a turn, as their Stop does: a held reply is saved (`onQueueChanged`),
    * comes back with its chat and goes only when they say so. Asked first, while a change to a queue is still heard. A reply
-   * picked up and not yet with the agent waits again: once this desk is disposed, nothing more is handed over. Where the
-   * agent refused a message, its reason stays: it says more than the quit does. One write for all of them, so a busy
-   * database holds the quit up once, and one that fails never stops it.
+   * picked up and not yet with the agent waits again: once this desk is disposed, nothing more is handed over. One the
+   * person said Send now for has no later time any more. Where the agent refused a message, its reason stays: it says more
+   * than the quit does. One write for all of them, and none where nothing changes, so a busy database holds the quit up
+   * once at most, and a write that fails never stops it.
    */
   #keepWaitingReplies(): void {
-    const now = Date.now(), records = this.registry.all().filter(record => record.queue.messages.length > 0)
-    if (records.length === 0) return
+    const now = Date.now(), changes = this.registry.all().flatMap(record => {
+      const asked = this.#currentQueuedNow(record)?.id
+      const messages = record.queue.messages.map((one): QueuedMessage => {
+        if (this.#handedOver.has(one.id) || (one.state === 'queued' && one.id !== asked)) return one
+        const { sendAt: _later, ...untimed } = one
+        return { ...(one.id === asked ? untimed : one), state: 'queued' }
+      })
+      const due = messages.filter(one => one.state === 'queued' && isDueQueued(one, now)), pauses = record.queue.status === 'waiting' && due.length > 0
+      return pauses || messages.some((one, at) => one !== record.queue.messages[at])
+        ? [{ record, messages, reason: pauses ? due.find(one => one.held)?.held ?? QUIT_HELD : null }] : []
+    })
+    if (changes.length === 0) return
     try {
       this.#sessionIndex.together(() => {
-        for (const record of records) {
-          for (const { id, state } of record.queue.messages) if (state === 'sending' && !this.#handedOver.has(id)) this.#restoreWaitingReply(record, id)
-          const due = record.queue.messages.filter(one => one.state === 'queued' && isDueQueued(one, now))
-          if (record.queue.status === 'waiting' && due.length > 0) this.registry.pauseQueue(record, due.find(one => one.held)?.held ?? QUIT_HELD)
+        for (const { record, messages, reason } of changes) {
+          record.queue = { ...record.queue, messages }
+          if (reason !== null) this.registry.pauseQueue(record, reason)
         }
       })
     } catch (error) { this.#logger.warn('the replies still waiting could not be saved', { error: String(error) }) }
