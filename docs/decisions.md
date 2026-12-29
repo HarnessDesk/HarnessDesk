@@ -2331,8 +2331,9 @@ written from then on was in memory only and the next restart lost it. Now:
   step for it, when only the shape of quotes or spacing differs, or when the same
   long answer follows. A short answer proves nothing: a limit or an error is said
   to any ask. The desk's words are the ones kept. An ID the replay uses for
-  another row is given up by the desk's, a standing order's too. Joining a second
-  time changes nothing.
+  another row is given up by the desk's. A standing order is matched like an ask,
+  by its words or the work under it, never by its number, and one the agent never
+  got stays like such an ask. Joining a second time changes nothing.
 - **It is joined also where nothing disagrees** but the replay is the thinner
   one: a message that never reached the agent used to vanish on a reopen.
 - **While a turn runs nothing is joined.** A record read or announced meanwhile

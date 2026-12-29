@@ -16977,9 +16977,9 @@ export class Host {
     return this.#runtimes.get(runtime)?.info.capabilities.completeReplay === true && needsJoining(read, held)
   }
 
-  /** Whether a record read or announced while a turn runs lacks a message from before that turn. */
+  /** Whether a record read or announced while a turn runs lacks a message, from before that turn or in it. */
   #lacksWhatTheDeskHolds(read: Session, held: SessionRecord): boolean {
-    return held.session.itemsLoaded && needsJoining(read, { turns: held.session.turns.filter(turn => !held.running.has(turn.id)) })
+    return held.session.itemsLoaded && (conflictsWithRunningPrompt(read, held.session, held.running) || needsJoining(read, { turns: held.session.turns.filter(turn => !held.running.has(turn.id)) }))
   }
 
   /**
@@ -17089,7 +17089,7 @@ export class Host {
     let ambiguousProse = false, replaceReplayTurns = false, clearReplayUsage = false, adoptedReplay = false, pendingConflict = false
     let keptDesk: 'differs' | 'agrees' | undefined
     if (held && event.type === 'session/started' && held.session.itemsLoaded && !held.transcriptIncomplete) {
-      if (held.running.size > 0) ambiguousProse = conflictsWithRunningPrompt(event.session, held.session, held.running) || this.#lacksWhatTheDeskHolds(event.session, held)
+      if (held.running.size > 0) ambiguousProse = this.#lacksWhatTheDeskHolds(event.session, held)
       else if (!this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session)) {
         const candidate = reconcileProseReplay(event.session, held.session)
         ambiguousProse = candidate.kind === 'ambiguous'
