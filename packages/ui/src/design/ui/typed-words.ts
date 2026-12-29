@@ -85,7 +85,8 @@ export const mayAnswer = (event: KeyboardEvent): boolean =>
 /** The box a card's words are for: the one the person was in, but never one of another chat. */
 const boxOf = (card: Element): HTMLElement | null => {
   const pane = card.closest(PANE), theirs = left?.closest(PANE)
-  const box = left && (!theirs || theirs === pane) ? left : pane?.querySelector<HTMLElement>('[data-slot="composer-text"]')
+  // The field they left may be gone, as a waiting message's is once it is sent.
+  const box = left?.isConnected && (!theirs || theirs === pane) ? left : pane?.querySelector<HTMLElement>('[data-slot="composer-text"]')
   return box?.isConnected && !box.closest('[inert], [hidden], [data-hidden]') ? box : null
 }
 

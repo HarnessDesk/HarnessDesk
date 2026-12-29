@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { sessionKey, type Approval, type RuntimeId, type RuntimeInfo, type Session } from '@harnessdesk/protocol'
 
 import { PaneProvider, StoreProvider } from '../state/context'
+import { draftsOf } from '../state/drafts'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { fire, installLayout, removeLayout, stood, wait } from '../test/press-layout'
 import { Approvals } from './Approvals'
@@ -594,5 +595,49 @@ it('hands words back in the card’s own pane, never to the chat in another one'
   wait(1_000)
   type('stop that')
   expect(theirs.value).toBe('')
+  expect(composer().value).toBe('stop that')
+})
+
+/** What the desk kept of this chat before a quit, arriving once the window is drawn. */
+const comesBack = (text: string) => act(async () => draftsOf(stores.get(root)!).connect({
+  read: async () => [{ key: KEY, draft: { live: { text, attachments: [] }, recoverable: [] } }] as never, keep: async () => true,
+}))
+
+it('keeps the keyboard with words that came back after a quit', async () => {
+  show([])
+  act(() => composer().focus())
+  await comesBack('half a thought about step 3')
+  expect(composer().value).toBe('half a thought about step 3')
+  show([command()])
+  wait(5_000)
+  expect(document.activeElement).toBe(composer())
+  key('2')
+  expect(composer().value).toBe('half a thought about step 32')
+  expect(respond).not.toHaveBeenCalled()
+})
+
+it('adds what is typed on the card to words that come back while it has the keyboard', async () => {
+  show([])
+  act(() => composer().focus())
+  show([command()])
+  wait(1_500)
+  expect(document.activeElement).toBe(card())
+  await comesBack('half a thought')
+  type(' and 2 more')
+  wait(1_000)
+  expect(composer().value).toBe('half a thought and 2 more')
+  expect(respond).not.toHaveBeenCalled()
+})
+
+it('hands words to the message box when the field they left has closed meanwhile', () => {
+  container.dataset['paneId'] = 'pane-1'
+  show([])
+  const row = container.appendChild(document.createElement('textarea'))
+  act(() => row.focus())
+  show([command()])
+  wait(1_500)
+  expect(document.activeElement).toBe(card())
+  row.remove()
+  type('stop that')
   expect(composer().value).toBe('stop that')
 })
