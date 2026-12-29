@@ -52,13 +52,13 @@ export const scriptedManager = ({ send, notify }, file = process.env['FAKE_CODEX
     },
     interrupted(threadId) { stopped.add(threadId); log({ event: 'interrupt', threadId }) },
     /** `begin` is told the turn's id before anything is said about it, and `cwd` is where a worker's commands run. */
-    async turn(threadId, input, begin = () => {}, cwd = undefined) {
+    async turn(threadId, input, begin = () => {}, cwd = undefined, params = undefined) {
       const at = played()
       local++
       const text = input.map(part => part.text ?? '').join('\n'), turnId = `turn-${worker ? 'worker' : 'manager'}-${++turnNumber}`, script = worker ? read() : read().turns
       const steps = (worker ? script.find(one => !one.match || new RegExp(one.match, 'i').test(text))?.steps : script[Math.min(at, script.length - 1)]) ?? []
       stopped.delete(threadId)
-      log({ event: 'turn', threadId, text, ...(worker ? { cwd } : {}) })
+      log({ event: 'turn', threadId, text, ...(worker ? { cwd } : { params }) })
       const placed = params => params.threadId === '$' ? { ...params, threadId } : params
       for (const one of steps[0]?.early ?? []) notify(one.method, placed(one.params))
       begin(turnId, steps[0]?.refuse)

@@ -2663,7 +2663,7 @@ rl.on('line', (line) => {
     case 'account/read':
       if (accountNotice === 'first-read') sayAccountNotice()
       replyAfterHold(process.env.FAKE_CODEX_HOLD_ACCOUNT, id, {
-        account: signedIn ? { type: 'chatgpt', email: 'dev@example.com', planType: 'team' } : null,
+        account: signedIn ? { type: 'chatgpt', email: process.argv.some(one => one.includes('agents.enabled=false')) && process.env.FAKE_CODEX_MANAGER_EMAIL || 'dev@example.com', planType: 'team' } : null,
         requiresOpenaiAuth: requiresAuth(),
       }, 'ACCOUNT_HELD')
       return
@@ -2752,7 +2752,7 @@ rl.on('line', (line) => {
 
     case 'turn/start': {
       if (managerThreads.has(params.threadId)) {
-        void manager.turn(params.threadId, params.input ?? [], (turnId, refused) => send(refused ? { id, error: { code: -32600, message: refused } } : { id, result: { turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null } } }))
+        void manager.turn(params.threadId, params.input ?? [], (turnId, refused) => send(refused ? { id, error: { code: -32600, message: refused } } : { id, result: { turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null } } }), undefined, params)
         return
       }
       if (worker) {

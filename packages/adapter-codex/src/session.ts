@@ -448,6 +448,9 @@ export class CodexSession implements AgentSession {
     this.deps.emit({ type: 'session/options', sessionId: this.id, options: this.options() })
   }
 
+  /** Whose models this conversation is on, by Codex's own name for it. */
+  get modelProvider(): string | null { return this.#state.modelProvider ?? null }
+
   #replaceState(next: ThreadState): void {
     const previous = this.#state
     this.#state = next

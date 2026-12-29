@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { CodexAppServer, CodexRpcError, type CodexAppServerOptions, type CodexProtocol, type ServerRequestResponder } from '@harnessdesk/codex'
 import { ManagerError, managerEnvironment, withoutKeys, type ManagerCallResult, type ManagerControl, type ManagerFailure, type ManagerSession, type ManagerSessionOptions, type ManagerTurn, type ManagerUsage } from '@harnessdesk/protocol'
@@ -130,14 +131,14 @@ export class CodexManager implements ManagerSession {
   }
 
   static async open(server: Omit<CodexAppServerOptions, 'configOverrides' | 'maxRestarts'> & { readonly configOverrides?: readonly string[] },
-    options: ManagerSessionOptions): Promise<CodexManager> {
+    options: ManagerSessionOptions, account: () => Promise<unknown> = async () => null): Promise<CodexManager> {
     // A restart would come back without the thread, so there is none: the desk opens a new session instead.
     const base = server.baseEnv ?? (() => process.env), env = withoutKeys(server.env ?? {}, ['OPENAI_', 'CODEX_'], SIGN_IN) as NonNullable<CodexAppServerOptions['env']>, logger = server.logger
     const child = new CodexAppServer({ ...server, maxRestarts: 0, configOverrides: [...(server.configOverrides ?? []), ...MANAGER_OVERRIDES], baseEnv: () => managerEnvironment(base(), SIGN_IN), env,
       // What went wrong, never with what: a line of the agent's own can hold an account or the conversation.
       ...(logger ? { logger: { ...(logger.warn ? { warn: (text: string) => logger.warn!(text) } : {}), ...(logger.error ? { error: (text: string) => logger.error!(text) } : {}) } } : {}) })
     const manager = new CodexManager(child, options)
-    try { await manager.#open(server.codexHome ?? env['CODEX_HOME'] ?? base()['CODEX_HOME'] ?? resolve(homedir(), '.codex')); return manager }
+    try { await manager.#open(server.codexHome ?? env['CODEX_HOME'] ?? base()['CODEX_HOME'] ?? resolve(homedir(), '.codex'), account); return manager }
     catch (error) {
       const failure = thrown(error)
       manager.#end(failure)
@@ -146,9 +147,13 @@ export class CodexManager implements ManagerSession {
     }
   }
 
-  async #open(home: string): Promise<void> {
+  async #open(home: string, account: () => Promise<unknown>): Promise<void> {
     const { cwd, instructions, tools, model } = this.#options
     await this.#server.start()
+    if (this.#options.sameAccount) {
+      const [chats, own] = await Promise.all([account(), this.#server.request('account/read', {})])
+      if (chats === null || !isDeepStrictEqual(chats, own.account)) throw new ManagerError('not-held', 'The agent’s conversations are on another account.', 'account')
+    }
     const { config } = await this.#server.request('config/read', { cwd })
     const tables = config as unknown as Record<string, unknown>
     const params: CodexProtocol.v2.ThreadStartParams = {
@@ -203,7 +208,8 @@ export class CodexManager implements ManagerSession {
     try {
       // Codex may tell the whole turn before it answers this request, so the turn is open first.
       const open = this.#turn as unknown as OpenTurn
-      await this.#server.request('turn/start', { threadId: this.#thread!, input: [{ type: 'text', text, text_elements: [] }] })
+      await this.#server.request('turn/start', { threadId: this.#thread!, input: [{ type: 'text', text, text_elements: [] }],
+        ...(this.#options.effort ? { effort: this.#options.effort as CodexProtocol.v2.TurnStartParams['effort'] } : {}) })
         .then(({ turn: { id } }) => {
           // What was heard since is of the turn Codex says this one is, or nobody knows whose it was: also when it has
           // ended already, and its answer is then not given to anybody.

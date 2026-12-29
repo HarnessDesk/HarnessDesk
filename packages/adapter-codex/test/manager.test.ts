@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { ManagerError, type ManagerCall, type ManagerFailure, type ManagerSession, type ManagerSessionOptions } from '@harnessdesk/protocol'
+import { ManagerError, sessionId, type ManagerCall, type ManagerFailure, type ManagerSession, type ManagerSessionOptions } from '@harnessdesk/protocol'
 
 import { CodexRuntime } from '../src/index.js'
 import { MANAGER_OVERRIDES } from '../src/manager.js'
@@ -259,4 +259,35 @@ test('a version that cannot be held does not offer it, and one that can does', a
   assert.equal(old.runtime.info.manager, undefined)
   await assert.rejects(old.open(), fails('not-held'))
   const now = await rig(t, [[{ say: 'Done.' }]])
+})
+
+test('a question is on the chat’s own account only when nothing but the sign-in could answer for it', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-manager-account-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const shares = async (options: Parameters<typeof rig>[2] = {}, cwd: string | null = home) => {
+    const { runtime } = await rig(t, [], { codexHome: home, ...options })
+    const chat = await runtime.createSession({ cwd: home })
+    return runtime.managerSharesAccount({ id: chat.id, cwd })
+  }
+  assert.equal(await shares(), true)
+  assert.equal(await shares({ env: { OPENAI_API_KEY: 'key-1' } }), true, 'a chat signed in with ChatGPT does not use it')
+  assert.equal(await shares({ env: { CODEX_ACCESS_TOKEN: 'token-1' } }), false)
+  assert.equal(await shares({ env: { CODEX_API_KEY: 'key-1' } }), false)
+  assert.equal(await shares({ env: { FAKE_CODEX_ACCOUNT: 'signedOut' } }), false)
+  assert.equal(await shares({ env: { OPENAI_BASE_URL: 'https://proxy.example.com' } }), false)
+  const { runtime } = await rig(t, [], { codexHome: home })
+  assert.equal(await runtime.managerSharesAccount({ id: sessionId('nobody-opened'), cwd: home }), false)
+})
+
+test('a manager session that must be on the agent’s own account ends before a word when it is on another', async t => {
+  const same = await rig(t, [[{ say: 'A name' }]], { session: { sameAccount: true } })
+  assert.deepEqual(await (await same.open()).turn('Name it', never), { text: 'A name' })
+  const other = await rig(t, [[{ say: 'A name' }]], { session: { sameAccount: true }, env: { FAKE_CODEX_MANAGER_EMAIL: 'other@example.com' } })
+  await assert.rejects(other.open(), fails('not-held', 'account'))
+})
+
+test('how hard the agent should think goes with the words', async t => {
+  const low = await rig(t, [[{ say: 'A name' }]], { session: { effort: 'low' } })
+  await (await low.open()).turn('Name it', never)
+  assert.equal((await low.logged()).find(one => one.event === 'turn')?.params?.['effort'], 'low')
 })

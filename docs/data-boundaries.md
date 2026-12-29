@@ -1194,8 +1194,14 @@ the desk asks that chat's own agent once for a few words to call it by, and a
 second time after a later answer if the first gave none. The question holds
 the start and the end of your first message and the start of the answer,
 which that agent has seen already, and goes over the agent's own sign-in to
-its own vendor and to nobody else. It runs apart from your chats: no tools, an
-empty folder, and nothing kept in the agent's history. The name, how often the
+its own vendor and to nobody else. It goes out only by the very account the chat
+itself uses. A chat that may be running on something else, such as an API key, a
+key helper, a token or another vendor's address set in the environment, in the
+agent's or the project's settings or at the desk, is not asked about, and
+neither is one where the desk cannot tell. The question runs apart from your
+chats: no tools, an empty folder of its own, and nothing kept in the agent's
+history. A chat that changed agents is not asked about again, and an agent with
+less than 5% of a limit left is not asked. The name, how often the
 agent was asked and the tokens it used are kept in `chat-names.json` in the
 state folder. Only agents that can be held to this are asked. **Name chats
 automatically** in Settings › General turns it off.

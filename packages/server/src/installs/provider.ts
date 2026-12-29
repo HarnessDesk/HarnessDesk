@@ -76,6 +76,16 @@ export const providerReaderFor = (
   }
 }
 
+/**
+ * Whether the agent's own sign-in is all its conversations in a folder can be running on. The same files as the provider,
+ * read for another question: a key goes to the same vendor and to another account.
+ */
+export const signInReaderFor = (
+  known: Pick<KnownAgent, 'id'> | undefined,
+  context: ProviderContext = {},
+): ((cwd: string | null) => Promise<boolean>) | undefined =>
+  known?.id === 'claude-code' ? (cwd) => claudeSignInOnly(context, cwd) : undefined
+
 type Read = { readonly kind: 'absent' } | { readonly kind: 'unreadable' } | { readonly kind: 'text'; readonly text: string }
 
 const LIMIT = 1024 * 1024
@@ -140,14 +150,56 @@ const set = (value: unknown): boolean => typeof value === 'string' ? value.trim(
  */
 const claudeOverride = (name: string): boolean => /^ANTHROPIC_.*BASE_URL$/.test(name) || /^CLAUDE_CODE_USE_/.test(name)
 
+/** The folder Claude Code keeps its own settings in, and the file an administrator puts on the machine. */
+const claudeHomes = (context: ProviderContext): { readonly user: string; readonly managed: string | null } => ({
+  user: (context.env ?? process.env)['CLAUDE_CONFIG_DIR']?.trim() || join(context.home ?? homedir(), '.claude'),
+  managed: context.managed === undefined
+    ? (process.platform === 'darwin' ? '/Library/Application Support/ClaudeCode/managed-settings.json' : '/etc/claude-code/managed-settings.json')
+    : context.managed,
+})
+
+/**
+ * A variable that could answer for the person instead of their sign-in: anything of the vendor's but the names of models
+ * and of what is logged, and of the program's own whatever is called a key, a token or a way to sign in. A limit of so
+ * many tokens is none.
+ */
+const claudeCredential = (name: string): boolean => claudeOverride(name) ||
+  name.startsWith('ANTHROPIC_') && !/MODEL|_LOG(?:_|$)|BETAS/.test(name) ||
+  name.startsWith('CLAUDE_') && /KEY|TOKEN(?!S)|AUTH|SECRET|CREDENTIAL|SOCKET|HEADER/.test(name)
+/** Settings that name a program to get a key or a sign-in from: `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`. */
+const CLAUDE_HELPER = /(?:key|token|auth|credential)\w*(?:helper|refresh|export)$/i
+
+/**
+ * Claude Code runs on its own sign-in alone: no key, token, helper or other host in the environment it is started with,
+ * nor in any settings file it could read, the ones an organization sends and the ones at the top of the checkout
+ * included. The one token let through is the sign-in itself kept in the environment, `CLAUDE_CODE_OAUTH_TOKEN`, which a
+ * manager session is started with as well; in a settings file it reaches the conversations only.
+ */
+const claudeSignInOnly = async (context: ProviderContext, cwd: string | null): Promise<boolean> => {
+  const env = context.env ?? process.env, { user, managed } = claudeHomes(context)
+  if (Object.entries(env).some(([name, value]) => name !== 'CLAUDE_CODE_OAUTH_TOKEN' && claudeCredential(name) && set(value))) return false
+  const folders = cwd ? [...new Set([cwd, await checkoutOf(cwd)])] : []
+  const reads = await Promise.all([
+    ...(managed ? [readOwn(managed)] : []),
+    ...['settings.json', 'settings.local.json', 'remote-settings.json'].map(file => readOwn(join(user, file))),
+    ...folders.flatMap(folder => ['settings.json', 'settings.local.json'].map(file => readProject(folder, `.claude/${file}`))),
+  ])
+  return reads.every(read => {
+    if (read.kind !== 'text') return read.kind === 'absent'
+    let parsed: unknown
+    try { parsed = JSON.parse(read.text) } catch { return false }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false
+    if (Object.entries(parsed).some(([name, value]) => CLAUDE_HELPER.test(name) && set(value))) return false
+    const block = (parsed as { env?: unknown }).env
+    return block === undefined || typeof block === 'object' && block !== null &&
+      !Object.entries(block).some(([name, value]) => (claudeCredential(name) || name === 'CLAUDE_CONFIG_DIR') && set(value))
+  })
+}
+
 const claudeProvider = async (context: ProviderContext, cwd?: string): Promise<string | null> => {
   const env = context.env ?? process.env
   if (Object.entries(env).some(([name, value]) => claudeOverride(name) && set(value))) return null
-  const home = context.home ?? homedir()
-  const user = env['CLAUDE_CONFIG_DIR']?.trim() || join(home, '.claude')
-  const managed = context.managed === undefined
-    ? (process.platform === 'darwin' ? '/Library/Application Support/ClaudeCode/managed-settings.json' : '/etc/claude-code/managed-settings.json')
-    : context.managed
+  const { user, managed } = claudeHomes(context)
   const reads: Promise<Read>[] = [
     ...(managed ? [readOwn(managed)] : []),
     readOwn(join(user, 'settings.json')),

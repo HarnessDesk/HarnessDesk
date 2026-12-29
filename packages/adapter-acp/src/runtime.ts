@@ -425,6 +425,12 @@ export interface AcpAgentConfig {
    */
   readonly resolveProvider?: (cwd?: string) => Promise<string | null>
   /**
+   * Whether the agent's own sign-in is all a session in `cwd` can be running on: no key, helper or token anywhere in its
+   * configuration that would take its place. Supplied by the host; absent, nobody can say. See
+   * `AgentRuntime.managerSharesAccount`.
+   */
+  readonly signInOnly?: (cwd: string | null) => Promise<boolean>
+  /**
    * Where an agent that puts no usage on the wire writes it down.
    * Antigravity's server counts every model call in its own conversation
    * store and sends none of it over ACP. Asked when a turn opens, for a mark
@@ -1613,6 +1619,12 @@ export class AcpRuntime implements AgentRuntime {
     manager.onEnd(() => this.#managers.delete(manager))
     await manager.open(connection => this.#initializeConnection(connection))
     return manager
+  }
+
+  /** A key kept at the desk goes to the conversations and never to a manager session, so one that is kept answers no. */
+  async managerSharesAccount({ cwd }: { readonly id: SessionId; readonly cwd: string | null }): Promise<boolean> {
+    if (this.#handedKeys.size > 0 || this.#secrets.some(secret => typeof this.#config.resolveSecret?.(secret.env) === 'string')) return false
+    try { return await this.#config.signInOnly?.(cwd) === true } catch { return false }
   }
 
   connectionFor(id: SessionId): AcpConnection {

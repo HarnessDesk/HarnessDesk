@@ -325,7 +325,7 @@ import {
   type RemoteEventsSource,
 } from './ledger/index.js'
 import type { UsageMeter } from './usage/meter.js'
-import { allowanceOfReport, limitReadingOf, type ModelSelection } from './usage/limit-reading.js'
+import { allowanceOfReport, nearlySpent, limitReadingOf, type ModelSelection } from './usage/limit-reading.js'
 import { planReadAtOf, planStandingOf } from './usage/plan-standing.js'
 import { UsageService } from './usage/service.js'
 import { PlanStore } from './usage/plan-store.js'
@@ -17725,6 +17725,12 @@ export class Host {
     // An agent that only says the person's message again, or no name at all, leaves the one it was asked for standing.
     if (event.type === 'session/title' && source)
       event = { ...event, title: this.#titleBesideOwn(runtime, event.sessionId, event.title, this.#sessionIndex.get(runtime, event.sessionId)?.preview) }
+    // A chat that changed agents is named where it began, so a name given there also wins over what its new agent calls it.
+    if (event.type === 'session/title') {
+      const first = this.#sessionIndex.conversations.read({ runtime, sessionId: event.sessionId })?.segments[0]
+      const row = first && (first.runtime !== runtime || first.sessionId !== event.sessionId) ? this.#sessionIndex.get(first.runtime, first.sessionId) : null
+      if (row?.title && isNamed(row.title, row.preview)) event = { ...event, title: row.title }
+    }
     if (event.type === 'session/title') this.#sessionIndex.setTitle(runtime, event.sessionId, event.title)
     this.#noteDelegation(runtime, event)
     // The turn's tool calls share its life from here until it completes.
@@ -19140,16 +19146,21 @@ export class Host {
       names: this.#chatNames, home: this.#state.directory, ...this.options.chatNaming,
       on: () => nameChatsOf(this.#state.state.preferences),
       chat: (runtime, id) => this.#chatToName(runtime, id),
-      // The question is asked on the agent's own sign-in, so an agent that may be talking to somebody else's models is not asked.
+      // The question goes out on the agent's own sign-in. A chat that runs on a key, on another vendor's models or on
+      // anything else that could be another account is not asked about, and neither is one nobody can tell this of.
       agent: async (runtime, id) => {
-        const agent = this.#runtimes.get(runtime), cwd = this.registry.get(runtime, id)?.session.cwd
-        if (!agent?.info.manager || !agent.openManager || agent.info.provider === null) return null
-        return cwd && agent.providerAt && await agent.providerAt(cwd) === null ? null : agent
+        const agent = this.#runtimes.get(runtime), cwd = this.registry.get(runtime, id)?.session.cwd ?? null
+        if (!agent?.info.manager || !agent.openManager || !agent.managerSharesAccount || agent.info.provider === null) return null
+        if (cwd && agent.providerAt && await agent.providerAt(cwd) === null) return null
+        return await agent.managerSharesAccount({ id, cwd }) ? agent : null
       },
       models: async agent => this.#runtimeCache.get(agent.info.id).models ?? await agent.listModels().catch(() => []),
       rates: () => this.#ledgerService.knownRates(),
-      spent: (runtime, model) => allowanceOfReport(this.#usageService.cached(runtime), Date.now(),
-        { model, catalogue: this.#runtimeCache.get(runtime).models ?? null }) === 'spent',
+      spent: (runtime, model) => {
+        const report = this.#usageService.cached(runtime), seat = { model, catalogue: this.#runtimeCache.get(runtime).models ?? null }
+        // What is left of a nearly used-up window is the person's.
+        return allowanceOfReport(report, Date.now(), seat) === 'spent' || nearlySpent(report, seat, 95)
+      },
       mayAsk: runtime => this.#mayGoOn(String(runtime)),
       named: (runtime, id, title) => this.#onEvent(runtime, { type: 'session/title', sessionId: id, title }),
       log: (message, details) => this.#logger.info(message, details),
@@ -19161,7 +19172,9 @@ export class Host {
     const record = this.registry.get(runtime, id), row = this.#sessionIndex.get(runtime, id)
     if (this.#disposed || !record || !row || record.transcriptIncomplete || !record.session.itemsLoaded || record.session.partialHistory) return null
     if (!this.#sessionIndex.isOwn(runtime, id) || this.#indexTeamOf(runtime, id) !== null || this.#consultOf(String(runtime), String(id)) !== null ||
-      this.#hiddenConsult(sessionKey(runtime, id)) || this.#sessionIndex.conversations.restricted({ runtime, sessionId: id })) return null
+      this.#hiddenConsult(sessionKey(runtime, id)) || this.#sessionIndex.conversations.restricted({ runtime, sessionId: id }) ||
+      // One that changed agents goes by the name its first part has.
+      this.#sessionIndex.conversations.contains(runtime, id)) return null
     if (this.#names.nameOf(runtime, id) !== null || this.#chatNames.settled(runtime, id) ||
       isNamed(record.session.title ?? row.title, row.preview ?? firstAsk(record.session))) return null
     return { turns: record.session.turns, project: projectRootOf(record.session.cwd ?? '') }

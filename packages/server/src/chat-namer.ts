@@ -1,4 +1,4 @@
-import { mkdir, readdir } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { ManagerError, nameWidthOf, namingOpeningOf, typedUserText, type AgentRuntime, type ManagerSession, type ModelInfo, type RuntimeId, type SessionId, type Turn } from '@harnessdesk/protocol'
@@ -39,7 +39,7 @@ export interface ChatNamerOptions {
   readonly on: () => boolean
   /** The chat as it stands now, or null when it may not be named: somebody named it, or it is no chat of the person's own. */
   readonly chat: (runtime: RuntimeId, id: SessionId) => NamingChat | null
-  /** The chat's own agent, when it can be asked and leave nothing behind; null when not. */
+  /** The chat's own agent, when it can be asked by the account the chat itself uses and leave nothing behind; null when not, and when nobody can tell. */
   readonly agent: (runtime: RuntimeId, id: SessionId) => Promise<AgentRuntime | null>
   readonly models: (runtime: AgentRuntime) => Promise<readonly ModelInfo[]>
   readonly rates: () => Promise<(model: string) => ModelRates | null>
@@ -70,6 +70,8 @@ export const cheapestModel = (models: readonly ModelInfo[], rateOf: (model: stri
 }
 
 const EXCUSE = /^(?:sorry|i['’]?m sorry|i (?:can['’]?t|cannot|am|need|don['’]?t)|i['’]m |as an ai|unable to|抱歉|对不起|我无法|申し訳)/i
+/** What an agent says that has no name to give. */
+const NO_NAME = /^(?:untitled|unnamed|no (?:name|title)|none|n\/a|unknown|(?:new |the |this )?(?:chat|conversation|session|thread)|(?:chat|conversation) (?:name|title)|title|name|未命名|无标题|無標題|无名称|新对话|新聊天|无題|無題|名称未設定|제목 없음|sin título|sans titre|ohne titel|sem título)(?: chat| conversation)?$/iu
 
 /**
  * A name out of what the agent answered, or null where the answer is none. The answer is text from outside: one line of
@@ -82,8 +84,10 @@ export const nameFromAnswer = (answer: string): string | null => {
     .replace(/^[\s>#*•-]+|[`*_~]{2,}|`/g, '')
     .replace(/^(?:title|name|conversation name|标题|名称|タイトル)\s*[:：]\s*/i, '')
     .replace(/\s+/g, ' ').trim()).find(one => /[\p{L}\p{N}]/u.test(one))
+  // What ends in a colon says that a name is coming, not what it is.
+  if (line && /[:：]\W*$/u.test(line)) return null
   const name = line?.replace(/^["'“”‘’«»„「『《*_]+|["'“”‘’«»」』》*_.。．!！…]+$/gu, '').trim()
-  if (!name || /[<>]|https?:\/\//i.test(name) || EXCUSE.test(name)) return null
+  if (!name || /[<>]|https?:\/\//i.test(name) || EXCUSE.test(name) || NO_NAME.test(name)) return null
   return name.split(' ').length > 10 || nameWidthOf(name) > 64 ? null : name
 }
 
@@ -168,17 +172,24 @@ export class ChatNamer {
     if (!may() || (this.#resting.get(runtime) ?? 0) > this.#now()) return
     const agent = await this.#options.agent(runtime, id)
     if (!agent?.openManager || !await this.#options.mayAsk(runtime)) return
-    const models = await this.#options.models(agent), model = cheapestModel(models, await this.#options.rates())
+    const models = await this.#options.models(agent)
+    // The cheapest may be what gave no name the first time, so the second try leaves the choice to the agent.
+    const model = names.tries(runtime, id) > 0 ? null : cheapestModel(models, await this.#options.rates())
     if (this.#options.spent(runtime, model?.id ?? null)) return
     const now = may(), words = now && asked(now.turns)
     if (!now || !words) return
     const answer = now.turns.map(answerOf).find(Boolean) ?? ''
     const cwd = await this.#room()
-    // Kept before the question: one that cannot be counted is not asked.
-    await names.asking(runtime, id)
-    this.#due.delete(key)
-    const text = await this.#ask(agent, { cwd, model, models, project: now.project,
-      text: `<message>\n${inert(words)}\n</message>\n<answer>\n${inert(answer.slice(0, ANSWERED))}\n</answer>` })
+    let text: string | null
+    try {
+      // Kept before the question: one that cannot be counted is not asked.
+      await names.asking(runtime, id)
+      this.#due.delete(key)
+      text = await this.#ask(agent, { cwd, model, models, project: now.project,
+        // Looked at again at the last moment: the account can change while the agent starts.
+        mayBegin: async () => await this.#options.mayAsk(runtime) && await this.#options.agent(runtime, id) === agent,
+        text: `<message>\n${inert(words)}\n</message>\n<answer>\n${inert(answer.slice(0, ANSWERED))}\n</answer>` })
+    } finally { await rm(cwd, { recursive: true, force: true }).catch(() => {}) }
     const name = text === null ? null : nameFromAnswer(text)
     if (name === null || !may()) return
     await names.keep(runtime, id, name)
@@ -186,8 +197,8 @@ export class ChatNamer {
     if (may()) this.#options.named(runtime, id, name)
   }
 
-  async #ask(agent: AgentRuntime, { cwd, model, models, project, text }: { readonly cwd: string; readonly model: ModelInfo | null;
-    readonly models: readonly ModelInfo[]; readonly project: string; readonly text: string }): Promise<string | null> {
+  async #ask(agent: AgentRuntime, { cwd, model, models, project, mayBegin, text }: { readonly cwd: string; readonly model: ModelInfo | null;
+    readonly models: readonly ModelInfo[]; readonly project: string; readonly mayBegin: () => Promise<boolean>; readonly text: string }): Promise<string | null> {
     const runtime = agent.info.id, signal = AbortSignal.any([this.#closed.signal, AbortSignal.timeout(this.#options.askMs ?? ASK_MS)])
     const stopped = new Promise<never>((_resolve, reject) => {
       const stop = () => reject(new ManagerError('stopped', 'Stopped.'))
@@ -196,9 +207,10 @@ export class ChatNamer {
     })
     stopped.catch(() => {})
     let session: ManagerSession | null = null
+    const low = (model ?? models.find(one => one.isDefault))?.reasoningLevels.some(level => level.id === 'low')
     try {
-      const opening = agent.openManager!({ instructions: INSTRUCTIONS, tools: [], cwd, ...(model ? { model: model.id } : {}),
-        call: async () => ({ ok: false, text: 'There are no tools here.' }), mayBegin: () => this.#options.mayAsk(runtime) })
+      const opening = agent.openManager!({ instructions: INSTRUCTIONS, tools: [], cwd, ...(model ? { model: model.id } : {}), ...(low ? { effort: 'low' } : {}), sameAccount: true,
+        call: async () => ({ ok: false, text: 'There are no tools here.' }), mayBegin })
       // One that opens after its time is up is closed as it arrives.
       opening.then(late => { if (signal.aborted) void late.close().catch(() => {}) }, () => {})
       session = await Promise.race([opening, stopped])
@@ -222,12 +234,11 @@ export class ChatNamer {
     }
   }
 
-  /** The empty folder an agent sits in while it is asked. */
+  /** An empty folder of its own for each question, which an agent sits in while it is asked. Gone when it has answered. */
   async #room(): Promise<string> {
-    const room = join(this.#options.home, 'chat-names')
-    await mkdir(room, { recursive: true, mode: 0o700 })
-    if ((await readdir(room)).length) throw new Error('chat-names-room-not-empty')
-    return room
+    const rooms = join(this.#options.home, 'chat-names')
+    await mkdir(rooms, { recursive: true, mode: 0o700 })
+    return mkdtemp(join(rooms, 'ask-'))
   }
 
   /** Stops the question in hand, and asks no more. */
