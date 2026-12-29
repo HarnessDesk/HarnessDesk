@@ -4662,10 +4662,10 @@ unasked, each Off, Just note it or Do it) and **Always allowed**. Four rows open
 remembers, repeating work, its instructions, and limits and permissions. The chosen name saves immediately and changes
 no authority. Only the person can change who runs the Lead and who may work while they are away: the Lead can
 neither do it nor propose it, and a phone can only read it. The API key group is there once a key is stored or
-**Use an API key…** is chosen. A stored key written under another protection, or one the keychain
-has refused on repeated tries, reads **Can't be read on this computer** on the Key
-row, with **Enter again…**, never Configured; a keychain that refused once is not
-called that. The uncontrolled key input is emptied before its exclusive request,
+**Use an API key…** is chosen. A stored key written under another protection, or one an open keychain no longer has the key for, reads **Can't be read on this computer** on the Key
+row, with **Enter again…**, never Configured; a key a locked keychain holds is not
+called that, however often it is tried. A wait recorded as a locked keychain is shown as the unreadable key
+once that is known. The uncontrolled key input is emptied before its exclusive request,
 including refusal; removing a key asks for confirmation. Changed authority groups
 have a trailing Save. Tightening applies immediately; widening creates a decision
 message and shows Waiting for your approval in the conversation with an Open

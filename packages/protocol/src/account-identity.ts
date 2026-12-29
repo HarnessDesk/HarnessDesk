@@ -29,3 +29,10 @@ export const accountUserActor = (account: AccountIdentity | undefined): Extract<
   const identity = roomUserIdentity({ kind: 'user', accountId: account?.id, name })
   return { kind: 'user', ...identity }
 }
+
+/**
+ * A saved sign-in the open keystore can no longer read. The host says the first wherever its account status goes; the
+ * second is the same on Settings › Account itself, where the way on stands beside it.
+ */
+export const ACCOUNT_SIGN_IN_LOST = 'This sign-in can no longer be read. Open Settings › Account to sign in again. The old file is kept.'
+export const ACCOUNT_SIGN_IN_LOST_HERE = 'This sign-in can no longer be read. The old file is kept.'

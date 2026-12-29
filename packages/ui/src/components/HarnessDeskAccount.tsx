@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react'
-import type { HarnessDeskAccountStatus, HostParams, PhoneRelayState } from '@harnessdesk/protocol'
+import { ACCOUNT_SIGN_IN_LOST, ACCOUNT_SIGN_IN_LOST_HERE, type HarnessDeskAccountStatus, type HostParams, type PhoneRelayState } from '@harnessdesk/protocol'
 import { ActionError, Banner, BannerAction, Button, Chip, CodeText, ConfirmDialog, CopyButton, Dialog, PersonFace, Input, Note, NoticeHost, Row, RowAction, Rows, RowValue, Section, SectionHead, Spinner, Switch } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { shownDeskName } from '../lib/accounts'
@@ -142,13 +142,14 @@ export const HarnessDeskAccountSection = () => {
   // and Display name says no name is set rather than repeating the address as one.
   const shown = shownDeskName(account, hide)
   const unnamed = !shown || (!!account?.email && shown === account.email)
+  const problem = error || (status?.status === 'pending' ? undefined : status?.error)
   return <>
     <Rows><Row kind="record" face={<PersonFace pictureDataUrl={signedIn ? account?.pictureDataUrl : null} />} title={signedIn ? shown || 'HarnessDesk account' : 'Sign in to HarnessDesk'}
       desc={signedIn ? (hide || shown === account?.email ? undefined : account?.email) : 'Open this desk from your phone.'} control={signedIn
         ? <Button variant="outline" onClick={signOut.show}>Sign out…</Button>
         : status?.recoverableStorage ? undefined : <Button disabled={busy || status?.status === 'pending'} onClick={() => void run(() => store.signInToHarnessDesk())}>Sign in…</Button>} /></Rows>
     {sidebarCollapsed && <HarnessDeskSignInPending />}
-    {(error || (status?.status !== 'pending' && status?.error)) && <ActionError>{error || status?.error}</ActionError>}
+    {problem && <ActionError>{problem === ACCOUNT_SIGN_IN_LOST ? ACCOUNT_SIGN_IN_LOST_HERE : problem}</ActionError>}
     {status?.status === 'signedOut' && status.recoverableStorage && <Rows><Row title="Saved account file" desc="The unreadable file will be renamed and kept on this computer." control={<Button variant="outline" disabled={busy} onClick={() => setRecovering(true)}>Set aside and sign in…</Button>} /></Rows>}
     {recovering && <ConfirmDialog title="Set aside the saved account file?" confirmLabel="Set aside and sign in" cancelLabel="Cancel" busy={busy} onCancel={() => setRecovering(false)} onConfirm={() => void run(async () => { await store.recoverHarnessDeskStorage(); await store.signInToHarnessDesk() }).then(done => { if (done) setRecovering(false) })}>The unreadable file will be renamed and kept on this computer. You can then sign in again.{error && <ActionError>{error}</ActionError>}</ConfirmDialog>}
     {signedIn && <Rows><Row title="Display name" control={<><RowValue>{unnamed ? 'Not set' : shown}</RowValue><Button variant="outline" onClick={() => setEditing(owner)}>Edit</Button></>} /></Rows>}
