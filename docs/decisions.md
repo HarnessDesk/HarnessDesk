@@ -7,6 +7,38 @@ the rule is the last line of its section.
 
 ---
 
+## Picking an agent on a phone asks that agent — 2026-12-29
+
+In New session on a phone or in a browser, an agent that was not the default and had not run since the desk opened offered no model, no effort and no permission, and nothing said why. After it had run once its models came, and still no permission: only the default agent's were read, and a permission picked for another one was refused.
+
+- **Picking is what starts it.** The computer's own window starts an agent when it is picked, so a pick on a phone does too. A snapshot still starts none: it is asked for every few seconds, by nobody in particular. One read runs at a time for each agent, whoever asks, and no answer waits longer than 2 seconds: it says the agent is still being read, and the next ask joins that read.
+- **An agent that waits for a sign-in is not started.** Some open their sign-in page each time, on a computer nobody is sitting at. The answer says where to sign in.
+- **What is shown is what the start is held to.** The controls come from the same function a start uses, read from the agent at that moment and in the folder the session would open in. That is why the ask can name the project: a project's own settings can open an agent elsewhere than a chat with none.
+- **Permissions of any agent, by one rule.** The refusal for other agents is gone because nothing behind it depended on which agent is the default. A pick is held to the controls of the agent the start names: only what the desk offers a phone, never a high-risk choice, and from a browser never wider than the session would open on by itself.
+- **A new worktree is held to the project.** It is a new folder, cut from the default branch, so a setting the project keeps for itself may not be in it. A start works out its settings in the project's own folder first. In the worktree, a control that lets the agent do more goes on the project's value, and what is more careful there stays. A permission only the worktree has must stand on its most careful choice, or the start ends. The desk does this at the start, for the default agent too, so a phone or page from before has it.
+- **What the project refuses makes nothing.** Every choice is judged in the project before the worktree is made: a permission, an effort its model no longer has, an agent with no ordinary setting. Until now each left a worktree behind.
+- **What only the worktree can tell is said as it is.** The start ends with the reason and says that the worktree was left. It is not reported as something that may have happened: no session was opened. Its key keeps that answer, so the same request makes no second worktree. Rejected: taking the worktree away again. That is a deletion nobody asked for, in a folder an agent has already been asked about.
+- **A failure is said once and not kept.** The next ask looks again. One that hangs is said to have failed after a minute, and no second read is started beside it.
+- **Limits:** a control nobody marks as a permission is not compared, and no phone or page shows one. In a new worktree the agent can open on something more careful than was shown. A device that does not name the project is shown what a chat with no project starts on. What is shown is for the model it names: another model can have other permissions.
+
+**The rule:** a device is shown for an agent only what that agent said for this start, and a pick from it is judged against that same agent.
+
+## A chat keeps what was chosen for it, and its name is what the next message runs on — 2026-12-29
+
+A chat started on a small model was named as a larger one about twenty minutes later, in the window and on the phone, though nobody had changed anything. The message itself still ran on the chosen model. Looking for the cause found a second fault that was real: after the app started again, a chat could come back with wider permissions than it was left with.
+
+**The name.** After ten quiet minutes the desk lets a chat's handle go and holds its picks. Reading the chat then loads it in its agent again, and a load answers with the agent's own: its default, a model named in its own settings, the model of the last answer. `session/read` repeated that answer and wrote it over the record. A read of a chat nobody holds open is now laid over with what the next open will put back (`withKeptPicks`, `packages/server/src/kept-picks.ts`), so the name is what the next message runs on. Where the desk keeps nothing for a chat, the agent's answer stands: the next open would get the same one. An effort that cannot be known until the agent is on the kept model is left out, not guessed.
+
+**What is kept.** `session-picks.json` held the model and effort a turn started on. It now also holds every permission list of the agent's own (a mode, a sandbox, who approves), and is written when a control is set and when a turn ends, not only when one starts. A handle lost to a refresh that replaces the agent's process, and a Team seat that rests, hold their picks as a quiet chat does.
+
+**Permissions are never put back wider.** In the same run of the app the desk's hold is the newest word, and is put back as it was. After a restart it is not: the agent may have been made more careful in its own window meanwhile. So a permission from the file is judged against what the agent brought the chat back on (`widening`), with three answers. Wider: it stays as careful as it came back. Not wider: it is put back, without a question. Cannot be told: nothing is put back. Leaving a planning mode is wider and going to it is not; then the adapter's order from careful to wide, where both values are in it; then the marks on the choices, where they differ. Equal marks and no order is "cannot be told", never "not wider". The desk's own Approvals has no other writer and comes back as it was left.
+
+**A permission that had no place stops the next message once.** Where a kept permission cannot be put back, or cannot be told, the next message is refused with both names and the chat reads as the agent brought it back. The hold ends when the person chooses that control, or sends again the same way: a typed message after a typed one, a waiting message sent from where it waits. A message that comes due by itself is not the person's word. While the hold stands the file keeps the permission the chat was left on, so quitting cannot make the agent's own the remembered one. A Team's seat is told in its own chat and not stopped, as no message of a person's would meet the hold there.
+
+**Not done.** A model the agent no longer offers is said in the chat and the message goes on the agent's model, as before. On/off permission switches are not kept in the file. What the real Codex brings back for a resumed thread was not run; the scripted one was made to answer from its configuration, and the desk no longer depends on the answer.
+
+Rule: a name, an effort or a permission shown for a chat is what its next message runs under, or it is not shown; and nothing the desk remembers may widen what an agent brought back.
+
 ## A role nobody chose a model for starts as a new conversation would — 2026-12-28
 
 New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.
@@ -13560,6 +13592,18 @@ Wrapping archives the members, and Archive takes their clean worktrees and keeps
 - **What this costs.** Unarchiving a member whose branch went opens in the main checkout with the line it always had for a missing branch. Every commit is on the branch it was merged into.
 - **Limits.** A squash or rebase merge leaves commits Git does not find on the destination, so those branches stay. A desk stopped between the wrap and the last background removal leaves the empty folder. A lane's ports stay reserved until released in Settings, as before. A checkout locks no branch, so one that another program makes in the instant between the check for it and Git's `commit` is not seen; `git branch -d` has the same instant. Git older than 2.27 cannot prepare a change, and every branch stays.
 - **Rejected:** Archive's own “also delete its branch” for wraps. It measures against the main checkout's branch, which need not be where the change went, and it is a person's setting for their conversations.
+
+## What came of a request is said before "turned off" — 2026-12-29
+
+A reply went from a browser, the computer took it, and the answer was lost. Start work was turned off before the page asked again with the same key. The link refused at the door, so the words looked unsent, and the person sent them a second time later.
+
+- **The door asks the record before it refuses.** Only a call that needs Run, from a device that still has Read. The link package knows nothing of keys: it asks a hook, and with no answer the refusal is word for word what it was.
+- **Exactly the same request.** The key of this device, since it was let in, for the same action on the same thing. One table says what a key is for (`KEY_IS_FOR`), and the call and the look both read it, so they cannot come to differ.
+- **Only what was written down.** No agent is asked, no conversation is opened, no key is taken. A request that was refused left no record, and is refused again. That is also why words for the Lead's worker are not in it: a repeat of those answers with the Lead's window as it is now.
+- **It opens nothing.** Each answer is one that Read shows by another way: that the words are in the conversation, or that a conversation or a Run is there.
+- **Rejected:** a receipt call of its own at Read, as a Team's start has. Every phone and page would have to learn it, and they already ask again with the same key.
+
+**The rule:** a refusal never hides what was already done for the one that asked for it.
 
 ## A press is for what the person saw — 2026-12-29
 

@@ -18,6 +18,7 @@ import { Host, StateStore } from '../src/index.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds } from '../src/linked-devices.js'
 import { Logger } from '../src/log.js'
 import { ASSISTANT_NEEDS_ACCOUNT, ASSISTANT_NOT_YET, BROWSER_NEEDS_ACCOUNT, BROWSER_NOT_YET, PHONE_POLICY, phoneLinkOff, startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount, type RunningPhoneLink } from '../src/phone-link.js'
+import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
@@ -221,6 +222,7 @@ const start = async (over: { readonly host?: Host; readonly soon?: boolean } = {
     attachPhoneLink: (attached: PhoneLinkControl) => { control = attached; return over.host!.attachPhoneLink(attached) },
     assistantProjects: () => over.host!.assistantProjects(),
     accountNames: () => over.host!.accountNames(),
+    earlierAnswer: (...asked: Parameters<Host['earlierAnswer']>) => over.host!.earlierAnswer(...asked),
   } : {
     call: async (method: string, params: unknown) => {
       calls.push(method)
@@ -584,6 +586,42 @@ test('a switch turned on or off reaches the open page and the next call', async 
   sim.close()
 })
 
+test('a reply that was taken is told of again when the browser asks after Start work went off, and goes to the agent once', async t => {
+  const work = tempDir('hd-late-answer-project-')
+  const host = new Host({ logger: silent, state: new StateStore(join(tempDir('hd-late-answer-state-'), 'state.json')), builtinAgents: tempDir('hd-late-answer-builtins-'), catalogRefreshMs: 0 })
+  const runtime = new FakeRuntime(), given: string[] = []
+  // Each message ends its turn at once, so a second one would go out too and not wait.
+  runtime.onSend = (session, text) => { given.push(text); session.finish('Done.') }
+  host.register(runtime)
+  await host.start()
+  t.after(() => host.dispose())
+  await host.call('workspace/open', { path: work })
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+  const id = `${runtime.info.id}:${session.id}`
+  const desk = await online({ host })
+  const { sim } = await pairBrowser(desk)
+  // A browser that may also answer writes to any conversation; its Answer stays on, and Start work alone goes off.
+  await desk.turnTier(sim.id, 'run', true)
+  await desk.turnTier(sim.id, 'answer', true)
+  const reply = { id, text: 'Tests first', key: KEY }
+  const taken = await sim.request('workspace/session/send', reply)
+  assert.ok(taken.result && !taken.result.code, JSON.stringify(taken))
+  assert.deepEqual(given, ['Tests first'])
+  await desk.turnTier(sim.id, 'run', false)
+  assert.deepEqual((await sim.request('workspace/session/send', reply)).result, taken.result)
+  const refused = { code: 'tierNotGranted', message: 'This device was not allowed to do that.' }
+  assert.deepEqual((await sim.request('workspace/session/send', { ...reply, key: KEY.replace(/4$/, '5') })).error, refused)
+  assert.deepEqual((await sim.request('workspace/session/steer', reply)).error, refused)
+  // An assistant is told nothing by this way, and another browser nothing of this one's.
+  const second = await pairBrowser(desk, 'Another browser')
+  assert.deepEqual((await second.sim.request('workspace/session/send', reply)).error, refused)
+  // What it asked before it was removed is not told to it once it is let in again.
+  assert.deepEqual(await host.earlierAnswer(sim.id, 0, 'workspace/session/send', reply), { answer: taken.result })
+  assert.equal(await host.earlierAnswer(sim.id, Date.now() + 1, 'workspace/session/send', reply), null)
+  assert.deepEqual(given, ['Tests first'], 'the agent was given it once')
+  sim.close(); second.sim.close()
+})
+
 test('a paired browser receives the writer refusal and can ask for a copy under Start work', async () => {
   const desk = await online()
   const { sim } = await pairBrowser(desk)
@@ -746,6 +784,8 @@ test('a refusal that names an account by the name typed for it reaches a browser
   assert.equal((await sim.request('workspace/session/start', start)).result.problem, 'Agent A 2 has no models available. Sign in to Agent A 2 on the computer.')
   answers['workspace/team/preview'] = { key: KEY, problem: 'No agent on this computer can take the review seat now. Private Client is signed out; Private is not.', code: 'agentUnavailable' }
   assert.equal((await sim.request('workspace/team/preview', preview)).result.problem, 'No agent on this computer can take the review seat now. Agent A 2 is signed out; Agent B 2 is not.')
+  answers['workspace/agent/models'] = { id: 'agent-a', name: 'Private Client', agent: 'Agent A 2', models: [], unavailable: 'Private Client has no models available.' }
+  assert.deepEqual((await sim.request('workspace/agent/models', { agent: 'agent-a' })).result, { id: 'agent-a', name: 'Agent A 2', models: [], unavailable: 'Agent A 2 has no models available.' })
   // A sentence that was thrown, one cut to fit, and words that only look like the name.
   for (const [thrown, said] of [
     ['Reopen this conversation at the desk to continue with "Private Client".', 'Reopen this conversation at the desk to continue with "Agent A 2".'],
