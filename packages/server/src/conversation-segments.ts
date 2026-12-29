@@ -98,6 +98,12 @@ export class ConversationSegments {
     return !!this.db.prepare('SELECT 1 FROM conversation_asked_folders WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)
   }
 
+  /** A switched chat's own record of its folder moves with the conversation's. */
+  moveScope(at: Address, path: string, identity: string): void {
+    this.db.prepare(`UPDATE conversation_segments SET scope=json_set(scope,'$.folder.identity',?)
+      WHERE runtime=? AND id=? AND json_extract(scope,'$.folder.path')=?`).run(identity, at.runtime, at.sessionId, path)
+  }
+
   /** The person's or a fork's grant for this conversation; null when none was ever stored. */
   grant(at: Address): StoredGrant | null {
     const row = this.db.prepare('SELECT body,source,set_at FROM conversation_grants WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)

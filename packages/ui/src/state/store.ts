@@ -518,6 +518,8 @@ interface ProjectOpening {
   readonly expectedFolder?: WorkspaceFolderBinding | undefined
   readonly listed?: true
   readonly atWork?: true
+  /** A person's own choice of this folder, which the host takes as their word that it is the project. */
+  readonly chosen?: true
 }
 
 interface WorkspaceDraft {
@@ -2347,6 +2349,11 @@ export class AppStore {
             void this.transport.request('session/opened', { runtime: row.runtime, sessionId: row.id }).catch(error => this.resultNotice('error', describe(error)))
           }
           this.#changeHistory(notification.params.upserted, notification.params.removed, notification.params.firstPageCursor)
+          // A folder opened again moved its conversations to the one there now: an open one follows.
+          for (const row of notification.params.upserted) {
+            const open = row.folderSince ? this.#snapshot.sessions.get(sessionKey(row.runtime, row.id)) : undefined
+            if (open && open.folderSince !== row.folderSince) this.#setSession({ ...open, folderSince: row.folderSince, folderBinding: row.folderBinding })
+          }
           // A Team's member and imported history are in no list: their archive is said beside the removal.
           for (const row of [...notification.params.upserted, ...notification.params.removed]) if (row.archived) this.#closeArchiving(sessionKey(row.runtime, row.id))
           for (const row of notification.params.upserted) if (row.archived === false) this.#leftArchive(sessionKey(row.runtime, row.id))
@@ -3606,7 +3613,7 @@ export class AppStore {
     }
     const before = this.#snapshot.layout
     const wasShown = shown()
-    const opened = await this.openWorkspace(path)
+    const opened = await this.openWorkspace(path, { chosen: true })
     if (!opened || this.#snapshot.workspace?.path !== path) return opened
     // Only the view the switch left untouched is set aside: when the
     // destination brought back its own saved panes, those are the new view,
@@ -13343,12 +13350,13 @@ export class AppStore {
    * the page's workspace afterwards. The page's own project is opened as `openWorkspace` opens it. With
    * `expectedFolder`, only the folder a person was shown is opened, and not another put in its place since.
    */
-  async reopenWorkspaceInPlace(path: string, expectedFolder?: WorkspaceFolderBinding): Promise<boolean> {
-    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, { expectedFolder }) !== null
+  async reopenWorkspaceInPlace(path: string, expectedFolder?: WorkspaceFolderBinding, chosen?: true): Promise<boolean> {
+    const press = chosen ? { chosen } : {}
+    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, { expectedFolder, ...press }) !== null
     this.#workspaceOpensPending += 1
     this.#workspaceReconcileNeeded = true
     try {
-      await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
+      await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...press })
       return true
     } catch (error) {
       this.resultNotice('error', describe(error))
@@ -13412,13 +13420,13 @@ export class AppStore {
   }
 
   /** Apply the folder and requested conversation together, before restoring anything else. */
-  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, atWork, contextPicker, keepPage }: ProjectOpening & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
+  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, chosen, atWork, contextPicker, keepPage }: ProjectOpening & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
     // Overlapping host mutations can finish in either order, even when their
     // renderer replies are discarded. Reassert the final choice once quiet.
     if (this.#workspaceOpensPending > 0) this.#workspaceReconcileNeeded = true
     this.#workspaceOpensPending += 1
     try {
-      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}) })
+      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}), ...(chosen ? { chosen } : {}) })
       if (!current()) {
         this.#workspaceReconcileNeeded = true
         return null

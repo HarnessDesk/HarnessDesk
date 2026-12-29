@@ -403,7 +403,7 @@ const WorkspaceRows = ({
           icon={<FolderOpenIcon size={14} />}
           label={replaced ? 'Open again' : 'Open workspace'}
           title={replaced ? 'Folder changed. Open it again to use it.' : 'Make this the folder the app works in.'}
-          onSelect={() => void store.openWorkspace(workspaceToReopen(group.root, snapshot.workspaces))}
+          onSelect={() => void store.openWorkspace(workspaceToReopen(group.root, snapshot.workspaces), { chosen: true })}
         />
       )}
       {isDesktop() && (

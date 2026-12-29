@@ -681,3 +681,18 @@ it('never lists less than the edits of the turn: one in none of the commits keep
   await act(async () => button('Review')!.click())
   expect(review).toHaveBeenCalledWith(KEY, ['src/retry.ts', 'src/wait.ts', '/tmp/check.js', 'README.md'], true)
 })
+
+it('a turn from the folder that was here before stays readable and offers nothing that would write or read this one', async () => {
+  const old = { ...TURN, completedAt: 50 }
+  const { store, refresh } = await rig([], CHANGES, old, undefined, [], 'abc1234')
+  const asked = () => (store.transport.request as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([method]) => method)
+  await act(async () => refresh({ history: [{ runtime: runtimeId('codex'), id: 's1' as SessionId, folderSince: 100 }] as never }))
+  ;(store.transport.request as unknown as ReturnType<typeof vi.fn>).mockClear()
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  expect(container.textContent).toContain('retry.ts')
+  expect(button('Undo')).toBeUndefined()
+  expect(button('Redo')).toBeUndefined()
+  expect(button('Review')).toBeUndefined()
+  expect(container.textContent).not.toContain('Committed')
+  expect(asked()).toEqual([])
+})

@@ -11,6 +11,7 @@ import {
   isSessionGone,
   sessionId as makeSessionId,
   sessionKey,
+  fromEarlierFolder,
   SessionContinuationAvailableError,
   SessionFolderGoneError,
   SessionArchivedError,
@@ -44,7 +45,7 @@ import type { TestCheckout } from '../session-index.js'
 import type { RunsFor } from '../still-running.js'
 import { WorktreeStaysAway } from '../worktree-gone.js'
 import { grantedSession } from '../grants/settings.js'
-import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
+import { assertAbsoluteCwd, changedWorkspaceFolder, CONFINE_DEADLINE_MS, otherFolderIdentity, readWorkspaceFolder, sameWorkspaceFolder, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
 import { queueTurn, stopAsPerson, stopTask } from './turns.js'
@@ -537,6 +538,14 @@ export function forkConversation(ctx: HostContext, params: HostParams<'session/f
   return typeof cwd === 'string' ? ctx.stillRunning.starting(cwd, null, fork) : fork()
 }
 
+/** Whether the folder at a conversation's path is still the one saved for it. True where none was saved. */
+const inSavedFolder = async (ctx: HostContext, runtime: RuntimeId, id: SessionId, cwd: string): Promise<boolean> => {
+  const saved = ctx.sessionIndex.folder(runtime, id)?.binding
+  // The same rule as a reply: a disk's new device number alone is the same folder.
+  return !saved || readWorkspaceFolder(cwd).then(now => sameWorkspaceFolder(now, { path: saved.path })
+    && !(saved.identity && now.identity && otherFolderIdentity(saved.identity, now.identity)), () => false)
+}
+
 const forkFrom = async (ctx: HostContext, params: HostParams<'session/fork'>, effectStarted?: EffectStarted): Promise<Session> => {
   if (ctx.briefs.readOnly(params.runtime, params.sessionId)) throw new Error('Start a new conversation to work outside this read-only conversation.')
   assertAbsoluteCwd(params.options)
@@ -575,6 +584,7 @@ const forkFrom = async (ctx: HostContext, params: HostParams<'session/fork'>, ef
     throw error
   }
   const attached = await ctx.sessions.attach(runtime, live.id, live)
+  ctx.sessionIndex.copyFolderSince({ runtime: runtime.info.id, id: makeSessionId(params.sessionId) }, { runtime: runtime.info.id, id: live.id })
   // The carry holds what it wrote on the fork's handle without waiting for the agent. A fork is handed back only once that is done,
   // as a conversation opened again is (`session/resume`), and as the desk has it then: the hold moves the controls, the agent reports
   // each, and the session `attach` returned is how it was before.
@@ -997,7 +1007,7 @@ export const sessionMethods = {
 
   'session/reviewBase': async (ctx, params) => {
     const record = ctx.registry.get(params.runtime, params.sessionId)
-    if (!record) return { sha: null, source: 'none' }
+    if (!record || !await inSavedFolder(ctx, record.runtime, record.session.id, record.session.cwd)) return { sha: null, source: 'none' }
     return ctx.reviewBase.read(record.runtime, record.session.id, record.session.cwd, record.session.git?.sha)
   },
 
@@ -1048,7 +1058,9 @@ export const sessionMethods = {
     const session = live?.turns.some((entry) => entry.id === params.turnId)
       ? live : await ctx.transcripts.recover(runtime, id)
     const turn = session?.turns.find((entry) => entry.id === params.turnId)
-    const held = session && turn ? await gitOps.turnCommits(session.cwd, turn) : null
+    // A turn from the folder that was here before is not looked for in this one.
+    const held = session && turn && !fromEarlierFolder(ctx.sessionIndex.folderSince(runtime, id), turn) && await inSavedFolder(ctx, runtime, id, session.cwd)
+      ? await gitOps.turnCommits(session.cwd, turn) : null
     return {
       sha: held?.sha ?? null,
       ...(held?.commits.length ? { commits: held.commits } : {}),
@@ -1061,6 +1073,11 @@ export const sessionMethods = {
     const record = ctx.registry.get(ctx.runtimes.resolve(params).info.id, makeSessionId(params.sessionId))
     const turn = record?.session.turns.find((entry) => entry.id === params.turnId)
     if (!record || !turn) throw new Error('That turn is not loaded; open the conversation first.')
+    // A turn's changes are written only into the folder it made them in.
+    if (fromEarlierFolder(ctx.sessionIndex.folderSince(record.runtime, record.session.id), turn)) {
+      throw new Error('These edits were made in the folder that was here before. They stay as they are.')
+    }
+    if (!await inSavedFolder(ctx, record.runtime, record.session.id, record.session.cwd)) throw changedWorkspaceFolder()
     const owner = sessionKey(record.runtime, record.session.id)
     const applying = applyingTurnEdits.get(ctx.registry) ?? new Set<SessionKey>()
     if (applying.has(owner)) throw new Error('Wait for the current Undo or Redo to finish.')

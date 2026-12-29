@@ -92,7 +92,7 @@ it('opens the project as the working folder when it is picked', async () => {
   const option = [...document.body.querySelectorAll<HTMLElement>('[aria-label="Command palette"] [role="option"]')].find((one) => one.textContent?.includes('1 conversation'))
   expect(option).toBeDefined()
   act(() => option!.click())
-  expect(openWorkspace).toHaveBeenCalledWith('/work/notes')
+  expect(openWorkspace).toHaveBeenCalledWith('/work/notes', { chosen: true })
 })
 
 it('offers a Projects filter that holds only projects', async () => {
@@ -116,7 +116,7 @@ for (const kind of ['folder', 'repository']) it(`reopens the recorded alias for 
   const option = [...document.body.querySelectorAll<HTMLElement>('[aria-label="Command palette"] [role="option"]')].find(one => one.textContent?.includes('1 conversation'))
   expect(option).toBeDefined()
   act(() => option!.click())
-  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('/links/notes')
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('/links/notes', { chosen: true })
 })
 
 

@@ -1,4 +1,4 @@
-import { sessionKey, sameWorkspaceFolderIdentity, workspaceFolderIdentityKey, type SessionSummary } from '@harnessdesk/protocol'
+import { currentTurn, fromEarlierFolder, sessionKey, sameWorkspaceFolderIdentity, workspaceFolderIdentityKey, type Session, type SessionKey, type SessionSummary, type Turn } from '@harnessdesk/protocol'
 
 import type { AppSnapshot } from '../state/snapshot'
 
@@ -7,6 +7,18 @@ type History = Pick<AppSnapshot, 'history' | 'historyIdentity'>
 type Availability = Pick<AppSnapshot, 'foldersGone' | 'boundFolderStates'>
 
 export const measuredSessionFolder = (row: Folder): string => row.folderBinding?.path ?? row.cwd
+
+/** Whether a turn's changes were made in another folder than the one now at its conversation's path. */
+export function fromAnotherFolder(snapshot: Pick<AppSnapshot, 'sessions' | 'history'>, key: SessionKey, turn: Turn): boolean {
+  const row = snapshot.history.find(one => sessionKey(one.runtime, one.id) === key)
+  return row?.folderReplaced !== undefined || fromEarlierFolder(row?.folderSince ?? snapshot.sessions.get(key)?.folderSince, turn)
+}
+
+/** The latest turn, unless it ran in another folder than the one there now: its changes are not this tree's. */
+export function latestTurnHere(snapshot: Pick<AppSnapshot, 'sessions' | 'history'>, session: Session | null | undefined): Turn | undefined {
+  const turn = session ? currentTurn(session) : undefined
+  return session && turn && !fromAnotherFolder(snapshot, sessionKey(session.runtime, session.id), turn) ? turn : undefined
+}
 
 /** Two different directories can occupy the same pathname over a conversation's lifetime. */
 export const sameSessionFolder = (a: Folder, b: Folder): boolean =>

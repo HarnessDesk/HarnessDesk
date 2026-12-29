@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import type { Session, SessionSummary } from '@harnessdesk/protocol'
 
+import type { HostOptions } from '../../src/index.js'
+
 import { tempDir } from '../scratch.js'
 import { evidenceDesk, until } from './evidence-desk.js'
 
@@ -26,8 +28,8 @@ export const makeProject = async (path: string, file: string, text: string): Pro
   gitIn(path, 'commit', '-q', '-m', `add ${file}`)
 }
 
-export const replacedChat = async (t: TestContext) => {
-  const desk = await evidenceDesk(t)
+export const replacedChat = async (t: TestContext, options: Partial<HostOptions> = {}) => {
+  const desk = await evidenceDesk(t, options)
   const home = await realpath(tempDir('hd-replaced-'))
   const path = join(home, 'storefront')
   await makeProject(path, 'notes.txt', 'the first folder\n')

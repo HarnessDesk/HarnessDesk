@@ -3,14 +3,16 @@ import { chmod, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import type { Session, SessionQueue, SessionSummary } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, type Session, type SessionQueue, type SessionSummary } from '@harnessdesk/protocol'
 
 import { openClientDoor } from '../src/client-door.js'
+import { SessionIndex } from '../src/session-index.js'
 import { holdRoots, otherFolderIdentity } from '../src/workspace.js'
 import { writeAgent, until } from './fixtures/evidence-desk.js'
 import { Peer } from './fixtures/door-peer.js'
 import { silent } from './fixtures/harness.js'
 import { CHANGED, replacedChat } from './fixtures/replaced-folder.js'
+import { tempDir } from './scratch.js'
 
 const words = (text: string) => [{ type: 'text' as const, text }]
 
@@ -113,6 +115,21 @@ test('a disk’s new device number alone is the same folder', () => {
   assert.equal(otherFolderIdentity('16777231:42:1700000000', '16777299:42:1700000000'), false)
   assert.equal(otherFolderIdentity('16777231:42:1700000000', '16777231:43:1700000000'), true)
   assert.equal(otherFolderIdentity('16777231:42:1700000000', '16777231:42:1700000001'), true)
+})
+
+test('the list calls a folder replaced by the same rule as the reply does, where a disk keeps no birth time', t => {
+  const index = new SessionIndex(join(tempDir('hd-replaced-index-'), 'sessions.sqlite'))
+  t.after(() => index.close())
+  const runtime = runtimeId('fake'), id = sessionId('s1'), cwd = '/work/storefront'
+  index.upsert({ runtime, id, cwd, title: 'Cart', preview: null, createdAt: 1, updatedAt: 1, status: { type: 'notLoaded' } }, { origin: 'desk', archived: false })
+  index.captureFolder(runtime, id, cwd, { path: cwd, identity: '111:42:0' })
+  const listedWith = (identity: string) => {
+    index.putRepo(cwd, { repo: null, exists: true, folder: { path: cwd, identity }, checkedAt: 1 })
+    const row = index.get(runtime, id)!
+    return { gone: row.folderGone, replaced: row.folderReplaced, reply: otherFolderIdentity('111:42:0', identity) ? 'refused' : 'taken' }
+  }
+  assert.deepEqual(listedWith('222:42:0'), { gone: false, replaced: undefined, reply: 'taken' })
+  assert.deepEqual(listedWith('222:43:0'), { gone: true, replaced: true, reply: 'refused' })
 })
 
 test('the row says another folder stands at its path, and stays under its project', async t => {

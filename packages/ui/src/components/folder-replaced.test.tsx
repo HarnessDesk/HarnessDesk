@@ -82,6 +82,14 @@ it('lists a replaced folder’s conversations under their project, which reads F
   expect(container.querySelector('[data-region="gone-folders"]')).toBeNull()
 })
 
+it('after the press the same row is listed as any other, with no mark on its project', async () => {
+  const { store } = storeWith([row({ folderBinding: { path: PROJECT, identity: '1:2:2' }, folderGone: false, folderReplaced: undefined, folderSince: 2 })])
+  await mount(store, <SessionTree now={2} />)
+  expect(container.textContent).toContain('Cart totals')
+  expect(container.textContent).not.toContain('Folder changed')
+  expect(container.querySelector('[data-region="gone-folders"]')).toBeNull()
+})
+
 it('a folder that is really gone is still counted as gone', async () => {
   const { store } = storeWith([row({ folderReplaced: undefined, repo: null })])
   await mount(store, <SessionTree now={2} />)
@@ -103,7 +111,7 @@ it('the project’s menu offers Open again', async () => {
   const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => one.textContent?.includes('Open again'))
   expect(item).toBeDefined()
   await act(async () => item!.click())
-  expect(open).toHaveBeenCalledExactlyOnceWith(PROJECT)
+  expect(open).toHaveBeenCalledExactlyOnceWith(PROJECT, { chosen: true })
 })
 
 it('where the message box was: Folder changed, and Open again opens the project', async () => {
@@ -115,7 +123,7 @@ it('where the message box was: Folder changed, and Open again opens the project'
   expect(buttons()).toContain('Archive')
   const again = [...document.body.querySelectorAll('button')].find(one => one.textContent?.trim() === 'Open again')!
   await act(async () => again.click())
-  expect(open).toHaveBeenCalledExactlyOnceWith(PROJECT)
+  expect(open).toHaveBeenCalledExactlyOnceWith(PROJECT, { chosen: true })
 })
 
 it('a conversation that stays with the old folder is not told that opening it again will help', async () => {

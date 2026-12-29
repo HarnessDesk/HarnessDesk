@@ -2885,7 +2885,9 @@ export interface HostMethods {
    * Opening a folder adds it as a project. With `listed`, a folder that is no longer open or has changed is refused.
    * With `restore`, a project removed since the host started returns its former entry without opening it.
    */
-  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly listed?: true; readonly restore?: true }; result: WorkspaceEntry }
+  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly listed?: true; readonly restore?: true
+    /** The person chose this folder in the window: their word that it is the project. Every other door drops it. */
+    readonly chosen?: true }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
   'workspace/forget': { params: { readonly path: string }; result: null }

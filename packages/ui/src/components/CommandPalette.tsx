@@ -783,7 +783,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       run: () => {
         close()
         const openEntry = snapshot.workspaces.find(workspace => projectGroupRootOf(workspace) === project.root)
-        void store.openWorkspace(openEntry?.path ?? project.root)
+        void store.openWorkspace(openEntry?.path ?? project.root, { chosen: true })
       },
     }))
 

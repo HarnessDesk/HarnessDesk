@@ -428,7 +428,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
           {terminalWait && <Banner actions={canStop ? stopAction : undefined}>{waitWords(WAITS[state.waitReason!])}</Banner>}
           {state.waitReason === 'lead-renewal-blocked' && <Banner>{WAITS[state.waitReason].replaceAll('{label}', label)}</Banner>}
           {setupWait && (state.wayOut !== 'decide-plan' || closedProject || state.waitReason === 'lead-chat-effect-uncertain') && <Banner actions={state.waitReason === 'lead-chat-effect-uncertain' ? <Button disabled={stopping || decisionPending !== null} aria-busy={stopping} onClick={() => void stop()}>Start new request</Button>
-            : closedProject ? <Button onClick={() => { const page = snapshot.workbench.navigation.current; void store.openWorkspace(closedProject, page.kind === 'work' ? {} : { keepPage: page }) }}>Open folder</Button>
+            : closedProject ? <Button onClick={() => { const page = snapshot.workbench.navigation.current; void store.openWorkspace(closedProject, { chosen: true, ...(page.kind === 'work' ? {} : { keepPage: page }) }) }}>Open folder</Button>
             // A key to enter, or an agent to sign in to, is fixed in Settings: that is the action, never a Resume that would fail the same way.
             : leadWaitNeedsAgent(state.waitReason) && needsAgent?.length ? <LeadSignIns agents={needsAgent} onSettings={controls.openSettings} />
             : leadWaitNeedsKey(state.waitReason) || leadWaitNeedsAgent(state.waitReason) ? <Button onClick={controls.openSettings}>Open Lead settings</Button> : undefined}>{auditWait}</Banner>}

@@ -1637,7 +1637,7 @@ it.each([
   }
   expect(startSessionIn).toHaveBeenCalledExactlyOnceWith(real)
   expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
-  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith(real)
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith(real, { chosen: true })
 })
 
 it('two rooms of one name in a project outside the tree are two rows', () => {

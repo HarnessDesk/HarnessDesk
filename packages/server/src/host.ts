@@ -9068,6 +9068,7 @@ export class Host {
       verifySwitchPermissions(target.live.options(), switchPermissions(live.options(), sourceDefaults, targetDefaults, sameAgent))
       // Its first message is judged against these folders and no others: they were shown to be the project's here.
       const roots = extraRoots(target.live.settings().workspaceRoots, target.live.settings().cwd)
+      this.#sessionIndex.copyFolderSince({ runtime, id: sessionId }, { runtime: targetRuntime, id: created.id })
       return store.link(request, created.id, packet, { folder, permissions: picks, ...(roots.length ? { roots } : {}) })
     } catch (error) { throw store.failure(request, error) }
   }
@@ -9156,6 +9157,9 @@ export class Host {
       sessionIndex: {
         get: (runtime, id) => this.#sessionIndex.get(runtime, id),
         everIn: (path) => this.#sessionIndex.everIn(path),
+        folder: (runtime, id) => this.#sessionIndex.folder(runtime, id),
+        folderSince: (runtime, id) => this.#sessionIndex.folderSince(runtime, id),
+        copyFolderSince: (from, to) => this.#sessionIndex.copyFolderSince(from, to),
         simulatorStatus: udid => this.#sessionIndex.simulatorStatus(udid),
         removeSimulator: (udid, remove) => this.#sessionIndex.removeSimulator(udid, remove),
         turnReverted: (runtime, id, turn) => this.#sessionIndex.turnReverted(runtime, id, turn),
@@ -9793,7 +9797,7 @@ export class Host {
         recordedFolder: path => this.#recordedFolder(path),
         confineRoom: (folder) => this.#confineRoom(folder),
         admitTeamProject: (...given) => this.#admitTeamProject(...given),
-        open: (path, expected, listed, restore) => this.#openWorkspace(path, expected, listed, restore),
+        open: (path, expected, listed, restore, chosen) => this.#openWorkspace(path, expected, listed, restore, chosen),
         gitStatus: (path, signal) => gitService.status(path, signal),
         repoOf: (cwd) => this.#repoOf(cwd),
         boardRootOf: (cwd) => this.#boardRootOf(cwd),
@@ -11180,7 +11184,85 @@ export class Host {
     this.#openForPlugins({ path: latest.path, real: folder.path }, git?.branch ?? null, identity)
   }
 
-  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false, restore = false) {
+  /**
+   * The person chose this folder in the window: their word that it is the project. Its ordinary conversations, saved at
+   * this folder or inside it in the same checkout, go on in the folder that is there now, and what was allowed or noted
+   * of the folder before ends. A Team's, a Seat's, a consult, one with a worktree of its own and one at work stay.
+   */
+  async #bringAlong(root: WorkspaceFolderBinding): Promise<void> {
+    const saved = this.#sessionIndex.foldersUnder(root.path)
+    const paths = [...new Set(saved.map(one => one.path))]
+    const top = await gitOps.topLevel(root.path)
+    const there = new Map<string, WorkspaceFolderBinding>()
+    await Promise.all(paths.map(async path => {
+      const read = await measureWorkspaceFolder(path)
+      // Gone, unreadable or reached through a link now: not this folder.
+      if (read.settled !== 'value' || read.value.path !== path || !read.value.identity) return
+      if (path !== root.path && await gitOps.topLevel(path) !== top) return
+      there.set(path, read.value)
+      await this.#sessionIndexRepos.refreshMissing(path, read.value)
+    }))
+    // Read once more, with nothing awaited between this and the saving: a folder swapped meanwhile takes nothing along.
+    try { await Promise.all([root, ...there.values()].map(folder => readWorkspaceFolder(folder.path, folder))) }
+    catch { return }
+    const along = saved.flatMap(one => {
+      const now = there.get(one.path)?.identity
+      return now && otherFolderIdentity(one.identity, now) && this.#comesAlong(one.runtime, one.id) ? [{ ...one, identity: now }] : []
+    })
+    const closing: Promise<void>[] = []
+    const conversations = this.#sessionIndex.conversations
+    for (const { runtime, id, path, identity } of along) {
+      const at = { runtime, sessionId: id }
+      const grant = conversations.grant(at)
+      if (grant && grant.grant.write !== 'any') {
+        const write = grant.grant.write.filter(folder => folder === path || !pathWithin(root.path, folder))
+        if (write.length < grant.grant.write.length) conversations.setGrant(at, { ...grant.grant, write }, grant.source)
+      }
+      conversations.moveScope(at, path, identity)
+      this.options.computer?.engine.close(JSON.stringify([String(runtime), String(id)]))
+      this.#browserSites.endConversation({ runtime: String(runtime), sessionId: String(id) })
+      // What was about to go by itself waits for the person.
+      void this.#carryOn.personSent(String(runtime), String(id)).catch(() => {})
+      const record = this.registry.get(runtime, id)
+      if (record?.queue.messages.length) {
+        // Each reply is held, one timed for later too: none goes until the person sends it.
+        this.registry.holdBehind(record, () => true, 'The folder changed after this was queued.', true)
+        this.#pushQueue(record)
+      }
+      // Its agent's session ends, as an idle one's does, and with it whatever it was told to allow from then on.
+      const live = record?.live
+      if (record && live) closing.push(this.#trackHandleRelease(recordKey(record), live, () => {
+        this.#holdPicks(record, live)
+        return this.#letGo(runtime, id, live)
+      }))
+    }
+    this.#sessionIndex.moveToFolder(along)
+    await Promise.all(closing)
+    for (const { runtime, id, path, identity } of along) {
+      const record = this.registry.get(runtime, id)
+      if (record) {
+        record.session = { ...record.session, folderBinding: { path, identity }, folderSince: this.#sessionIndex.folderSince(runtime, id), git: null }
+        if (record.restedOptions?.[HOST_APPROVALS_OPTION_ID] === 'allow') record.restedOptions = { ...record.restedOptions, [HOST_APPROVALS_OPTION_ID]: 'ask' }
+      }
+      // Its own Allow was a yes for the folder before: it asks again.
+      const picks = this.#lastPicks.of(runtime, id)
+      if (picks?.picks[HOST_APPROVALS_OPTION_ID] === 'allow') await this.#lastPicks.set(runtime, id, withApprovalsPick(picks, 'ask'))
+      await this.#walkthroughs.forget({ runtime, sessionId: id })
+    }
+  }
+
+  /** Whether an ordinary conversation can be taken to another folder now: not a Seat or a consult, and not at work. */
+  #comesAlong(runtime: RuntimeId, id: SessionId): boolean {
+    if (this.#keepsItsLimits(runtime, id) || this.#indexTeamOf(runtime, id)) return false
+    const record = this.registry.get(runtime, id)
+    if (!record) return true
+    if (this.#conversationWorking(record) || this.#dispatching.has(recordKey(record))) return false
+    // Its session is ended to take it along, so it has to be one that can be opened again here: its agent's, and not a
+    // chat that changed agents, whose ended session the desk cannot yet open again without a restart.
+    return !record.live || Boolean(this.#runtimes.get(runtime)?.info.capabilities.resume) && !this.#sessionIndex.conversations.contains(runtime, id)
+  }
+
+  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false, restore = false, chosen = false) {
     const restoring = restore && !listed
     const target = expected?.path ?? path
     if (restoring) {
@@ -11236,6 +11318,10 @@ export class Host {
     // board — or to a parent of the one just opened — must resolve again.
     this.#boardRoots.clear()
     this.#rejudgeRoots()
+    if (chosen && !expected && !listed && !restore && record.folderIdentity) {
+      await this.#bringAlong({ path: realPath, identity: record.folderIdentity }).catch(error =>
+        this.#logger.warn('the conversations of a folder opened again could not be brought along', { error: describeError(error) }))
+    }
     // A fresh explicit open can bind the same spelling to a different folder.
     // Its Git facts must share the captured physical destination as well.
     const git = await gitService.status(realPath)
@@ -14811,6 +14897,7 @@ export class Host {
       const binding = indexed?.folderBinding
       const { worktreeWarning: _before, ...body } = read
       const session = this.#preserveReadRecency({ ...body, cwd, ...(binding !== undefined ? { folderBinding: binding } : {}),
+        ...(indexed?.folderSince !== undefined ? { folderSince: indexed.folderSince } : {}),
         ...(restored.warning ? { worktreeWarning: restored.warning } : {}) })
       if (read.historyPending) {
         return session
@@ -15662,6 +15749,9 @@ export class Host {
           if (test || this.#sessionIndex.readOnlyBrief(record.runtime, record.session.id))
             await this.#sessionWorktrees.holdReadOnly(test, current, this.#infoOf(this.#runtime(record)).ceilings?.read)
           if (admit) await admit(current)
+          if (this.#sessionIndex.folderSince(record.runtime, record.session.id) !== undefined) {
+            await this.#reviewBase.remember(record.runtime, record.session.id, record.session.cwd, record).catch(() => {})
+          }
           const gone = () => !record.queue.messages.some(message => message.id === sending.id)
           if (gone()) { cancelled = true; return }
           admit?.assertDispatch?.()
@@ -17059,7 +17149,7 @@ export class Host {
       }
       existing.live = live
       const folder = this.#sessionIndex.folder(runtime.info.id, id)
-      if (folder) existing.session = { ...existing.session, folderBinding: folder.binding }
+      if (folder) existing.session = { ...existing.session, folderBinding: folder.binding, folderSince: this.#sessionIndex.folderSince(runtime.info.id, id) }
       this.#recordSessionIndex(existing.session, true)
       if (observe) this.#observeLoadout(runtime, id, existing.session.cwd)
       return existing.session

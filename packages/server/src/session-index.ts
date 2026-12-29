@@ -1,6 +1,7 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
 import { sameWorkspaceFolderIdentity, browserProfileStorageName, hasEveryWord, meaningfulWords, sessionIndexCompare, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
+import { otherFolderIdentity } from './workspace.js'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
@@ -56,6 +57,7 @@ interface Row {
   folder_identity: string | null
   /** Set where another folder stands at the saved path: the repository there now, or '' outside one. */
   replaced_root: string | null
+  folder_since: string | null
   last_opened_at: number | null
   last_completed_at: number | null
   pinned_order: number | null
@@ -171,6 +173,7 @@ const SELECT = `SELECT s.*,
   CASE WHEN f.identity IS NOT NULL AND s.team_id IS NULL AND w.id IS NULL AND measured."exists" AND measured.physical_path=f.path
     AND measured.folder_identity IS NOT NULL AND NOT same_folder_identity(measured.folder_identity,f.identity)
     THEN COALESCE(measured.repo_root,'') END AS replaced_root,
+  (SELECT value FROM meta WHERE key='folder-since:'||s.runtime||':'||s.id) AS folder_since,
   f.path AS folder_path, f.identity AS folder_identity, p.position AS pinned_order, w.root AS worktree_root
   FROM sessions s ${FOLDER_JOINS}
   LEFT JOIN session_pins p ON p.runtime=s.runtime AND p.id=s.id
@@ -212,6 +215,7 @@ const summaryOf = (row: Row): SessionSummary => ({
   pinned: row.pinned_order !== null,
   archived: Boolean(row.archived), ...(row.exists === null ? {} : { folderGone: !row.exists }),
   ...(row.replaced_root === null ? {} : { folderReplaced: true }),
+  ...(row.folder_since === null ? {} : { folderSince: Number(row.folder_since) }),
   ...(row.folder_path ? { folderBinding: { path: row.folder_path, ...(row.folder_identity ? { identity: row.folder_identity } : {}) } } : row.unbound_alias ? { folderBinding: null } : {}),
   ...(row.available_project_folder ? { availableProjectFolder: row.available_project_folder } : {}),
 })
@@ -284,7 +288,8 @@ export class SessionIndex {
     this.conversations = new ConversationSegments(this.#db, (runtime, id) => this.#notify(runtime, id, false))
     if (windowsPaths) this.#db.function('worktree_path_key', { deterministic: true }, path => worktreePathKey(String(path)))
     this.#db.function('same_folder_identity', { deterministic: true }, (a, b) =>
-      Number(typeof a === 'string' && typeof b === 'string' && sameWorkspaceFolderIdentity(a, b)))
+      // The rule the check before a reply uses, so the list never calls replaced what a reply is taken by.
+      Number(typeof a === 'string' && typeof b === 'string' && !otherFolderIdentity(a, b)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
     this.#write = this.#db.prepare(`INSERT INTO sessions
       (runtime,id,origin,title,preview,cwd,repo_root,created_at,updated_at,archived,team_id,status,git)
@@ -1083,6 +1088,52 @@ export class SessionIndex {
     const row = this.#db.prepare('SELECT cwd,path,identity FROM session_folders WHERE runtime=? AND id=?').get(runtime, id) as
       { cwd: string; path: string; identity: string | null } | undefined
     return row ? { cwd: row.cwd, binding: { path: row.path, ...(row.identity ? { identity: row.identity } : {}) } } : null
+  }
+
+  /** Conversations saved at a folder or inside it, but for a Team's and those with a worktree of their own. */
+  foldersUnder(path: string): readonly { readonly runtime: RuntimeId; readonly id: SessionId; readonly path: string; readonly identity: string }[] {
+    const column = windowsPaths ? 'worktree_path_key(f.path)' : 'f.path', key = worktreePathKey(path)
+    return this.#db.prepare(`SELECT f.runtime,f.id,f.path,f.identity FROM session_folders f JOIN sessions s USING(runtime,id)
+      LEFT JOIN session_worktrees w USING(runtime,id)
+      WHERE f.identity IS NOT NULL AND s.team_id IS NULL AND w.id IS NULL AND (${column}=? OR (${column}>=? AND ${column}<?))`)
+      .all(key, key + '/', key + '0') as unknown as { runtime: RuntimeId; id: SessionId; path: string; identity: string }[]
+  }
+
+  /**
+   * The conversations go on in the folder now at their saved path, from now. What was noted or allowed of the folder
+   * before ends: the servers allowance, the reported branch and commit, and the review's start.
+   */
+  moveToFolder(rows: readonly { readonly runtime: RuntimeId; readonly id: SessionId; readonly identity: string }[]): void {
+    const since = Date.now()
+    this.#transaction(() => {
+      for (const { runtime, id, identity } of rows) {
+        this.#db.prepare('UPDATE session_folders SET identity=? WHERE runtime=? AND id=?').run(identity, runtime, id)
+        this.#db.prepare('DELETE FROM server_permissions WHERE runtime=? AND id=?').run(runtime, id)
+        this.#db.prepare('UPDATE sessions SET git=NULL WHERE runtime=? AND id=?').run(runtime, id)
+        this.#db.prepare('DELETE FROM meta WHERE key=?').run(startCommitKey(runtime, id))
+        this.#saveFolderSince(runtime, id, since)
+      }
+    })
+    for (const row of rows) this.#notify(row.runtime, row.id)
+  }
+
+  #saveFolderSince(runtime: RuntimeId, id: SessionId, since: number): void {
+    this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .run(`folder-since:${runtime}:${id}`, String(since))
+  }
+
+  /** When the folder now at a conversation's saved path was opened for it; undefined while it is the one it began in. */
+  folderSince(runtime: RuntimeId, id: SessionId): number | undefined {
+    const row = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(`folder-since:${runtime}:${id}`)
+    return row ? Number(row.value) : undefined
+  }
+
+  /** A copy of a conversation holds its turns, and so where one folder ends and the next begins. */
+  copyFolderSince(from: { readonly runtime: RuntimeId; readonly id: SessionId }, to: { readonly runtime: RuntimeId; readonly id: SessionId }): void {
+    const since = this.folderSince(from.runtime, from.id)
+    if (since === undefined) return
+    this.#saveFolderSince(to.runtime, to.id, since)
+    this.#notify(to.runtime, to.id)
   }
 
   storageWorktrees(path?: string): readonly IndexedWorktree[] {

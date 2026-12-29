@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
-import { allItems, currentTurn, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository, type SessionKey } from '@harnessdesk/protocol'
+import { allItems, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository, type SessionKey } from '@harnessdesk/protocol'
 
+import { latestTurnHere } from '../lib/session-folders'
 import { handOverToComposer } from '../lib/compose'
 import { LineNotes, useLineNoteTarget } from './LineNotes'
 import { landedEdits, useSlowRead, useWorkingTree } from '../lib/tree-refresh'
@@ -409,7 +410,7 @@ const Changes = ({
   // its subfolders is still at home there.
   const cwd = session?.cwd
   const ownTurn = pinned === undefined || (cwd != null && isPathInside(cwd, pinned))
-  const turn = session && ownTurn ? currentTurn(session) : undefined
+  const turn = ownTurn ? latestTurnHere(snapshot, session) : undefined
   const turnDiff = turn?.diff ?? null
   // The folders the conversation was given beyond its own count too: an edit in a repository its project links is the
   // work it was sent to do, wherever that repository sits.

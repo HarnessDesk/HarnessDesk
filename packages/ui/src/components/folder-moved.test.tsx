@@ -117,7 +117,7 @@ it('the project page of a folder that is gone says so, asks Git nothing, and off
   }
   expect(() => button('Open folder')).toThrow()
   await act(async () => button('Use ~/work/storefront').click())
-  expect(open).toHaveBeenCalledExactlyOnceWith(NEW)
+  expect(open).toHaveBeenCalledExactlyOnceWith(NEW, { chosen: true })
 })
 
 it('with nothing found, the project page offers the folder picker', async () => {
@@ -159,7 +159,7 @@ it('the sidebar project menu says the folder is gone and offers Use or Locate, n
     expect(refresh).not.toHaveBeenCalled()
     if (found) {
       await act(async () => menuItem('Use ~/work/storefront').click())
-      expect(open).toHaveBeenCalledExactlyOnceWith(NEW)
+      expect(open).toHaveBeenCalledExactlyOnceWith(NEW, { chosen: true })
     } else {
       await act(async () => menuItem('Locate folder…').click())
       expect(picker).toHaveBeenCalledOnce()
@@ -198,7 +198,7 @@ it('Open in the New Team sheet never does nothing: a folder that is gone is said
     expect(document.body.textContent).toContain(MESSAGE)
     if (found) {
       await act(async () => button('Use ~/work/storefront').click())
-      expect(open).toHaveBeenCalledExactlyOnceWith(NEW)
+      expect(open).toHaveBeenCalledExactlyOnceWith(NEW, { chosen: true })
     } else {
       await act(async () => button('Locate folder…').click())
       expect(picker).toHaveBeenCalledOnce()
@@ -236,7 +236,7 @@ it('a folder that is there but is another one now says it changed, on every row 
   await settle()
   expect(document.body.textContent).toContain(CHANGED)
   await act(async () => menuItem('Open again').click())
-  expect(open).toHaveBeenCalledExactlyOnceWith(OLD)
+  expect(open).toHaveBeenCalledExactlyOnceWith(OLD, { chosen: true })
 })
 
 it('Open in the New Team sheet opens a folder that changed: the press is the person opening it again', async () => {
@@ -250,5 +250,5 @@ it('Open in the New Team sheet opens a folder that changed: the press is the per
   await settle()
   await act(async () => button('Open storefront').click())
   await settle()
-  expect(open).toHaveBeenCalledExactlyOnceWith(OLD)
+  expect(open).toHaveBeenCalledExactlyOnceWith(OLD, { chosen: true })
 })

@@ -609,6 +609,8 @@ export interface Session {
   readonly cwd: string
   /** Physical working directory the host captured when this conversation was created. */
   readonly folderBinding?: WorkspaceFolderBinding | null
+  /** As `SessionSummary.folderSince`. */
+  readonly folderSince?: number
   readonly status: SessionStatus
   readonly createdAt: number
   readonly updatedAt: number
@@ -707,6 +709,12 @@ export interface SessionSummary {
    * where opening it brings the conversation along, false where the conversation stays with the folder that was there.
    */
   readonly folderReplaced?: boolean
+  /** When the folder now at the saved path was opened for this conversation: what a turn did before then, it did in another. */
+  readonly folderSince?: number
   /** The physical directory an explicitly opened alias referred to, verified on disk by the host. */
   readonly availableProjectFolder?: string
 }
+
+/** Whether a turn ran in the folder that was at a conversation's path before the one that is there now. */
+export const fromEarlierFolder = (since: number | undefined, turn: { readonly startedAt?: number | null; readonly completedAt?: number | null }): boolean =>
+  since !== undefined && (turn.completedAt ?? turn.startedAt ?? 0) <= since

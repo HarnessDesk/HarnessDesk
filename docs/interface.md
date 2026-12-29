@@ -3400,14 +3400,27 @@ one that was opened (the disk was replaced, a copy was put in its place) is
 not gone, and is not fine either: the desk does nothing in it until the person
 opens it again. The same places carry *Folder changed*, say "<project> at
 <path> changed since you opened it. Open it again to use it." and offer *Open
-again*. Old Teams and conversations stay with the
-old path (`docs/decisions.md`).
+again*. Old Teams stay with the old path, and so do the conversations of a
+project that moved to another one (`docs/decisions.md`).
 
 A conversation whose folder is another one now is not gone. It stays listed
 under its project, which carries *Folder changed* and offers *Open again*, and
 it reads as before. Where the message box was it says *Folder changed*, with
 *Open again*, a copy in another folder and Archive; a seat's says only that the
-folder changed. Before a reply goes in — sent, queued, added to a running turn,
+folder changed.
+
+Opening that folder yourself — the folder picker, *Open folder*, *Open again*,
+*Locate folder…* or a project menu — is your word that it is the project. Its
+ordinary conversations, and those of a folder inside it in the same checkout,
+then carry on in the folder there now and take a reply, without a restart. No
+other way of opening it does this. What they had been allowed to do stays with
+the folder before: an *Always*, a conversation's own *Allow*, other folders a
+limit let them write under it, and replies still queued, which wait for you. A
+turn from before reads as it did and offers no Undo or Review. A Team's and a
+seat's conversations, one with a worktree of its own and one that is working
+stay as they were.
+
+Before a reply goes in — sent, queued, added to a running turn,
 sent from a phone or a task the command line continues — the desk reads the
 saved folder, and refuses only when it finds another one there. With no saved
 identity, a disk that does not answer or a folder it cannot read, the reply goes
