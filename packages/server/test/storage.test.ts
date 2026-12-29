@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { access, readFile, mkdtemp, realpath, rm, writeFile, mkdir, symlink, lstat } from 'node:fs/promises'
+import { access, chmod, readFile, mkdtemp, realpath, rm, writeFile, mkdir, symlink, lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -239,22 +239,28 @@ test('a worktree that cannot be told is listed as kept with its reason, and hold
   const plain = await create('Plain')
   await writeFile(join(repo, '.gitattributes'), '*.bin filter=turn\n'); await writeFile(join(repo, 'logo.bin'), 'abc\n')
   git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Synthetic filtered file')
-  const filtered = await create('Filtered'), unread = await create('No history')
+  const filtered = await create('Filtered'), unread = await create('No history'), closed = await create('Closed folder')
+  const inner = join(closed.tree.path, 'node_modules', 'some', 'inner')
+  await mkdir(inner, { recursive: true }); await writeFile(join(closed.tree.path, 'package.json'), '{}'); git(closed.tree.path, 'add', 'package.json'); git(closed.tree.path, 'commit', '-qm', 'Synthetic package')
+  await writeFile(join(repo, '.git', 'info', 'exclude'), 'node_modules/\n')
+  await chmod(inner, 0)
   // As a build that kept no note of its checkout left it, and one whose own history of commits is gone.
   const entry = (path: string) => git(path, 'rev-parse', '--absolute-git-dir')
   await rm(join(entry(filtered.tree.path), 'harnessdesk-written'))
   await rm(join(entry(unread.tree.path), 'logs'), { recursive: true })
 
   const shown = await preview()
+  await chmod(inner, 0o755)
   assert.deepEqual(shown.candidates.map(row => row.path), [plain.tree.path])
   assert.deepEqual(shown.kept?.map(({ title, path, reason }) => ({ title, path, reason })).find(row => row.title === 'Filtered'), {
     title: 'Filtered', path: filtered.tree.path, reason: 'It could not be checked, because only the Git filter of logo.bin can tell whether it holds more than the commit.' })
   assert.match(shown.kept?.find(row => row.title === 'No history')?.reason ?? '', /^It could not be checked, because .+\.$/)
+  assert.equal(shown.kept?.find(row => row.title === 'Closed folder')?.reason, 'It could not be checked, because node_modules/some/inner could not be read.')
   assert.deepEqual(Object.keys(shown.kept![0]!).sort(), ['path', 'reason', 'runtime', 'sessionId', 'title'])
 
   const result = await cleanup(shown, true)
   assert.deepEqual([result.removed, result.kept, result.refused], [1, 0, []])
-  assert.deepEqual(await Promise.all([plain, filtered, unread].map(one => exists(one.tree.path))), [false, true, true])
+  assert.deepEqual(await Promise.all([plain, filtered, unread, closed].map(one => exists(one.tree.path))), [false, true, true, true])
 })
 
 test('the removal spy sees force only after Discard or confirmed dirty cleanup; unmanaged paths are refused', async t => {

@@ -459,7 +459,11 @@ export class SessionWorktrees {
           const clean = isClean(pending)
           inventories.set(path, { key, clean, bytes })
           candidates.push({ runtime, sessionId, title, path, bytes, changes: pending, clean })
-        } catch (error) { kept.push({ runtime, sessionId, title, path, reason: error instanceof Error ? error.message : String(error) }) }
+        } catch (error) {
+          const { code, path: file, message } = error as NodeJS.ErrnoException, name = typeof file === 'string' ? relative(path, file) : ''
+          kept.push({ runtime, sessionId, title, path, reason: code === undefined ? message
+            : `It could not be checked, because ${name && !name.startsWith('..') ? name.replaceAll('\\', '/') : 'its files'} could not be read.` })
+        }
       })))
       const byPath = (a: { path: string }, b: { path: string }): number => a.path < b.path ? -1 : a.path > b.path ? 1 : 0
       candidates.sort(byPath); kept.sort(byPath)
