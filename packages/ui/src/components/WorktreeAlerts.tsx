@@ -155,7 +155,7 @@ const Listed = ({ entries, title, className, children }: { entries: readonly str
     <AlertIcon />
     <AlertContent>
       <AlertTitle className="wrap-anywhere">{title}</AlertTitle>
-      {entries.length > 0 && <NoteList className="my-1 break-all">
+      {entries.length > 0 && <NoteList className="my-1 wrap-anywhere">
         {entries.map((entry) => (
           <li key={entry}>{entry}</li>
         ))}
