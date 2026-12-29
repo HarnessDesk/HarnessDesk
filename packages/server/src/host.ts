@@ -1,6 +1,6 @@
 import { pendingFlowCards, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
-import { cutChild, cutTurn, cutWorkText, QUIT_HELD } from './cut-turn.js'
+import { cutChild, cutTurn, cutWorkText, namedWork, QUIT_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
@@ -5276,6 +5276,20 @@ export class Host {
   /** How many conversations have a send, a turn or work that outlasted one in flight, or a first message on its way, which a quit would cut off. */
   workingConversations(): number {
     return this.registry.all().filter((record) => this.#turnInFlight(record) || workOutlastsTurn(record)).length + this.startsInWindows() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
+  }
+
+  /**
+   * What a quit ends for good, since no turn is there to go on with: background tasks and sub-agents by name, from every
+   * conversation, and how many conversations have nothing else going on. Null when there is none.
+   */
+  workLeftRunning(): { readonly chats: number; readonly work: string; readonly several: boolean } | null {
+    const left = this.registry.all().filter(workOutlastsTurn)
+    const names = left.flatMap((record) => {
+      const tasks = record.tasks.filter((task) => task.state === 'running').map((task) => task.label)
+      return [...new Set([...tasks, ...(record.live?.outlasting?.() ?? [])])]
+    })
+    if (left.length === 0) return null
+    return { chats: left.filter((record) => !this.#turnInFlight(record)).length, work: names.length > 0 ? namedWork(names) : 'A sub-agent', several: names.length > 1 }
   }
 
   /** How many new chats a window is starting: no agent gets their first message once that window has closed. */

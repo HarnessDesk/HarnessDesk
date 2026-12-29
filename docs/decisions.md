@@ -13567,7 +13567,8 @@ A dev server, a long test run or a sub-agent goes on after the turn that started
 
 - **The handle says what outlasts a turn.** `AgentSession.outlasting()` names the background tasks and sub-agents the agent last said still run. The status flag `subagentsRunning` could not carry it: it also offers Stop, and most agents' Stop reaches no sub-agent once the turn is over.
 - **One test before a restart, in the adapter.** A turn, work that outlasts one, a question that waits and a conversation on its way open or shut each put it off (`#whatRuns`, and `#busy` where the agent is asked without a restart and only a new install ends it).
-- **Nothing remembers to try again.** The timer asks each half-hour, so what was put off is done the first time nothing runs. A refresh a person presses is refused in one sentence that names the work.
+- **Nothing remembers to try again, except for a key.** The timer asks each half-hour, so what was put off is done the first time nothing runs. A dead old key fails every turn until then, so a changed key is looked at every few seconds and taken up once two looks in a row find nothing at work: an agent goes back to work to answer the report of what has just ended. The notice names what it waits for.
+- **A person may go on all the same.** A refresh they press is refused in one sentence that names the work. An agent can fail to say that a task ended, so where only such work stands in the way they are asked whether to restart it anyway. A turn is never given up this way, and nothing does it by itself.
 - **One test before the desk lets a conversation go.** `workOutlastsTurn` (`packages/server/src/registry.ts`) is what a rest, a closed pane, an agent switch, a restore from the archive and Keep agents running all ask.
 - **It is the process's word, and ends with it.** The handle is asked only while there is one. A task that says it runs for ever keeps its agent only as long as that process lives.
 - **Rejected:** asking about models in a process of their own, which would need no restart at all. It is the better way and a larger change; the restart stays until then.
@@ -13579,7 +13580,8 @@ Effort, the auto-compact window and the output style belong to the Claude Code p
 - **Kept, and taken up in front of the next message.** With a turn running, or anything in the background, the bridge keeps the choice. The next message that begins a turn finds it applied. With nothing at work it is applied at once, as before.
 - **Beside running work, by command.** A new process would end that work, however long it goes on, and a dev server can run for days. So effort and the window are then given with Claude Code's own `/effort` and `/autocompact`, as they already were before a first message. An output style has no such command, and waits until a message finds nothing running.
 - **Not as the last task ends.** That is the moment Claude Code goes back to work to answer the task's report. A new process there would lose the answer.
-- **The new value is shown, and the control says from when.** While it waits its description reads “Holds from your next message.”, which is where a control's description always is. Showing the old one would have looked like a refusal.
+- **The new value is shown, and the control says from when.** While it waits its description reads “Holds from your next message once no turn is running.”, which is where a control's description always is. The words count a turn Claude Code began itself: a message sent then joins it and changes nothing. Showing the old value would have looked like a refusal.
+- **A setting that is refused does not take the message with it.** The message goes, the control shows the value that still holds, and its description says which one was not taken.
 - **A style chosen before the first message was lost.** It counted as applied though nothing had applied it. It now waits like the others.
 
 ## Work that ends with its agent reads as stopped — 2026-12-29
@@ -13590,5 +13592,5 @@ When an agent died, or the app quit, a dev server or a test run went from the li
 - **One line in the chat.** The list is not kept across a quit, so the chat says it: “Run the tests” stopped when HarnessDesk quit, or when its agent stopped. Written before any agent is told of the quit, with the turns it cuts.
 - **A sub-agent reads “Stopped”.** “Ended” stays for one whose conversation was only let go, where nobody can say how it ended.
 - **Claude Code can die alone.** Its process is a child of the bridge, which lives on. A death between turns has no turn to fail, so the bridge ends the tasks and sub-agents of that process when its stream closes. Until then they would have kept the agent busy for ever.
-- **Quit asks about this work too**, with the question it already had. Restart to Update asks the same one.
+- **Quit asks about this work too**, and Restart to Update with it. The work is named, and “You can continue it” is said only of turns: a dev server or a sub-agent is not there to go on with.
 - **Limit:** a power cut or a killed app writes no line.

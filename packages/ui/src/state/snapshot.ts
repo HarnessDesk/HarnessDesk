@@ -393,6 +393,8 @@ export interface AppSnapshot {
   readonly healthByRuntime: Readonly<Record<string, RuntimeHealth>>
   /** True while "Refresh models" is in flight, so the row can say so. */
   readonly catalogRefreshing: boolean
+  /** A refresh the person pressed that only background work stood in the way of: whether to restart the agent all the same. */
+  readonly refreshHeld: { readonly runtime: RuntimeId; readonly reason: string } | null
   readonly account: AccountStatus | null
   /**
    * How this host protects a secret at rest, in the host's own words. The
@@ -1161,6 +1163,7 @@ const EMPTY: AppSnapshot = {
   status: 'connecting',
   runtimes: [],
   catalogRefreshing: false,
+  refreshHeld: null,
   activeRuntime: null,
   defaultRuntime: null,
   health: null,

@@ -4367,7 +4367,7 @@ export class AppStore {
     const trimmed = value.trim()
     if (trimmed.length === 0) return false
     try {
-      const { applied } = await this.transport.request('runtime/apiKey/store', {
+      const { applied, waits } = await this.transport.request('runtime/apiKey/store', {
         runtime,
         methodId,
         value: trimmed,
@@ -4382,7 +4382,7 @@ export class AppStore {
         applied === 'restarted'
           ? `Key stored. ${name ?? 'The runtime'} restarted with it.`
           : applied === 'busy'
-            ? `Key stored. ${name ?? 'The runtime'} is still working; it picks the key up on its next start.`
+            ? `Key stored. ${waits ?? `${name ?? 'The runtime'} is still working; the new key is used once that ends or is stopped.`}`
             : applied === 'deferred'
               ? 'Key stored. It can be picked up the next time the agent starts.'
               : 'Key stored.',
@@ -4396,9 +4396,10 @@ export class AppStore {
 
   async clearApiKey(runtime: RuntimeId, methodId: string): Promise<void> {
     try {
-      await this.transport.request('runtime/apiKey/clear', { runtime, methodId })
+      const { waits } = await this.transport.request('runtime/apiKey/clear', { runtime, methodId }) ?? {}
       await this.loadAccounts()
       if (runtime === this.#snapshot.activeRuntime) await this.refreshRuntime()
+      if (waits) this.resultNotice('info', `Key removed. ${waits}`)
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
@@ -4734,23 +4735,37 @@ export class AppStore {
   /**
    * Re-asks the specified runtime (the active one by default) what it offers
    * now. The new list arrives by `catalog/changed`; the returned check says
-   * whether the binary changed.
+   * whether the binary changed. One a person `pressed` says why it did not
+   * happen, and asks whether to go on (`anyway`) where only background work
+   * stood in the way.
    */
-  async refreshCatalog(runtime = this.#snapshot.activeRuntime): Promise<InstallationCheck | null> {
+  async refreshCatalog(runtime = this.#snapshot.activeRuntime, { pressed = false, anyway = false } = {}): Promise<InstallationCheck | null> {
     if (!runtime) return null
-    this.#patch({ catalogRefreshing: true })
+    this.#patch({ catalogRefreshing: true, refreshHeld: null })
     try {
       const folder = defaultsFolder(this.#snapshot, null)
       const known = startKey(runtime, folder) in this.#snapshot.startModels
-      const result = await this.transport.request('runtime/refreshCatalog', { runtime })
+      const result = await this.transport.request('runtime/refreshCatalog', { runtime, ...(anyway ? { anyway } : {}) })
       // Asked for by a person, on a page that marks the default: it is read again with the rest.
       if (known && result.refreshed) void this.startModelFor(runtime, folder)
+      if (pressed && !result.refreshed && result.reason) {
+        if (result.anyway) this.#patch({ refreshHeld: { runtime, reason: result.reason } })
+        else this.resultNotice('info', result.reason)
+      }
       return result.installation
-    } catch {
+    } catch (error) {
+      if (pressed) this.resultNotice('error', describe(error))
       return null
     } finally {
       this.#patch({ catalogRefreshing: false })
     }
+  }
+
+  /** The person's answer to `refreshHeld`. */
+  answerRefreshHeld(restart: boolean): void {
+    const held = this.#snapshot.refreshHeld
+    this.#patch({ refreshHeld: null })
+    if (held && restart) void this.refreshCatalog(held.runtime, { pressed: true, anyway: true })
   }
 
   /**

@@ -201,8 +201,9 @@ export const accountMethods = {
     // up. Without this a user stored a key and the very next turn failed
     // saying there was none.
     const applied = await ctx.accounts.reloadSecrets(params.runtime)
+    const waits = applied === 'busy' ? ctx.runtimes.resolve(params).secretWaitsFor?.('the new key is used') : null
     await ctx.accounts.announce(params.runtime)
-    return { applied }
+    return { applied, ...(waits ? { waits } : {}) }
   },
 
   'runtime/apiKey/clear': async (ctx, params) => {
@@ -211,7 +212,8 @@ export const accountMethods = {
     await ctx.usage().forgetHistory(params.runtime)
     await ctx.usage().refreshLocalBilling(params.runtime)
     const applied = await ctx.accounts.reloadSecrets(params.runtime)
+    const waits = applied === 'busy' ? ctx.runtimes.resolve(params).secretWaitsFor?.('the old key is dropped') : null
     await ctx.accounts.announce(params.runtime)
-    return { applied }
+    return { applied, ...(waits ? { waits } : {}) }
   },
 } satisfies MethodsUnder<'acp/' | AccountRuntimePrefix | InstallRuntimePrefix>

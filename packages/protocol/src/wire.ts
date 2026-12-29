@@ -1849,6 +1849,8 @@ export interface HostMethods {
       readonly runtime: RuntimeId
       /** Nobody pressed anything, as when a window comes back: only an agent in use is asked, and none is started. */
       readonly background?: boolean
+      /** The person's answer to `anyway` in an earlier result: restart it though something runs in the background. */
+      readonly anyway?: boolean
     }
     result: {
       readonly checkedAt: number
@@ -1863,6 +1865,8 @@ export interface HostMethods {
       readonly refreshed: boolean
       /** Why it did not, when it did not. A sentence to show a person. */
       readonly reason?: string
+      /** Only background work stood in the way: ask the person, and send `anyway` if they say so. */
+      readonly anyway?: true
     }
   }
   /**
@@ -2106,11 +2110,12 @@ export interface HostMethods {
    */
   'runtime/apiKey/store': {
     params: { readonly runtime: RuntimeId; readonly methodId: string; readonly value: string }
-    result: { readonly applied: SecretReload }
+    /** `waits` comes with `busy`: what the change waits for and when it holds, as a sentence. */
+    result: { readonly applied: SecretReload; readonly waits?: string }
   }
   'runtime/apiKey/clear': {
     params: { readonly runtime: RuntimeId; readonly methodId: string }
-    result: { readonly applied: SecretReload }
+    result: { readonly applied: SecretReload; readonly waits?: string }
   }
 
   /**

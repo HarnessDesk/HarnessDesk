@@ -13,12 +13,15 @@ export const QUIT_HELD = 'Stopped when HarnessDesk quit.'
 /** A turn the host recorded as cut off, rather than one that finished or failed. */
 export const isCutOff = (turn: Turn): boolean => turn.status === 'failed' && turn.error?.code === 'interrupted'
 
-/** The line in a chat whose background work went with the agent, or with the app. */
-export const cutWorkText = (names: readonly string[], by: string): string => {
+/** Background work by name, as part of a sentence: the first three, and how many more. */
+export const namedWork = (names: readonly string[]): string => {
   const shown = names.slice(0, 3).map((name) => `“${name.length > 60 ? `${name.slice(0, 59)}…` : name}”`), more = names.length - shown.length
   const all = more > 0 ? [...shown, `${more} more`] : shown
-  return `${all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0]} stopped when ${by}.`
+  return all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0] ?? ''
 }
+
+/** The line in a chat whose background work went with the agent, or with the app. */
+export const cutWorkText = (names: readonly string[], by: string): string => `${namedWork(names)} stopped when ${by}.`
 
 /** A sub-agent that still worked when its agent went: stopped, or its row would say "Working" for good. */
 export const cutChild = (item: SubagentItem, endedAt: number): SubagentItem => ({

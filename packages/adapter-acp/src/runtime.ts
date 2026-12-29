@@ -1584,6 +1584,8 @@ export class AcpRuntime implements AgentRuntime {
   #stoppingConnections: Promise<void> | null = null
 
   async #stopConnections(): Promise<void> {
+    // The next process is given the secret as it is now.
+    this.#forgetSecretLook()
     for (const id of this.#readRest.keys()) this.#cancelReadRest(id)
     for (const timer of this.#acpLoginTimers.values()) clearTimeout(timer)
     this.#acpLoginTimers.clear()
@@ -2213,14 +2215,14 @@ export class AcpRuntime implements AgentRuntime {
    * with a session open, nothing happens and the next `session/new` declares
    * whatever the agent knows then.
    */
-  async refreshCatalog(request?: { readonly background?: boolean }): Promise<CatalogRefresh> {
+  async refreshCatalog(request?: { readonly background?: boolean; readonly anyway?: boolean }): Promise<CatalogRefresh> {
     if (!request?.background) this.forgetNewSessionDefaults()
     if (this.#health.state === 'ready' && this.#config.accountDependsOnLaunch) {
       await this.#recheckLaunch()
       if (this.#transportChanged) return { refreshed: false, reason: TRANSPORT_RESTART }
     }
-    const done = await this.#restartIfIdle('refresh')
-    if (!done.restarted) return { refreshed: false, ...(done.reason ? { reason: done.reason } : {}) }
+    const done = await this.#restartIfIdle('refresh', !request?.background && request?.anyway === true)
+    if (!done.restarted) return { refreshed: false, ...(done.reason ? { reason: done.reason } : {}), ...(done.anyway ? { anyway: true } : {}) }
     this.emit({ type: 'catalog/changed', runtime: runtimeId(this.#config.id) })
     return { refreshed: true }
   }
@@ -2287,7 +2289,7 @@ export class AcpRuntime implements AgentRuntime {
    * for an agent that keeps its sessions; one that does not would lose the
    * conversation, and waits until nothing but the probe is open.
    */
-  async #restartIfIdle(why: string): Promise<{ restarted: boolean; reason?: string }> {
+  async #restartIfIdle(why: string, anyway = false): Promise<{ restarted: boolean; reason?: string; anyway?: true }> {
     // Every refusal carries the sentence that explains it. The boolean alone
     // was enough while the only caller was a background timer; the moment a
     // person presses a button that ends here, "no" without "because" is a
@@ -2314,10 +2316,11 @@ export class AcpRuntime implements AgentRuntime {
     const live = crashed
       ? []
       : [...this.#sessions.values()].filter((session) => !this.#isProbe(session.id))
-    const holds = this.#whatRuns(live)
+    const holds = this.#whatRuns(live, anyway)
     if (holds) {
-      this.#config.logger?.debug?.('agent restart deferred; its work goes on', { agent: this.#config.id, why, holds })
-      return { restarted: false, reason: holds }
+      const reason = holds.until ? `${holds.what}; it will re-read once ${holds.until}.` : `${holds.what}.`
+      this.#config.logger?.debug?.('agent restart deferred; its work goes on', { agent: this.#config.id, why, holds: reason })
+      return { restarted: false, reason, ...(holds.outlasts && this.info.capabilities.resume ? { anyway: true } : {}) }
     }
     if (live.length > 0 && !this.info.capabilities.resume) {
       this.#config.logger?.debug?.('agent restart deferred; it keeps no sessions and some are open', {
@@ -2351,25 +2354,67 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   /**
-   * What a restart would cut off, as the sentence a person reads, or null when
-   * it would lose nothing: a turn in flight, a background task or a sub-agent
-   * that outlasted its turn, or a question that waits for its answer. Every
-   * restart the desk makes of its own accord asks this one test.
+   * What a restart would cut off, as words a person reads, or null when it
+   * would lose nothing: a turn in flight, a background task or a sub-agent
+   * that outlasted its turn (`outlasts`, which a person may give up: `anyway`),
+   * or a question that waits for its answer. Every restart the desk makes of
+   * its own accord asks this one test.
    */
-  #whatRuns(live: readonly AcpSession[]): string | null {
+  #whatRuns(live: readonly AcpSession[], anyway = false): Held | null {
     const busy = live.filter((session) => session.busy).length
     if (busy > 0) {
       return busy === 1
-        ? 'A turn is in flight; it will re-read once that finishes.'
-        : `${busy} turns are in flight; it will re-read once they finish.`
+        ? { what: 'A turn is in flight', until: 'that finishes' }
+        : { what: `${busy} turns are in flight`, until: 'they finish' }
     }
-    const [first, ...more] = live.flatMap((session) => session.outlasting())
+    const [first, ...more] = anyway ? [] : live.flatMap((session) => session.outlasting())
     if (first !== undefined) {
       const others = more.length === 0 ? '' : more.length === 1 ? ' and one more' : ` and ${more.length} more`
-      return `${this.#name} still runs “${first.length > 60 ? `${first.slice(0, 59)}…` : first}”${others}; it will re-read once ${more.length === 0 ? 'that finishes' : 'they finish'}.`
+      return { what: `${this.#name} still runs “${first.length > 60 ? `${first.slice(0, 59)}…` : first}”${others}`, until: more.length === 0 ? 'that finishes' : 'they finish', outlasts: true }
     }
-    if (live.some((session) => session.waitsForAnswer)) return `${this.#name} waits for your answer; it will re-read once it has one.`
-    return live.some((session) => session.reopening) ? 'A conversation is opening or closing.' : null
+    if (live.some((session) => session.waitsForAnswer)) return { what: `${this.#name} waits for your answer`, until: 'it has one' }
+    return live.some((session) => session.reopening) ? { what: 'A conversation is opening or closing' } : null
+  }
+
+  /** What a changed secret waits for: the same work, and whatever is only on its way. */
+  #secretHeld(): Held | null {
+    return this.#whatRuns([...this.#sessions.values()].filter((session) => !this.#isProbe(session.id))) ??
+      (this.#optionReads > 0 || this.#sessionOpens > 0 || this.#closing.size > 0 ? { what: 'A conversation is opening or closing' } : null)
+  }
+
+  secretWaitsFor(then: string): string | null {
+    const held = this.#secretHeld()
+    if (!held) return null
+    const until = held.until?.replace('that finishes', 'that ends or is stopped').replace('they finish', 'they end or are stopped')
+    return `${held.what}; ${then} once ${until ?? 'that is done'}.`
+  }
+
+  #secretLook: ReturnType<typeof setInterval> | null = null
+
+  /**
+   * A changed secret is taken up by itself when the last work ends: with a
+   * dead old key every turn fails, and the half-hourly question is far off. It
+   * wants two quiet looks in a row, because an agent goes back to work to
+   * answer the report of what has just ended.
+   */
+  #takeSecretWhenQuiet(): void {
+    if (this.#secretLook || this.#disposed) return
+    let quiet = false
+    this.#secretLook = setInterval(() => {
+      const before = quiet
+      quiet = this.#secretHeld() === null
+      if (!before || !quiet) return
+      this.#forgetSecretLook()
+      void this.reloadSecrets().then((applied) => {
+        if (applied === 'restarted') this.emit({ type: 'account/changed', runtime: runtimeId(this.#config.id) })
+      }).catch((error) => this.#config.logger?.warn?.('the agent could not be restarted for a changed secret', { agent: this.#config.id, error: describeAcp(error) }))
+    }, SECRET_LOOK_MS)
+    this.#secretLook.unref?.()
+  }
+
+  #forgetSecretLook(): void {
+    if (this.#secretLook) clearInterval(this.#secretLook)
+    this.#secretLook = null
   }
 
   /** The background tasks the agent last said still run in this conversation, by name. */
@@ -2384,8 +2429,8 @@ export class AcpRuntime implements AgentRuntime {
    * Unlike a catalogue refresh this restarts even when sessions are open and
    * the agent cannot resume them: an agent missing its key fails every turn,
    * so a conversation kept alive against it is worth nothing. A turn actually
-   * in flight, or work that outlasted one, is still never killed — the host
-   * says the key applies next start, and means it.
+   * in flight, or work that outlasted one, is still never killed: the change
+   * waits for it (`#takeSecretWhenQuiet`), and the host says for what.
    */
   async reloadSecrets(): Promise<SecretReload> {
     if (this.#secrets.length === 0) return 'unsupported'
@@ -2395,12 +2440,13 @@ export class AcpRuntime implements AgentRuntime {
     // Nor does what it said without the key stand, whenever that is.
     this.#forgetRefusal()
     if (this.#health.state !== 'ready' || this.#transportChanged) return 'deferred'
-    const holds = this.#whatRuns([...this.#sessions.values()].filter((session) => !this.#isProbe(session.id)))
-    if (holds || this.#optionReads > 0 || this.#sessionOpens > 0 || this.#closing.size > 0) {
-      this.#config.logger?.info?.('secret changed but its work goes on; it applies next start', {
+    const holds = this.#secretHeld()
+    if (holds) {
+      this.#config.logger?.info?.('secret changed but its work goes on; it applies once that is over', {
         agent: this.#config.id,
-        holds,
+        holds: holds.what,
       })
+      this.#takeSecretWhenQuiet()
       return 'busy'
     }
     this.#config.logger?.info?.('restarting agent', { agent: this.#config.id, why: 'a secret changed' })
@@ -6090,6 +6136,10 @@ async function boundedProgramLookup<T>(lookup: Promise<T>): Promise<T> {
   }
 }
 
+/** What a restart would cut off, in words, and when that is over; `outlasts` is work a person may give up. */
+interface Held { readonly what: string; readonly until?: string; readonly outlasts?: true }
+/** How often a changed secret that had to wait looks whether it still has to. */
+const SECRET_LOOK_MS = 5_000
 const TRANSPORT_RESTART = 'The installed agent now uses a different transport. Restart the runtime to use it. Close its conversations, then choose Recycle under Process resources.'
 /**
  * What a sign-in method id gets so the desk can tell an ACP method from a

@@ -153,16 +153,71 @@ const told = (turns: readonly Turn[]) => {
 }
 
 test('a quit is asked about while a task or a sub-agent goes on, and not once they are over', async t => {
-  const { say, host } = await desk(t)
+  const { say, host, client, at } = await desk(t)
   const working = () => [host.workInProgress(), host.workingConversations()]
+  const run = { chats: 1, several: false }
   assert.deepEqual(working(), [0, 0])
   await say('bg npm run dev')
   assert.deepEqual(working(), [1, 1])
+  assert.deepEqual(host.workLeftRunning(), { ...run, work: '“Run npm run dev”' })
   await say('deleg spawn')
+  assert.deepEqual(host.workLeftRunning(), { chats: 1, several: true, work: '“Run npm run dev” and “Explore”' })
   await say('endbg t1')
   assert.deepEqual(working(), [1, 1])
+  await client.call('turn/send', { ...at, input: [{ type: 'text', text: 'slow work please' }] })
+  await until(() => host.workLeftRunning()?.chats === 0, 5_000, 'the turn, which can be continued')
+  assert.deepEqual(host.workLeftRunning(), { chats: 0, several: false, work: '“Explore”' })
+  await client.call('turn/interrupt', at)
+  await until(() => host.workLeftRunning()?.chats === 1)
   await say('deleg finish')
-  assert.deepEqual(working(), [0, 0])
+  assert.deepEqual([...working(), host.workLeftRunning()], [0, 0, null])
+})
+
+test('a new key says what it waits for, and is used soon after the last work has ended', async t => {
+  const { say, starts, client, tasks } = await desk(t, {}, {}, { secrets: [{ env: 'HD_FAKE_ONLY_KEY', label: 'Fake key', optional: true }] })
+  const key = { runtime: 'outlives', methodId: 'apiKey:HD_FAKE_ONLY_KEY' }
+  await say('bg npm run dev')
+  const before = await starts()
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  try {
+    assert.deepEqual(await client.call('runtime/apiKey/store', { ...key, value: 'placeholder' }),
+      { applied: 'busy', waits: 'Outlives still runs “Run npm run dev”; the new key is used once that ends or is stopped.' })
+    assert.deepEqual(await client.call('runtime/apiKey/clear', key),
+      { applied: 'busy', waits: 'Outlives still runs “Run npm run dev”; the old key is dropped once that ends or is stopped.' })
+    t.mock.timers.tick(20_000)
+    await pause(200)
+    assert.deepEqual([await starts(), tasks()[0]?.state], [before, 'running'], 'not while it runs')
+    await say('endbg t1')
+    t.mock.timers.tick(5_000)
+    await pause(200)
+    assert.equal(await starts(), before, 'nor at once: the agent may go back to work to answer the report')
+    t.mock.timers.tick(5_000)
+    for (const end = Date.now() + 5_000; await starts() === before && Date.now() < end;) await pause(20)
+    assert.equal(await starts(), before + 1)
+    await until(() => client.events.some(event => event.type === 'account/changed'))
+    t.mock.timers.tick(60_000)
+    await pause(200)
+    assert.equal(await starts(), before + 1, 'once')
+  } finally { t.mock.timers.reset() }
+})
+
+test('a pressed refresh can be had all the same over background work, and only over that', async t => {
+  const { say, starts, tasks, client, at, record } = await desk(t)
+  const refresh = (extra: object = {}) => client.call('runtime/refreshCatalog', { runtime: 'outlives', ...extra }) as Promise<{ refreshed: boolean; reason?: string; anyway?: true }>
+  const answer = async (extra?: object) => { const { refreshed, anyway } = await refresh(extra); return { refreshed, anyway } }
+  await say('bg npm run dev')
+  const before = await starts()
+  assert.deepEqual(await answer(), { refreshed: false, anyway: true })
+  assert.deepEqual(await answer({ background: true, anyway: true }), { refreshed: false, anyway: true }, 'never by itself')
+  await client.call('turn/send', { ...at, input: [{ type: 'text', text: 'slow work please' }] })
+  await until(() => record().running.size > 0)
+  assert.deepEqual(await answer({ anyway: true }), { refreshed: false, anyway: undefined }, 'a turn is not given up this way')
+  await client.call('turn/interrupt', at)
+  await until(() => record().running.size === 0)
+  assert.equal(await starts(), before)
+  assert.deepEqual(await answer({ anyway: true }), { refreshed: true, anyway: undefined })
+  assert.equal(await starts(), before + 1)
+  await until(() => tasks()[0]?.state === 'stopped')
 })
 
 test('work that goes with an agent that died reads as stopped, until it is cleared', async t => {
