@@ -2167,8 +2167,11 @@ mount folder stays, looks deleted. And the record alone can hold work.
   a free name to the next worktree of that folder's name: a commit in one then moved the other.
   A folder with only a `locked` file stands under the old name. Git neither lists
   nor prunes it, and calls the next one `task1`. An old folder that turns up is then no
-  repository, and the text in that file says how to join the two again: put the
-  record in its place, and run `git worktree repair` in the worktree. A crash between
+  repository, and the text in that file says how to join the two again, in this order: archive
+  the conversation, put the record in its place, and run `git worktree repair` in the folder.
+  Archive comes first because the new worktree is on the same branch. With both there, a commit
+  in the old folder leaves the new one with the old content staged, and its next commit
+  takes the person's change out again. Restore says where that text is. A crash between
   the two steps leaves the name's folder beside the record, and it is put in place before
   the next worktree is made.
 - **Where Git's record says that the folder is at another place, and it is there, it is
@@ -2195,6 +2198,12 @@ mount folder stays, looks deleted. And the record alone can hold work.
   conversation is back in its worktree. It counts as told once the agent has
   taken the message. A slash command goes without it, because with words in front it
   is no command any more; the message after it carries them.
+- **What is told is the folder the agent is in.** `prepare` always names that folder; an
+  agent that is given none goes by its own record, which can be the other one. Once the
+  worktree can be had again the reason is not given any more, but the conversation stays in the
+  main checkout until archive and Restore. An agent still at work there at Restore stays
+  too, with that as the reason: its turn cannot be moved. An idle one is closed and opens
+  where the conversation comes back.
 - **A hook that fails does not take the worktree away.** Git runs `post-checkout` after the
   worktree is made, and then reports the hook's failure as its own. When nothing is
   missing in it, it is the conversation's worktree, and the hook's words are said.

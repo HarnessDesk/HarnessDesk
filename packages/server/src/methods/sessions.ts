@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { rmdir } from 'node:fs/promises'
+import { access, rmdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
   folderGoneOf,
@@ -243,6 +243,12 @@ export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: Run
   return removed !== null
 }
 
+/** Whether closing its agent would end something: a turn, a question, a message on its way, a background task. */
+const atWork = (ctx: HostContext, runtime: RuntimeId, id: SessionId): boolean => {
+  const record = ctx.registry.get(runtime, id)
+  return !!record && (isBusy(record.session) || record.running.size > 0 || record.approvals.size > 0 || ctx.queue.busy(record) || record.tasks.some(task => task.state === 'running'))
+}
+
 /**
  * Archive authority and worktree cleanup are shared by the row and Team wrap. `mayOpenInMain`: a person pressed Restore,
  * so it comes back in the main checkout when its worktree cannot (`SessionWorktrees.comeBack`).
@@ -263,7 +269,15 @@ export const archiveConversation = async (ctx: HostContext, params: HostParams<'
   check()
   const remembered = await ctx.sessionWorktrees.remember(runtime.info.id, id, true, check).then(() => true, () => false)
   check()
-  const restored = params.archived ? {} : await ctx.sessionWorktrees.comeBack(runtime.info.id, id, check, mayOpenInMain)
+  // An idle agent still open where the conversation does not come back opens again where it does.
+  if (!params.archived && ctx.registry.get(runtime.info.id, id)?.live && !atWork(ctx, runtime.info.id, id) &&
+      (ctx.sessionWorktrees.inMain(runtime.info.id, id) || !await access(ctx.sessionIndex.get(runtime.info.id, id)?.cwd ?? '').then(() => true, () => false))) {
+    await closeSession(ctx, { runtime: runtime.info.id, sessionId: id })
+  }
+  // What still waits to be written names the folder it was in, and must not come after the one it comes back in.
+  if (!params.archived) ctx.sessionIndex.flush(runtime.info.id, id)
+  check()
+  const restored = params.archived ? {} : await ctx.sessionWorktrees.comeBack(runtime.info.id, id, check, () => atWork(ctx, runtime.info.id, id), mayOpenInMain)
   check()
   // Archive removed the worktree, and the archive listing measured its folder
   // as gone. Measure the restored folder before the row returns, or the
@@ -850,7 +864,7 @@ export const sessionMethods = {
     const id = makeSessionId(params.sessionId)
     if (params.removed) return (await removeConversation(ctx, { runtime: runtime.info.id, sessionId: id }))!
     const result = ctx.sessionIndex.setRemoved(runtime.info.id, id, false)
-    const { cwd, warning } = await ctx.sessionWorktrees.comeBack(runtime.info.id, id)
+    const { cwd, warning } = await ctx.sessionWorktrees.comeBack(runtime.info.id, id, () => {}, () => atWork(ctx, runtime.info.id, id))
     if (cwd) await ctx.sessionIndex.refreshMissingFolder(cwd, params.runtime, id)
     return { ...result, ...(warning ? { warning } : {}) }
   },

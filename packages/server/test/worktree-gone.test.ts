@@ -77,6 +77,8 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     } }
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>
+/** What Restore says when it had to put Git's record of the old folder aside. */
+const putAside = (f: Fixture) => ({ warning: `Git’s record of its old folder was put aside. If that folder was only moved, ${join(f.entry, 'locked')} says how to join the two again.` })
 const isBack = async ({ tree, tip, untouched }: Fixture) => {
   assert.equal(git(tree.path, 'branch', '--show-current'), tree.branch)
   assert.equal(git(tree.path, 'rev-parse', 'HEAD'), tip)
@@ -91,7 +93,7 @@ describe('a worktree whose folder was deleted without Git', { concurrency: 4 }, 
       if (kept) await f.keep()
       await deleteFolder(f.tree.path)
       if (!kept) await f.archive()
-      assert.equal(await f.restore(), null)
+      assert.deepEqual(await f.restore(), putAside(f))
       await isBack(f)
       assert.equal((await f.row())?.cwd, f.tree.path)
     })
@@ -108,7 +110,7 @@ describe('a worktree whose folder was deleted without Git', { concurrency: 4 }, 
     const f = await fixture(t)
     await deleteFolder(f.tree.path)
     await f.archive()
-    assert.deepEqual(await Promise.all([f.restore(), f.restore()]), [null, null])
+    assert.deepEqual(await Promise.all([f.restore(), f.restore()]), [putAside(f), null])
     await isBack(f)
   })
 
@@ -140,7 +142,7 @@ describe('a worktree whose folder was deleted without Git', { concurrency: 4 }, 
       await f.host.call('session/read', f.pointer)
       assert.equal((await f.row())?.cwd, f.repo, 'a chat at work in the main checkout is not moved by reading it')
       await f.archive()
-      assert.equal(await f.restore(), null)
+      assert.deepEqual(await f.restore(), name === 'Git has it locked' ? putAside(f) : null)
       await isBack(f)
       assert.equal((await f.row())?.cwd, f.tree.path)
     })
@@ -229,7 +231,7 @@ describe('Git’s record of a worktree whose folder is not there', { concurrency
     await deleteFolder(f.tree.path)
     git(f.repo, 'update-ref', `refs/heads/${f.tree.branch}`, git(f.repo, 'commit-tree', '-p', f.tree.branch!, '-m', 'Moved on', 'main^{tree}'))
     assert.deepEqual((await f.host.call('session/keptWorktreeReview', f.pointer)).own, [])
-    assert.equal(await f.restore(), null)
+    assert.deepEqual(await f.restore(), putAside(f))
     assert.equal((await f.row())?.cwd, f.tree.path)
   })
 
@@ -237,18 +239,26 @@ describe('Git’s record of a worktree whose folder is not there', { concurrency
     const f = await fixture(t), elsewhere = join(f.root, 'dragged')
     await f.keep()
     await writeFile(join(f.tree.path, 'draft.txt'), 'a draft\n')
+    await writeFile(join(f.tree.path, 'tracked.txt'), 'an afternoon of work\n')
     await rename(f.tree.path, elsewhere)
-    assert.equal(await f.restore(), null)
+    const note = join(f.entry, 'locked')
+    assert.deepEqual(await f.restore(), putAside(f), 'the person hears where the note is')
     await isBack(f)
     assert.throws(() => git(elsewhere, 'status'), 'Git does not take the old folder for the new worktree')
     git(f.repo, 'worktree', 'prune', '--expire', 'now'); git(f.repo, 'gc', '-q', '--prune=now')
     assert.throws(() => git(elsewhere, 'status'), 'nor later on')
-    assert.match(await readFile(join(f.entry, 'locked'), 'utf8'), /harnessdesk-worktrees/, 'where the old folder leads, it says where its record is')
-    // As that text says.
-    const aside = await recordAside(f)
+    const says = await readFile(note, 'utf8'), aside = await recordAside(f)
+    assert.ok(says.includes(aside!), 'where the old folder leads, it says where its record is')
+    assert.match(says, /"not a git repository"[^]*archive the conversation[^]*git worktree list[^]*in place of this folder[^]*git worktree repair/i)
+    // As that text says, in its order: with both folders on the branch, the next commit in one takes back that of the other.
+    await f.archive()
+    assert.ok(!git(f.repo, 'worktree', 'list').includes(f.tree.path))
     await rm(f.entry, { recursive: true }); await rename(aside!, f.entry); git(elsewhere, 'worktree', 'repair')
     assert.match(git(elsewhere, 'status', '--porcelain'), /draft\.txt/)
-    assert.equal(git(f.tree.path, 'status', '--porcelain'), '')
+    git(elsewhere, 'commit', '-qam', 'An afternoon of work')
+    assert.equal(git(f.repo, 'show', `${f.tree.branch}:tracked.txt`), 'an afternoon of work')
+    assert.ok((await f.restore())?.warning?.includes(elsewhere), 'and the conversation says where its worktree is')
+    assert.equal(git(elsewhere, 'status', '--porcelain', '-uno'), '')
   })
 
   test('a record that a crash left without its name gets it back before another worktree is made', async t => {
@@ -289,6 +299,15 @@ describe('Git’s record of a worktree whose folder is not there', { concurrency
     assert.match((await f.restore())?.warning ?? '', /main checkout/)
     assert.equal(await recordAside(f), null)
     assert.equal(git(join(f.root, 'dragged'), 'branch', '--show-current'), f.tree.branch)
+  })
+
+  test('a record that cannot be moved aside is the reason that is said', async t => {
+    const f = await fixture(t)
+    await f.keep(); await deleteFolder(f.tree.path)
+    await writeFile(join(f.repo, '.git', 'harnessdesk-worktrees'), 'in the way')
+    const { warning } = await f.restore() ?? {}
+    assert.match(warning ?? '', /because Git’s record of its worktree could not be moved aside;/); assert.doesNotMatch(warning ?? '', RAW)
+    assert.ok(await exists(join(f.entry, 'HEAD')))
   })
 
   test('a folder that Git knows at another place is not gone', async t => {
@@ -362,6 +381,66 @@ describe('who may bring a conversation to the main checkout', { concurrency: 4 }
     assert.equal(await host.call('session/archive', { ...f.pointer, archived: false }), null)
     assert.equal((await host.call('session/read', f.pointer)).worktreeWarning, undefined)
     await say(host, f, 'Here again')
+    assert.match(f.heard.at(-1)!, /worktree again[^]*Here again$/)
+  })
+
+  const SETTLED = 'This conversation works in the main checkout. Nothing keeps its worktree away any more: archive and restore it to go on there.'
+  for (const why of ['its disk was away', 'the main checkout had its branch'] as const) test(`once that is over, the window, the agent and the folder it is given still say the same: ${why}`, async t => {
+    const f = await fixture(t), disk = why === 'its disk was away'
+    if (disk) { await f.keep(); await rename(dirname(f.tree.path), join(f.root, 'unplugged')) } else { await f.archive(); git(f.repo, 'checkout', '-q', f.tree.branch!) }
+    assert.ok((await f.restore())?.warning)
+    // Nobody opened it before that.
+    if (disk) await rename(join(f.root, 'unplugged'), dirname(f.tree.path)); else git(f.repo, 'checkout', '-q', 'main')
+    let { host, runtime } = await f.again()
+    for (const method of ['session/read', 'session/resume'] as const) {
+      const shown = await host.call(method, f.pointer)
+      assert.equal(shown.worktreeWarning, SETTLED, method)
+      if (method === 'session/read') assert.equal(shown.cwd, f.repo)
+    }
+    assert.equal(runtime.lastResumeOptions?.cwd, f.repo)
+    if (disk) {
+      const home = dirname(f.tree.path), unplugged = join(f.root, 'unplugged')
+      await rename(home, unplugged)
+      assert.match((await host.call('session/read', f.pointer)).worktreeWarning ?? '', /^This conversation opens in the main checkout, because .* cannot be read;/)
+      await rename(unplugged, home)
+      assert.equal((await host.call('session/read', f.pointer)).worktreeWarning, SETTLED)
+    }
+    await say(host, f, 'Go on')
+    const told = f.heard.at(-1)!
+    assert.ok(told.includes(`now works in the main checkout at ${f.repo}`) && !told.includes('because') && told.endsWith('Go on'), told)
+    // Only archive and Restore take it back, and the agent is given the folder it is told of, whatever its own record says.
+    await host.call('session/archive', { ...f.pointer, archived: true })
+    assert.equal(await host.call('session/archive', { ...f.pointer, archived: false }), null)
+    ;({ host, runtime } = await f.again())
+    await say(host, f, 'Here again')
+    assert.equal(runtime.lastResumeOptions?.cwd, f.tree.path)
+    assert.match(f.heard.at(-1)!, /worktree again[^]*Here again$/)
+    assert.equal((await host.call('session/read', f.pointer)).worktreeWarning, undefined)
+  })
+
+  test('one whose turn still runs in the main checkout stays there, and is not told otherwise', async t => {
+    const f = await fixture(t)
+    await f.keep(); await rename(dirname(f.tree.path), join(f.root, 'unplugged'))
+    await f.restore()
+    const { host, runtime } = await f.again()
+    let end = () => {}
+    runtime.onSend = (session, text) => { f.heard.push(text); end = () => session.finish() }
+    await say(host, f, 'A long turn')
+    await host.call('session/archive', { ...f.pointer, archived: true })
+    await rename(join(f.root, 'unplugged'), dirname(f.tree.path))
+    const because = 'because its agent is still at work in the main checkout'
+    await assert.rejects(say(host, f, 'More'), (error: Error) => error.message.includes(because))
+    const answer = await host.call('session/archive', { ...f.pointer, archived: false })
+    assert.ok(answer?.warning?.includes(because), answer?.warning ?? '')
+    assert.equal((await host.call('session/read', f.pointer)).worktreeWarning, SETTLED)
+    end()
+    await say(host, f, 'And on')
+    assert.equal(f.heard.at(-1), 'And on')
+    end()
+    await host.call('session/archive', { ...f.pointer, archived: true })
+    assert.equal(await host.call('session/archive', { ...f.pointer, archived: false }), null)
+    await say(host, f, 'Here again')
+    assert.equal(runtime.lastResumeOptions?.cwd, f.tree.path)
     assert.match(f.heard.at(-1)!, /worktree again[^]*Here again$/)
   })
 

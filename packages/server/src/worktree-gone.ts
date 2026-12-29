@@ -171,12 +171,13 @@ export const finishAside = async (common: string): Promise<void> => {
  * nothing between it and the step that does it, and refuses by throwing.
  *
  * A rename takes the record whole or not at all. The answer takes it back, for
- * when no new worktree could be made. `dropped`: we never removed this worktree,
+ * when no new worktree could be made, and its `note` is where the way back is
+ * written down. `dropped`: we never removed this worktree,
  * so if Git has no record of it, somebody else had it dropped, and its folder
  * may stand somewhere yet.
  */
 export const forgetGoneWorktree = async (path: string, claim: GoneClaim,
-  { toPutBack = false, dropped = false, ready }: { readonly toPutBack?: boolean; readonly dropped?: boolean; readonly ready?: () => void } = {}): Promise<false | (() => void)> => {
+  { toPutBack = false, dropped = false, ready }: { readonly toPutBack?: boolean; readonly dropped?: boolean; readonly ready?: () => void } = {}): Promise<false | ((() => void) & { readonly note?: string })> => {
   // Asked before the wait too: without a project there is no queue to wait in.
   if (!await goneWorktree(path, claim, toPutBack)) return false
   return withGitMutation(claim.root, async () => {
@@ -195,9 +196,13 @@ export const forgetGoneWorktree = async (path: string, claim: GoneClaim,
       return () => {}
     }
     const away = join(common, ASIDE, randomBytes(4).toString('hex')), aside = join(away, basename(kept)), name = join(away, NAME)
-    await mkdir(away, { recursive: true })
     try {
-      keptName(name, entry ? `HarnessDesk keeps this name. Git's record of a worktree whose folder was gone is in ${aside}. If that folder turns up again, put the record here in place of this folder, then run git worktree repair in the worktree.`
+      await mkdir(away, { recursive: true })
+      keptName(name, entry ? `HarnessDesk keeps this name. Git's record of a worktree whose folder was gone is in ${aside}.
+If that folder was only moved elsewhere, Git says "not a git repository" in it until its record is back:
+1. Archive the conversation in HarnessDesk first. Its new worktree is on the same branch, and with both there the next commit in one would take back that of the other. Go on when git worktree list does not name the new worktree any more.
+2. Put the record here, in place of this folder.
+3. Run git worktree repair in the folder that was moved.`
         : 'HarnessDesk keeps this name, because the folder of a worktree that had it may still stand somewhere.')
       ready?.()
       if (back()) changed()
@@ -210,6 +215,7 @@ export const forgetGoneWorktree = async (path: string, claim: GoneClaim,
       renameSync(entry, aside)
     } catch (error) {
       if (!existsSync(aside)) rmSync(away, { recursive: true, force: true })
+      if (error instanceof Error && 'syscall' in error) throw new WorktreeStaysAway('Git’s record of its worktree could not be moved aside', undefined, { cause: error })
       throw error
     }
     const takeBack = (): void => {
@@ -219,6 +225,6 @@ export const forgetGoneWorktree = async (path: string, claim: GoneClaim,
     }
     renameSync(name, entry)
     if (back()) { takeBack(); changed() }
-    return takeBack
+    return Object.assign(takeBack, { note: join(entry, 'locked') })
   })
 }

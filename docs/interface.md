@@ -1343,7 +1343,9 @@ its folder was deleted in the Finder. Restore always brings the conversation
 back. When its worktree cannot come along, it opens in the main checkout and says why
 in one sentence, over the conversation too: the branch is gone, the main checkout is on
 it after Bring it back, the disk is not there, Git has the worktree locked. It stays in
-the main checkout until you archive and restore it again, also after a restart, and its
+the main checkout until you archive and restore it again, also after a restart. Once
+the reason is over, the sentence says that nothing keeps its worktree away any more. While
+its agent is still at work in the main checkout, Restore leaves it there and says so. Its
 agent is told with your next message which folder it works in now and why, unless that is
 a command, which stays as you typed it. **Only Restore and
 Undo open it there.** A message sent to an archived conversation whose worktree cannot
@@ -1375,8 +1377,10 @@ Restore opens the conversation in the main checkout; after that it puts the fold
 A kept worktree whose folder was deleted without Git says **Folder is gone**, and
 **Clear** takes it off the list; the branch is kept. Git's record of the worktree is not deleted:
 it is put aside whole, in `harnessdesk-worktrees` in the project's Git folder. If the
-folder turns up again, it is no repository until that record is put back; the file
-`locked` in the folder of its name in Git's `worktrees` says how. While something is only in
+folder was only moved elsewhere, Git says "not a git repository" in it until that record is
+put back. Restore names the file that says how: `locked`, in the folder of its name in
+Git's `worktrees`. Archive the conversation before you follow it, because its new worktree is
+on the same branch. While something is only in
 that record (a commit on no branch, a commit or staged file of a submodule, a staged file), it
 stays where it is, the row names what is there and Clear waits; Restore names it too
 and opens the conversation in the main checkout. When the folder may only be

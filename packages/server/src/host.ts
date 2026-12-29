@@ -9105,6 +9105,7 @@ export class Host {
           this.#scheduleRemovalSweep()
           if (restored) this.#pushQueue(restored)
         },
+        flush: (runtime, id) => this.#flushSessionIndex(runtime, id),
         setTitle: (runtime, id, title) => {
           this.#flushSessionIndex(runtime, id)
           this.#sessionIndex.setTitle(runtime, id, title)
