@@ -695,7 +695,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     title = `Change ${plural(approval.changes.length, 'file')}`
     command = changedFileLines(approval.changes, cwd)
     // What would be written, before it is: each file's path, its counts and the first lines of its change.
-    const secret = approval.changes.some(change => holdsSecretLines(change, hasSecret)), preview = secret ? null : approvalPreview(approval.changes, cwd)
+    const secret = keptFromCard(approval.changes, hasSecret), preview = secret ? null : approvalPreview(approval.changes, cwd)
     files = preview?.files
     // As with a command: what is not all on the card is not allowed from it.
     readable = preview?.hidden === false
@@ -704,7 +704,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   } else if (approval.changes?.length && !approval.asks) {
     // An edit asked as a permission is the same question: which files, and what is written in them.
     title = `Change ${plural(approval.changes.length, 'file')}`
-    const hidden = approval.changes.some(change => holdsCredentials(change.path) || holdsSecretLines(change, hasSecret))
+    const hidden = keptFromCard(approval.changes, hasSecret)
     const preview = hidden ? null : approvalPreview(approval.changes, cwd)
     // What the agent said it would do leads, as on the desk's card: a command can change a file too. A project path in it
     // is said from the project; a sentence this card would shorten or hide is decided on the desk.
@@ -776,8 +776,9 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
 
 const MAY_HOLD_SECRET = 'Hidden: it may hold a secret. Review it on the desk.'
 const PART_HIDDEN = 'Part of this is hidden here. Review it on the desk.'
-const holdsSecretLines = (change: FileChange, hasSecret: (text: string) => boolean): boolean =>
-  withoutSecretHunks(change.diff, hasSecret) !== change.diff || (change.kind.type !== 'update' && hasSecret(change.diff))
+/** Whether a card shows no line of these changes: one is of a file that holds credentials, or has a secret in it. */
+const keptFromCard = (changes: readonly FileChange[], hasSecret: (text: string) => boolean): boolean =>
+  changes.some(change => ofCredentials(change) || withoutSecrets(change, hasSecret) !== change.diff)
 
 /** Files a write approval names, and lines of each, at most: enough to see what is written, short enough for a card. */
 const PREVIEW_FILES = 3
@@ -796,11 +797,12 @@ export const teamAskWords = (approval: Approval, cwd: string, context: ThreadCon
 /**
  * A write approval's files as the phone draws a change: path, counts, and the first lines of each, so a person sees
  * which file and what goes into it before Allow. Counts stay whole; a file's lines past the preview are left out.
- * `hidden` is about every line that was read, also the ones the card has no room for.
+ * `hidden` is about every line, also the ones the card has no room for: one of them is kept back, or too many to read.
  */
 const approvalPreview = (changes: readonly FileChange[], cwd: string | null | undefined): { readonly files: PhoneWorkFileChange[]; readonly hidden: boolean } => {
-  const all = changesWithHunks(changes, cwd ?? '', () => {})
-  return { hidden: all.some(file => file.hidden), files: all.slice(0, PREVIEW_FILES).map(file => {
+  let unread = false
+  const all = changesWithHunks(changes, cwd ?? '', () => {}, () => { unread = true })
+  return { hidden: unread || all.some(file => file.hidden), files: all.slice(0, PREVIEW_FILES).map(file => {
     let left = PREVIEW_LINES
     const hunks: PhoneDiffHunk[] = []
     for (const hunk of file.hunks) {
@@ -821,6 +823,8 @@ const seconds = (item: { durationMs?: number }): number | undefined =>
   item.durationMs === undefined ? undefined : Math.max(0, Math.round(item.durationMs / 1000))
 
 const isUnifiedDeletion = (diff: string): boolean => /^(?:(?:diff --git |deleted file mode |index |--- |\+\+\+ )[^\n]*\n)*@@ -\d+(?:,\d+)? \+0(?:,0)? @@(?: |\r?(?:\n|$))/.test(diff)
+/** Whether a change carries a file's own text, all of it added or gone, rather than a patch. */
+const isWholeText = ({ kind, diff }: FileChange): boolean => kind.type === 'add' || (kind.type === 'delete' && !isUnifiedDeletion(diff))
 const contentLines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g)?.map(line => line.replace(/\r?\n$/, '').replace(/\r$/, '')) ?? []
 
 const countLines = (diff: string, kind: FileChange['kind']): { added: number; removed: number } => {
@@ -998,7 +1002,7 @@ const changedFiles = (changes: readonly FileChange[], cwd: string): Map<string, 
  * Parse only unified hunks; binary notices and absent diffs have no readable lines. A line is the file's own, or it
  * carries a mark where something was taken out and its file is `hidden` (`phone-code.ts`).
  */
-const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTruncated: () => void): PhoneWorkFileChange[] => {
+const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTruncated: () => void, noteUnread = noteTruncated): PhoneWorkFileChange[] => {
   const byFile = new Map([...changedFiles(changes, cwd)].map(([key, file]) => [key, { ...file, hunks: [] as { header: string; lines: PhoneDiffLine[] }[] }]))
   const counts = new Map<string, number>()
   let total = 0
@@ -1008,7 +1012,7 @@ const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTrunc
     let old = 0, next = 0, oldLeft = 0, nextLeft = 0
     if (change.diff.includes('\0') || /^(?:Binary files |GIT binary patch)/.test(change.diff)) continue
     // Whole-file additions and deletions carry raw content; unified payloads keep their own numbering.
-    const content = change.diff !== '' && (change.kind.type === 'add' || change.kind.type === 'delete' && !isUnifiedDeletion(change.diff)) ? contentLines(change.diff) : undefined
+    const content = change.diff !== '' && isWholeText(change) ? contentLines(change.diff) : undefined
     const removing = change.kind.type === 'delete'
     const diff = content ? `${removing ? `@@ -1,${content.length} +0,0 @@` : `@@ -0,0 +1,${content.length} @@`}\n${content.map(line => `${removing ? '-' : '+'}${line}`).join('\n')}` : change.diff
     const lines = diff.split('\n')
@@ -1029,7 +1033,7 @@ const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTrunc
       const number = kind === 'remove' ? old : next
       if (kind !== 'add') { old++; oldLeft-- }
       if (kind !== 'remove') { next++; nextLeft-- }
-      if ((counts.get(file.path) ?? 0) >= 400 || total >= 1500) { noteTruncated(); continue }
+      if ((counts.get(file.path) ?? 0) >= 400 || total >= 1500) { noteUnread(); continue }
       if (hunk.lines.length === 0) file.hunks.push(hunk)
       hunk.lines.push({ kind, number, text: line.slice(1) })
       counts.set(file.path, (counts.get(file.path) ?? 0) + 1)
@@ -1236,8 +1240,8 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   // A change still in flight in a running turn is not applied yet; the desk's card leaves it out by the same rule (turn-view).
   // A change still marked in flight once the turn was stopped never landed either (Stop declines its approval),
   // unless it carries a completion time: then it landed, whatever status the runtime left on it.
-  const files = changesWithHunks(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined'
-    && !(item.status === 'inProgress' && turn.status === 'inProgress') && !cutOffByStop(item, turn) ? item.changes : []), cwd, noteTruncated)
+  const files = screenedChanges(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined'
+    && !(item.status === 'inProgress' && turn.status === 'inProgress') && !cutOffByStop(item, turn) ? item.changes : []), cwd, () => hasSecret, noteTruncated)
   // A stopped turn's last fold says it stopped. With nothing counted it read "Worked for 18s · Worked" (blind test
   // round 17); the desk's own fold says "Stopped after 18s · nothing was written" for the same turn. "Nothing was
   // written" is a claim about the whole turn, not the last fold: the desk folds a turn once, but the phone starts a
@@ -1272,27 +1276,40 @@ export const withoutSecretHunks = (diff: string, hasSecret: (text: string) => bo
   diff.split(/^(?=@@ )/m).filter(part => !part.startsWith('@@ ') ||
     (part.length <= SCREENED_HUNK && !hasSecret(part.split('\n').map((line, at) => at === 0 ? line.replace(/^@@.*?@@ ?/, '') : line.slice(1)).join('\n')))).join('')
 
+/** Whether a change is of a file that holds credentials, was one before, or becomes one. */
+const ofCredentials = ({ path, kind, diff }: FileChange): boolean =>
+  [path, kind.type === 'update' ? kind.movePath : undefined, movedFrom(diff)].some(name => !!name && holdsCredentials(name))
+/** What of a change has no secret in it. A file's whole text has no hunks, so it goes or stays as one. */
+const withoutSecrets = (change: FileChange, hasSecret: (text: string) => boolean): string =>
+  !isWholeText(change) ? withoutSecretHunks(change.diff, hasSecret) : change.diff.length > SCREENED_HUNK || hasSecret(change.diff) ? '' : change.diff
+
 /**
- * A session's change read from its checkout, drawn and bounded as a turn's own change is. Every file is listed, but
- * no line of one that holds credentials, or of a hunk with a secret in it, is sent: unlike a turn's change, this one
- * has files no agent ever reported. `inFile` judges a hunk by the file it is of, where a kind of file is read more closely.
+ * Changes as a device is sent them. Every file is listed with all its counts, but no line of one that holds
+ * credentials, or of a hunk with a secret in it, is sent, and such a file says so. `inFile` judges a hunk by the file it
+ * is of, where a kind of file is read more closely.
  */
+const screenedChanges = (changes: readonly FileChange[], cwd: string, inFile: (path: string) => (text: string) => boolean, noteTruncated: () => void): PhoneWorkFileChange[] => {
+  const files = [...changedFiles(changes, cwd)]
+  const keptBack = new Set<string>()
+  const kept = changes.map(change => {
+    const diff = ofCredentials(change) ? '' : withoutSecrets(change, inFile(change.path))
+    if (diff.length < change.diff.length) { noteTruncated(); keptBack.add(fileOf(change.path, cwd)) }
+    return { ...change, diff }
+  })
+  return changesWithHunks(kept, cwd, noteTruncated).map((file, index) => {
+    const [name, counts] = files[index]!
+    return { ...file, ...counts, ...(keptBack.has(name) ? { hidden: true as const } : {}) }
+  })
+}
+
+/** A session's change read from its checkout, drawn and bounded as a turn's own change is: this one has files no agent ever reported. */
 export const checkoutChanges = (files: readonly { readonly path: string; readonly diff: string }[], cwd: string, hasSecret: (text: string) => boolean, budget = THREAD_BYTES,
   inFile: (path: string) => (text: string) => boolean = () => hasSecret): PhoneSessionChanges => {
   let truncated = false
   // A file Git lists twice (one that became a link) is one entry, so each entry is screened by its own path.
   const byPath = new Map<string, string>()
   for (const { path, diff } of files) byPath.set(path, (byPath.get(path) ?? '') + diff)
-  const each = [...byPath].map(([path, diff]) => ({ path, diff }))
-  const update = (path: string, diff: string): FileChange => ({ path, diff, kind: { type: 'update' } })
-  const counts = mergeChanges(each.map(({ path, diff }) => update(path, diff)), cwd)
-  const keptBack = new Set<number>()
-  const all = changesWithHunks(each.map(({ path, diff }, index) => {
-    const from = movedFrom(diff)
-    const kept = holdsCredentials(path) || (from && holdsCredentials(from)) ? '' : withoutSecretHunks(diff, inFile(path))
-    if (kept.length < diff.length) { truncated = true; keptBack.add(index) }
-    return update(path, kept)
-  }), cwd, () => { truncated = true }).map((file, index) => ({ ...file, ...counts[index]!, ...(keptBack.has(index) ? { hidden: true as const } : {}) }))
+  const all = screenedChanges([...byPath].map(([path, diff]) => ({ path, diff, kind: { type: 'update' } })), cwd, inFile, () => { truncated = true })
   const fitted = fitChanges({ type: 'changes', id: '', files: all }, budget)
   const shown = fitted?.type === 'changes' ? fitted.files : []
   const lines = (list: readonly PhoneWorkFileChange[]) => list.reduce((sum, file) => sum + file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0)

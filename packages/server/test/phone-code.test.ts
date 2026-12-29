@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { approvalId, itemId, runtimeId, sessionId, turnId, type AgentItem, type Approval, type FileChange, type PhoneSessionChanges, type PhoneWorkFileChange, type Session } from '@harnessdesk/protocol'
 import { browserDeskResult } from '../src/browser-desk.js'
+import { codeLines, thisComputer } from '../src/phone-code.js'
 import { assessApproval, buildThread, checkoutChanges } from '../src/phone-thread.js'
 
 const HOME = '/Users/jane'
@@ -34,7 +35,7 @@ const threadOf = (changes: readonly FileChange[]) => buildThread({
   id: 'agent:chat', session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
     turns: [{ id: turnId('turn'), status: 'completed', items: [{ id: itemId('edit'), type: 'fileChange', status: 'completed', changes } as AgentItem] }] } as Session,
   running: false, project: 'shop', pending: [], decided: [],
-}, { home: HOME, seat: 'Agent' })
+}, { home: HOME, seat: 'Agent', hasSecret: looksSecret })
 
 const ask = (changes: readonly FileChange[], how: 'fileChange' | 'permission') => assessApproval({
   id: approvalId('ap'), sessionId: sessionId('chat'), requestedAt: 1, type: how, changes, ...(how === 'permission' ? { summary: 'Edit a file?' } : {}),
@@ -71,6 +72,11 @@ const ORDINARY: Record<string, string[]> = {
     `headers: { Authorization: \`Bearer \${token}\` },`, `const saved = { token: localStorage.getItem('token') }`, `if (token === undefined) throw new Error('No sign-in')`, `import { HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE } from './names.js'`,
   ],
   'versions and links': [`"lodash@4.17.21": "4.17.21",`, `see https://api.example.com/v1/orders?page=2#top`, `import x from '@scope/tools@2.0.1'`, `clone('ssh://git@example.com/acme/shop.git')`, `[Read more](/docs/start) and ![a](/img/a.png)`],
+  'a sign-in test': [`await login(page, 'dev@example.com', 'x')`, `const user = { email: 'jane@mail.example.org', password: 'abc' }`, `expect(sent.to).toBe('new.person@shop.test')`, `bad('nobody@shop.invalid')`], // hd-secrets-ok: made up
+  'a lock file and a pinned action': [
+    `  integrity sha512-${'aB3/'.repeat(21)}Zg==`, `"integrity": "sha256-${'aB3+'.repeat(10)}Zgg=",`, `  - uses: actions/checkout@${'3f2a9c1b7d'.repeat(4)} # v5`, `    rev: ${'3f2a9c1b7d'.repeat(4)}`, `  "version": "${'3f2a9c1b7d'.repeat(4)}",`,
+  ],
+  'a picture of several': [`const team = '👩\u200D💻 and 👨🏽\u200D🚀 and ❤️\u200D🔥'`],
   spaces: ['\tkeep()  ', '    trailing\t ', 'two  spaces   inside', '', '  '],
 }
 
@@ -86,7 +92,7 @@ for (const [name, lines] of Object.entries(ORDINARY)) test(`a diff shows ordinar
 test('what stays hidden in code is marked in its line, the rest of the line is the file\'s own, and the file says so', t => {
   const lines = [
     `import a from '${cwd}/src/a.js'`, `const notes = '${HOME}/Documents/Private Client/notes.txt'`, `const key = '${KEY.replace('sk-', 'pk-')}' // keep`,
-    `mail('dev@example.com')`, `const password = 'correct horse'`, `const db = 'postgres://shop:hunter2@db.example.com/shop'`,
+    `mail('jane@acme.dev')`, `const password = 'correct horse'`, `const db = 'postgres://shop:hunter2@db.example.com/shop'`,
   ]
   const wanted = [
     `import a from '${MARK}/src/a.js'`, `const notes = '${MARK}/notes.txt'`, `const key = '${MARK}' // keep`,
@@ -96,7 +102,7 @@ test('what stays hidden in code is marked in its line, the rest of the line is t
   for (const [where, shown] of everywhere(file)) {
     sameLines(where, shown, wanted)
     assert.equal(shown.hidden, true, where)
-    assert.doesNotMatch(JSON.stringify(shown), /jane|Private|hunter2|correct horse|dev@|abcdefghij/)
+    assert.doesNotMatch(JSON.stringify(shown), /jane|Private|hunter2|correct horse|acme|abcdefghij/)
   }
 })
 
@@ -118,6 +124,87 @@ test('no way to write the home folder shows it, and a mark never stands for a pa
 test('a value of a settings file is hidden by its name, and what only points to one is not', t => {
   const file = onDisk(t, 'deploy.yaml', 'first: 1\n', ['password: swordfish', 'token: ${{ secrets.TOKEN }}', 'secret: $SHOP_SECRET', 'password: "two words"', 'token: null', 'url: /api/login'].join('\n') + '\n')
   for (const [where, shown] of everywhere(file)) sameLines(where, shown, [`password: ${MARK}`, 'token: ${{ secrets.TOKEN }}', 'secret: $SHOP_SECRET', `password: "${MARK}"`, 'token: null', 'url: /api/login'])
+})
+
+/** The lines of one file as a device has them, on a computer whose first folders are these. */
+const linesOf = (name: string, lines: readonly string[], folders: readonly string[] = ['Users', 'usr', 'data']) =>
+  codeLines(name, cwd, thisComputer({ list: () => folders, home: HOME, platform: 'darwin' }))(lines)
+
+test('a value that an arrow gives a name is hidden, and a function of that name is not', () => {
+  for (const [name, line, wanted] of [
+    ['db.php', `'password' => 'hunter2pass',`, `'password' => '${MARK}',`],
+    ['db.php', `"api_key" => "abc123def456",`, `"api_key" => "${MARK}",`],
+    ['db.php', `'password' => env('DB_PASSWORD', 'hunter2pass'),`, `'password' => env('DB_PASSWORD', '${MARK}'),`],
+    ['db.php', `'token' => $this->token(), 'secret' => null,`, null],
+    ['app.rb', `:password => "correct horse", :host => "db"`, `:password => "${MARK}", :host => "db"`],
+    ['app.rb', `{:token=>"abc123def456"}`, `{:token=>"${MARK}"}`],
+    ['db.pp', `  password => 'hunter2pass',`, `  password => '${MARK}',`],
+    ['db.pp', `  password => swordfish,`, `  password => ${MARK},`],
+    ['db.pp', `  password => $db_password,`, null],
+    ['load.pl', `my %db = (password => 'hunter2pass', port => 5432);`, `my %db = (password => '${MARK}', port => 5432);`],
+    ['a.ts', `const load = token => fetch(url)`, null],
+    ['a.ts', `// 'password' => 'hunter2pass'`, `// 'password' => '${MARK}'`],
+    ['a.ts', `const php = "'password' => 'hunter2pass'"`, `const php = "'password' => '${MARK}'"`],
+  ] as const) {
+    const [shown] = linesOf(name, [line])
+    assert.equal(shown!.text, wanted ?? line, `${name}: ${line}`)
+    assert.equal(shown!.hidden, wanted !== null, `${name}: ${line}`)
+  }
+})
+
+test('what only looks like an example, a digest or a short value is still hidden', () => {
+  const id = '3f2a9c1b7d'.repeat(4)
+  for (const line of [
+    `mail('jane@example.com.acme.dev')`, `mail('jane@${'my'}example.com')`, `mail('jane@test.acme.dev')`, `const db = 'postgres://shop:hunter2@db.example.com/shop'`, // hd-secrets-ok: made up
+    `const id = '${id}'`, `revision: ${id}`, `use(x@${id}ab)`, `const mac = 'sha512-${'aB3_'.repeat(21)}'`, `x = 'sha256-${'aB3/'.repeat(40)}'`, `const password = 'four'`, `PASSWORD=four`,
+  ]) assert.equal(linesOf('a.ts', [line])[0]!.hidden, true, line)
+})
+
+test('a character nobody sees, or that turns the order of the others, is written out and counts as hidden', () => {
+  for (const [line, wanted] of [
+    ['if (admin\u202E) {', 'if (admin‹U+202E›) {'], ['a\u200Bb', 'a‹U+200B›b'], ['\uFEFFimport x', '‹U+FEFF›import x'], ['a\u2066\u2069b', 'a‹U+2066›‹U+2069›b'],
+    ['a\u200Db', 'a‹U+200D›b'], ['👩\u200D x', '👩‹U+200D› x'],
+    [`const password = 'correct horse'\u200B`, `const password = '${MARK}'‹U+200B›`],
+    // A name or a key with one in it is one all the same.
+    [`const pass\u200Bword = 'correct horse'`, `const pass‹U+200B›word = '${MARK}'`], [`key('${KEY.slice(0, 9)}\u200B${KEY.slice(9)}')`, `key('${MARK}')`],
+  ] as const) assert.deepEqual(linesOf('a.ts', [line]), [{ text: wanted, hidden: true, cut: false }], JSON.stringify(line))
+  // A cut never falls inside one.
+  for (let before = 270; before < 300; before++) assert.match(linesOf('a.ts', [`${'x '.repeat(before / 2)}\u202E${'y '.repeat(60)}`])[0]!.text, /(?:x ?|x ?‹U\+202E›|y ?)‹line goes on›$/)
+  const file = { path: 'a.ts', diff: '@@ -1 +1 @@\n-if (admin) {\n+if (admin\u202E) {\n' }
+  for (const [where, shown] of everywhere(file)) assert.deepEqual([nowOf(shown), shown.hidden], [['if (admin‹U+202E›) {'], true], where)
+  for (const how of ['fileChange', 'permission'] as const) assert.equal(ask([{ ...file, path: `${cwd}/a.ts`, kind: { type: 'update' } }], how).readable, false, how)
+})
+
+test('this computer is asked what stands in a folder once a minute, and on a Mac not under /home', () => {
+  const asked: string[] = []
+  let now = 0
+  const computer = (platform: NodeJS.Platform, home: string) => thisComputer({ list: folder => { asked.push(folder); return folder === '/home' ? ['sam'] : ['Data', 'usr', 'home'] }, home, platform, now: () => now })
+  const lines = Array.from({ length: 300 }, (_, at) => `load('/srv${at}/a/b.json', '/home/user${at}/x', '/data/client/x')`) // hd-secrets-ok: made up
+  const shown = lines.map(line => line.replace('/data/client', MARK))
+  const mac = computer('darwin', HOME)
+  for (let read = 0; read < 3; read++) assert.deepEqual(codeLines('a.ts', cwd, mac)(lines).map(line => line.text), shown)
+  assert.deepEqual(asked, ['/'])
+  now = 60_000
+  codeLines('b.ts', cwd, mac)(lines)
+  assert.deepEqual(asked, ['/', '/'])
+  asked.length = 0
+  const other = computer('linux', '/home/' + 'jane')
+  for (let read = 0; read < 2; read++) assert.equal(codeLines('a.ts', '/work/shop', other)([...lines, `'/home/sam/notes/x.txt'`]).at(-1)!.text, `'${MARK}/x.txt'`) // hd-secrets-ok: made up
+  assert.deepEqual(asked.sort(), ['/', '/home'])
+  // What cannot be told is taken for a folder of this computer.
+  const closed = thisComputer({ list: () => { throw Object.assign(new Error('no'), { code: 'EACCES' }) }, home: HOME, platform: 'darwin' })
+  assert.equal(codeLines('a.ts', cwd, closed)([`'/srv/a/b.json'`])[0]!.text, `'${MARK}/b.json'`)
+})
+
+test('a note that closes on its line does not end the search for a value', () => {
+  for (const [line, wanted] of [
+    [`const token = /* made up */ 'correct horse'`, `const token = /* made up */ '${MARK}'`],
+    [`call(/* first */ 1); const password = 'correct horse' // keep`, `call(/* first */ 1); const password = '${MARK}' // keep`],
+    [` * end */ const password = 'correct horse'`, ` * end */ const password = '${MARK}'`],
+    [`run() /* password: swordfish */ + 1`, `run() /* password: ${MARK} */ + 1`],
+    [`run() // password: swordfish`, `run() // password: ${MARK}`],
+    [`const token = next() /* 'a' and`, null],
+  ] as const) assert.equal(linesOf('a.ts', [line])[0]!.text, wanted ?? line, line)
 })
 
 test('a private key is hidden from its first line to its last', () => {
@@ -163,13 +250,48 @@ test('an edit with a hidden part cannot be allowed from a phone, asked either wa
   }
 })
 
+test('a request to change a file that holds credentials, or with lines that were not read, is answered at the desk', () => {
+  const update = (path: string, diff: string, movePath?: string): FileChange => ({ path: `${cwd}/${path}`, kind: { type: 'update', ...(movePath ? { movePath: `${cwd}/${movePath}` } : {}) }, diff })
+  const plain = '@@ -1 +1 @@\n-old\n+PW=swordfish\n'
+  const long = (count: number): FileChange => ({ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'line\n'.repeat(count) })
+  for (const how of ['fileChange', 'permission'] as const) {
+    for (const change of [update('.env', plain), update('keys/site.pem', plain), update('a.txt', plain, '.env'), update('a.txt', `rename from .env\nrename to a.txt\n${plain}`)]) {
+      const shown = ask([change], how)
+      assert.deepEqual([shown.readable, shown.turn.allowAtDesk, shown.turn.files], [false, true, undefined], `${how}: ${change.path}`)
+      assert.match(shown.turn.command, /Hidden: it may hold a secret\. Review it on the desk\.$/)
+    }
+    for (const changes of [[long(401)], Array.from({ length: 4 }, (_, at) => ({ ...long(400), path: `${cwd}/${at}.txt` }))]) {
+      const shown = ask(changes, how)
+      assert.deepEqual([shown.readable, shown.turn.allowAtDesk], [false, true], how)
+      assert.match(shown.turn.command, /Part of this is hidden here\. Review it on the desk\.$/)
+    }
+    // A line that goes on was read to its end.
+    for (const whole of [long(400), update('a.txt', `@@ -1 +1 @@\n-old\n+${'word '.repeat(90)}\n`)]) assert.equal(ask([whole], how).readable, true, how)
+  }
+})
+
+test('a turn\'s own changes keep back what a checkout\'s do, and their counts stay whole', () => {
+  const file = (path: string, diff: string, kind: FileChange['kind'] = { type: 'update' }): FileChange => ({ path, diff, kind })
+  const files = threadOf([
+    file('.env', '@@ -0,0 +1,2 @@\n+DB_PW=correct-horse\n+A=1\n'),
+    file('old.txt', 'rename from .env.local\nrename to old.txt\n@@ -1 +1 @@\n-a\n+DB_PW=correct-horse\n'),
+    file('a.ts', `@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+key('${KEY}')\n`),
+    file('new.txt', `one\n${KEY}\n`, { type: 'add' }), file('gone.txt', 'one\ntwo\n', { type: 'delete' }),
+    file('b.ts', '@@ -1 +1 @@\n-a\n+b\n'), file(`${cwd}/b.ts`, `@@ -5 +5 @@\n-a\n+key('${KEY}')\n`),
+  ]).turns.flatMap(turn => turn.type === 'changes' ? turn.files : [])
+  assert.deepEqual(files.map(one => [one.path, one.added, one.removed, one.hidden, one.hunks.length]), [
+    ['.env', 2, 0, true, 0], ['old.txt', 1, 1, true, 0], ['a.ts', 2, 2, true, 1], ['new.txt', 2, 0, true, 0], ['gone.txt', 0, 2, undefined, 1], ['b.ts', 2, 2, true, 1],
+  ])
+  assert.doesNotMatch(JSON.stringify(files), /correct-horse|abcdefghij/)
+})
+
 test('a file whose lines were kept back says that part of it is hidden', () => {
   const kept = checkoutChanges([{ path: '.env', diff: '@@ -0,0 +1 @@\n+DB_PW=correct-horse\n' }, { path: 'a.ts', diff: `@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+key('${KEY}')\n` }, { path: 'b.ts', diff: '@@ -1 +1 @@\n-a\n+b\n' }], cwd, looksSecret)
   assert.deepEqual(kept.files.map(file => [file.path, file.hidden, file.hunks.length]), [['.env', true, 0], ['a.ts', true, 1], ['b.ts', undefined, 1]])
 })
 
 test('code is cleaned in time that grows with its length', () => {
-  for (const line of ['a-'.repeat(60_000), '\\'.repeat(120_000), 'token='.repeat(20_000), `token = ${"('".repeat(40_000)}`, '/a'.repeat(60_000), 'a@'.repeat(60_000), '/Users/'.repeat(20_000), 'password: "'.repeat(12_000), `"${'token=a,'.repeat(15_000)}`, 'token=a,'.repeat(15_000), '-----BEGIN PRIVATE KEY'.repeat(6_000)]) {
+  for (const line of ['a-'.repeat(60_000), '\\'.repeat(120_000), 'token='.repeat(20_000), `token = ${"('".repeat(40_000)}`, '/a'.repeat(60_000), 'a@'.repeat(60_000), '\u200B'.repeat(60_000), '👩\u200D'.repeat(40_000), '/* a */ '.repeat(20_000), `token = ${'/* a */ '.repeat(20_000)}`, '/* '.repeat(40_000), "'token' => ".repeat(12_000), 'sha512-'.repeat(20_000), '/Users/'.repeat(20_000), 'password: "'.repeat(12_000), `"${'token=a,'.repeat(15_000)}`, 'token=a,'.repeat(15_000), '-----BEGIN PRIVATE KEY'.repeat(6_000)]) {
     const started = performance.now()
     checkoutChanges([{ path: 'a.ts', diff: `@@ -0,0 +1 @@\n+${line}\n` }], cwd, () => false)
     assert.ok(performance.now() - started < 1_500, `${line.slice(0, 12)}: ${Math.round(performance.now() - started)} ms`)

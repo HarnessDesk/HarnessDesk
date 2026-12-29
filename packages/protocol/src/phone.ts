@@ -1014,7 +1014,8 @@ export interface PhoneWorkFileChange {
   readonly removed: number
   /**
    * 400 lines per file, 1,500 per turn, 300 characters per line. A line is the file's own, character by character, or
-   * has `‹hidden here›` where something was taken out and `‹line goes on›` where it is longer than a device is sent.
+   * has `‹hidden here›` where something was taken out, `‹U+202E›` for a character nobody sees, and `‹line goes on›` where
+   * it is longer than a device is sent.
    */
   readonly hunks: readonly PhoneDiffHunk[]
   /**

@@ -420,9 +420,13 @@ the file, with `‹hidden here›` in place of what is kept back: a key, a value
 its name says is secret, who signs in to a link, a person's address, and a
 folder of this computer (the home, the project, a temporary one or another that
 is found on it). A path's last name is kept, and a path in the project keeps
-what follows the project's folder. Its file then carries `hidden`. A longer
+what follows the project's folder. A character that cannot be seen, or that
+turns the order of the ones around it, is written out by its number
+(`‹U+202E›`). Its file then carries `hidden`. A longer
 line ends in `‹line goes on›`. A route, an import and a system's own place such
-as `/usr/bin/env` are sent as written. A serialized thread is capped at
+as `/usr/bin/env` are sent as written, and so are a value of three characters or
+fewer, an address at a name kept for examples and tests (`example.com`, `.test`),
+a package's digest and the commit an action or a package is held at. A serialized thread is capped at
 512 KB, retaining recent entries and bounded recent hunks so it fits the relay.
 Conversation row IDs and phone approval aliases are full SHA-256 digests of
 tagged identifiers; predictable inputs can still be guessed. An approval alias
@@ -453,11 +457,12 @@ using the session and row IDs. The same JPEG count and size limits apply.
 The host never opens local files or fetches URLs for this request. Read also
 lets it open a session's change (`workspace/session/changes`): the desk reads
 Git in that session's checkout, as Review does, and sends each file's project
-path, counts and lines, marked and cut as a turn's change is. A
+path, counts and lines, marked and cut as a turn's change is. In both, a
 file that holds credentials (`.env`, a key, a token file) sends its path and
 counts only, and a hunk with a secret in it is left out; such a file carries
-`hidden` too. A request to change files is shown the same way, and one with a
-hidden part is allowed at the desk only.
+`hidden` too. A request to change files is shown line by line in the same way.
+One of a file that holds credentials, with a hidden part, or with more lines
+than are read for a device is allowed at the desk only.
 Answer permits
 a reply to a pending question through `workspace/question/answer`. The
 phone sends the session id, a card digest, selected indices and any requested
