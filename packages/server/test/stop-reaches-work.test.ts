@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
 import { createLeadJournal, type LeadPermissionCall, type LeadPermissionContext } from '@harnessdesk/lead'
-import { isStoppable, sessionId } from '@harnessdesk/protocol'
+import { isNoticeTurn, isStoppable, sessionId, subagentsOutlastTurn } from '@harnessdesk/protocol'
 
 import { browserDeskResult } from '../src/browser-desk.js'
 import { Host, StateStore } from '../src/index.js'
@@ -68,12 +68,22 @@ const desk = async (t: TestContext, kind: Kind) => {
   const at = { runtime: runtime.info.id, sessionId: sessionId(chat.slice(chat.indexOf(':') + 1)) }
   const record = host.registry.get(at.runtime, at.sessionId)!
   const rests = () => until(() => record.running.size === 0 && record.session.status.type === 'idle' && record.session.turns.length > 0, 10_000, 'the turn to end')
+  // The scripted Codex asks before it runs its first command, and its turn ends once somebody has answered.
+  if (kind === 'threads') {
+    await until(() => record.approvals.size > 0, 10_000, 'the first turn to ask')
+    const [asked] = record.approvals.values()
+    assert.ok(asked && 'options' in asked)
+    await call('approval/respond', { ...at, approvalId: asked.id, decision: { type: 'option', optionId: asked.options.find(one => one.intent === 'approve')!.id } })
+  }
+  await until(() => record.session.turns.some(turn => !isNoticeTurn(turn)), 10_000, 'the first turn')
   await rests()
   return {
     call, chat, at, record,
     /** One more turn that says `words`, and ends. */
     says: async (words: string) => { const turns = record.session.turns.length; await call('turn/send', { ...at, input: [{ type: 'text', text: words }] }); if (kind !== 'threads') await until(() => record.session.turns.length > turns); await rests() },
     works: () => isStoppable(record.session),
+    /** Its turn is over, and a sub-agent it started works on. */
+    outlived: () => record.running.size === 0 && subagentsOutlastTurn(record.session),
     tasks: () => record.tasks.filter(task => task.state === 'running').map(task => task.label).sort(),
     thread: () => call('workspace/thread/read', { id: chat }),
     doors: {
@@ -94,7 +104,7 @@ for (const kind of ['closes', 'tasks', 'threads'] as const)
     const d = await desk(t, kind)
     for (const [n, [door, stop]] of Object.entries(d.doors).entries()) {
       await d.says(HELPER[kind](n))
-      await until(d.works, 5_000, `the chat to be shown at work before the ${door} stops it`)
+      await until(d.outlived, 5_000, `the turn to be over and its sub-agent not, before the ${door} stops it`)
       const answer = await stop()
       await until(() => !d.works(), 5_000, `the ${door}'s Stop to end the sub-agent`)
       assert.deepEqual([answer, d.tasks()], [door === 'window' ? null : {}, []], door)
