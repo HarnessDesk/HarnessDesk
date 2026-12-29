@@ -2233,6 +2233,12 @@ ignored is made again by whatever made it. A file that is gone by the time it
 is read stands for nothing, so a scratch file a writer renames away does not
 split two readings of the same lane.
 
+The digest holds the commits only Git's record of the worktree names as well: an
+edit a stopped rebase set aside, or a ref of the worktree's own. No status lists
+them, so a forced removal took them without a word. The two Remove questions show
+them with the list Discard shows. The yes is sent as `force`. With nothing
+uncommitted it covers the commits alone, and a submodule still refuses.
+
 **The rule:** bound the reading and refuse on a miss; hold a person's work to
 its contents and what a tool makes again to its names, sizes and modes.
 

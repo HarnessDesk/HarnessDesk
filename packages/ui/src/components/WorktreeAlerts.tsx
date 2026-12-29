@@ -111,15 +111,19 @@ export const IgnoredEntries = ({
   )
 }
 
+/** Whether commits go with the worktree, or may: a yes to that is sent as `force`, which the host holds to what was shown. */
+export const losesCommits = (changes: Pick<WorktreeChanges, 'commits' | 'commitsUnread'> | null): boolean =>
+  (changes?.commits?.length ?? 0) > 0 || changes?.commitsUnread !== undefined
+
 /** The commits only the worktree's own history names, by what they say: the branch that stays does not have them. */
-export const LostCommits = ({ changes }: { changes: WorktreeChanges }) => {
+export const LostCommits = ({ changes, className }: { changes: Pick<WorktreeChanges, 'commits' | 'commitsUnread'>; className?: string }) => {
   const { commits = [], commitsUnread } = changes, one = commits.length === 1
   if (!commits.length && commitsUnread === undefined) return null
   return commits.length
-    ? <Listed title={`This also deletes ${one ? '1 commit that is' : `${commits.length} commits that are`} on no branch`} entries={commits}>
+    ? <Listed className={className} title={`This also deletes ${one ? '1 commit that is' : `${commits.length} commits that are`} on no branch`} entries={commits}>
       Put a branch on {one ? 'it' : 'them'} first to keep {one ? 'it' : 'them'}.
     </Listed>
-    : <Listed title="There may be commits here that are on no branch" entries={[]}>They could not be looked for, because {commitsUnread}.</Listed>
+    : <Listed className={className} title="There may be commits here that are on no branch" entries={[]}>They could not be looked for, because {commitsUnread}.</Listed>
 }
 
 /**

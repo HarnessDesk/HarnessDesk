@@ -616,6 +616,10 @@ export interface GitWorktreeInventory {
   readonly ignored: readonly string[]
   readonly changeCount: number
   readonly ignoredCount: number
+  /** The commits only the worktree names, which go with it: each an id and its first line. Absent when there are none. */
+  readonly commits?: readonly string[]
+  /** Why those could not be looked for, as the end of "because …". */
+  readonly commitsUnread?: string
   /** An initialized submodule or another repository was found inside, when discarding a kept worktree looked for one. */
   readonly holdsRepository?: boolean
   readonly stateId: string

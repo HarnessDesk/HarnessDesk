@@ -1277,7 +1277,7 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
       packages = found.contents.output.length > 0
       await options.verifyRemoval?.(entry, at, found)
     } else await options.verifyRemoval?.(entry, at)
-    if (options.onlyOutput) { /* Looked at above, for more than Git asks. */ } else if (!options.force || options.manual) await assertGitWouldRemove(target, at, options)
+    if (options.onlyOutput) { /* Looked at above, for more than Git asks. */ } else if (!options.force || options.manual) await assertGitWouldRemove(target, at, options.force && held ? { ...options, force: held.changeCount > 0, commits: true } : options)
     if (options.manual) {
       const blocked = await worktreeRemovalBlock(main, target, options.stateDir)
       if (blocked) throw new Error(blocked)
@@ -1322,9 +1322,11 @@ export const assertHead = async (listed: { readonly head: string | null; readonl
  * could tell goes as Git lets it: this is a removal the person asked for.
  * `force` leaves out all but the files Git has only in part, which need their
  * own yes (`partlyInGit`), because Git's own words for the rest never name them.
+ * `commits` leaves out the commits alone. Whoever sends either holds what goes
+ * to what the person was shown (`inventory`).
  * `target` is the path the person knows, and `at` where the folder stands now.
  */
-export const assertGitWouldRemove = async (target: string, at: Checkout, yes: { readonly force?: boolean; readonly partlyInGit?: string } = {}): Promise<void> => {
+export const assertGitWouldRemove = async (target: string, at: Checkout, yes: { readonly force?: boolean; readonly commits?: boolean; readonly partlyInGit?: string } = {}): Promise<void> => {
   await readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, async git => {
     const assertPartsMayGo = async (): Promise<void> => {
       const partly = await partlyInGit(git, read => read())
@@ -1336,7 +1338,7 @@ export const assertGitWouldRemove = async (target: string, at: Checkout, yes: { 
     const entries = parsePorcelain(await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'])).map(entry => ({ path: entry.path, status: `${entry.index}${entry.worktree}` }))
     if (entries.length) throw new WorktreeDirtyError(target, summarizeChanges(entries, [], 0))
     await assertPartsMayGo()
-    const commits = await unnamedCommits(git, read => read())
+    const commits = yes.commits ? [] : await unnamedCommits(git, read => read())
     if (commits.length) throw new Error(`The worktree at ${target} has ${plural(commits.length, 'commit')} that no branch has (${named(commits.map(shortCommit))}), so nothing was deleted. Make a branch or a tag for ${commits.length === 1 ? 'it' : 'them'} first.`)
     if (submodules) throw new Error(`The worktree at ${target} contains submodules, so nothing was deleted.`)
   }).catch((error: unknown) => {

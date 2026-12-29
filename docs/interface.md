@@ -1770,6 +1770,11 @@ Past that the removal is refused
 with "Couldn't list what this worktree holds in time; nothing was removed", and
 nothing is taken.
 
+Remove here and in History also names the commits that only Git's record of the
+worktree has, as Discard does: the changes a stopped rebase set aside, for one.
+A commit that comes after the question is asked about again. When they cannot be
+looked for, the question says that.
+
 If only the detached checkout holds its commits, Remove asks you to create a
 branch at its current commit first. History prunes other stale records and
 names any record it kept to preserve a commit. Search History for the commit
