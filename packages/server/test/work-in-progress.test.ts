@@ -351,8 +351,10 @@ test('a quit with nothing left to save asks nothing of the database', async t =>
 })
 
 test('an agent that starts again holds no message set for later beside a reply with a hold of its own', async t => {
-  const { desk, record } = await waitingBehind([{ text: 'refused before' }, { text: 'for later', sendAt: Date.now() + 1_500 }])
+  const { desk, address, record } = await waitingBehind([{ text: 'refused before' }])
   t.after(() => stop(desk))
+  // Timed once the desk is up: its time has to be ahead still as the agent starts again, however slow the machine.
+  await desk.host.call('turn/queue', { ...address, input: [{ type: 'text', text: 'for later' }], sendAt: Date.now() + 1_500 })
   const held = record.queue.messages[0]!.id, ready = desk.runtime.health(), sent: string[] = []
   desk.runtime.onSend = (live, words) => { sent.push(words); live.finish() }
   desk.host.registry.holdBehind(record, id => id === held, 'The agent refused it.')

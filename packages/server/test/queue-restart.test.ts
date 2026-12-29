@@ -4,9 +4,10 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 
-import { recordDeskInput, runtimeId, sessionId, type GoalView, type Session, type SessionQueue, type UserContent, type WrapPreview } from '@harnessdesk/protocol'
+import { recordDeskInput, runtimeId, sessionId, type GoalView, type SessionQueue, type UserContent, type WrapPreview } from '@harnessdesk/protocol'
 
 import type { SessionRecord } from '../src/registry.js'
+import { SessionIndex } from '../src/session-index.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { halt, start, stop, until, type Harness } from './fixtures/harness.js'
@@ -76,7 +77,7 @@ const afterCrash = (t: TestContext, home: string, one: Desk): Promise<Desk> => d
 
 test('a message set for later is there after a quit with its time, words and picture, and goes once at its time', async t => {
   const first = await desk(t)
-  const sendAt = Date.now() + 6_000
+  const sendAt = Date.now() + HOUR
   await first.later('look at the plan', sendAt, [PICTURE])
   const before = first.queue()
   assert.deepEqual(before?.messages.map(message => message.input), [recordDeskInput([{ type: 'text', text: 'look at the plan' }, PICTURE])])
@@ -84,10 +85,13 @@ test('a message set for later is there after a quit with its time, words and pic
   assert.deepEqual(second.queue(), before)
   assert.equal(second.host.sendLaterAt, sendAt, 'the alarm is set for it')
   assert.equal(second.host.workInProgress(), 0, 'and it is no work until then')
-  await pause(Math.max(0, sendAt - Date.now() - 500))
-  assert.deepEqual(second.sent, [], 'never before its time')
+  clockAt(t, sendAt - 60_000)
+  await looks(second)
+  await pause(100)
+  assert.deepEqual([second.sent, second.host.sendLaterAt], [[], sendAt], 'never before its time')
+  clockAt(t, sendAt)
+  await looks(second)
   await until(() => second.sent.length > 0 && second.queue() === undefined)
-  assert.ok(Date.now() >= sendAt)
   assert.deepEqual(second.sent, ['look at the plan'])
   const said = second.record().session.turns.flatMap(turn => turn.items).find(item => item.type === 'userMessage')
   assert.deepEqual(said?.type === 'userMessage' && said.content, before?.messages[0]?.input, 'the picture went with it')
@@ -322,4 +326,50 @@ test('a chat with a message set for later goes to no other agent, after a restar
   await second.host.call('session/resume', { ...second.address })
   await assert.rejects(switched(second, 'after'), /finish any queued work/)
   assert.deepEqual(second.waits(), ['for this agent'])
+})
+
+/** A chat whose agent works on, with these replies behind that turn. */
+const waitingBehind = async (t: TestContext, replies: readonly string[]): Promise<Desk> => {
+  const first = await desk(t)
+  first.does.work = true
+  await first.say('first turn')
+  for (const words of replies) await first.say(words)
+  assert.deepEqual([first.queue()?.status, first.waits()], ['waiting', replies])
+  return first
+}
+
+test('a crash keeps the replies that wait behind a turn, held, and they go only when the person says so', async t => {
+  const first = await waitingBehind(t, ['then this', 'and this'])
+  const next = await afterCrash(t, crashed(first), first)
+  assert.deepEqual([next.queue()?.status, next.queue()?.reason, next.waits()], ['paused', 'Stopped when HarnessDesk quit.', ['then this', 'and this']])
+  await pause(100)
+  assert.deepEqual([next.sent, next.host.workInProgress()], [[], 0])
+  await next.now(next.queue()!.messages[0]!.id)
+  await until(() => next.sent.length === 2)
+  assert.deepEqual(next.sent, ['then this', 'and this'])
+})
+
+test('a crash as the next reply goes to the agent keeps the ones after it, and not that one', async t => {
+  const first = await waitingBehind(t, ['next', 'after it']), live = first.live(), send = live.send.bind(live)
+  let home: string | undefined
+  live.send = (...args) => { home = crashed(first); return send(...args) }
+  live.finish()
+  await until(() => first.sent.length === 2)
+  const next = await afterCrash(t, home!, first)
+  assert.deepEqual([next.queue()?.status, next.waits(), next.sent], ['paused', ['after it'], []])
+})
+
+test('a reply that waits is written twice, as it is queued and as it goes, and one that goes straight out never', async t => {
+  const first = await desk(t), save = SessionIndex.prototype.saveReplies
+  let written = 0
+  t.after(() => { SessionIndex.prototype.saveReplies = save })
+  SessionIndex.prototype.saveReplies = function (...args) { written += 1; return save.apply(this, args) }
+  first.does.work = true
+  await first.say('straight out')
+  assert.equal(written, 0)
+  await first.say('waits')
+  assert.equal(written, 1)
+  first.live().finish()
+  await until(() => first.sent.length === 2 && first.queue() === undefined)
+  assert.equal(written, 2)
 })

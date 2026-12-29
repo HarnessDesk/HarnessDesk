@@ -66,7 +66,7 @@ real keystrokes and mouse clicks.
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |
 | **Quit**, **Restart to Update**, or the system ends the app | What you had waiting is held and saved. When the app opens again it is there, with *Stopped when HarnessDesk quit.*, and goes when you press **Send now**. A held queue comes back as it was held. A message timed for later comes back with its time ([below](#sending-later)) |
-| The app or the computer goes down without warning | A held queue comes back, and so does one with a message timed for later. One that was only waiting for its turn to end does not |
+| The app or the computer goes down without warning | The same. Only a message that was just on its way to the agent is not there again: it may have arrived |
 
 A held queue puts its conversation in the sidebar's **Needs you** band, because
 that is exactly what it is.
@@ -160,15 +160,15 @@ It sits **beside** the conversation rather than inside it — the way approvals
 do — because agent adapters re-emit whole sessions on a resume or a re-read,
 and one of those must never be able to erase what you have waiting.
 
-A queue that waits lives in memory; one that is held, or has a message timed for
-later, is also on disk, with its conversation (`paused_replies` in
-`sessions.sqlite`), written at each change. The difference is who acts next. A
-reply that waits for a turn would have to fire by itself after a restart, perhaps
-the next day, into a conversation that has no live agent. A held one waits for a
-person, so it can wait across a restart too. A timed one was given its moment by
-the person: while that is still ahead it goes on waiting for it, and once it has
-passed only the person can say that it is still wanted. An orderly end of the host
-therefore holds what is due, as Stop does, before it cuts the running turns. Only a person's
+What waits is also on disk, with its conversation (`paused_replies` in
+`sessions.sqlite`), written at each change, so a crash loses none of it. How it
+comes back depends on who acts next. A reply that waits for a turn would have to
+fire by itself after a restart, perhaps the next day, into a conversation that has
+no live agent, so it comes back held and waits for the person. A timed one was
+given its moment by the person: while that is still ahead it goes on waiting for
+it, and once it has passed only the person can say that it is still wanted. An
+orderly end of the host therefore holds what is due, as Stop does, before it cuts
+the running turns, and a start after a crash does the same. Only a person's
 own replies are kept: a message with a Team's or the Lead's admission belongs to
 the process that gave it, and one already handed to the agent may have arrived.
 It is taken off the disk before it is handed over, so a crash in that moment never
@@ -364,9 +364,11 @@ and editing never changes the composer or its draft.
 - **After a host restart only a message whose time is still ahead goes by
   itself.** A stale message that fires later is worse than one that waits, so what
   waited comes back held, and so does a timed message once its time has passed,
-  even by a minute: the app cannot know whether it is still wanted. Saving
-  every waiting message as it is typed was not done: it would cover a crash, and
-  cost a write for each change to a queue that is usually gone in minutes.
+  even by a minute: the app cannot know whether it is still wanted.
+- **What waits is saved at each change, not only at the quit.** A crash lost it
+  before. It costs a write as a message is queued, one as it goes, and one for each
+  edit, move or removal in between. Nothing is written while the person types, and
+  a message that goes straight out is never written here.
 - Refused drafts remain in memory until restored or removed, and are mirrored
   to `sessionStorage` when available; reload recovery needs working browser
   storage, and an app restart loses them.

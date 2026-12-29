@@ -5350,20 +5350,19 @@ export class Host {
     return this.#shutdown
   }
 
-  /** Each kept queue as it was last written: nothing is written twice. Empty where a write failed, so the next change or the quit tries again. */
+  /** Each queue as it was last written, while it has a row: nothing is written twice. Empty where a write failed, so the next change or the quit tries again. */
   readonly #savedReplies = new WeakMap<SessionRecord, string>()
 
   /**
-   * Keeps on disk what waits in a queue that is held or has a message set for later, at each change of it. Only the person's
-   * own replies: dispatch admissions belong to the process that gave them. One already with the agent may have arrived, so
-   * it is taken off before it is handed over (`#handedOver`), and a crash after that cannot send it again.
+   * Keeps on disk what waits in a queue, at each change of it, so that a crash loses none: for most messages one write as
+   * they are queued and one as they go. Only the person's own replies: dispatch admissions belong to the process that gave
+   * them. One already with the agent may have arrived, so it is taken off before it is handed over (`#handedOver`), and a
+   * crash after that cannot send it again.
    */
   #saveReplies(record: SessionRecord): void {
     if (this.#disposed) return
     const { byReplies: _, ...queue } = record.queue, saved = this.#savedReplies.get(record)
-    const keeps = queue.status === 'paused' || queue.messages.some(message => message.held || message.sendAt !== undefined)
-    if (!keeps && saved === undefined) return
-    const messages = (keeps ? queue.messages : []).flatMap((message): QueuedMessage[] =>
+    const messages = queue.messages.flatMap((message): QueuedMessage[] =>
       !message.person || message.fixed || this.registry.queuedAdmission(record, message.id) ||
         (message.state === 'sending' && this.#handedOver.has(message.id)) ? [] : [{ ...message, state: 'queued' }])
     const held = messages.flatMap(({ id }) => {
@@ -5392,7 +5391,7 @@ export class Host {
    * comes back with its chat and goes only when they say so. Asked first, while a change to a queue is still heard. A reply
    * picked up and not yet with the agent waits again: once this desk is disposed, nothing more is handed over. One the
    * person said Send now for has no later time any more. Where the agent refused a message, its reason stays: it says more
-   * than the quit does. A queue with only messages set for later is saved as it is. One write for all of them, and none
+   * than the quit does. A queue with only messages set for later stays as it was saved. One write for all of them, and none
    * where nothing changes, so a busy database holds the quit up once at most, and a write that fails never stops it.
    */
   #keepWaitingReplies(): void {
@@ -15111,8 +15110,9 @@ export class Host {
   }
 
   /**
-   * What was waiting as the desk ended. A held queue comes back held. A message set for later goes on waiting for its time,
-   * and one whose time has passed meanwhile holds the queue: only the person can say that it is still wanted.
+   * What was waiting as the desk ended. A held queue comes back held, and after a crash so does one that waited for a turn,
+   * as a quit would have held it. A message set for later goes on waiting for its time, and one whose time has passed
+   * meanwhile holds the queue: only the person can say that it is still wanted.
    */
   async #restoreReplies(): Promise<void> {
     for (const { runtime, id, queue, held } of this.#sessionIndex.savedReplies()) {
@@ -17035,6 +17035,9 @@ export class Host {
       createdAt: session.createdAt, updatedAt: session.updatedAt,
       status: session.status, git: session.git ?? null,
     }, { origin: 'imported', teamId: this.#indexTeamOf(session.runtime, session.id) })
+    // What waits in a chat is kept with its row, so a message queued before there was one is written now.
+    const record = this.registry.get(session.runtime, session.id)
+    if (record && this.#savedReplies.get(record) === '') this.#saveReplies(record)
     if (this.#startCalled && !this.#disposed) {
       void this.#sessionWorktrees.remember(session.runtime, session.id).catch(error => this.#logger.warn('conversation worktree inventory could not be read', { error: String(error) }))
     }
