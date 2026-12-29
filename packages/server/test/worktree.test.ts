@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -11,6 +11,7 @@ import { inventory } from '../src/git-worktree.js'
 import {
   WorktreeDirtyError,
   Worktrees,
+  bringHome,
   create,
   createDetached,
   worktreeHome,
@@ -804,32 +805,126 @@ test('bringing home refuses uncommitted work rather than destroying it', async (
   assert.equal(await readFile(join(tree.path, 'scratch.txt'), 'utf8'), 'notes\n', 'and nothing was lost')
 })
 
-/**
- * The window this verb has to survive: the worktree must be removed before
- * the branch can be checked out, so a checkout that git refuses would
- * otherwise leave the work with no checkout at all. It is put back exactly as
- * it was, and git's own sentence — not "Command failed: git -C /long/path" —
- * is what comes out.
- */
-test('a main checkout that will not take the switch keeps its worktree', async (t) => {
+/** What the main checkout holds when it would not take the branch, each after the branch changed `shared.txt` and added `added.txt`. */
+const inTheWay: Readonly<Record<string, { readonly names: RegExp; readonly does: (repo: string) => Promise<unknown> }>> = {
+  'an edit': { names: /shared\.txt/, does: repo => writeFile(join(repo, 'shared.txt'), 'mine\n') },
+  'a staged edit': { names: /shared\.txt/, does: async repo => { await writeFile(join(repo, 'shared.txt'), 'mine\n'); await git(repo, 'add', '-A') } },
+  'a staged rename': { names: /shared\.txt/, does: repo => git(repo, 'mv', 'shared.txt', 'renamed.txt') },
+  'a deletion': { names: /shared\.txt/, does: repo => rm(join(repo, 'shared.txt')) },
+  'a staged deletion': { names: /shared\.txt/, does: repo => git(repo, 'rm', '-q', 'shared.txt') },
+  'a new file': { names: /added\.txt/, does: repo => writeFile(join(repo, 'added.txt'), 'mine\n') },
+  'a staged new file': { names: /added\.txt/, does: async repo => { await writeFile(join(repo, 'added.txt'), 'mine\n'); await git(repo, 'add', '-A') } },
+  'a staged new folder': { names: /added\.txt\/mine/, does: async repo => { await mkdir(join(repo, 'added.txt')); await writeFile(join(repo, 'added.txt', 'mine'), 'mine\n'); await git(repo, 'add', '-A') } },
+  'a conflict elsewhere': { names: /notes\.txt/, does: async repo => {
+    await git(repo, 'checkout', '-q', '-b', 'other', 'HEAD~1')
+    await writeFile(join(repo, 'notes.txt'), 'other\n')
+    await git(repo, 'add', '-A')
+    await git(repo, 'commit', '-q', '-m', 'other notes')
+    await git(repo, 'checkout', '-q', 'main')
+    await git(repo, 'merge', '-q', 'other').catch(() => {})
+  } },
+  'commits no branch has': { names: /2 commits no branch has/, does: async repo => {
+    await git(repo, 'checkout', '-q', '--detach')
+    for (const what of ['one', 'two']) await git(repo, 'commit', '-q', '--allow-empty', '-m', what)
+  } },
+  'a Git that stopped half way': { names: /index\.lock/, does: repo => writeFile(join(repo, '.git', 'index.lock'), '') },
+  'the branch in one more worktree': { names: /twin/, does: repo => git(repo, 'worktree', 'add', '-q', '--force', join(repo, '..', 'twin'), 'harnessdesk/rewrite') },
+}
+
+for (const [what, { names, does }] of Object.entries(inTheWay)) test(`bringing home with ${what} in the main checkout is refused before the worktree goes`, async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  await writeFile(join(repo, '.gitignore'), '.env\n')
+  await writeFile(join(repo, 'notes.txt'), 'notes\n')
+  await git(repo, 'add', '-A')
+  await git(repo, 'commit', '-q', '-m', 'notes')
+  const tree = await worktrees.create(repo, { name: 'rewrite' })
+  await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
+  await writeFile(join(tree.path, 'added.txt'), 'theirs\n')
+  await git(tree.path, 'add', '-A')
+  await git(tree.path, 'commit', '-q', '-m', 'rewrite it')
+  await writeFile(join(tree.path, '.env'), 'TOKEN=local\n')
+  const stood = await stat(tree.path)
+  await does(repo)
+  const before = await git(repo, 'status', '--porcelain'), at = (await git(repo, 'rev-parse', 'HEAD')).trim()
+
+  await assert.rejects(worktrees.bringHome(tree.path), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.match(error.message, names)
+    assert.doesNotMatch(error.message, /put back|could not remove|Command failed/)
+    return true
+  })
+
+  assert.equal(await readFile(join(tree.path, '.env'), 'utf8'), 'TOKEN=local\n', 'what only this folder has is still there')
+  assert.equal((await stat(tree.path)).ino, stood.ino, 'it is the same folder')
+  assert.equal((await git(repo, 'rev-parse', 'HEAD')).trim(), at)
+  assert.equal(await git(repo, 'status', '--porcelain'), before, 'and the main checkout is as it was')
+})
+
+test('an edit made in the main checkout while the worktree is looked at stops bringing it home too', async (t) => {
+  const { repo, stateDir, worktrees } = await fixture(t)
+  await writeFile(join(repo, '.gitignore'), '.env\n')
+  await git(repo, 'add', '-A')
+  await git(repo, 'commit', '-q', '-m', 'ignore .env')
+  const tree = await worktrees.create(repo, { name: 'rewrite' })
+  await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
+  await git(tree.path, 'commit', '-qam', 'rewrite it')
+  await writeFile(join(tree.path, '.env'), 'TOKEN=local\n')
+
+  let asked = 0
+  await assert.rejects(bringHome(tree.path, { stateDir, assertUnused: () => {
+    // The second time is right before the folder is moved aside, after the first look.
+    if (++asked === 2) fs.writeFileSync(join(repo, 'shared.txt'), 'mine\n')
+  } }), /shared\.txt/)
+
+  assert.ok(asked >= 2)
+  assert.equal(await readFile(join(tree.path, '.env'), 'utf8'), 'TOKEN=local\n')
+  assert.equal(await readFile(join(repo, 'shared.txt'), 'utf8'), 'mine\n')
+  assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'main')
+})
+
+test('a file only touched in the main checkout is no reason to refuse bringing a worktree home', async (t) => {
   const { repo, worktrees } = await fixture(t)
   const tree = await worktrees.create(repo, { name: 'rewrite' })
-  // The two branches disagree about a file the main tree has edited: exactly
-  // the case `git checkout` refuses rather than silently discarding.
+  await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
+  await git(tree.path, 'commit', '-qam', 'rewrite it')
+  await utimes(join(repo, 'shared.txt'), new Date(), new Date())
+
+  await worktrees.bringHome(tree.path)
+  assert.equal(await readFile(join(repo, 'shared.txt'), 'utf8'), 'theirs\n')
+})
+
+/** A switch that fails for something nobody can know before it: a filter that writes `shared.txt` in a worktree and not in the main checkout. */
+const switchFails = async (repo: string, smudge = 'test -f .git && cat'): Promise<void> => {
+  await mkdir(join(repo, '.git', 'info'), { recursive: true })
+  await writeFile(join(repo, '.git', 'info', 'attributes'), 'shared.txt filter=picky\n')
+  await git(repo, 'config', 'filter.picky.clean', 'cat')
+  await git(repo, 'config', 'filter.picky.smudge', smudge)
+  await git(repo, 'config', 'filter.picky.required', 'true')
+}
+
+/**
+ * The window this verb has to survive: the worktree must be removed before
+ * the branch can be checked out, so a checkout that fails for a reason nobody
+ * could know before would leave the work with no checkout at all. It is put
+ * back on its branch, and git's own sentence — not "Command failed: git -C
+ * /long/path" — is what comes out.
+ */
+test('a main checkout that fails at the switch keeps its worktree', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  const tree = await worktrees.create(repo, { name: 'rewrite' })
   await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
   await git(tree.path, 'add', '-A')
   await git(tree.path, 'commit', '-q', '-m', 'rewrite it')
-  await writeFile(join(repo, 'shared.txt'), 'mine, uncommitted\n')
+  await switchFails(repo)
 
   await assert.rejects(worktrees.bringHome(tree.path), (error: unknown) => {
     assert.ok(error instanceof Error)
     assert.match(error.message, /could not switch to harnessdesk\/rewrite/)
-    assert.match(error.message, /would be overwritten|local changes/i, "git's own words, not ours")
+    assert.match(error.message, /filter/, "git's own words, not ours")
     return true
   })
 
   assert.equal((await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'main')
-  assert.equal(await readFile(join(repo, 'shared.txt'), 'utf8'), 'mine, uncommitted\n', 'nothing overwritten')
   const listed = await worktrees.list(repo)
   assert.equal(listed.length, 2, 'the worktree is back')
   const back = listed.find((entry) => entry.path === tree.path)
@@ -867,32 +962,28 @@ test('bringing home refuses a worktree HarnessDesk did not create, and touches n
 })
 
 /**
- * When putting it back fails as well, the error says so. A second worktree
- * forced onto the same branch (`git worktree add --force`) is the ordinary
- * way there: git refuses the main checkout's switch because that tree holds
- * the branch, then refuses to re-add the removed worktree for the same
- * reason. The folder is gone by then, and "left where it was" would send the
- * person looking for it.
+ * When putting it back fails as well, the error says so. A filter that cannot
+ * write the branch's file fails in the main checkout, and then in the worktree
+ * for the same reason. The folder is gone by then, and "left where it was"
+ * would send the person looking for it.
  */
 test('a worktree git will not put back is reported as gone, not as left in place', async (t) => {
   const { repo, worktrees } = await fixture(t)
   const tree = await worktrees.create(repo, { name: 'twice' })
-  await writeFile(join(tree.path, 'twice.txt'), 'the work\n')
-  await git(tree.path, 'add', '-A')
-  await git(tree.path, 'commit', '-q', '-m', 'the work')
+  await writeFile(join(tree.path, 'shared.txt'), 'the work\n')
+  await git(tree.path, 'commit', '-qam', 'the work')
   const done = (await git(tree.path, 'rev-parse', 'HEAD')).trim()
-  await git(repo, 'worktree', 'add', '-q', '--force', join(repo, '..', 'twin'), 'harnessdesk/twice')
+  await switchFails(repo, 'false')
 
   await assert.rejects(worktrees.bringHome(tree.path), (error: unknown) => {
     assert.ok(error instanceof Error)
     assert.doesNotMatch(error.message, /left where it was/, 'no recovery that did not happen')
     assert.match(error.message, /could not be put back/)
-    assert.match(error.message, /already used by worktree|already checked out/, "git's own words")
+    assert.match(error.message, /filter/, "git's own words")
     return true
   })
 
   assert.equal((await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'main', 'the main checkout did not move')
-  await assert.rejects(stat(tree.path), 'the folder is gone, as the error says')
   assert.equal((await git(repo, 'rev-parse', 'harnessdesk/twice')).trim(), done, 'and the branch keeps its commit')
 })
 
@@ -937,7 +1028,7 @@ test('a worktree put back after a refused switch names what git ignores there, w
   await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
   await git(tree.path, 'add', 'shared.txt')
   await git(tree.path, 'commit', '-q', '-m', 'rewrite it')
-  await writeFile(join(repo, 'shared.txt'), 'mine, uncommitted\n')
+  await switchFails(repo)
 
   await assert.rejects(worktrees.bringHome(tree.path), (error: unknown) => {
     assert.ok(error instanceof Error)
@@ -1004,7 +1095,7 @@ test('a worktree put back by a re-add whose hook failed is reported as put back'
   await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
   await git(tree.path, 'add', 'shared.txt')
   await git(tree.path, 'commit', '-q', '-m', 'rewrite it')
-  await writeFile(join(repo, 'shared.txt'), 'mine, uncommitted\n')
+  await switchFails(repo)
   const hooks = join(repo, '..', 'hooks')
   await mkdir(hooks)
   await writeFile(join(hooks, 'post-checkout'), '#!/bin/sh\necho "the hook says no" >&2\nexit 1\n', { mode: 0o755 })

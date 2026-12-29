@@ -988,6 +988,19 @@ describe('bringing a worktree back', () => {
     expect(store.getSnapshot().draftHandoff).toBeNull()
   })
 
+  it('hands commits a switch would leave to whoever asked for it, and says it as a notice to anyone else', async () => {
+    const refusal = () => Object.assign(new Error('2 commits here are on no branch. Name a branch to keep them before switching.'), { code: 'commitsLeft', data: { count: 2, at: 'cccc333' } })
+    const onLeft = vi.fn(), before = store.getSnapshot().notices.length
+    vi.mocked(store.transport.request).mockRejectedValueOnce(refusal())
+    expect(await store.checkoutBranch(REPO.path, 'other', { onLeft })).toBe(false)
+    expect(onLeft).toHaveBeenCalledWith({ count: 2, at: 'cccc333' }, refusal().message)
+    expect(store.getSnapshot().notices).toHaveLength(before)
+
+    vi.mocked(store.transport.request).mockRejectedValueOnce(refusal())
+    expect(await store.checkoutBranch(REPO.path, 'other')).toBe(false)
+    expect(store.getSnapshot().notices.at(-1)?.message).toContain('2 commits here are on no branch')
+  })
+
   it('asks again, and closes nothing, when a file came that the question did not name', async () => {
     await openIn(TREE)
     vi.mocked(store.transport.request).mockRejectedValueOnce(Object.assign(new Error('Git has run.ipynb, but not all that is in it, so nothing was deleted.'), { code: 'worktreeChanged' }))

@@ -358,7 +358,7 @@ export class PhoneFlowDoor {
       if (source === null || !can || !('policy' in can)) continue
       if (source !== ran.source && (await this.#proposed(root, { entry, policy: can.policy, source })).source !== ran.source) continue
       const input = primaryInput(can.policy)?.id, given = input === undefined ? undefined : ran.vars[input], task = tidyText(given ?? '')
-      if (!task || scrubText(task, PHONE_FLOW_GOAL_CHARS) !== task) return null
+      if (!task || scrubTextStrict(task, PHONE_FLOW_GOAL_CHARS) !== task) return null
       // Every other input as this door would fill it. One left empty says no more than one left out.
       const made = varsFor(can.policy, task)
       return [...new Set([...Object.keys(ran.vars), ...Object.keys(made)])].every(id => id === input || (ran.vars[id] ?? '') === (made[id] ?? '')) ? { flow: this.#told(root, entry.id), task } : null
