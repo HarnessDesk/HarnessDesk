@@ -1899,7 +1899,7 @@ export class Host {
       // An open conversation holds the folder its row does, whose birth can have moved back.
       for (const { runtime, id, folderBinding } of change.upserted) {
         const record = this.registry.get(runtime, id), held = record?.session.folderBinding
-        if (record && folderBinding && held?.path === folderBinding.path && held.identity !== folderBinding.identity) record.session = { ...record.session, folderBinding }
+        if (record && folderBinding && held && samePath(held.path, folderBinding.path) && held.identity !== folderBinding.identity) record.session = { ...record.session, folderBinding }
       }
       const firstPage = this.#listSessionIndex({})
       if (change.resolveRepos !== false) this.#measureSessionFolders(firstPage.data)
@@ -11320,7 +11320,7 @@ export class Host {
     await Promise.all([...new Set(saved.map(one => one.path))].map(async path => {
       const now = await measureWorkspaceFolder(path)
       // Gone, unreadable or reached through a link now: not this folder.
-      if (now.settled !== 'value' || now.value.path !== path || !now.value.identity) return
+      if (now.settled !== 'value' || !samePath(now.value.path, path) || !now.value.identity) return
       read.set(path, now.value)
       // The list may still hold an earlier reading; where it holds this one, nothing is asked.
       if (this.#sessionIndex.repo(path)) await this.#sessionIndexRepos.refreshMissing(path, now.value)
@@ -11332,9 +11332,9 @@ export class Host {
     if (replaced.length === 0) return
     const there = new Map<string, WorkspaceFolderBinding>()
     const paths = [...new Set(replaced.map(one => one.path))]
-    const top = paths.some(path => path !== root.path) ? await gitOps.topLevel(root.path) : null
+    const top = paths.some(path => !samePath(path, root.path)) ? await gitOps.topLevel(root.path) : null
     await Promise.all(paths.map(async path => {
-      if (path === root.path || await gitOps.topLevel(path) === top) there.set(path, read.get(path)!)
+      if (samePath(path, root.path) || await gitOps.topLevel(path) === top) there.set(path, read.get(path)!)
     }))
     const coming = replaced.flatMap(one => {
       const now = there.get(one.path)?.identity
