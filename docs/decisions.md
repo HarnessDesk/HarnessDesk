@@ -14039,3 +14039,49 @@ A chat's turn had ended and its sub-agents still worked. Stop on a phone, on a p
 - **The Lead reads back that it asked.** Picking up after a reply that failed, it was told how many chats it had stopped. It is now told how many it asked to stop, and looks how each stands.
 
 **The rule:** a Stop answers with what it did. Where work goes on after it, the answer names that work and says why.
+
+## Typed words are never an answer — 2026-12-29
+
+A request opened while a person was typing. Its card took the keyboard at once, the digits in the sentence pressed its answers, "allow all edits" among them, and the words were gone. The guard from before held for half a second after the last key, so a slow typist, a pause to think and an input method all got past it, and it lost the words either way.
+
+- **The card waits to be given the keyboard.** It asks when it opens and gets it when nobody is writing: a second after the last word, however it came (typed, dictated, pasted). It never takes it from words that are not sent yet, however long the pause, wherever the caret is, nor from an input method that is composing, a terminal, a page in the Browser pane, an open menu or picker, another card, or a dialog that stands over it. Until then the caret stays where it is, and a press or Tab gets to the card.
+- **A word typed on the card goes back.** A letter on a card is a sentence, not a mistake. The card hands the keyboard back to the box the person was in, in its own pane only, as the key goes down, so that same key types there. Then it waits for the next pause and asks again.
+- **A digit needs more than being pressed.** The card has said the same thing for 600 ms, has had the keyboard for half a second, and nobody is writing. In the middle of a sentence it is text and goes back like a letter. A press on the card itself says the person means it, and ends the wait for the sentence.
+- **A digit waits 400 ms, unless the person went to the card.** "2. bump the version", begun a moment after a message was sent, starts the way an answer does. A next letter takes the digit along to the box and answers nothing; with none, it answers. Where the person pressed the card or reached it with Tab it answers at once, until they have answered: the next request is a new one.
+- **A digit is never sent back alone.** One pressed within a second of an answer is dropped, and so is one that answers nothing and has no word after it. In the box it would be a message nobody wrote.
+- **A key counts for one card.** It is the card that has the focus. With the focus on nothing it is the one over the message box in the pane in use, unless a message is begun there: then the key goes on with the message. With the focus on anything else it is none.
+- **An answer that lasts has no digit.** For this session, always, never, and another way of doing the work: a digit can always belong to a sentence, and there one wrong key would answer the requests after this one too. They take a press, or Tab and Enter.
+- **Enter and the space bar wait for the card as well.** They press the button that has the focus, and one card takes the place of another with the focus still on its button. A key held down is never an answer.
+- **One memory for the window** (`design/ui/typed-words.ts`), not one for each card. A card in the place of another, or of one that could not be drawn, knows of the sentence that was going on before it.
+- **What it costs.** With words in the box the numbers do not work until the card is pressed or reached with Tab, and a digit can take 400 ms to answer. A press works all along.
+- **Rejected:** a longer guard after the last key. Any length is too short for somebody who stops to think, and the words are lost all the same.
+- **Not covered.** With an input method, the first letter handed back arrives as a plain letter. Something pasted onto the card is not handed back. Somebody who stops for more than 400 ms after the first digit of a message, with nothing else in the box, has answered.
+
+**The rule:** a card that comes up by itself never takes the keyboard from a sentence, and gives back what it was typed by mistake.
+
+## 1 is no and 2 is yes, on every card — 2026-12-29
+
+The numbers followed the order the answers were drawn in. So 2 was Yes on one card and "don't ask again" on the next, 3 was Yes there, and 1 was No on a request and Cancel on a question. On Lead's card 1 opened the changes and No was 2. Fingers learn a key once and press it on every card after.
+
+- **1 is the plain no**, with which the work goes on, and **2 is yes, this once**. The same on a command, an edit, a permission, a plan, a tool, a push and Lead's own questions (`answerKeys` in `lib/approval-order.ts`).
+- **A missing answer leaves its digit unused.** Where an agent offers no plain no, 1 does nothing. It is never lent to the next answer in the row.
+- **Nothing else has a digit.** An answer that lasts, another way of doing the work, the one that ends the turn, "Deny with a reason…", and on Lead's card opening the changes or a pull request. They take a press, or Tab and Enter.
+- **A question and a form have none.** Send and Cancel are not a yes and a no, and a digit on a card of choices reads as one of the choices.
+- **Why no is 1.** It is drawn first, and it was 1 on most cards already. A 1 from habit then refuses, which can be asked again; it never allows.
+- **Rejected:** Y and N. A letter on a card is the start of a sentence, and goes back to the message box.
+- **Not changed:** which button is the filled one. For a write outside the project that is still Yes.
+
+**The rule:** a new card with a yes and a no takes its digits from `answerKeys`, or `NO_KEY` and `YES_KEY`. A card without them has no digits.
+
+## Escape is no answer — 2026-12-29
+
+A person pressed Escape to put a request aside and read the sentence behind it. The agent had offered only yes and the end of the turn, Escape took the last answer in the list, and the turn was over. There was no plain no to press either.
+
+- **Escape on a request does nothing.** Everywhere else it closes something without a decision, so nobody expects a decision of it here. It does not refuse, does not cancel a question and does not end the turn. The same on Lead's card.
+- **In a field on the card it leaves the field** for the card and keeps the words. In "Deny with a reason…" it closes the field, as before.
+- **In the message box it does not stop the turn while a request waits there.** The card stands over the box and the keyboard goes between them, so an Escape meant for the card would land on Stop. **Cancel turn** on the card ends the turn where the agent offers it. The Stop button does too, but the card over the box can cover it. Escape is Stop again once the request is answered.
+- **A plain no beside the end of the turn.** Codex offers many commands with yes and cancel alone. Its `decline` is a decision for every command, so the adapter adds it, and the phone then shows Deny as well where it had only Cancel turn.
+- **Rejected:** hiding the card on Escape. The request would still hold the turn with nothing on screen to say so, and it needs a way back that nobody has learned.
+- **What it costs.** Refusing with one key is 1, not Escape.
+
+**The rule:** a key that puts things aside elsewhere never decides anything on a request.

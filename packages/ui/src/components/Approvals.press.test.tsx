@@ -139,13 +139,18 @@ it('leaves the focus where it was when it takes no press, so the next space bar 
   expect(fire(button('Run it'), 'mousedown').defaultPrevented).toBe(false)
 })
 
-it('takes a press with no place on the screen, and a number key, at once', () => {
+it('takes a press with no place on the screen at once, and a number key once the card has stood', () => {
   show([command('a')])
   fire(button('Run it'), 'click', 0)
   expect(respond).toHaveBeenCalledOnce()
   show([command('b')], { placement: 'docked' })
   const surface = container.querySelector('[data-slot="approval-card"]')!
-  act(() => { surface.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true })) })
+  const digit = () => act(() => { surface.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true })) })
+  digit()
+  expect(respond).toHaveBeenCalledOnce()
+  // Past its moment, and past the pause after a digit that was no answer.
+  wait(1_100)
+  digit()
   expect(respond).toHaveBeenCalledTimes(2)
 })
 
@@ -378,7 +383,8 @@ it.each(['answer', 'card'] as const)('keeps a sentence guarded through a press o
   key('p', composer)
   show([command('a')])
   const surface = document.querySelector('[role="dialog"]')!
-  expect(document.activeElement).toBe(surface)
+  // It is still the composer's keyboard: the sentence has not paused.
+  expect(document.activeElement).toBe(composer)
   press(where === 'answer' ? button('Run it') : surface)
   wait(100)
   key('1', surface)

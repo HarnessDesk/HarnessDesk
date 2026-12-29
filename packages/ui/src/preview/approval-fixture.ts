@@ -1,4 +1,4 @@
-import { approvalChoiceOrder } from '../lib/approval-order'
+import { answerKeys, approvalChoiceOrder } from '../lib/approval-order'
 import {
   boardToolLabel,
   boardToolNote,
@@ -57,14 +57,15 @@ export const boardToolFrame = (
 ) => {
   const options: readonly GrantOption[] = BOARD_TOOL_FRAME_OPTIONS[state]
   const approval = PREVIEW_GEMINI_APPROVAL.presentation.boardToolApproval
+  const drawn = approvalChoiceOrder(options as never), keys = answerKeys(drawn)
   return {
-    actions: approvalChoiceOrder(options as never).map((choice) => {
+    actions: drawn.map((choice) => {
       const option = choice as unknown as GrantOption
       return {
         id: option.id,
         label: boardToolLabel(option, options, { session: approval.sessionOptionLabel, once: approval.onceOptionLabel }),
         ...(option.description ? { description: option.description } : {}),
-        shortcut: options.indexOf(option) + 1,
+        shortcut: keys.get(option.id),
         placement: boardToolPlacement(option),
         ...(option.intent === 'deny' ? { tone: 'destructive' as const } : {}),
         onSelect,

@@ -2058,13 +2058,13 @@ and **Send** to answer. When the agent takes an answer of the person's own, a
 field sits under the choices, **Type your own answer**, or **Type your answer**
 on a question with no choices. For a question with one answer, typing and
 choosing replace each other; for one with several, the typed answer goes
-after the chosen ones. A blank field sends nothing. Number keys answer the
-card only from outside a field, so digits typed into one stay text. A card
-that opens while a sentence is being typed takes none of its keys as an
-answer until the typing pauses for half a second. Enter in
+after the chosen ones. A blank field sends nothing. **Send** and
+**Cancel** have no number key. A card
+that opens while a sentence is being typed waits for a pause before it takes
+the keyboard, and words typed on it go back to the box they were for. Enter in
 the field sends a card of one question once something is typed, and does
-nothing on a card of several. Escape in a field with words in it leaves the
-field and keeps the words; the next Escape dismisses the card.
+nothing on a card of several. Escape in the field leaves it for the card and
+keeps the words.
 
 **Attach** is available on cards that accept a typed answer. Choose an image
 or find a workspace file where the conversation supports it. You can also
@@ -2570,12 +2570,30 @@ Escape, Tab or a click outside leave it on the picker.
   finger holds the card it touched until it touches something else. Nothing
   is drawn differently or disabled; a press that is not taken moves no focus and
   does not count as deliberate, so words still being typed answer nothing; the
-  next press works. The keyboard and a screen reader answer as before, and what
-  only opens something to read takes a press at once. The same holds for a
+  next press works. A screen reader's press is taken at once, and so is one on
+  what only opens something to read. The same holds for a
   question's choices, Lead's decisions and waiting actions, a Flow step's answers,
   the decision notices above the composer (usage limit, merge back, a removed
   worktree), a comparison's answer, the Overview's answers and the browser
   hand-off bar.
+- A number key answers only when the card has stood for a moment with the
+  keyboard on it and nobody is writing. The card waits for a pause in the
+  sentence before it takes the keyboard, and never takes it from a message that
+  is not sent yet, a terminal, a page in the Browser pane, an open dialog, menu
+  or picker, or another card; a press or Tab gets there. Anything else typed on the card goes back to the
+  box the person was in, first letter included. Unless the person went to
+  the card by a press or Tab, a number waits 400 ms, and a letter that follows
+  takes it along to the box. The numbers show only while the card has the keyboard. After a click
+  on plain text nothing has it, and a number still answers the card over the
+  message box in the pane in use, or goes on with a message begun there. **1** is the plain no and **2** is yes, this once, on
+  every card that asks for a yes or a no, Lead's too. Nothing else has a number:
+  not an answer that lasts (for this session, always), not **Cancel turn**, not
+  **Open changes** or **Accept and open PR**. Enter and the space bar press the button that has the focus, once the
+  card has stood.
+- Escape answers no request and never ends the turn, on the card or in the
+  message box while a request waits there. **Cancel turn** ends it where the
+  agent offers that, and so does **Stop**, which the card can cover.
+- A command always offers a plain **Deny** where it offers **Cancel turn**.
 - A tool confirmation reads **Run this tool?**, with the server, tool and
   arguments, and offers **Allow once** and **Decline**. A phone or browser
   can allow the call once when it can show the complete request. A tool
@@ -2644,8 +2662,9 @@ turn**, so the steer is visible before the click; ⌘-clicking it steers. A
 pointer needs no chord: while the turn can take what is typed, a quiet **Add
 to this turn** button sits inboard of the queue button. Escape
 in the composer stops the running turn and keeps the draft — except in an
-expanded side-by-side tile, where Escape closes the tile, and while the find
-bar is open, which Escape closes first. Escape never ends background work the
+expanded side-by-side tile, where Escape closes the tile, while the find
+bar is open, which Escape closes first, and while a request waits for an answer
+in this chat. Escape never ends background work the
 agent left running after its turn (a dev server, a watcher): only the Stop
 button does. Stop ignores the
 second click of a double-click and the tail of the click that sent the

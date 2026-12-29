@@ -27,6 +27,8 @@ import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
  *
  * A press with no place on the screen (the keyboard, a screen reader:
  * `detail === 0`) is taken at once. Nothing is disabled or drawn differently.
+ * The keys of an approval card ask `hasStood`, which looks at what the card
+ * says and not at where: a key is aimed at no place.
  */
 export const ANSWER_SETTLE_MS = 600
 
@@ -38,11 +40,11 @@ const MOVED_PX = 2
 
 /* What answers: a card's row of actions, a question's choices, and whatever
    else says it is one. `data-free` marks what only opens something to read. */
-const ANSWERS = '[data-answer], [data-answers] button, [data-part="decision-actions"] button:not([data-free]), button[data-variant="choice"]'
+export const ANSWERS = '[data-answer], [data-answers] button, [data-part="decision-actions"] button:not([data-free]), button[data-variant="choice"]'
 const STANDING = `${ANSWERS}, input, textarea`
 
 /* A card's own edge and padding are the card too. */
-const SURFACE = '[data-slot="approval-card"], [data-slot="dialog-popup"], [data-slot="decision-card"]'
+export const SURFACE = '[data-slot="approval-card"], [data-slot="dialog-popup"], [data-slot="decision-card"]'
 
 /* `reached` is null for an answer that is off: it takes no pointer, so a hit test has nothing to say of it. */
 type Standing = { readonly element: Element; readonly says: string | null; readonly off: boolean; readonly reached: boolean | null; readonly box: readonly number[] }
@@ -55,13 +57,15 @@ const standing = (card: Element): Standing[] => [...card.querySelectorAll(STANDI
   return { element, says: element.getAttribute('aria-label') ?? element.textContent, off, reached, box: [x, y, width, height] }
 })
 
-/* Whether what stands there is what stood there: the same ones, saying the same, in the same places. */
-const unmoved = (was: readonly Standing[], now: readonly Standing[]): boolean => was.length === now.length && was.every((one, index) => {
+/* Whether what stands there is what stood there: the same ones, saying the same. */
+const alike = (was: readonly Standing[], now: readonly Standing[]): boolean => was.length === now.length && was.every((one, index) => {
   const other = now[index]!
   return one.element === other.element && one.says === other.says
     && (one.reached === null || other.reached === null || one.reached === other.reached)
-    && one.box.every((edge, side) => Math.abs(edge - other.box[side]!) <= MOVED_PX)
 })
+/* And in the same places. */
+const unmoved = (was: readonly Standing[], now: readonly Standing[]): boolean => alike(was, now)
+  && was.every((one, index) => one.box.every((edge, side) => Math.abs(edge - now[index]!.box[side]!) <= MOVED_PX))
 
 /* Since when something has stood; `turn` tells which change its frames are for. */
 type Clock = { at: number; turn: number }
@@ -94,10 +98,18 @@ const answerOf = (on: Node): Element | null => (on as Element).closest?.(ANSWERS
 let down: Press | null = null
 let clicked: Press | null = null
 const cards = new Set<(press: Press, event: Event) => void>()
+const shown = new Map<Element, (at: number) => boolean>()
 const refused = new WeakSet<Event>()
 
 /** A press on a card that was not taken: not a deliberate one either. */
 export const pressRefused = (event: Event): boolean => refused.has(event)
+
+/** Whether the answers in `within` have been on the screen for a moment, saying what they say now, when a key came. */
+export const hasStood = (within: Element, event: Event): boolean => {
+  const at = timeOf(event)
+  const asked = [...shown].filter(([card]) => within.contains(card))
+  return asked.length > 0 && asked.every(([, stood]) => stood(at))
+}
 
 if (typeof window !== 'undefined') {
   // Heard first of all, so a card has judged a press before anything else hears of it.
@@ -121,6 +133,8 @@ if (typeof window !== 'undefined') {
 export const useAnswerPress = (request: string | undefined) => {
   const [card, setCard] = useState<HTMLElement | null>(null)
   const since = useRef(clock())
+  /* The same for what it says, wherever it stands. */
+  const says = useRef(clock())
   /* The answers that have been turned on or off, each with a time of its own. */
   const turned = useRef(new WeakMap<Element, Clock>())
   const look = useRef<() => void>(() => {})
@@ -139,6 +153,7 @@ export const useAnswerPress = (request: string | undefined) => {
       const now = standing(card)
       const same = stood !== null && unmoved(stood, now)
       if (!same) startOver(since.current)
+      if (stood === null || !alike(stood, now)) startOver(says.current)
       for (const one of now) {
         const was = stood?.find(other => other.element === one.element)
         if (!was || was.off === one.off) continue
@@ -161,14 +176,17 @@ export const useAnswerPress = (request: string | undefined) => {
     look.current = check
     check()
     cards.add(judge)
+    shown.set(card, (at) => { check(); return at >= says.current.at + ANSWER_SETTLE_MS })
     document.addEventListener('visibilitychange', check)
     const timer = window.setInterval(check, LOOK_MS)
     return () => {
       cards.delete(judge)
+      shown.delete(card)
       document.removeEventListener('visibilitychange', check)
       window.clearInterval(timer)
       look.current = () => {}
       stop(since.current)
+      stop(says.current)
     }
   }, [request, card])
 

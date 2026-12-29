@@ -45,6 +45,13 @@ const DEFAULT_COMMAND_DECISIONS: readonly CommandDecision[] = [
 ]
 
 /**
+ * For many commands Codex offers only yes and the end of the turn, which leaves a person who wants neither with no
+ * answer. `decline` is one of its decisions for every command, so a plain no stands beside the end of the turn.
+ */
+const withPlainNo = (offered: readonly CommandDecision[]): readonly CommandDecision[] =>
+  offered.includes('decline') ? offered : offered.flatMap((decision): CommandDecision[] => decision === 'cancel' ? ['decline', decision] : [decision])
+
+/**
  * A decision as a card reads it. `grant` types only Codex's session choices (`session-tool`), which a phone may offer;
  * the lasting ones (an exec-policy prefix Codex chooses, a host allow) stay untyped, as the desk's card has always read
  * them, and a phone never offers them.
@@ -197,7 +204,7 @@ export const mapCommandApproval = (
   runningCommand?: string,
 ): { approval: Approval; raw: Map<string, unknown> } => {
   const { options, raw } = buildOptions(
-    params.availableDecisions ?? DEFAULT_COMMAND_DECISIONS,
+    withPlainNo(params.availableDecisions ?? DEFAULT_COMMAND_DECISIONS),
     describeCommandDecision,
   )
   const extraGrants = [

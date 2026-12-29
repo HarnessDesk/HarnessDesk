@@ -1,3 +1,4 @@
+import { nothingTyped } from '../test/press-layout'
 import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -558,7 +559,7 @@ it('settings are a short first page; the seldom-used ones each open their own, w
   for (const name of ['Save permissions', 'Save allowances']) expect(button(name).closest('[data-slot="row"]')).not.toBeNull()
 })
 
-it.each(['2', 'Escape'])('guards typed-through %s after explicit decision navigation takes focus', async key => {
+it.each(['1', '2'])('guards typed-through %s after explicit decision navigation takes focus', async key => {
   vi.useFakeTimers()
   try {
     const base = leadProjection(), { store, focusDecision } = await mount({ ...base, wayOut: 'decide-plan', thread: { ...base.thread, cards: [leadPlan] } })
@@ -567,8 +568,10 @@ it.each(['2', 'Escape'])('guards typed-through %s after explicit decision naviga
     const surface = document.activeElement!
     await act(async () => surface.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
     expect(decide).not.toHaveBeenCalled()
-    await act(async () => vi.advanceTimersByTimeAsync(501))
+    await act(async () => vi.advanceTimersByTimeAsync(1_100))
     await act(async () => surface.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+    // Nobody pressed the card itself, so the digit may begin a message.
+    await act(async () => vi.advanceTimersByTimeAsync(400))
     expect(decide).toHaveBeenCalledOnce()
     expect(decide).toHaveBeenCalledWith(expect.objectContaining({ choice: key === '2' ? 'approve' : 'decline' }))
   } finally { vi.useRealTimers() }
@@ -1552,4 +1555,28 @@ it('#2982: with no agreed plan the question, its button and the thread name the 
   expect(box.textContent).toContain('or stop this goal.')
   await act(async () => button('Stop goal').click())
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('Stop this goal?')
+})
+
+it('leaves a message typed while Dex works in the box when a decision comes, and its digits answer nothing', async () => {
+  vi.useFakeTimers()
+  try {
+    nothingTyped()
+    const base = leadProjection(), { box, store, update } = await mount({ ...base, requestInFlight: true, waiting: { messages: [waitingOne] }, thread: { ...base.thread, state: 'running', messages: [goalMessage] } })
+    const decide = vi.spyOn(store.lead, 'decide').mockResolvedValue(base)
+    const area = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Goal or message"]')!
+    const press = (key: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+    await act(async () => area.focus())
+    await input(area, 'then step ')
+    await update({ wayOut: 'decide-plan', thread: { ...base.thread, state: 'running', messages: [goalMessage], cards: [leadPlan] } })
+    await act(async () => vi.advanceTimersByTimeAsync(5_000))
+    expect(document.activeElement).toBe(area)
+    await press('2')
+    expect(decide).not.toHaveBeenCalled()
+    // From the card, a letter goes back to the same box, and the list above it is no box.
+    await act(async () => box.querySelector<HTMLElement>('[data-lead-decision] [data-slot="approval-card"]')!.focus())
+    await press('a')
+    expect(document.activeElement).toBe(area)
+    expect(area.value).toBe('then step ')
+    expect(decide).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
 })

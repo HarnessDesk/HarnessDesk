@@ -947,8 +947,36 @@ export const CATALOG_EXPORT_EXEMPTIONS = [
     reason: 'useAnswerPress judges presses without rendering; the registered ApprovalDialog, DecisionCard and Notices draw the answers it holds.',
   },
   {
-    export: 'packages/ui/src/design/ui/answer-press.ts#pressRefused',
-    reason: 'pressRefused answers whether a press was taken without rendering; the registered ApprovalDialog draws the card it was made on.',
+    export: 'packages/ui/src/design/ui/answer-press.ts#hasStood',
+    reason: 'hasStood answers how long a card has said what it says without rendering; the registered ApprovalDialog draws that card.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#TYPING',
+    reason: 'TYPING names the fields a person types into without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#backToWords',
+    reason: 'backToWords gives typed words back to their box without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#holdDigit',
+    reason: 'holdDigit waits to see whether a word follows a digit without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#startsWithDigit',
+    reason: 'startsWithDigit tells a digit no sentence was going on before without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#unsent',
+    reason: 'unsent tells whether a message to the chat of a card is begun without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#mayAnswer',
+    reason: 'mayAnswer tells an answer from a typed word without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#types',
+    reason: 'types tells a key that writes from one that does not without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
   },
 ] as const satisfies readonly { readonly export: string; readonly reason: string }[]
 
