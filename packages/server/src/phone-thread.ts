@@ -1502,6 +1502,8 @@ export interface ThreadInput {
   readonly running: boolean
   /** The project's folder name, as the sessions list says it. */
   readonly project: string | null
+  /** The linked worktree of the project it works in (`worktreeFacts`), already projected. */
+  readonly place?: Pick<PhoneWorkThread, 'worktree' | 'branch'>
   /** The title the sessions list shows, which the desk keeps; the agent's own read may not carry one. */
   readonly title?: string | null
   /** The opening the sessions list keeps: the person's first words, held from the moment they were sent. */
@@ -1626,6 +1628,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     id: input.id,
     title: scrub(sessionLabel(input.title ?? session.title, session.preview, '') || firstAsk(session) || sessionLabel(null, input.opening, '') || '') || 'Untitled',
     ...(project ? { project } : {}),
+    ...input.place,
     agent: { name: context.seat, ...(context.agent ? { agent: context.agent } : {}), ...(input.model ? { model: input.model } : {}), ...(context.brand ? { brand: context.brand } : {}) },
     status: input.pending.length > 0 ? 'asksYou' : input.running ? 'running' : 'done',
     turns: [

@@ -436,6 +436,9 @@ transcript text. What they typed is left out when the question asks for a
 password, a key or a code, or when the words may hold a secret. The desk keeps
 the newest 100 of a conversation with it, already scrubbed, and deletes them
 with it.
+A thread read of a conversation in a linked worktree says that it is one, and
+the name of the branch the worktree was made on, scrubbed like transcript text
+and left out when that changes it. Never the worktree's folder.
 A thread read of an ordinary session carries the replies waiting in its queue:
 each one's id, its words scrubbed like transcript text and cut to 600
 characters (a photo is counted, never sent), its send time and whether it is

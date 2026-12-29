@@ -1102,6 +1102,13 @@ export interface PhoneWorkThread {
   readonly id: string
   readonly title: string
   readonly project?: string
+  /** It works in a linked worktree of the project, not in the project's own checkout. */
+  readonly worktree?: true
+  /**
+   * The branch that worktree was made on. Only beside `worktree`, and left out when the desk keeps none, or when its
+   * name cannot be shown whole.
+   */
+  readonly branch?: string
   readonly agent: PhoneAgentLabel
   readonly status: 'done' | 'running' | 'asksYou'
   readonly turns: readonly PhoneWorkTurn[]

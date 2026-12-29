@@ -756,6 +756,38 @@ test('unreadable admitted roots leave the phone project list empty', async () =>
   assert.deepEqual(snapshot.projects, [])
 })
 
+test('a conversation in a worktree says so, with its branch cleaned as any text is', async () => {
+  const at = '/home/dev/worktrees/add-comment'
+  const reads = async (summary: object, cwd = at, git?: Session['git']) => {
+    const r = rig({ summary: () => summary as unknown as SessionSummary })
+    r.setSession({ ...session([]), cwd, ...(git ? { git } : {}) })
+    const thread = await r.work.threadRead({ id: key })
+    // A browser reads the same two facts.
+    const page = browserDeskResult('workspace/thread/read', thread, ['read']) as typeof thread
+    assert.deepEqual([page.worktree, page.branch], [thread.worktree, thread.branch])
+    assert.ok(!JSON.stringify(thread).includes('/home/dev'))
+    return [thread.project, thread.worktree, thread.branch]
+  }
+  const repo = { root: CWD, worktree: true }
+  const made = (branch: string | null, over: object = {}) => ({ repo, worktree: { path: at, branch, state: 'present', ...over } })
+  assert.deepEqual(await reads(made('harnessdesk/add-comment')), ['acme-api', true, 'harnessdesk/add-comment'])
+  assert.deepEqual(await reads(made('harnessdesk/add-comment'), `${at}/packages/api`), ['acme-api', true, 'harnessdesk/add-comment'])
+  // The names the desk makes from a first message are longer than one word may be, for their prefix alone.
+  assert.deepEqual(await reads(made('harnessdesk/add-short-comment-top-logic-js')), ['acme-api', true, 'harnessdesk/add-short-comment-top-logic-js'])
+  // A worktree the person made: its branch is known where the agent keeps it.
+  assert.deepEqual(await reads({ repo, git: { branch: 'feature/import' } }), ['acme-api', true, 'feature/import'])
+  assert.deepEqual(await reads({ repo }, at, { branch: 'feature/import' }), ['acme-api', true, 'feature/import'])
+  assert.deepEqual(await reads({ repo }), ['acme-api', true, undefined])
+  // On no branch, or its record is of a worktree it does not work in.
+  assert.deepEqual(await reads(made(null)), ['acme-api', true, undefined])
+  assert.deepEqual(await reads(made('harnessdesk/other', { path: '/home/dev/worktrees/other' })), ['acme-api', true, undefined])
+  // A name that cannot be shown whole is not shown.
+  for (const branch of ['jane@example.com', 'harnessdesk/jane@example.com', 'fix/sk-abcdefghijklmnop1234', 'harnessdesk/ghp_abcdefghijklmnopqrstuvwxyz0123456789']) // hd-secrets-ok: made up
+    assert.deepEqual(await reads(made(branch)), ['acme-api', true, undefined], branch)
+  // The project's own checkout says nothing more, whatever the agent reported.
+  assert.deepEqual(await reads({ repo: { root: CWD, worktree: false }, git: { branch: 'main' } }, CWD), ['acme-api', undefined, undefined])
+})
+
 test('a conversation is read as what was asked, answered and done, with bounded output and no machine path', async () => {
   // The sessions list's own summary names the project, and the conversation says the same.
   const r = rig({ summary: () => ({ repo: { root: CWD } }) as unknown as SessionSummary })

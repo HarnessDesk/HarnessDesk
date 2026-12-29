@@ -20,7 +20,7 @@ import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scr
 import { HomeFileReadError } from './home-file.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
-import { canonicalPath } from './path-identity.js'
+import { canonicalPath, worktreePathWithin } from './path-identity.js'
 import { samePath } from './worktree.js'
 import type { AssistantProjects } from './assistant-device.js'
 import type { StateStore } from './state.js'
@@ -822,6 +822,22 @@ export const phoneFindings = (rows: readonly FindingDecisionRow[], waiting: Read
     }
   }).sort((a, b) => Number(Boolean(b.waits)) - Number(Boolean(a.waits)) || Number(b.blocking && b.state === 'open') - Number(a.blocking && a.state === 'open') || Number(b.state === 'open') - Number(a.state === 'open'))
 
+/** The start of every branch the desk makes for a worktree. */
+const DESK_BRANCH = 'harnessdesk/'
+
+/**
+ * That a conversation works in a linked worktree, and the branch it was made on, from what the desk already keeps: no
+ * Git is read for it. The name is cleaned as any text is, and one that cleaning changes is left out: part of a name
+ * names no branch. The desk's own prefix is set aside for that, since with it most names it makes are as long as a key.
+ */
+const worktreeFacts = (summary: SessionSummary | null, session: Pick<Session, 'cwd' | 'git'>): Pick<PhoneWorkThread, 'worktree' | 'branch'> => {
+  if (!summary?.repo?.worktree) return {}
+  const own = summary.worktree && worktreePathWithin(summary.worktree.path, session.cwd) ? summary.worktree : undefined
+  const branch = own ? own.branch : summary.git?.branch ?? session.git?.branch
+  const name = branch?.startsWith(DESK_BRANCH) ? branch.slice(DESK_BRANCH.length) : branch
+  return { worktree: true, ...(branch && name && scrub(name) === name ? { branch } : {}) }
+}
+
 export class PhoneWork {
   /** The looks a phone took at running a check again, by phone and key: the desk's token stays here. */
   readonly #checkLooks = new Map<string, { readonly team: string; readonly check: string; readonly run: string; readonly card: number; readonly token: string; readonly expiresAt: number }>()
@@ -1140,7 +1156,7 @@ export class PhoneWork {
       ...(model ? { model } : {}),
       ...(queue ? { queue } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
-      project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), title: summary?.title, opening: summary?.preview, decided, answers: this.#ports.answers?.of(runtime, session),
+      project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), place: worktreeFacts(summary, read), title: summary?.title, opening: summary?.preview, decided, answers: this.#ports.answers?.of(runtime, session),
     }, this.#context(runtime))
     return seat ? { ...thread, teamSeat: true, seatReplies: true } : thread
   }
