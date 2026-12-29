@@ -71,6 +71,8 @@ export interface SessionRecord {
    * n + 1 after knows the one attachment between was its own; more means somebody attached alongside.
    */
   readonly liveAttaches: number
+  /** Background tasks that ended with a process of the agent's, kept on the list as stopped until the person clears it. */
+  cutTasks?: readonly BackgroundTask[]
   /** Picks held across a host-initiated quiet release, until reopen succeeds. */
   restedOptions?: Readonly<Record<string, OptionValue>>
   /**
@@ -305,6 +307,15 @@ export const workOutlastsTurn = (record: SessionRecord): boolean =>
   record.tasks.some((task) => task.state === 'running') ||
   (record.live !== null && (subagentsOutlastTurn(record.session) || (record.live.outlasting?.().length ?? 0) > 0))
 
+/** The agent's own tasks that still run, as they stand once its process has gone. What the desk runs itself goes on. */
+export const cutTasksOf = (tasks: readonly BackgroundTask[]): readonly BackgroundTask[] =>
+  tasks.filter((task) => task.state === 'running' && !task.server && !task.job)
+    .map((task) => ({ ...task, state: 'stopped', endedAt: Date.now(), stoppable: false }))
+
+/** An agent's list, and what ended with an earlier process of it, which that list no longer knows. */
+export const withCutTasks = (record: Pick<SessionRecord, 'cutTasks'>, tasks: readonly BackgroundTask[]): readonly BackgroundTask[] =>
+  record.cutTasks?.length ? [...tasks, ...record.cutTasks.filter((cut) => !tasks.some((task) => task.id === cut.id))] : tasks
+
 /**
  * Queue limits. Small enough that a runaway sender — a plugin, later an agent
  * (docs/multi-agent.md) — cannot fill memory or spend a fortune of turns, and
@@ -353,7 +364,7 @@ export class SessionRegistry {
   #deleted: ((record: SessionRecord) => void) | undefined
   #reconciled: ((record: SessionRecord, previous: Session) => void) | undefined
   #detached: ((record: SessionRecord, previous: Session) => void) | undefined
-  #handleRetired: ((record: SessionRecord, hadTasks: boolean) => void) | undefined
+  #handleRetired: ((record: SessionRecord, hadTasks: boolean, cut: readonly BackgroundTask[]) => void) | undefined
   #liveChanged: ((previous: AgentSession | null, next: AgentSession | null) => void) | undefined
 
   onBodyChanged(listener: (record: SessionRecord) => void): void { this.#bodyChanged = listener }
@@ -361,7 +372,8 @@ export class SessionRegistry {
   onDeleted(listener: (record: SessionRecord) => void): void { this.#deleted = listener }
   onReconciled(listener: (record: SessionRecord, previous: Session) => void): void { this.#reconciled = listener }
   onDetached(listener: (record: SessionRecord, previous: Session) => void): void { this.#detached = listener }
-  onHandleRetired(listener: (record: SessionRecord, hadTasks: boolean) => void): void { this.#handleRetired = listener }
+  /** `cut` is what the agent still ran in the background, which ended with its process. */
+  onHandleRetired(listener: (record: SessionRecord, hadTasks: boolean, cut: readonly BackgroundTask[]) => void): void { this.#handleRetired = listener }
   onLiveChanged(listener: (previous: AgentSession | null, next: AgentSession | null) => void): void {
     this.#liveChanged = listener
   }
@@ -538,11 +550,13 @@ export class SessionRegistry {
         if (next) heldCacheClosed = false
         const retired = changed && previous !== null
         const hadTasks = heldTasks.length > 0
-        if (retired) heldTasks = []
+        const cut = retired ? cutTasksOf(heldTasks) : []
+        if (cut.length > 0) record.cutTasks = withCutTasks(record, cut)
+        if (retired) heldTasks = record.cutTasks ?? []
         bodyRevision++
         if (changed && registry.get(record.runtime, record.session.id) === record) {
           registry.#liveChanged?.(previous, next)
-          if (retired) registry.#handleRetired?.(record, hadTasks)
+          if (retired) registry.#handleRetired?.(record, hadTasks, cut)
         }
         registry.#bodyChanged?.(record)
       },

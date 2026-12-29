@@ -1248,6 +1248,8 @@ interface ForegroundWork {
   endAutonomousCycle(sessionId: string): void
   startForeground(sessionId: string, owner: unknown): void
   runsAutonomousCycle(sessionId: string): boolean
+  /** Called once for a process that is gone, whether it ended by itself or was closed (`tornDown`). */
+  closeQueryStream(session: unknown): void
 }
 
 export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
@@ -1402,12 +1404,33 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     this.#stateDir = options.stateDir ?? process.env['CLAUDE_ACP_STATE_DIR'] ?? join(homedir(), '.harnessdesk', 'claude-acp')
     this.#log = options.log ?? ((line) => process.stderr.write(`${line}\n`))
+    this.#followProcessEnd()
     this.#saysOwnTurns = extNotify !== undefined && this.#followOwnTurns(extNotify)
     const claudeCode = claudeCodeVersionFor()
     this.#skillShellGuarded = claudeCodeAtLeast(claudeCode, SKILL_SHELL_MIN_CLAUDE_CODE)
     if (!this.#skillShellGuarded) {
       this.#log(`claude-acp: Claude Code ${claudeCode ?? '(version unknown)'} predates ${SKILL_SHELL_MIN_CLAUDE_CODE}; skill shell lines run without being asked about.`)
     }
+  }
+  /** A process can die with no turn open to say so, and what it ran in the background went with it. */
+  #followProcessEnd(): void {
+    const work = this as unknown as Partial<ForegroundWork>
+    const close = work.closeQueryStream?.bind(this)
+    if (!close) return
+    work.closeQueryStream = (session) => {
+      const [sessionId, held] = Object.entries(this.sessions).find(([, one]) => one === session) ?? []
+      close(session)
+      if (sessionId && (held as { tornDown?: boolean } | undefined)?.tornDown !== true) void this.#stopBackground(sessionId).catch(() => {})
+    }
+  }
+  /** Ends what still ran in a process that is gone: listed as stopped, never as running and never as if it had not been. */
+  async #stopBackground(sessionId: string): Promise<void> {
+    const tasks = this.#tasks.get(sessionId), delegations = this.#delegations.get(sessionId)
+    const [stopped, ended] = [tasks?.stopRunning() === true, delegations?.stopRunning() === true]
+    if (delegations && ended) {
+      await this.client.extNotification?.(DELEGATION_NOTIFICATION, { sessionId, delegations: delegations.list(), delegated: delegations.totals() })
+    }
+    if (tasks && stopped) await this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: tasks.list() })
   }
   /**
    * Tells the client when a turn Claude Code starts itself begins and ends.
@@ -2198,21 +2221,14 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
    * A turn that ended because the CLI process was killed or crashed says so
    * in one line, and what happens next, instead of the underlying agent's
    * "Internal error ... start a new session". The turn's background work died
-   * with its process, so the list that still read "running" is cleared.
+   * with its process, so what still read "running" reads as stopped.
    */
   async #explainProcessDeath(sessionId: string, error: unknown): Promise<unknown> {
     const text = `${error instanceof Error ? error.message : String(error)} ${JSON.stringify((error as { data?: unknown } | null)?.data ?? '')}`
     if (!/process (?:exited|died)|session (?:has )?ended|not found/i.test(text) || !this.#controls.has(sessionId)) return error
     const live = this.sessions[sessionId]
     if (live && !live.queryClosed) return error
-    const delegations = this.#delegations.get(sessionId)
-    if (delegations?.stopRunning()) {
-      await this.client.extNotification?.(DELEGATION_NOTIFICATION, {
-        sessionId, delegations: delegations.list(), delegated: delegations.totals(),
-      })
-    }
-    this.#tasks.set(sessionId, new TaskRegistry())
-    await this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
+    await this.#stopBackground(sessionId)
     return new RequestError(-32603, 'Claude Code stopped unexpectedly, so this turn did not finish. Send a message to continue in this conversation.')
   }
 
@@ -2283,7 +2299,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const creation = this.#creation.get(sessionId)
     const picks = this.#picks(sessionId)
     if (this.sessions[sessionId]) await super.closeSession({ sessionId })
-    this.#tasks.set(sessionId, new TaskRegistry())
+    await this.#stopBackground(sessionId)
     const frozenClaudeCode = (stored.meta?.['claudeCode'] as Record<string, unknown> | undefined) ?? {}
     const frozenOptions = (frozenClaudeCode['options'] as Record<string, unknown> | undefined) ?? {}
     await super.resumeSession({
@@ -2295,7 +2311,6 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     await this.#restorePicks(sessionId, stored, picks)
     stored.spawned = { ...stored.values }
     stored.styles = await optionStyles(this, sessionId)
-    void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
   }
 
   async #recreate(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {

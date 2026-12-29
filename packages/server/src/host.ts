@@ -1,6 +1,6 @@
 import { pendingFlowCards, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
-import { cutTurn, QUIT_HELD } from './cut-turn.js'
+import { cutChild, cutTurn, cutWorkText, QUIT_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
@@ -350,7 +350,7 @@ import { LibraryUpdates } from './library-updates.js'
 import { LibraryUsageReader } from './library-usage.js'
 import { McpConnectionTests } from './mcp-test.js'
 import type { Logger } from './log.js'
-import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, workOutlastsTurn, type SessionRecord } from './registry.js'
+import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, withCutTasks, workOutlastsTurn, type SessionRecord } from './registry.js'
 import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity, type WorkspaceRecord } from './state.js'
@@ -1714,11 +1714,18 @@ export class Host {
       try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...queue, messages, ...(queue.status === 'waiting' && reason ? { status: 'paused', reason } : {}) }, held) }
       catch { this.#logger.warn('a paused reply could not be saved') }
     })
-    this.registry.onHandleRetired((record, hadTasks) => {
+    this.registry.onHandleRetired((record, hadTasks, cut) => {
       if (this.#disposed) return
       this.#quietRuns.detach(sessionKey(record.runtime, record.session.id))
-      if (hadTasks) this.#push({ method: 'event',
-        params: { runtime: record.runtime, event: { type: 'session/tasks', sessionId: record.session.id, tasks: [] } } })
+      if (hadTasks) {
+        const owner = { runtime: record.runtime, sessionId: record.session.id }
+        record.tasks = this.#jobs.merge(owner, this.#servers.merge(owner, record.tasks))
+        this.#push({ method: 'event', params: { runtime: record.runtime, event: { type: 'session/tasks', sessionId: record.session.id, tasks: record.tasks } } })
+      }
+      // Lost with the agent, not closed here. Said once its turns have ended, so that the line is the last one there.
+      if (cut.length > 0 && record.detached) queueMicrotask(() => {
+        if (!this.#disposed) this.#say(record.runtime, record.session.id, cutWorkText(cut.map(task => task.label), `${this.#runtimes.get(record.runtime)?.info.presentation.name ?? 'the agent'} stopped`))
+      })
     })
     this.registry.onDeleted(record => {
       if (record.live) this.#handleLife(record.live).abort()
@@ -5266,9 +5273,9 @@ export class Host {
     void this.#reconcileIndexArchive(runtime)
   }
 
-  /** How many conversations have a send or turn in flight, or a first message on its way, which a quit would cut off. */
+  /** How many conversations have a send, a turn or work that outlasted one in flight, or a first message on its way, which a quit would cut off. */
   workingConversations(): number {
-    return this.registry.all().filter((record) => this.#turnInFlight(record)).length + this.startsInWindows() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
+    return this.registry.all().filter((record) => this.#turnInFlight(record) || workOutlastsTurn(record)).length + this.startsInWindows() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
   }
 
   /** How many new chats a window is starting: no agent gets their first message once that window has closed. */
@@ -5392,8 +5399,8 @@ export class Host {
   }
 
   /**
-   * A quit ends every turn still running, because the agents are this
-   * process's children. Written down first, before any runtime is told, as
+   * A quit ends every turn still running, and what outlasted one, because the
+   * agents are this process's children. Written down first, before any runtime is told, as
    * turns the quit cut: otherwise the stored copy still says "in progress" and
    * a later read, meeting a backend that replays the same turn with no end,
    * calls it finished — with the time the app stayed closed counted as work.
@@ -5404,7 +5411,9 @@ export class Host {
     // set `#disposed`, which the event intake checks first, and the runtime
     // subscriptions are removed before the transcripts flush.
     for (const record of this.registry.all()) {
-      if (record.running.size === 0) continue
+      // A plugin's job keeps its own record of the quit.
+      const cut = record.tasks.filter(task => task.state === 'running' && !task.job)
+      if (record.running.size === 0 && !cut.length && !workOutlastsTurn(record)) continue
       // One record that will not cut must not stop the quit for the others.
       try {
         const awaiting = new Set([...record.approvals.values()].flatMap((ask) => ask.type === 'command' && ask.kind !== 'stdin' && ask.itemId ? [String(ask.itemId)] : []))
@@ -5415,6 +5424,13 @@ export class Host {
           // What it changed before the cut goes into the run record too; the quit waits for the line below.
           if (turn) this.#recordTurnFiles(record, String(id))
         }
+        // What outlasted its turn ends with the app too, and each says so where the chat is read tomorrow.
+        for (const turn of record.live ? record.session.turns : []) for (const item of turn.items) {
+          if (item.type === 'subagent' && item.status === 'inProgress') this.registry.apply(record.runtime, { type: 'item/completed', sessionId: record.session.id, turnId: turn.id, item: cutChild(item, now) })
+        }
+        const last = record.session.turns.at(-1)
+        if (last && cut.length) this.registry.apply(record.runtime, { type: 'item/completed', sessionId: record.session.id, turnId: last.id,
+          item: { id: itemId(`desk-${randomBytes(6).toString('hex')}`), type: 'notice', text: cutWorkText(cut.map(task => task.label), 'HarnessDesk quit') } })
         if (!record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration)) {
           this.#transcripts.record(record.session, { now: true, insight: this.#turnInsight.forSession(record.runtime, record.session.id), generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
         }
@@ -17972,7 +17988,7 @@ export class Host {
     // A native task snapshot replaces only the native part of the list.
     if (record && event.type === 'session/tasks') {
       const owner = { runtime: record.runtime, sessionId: event.sessionId }
-      record.tasks = this.#jobs.merge(owner, this.#servers.merge(owner, event.tasks))
+      record.tasks = this.#jobs.merge(owner, this.#servers.merge(owner, withCutTasks(record, event.tasks)))
       outgoing = { ...event, tasks: record.tasks }
     }
     // What the host just folded in is what a read tomorrow will be missing.

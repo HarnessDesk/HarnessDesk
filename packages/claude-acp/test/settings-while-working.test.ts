@@ -60,7 +60,9 @@ const chat = async (t: TestContext) => {
     return [option?.currentValue, option?.description]
   }
   const tasks = async (): Promise<readonly BackgroundTask['state'][]> => (await runtime.tasks!.list(session.id)).map(task => task.state)
-  return { session, ask, answer, ends, processes, shown, tasks, events, until }
+  /** Ends the scripted agent's process from outside, with no turn open. */
+  const die = () => process.kill(Number([...readFileSync(log, 'utf8').matchAll(new RegExp(`spawn (\\d+) .*session=${String(session.id)}`, 'g'))].at(-1)![1]), 'SIGKILL')
+  return { session, ask, answer, ends, processes, shown, tasks, events, until, die }
 }
 
 test('a new effort in the middle of a turn leaves the turn running, and holds from the next message', async t => {
@@ -138,4 +140,15 @@ test('a new effort leaves a sub-agent working after its turn, and one chosen whe
   assert.equal(resumed, 0, 'nor is it ended as the report comes in, which it is about to answer')
   await choose('high')
   assert.equal(resumed, 1)
+})
+
+test('a background command reads as stopped when Claude Code dies between turns, and after it is back', async t => {
+  const { session, ask, tasks, events, until, die } = await chat(t)
+  await ask('bg npm run dev')
+  assert.deepEqual([await tasks(), session.outlasting!()], [['running'], ['Run npm run dev']])
+  die()
+  await until('the task to end', () => events.some(event => event.type === 'session/tasks' && event.tasks.some(task => task.state === 'stopped')))
+  assert.deepEqual([await tasks(), session.outlasting!()], [['stopped'], []])
+  assert.match(await ask('still there?'), /resumed=/)
+  assert.deepEqual(await tasks(), ['stopped'])
 })

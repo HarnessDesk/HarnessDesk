@@ -5,11 +5,11 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
-import type { AgentEvent, BackgroundTask, Session, SubagentItem } from '@harnessdesk/protocol'
+import type { AgentEvent, BackgroundTask, NoticeItem, Session, SubagentItem, Turn } from '@harnessdesk/protocol'
 
 import type { HostOptions } from '../src/index.js'
 import type { FakeRuntime } from './fixtures/fake-runtime.js'
-import { Client, start, stop, until } from './fixtures/harness.js'
+import { Client, halt, start, stop, until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
 /**
@@ -141,4 +141,68 @@ test('nothing that said it runs for ever keeps an agent once its process has gon
   assert.equal(agent.health().state, 'ready')
   assert.equal(await starts(), before + 1)
   await until(() => agent.health().state === 'idle', 5_000, 'the agent that has nothing to do')
+})
+
+/** The lines in the chat about work that stopped, and how its sub-agents ended. */
+const told = (turns: readonly Turn[]) => {
+  const items = turns.flatMap(turn => turn.items)
+  return {
+    lines: items.filter((item): item is NoticeItem => item.type === 'notice').map(item => item.text).filter(text => text.includes(' stopped when ')),
+    helpers: items.filter((item): item is SubagentItem => item.type === 'subagent').map(item => `${item.status} ${item.members[0]?.state}`),
+  }
+}
+
+test('a quit is asked about while a task or a sub-agent goes on, and not once they are over', async t => {
+  const { say, host } = await desk(t)
+  const working = () => [host.workInProgress(), host.workingConversations()]
+  assert.deepEqual(working(), [0, 0])
+  await say('bg npm run dev')
+  assert.deepEqual(working(), [1, 1])
+  await say('deleg spawn')
+  await say('endbg t1')
+  assert.deepEqual(working(), [1, 1])
+  await say('deleg finish')
+  assert.deepEqual(working(), [0, 0])
+})
+
+test('work that goes with an agent that died reads as stopped, until it is cleared', async t => {
+  const { say, tasks, record, client, at, agent, dir } = await desk(t)
+  await say('bg npm run dev')
+  await say('deleg spawn')
+  for (const pid of (await readFile(join(dir, 'spawns.txt'), 'utf8')).split('\n').filter(Boolean).map(Number)) try { process.kill(pid) } catch { /* it had ended */ }
+  await until(() => agent.health().state === 'unavailable' && record().live === null && told(record().session.turns).lines.length > 0)
+  const stopped = [{ label: 'Run npm run dev', state: 'stopped' }]
+  assert.deepEqual(tasks(), stopped)
+  const shown = () => client.events.filter((event): event is Extract<AgentEvent, { type: 'session/tasks' }> => event.type === 'session/tasks').at(-1)?.tasks
+  await until(() => shown()?.[0]?.state === 'stopped', 5_000, 'the window to hear of it')
+  assert.deepEqual(shown()?.map(task => task.stoppable), [false])
+  assert.deepEqual(told(record().session.turns), { lines: ['“Run npm run dev” stopped when Outlives stopped.'], helpers: ['completed stopped'] })
+  await agent.refreshCatalog()
+  await say('hello')
+  const listed = async () => (await client.call('tasks/list', at) as readonly BackgroundTask[]).map(({ label, state }) => ({ label, state }))
+  assert.deepEqual(await listed(), stopped, 'the next process knows nothing of it')
+  await client.call('tasks/clear', at)
+  assert.deepEqual([tasks(), await listed()], [[], []])
+})
+
+test('work that a quit ended reads as stopped after the next start', async t => {
+  const dir = tempDir('hd-outlives-quit-')
+  const agent = () => new AcpRuntime({
+    id: 'outlives', name: 'Outlives', command: process.execPath, args: [PEER], env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_TASKS: '1' },
+  }) as unknown as FakeRuntime
+  const first = await start({ catalogRefreshMs: 0 }, undefined, agent())
+  const client = await Client.connect(first.server)
+  const { id } = await client.call('session/create', { runtime: 'outlives', options: { cwd: dir } }) as Session
+  for (const [index, text] of ['bg npm run dev', 'deleg spawn'].entries()) {
+    await client.call('turn/send', { runtime: 'outlives', sessionId: id, input: [{ type: 'text', text }] })
+    await until(() => client.events.filter(event => event.type === 'turn/completed').length > index)
+  }
+  client.close()
+  await halt(first)
+  const again = await start({ catalogRefreshMs: 0 }, first.stateDir, agent())
+  t.after(() => stop(again))
+  const reader = await Client.connect(again.server)
+  t.after(() => reader.close())
+  const { turns } = await reader.call('session/read', { runtime: 'outlives', sessionId: id }) as Session
+  assert.deepEqual(told(turns), { lines: ['“Run npm run dev” stopped when HarnessDesk quit.'], helpers: ['completed stopped'] })
 })

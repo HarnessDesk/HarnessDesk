@@ -8913,7 +8913,7 @@ turn the host saw start and never end (a crash) reads as cut at the last save,
 and a stopped turn stays stopped. The cut notice offers Continue on the last
 turn, which sends the conversation on as the next message would. The desktop
 asks before a quit that would stop a message being sent, a new chat's first one
-included, or a running turn
+included, a running turn, or a background task or sub-agent that outlasted its turn
 (how many conversations, Quit or Cancel). It says that the first message of a
 new chat will be in the Inbox, when the desk has saved it. It does not ask when a signal
 (SIGTERM, SIGINT) asks to quit, when
@@ -13581,3 +13581,14 @@ Effort, the auto-compact window and the output style belong to the Claude Code p
 - **Not as the last task ends.** That is the moment Claude Code goes back to work to answer the task's report. A new process there would lose the answer.
 - **The new value is shown, and the control says from when.** While it waits its description reads “Holds from your next message.”, which is where a control's description always is. Showing the old one would have looked like a refusal.
 - **A style chosen before the first message was lost.** It counted as applied though nothing had applied it. It now waits like the others.
+
+## Work that ends with its agent reads as stopped — 2026-12-29
+
+When an agent died, or the app quit, a dev server or a test run went from the list as if it had never been there, and a sub-agent's row said “Ended” or, after a quit, “Working” for good.
+
+- **On the list as stopped.** What an agent's process still ran when it was lost stays on the conversation's list, stopped, until **Clear**. The next process knows nothing of it, so the host lays it beside that process's own list (`withCutTasks`).
+- **One line in the chat.** The list is not kept across a quit, so the chat says it: “Run the tests” stopped when HarnessDesk quit, or when its agent stopped. Written before any agent is told of the quit, with the turns it cuts.
+- **A sub-agent reads “Stopped”.** “Ended” stays for one whose conversation was only let go, where nobody can say how it ended.
+- **Claude Code can die alone.** Its process is a child of the bridge, which lives on. A death between turns has no turn to fail, so the bridge ends the tasks and sub-agents of that process when its stream closes. Until then they would have kept the agent busy for ever.
+- **Quit asks about this work too**, with the question it already had. Restart to Update asks the same one.
+- **Limit:** a power cut or a killed app writes no line.

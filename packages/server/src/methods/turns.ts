@@ -5,6 +5,7 @@ import type { AgentSession, HostParams, HostResult, TurnId } from '@harnessdesk/
 import { sendFirst } from '../failed-starts.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { leaveArchiveToSend } from './sessions.js'
+import { withCutTasks } from '../registry.js'
 
 /**
  * A typed answer names a question of the pending card that takes one. The
@@ -235,8 +236,8 @@ export const turnMethods = {
     const runtime = ctx.runtimes.resolve(params)
     const native = await runtime.tasks?.list(makeSessionId(params.sessionId)) ?? []
     await ctx.jobs.readTails(params)
-    const tasks = ctx.jobs.merge(params, ctx.servers.merge(params, native))
     const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
+    const tasks = ctx.jobs.merge(params, ctx.servers.merge(params, record ? withCutTasks(record, native) : native))
     if (record) record.tasks = tasks
     return tasks
   },
@@ -256,6 +257,7 @@ export const turnMethods = {
     await runtime.tasks?.clear?.(makeSessionId(params.sessionId)).catch(() => undefined)
     const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
     if (record) {
+      delete record.cutTasks
       record.tasks = record.tasks.filter((task) => task.state === 'running')
       ctx.push({
         method: 'event',

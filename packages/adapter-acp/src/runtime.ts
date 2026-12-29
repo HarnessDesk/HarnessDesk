@@ -8489,9 +8489,10 @@ class AcpSession implements AgentSession {
    * handle was released, or history was replayed into a fresh one. A
    * background child's row is the agent's live record of it and outlives its
    * turn; with the agent's word gone, a row left open would read as working
-   * for ever. `notFound` is an end nobody can name.
+   * for ever. `notFound` is an end nobody can name; with the agent's exit the
+   * child stopped.
    */
-  #strandDelegations(): void {
+  #strandDelegations(end: 'notFound' | 'stopped' = 'notFound'): void {
     this.#turns = this.#turns.map((turn) => {
       if (!turn.items.some((item) => item.type === 'subagent' && item.status === 'inProgress')) return turn
       const items = turn.items.map((item): AgentItem => {
@@ -8499,7 +8500,7 @@ class AcpSession implements AgentSession {
         const closed: AgentItem = {
           ...item,
           status: 'completed',
-          members: item.members.map((member) => (member.state === 'running' || !member.state ? { ...member, state: 'notFound' } : member)),
+          members: item.members.map((member) => (member.state === 'running' || !member.state ? { ...member, state: end } : member)),
         }
         this.#emit({ type: 'item/completed', sessionId: this.id, turnId: turn.id, item: closed })
         return closed
@@ -8734,7 +8735,7 @@ class AcpSession implements AgentSession {
     this.#next = []
     // Its children went with it, or are no longer this handle's to stop.
     this.#runningDelegations = new Map()
-    this.#strandDelegations()
+    this.#strandDelegations('stopped')
     const turn = this.#currentTurn
     if (turn) this.#failTurn(turn, `${this.#host.agentName} exited mid-turn.`, 'runtimeUnavailable')
     this.#abandonPermissions('The agent exited.')
