@@ -4,6 +4,7 @@ import { called, freer } from './careful-start.js'
 import { HOLD_WAIT_MS, setAndReadBack } from './ceilings/hold.js'
 import { SETTABLE, within } from './client-agents.js'
 import { widening } from './kept-picks.js'
+import { isSwitchPermission } from './switch-permissions.js'
 
 /**
  * A model changed away from the desk never lets the agent do more without asking.
@@ -182,7 +183,8 @@ export class CarefulChanges {
     const held = this.#held.get(String(sessionKey(at.runtime, at.sessionId)))
     if (!held || this.#ended(at, held)) return null
     const live = this.#live(at), now = live ? standing(live) : held.before, left = new Set(loosened(held.before, now).map(option => option.id))
-    const own = (option: ConfigOption): boolean => permits(option) && option.id !== HOST_APPROVALS_OPTION_ID
+    // Every control the file keeps as a permission, and those are more than the ones known by their kind.
+    const own = (option: ConfigOption): boolean => (permits(option) || isSwitchPermission(option)) && option.category !== 'model' && option.id !== 'model' && option.id !== HOST_APPROVALS_OPTION_ID
     return [
       ...now.filter(option => own(option) && !left.has(option.id)),
       ...held.before.filter(option => own(option) && left.has(option.id)),

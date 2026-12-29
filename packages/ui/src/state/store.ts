@@ -6,6 +6,7 @@ import type { ConversationLineage } from '@harnessdesk/protocol'
 import type { Intent } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
+import { commitsLeft, type CommitsLeft } from '../lib/commits-left'
 import { comparisonMergeOf } from '../lib/comparison-merge'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { groupByProject, newSessionRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
@@ -133,6 +134,7 @@ import {
   type RuntimeInboxEntry,
   type Session,
   type Turn,
+  type TurnId,
   type SessionQueue,
   type PersonNotice,
   type SessionId,
@@ -4382,7 +4384,7 @@ export class AppStore {
         applied === 'restarted'
           ? `Key stored. ${name ?? 'The runtime'} restarted with it.`
           : applied === 'busy'
-            ? `Key stored. ${name ?? 'The runtime'} is mid-turn; it picks the key up on its next start.`
+            ? `Key stored. ${name ?? 'The runtime'} is still working; it picks the key up on its next start.`
             : applied === 'deferred'
               ? 'Key stored. It can be picked up the next time the agent starts.'
               : 'Key stored.',
@@ -12510,15 +12512,20 @@ export class AppStore {
     }
   }
 
-  /** A caller recovering the message can keep its failure beside that draft. */
+  /**
+   * A caller recovering the message can keep its failure beside that draft.
+   * `turn` is the one the person saw: once it is over, the words are refused
+   * rather than added to another.
+   */
   async steer(
     input: readonly UserContent[],
     key = this.#snapshot.activeSessionKey,
     onFailure?: (message: string, refused: boolean) => void,
+    turn?: TurnId,
   ): Promise<boolean> {
     if (!key) return false
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/steer', { ...address(key), input }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/steer', { ...address(key), input, ...(turn === undefined ? {} : { turn }) }))
       return true
     } catch (error) {
       // Only a reply from the host confirms a refusal. A dropped connection
@@ -12533,12 +12540,16 @@ export class AppStore {
    * Asks the agent to stop the turn. Says whether the request was accepted —
    * not whether the turn has ended — so a caller holding a Stopping state can
    * give Stop back at once when it was refused; the refusal itself is shown here.
+   * `turn` is the one the person saw: once it is over nothing is stopped, and
+   * the Stop given back is for whatever runs then.
    */
-  async interrupt(key = this.#snapshot.activeSessionKey): Promise<boolean> {
+  async interrupt(key = this.#snapshot.activeSessionKey, turn?: TurnId): Promise<boolean> {
     if (!key) return false
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/interrupt', address(key)))
-      return true
+      const late = await this.#withTranscriptOwner(key, () => this.transport.request('turn/interrupt', { ...address(key), ...(turn === undefined ? {} : { turn }) }))
+      if (!late?.ended) return true
+      this.resultNotice('info', 'That turn had already ended.')
+      return false
     } catch (error) {
       this.resultNotice('warning', describe(error))
       return false
@@ -12622,10 +12633,11 @@ export class AppStore {
     }
   }
 
-  async unqueue(id: string, key = this.#snapshot.activeSessionKey): Promise<void> {
+  /** `rev` is the message as the person saw it (`QueuedMessage.rev`): one changed since stays, and it says so. */
+  async unqueue(id: string, key = this.#snapshot.activeSessionKey, rev?: number): Promise<void> {
     if (!key) return
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/cancel', { ...address(key), id }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/cancel', { ...address(key), id, ...(rev === undefined ? {} : { rev }) }))
     } catch (error) {
       this.resultNotice('warning', describe(error))
     }
@@ -12649,11 +12661,12 @@ export class AppStore {
   /**
    * Sends one waiting message now. Mid-turn the host adds it to the running
    * turn where the runtime can take that, and otherwise stops the turn for it.
+   * `rev` as for `unqueue`: one changed since waits on.
    */
-  async sendQueuedNow(id: string, key = this.#snapshot.activeSessionKey): Promise<void> {
+  async sendQueuedNow(id: string, key = this.#snapshot.activeSessionKey, rev?: number): Promise<void> {
     if (!key) return
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/now', { ...address(key), id }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/now', { ...address(key), id, ...(rev === undefined ? {} : { rev }) }))
     } catch (error) {
       this.resultNotice('warning', describe(error))
     }
@@ -13316,13 +13329,18 @@ export class AppStore {
    * Checks a branch out in a folder. The host refuses on a dirty tree and
    * says so; nothing is stashed on the user's behalf.
    */
-  async checkoutBranch(root: string, branch: string, options: { readonly create?: boolean } = {}): Promise<boolean> {
+  async checkoutBranch(root: string, branch: string, options: { readonly create?: boolean; /** Asks where the press was, instead of the notice, about commits it would leave on no branch. */ readonly onLeft?: (left: CommitsLeft, said: string) => void } = {}): Promise<boolean> {
     try {
       await this.transport.request('git/checkout', { root, branch, ...(options.create ? { create: true } : {}) })
       this.resultNotice('info', options.create ? `Created and switched to ${branch}.` : `Switched to ${branch}.`)
       await this.loadWorkspaces()
       return true
     } catch (error) {
+      const left = options.onLeft ? commitsLeft(error) : null
+      if (left) {
+        options.onLeft?.(left, describe(error))
+        return false
+      }
       this.resultNotice('error', describe(error))
       return false
     }

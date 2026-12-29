@@ -110,7 +110,7 @@ export const submitQuestionAnswer = async (
   const session = store.getSnapshot().sessions.get(key)
   let canQueue = true
   if (steer && (!session || (isBusy(session) && currentTurn(session)?.id === askingTurn))) {
-    if (await store.steer(input, key, (_message, refused) => { canQueue = refused })) return
+    if (await store.steer(input, key, (_message, refused) => { canQueue = refused }, askingTurn)) return
   }
   if (canQueue && await store.queue(input, key)) return
   store.addRecoverableDraft(key, {

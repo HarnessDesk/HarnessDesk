@@ -71,7 +71,8 @@ export const worktreeMethods = {
       assertWorktreeInPlace(params.path)
       const held = await inventory(params.path, { allChanges: true, allIgnored: true })
       const removalBlocked = await worktreeRemovalBlock(params.path, canonicalPath(params.path), ctx.state.directory)
-      return { ...await ctx.worktrees.changes(params.path, held, { toAsk: true }), stateId: held.stateId, removalBlocked }
+      const { commits, commitsUnread, stateId } = held
+      return { ...await ctx.worktrees.changes(params.path, held, { toAsk: true }), ...(commits ? { commits } : {}), ...(commitsUnread === undefined ? {} : { commitsUnread }), stateId, removalBlocked }
     }
     return ctx.worktrees.changes(params.path, undefined, { toAsk: true })
   },

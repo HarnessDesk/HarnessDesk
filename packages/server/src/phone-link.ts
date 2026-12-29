@@ -108,6 +108,8 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/team/changes': 'read',
     'workspace/team/stop': 'run',
     'workspace/session/start': 'run',
+    // What the agent being picked for a new session offers. It starts that agent, so it is Run, as the start itself is.
+    'workspace/agent/models': 'run',
     'workspace/session/send': 'run',
     'workspace/session/continueInCopy': 'run',
     // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).
@@ -328,6 +330,8 @@ const PHONE_DEVICE_METHODS = new Set([
   // A saved Flow is started by a phone the link proved, under that phone's own key: the origin is never the phone's word.
   // Listing them names the device too: whether an assistant may start one is its own permission.
   'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
+  // A Run's page says what the device that asks may do to it.
+  'workspace/team/run/read',
   // A once-only action is remembered under the key of the phone the link proved, never one the phone names.
   'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   // A sign-in belongs to the phone that started it.
@@ -341,7 +345,7 @@ const PHONE_DEVICE_METHODS = new Set([
   'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
-const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
+const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop', 'workspace/team/run/read',
   'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy', 'workspace/session/queue', 'workspace/session/model', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel'])
 const phoneDeviceRef = (device: Device) => ({
@@ -416,7 +420,7 @@ export const phoneActionRefusal = (method: string, params: unknown): string | nu
 }
 
 /** Starts the LAN listener against a running host and hands the window its controls. */
-export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' | 'attachPhoneLink' | 'assistantProjects'> & Partial<Pick<Host, 'accountNames'>>, logger: Logger, options: PhoneLinkOptions): Promise<RunningPhoneLink> {
+export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' | 'attachPhoneLink' | 'assistantProjects'> & Partial<Pick<Host, 'accountNames' | 'earlierAnswer'>>, logger: Logger, options: PhoneLinkOptions): Promise<RunningPhoneLink> {
   const log = logger.child('phone-link')
   let closed = false
   const controls = new Set<Promise<unknown>>()
@@ -515,8 +519,23 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       throw new PhoneCallError(code, browser ? browserRefusalWords(said, host.accountNames?.() ?? []) : said)
     }
   }
+  /**
+   * What a request came to that this device sent while Start work was on, when it asks again with the key after it went
+   * off. Who asks is the device the link proved, whatever the request says. A phone and a browser that reads
+   * conversations are told; an assistant is not, whose requests are kept elsewhere. A request the call would not take
+   * is not looked for. The answer is cut for a browser as that call's always is.
+   */
+  const earlier = async (method: string, params: unknown, device: Device): Promise<{ readonly answer: unknown } | null> => {
+    const kind = kindOf(device)
+    if (closed || options.available?.() === false || !host.earlierAnswer) return null
+    if (kind !== 'phone' && !(kind === 'browser' && readsConversations(device))) return null
+    let asked: unknown
+    try { asked = parseClientMessage({ id: 0, method, params: params ?? {} }).params } catch { return null }
+    const came = await host.earlierAnswer(device.id, device.createdAt, method, asked)
+    return came && kind === 'browser' ? { answer: browserDeskResult(method, came.answer, grantsNow(device), host.accountNames?.()) } : came
+  }
   const service = await PhoneLinkService.start({
-    dir: join(options.home, 'phone-link'), policy: PHONE_POLICY, surfaces: { browser: browserSurface, assistant: ASSISTANT_SURFACE }, call, port: options.port, host: options.host,
+    dir: join(options.home, 'phone-link'), policy: PHONE_POLICY, surfaces: { browser: browserSurface, assistant: ASSISTANT_SURFACE }, call, earlier, port: options.port, host: options.host,
     name: options.name ?? hostname(), includeLoopback: options.includeLoopback, now: options.now,
     log: (message, fields) => log.info(message, fields),
   })

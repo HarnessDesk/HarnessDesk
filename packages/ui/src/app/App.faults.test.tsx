@@ -185,7 +185,7 @@ for (const part of ['composer', 'bars', 'conversation']) it(`keeps the desk’s 
   const stop = [...box.querySelectorAll<HTMLButtonElement>('[data-slot="workbench-main"] button')].filter(one => /^Stop/.test(one.getAttribute('aria-label') ?? one.textContent ?? ''))
   expect(stop).toHaveLength(1)
   await act(async () => stop[0]!.click())
-  expect(interrupt).toHaveBeenCalledWith(KEY)
+  expect(interrupt).toHaveBeenCalledWith(KEY, 't-1')
   await act(async () => [...cards[0]!.querySelectorAll('button')].find(one => one.textContent!.startsWith('Allow'))!.click())
   expect(respond).toHaveBeenCalled()
   broken.parts.clear()

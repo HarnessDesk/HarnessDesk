@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { realpath } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { HOST_APPROVALS_OPTION_ID, runtimeId, sessionId, turnId, itemId, deskContextContent, splitContextContent, type UserContent, type Turn, type ConfigOption } from '@harnessdesk/protocol'
@@ -155,6 +156,32 @@ test('a first send whose acceptance was lost is never automatically sent again',
   await assert.rejects(h.host.call('turn/send', { ...active, input: typed('Try another message') }), /has not confirmed/)
   assert.equal(calls, 1)
   assert.equal((await h.host.call('session/conversation', active))?.segments[1]?.handoff?.state, 'unconfirmed')
+})
+
+test('a first message the disk will not let go keeps the context of the switch for when it does go', async t => {
+  const h = await start()
+  t.after(() => stop(h))
+  const second = new FakeRuntime({ id: runtimeId('second') })
+  h.host.register(second)
+  const runtime = h.runtime.info.id
+  const source = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  await h.host.call('turn/send', { runtime, sessionId: source.id, input: typed('Describe the project layout') })
+  h.runtime.sessions.get(source.id)!.finish('The main package is under src.')
+  const line = await h.host.call('session/switchAgent', { runtime, sessionId: source.id, targetRuntime: second.info.id, attemptId: 'unwritten' })
+  const active = line.segments[1]!, live = second.sessions.get(active.sessionId)!, send = live.send.bind(live)
+  const captured: (readonly UserContent[])[] = []
+  live.send = input => { captured.push(input); return send(input) }
+  const { queuedId } = await h.host.call('turn/queue', { ...active, input: typed('Explain src'), sendAt: Date.now() + 3_600_000 })
+  const database = new DatabaseSync(join(h.stateDir, 'sessions.sqlite'))
+  t.after(() => database.close())
+  const handoff = async () => (await h.host.call('session/conversation', active))?.segments[1]?.handoff?.state
+  const before = await handoff()
+  database.exec('ALTER TABLE paused_replies RENAME TO away')
+  await h.host.call('turn/queue/now', { ...active, id: queuedId! })
+  assert.deepEqual([captured.length, await handoff()], [0, before], 'nothing went, and nothing says it might have')
+  database.exec('ALTER TABLE away RENAME TO paused_replies')
+  await h.host.call('turn/queue/now', { ...active, id: queuedId! })
+  assert.deepEqual([captured.length, splitContextContent(captured[0]!).injections.length, await handoff()], [1, 1, 'sent'])
 })
 
 test('a completed first exchange with a lost acceptance is included in the next switch', async t => {

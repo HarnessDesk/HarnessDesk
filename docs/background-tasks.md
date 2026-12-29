@@ -55,6 +55,8 @@ outcomes here.
 | The output file never appears | After about sixteen seconds the card says *Its output was never found.*, and the runtime stops looking ✓ |
 | Press **Stop** on a running task | The runtime kills it; the card says *Stopped* with an amber alert mark, not *Completed* ✓ |
 | Press Stop on a task that already ended | An info notice says *"That task had already finished."* and the list refreshes — no error ✓ |
+| The agent is about to be started anew by itself, for its models, a new install or a changed key | It waits until nothing runs in the background. A refresh you press says what still runs |
+| The agent dies, or HarnessDesk quits, while a task runs | A line in the conversation says that it stopped. The card says *Stopped* until you clear it; after a quit only the line is left |
 | Press **Clear** | Finished cards are removed. **Running work keeps running** ✓ |
 | Reload the window | Running work is restored from the host's sync state ✓ |
 | Use an agent without the concept and no named servers | The rail draws no Background tasks section at all — never an empty list or "0 running" |

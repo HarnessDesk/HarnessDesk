@@ -35,6 +35,7 @@ import { canonicalPath, pathWithin } from '../path-identity.js'
 import { HomeFileReadError } from '../home-file.js'
 import { StartRefused } from '../phone-work.js'
 import { projectRootsWith } from '../project-repositories.js'
+import { workOutlastsTurn } from '../registry.js'
 import { readKeptTranscriptFile } from '../kept-transcript.js'
 import { OptionUnconfirmed } from '../careful-change.js'
 import { resumeSeatSession } from '../session-resume.js'
@@ -249,10 +250,10 @@ export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: Run
   return removed !== null
 }
 
-/** Whether closing its agent would end something: a turn, a question, a message on its way, a background task. */
+/** Whether closing its agent would end something: a turn, a question, a message on its way, a background task, a sub-agent. */
 const atWork = (ctx: HostContext, runtime: RuntimeId, id: SessionId): boolean => {
   const record = ctx.registry.get(runtime, id)
-  return !!record && (isBusy(record.session) || record.running.size > 0 || record.approvals.size > 0 || ctx.queue.busy(record) || record.tasks.some(task => task.state === 'running'))
+  return !!record && (isBusy(record.session) || record.running.size > 0 || record.approvals.size > 0 || ctx.queue.busy(record) || workOutlastsTurn(record))
 }
 
 /**
