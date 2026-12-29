@@ -1218,6 +1218,12 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
       .map(team => roomGroupRootOf(team, [snapshot.workspace, ...snapshot.workspaces])))].sort().join('\u0000'),
     [snapshot.teams, snapshot.goals, snapshot.workspace, snapshot.workspaces],
   )
+  /* The folders the person added, each a project with or without conversations.
+     A worktree is a checkout of one, and a folder the desk has not measured yet
+     may be another's alias. Only the disk says which of them are still there. */
+  const added = useMemo(() => snapshot.workspaces.filter(workspace => !workspace.requiresOpen && !currentIsWorktree(workspace)
+    && !isChatFolder(workspace.path, snapshot.chatsFolderRoots)), [snapshot.workspaces, snapshot.chatsFolderRoots])
+  const whereabouts = useFolderWhereabouts(added.map(workspace => workspace.path))
   return useMemo(() => {
     const listed = conversationRows([...liveRef.current, ...snapshot.history], snapshot.historyIdentity, snapshot.conversationLineages)
     const historyIdentityKeys = new Set(
@@ -1297,13 +1303,16 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
       emptyAt.set(projectWorkspace?.repo?.root ?? current, list.length)
       list.push({ root: current, name: folderName(current), sessions: [], updatedAt: 0, folders: [current] })
     }
-    // A folder the person opened is a project they added: it keeps its row, with
-    // no conversation in it, until they remove it. A worktree is a checkout of
-    // one, and a folder the desk has not measured yet may be another's alias.
-    if (!searching && !snapshot.listPrefs.agent) for (const workspace of snapshot.workspaces) {
-      const own = projectGroupRootOf(workspace)
-      if (own === null || workspace.requiresOpen || currentIsWorktree(workspace) || isChatFolder(workspace.path, snapshot.chatsFolderRoots)
-        || snapshot.foldersGone.has(workspace.path) || snapshot.foldersGone.has(own) || groupHolding(list, workspace)) continue
+    // An added folder keeps its row, with no conversation in it, until the person
+    // removes it. One the disk no longer has is counted with the other gone ones.
+    const lost: string[] = []
+    if (!searching && !snapshot.listPrefs.agent) for (const workspace of added) {
+      const own = projectGroupRootOf(workspace), found = whereabouts(workspace.path)
+      if (own === null || own === current || !found || groupHolding(list, workspace)) continue
+      if (found.state === 'missing' || snapshot.foldersGone.has(workspace.path) || snapshot.foldersGone.has(own)) {
+        if (!forgotten.has(workspace.path)) lost.push(workspace.path)
+        continue
+      }
       // Two folders of one repository are one project, as they are once it has conversations.
       const repository = workspace.repo?.root ?? own, at = emptyAt.get(repository), row = at === undefined ? undefined : list[at]
       if (at !== undefined && row) {
@@ -1375,8 +1384,8 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
     const noFolder = shown.filter((summary) => isChatFolder(summary.cwd, snapshot.chatsFolderRoots)).sort((a, b) => b.updatedAt - a.updatedAt)
     const chatFolders = [...new Set([...noFolder.map(summary => summary.cwd),
       ...openRoomRoots.split('\u0000').filter(root => root !== '' && isChatFolder(root, snapshot.chatsFolderRoots))])]
-    return { groups, noFolder, chatFolders, hiddenPinned, gone }
-  }, [snapshot.history, snapshot.historyIdentity, snapshot.conversationLineages, snapshot.runtimes, snapshot.goals, snapshot.chatsFolderRoots, liveKey, snapshot.listPrefs.agent, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions, snapshot.listPrefs.sort, snapshot.listPrefs.forgottenFolders, snapshot.foldersGone, snapshot.boundFolderStates, snapshot.workspace, snapshot.unavailableWorkspaceFolder, snapshot.workspaces, roomRoots, openRoomRoots, searching])
+    return { groups, noFolder, chatFolders, hiddenPinned, gone: lost.length ? [...new Set([...gone, ...lost])].sort() : gone }
+  }, [added, whereabouts, snapshot.history, snapshot.historyIdentity, snapshot.conversationLineages, snapshot.runtimes, snapshot.goals, snapshot.chatsFolderRoots, liveKey, snapshot.listPrefs.agent, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions, snapshot.listPrefs.sort, snapshot.listPrefs.forgottenFolders, snapshot.foldersGone, snapshot.boundFolderStates, snapshot.workspace, snapshot.unavailableWorkspaceFolder, snapshot.workspaces, roomRoots, openRoomRoots, searching])
 }
 
 const useTeamKeys = (): ReadonlySet<string> => {

@@ -27,6 +27,7 @@ beforeEach(() => {
   document.body.appendChild(container)
   root = createRoot(container)
   rowsHigh = null
+  missing = []
 })
 
 afterEach(() => {
@@ -49,16 +50,22 @@ const stateWith = (history: readonly SessionSummary[], extra: Partial<AppSnapsho
 }) as unknown as AppSnapshot
 const prefs = (extra: Partial<AppSnapshot['listPrefs']>) => ({ listPrefs: { ...emptySnapshot().listPrefs, ...extra } })
 
+/** Folders the disk no longer has. */
+let missing: readonly string[] = []
 let walked: readonly string[] = []
 const Walk = () => { walked = useConversationOrder(); return null }
 
+let drawn: AppStore
 const draw = async (first: AppSnapshot) => {
   let state = first
   const listeners = new Set<() => void>()
   const store = {
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
-    getSnapshot: () => state, setListPrefs: vi.fn(),
+    getSnapshot: () => state, setListPrefs: vi.fn(), forgetFolders: vi.fn(),
+    transport: { request: async (method: string, params: { paths: readonly string[] }) => method === 'workspace/locate'
+      ? params.paths.map(path => ({ path, state: missing.includes(path) ? 'missing' : 'present', message: '', found: null })) : null },
   } as unknown as AppStore
+  drawn = store
   await act(async () => root.render(<StoreProvider store={store}><LeftColumnBody><SessionTree now={20} /></LeftColumnBody><Walk /></StoreProvider>))
   return (next: AppSnapshot) => act(() => { state = next; listeners.forEach(listener => listener()) })
 }
@@ -139,6 +146,16 @@ it('lists a project with chats once, and no checkout, missing folder or chat fol
   }))
   expect(projects()).toEqual(['/notes', '/shop'])
   expect(line('Other projects')).toBeNull()
+})
+
+it('counts an added folder the disk no longer has among the gone ones, where it can be forgotten', async () => {
+  missing = ['/gone', '/old']
+  await draw(stateWith([chat('note', '/notes'), chat('price', '/shop')], { workspaces: ['/notes', '/gone', '/old', '/big'].map(path => folder(path)), ...prefs({ othersOpen: true }) }))
+  expect(projects()).toEqual(['/notes', '/shop', '/big'])
+  expect(mark('Other projects')).toBe('1 other project')
+  await act(async () => { container.querySelector<HTMLElement>('[data-region="gone-folders"] button[aria-label="2 folders are gone"]')!.click() })
+  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => one.textContent?.includes('Forget 2 folders'))!.click() })
+  expect(drawn.forgetFolders).toHaveBeenCalledWith(['/gone', '/old'])
 })
 
 it('folds no project with chats because of added ones without any', async () => {

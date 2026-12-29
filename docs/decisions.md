@@ -623,8 +623,9 @@ folder has added a project, and **Remove project…** is how it goes.
   shown beside the open one only while there are two projects in all.
 - Two opened folders of one repository are one project, as they are once it has
   conversations.
-- Not listed for this: a worktree, which is a checkout of a project; a folder
-  that is gone; and a folder saved before the desk measured what it opens, which
+- The disk is asked which added folders are still there. One that is gone is no
+  project: it is counted in "3 folders are gone", where it can be forgotten.
+- Not listed for this: a worktree, which is a checkout of a project; and a folder saved before the desk measured what it opens, which
   can be another name of a project that is there. Opening it once lists it.
 
 ---
