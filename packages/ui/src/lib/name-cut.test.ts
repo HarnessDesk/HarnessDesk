@@ -19,10 +19,58 @@ it('shows the part that differs where names start alike, from a whole word', () 
   expect(names.map((name, index) => name.slice(differs[index]))).toEqual(['upright', 'sideways'])
   expect(cut(names[0]!, 30, differs[0])).toBe('Checkout summary on … upright')
   expect(cut(names[1]!, 30, differs[1])).toBe('Checkout summary on … sideways')
-  expect(cut(names[1]!, 12, differs[1])).toBe('… sideways')
   // A long remainder is itself ended at a whole word.
   const long = ['Browser zoom and terminal find in every pane', 'Browser zoom and keyboard shortcuts in every pane']
-  expect(cut(long[0]!, 20, whereNamesDiffer(long)[0])).toBe('… terminal find in…')
+  expect(cut(long[0]!, 20, whereNamesDiffer(long)[0])).toBe('Browser … terminal…')
+})
+
+it('keeps the beginning of a name at every width, so a row still says what it is', () => {
+  const names = [
+    'HarnessDesk worktree removal safety',
+    'HarnessDesk worktree deletion review',
+    'Review of commit 25747c16d and merge it',
+    'Review of commit 9b0e44f21 and merge it',
+  ]
+  const differs = whereNamesDiffer(names)
+  const at = (width: number) => names.map((name, index) => cut(name, width, differs[index]))
+  // While the plain ending shows what differs, it stays.
+  expect(at(32)).toEqual([
+    'HarnessDesk worktree removal…', 'HarnessDesk worktree deletion…',
+    'Review of commit 25747c16d and…', 'Review of commit 9b0e44f21 and…',
+  ])
+  expect(at(25)).toEqual(['HarnessDesk … removal…', 'HarnessDesk … deletion…', 'Review of … 25747c16d…', 'Review of … 9b0e44f21…'])
+  // Not one word of what differs fits whole: it is cut into, rather than leaving two rows that read the same.
+  expect(at(19)).toEqual(['HarnessDesk … remo…', 'HarnessDesk … dele…', 'Review … 25747c16d…', 'Review … 9b0e44f21…'])
+  // Two letters still tell these rows apart.
+  expect(at(17)).toEqual(['HarnessDesk … re…', 'HarnessDesk … de…', 'Review … 25747c1…', 'Review … 9b0e44f…'])
+  // With room for less than that, the name is cut only at its end.
+  expect(at(13)).toEqual(['HarnessDesk…', 'HarnessDesk…', 'Review … 257…', 'Review … 9b0…'])
+  for (let width = 12; width <= 40; width += 1) {
+    for (const [index, drawn] of at(width).entries()) {
+      expect(drawn.startsWith(names[index]!.split(' ')[0]!), `${width}: ${drawn}`).toBe(true)
+      expect([...drawn].length, `${width}: ${drawn}`).toBeLessThanOrEqual(width)
+    }
+  }
+})
+
+it('cuts into the word that differs when it comes right after the only shared one, with nothing left out between', () => {
+  const names = ['HarnessDesk removal safety', 'HarnessDesk deletion review']
+  const differs = whereNamesDiffer(names)
+  expect(cut(names[0]!, 16, differs[0])).toBe('HarnessDesk rem…')
+  expect(cut(names[1]!, 16, differs[1])).toBe('HarnessDesk del…')
+})
+
+it('does not let an article or another short word stand for the beginning', () => {
+  const names = ['The checkout page on a phone held upright', 'The checkout page on a phone held sideways']
+  const differs = whereNamesDiffer(names)
+  expect(cut(names[0]!, 24, differs[0])).toBe('The checkout … upright')
+  expect(cut(names[0]!, 16, differs[0])).toBe('The checkout…')
+})
+
+it('cuts a name no other row resembles only at its end', () => {
+  const names = ['HarnessDesk worktree removal safety', 'Browser zoom and terminal find']
+  expect(whereNamesDiffer(names)).toEqual([0, 0])
+  expect(cut(names[0]!, 25, 0)).toBe('HarnessDesk worktree…')
 })
 
 it('keeps the plain ending while it already tells two names apart', () => {
