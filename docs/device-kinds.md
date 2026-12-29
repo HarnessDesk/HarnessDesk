@@ -216,8 +216,10 @@ is left out, and an answer that cannot be read at all is refused. So:
 - the Lead's memory, rules, settings and money limits are not sent; a plan says
   its rounds. What the desk writes to its Lead when a saved task's time comes
   names those limits, so a browser is sent one line of it, the task's title;
-- a refusal names an account by its agent, as above, whatever the person typed
-  for it and whatever its sign-in is called; every sentence that says why goes
+- a Team that stands still says why (`why` on `workspace/team/run/read`), which
+  the phone's page has in the same words;
+- a refusal and that reason name an account by its agent, as above, whatever the
+  person typed for it and whatever its sign-in is called; every sentence that says why goes
   through one place (`browserRefusalWords`), and one kept with a start is kept
   that way, since the account may be gone when it is read. A name that is one of
   the plain words those sentences are made of says nobody's, and stays;

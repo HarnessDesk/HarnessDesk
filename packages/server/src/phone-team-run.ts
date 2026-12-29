@@ -2,8 +2,8 @@ import type {
   EvidenceRecord, FlowExecution, FlowLanded, FlowPolicy, Intent,
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunPathStep, PhoneRunPlan, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
-import { landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
-import { comparisonMergeOf, runStopper, shownOutcome } from '@harnessdesk/client/views'
+import { endedOnPersonAnswer, landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
+import { comparisonMergeOf, runReasonWords, runStopper, runStory, shownOutcome } from '@harnessdesk/client/views'
 
 import { phoneTeamTitle, scrub, scrubText } from './phone-redact.js'
 
@@ -373,6 +373,8 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const stopper = runStopper(execution.end)
   const stoppedByName = scrub(stopper?.name ?? '', 40)
   const reason = !running || state === 'needs-you' ? scrub(execution.reason ?? '', 240) : ''
+  // What is ready or landed waits for its person or for nobody, and `landing` says so.
+  const why = landing === 'not-ready' ? scrubText(whyItStands(facts) ?? '', WHY_LIMIT) : ''
   const branch = subject.branch ? scrub(subject.branch, 120) : ''
   return {
     run: execution.id, team: execution.goal,
@@ -381,12 +383,30 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     ...(startedByName ? { startedByName } : {}),
     ...(execution.startedAt !== undefined ? { startedAt: execution.startedAt } : {}),
     ...(!running && execution.currentEndedAt ? { endedAt: execution.currentEndedAt } : {}),
-    state, ...(reason ? { reason } : {}),
+    state, ...(reason ? { reason } : {}), ...(why ? { why } : {}),
     ...(stopper ? { stoppedBy: stopper.who, ...(stoppedByName ? { stoppedByName } : {}) } : {}),
     needs, path: pathOf(policy, facts), ...(plan ? { plan } : {}), steps,
     subject: { commit: subject.commit, ...(branch ? { branch } : {}), candidates: subject.candidates },
     checks, reviews, landing, ...(inPlace ? { landedInPlace: true as const } : {}),
   }
+}
+
+const WHY_LIMIT = 600
+/**
+ * Why a Run stands still, in the words the window has for it (`runStory`, `runReasonWords`), or null. A stall, a budget
+ * that ran out, an answer no rule follows, a plugin's step that ended it and a stop somebody else made each have one.
+ * So does a Run that says it is running and waits: for its findings, a checkout, evidence, or a trigger on hold. The
+ * person's own stop has none, `stoppedBy` says it; nor has a step of theirs or a request, whose words are in `needs`.
+ */
+const whyItStands = ({ execution, cards }: PhoneRunFacts): string | null => {
+  const words = (reason: string): string => runReasonWords(reason, execution.document.flow.rules)
+  const story = runStory({ execution, cards, reasonWords: words })
+  if (execution.state !== 'running') return story.state === 'done' ? null
+    : endedOnPersonAnswer(execution) ? `${story.title}. ${story.detail ?? ''}` : story.detail
+  if (story.state === 'needs-you') return story.detail
+  const last = execution.rounds.at(-1)?.state
+  const waits = execution.intake?.heldFor ?? (last === 'waiting-evidence' || last === 'opening' ? execution.reason : null)
+  return waits ? words(waits) : null
 }
 
 /** The light form a Team's item carries in the snapshot: the same derivation, so the list and the page agree. */

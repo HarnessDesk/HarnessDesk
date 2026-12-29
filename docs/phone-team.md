@@ -311,6 +311,23 @@ connection, as it does `startedBy`; no call can say it for itself. The field is
 absent on a Run that is going or ended any other way, and a Run stopped before
 the desk kept this reads `person` or `desk`.
 
+`why` says why a Run stands still, in the window's words, on a line or a few
+and cleaned as other text for a phone is. These have one:
+
+- a stall, whatever caused it, and an answer that could not be handed to its
+  seat;
+- the round limit, or the limit of rounds without progress, reached;
+- an answer no rule of the Flow follows, an agent's or the person's own;
+- a plugin's step that ended the Run: declined, failed or out of time;
+- a stop somebody else made, when they gave a reason;
+- a Run that is still running and waits: for findings to be resolved, for a
+  checkout or a pull request to be put right, for any other evidence, or for a
+  trigger that is on hold.
+
+A Run that is moving, is ready, was merged or is complete has none, nor has one
+the person stopped (`stoppedBy` says so) or one that waits for something listed
+in `needs`, which has its own words.
+
 What a seat asks comes first (`needs`), each with the conversation and the
 request id the phone's existing answer calls take. A Team seat takes allow once
 or deny from a phone, never a grant for the session. A Team that comes to need

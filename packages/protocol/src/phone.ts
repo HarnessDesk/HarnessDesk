@@ -1330,7 +1330,7 @@ export interface BrowserRunNeed {
 /**
  * A Team's latest Flow run as a paired browser reads it (its `workspace/team/run/read`). Built by naming what goes
  * in, as the rows are: the phone's page without the name of whoever started or stopped the Run, without the desk's own
- * sentence for why it stopped or stalled (it can name accounts), and without each need's `session` and `request`, which
+ * sentences for why it stopped or stalled (they can name accounts), and without each need's `session` and `request`, which
  * only the answer calls take and a browser can never make. A field added to the phone's page
  * later reaches no browser unless it is added here.
  */
@@ -1694,6 +1694,11 @@ export interface PhoneTeamRun {
   readonly endedAt?: number
   readonly state: PhoneRunState
   readonly reason?: string
+  /**
+   * Why a Run that stands still does, in the window's words, on one line or a few. A Run that is moving, is ready or
+   * done, was stopped by its person, or waits for what `needs` already says has none. Absent on older desks.
+   */
+  readonly why?: string
   /**
    * Who stopped it, for a Run that was stopped: the person, at the window, a command line or a phone; an assistant
    * working at the desk; the Lead; or the desk itself. Absent for a Run that is going or ended any other way.

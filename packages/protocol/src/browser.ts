@@ -84,7 +84,11 @@ export type BrowserThread = Omit<PhoneWorkThread, 'agent' | 'turns'> & { readonl
 /** One thing a Run waits on its person for, with the conversation it is asked in, where an answer goes. */
 export interface BrowserDeskRunNeed extends BrowserRunNeed { readonly session?: string; readonly request?: string }
 /** `workspace/team/run/read` for a browser that reads conversations. */
-export interface BrowserDeskTeamRun extends BrowserTeamRun { readonly needs: readonly BrowserDeskRunNeed[] }
+export interface BrowserDeskTeamRun extends BrowserTeamRun {
+  readonly needs: readonly BrowserDeskRunNeed[]
+  /** `PhoneTeamRun.why`, with each account called by its agent. */
+  readonly why?: string
+}
 
 export interface BrowserFlowSeat extends Omit<PhoneFlowSeat, 'agent'> { readonly agent?: BrowserAgent }
 /** `workspace/team/preview`: what a start would do. */

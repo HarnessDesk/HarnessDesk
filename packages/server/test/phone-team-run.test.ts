@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { EvidenceRecord, FlowExecution, FlowRoundState, PhoneRunNeed } from '@harnessdesk/protocol'
+import { WAITING_FINDINGS } from '@harnessdesk/protocol'
 import { encodeComparisonMerge } from '@harnessdesk/client/views'
 
 import { assistantResult } from '../src/assistant-device.js'
@@ -892,4 +893,73 @@ test('a step whose answer sent the work back is not reached until it opens again
   assert.deepEqual(run.steps.slice(0, 4).map(step => step.state), ['done', 'done', 'done', 'done'])
   const over = phoneTeamRun({ ...atReferee([]), execution: execution(rounds, { state: 'stopped' }), cards })!
   assert.deepEqual(over.path!.slice(1).map(step => step.state), ['done', 'done', 'done'])
+})
+
+/* Why a Run stands still. Every way one can is a row here; the ones with nothing to say are the next test's. */
+
+/** The Run while its reviewer has the change: written and checked, the review asked for. */
+const atReviewer = (over: Partial<FlowExecution> = {}, last: FlowRoundState['state'] = 'running', cards?: PhoneRunFacts['cards']): PhoneRunFacts => ({
+  ...atReferee([check(A, 0)]),
+  execution: execution([round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed'), round(3, 'reviewer', last, ['seat-reviewer'])], over),
+  cards: cards ?? [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'claimed')],
+})
+const answered = (outcome: string) => [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', outcome)]
+const held = (heldFor: string) => ({ intake: { trigger: 'trigger-1', dispatchHeld: true, heldFor } }) as unknown as Partial<FlowExecution>
+const byAssistant = { kind: 'stopped', by: 'person', via: { via: 'mcp', client: 'Builder@1.0' } } as const
+
+test('a Run that stands still says why, in the words the window uses', () => {
+  for (const [what, facts, why] of [
+    ['stalled', atReviewer({ state: 'stalled', end: { kind: 'stalled' }, reason: 'The Seat for card #3 could not be opened: its model is gone.\nNext: fix what stopped card #3, then choose Run again.' }),
+      'The Seat for card #3 could not be opened: its model is gone.\nNext: fix what stopped card #3, then choose Run again.'],
+    ['stalled, in the words of an older desk', atReviewer({ state: 'stalled', end: { kind: 'stalled' }, reason: 'Rule to-review: Lane lane-1 was retained for review; its checkout and ports were kept.' }),
+      'Its checkout and ports were kept for review.'],
+    ['an answer that could not be handed over', atReviewer({ state: 'stalled', end: { kind: 'stalled' }, keptAnswer: { card: 3 } as unknown as FlowExecution['keptAnswer'], reason: 'Card #3: your answer could not be handed to its Seat. It is kept on this run.' }),
+      'Card #3: your answer could not be handed to its Seat. It is kept on this run.'],
+    ['out of rounds', atReviewer({ state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 7 }, reason: 'The run used its 7 rounds.' }, 'closed'), 'The run used its 7 rounds.'],
+    ['an answer no rule follows', atReviewer({ state: 'settled', end: { kind: 'unrouted', card: 3, outcome: 'blocked' }, reason: '"reviewer card" (#3) answered blocked; no rule continues from it, so this waits for you — to-person did not apply: it needs approve.' }, 'closed', answered('blocked')),
+      'Nothing in Write, check and review follows “blocked”, so Referee was not reached. Run again from the first step, or decide the task yourself on the Board.\nto-person did not apply: it needs approve.'],
+    ['the person’s own answer ended it', { ...atReferee([]), execution: execution(atReferee([]).execution.rounds.map(one => ({ ...one, state: 'closed' as const })), { state: 'settled', end: { kind: 'unrouted', card: 4, outcome: 'dropped' }, reason: '"referee card" (#4) answered dropped; no rule continues from it.' }),
+      cards: [...answered('approve'), card(4, 'referee', 'done', 'dropped')] },
+      'You answered dropped. The Run stopped at your answer on Referee. Wrap the Team, or Run again from the first step.'],
+    ['a plugin’s step ended it', atReviewer({ state: 'stopped', end: { kind: 'job', card: 3, outcome: 'failed' }, reason: 'Job #3 failed.' }, 'closed'), 'Job #3 failed.'],
+    ['an assistant stopped it', atReviewer({ state: 'stopped', end: byAssistant, reason: 'The plan changed.' }, 'closed'), 'The plan changed.'],
+    ['findings wait for a person', atReviewer({ reason: `Rule to-person: ${WAITING_FINDINGS(2)}` }, 'waiting-evidence', answered('approve')), WAITING_FINDINGS(2)],
+    ['a checkout waits for a person', atReviewer({ reason: 'Rule to-review: Waiting for card #1: its checkout has no commit to judge.' }, 'waiting-evidence', answered('approve')),
+      'Card #1: its checkout has no commit to judge. Create a commit in that checkout. If the Run stays waiting, stop it and choose Run again.'],
+    ['its next step waits for evidence', atReviewer({ reason: 'Rule to-person: Waiting for card #3: its review is of an earlier commit.' }, 'waiting-evidence', answered('approve')), 'Waiting for card #3: its review is of an earlier commit.'],
+    ['every trigger is paused', atReviewer(held('Every trigger is paused. Resume triggers to continue.')), 'Every trigger is paused. Resume triggers to continue.'],
+  ] as const) assert.equal(phoneTeamRun(facts)!.why, why, what)
+})
+
+test('a Run that moves, waits with words of its own, is done or was stopped by its person gives no reason', () => {
+  for (const [what, facts] of [
+    ['under way', atReviewer()],
+    ['under way, with a note of the desk’s on it', atReviewer({ reason: 'Waiting for the required checks to run again.' })],
+    ['a seat asks', { ...atReviewer(), asks: [{ kind: 'question', title: 'Reviewer asks', detail: 'Which branch?', session: 'agent-a:s1', request: 'q-1' }] as PhoneRunNeed[] }],
+    ['the person’s step is open', atReferee([])],
+    ['ready', atReferee([check(A, 0), review(A, 'approve')])],
+    ['ready, where the Flow ends on the approval', atReviewer({ state: 'settled', end: { kind: 'unrouted', card: 3, outcome: 'approve' } }, 'closed', answered('approve'))],
+    ['complete', atReviewer({ state: 'settled', end: { kind: 'complete' }, reason: '"reviewer card" (#3) answered approve; this run is complete.' }, 'closed', answered('approve'))],
+    ['the person stopped it', atReviewer({ state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason: 'I changed my mind.' }, 'closed')],
+    ['an assistant stopped it and gave no reason', atReviewer({ state: 'stopped', end: byAssistant, reason: 'An assistant stopped this run.' }, 'closed')],
+  ] as const) {
+    const run = phoneTeamRun(what.startsWith('ready, where') ? { ...facts, records: [check(A, 0), review(A, 'approve')] } : facts)!
+    assert.equal('why' in run, false, `${what}: ${run.why}`)
+  }
+})
+
+test('the reason is cleaned like any other text for a phone, and holds one no longer than it can show', () => {
+  const why = phoneTeamRun(atReviewer({ state: 'stalled', end: { kind: 'stalled' }, reason: `The Seat could not open in /home/jane/work/storefront for dev@example.com twice.\nTOKEN=abc123def456 ${'It was tried again. '.repeat(80)}` }))!.why!
+  assert.ok(why.startsWith('The Seat could not open in … for … twice.\n'), why)
+  for (const kept of ['/home', 'jane', 'example.com', 'abc123']) assert.ok(!why.includes(kept), kept)
+  assert.ok(why.length <= 600)
+})
+
+test('the reason reaches a browser with an account called by its agent, and no assistant', () => {
+  const run = phoneTeamRun(atReviewer({ state: 'stalled', end: { kind: 'stalled' }, reason: 'Agent A Jane work is signed out on this phone, so its Seat stopped 3 times.' }))!
+  const made = browserDeskResult('workspace/team/run/read', run, ['read'], [{ typed: 'Agent A Jane work', agent: 'Agent A' }]) as Record<string, unknown>
+  assert.equal(made['why'], 'Agent A is signed out in this browser, so its Seat stopped 3 times.')
+  assert.equal('reason' in made, false)
+  assert.equal('why' in (browserDeskResult('workspace/team/run/read', { ...run, why: 7 }, ['read']) as object), false, 'a value of another kind is left out')
+  assert.ok(!JSON.stringify(assistantResult('workspace/team/run/read', run, ['read'])).includes('signed out'))
 })

@@ -366,6 +366,9 @@ test('an account’s name is taken out of a sentence whatever it is, and a word 
   assert.equal(said('Jane D… is signed out, and Janet is not.', 'Jane Doe', 'Jane'), 'Agent 1 is signed out, and Janet is not.')
   assert.equal(said('Jane Doe and Jane', 'Jane', 'Jane Doe'), 'Agent 2 and Agent 1', 'the longest that stands there')
   assert.equal(said('a.b (work) said no', 'a.b', '(work)'), 'Agent 1 Agent 2 said no', 'never a pattern')
+  // A name that begins with its agent's own is taken out whole, cut short too; an agent's name an account's begins stays.
+  assert.equal(said('Agent 1 Jane is signed out, and Agent 1 J… too.', 'Agent 1 Jane'), 'Agent 1 is signed out, and Agent 1 too.')
+  assert.equal(said('Agent 1 is signed out.', 'Agent'), 'Agent 1 is signed out.')
   // One with an address or a path in it is looked for as the phone's own scrub leaves it.
   for (const typed of ['Jane Doe dev@example.com', 'Jane Doe /Users/jane/work', 'Jane Doe (dev@example.com)']) assert.equal(said(scrub(`${typed} has no models available.`, 200), typed), 'Agent 1 has no models available.', typed)
   assert.equal(said('… is signed out', 'dev@example.com'), '… is signed out')

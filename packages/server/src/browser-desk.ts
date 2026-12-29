@@ -155,7 +155,8 @@ const deskTeamRun = (page: unknown): BrowserDeskTeamRun => {
   const run = browserTeamRun(page), needs = record(page)?.['needs']
   // The same rows in the same order, each cut on its own: one that cannot be read is in neither.
   const where = (Array.isArray(needs) ? needs : []).flatMap(need => { const kept = browserTeamRun({ ...record(page), needs: [need] }).needs[0]; return kept ? [{ kept, from: record(need)! }] : [] })
-  return { ...run, needs: where.map(({ kept, from }) => {
+  const why = str(record(page)?.['why'])
+  return { ...run, ...(why ? { why } : {}), needs: where.map(({ kept, from }) => {
     const session = str(from['session']), request = str(from['request'])
     return { ...kept, ...(session && request && kept.kind !== 'desk' ? { session, request } : {}) }
   }) }
@@ -386,8 +387,9 @@ const withoutAccounts = (text: string, names: AccountNames): string => {
     let found = 0, by = ''
     // An agent's own name that is there already stays whole: an account's may be the first word of it.
     const given = inside ? undefined : names.find(({ agent }) => text.startsWith(agent, at) && !LETTER.test(text[at + agent.length] ?? ''))?.agent
-    if (given !== undefined) { made += given; at += given.length; continue }
     if (!inside) for (const { name, agent } of spelled) { const length = standsAt(at, name); if (length > found) { found = length; by = agent } }
+    // And the other way round: an account's name that begins with its agent's own goes whole.
+    if (given !== undefined && given.length >= found) { made += given; at += given.length; continue }
     if (found) { made += by; at += found } else { made += text[at]; at++ }
   }
   return made
@@ -397,11 +399,11 @@ const withoutAccounts = (text: string, names: AccountNames): string => {
  * its agent's own name. Every refusal goes through here, one that was answered and one that was thrown.
  */
 export const browserRefusalWords = (text: string, names: AccountNames): string => browserWords(withoutAccounts(text, names))
-/** An answer's own sentences, a refusal's and a preview's, in those words. What agents and people wrote is left alone. */
+/** An answer's own sentences, a refusal's, a preview's and a Run's, in those words. What agents and people wrote is left alone. */
 const inBrowserWords = (made: unknown, names: AccountNames): unknown => {
   const from = record(made)
-  if (!from || (typeof from['problem'] !== 'string' && !Array.isArray(from['notes']))) return made
-  return { ...from, ...(typeof from['problem'] === 'string' ? { problem: browserRefusalWords(from['problem'], names) } : {}), ...(Array.isArray(from['notes']) ? { notes: from['notes'].map(one => typeof one === 'string' ? browserRefusalWords(one, names) : one) } : {}) }
+  if (!from || (typeof from['problem'] !== 'string' && typeof from['why'] !== 'string' && !Array.isArray(from['notes']))) return made
+  return { ...from, ...(typeof from['problem'] === 'string' ? { problem: browserRefusalWords(from['problem'], names) } : {}), ...(typeof from['why'] === 'string' ? { why: browserRefusalWords(from['why'], names) } : {}), ...(Array.isArray(from['notes']) ? { notes: from['notes'].map(one => typeof one === 'string' ? browserRefusalWords(one, names) : one) } : {}) }
 }
 
 /** A browser's answer to a call in its table. One that cannot be read is said to be, never passed on. */
