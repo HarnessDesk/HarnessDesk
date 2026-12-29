@@ -42,6 +42,25 @@ it('leaves a box that crops its picture on purpose out of the overflow findings'
   expect(spillsOf(collect(root, bounds), bounds, root).map(one => one.how)).toEqual(['leaves page'])
 })
 
+it('reads a name cut with its own dots as an ellipsis, and one clipped without them as clipped', () => {
+  const root = document.createElement('div'), name = document.createElement('span')
+  name.dataset['slot'] = 'name-truncate'; name.textContent = 'Checkout summary on small phones'
+  name.style.overflowX = 'hidden'; name.style.overflowY = 'hidden'; name.style.textOverflow = 'clip'
+  root.append(name); document.body.append(root)
+  for (const el of [document.body, root]) vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(bounds)
+  vi.spyOn(name, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 80, 20))
+  Object.defineProperty(name, 'clientWidth', { value: 80 }); Object.defineProperty(name, 'scrollWidth', { value: 200 })
+  const how = () => spillsOf(collect(root, bounds), bounds, root).map(one => one.how)
+  expect(how()).toEqual(['clipped'])
+  name.dataset['cut'] = 'Checkout summary'
+  expect(how()).toEqual(['clipped'])
+  name.dataset['cut'] = 'Checkout summary…'
+  expect(how()).toEqual(['ellipsis'])
+  // Only that component draws its own dots.
+  name.dataset['slot'] = 'text'
+  expect(how()).toEqual(['clipped'])
+})
+
 it('still diagnoses actual painted content spilling outside a semantic image', () => {
   const root = document.createElement('div'), image = document.createElement('span'), paint = document.createElement('span')
   image.setAttribute('role', 'img'); paint.style.background = 'red'; image.append(paint); root.append(image); document.body.append(root)
