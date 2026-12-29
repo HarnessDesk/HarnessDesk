@@ -8,7 +8,9 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
 ## The rules
 
 - **A read is Read. Whatever makes an agent or a process do something is Run.**
-  The link refuses a phone without the tier before the desk reads the request.
+  The link refuses a phone without the tier and does nothing of what it asked.
+  The one thing it may say instead is what the same request came to before
+  (**Asked again after Run went off**, below).
 - **Only what the phone is shown.** A session, a Team, a check, a task and a
   finding are named by the id or name the desk listed, and the desk looks each
   one up. Nothing a phone sends is used as a path or a command.
@@ -27,8 +29,13 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   does one whose outcome is not known: the agent did not confirm it took the
   words, or went away. Only a refusal that is known to have done nothing frees
   its key. A key that is not settled is never forgotten inside its 48 hours,
-  however many came after it; of answered keys the newest 40 a phone are
-  kept. The file never holds the words. A new session and a message carry a key
+  however many came after it. An answered key is kept for two hours whatever
+  came after it, and past that while it is one of the device's newest 40: a
+  device whose answer was lost asks again once it is back, and may have sent
+  many others by then. One device holds at most 500 keys. No person reaches
+  that in two hours, and a device that never stops asking is then refused
+  (`failed`, "Nothing was done") until the oldest have gone. No key is
+  forgotten to make room. The file never holds the words. A new session and a message carry a key
   when the device sends one: a browser always does, a phone from before does not.
   A new session's key is freed by a refusal from before the session was made;
   once one may have been made, the key stays taken and no second is. When a
@@ -39,6 +46,26 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   under a key, the phone is told so (`failed`), and the next use tries again. A
   damaged file is renamed beside itself (`phone-acts.json.damaged-…`), never
   deleted, with one line in the log; the keys that can be read in it still hold.
+- **Asked again after Run went off.** A device whose answer was lost asks again
+  with its key, and the person may have taken Run back in between. A bare
+  `tierNotGranted` would read as "never sent", and the words would go twice
+  later. So before it refuses, the link asks what the desk wrote down
+  (`PhoneWork.earlier`), and the device is told that. It is told only:
+  - what is kept under a key this same device used, since it was let in, for the
+    same call and the same session, project, check or findings. Everything else,
+    another device's key included, is `tierNotGranted` in the same words as ever;
+  - in the answer the call would give again: what it came to, or `keyUsed`,
+    "look before sending again". One that is still under way is waited for a few
+    seconds, and is `keyUsed` after that. One that was refused did nothing and is
+    not kept, so it reads as not allowed;
+  - while it may read, checked again as the answer leaves. The answer says that
+    words went, or the id of a conversation or a Run, and Read shows both. A
+    device that was removed by then is told that in its place.
+
+  Nothing is started or sent, and no key is taken. It holds for a new session, a
+  message, words for a turn, a copy, a check run again and decided findings. A
+  Team's start has its receipt, which is Read. Words for the Lead or its worker
+  are not looked up this way.
 
 ## Actions
 
@@ -96,6 +123,38 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   that exited) stops there: no second seat is handed them, the key stays
   taken, and the phone is told to look before sending again, now and after a
   restart. So is any failure after the words have gone.
+
+## A press that comes too late
+
+What a person presses is for what they saw. By the time it reaches the desk
+the turn may be over and the next one running, or the agent may have stopped
+waiting. The desk compares once more at the last moment before the agent is
+told, and does nothing else in place of what is gone.
+
+- **A turn has a name.** While one runs, `workspace/thread/read` has `turn`.
+  Send it back with `workspace/stop` and `workspace/session/steer`. It is the
+  desk's own name for that turn, not the agent's id for it.
+  - A Stop for a turn that is over answers `{ "ended": true }`. The turn that
+    runs now goes on, what waits is not held, and the browser and the computer
+    stay with the new turn.
+  - Words for a turn that is over are refused as `notRunning` and go into no
+    other turn. The device keeps them, and their key is free.
+  - Without `turn` both do what they did before: they act on what runs.
+- **A waiting reply has a version.** Each one in `queue.replies` has `rev`.
+  Send it back with `workspace/session/queue`, with `now` or `discard` and the
+  `reply`. It is another one after every change to the reply's words, its
+  pictures or its time, also when it says again what it said before. A reply
+  that was changed since is refused as `replyChanged`: it was neither sent nor
+  removed, and the next thread read shows it as it is. `rev` counts the
+  changes and says nothing of what they were. A reply that is gone is no
+  error, as before: it was sent or taken back.
+- **A request that ran out is not answered.** `workspace/approval/decide`
+  answers `{ "expired": true }` when the agent had stopped waiting, before the
+  answer came or while it was on its way. Nothing was allowed and nothing was
+  declined, and the conversation shows no answer. With a reason,
+  `unsentReason` is there too, so the words are kept. A request that somebody
+  answered elsewhere is refused in words, "That request is not waiting any
+  more.", and a question that ran out on the way is refused the same way.
 
 ## Continue in a copy
 

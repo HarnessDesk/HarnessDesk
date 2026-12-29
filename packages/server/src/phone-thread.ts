@@ -8,7 +8,7 @@ import type {
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
 import { codeLines } from './phone-code.js'
-import { commandForApproval, commandTitle, powerShellScript, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
+import { commandForApproval, commandTitle, endAtBlock, powerShellScript, projectPath, scrub, scrubProjectText, scrubStrict, scrubText, scrubTextStrict, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
  * A conversation as a paired phone reads it. Like the rest of what the phone sees it is built field by field and
@@ -37,6 +37,8 @@ const phoneRowId = (parts: readonly (string | number)[]): string =>
   `hd1:${createHash('sha256').update(Buffer.from(JSON.stringify(parts), 'utf16le')).digest('base64url')}`
 
 /** Phone IDs are aliases only: the host matches them against its own pending approvals. */
+/** A choice for telling it from the others: a word with anything hidden in it is only a hidden word, unless it is a link, whose host is shown. */
+const toldApart = (option: string): string => scrubTextStrict(option, 400).replace(/\S*…\S*/g, word => /^https?:\/\//.test(word) ? word : '…')
 // Bind a reply to the precise pending request, including choice order. Raw option ids stay on the desk.
 export const questionCard = (ask: Approval): PhoneQuestionCard | null => {
   if (ask.type !== 'userInput' || !ask.questions.length || ask.questions.length > 16 ||
@@ -46,12 +48,15 @@ export const questionCard = (ask: Approval): PhoneQuestionCard | null => {
     options: q.options.map(o => scrubText([o.label, o.description].filter(Boolean).join(' — '), 400)),
   }))
   if (questions.some((q, i) => !q.prompt || (!q.options.length && !q.typed) || q.options.length > 32 ||
-      q.options.some(o => !o) || new Set(q.options).size !== q.options.length ||
+      q.options.some(o => !o) || new Set(q.options.map(toldApart)).size !== q.options.length ||
       new Set(ask.questions[i]!.options.map(o => o.id)).size !== q.options.length)) return null
   return { id: phoneRowId(['question', String(ask.id), ask.requestedAt, JSON.stringify(ask.questions)]), questions }
 }
 
 export const phoneApprovalId = (raw: string, occurrence = 0): string => phoneRowId(['approval', raw, occurrence])
+
+/** What a phone calls the turn that runs. It names one turn and says nothing of the agent's own id for it. */
+export const phoneTurnId = (raw: string): string => phoneRowId(['running', raw])
 
 /** The most turns of a conversation the phone is sent; the earlier ones stay on the desk. */
 const RECENT_TURNS = 40
@@ -687,7 +692,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     readable = facts.length === 3 && server?.label === 'Server' && tool?.label === 'Tool' && args?.label === 'Arguments' &&
       /^[\w.-]+$/.test(server.value) && /^[\w.-]+$/.test(tool.value) && !!args.value &&
       facts.every(fact => fact.full === undefined) && whole.length <= TOOL_APPROVAL_LIMIT &&
-      !TOOL_LOCAL_PATH.test(whole) && !hasSecret(whole) && scrubText(whole, TOOL_APPROVAL_LIMIT) === whole
+      !TOOL_LOCAL_PATH.test(whole) && !hasSecret(whole) && scrubTextStrict(whole, TOOL_APPROVAL_LIMIT) === whole
     command = readable ? details : 'Review the tool details on the desk.'
     why = readable ? reason : ''
     highRisk = true
@@ -720,14 +725,14 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     title = approval.asks === 'action' ? 'Approve a step' : 'Change what the agent may do'
     // A plugin's step carries its facts — what is uploaded, where — under the sentence, as the desk's card shows them.
     command = approval.asks === 'action' && approval.facts?.length
-      ? scrubText([scrub(approval.summary, 200), ...approval.facts.map(fact => scrub(`${fact.label}: ${fact.value}`, 120))].join('\n'), 600)
+      ? scrubTextStrict([scrubStrict(approval.summary, 200), ...approval.facts.map(fact => scrubStrict(`${fact.label}: ${fact.value}`, 120))].join('\n'), 600)
       : scrub(approval.summary, 300)
     // Every character of a step's values is seen before it is allowed: one the desk's card cut short, or one this
     // card would shorten or hide, is decided on the desk, where the whole of it can be opened.
     if (approval.asks === 'action' && approval.facts?.length) {
       const lines = approval.facts.map(fact => `${fact.label}: ${fact.value}`)
-      const whole = approval.facts.every(fact => fact.full === undefined) && lines.every(line => scrub(line, 120) === line) &&
-        scrubText(lines.join('\n'), 600) === lines.join('\n')
+      const whole = approval.facts.every(fact => fact.full === undefined) && lines.every(line => scrubStrict(line, 120) === line) &&
+        scrubTextStrict(lines.join('\n'), 600) === lines.join('\n')
       if (!whole) {
         readable = false
         command = `${command}\n(cut short: review it on the desk)`
@@ -1086,20 +1091,22 @@ const planStep = (turn: Turn): PhoneWorkStep | null => {
   })
 }
 
-const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, split: SplitText, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string): PhoneWorkTurn | null => {
+const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, split: SplitText, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, project: ThreadInput['projectAnswer']): PhoneWorkTurn | null => {
   // An adapter that peels the desk's envelope off a runtime's history leaves the block in `context`.
   const verified = [...split.injections, ...(item.context ?? [])].filter(block => isLeadMessageSource(block.label) && sent.has(leadMessageKey(chatId, wrapContext(block.label, block.text))))
   const source = verified.length ? [
     ...verified.map(block => leadMessageWords(block.text)),
     split.text,
   ].filter(Boolean).join('\n') : split.text
-  const text = scrubText(source, undefined, noteTruncated)
+  const words = project?.(source, item, true)
+  const text = words?.markdown ?? scrubText(source, undefined, noteTruncated)
+  if (words?.truncated) noteTruncated()
   const attachments = item.content.flatMap((part: UserContent) => {
     if (part.type === 'image') return [scrub(part.name ?? 'Image', 60) || 'Image']
     if (part.type === 'localImage') return [scrub(basename(part.path), 60) || 'Image']
     return []
   })
-  return text === '' && attachments.length === 0 ? null : { type: 'you', id: String(item.id), text, attachments, ...(verified.length === 1 && split.text === '' && attachments.length === 0 ? { lead: { name: scrub(verified[0]!.label.slice(LEAD_MESSAGE_PREFIX.length), 60) } } : {}) }
+  return text === '' && attachments.length === 0 ? null : { type: 'you', id: String(item.id), text, attachments, ...(words?.truncated ? { cut: true } : {}), ...(verified.length === 1 && split.text === '' && attachments.length === 0 ? { lead: { name: scrub(verified[0]!.label.slice(LEAD_MESSAGE_PREFIX.length), 60) } } : {}) }
 }
 
 const noticeRow = (id: string, text: string, noteTruncated: () => void): PhoneWorkTurn => {
@@ -1167,7 +1174,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
         const text = jobs.length ? `${JOB_NOTICE_SOURCE}: ${jobs.join(' · ')}` : JOB_NOTICE_SOURCE
         turns.push(noticeRow(rowId(`job-context:${index}`, position), text, noteTruncated))
       }
-      const you = youOf(item, split, noteTruncated, sent, chatId)
+      const you = youOf(item, split, noteTruncated, sent, chatId, projectAnswer)
       if (you) {
         const id = rowId('you', position)
         turns.push({ ...you, id })
@@ -1189,10 +1196,10 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
       close()
       // The walkthrough's data is Review's to draw; the conversation says the words before it, on the desk and here.
       const text = turn.items.some(isWalkthroughPrompt) ? walkthroughChatText(item.text) || 'The walkthrough is in Review on the computer.' : item.text
-      const answer = projectAnswer?.(text)
+      const answer = projectAnswer?.(text, item)
       const markdown = answer?.markdown ?? scrubText(text, undefined, noteTruncated)
       if (answer?.truncated) noteTruncated()
-      if (markdown !== '') turns.push({ type: 'agent', id: rowId('agent', position), markdown })
+      if (markdown !== '') turns.push({ type: 'agent', id: rowId('agent', position), markdown, ...(answer?.truncated ? { cut: true } : {}) })
       continue
     }
     if (item.type === 'error') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: `Something went wrong: ${phoneError(item.message)}` }); continue }
@@ -1342,19 +1349,38 @@ const fitChanges = (turn: Extract<PhoneWorkTurn, { type: 'changes' }>, budget: n
   return { ...turn, files }
 }
 
+/** A long text as short as every text was before a conversation's were sent whole; anything else as it is. */
+const shortened = (turn: PhoneWorkTurn): PhoneWorkTurn => {
+  if (turn.type === 'you' && turn.text.length > TEXT_LIMIT) return { ...turn, text: endAtBlock(turn.text, TEXT_LIMIT), cut: true }
+  if (turn.type === 'agent' && !turn.notice && turn.markdown.length > TEXT_LIMIT) return { ...turn, markdown: endAtBlock(turn.markdown, TEXT_LIMIT), cut: true }
+  return turn
+}
+
 const boundThread = (thread: PhoneWorkThread, noteTruncated: () => void): PhoneWorkThread => {
+  if (jsonBytes(thread) <= THREAD_BYTES) return thread
+  noteTruncated()
   const shown: PhoneWorkTurn[] = []
   let budget = THREAD_BYTES - jsonBytes({ ...thread, turns: [] })
+  let newest = true
+  // Long texts give way before turns do: the newest is whole, the others are short so that more turns fit, and what room is left makes them whole again.
+  const texts: { readonly at: number; readonly whole: PhoneWorkTurn; readonly more: number }[] = []
   for (const turn of [...thread.turns].reverse()) {
-    const bytes = jsonBytes(turn) + (shown.length ? 1 : 0)
-    if (bytes <= budget) { shown.push(turn); budget -= bytes; continue }
-    noteTruncated()
+    const small = shortened(turn)
+    const short = small !== turn && newest && jsonBytes(turn) + 1 <= budget ? turn : small
+    if (small !== turn) newest = false
+    const bytes = jsonBytes(short) + (shown.length ? 1 : 0)
+    if (bytes <= budget) {
+      if (short !== turn) texts.push({ at: shown.length, whole: turn, more: jsonBytes(turn) - jsonBytes(short) })
+      shown.push(short); budget -= bytes
+      continue
+    }
     if (turn.type === 'changes') {
       const fitted = fitChanges(turn, budget - (shown.length ? 1 : 0))
-      if (fitted) shown.push(fitted)
+      if (fitted) { shown.push(fitted); budget -= jsonBytes(fitted) + 1 }
     }
     break
   }
+  for (const { at, whole, more } of texts) if (more <= budget) { shown[at] = whole; budget -= more }
   return { ...thread, turns: shown.reverse() }
 }
 
@@ -1376,7 +1402,7 @@ export const phoneQueue = (queue: SessionQueue, now: number, seat: boolean): Pho
       named.join(', ') ||
       (split.injections.some(block => isLeadMessageSource(block.label)) ? 'A message from the Lead' : 'Context only')
     return {
-      id: message.id, text,
+      id: message.id, rev: String(message.rev ?? 0), text,
       ...(photos > 0 ? { photos } : {}),
       ...(message.sendAt !== undefined && message.sendAt > now ? { sendAt: message.sendAt } : {}),
       ...(message.state === 'sending' ? { sending: true as const } : {}),
@@ -1394,7 +1420,8 @@ export interface ThreadInput {
   /** The session's waiting messages, already projected (`phoneQueue`). */
   readonly queue?: PhoneWorkQueue
   readonly onMessage?: (row: string, content: readonly UserContent[]) => void
-  readonly projectAnswer?: (text: string) => { markdown: string; truncated: boolean }
+  /** An agent's answer as this reader is sent it, or (`own`) what the person wrote; `item` is the message it is in. Without it both are short, as the Lead reads them. */
+  readonly projectAnswer?: (text: string, item: AgentItem, own?: true) => { readonly markdown: string; readonly truncated: boolean }
   readonly leadControl?: LeadChatControl
   /** The session's permission controls (`phoneSessionPermissions`), already projected. */
   readonly permissions?: readonly PhoneSessionPermission[]
@@ -1403,6 +1430,8 @@ export interface ThreadInput {
   readonly id: string
   readonly session: Session
   readonly running: boolean
+  /** The turn that runs, already named for a phone (`phoneTurnId`). */
+  readonly turn?: string
   /** The project's folder name, as the sessions list says it. */
   readonly project: string | null
   /** The title the sessions list shows, which the desk keeps; the agent's own read may not carry one. */
@@ -1513,6 +1542,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     ...(project ? { project } : {}),
     agent: { name: context.seat, ...(context.agent ? { agent: context.agent } : {}), ...(input.model ? { model: input.model } : {}), ...(context.brand ? { brand: context.brand } : {}) },
     status: input.pending.length > 0 ? 'asksYou' : input.running ? 'running' : 'done',
+    ...(input.turn ? { turn: input.turn } : {}),
     turns: [
       ...turns,
       ...answered.rest,

@@ -49,4 +49,14 @@ export const recommendAcpOptions = (options: readonly ConfigOption[], defaultMod
 export const markAcpOptions = (options: readonly ConfigOption[]): readonly ConfigOption[] => recommendAcpOptions(options, null).map(option =>
   option.id === 'sandbox' && option.type === 'select'
     ? { ...option, choices: option.choices.map(choice => choice.value === 'disabled' && choice.risk === undefined ? { ...choice, risk: 'high' as const } : choice) }
-    : option)
+    : planningMode(option))
+
+/**
+ * A mode list with a planning mode the agent did not name as one, named here for the desk's own decisions: a conversation
+ * left planning may come back planning, and leaving it lets the agent do more. Nothing is drawn from this.
+ */
+const planningMode = (option: ConfigOption): ConfigOption => {
+  if (option.type !== 'select' || option.category !== 'mode' || option.collaboration || !option.choices.some(choice => choice.value === 'plan')) return option
+  const act = option.currentValue !== 'plan' ? option.currentValue : option.choices.find(choice => choice.value !== 'plan')?.value
+  return act === undefined ? option : { ...option, collaboration: { planValue: 'plan', actValue: act } }
+}

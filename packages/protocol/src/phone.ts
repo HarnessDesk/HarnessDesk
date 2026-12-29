@@ -1035,13 +1035,27 @@ export interface PhoneSessionChanges {
 export type PhoneApprovalState = 'pending' | 'allowed' | 'allowedForSession' | 'denied' | 'answered'
 
 export type PhoneWorkTurn =
-  | { readonly type: 'you'; readonly id: string; readonly text: string; readonly attachments: readonly string[]; readonly lead?: { readonly name: string } }
+  | {
+      readonly type: 'you'
+      readonly id: string
+      readonly text: string
+      readonly attachments: readonly string[]
+      readonly lead?: { readonly name: string }
+      /**
+       * The text goes on at the desk: what is here ends at the end of a paragraph, a table or a code block, or at a line
+       * inside a long one, with a code block closed. Left out for a text that is whole, and by a desk older than this
+       * field, which cut at 4,000 characters with an ellipsis.
+       */
+      readonly cut?: true
+    }
   | {
       readonly type: 'agent'
       readonly id: string
       readonly markdown: string
       /** A desk note. Older phones ignore the flag and still show the text. */
       readonly notice?: true
+      /** The answer goes on at the desk, as `cut` says on the person's own words. */
+      readonly cut?: true
     }
   | {
       readonly type: 'work'
@@ -1129,11 +1143,18 @@ export interface PhoneWorkThread {
   readonly project?: string
   readonly agent: PhoneAgentLabel
   readonly status: 'done' | 'running' | 'asksYou'
+  /**
+   * The turn that runs now, by a name of the desk's own: sent back with a Stop or with words for the turn, so that one
+   * that comes too late reaches no other turn. Left out while none runs, and by a desk older than this field.
+   */
+  readonly turn?: string
   readonly turns: readonly PhoneWorkTurn[]
   /**
    * The session's permission controls as the desk's composer shows them under its Permissions chip, with their current
-   * values; the phone changes one through `workspace/session/option`. Left out when the desk holds no option list for
-   * the session (it was never opened since the desk started), and by a desk older than this field.
+   * values; the phone changes one through `workspace/session/option`. Of a session nobody holds open they are what its
+   * next message runs under: what was chosen, not what its agent starts it on. Left out where the desk cannot say (the
+   * agent keeps the session's permission mode itself and has not been asked since the desk started), and by a desk
+   * older than this field.
    */
   readonly permissions?: readonly PhoneSessionPermission[]
   /** What waits to be sent to the session, in order. Left out while nothing waits, and by a desk older than this field. */
@@ -1155,6 +1176,11 @@ export interface PhoneWorkQueue {
 /** One waiting reply: its scrubbed words (or what it carries, when it has none), and when it goes. */
 export interface PhoneQueuedReply {
   readonly id: string
+  /**
+   * Which version of the reply this is: another one after every change to its words, its pictures or its time. Given
+   * back with `workspace/session/queue`, it keeps a press from acting on a reply that was changed meanwhile.
+   */
+  readonly rev?: string
   readonly text: string
   /** Photos riding along. */
   readonly photos?: number
@@ -1356,7 +1382,7 @@ export interface BrowserRunNeed {
 /**
  * A Team's latest Flow run as a paired browser reads it (its `workspace/team/run/read`). Built by naming what goes
  * in, as the rows are: the phone's page without the name of whoever started or stopped the Run, without the desk's own
- * sentence for why it stopped or stalled (it can name accounts), and without each need's `session` and `request`, which
+ * sentences for why it stopped or stalled (they can name accounts), and without each need's `session` and `request`, which
  * only the answer calls take and a browser can never make. A field added to the phone's page
  * later reaches no browser unless it is added here.
  */
@@ -1432,6 +1458,8 @@ export type PhoneActRefusal =
   | 'cannotSteer'
   /** The Lead is managing this conversation. */
   | 'leadHolds'
+  /** The waiting reply was changed since it was shown: nothing was sent and nothing was removed. */
+  | 'replyChanged'
   /** The task under that id is not the one that was listed. */
   | 'taskChanged'
   /** This agent cannot stop that task. */
@@ -1720,6 +1748,26 @@ export interface PhoneTeamRun {
   readonly endedAt?: number
   readonly state: PhoneRunState
   readonly reason?: string
+  /**
+   * Why a Run that stands still does, in the window's words, on one line or a few. A Run that is moving, is ready or
+   * done, was stopped by its person, or waits for what `needs` already says has none. Absent on older desks.
+   */
+  readonly why?: string
+  /**
+   * `workspace/team/stop` stops this Run for the device that asks: it is going or stalled, and the device may run
+   * things here. Absent on older desks.
+   */
+  readonly canStop?: true
+  /**
+   * The device that asks may start this Run's Flow on its task again now, and `again` is what to start: what
+   * `workspace/team/flows` and `workspace/team/preview` take. It is a new Team, looked at before it starts like any
+   * other start; this one stays as it is. Only for a Run that stands still or ended short of its end. Absent when the
+   * Flow was changed or taken away, when a device cannot start it, when the Run was given more than a task, and on older desks.
+   */
+  readonly canRunAgain?: true
+  readonly again?: { readonly project: string; readonly flow: string; readonly task: string }
+  /** Which round it is in and how many it may take, counted as the window counts them. Absent before the first, where no limit is on record, and on older desks. */
+  readonly round?: { readonly now: number; readonly of: number }
   /**
    * Who stopped it, for a Run that was stopped: the person, at the window, a command line or a phone; an assistant
    * working at the desk; the Lead; or the desk itself. Absent for a Run that is going or ended any other way.

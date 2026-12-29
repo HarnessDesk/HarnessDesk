@@ -616,6 +616,10 @@ export interface GitWorktreeInventory {
   readonly ignored: readonly string[]
   readonly changeCount: number
   readonly ignoredCount: number
+  /** The commits only the worktree names, which go with it: each an id and its first line. Absent when there are none. */
+  readonly commits?: readonly string[]
+  /** Why those could not be looked for, as the end of "because …". */
+  readonly commitsUnread?: string
   /** An initialized submodule or another repository was found inside, when discarding a kept worktree looked for one. */
   readonly holdsRepository?: boolean
   readonly stateId: string
@@ -1365,10 +1369,11 @@ export interface HostMethods {
   'workspace/team/receipt': { params: { readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneStartReceipt }
   /**
    * A Team's latest Flow run as a phone reads it (`id` is the Team's): what it needs, its steps, and its checks and
-   * reviews with the commit each was made of. Every state is derived by the host from what it recorded. Read tier.
+   * reviews with the commit each was made of. Every state is derived by the host from what it recorded, and what may be
+   * done to it is said for the paired device the link names. Read tier.
    * A paired browser is answered with less, cut by name: `BrowserTeamRun`.
    */
-  'workspace/team/run/read': { params: { readonly id: string }; result: import('./phone.js').PhoneTeamRun }
+  'workspace/team/run/read': { params: { readonly id: string } & PhoneCaller; result: import('./phone.js').PhoneTeamRun }
   /** The writing seat's change against where it began, in the shape `workspace/session/changes` answers. Read tier. */
   'workspace/team/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
   /**
@@ -1405,20 +1410,26 @@ export interface HostMethods {
   'workspace/session/archive': { params: { readonly id: string; readonly archived: boolean }; result: HostMethods['session/archive']['result'] }
   'workspace/session/pin': { params: { readonly id: string; readonly pinned: boolean }; result: null }
   'workspace/session/delete': { params: { readonly id: string }; result: HostMethods['session/delete']['result'] }
-  'workspace/stop': { params: { readonly id: string }; result: { readonly queued?: boolean } }
+  /**
+   * Stops the turn that runs in a session. `turn` is the one its thread named (`PhoneWorkThread.turn`): when that turn
+   * is over by the time the desk would stop it, nothing is stopped or held and the answer is `ended`.
+   */
+  'workspace/stop': { params: { readonly id: string; readonly turn?: string }; result: { readonly queued?: boolean; readonly ended?: true } }
   /**
    * The replies waiting in a session's queue, the ones its thread lists in `queue`: `continue` releases a held queue
    * (the head goes once nothing runs), `discard` with `reply` takes that one back, and without it throws all of them
    * away. Run tier, as a reply is; `capabilities.queue` says a desk takes it. Answers `{}`; the queue as it now stands
-   * arrives with the next thread read.
+   * arrives with the next thread read. `rev` is the one the reply was listed with: when the reply was changed since,
+   * the answer is `replyChanged` and it is neither sent nor removed.
    */
-  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string } & PhoneCaller; result: Record<string, never> | import('./phone.js').PhoneActProblem }
+  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string; readonly rev?: string } & PhoneCaller; result: Record<string, never> | import('./phone.js').PhoneActProblem }
   /**
    * A phone's later actions on what it is already shown (docs/phone-actions.md). `steer` adds the person's words to
-   * the turn that is running, once per key, and never starts or stops one. `unread` is the opposite of `opened`.
+   * the turn that is running, once per key, and never starts or stops one; with `turn` only to the one the thread
+   * named, refused as `notRunning` when that one is over. `unread` is the opposite of `opened`.
    * `tasks` lists a session's background tasks by name, and `task/stop` stops the one that was listed.
    */
-  'workspace/session/steer': { params: { readonly id: string; readonly text: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneSteerResult }
+  'workspace/session/steer': { params: { readonly id: string; readonly text: string; readonly key: string; readonly turn?: string } & PhoneCaller; result: import('./phone.js').PhoneSteerResult }
   'workspace/session/unread': { params: { readonly id: string }; result: null }
   'workspace/session/tasks': { params: { readonly id: string }; result: import('./phone.js').PhoneTasksResult }
   'workspace/session/task/stop': { params: { readonly id: string; readonly task: string; readonly token: string }; result: import('./phone.js').PhoneTaskStopResult }
@@ -1450,10 +1461,12 @@ export interface HostMethods {
    * person's next message (`declinedWithReason`); `capabilities.denyWithReason` says a desk takes one, and
    * `cancelWithReason` that it takes one where the request can only be turned down by cancelling the turn. `unsentReason`
    * means the refusal went but the reason did not, so the phone keeps the words for the person to send (#2702).
+   * `expired` means the agent had stopped waiting: it was told nothing, so the request was neither allowed nor
+   * declined. A reason that came with that answer went nowhere either, and `unsentReason` is there beside it.
    */
   'workspace/approval/decide': {
     params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string; readonly reason?: string } & PhoneCaller
-    result: { readonly unsentReason?: true }
+    result: { readonly unsentReason?: true; readonly expired?: true }
   }
   /**
    * Wraps one Team a Lead started, once the person has accepted its result and every card is finished or dropped.
@@ -2627,10 +2640,16 @@ export interface HostMethods {
        * `AgentSession.steer`. A window never sets it.
        */
       readonly relayed?: boolean
+      /** The turn the words are for. Refused as `notRunning` when it is over, and never added to another. */
+      readonly turn?: string
     }
     result: null
   }
-  'turn/interrupt': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
+  /**
+   * Stops the turn that runs. `turn` is the one the person saw: when it is over by the time the agent would be told,
+   * nothing is stopped or held, whatever runs now, and the answer is `ended`.
+   */
+  'turn/interrupt': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turn?: string }; result: null | { readonly ended: true } }
 
   /**
    * Holds a message until the running turn ends, then sends it.
@@ -2664,9 +2683,12 @@ export interface HostMethods {
     }
     result: { readonly queuedId: string | null; readonly sent: boolean }
   }
-  /** Drops one waiting message. An id that has already gone is not an error. */
+  /**
+   * Drops one waiting message. An id that has already gone is not an error. With `rev`, only the message as it was
+   * shown: one that was changed since is refused as `replyChanged`, and stays.
+   */
   'turn/queue/cancel': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string }
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string; readonly rev?: number }
     result: null
   }
   /** Replaces one waiting message's content without changing its place in the queue. */
@@ -2702,10 +2724,10 @@ export interface HostMethods {
    * Sends one waiting message now, whatever is running. Idle, it goes first.
    * Mid-turn, a runtime that can be steered takes it into the running turn;
    * one that cannot has its turn stopped, and the message opens the next.
-   * An id that has already gone is not an error.
+   * An id that has already gone is not an error. `rev` as in `turn/queue/cancel`.
    */
   'turn/queue/now': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string }
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string; readonly rev?: number }
     result: null
   }
   /** Throws the whole queue away, or dismisses an unconfirmed send when no reply is due, keeping later replies scheduled. */
@@ -3790,9 +3812,14 @@ export interface HostMethods {
     params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly withBase?: boolean }
     result: readonly { readonly name: string; readonly current: boolean; readonly committedAt: number; readonly aheadOfBase?: number | null }[]
   }
-  /** Checks a branch out (creating it when `create`); refuses on a dirty tree. */
+  /**
+   * Checks a branch out (creating it when `create`); refuses on a dirty tree.
+   * Also refuses, with the code `commitsLeft` and `{ count, at }`, when the
+   * checkout is on no branch and has commits no branch, tag or remote has:
+   * `leave` is that `at`, the person's yes to leaving them.
+   */
   'git/checkout': {
-    params: { readonly root: string; readonly branch: string; readonly create?: boolean }
+    params: { readonly root: string; readonly branch: string; readonly create?: boolean; readonly leave?: string }
     result: { readonly branch: string }
   }
   /** The host's current comparison and the originating conversation's saved explanation. */
@@ -3845,6 +3872,8 @@ export interface HostMethods {
       readonly name: string
       readonly at: string
       readonly checkout?: boolean
+      /** With `checkout`, as in `git/checkout`. */
+      readonly leave?: string
     }
     result: { readonly branch: string }
   }
@@ -3901,8 +3930,8 @@ export interface HostMethods {
     params: { readonly root: string; readonly onto: string }
     result: { readonly summary: string }
   }
-  /** Checks a commit out detached; refuses on a dirty tree. */
-  'git/checkoutCommit': { params: { readonly root: string; readonly sha: string }; result: null }
+  /** Checks a commit out detached; refuses on a dirty tree. `leave` as in `git/checkout`. */
+  'git/checkoutCommit': { params: { readonly root: string; readonly sha: string; readonly leave?: string }; result: null }
   'git/renameBranch': {
     params: { readonly root: string; readonly from: string; readonly to: string }
     result: null
@@ -3936,12 +3965,18 @@ export interface HostMethods {
   'git/cherryPick': { params: { readonly root: string; readonly sha: string }; result: GitMergeOutcome }
   /** Sets the working tree aside, untracked files included. */
   'git/stashSave': { params: { readonly root: string; readonly message?: string }; result: null }
-  /** Applies a stash (`pop` drops it too); on conflict the entry is kept. */
+  /**
+   * Applies a stash (`pop` drops it too); on conflict the entry is kept.
+   * `sha` is the stash that was shown: its place in the list, `ref`, moves
+   * whenever any worktree of the repository makes or drops one. Gone from the
+   * list is a refusal. Without it the place alone counts, as from an older caller.
+   */
   'git/stashApply': {
-    params: { readonly root: string; readonly ref: string; readonly pop?: boolean }
+    params: { readonly root: string; readonly ref: string; readonly sha?: string; readonly pop?: boolean }
     result: GitMergeOutcome
   }
-  'git/stashDrop': { params: { readonly root: string; readonly ref: string }; result: null }
+  /** Drops a stash for good; `sha` as in `git/stashApply`. */
+  'git/stashDrop': { params: { readonly root: string; readonly ref: string; readonly sha?: string }; result: null }
   /** One commit as a mail-format patch, the text `git am` takes. */
   'git/patch': {
     params: { readonly root: string; readonly sha: string }

@@ -20,7 +20,18 @@ import type { PhoneActProblem } from '@harnessdesk/protocol'
  */
 
 const KEPT_MS = 48 * 60 * 60 * 1000
+/**
+ * How long an answered key is kept whatever came after it. A phone whose answer was lost asks again when it is back,
+ * and by then a busy one may have sent many more: a key forgotten by their number would have its action done twice.
+ */
+const ALWAYS_MS = 2 * 60 * 60 * 1000
+/** Of the answered keys older than that, the newest this many of one phone are kept as well. */
 const KEPT_PER_DEVICE = 40
+/**
+ * The most keys one phone may hold. No person sends this many in two hours; a phone that never stops asking would fill
+ * the file. At this number its next new request is refused and nothing is done. No key is forgotten to make room.
+ */
+const HELD_PER_DEVICE = 500
 
 export const NOT_SETTLED = 'This may already have been done. Look before sending it again.'
 
@@ -32,6 +43,8 @@ export class PhoneActUnsettled extends Error {
   constructor() { super(NOT_SETTLED) }
 }
 const NOT_READ = 'The computer cannot read what it keeps of earlier requests, so nothing was sent. Try again in a moment.'
+const TOO_MANY = 'Too many requests came from this device. Nothing was done. Try again later.'
+class TooManyKeys extends Error {}
 const NOT_WRITTEN = 'The computer could not write this request down, so nothing was sent. Try again in a moment.'
 export const KEY_USED_ELSEWHERE = 'That key was already used for something else. Send this again as a new request.'
 
@@ -50,6 +63,9 @@ export const steerRejection = (error: unknown): 'ended' | { readonly refused: st
   return agentRefused(error) ? { refused: why } : null
 }
 
+/** What the desk says for the agent when the turn that words were for is over before they are handed on. */
+export const turnOver = (): Error => new Error('The turn ended before it could take the message.')
+
 /** Whether an error is the agent's own answer to the request, so that it did not do it (see `steerRejection`). */
 export const agentRefused = (error: unknown): boolean => {
   const answered = error as { readonly code?: unknown; readonly rpcCode?: unknown; readonly exitCode?: unknown } | null
@@ -65,6 +81,9 @@ interface Act {
   readonly state: 'pending' | 'done'
   readonly answer?: Record<string, unknown>
 }
+
+/** How long `kept` waits for an action under way. Each look holds one of the places a connection has for its requests. */
+const LOOK_WAITS_MS = 3_000
 
 const problem = (text: string): PhoneActProblem => ({ problem: text, code: 'keyUsed' })
 const isProblem = (answer: unknown): answer is PhoneActProblem =>
@@ -130,13 +149,13 @@ export class PhoneActs {
   #kept(acts: readonly Act[]): Act[] {
     const fresh = acts.filter(act => act.at > this.now() - KEPT_MS)
     const seen = new Map<string, number>()
-    // Newest first per phone, so what is dropped is the oldest answered one. A key that is not settled is never
-    // dropped inside its two days, however many came after it: forgetting it would let its action happen twice.
+    // Newest first per phone, so what is dropped is the oldest answered one, and only once it is two hours old. A key
+    // that is not settled is never dropped inside its two days: forgetting it would let its action happen twice.
     return fresh.slice().reverse().filter(act => {
       if (act.state === 'pending') return true
       const count = (seen.get(act.device) ?? 0) + 1
       seen.set(act.device, count)
-      return count <= KEPT_PER_DEVICE
+      return count <= KEPT_PER_DEVICE || act.at > this.now() - ALWAYS_MS
     }).reverse()
   }
 
@@ -183,8 +202,14 @@ export class PhoneActs {
         return held.state === 'done' && held.answer ? held.answer as T : problem(NOT_SETTLED)
       }
       // Written before the action begins: a desk that stops in the middle still knows the key was taken.
-      try { await this.#save(now => [...now, { device, key, kind, target, at: this.now(), state: 'pending' }], false) } catch {
-        return { problem: NOT_WRITTEN, code: 'failed' }
+      try {
+        await this.#save(now => {
+          // Counted in the write's own turn, so requests that arrive together do not all pass on the same count.
+          if (this.#kept(now).filter(one => one.device === device).length >= HELD_PER_DEVICE) throw new TooManyKeys()
+          return [...now, { device, key, kind, target, at: this.now(), state: 'pending' }]
+        }, false)
+      } catch (error) {
+        return { problem: error instanceof TooManyKeys ? TOO_MANY : NOT_WRITTEN, code: 'failed' }
       }
       const freed = (): Promise<void> => this.#save(now => now.filter(one => !mine(one)), true).catch(() => {})
       let answer: T | PhoneActProblem
@@ -205,6 +230,31 @@ export class PhoneActs {
     })()
     this.#running.set(slot, { kind, target, done })
     try { return await done } finally { this.#running.delete(slot) }
+  }
+
+  /**
+   * What this device's key came to for exactly this `kind` and `target`, as `once` would answer it again, or null when
+   * that is not written down: another device's key, one used for something else, one a refusal freed, one that was
+   * answered before `since`, or a record that cannot be read. It takes no key and does nothing. An action that is still
+   * under way is waited for a few seconds, and then it is what was written down of it that counts. One that goes on
+   * after that was taken and is not settled, also where the disk has not yet taken its key.
+   */
+  async kept(device: string, key: string, kind: string, target: string, since: number): Promise<object | null> {
+    const under = this.#running.get(`${device}\u0000${key}`)
+    if (under && (under.kind !== kind || under.target !== target)) return null
+    let goesOn = false
+    if (under) {
+      let timer: NodeJS.Timeout | undefined
+      const waited = new Promise<void>(resolve => { timer = setTimeout(() => { goesOn = true; resolve() }, LOOK_WAITS_MS) })
+      await Promise.race([under.done.catch(() => {}), waited])
+      clearTimeout(timer)
+    }
+    // A record that is still being read is not waited for a second time.
+    if (!goesOn) try { await this.#load() } catch { return null }
+    const held = this.#kept(this.#acts ?? []).find(one => one.device === device && one.key === key)
+    if (!held && goesOn) return problem(NOT_SETTLED)
+    if (!held || held.kind !== kind || held.target !== target || held.at < since) return null
+    return held.state === 'done' && held.answer ? held.answer : problem(NOT_SETTLED)
   }
 
   /** Waits for what is being written, for a host that is closing. */
