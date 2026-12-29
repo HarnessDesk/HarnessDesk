@@ -57,11 +57,9 @@ for (const [name, end, reads] of [['Quit', quit, 'cut'], ['a crash', running, 'c
   const long = 'The review found nothing that stops the release. '.repeat(6).trim()
   assert.deepEqual(joins([turn('turn-1', [ask('n', 'Expanded words'), answer('b2', long)])], [end('turn-1', [ask('u', '/review'), answer('a2', long)])]), [[`/review | ${long}`, reads, END]], 'known by its long answer')
   assert.deepEqual(joins([turn('turn-1', [ask('n', 'Look at "this"...'), answer('b2', HALF)])], [end('turn-1', [ask('u', 'Look at “this”…'), answer('a2', HALF)])]), [[`Look at “this”… | ${HALF}`, reads, END]], 'told in other words')
-  // The record has as one turn what the desk has as two, or as two what the desk has as one.
+  // The record numbers its turns in its own way.
   assert.deepEqual(joins([turn('turn-1', [ask('n1', 'first'), answer('b1', 'one'), ask('n2', 'go'), answer('b2', HALF)])], [first, end('turn-2', [ask('turn-2-user', 'go'), answer('a2', HALF)])]),
     [[`first | one | go | ${HALF}`, reads, END]], 'last in a turn of the record')
-  assert.deepEqual(joins([turn('turn-1', [ask('n1', 'go'), answer('b1', HALF), ask('n2', 'Continue'), answer('b2', 'All of it.')])], [end('turn-1', [ask('u1', 'go'), answer('a1', HALF)]), turn('turn-2', [ask('u2', 'Continue'), answer('a2', 'All of it.')])]),
-    [[`go | ${HALF}`, reads, END], ['Continue | All of it.', 'completed', null]], 'in the middle of a turn of the record')
   assert.deepEqual(joins([turn('turn-1', [ask('n1', 'go'), command('toolu_1')]), turn('turn-2', [ask('n2', 'and quickly'), answer('b2', HALF)])], [end('turn-1', [ask('u1', 'go'), command('toolu_1'), ask('u2', 'and quickly'), answer('a2', HALF)])]),
     [['go | toolu_1', 'completed', null], [`and quickly | ${HALF}`, reads, END]], 'the last of two turns of the record')
   // An ask that nobody typed: a standing order, and what the agent went back to work for.
@@ -92,7 +90,9 @@ test('the steps an end cut are named with it, and what the record says of an end
 test('a turn the agent went on with is not cut, and one that only has more of the same words is', () => {
   for (const end of [quit, running, stop]) {
     const after = (items: AgentItem[], seen: AgentItem[] = [answer('a1', HALF)]) => joined([turn('turn-1', [ask('n', 'go'), ...items])], [end('turn-1', [ask('u', 'go'), ...seen])])[0]!
-    for (const went of [after([answer('b1', HALF), command('toolu_2'), answer('b2', 'All done.')]), after([answer('b1', HALF), answer('b2', 'And the rest.')]), after([answer('b1', 'All of it.')], [])]) {
+    for (const went of [after([answer('b1', HALF), command('toolu_2'), answer('b2', 'All done.')]), after([answer('b1', HALF), answer('b2', 'And the rest.')]), after([answer('b1', 'All of it.')], []),
+      // The desk saw one letter; what stands after steps it never saw is another answer.
+      after([answer('b1', 'I look first.'), command('toolu_2'), command('toolu_3'), answer('b2', 'It is done.')], [answer('a1', 'I')])]) {
       assert.deepEqual([went.status, went.error, went.completedAt, went.durationMs, went.startedAt], ['completed', undefined, undefined, undefined, T0], 'finished, and not at the time of the cut')
     }
     const reads = end === stop ? 'interrupted' : 'failed'
@@ -100,6 +100,7 @@ test('a turn the agent went on with is not cut, and one that only has more of th
     assert.equal(after([answer('b1', `${HALF}wer.`)]).status, reads)
     assert.equal(after([answer('b1', HALF), command('toolu_2', 'failed')]).status, reads)
     assert.equal(after([answer('b1', HALF), command('toolu_2')]).status, reads)
+    assert.equal(after([command('toolu_2'), answer('b1', `${HALF}wer.`)]).status, reads, 'a step before the words the desk saw')
     assert.equal(after([answer('b1', HALF), answer('b2', 'No response requested.')]).status, reads, 'the line an agent fills an unanswered turn with')
   }
 })
@@ -116,6 +117,28 @@ test('of asks in the same words, the one with the same answer has the ending', (
     [['first | one', 'completed', null], ['Continue | Only there.', 'completed', null], [`Continue | ${HALF}`, 'cut', END]])
 })
 
+const will = 'I’ll continue.'
+for (const [name, later] of [['finished', [command('toolu_2'), answer('b4', 'All done.')]], ['was stopped too', [command('toolu_2', 'failed')]]] as const) test(`the step says which ask was stopped before the words do, where the same ask was typed in a terminal later and ${name}`, () => {
+  const held = [stop('turn-1', [ask('u1', 'go'), answer('a1', 'Half')]), { ...stop('turn-2', [ask('u2', 'Continue'), answer('a2', will), command('toolu_1', 'failed')]), completedAt: END + 7 }]
+  const record = [turn('turn-1', [ask('n1', 'go'), answer('b1', HALF)]), turn('turn-2', [ask('n2', 'Continue'), answer('b2', will), command('toolu_1', 'failed')]), turn('turn-3', [ask('n3', 'Continue'), answer('b3', will), ...later])]
+  assert.deepEqual(joined(record, held).map(one => [one.status, one.completedAt ?? null]), [['interrupted', END], ['interrupted', END + 7], ['completed', null]])
+})
+
+test('where nothing was cut, a card and an end time stay with the step they came after', () => {
+  const card = { id: itemId('card'), type: 'publication', title: 'PR 1' } as unknown as AgentItem
+  const passed = (n: number) => turn(`turn-${n}`, [ask(`n${n}`, 'test'), command(`toolu_${n}`), answer(`b${n}`, 'Passed.')])
+  const turns = joined([turn('turn-1', [ask('n1', 'go'), answer('b1', 'Other words')]), passed(2), passed(3)],
+    [turn('turn-1', [ask('u1', 'go'), answer('a1', 'One')]), turn('turn-2', [ask('u2', 'test'), command('toolu_2'), answer('a2', 'Passed.'), card], { completedAt: END })])
+  assert.deepEqual(turns.map(one => [one.items.some(item => item.type === 'publication'), one.completedAt ?? null]), [[false, null], [true, END], [false, null]])
+})
+
+test('a turn of the record that goes on with a later ask stays as the record has it', () => {
+  for (const end of [quit, running, stop]) {
+    const [one, ...more] = joined([turn('turn-1', [ask('n1', 'go'), answer('b1', HALF), ask('n2', 'Continue'), answer('b2', 'The rest.')])], [end('turn-1', [ask('u1', 'go'), answer('a1', HALF)]), turn('turn-2', [ask('u2', 'Continue'), answer('a2', 'The rest.')])])
+    assert.deepEqual([one!.status, one!.error, one!.completedAt, one!.durationMs, more.length], ['completed', undefined, undefined, undefined, 0])
+  }
+})
+
 test('whatever the two histories are, each cut is told once, on its own ask', () => {
   let seed = 20_261_229
   const next = (n: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor(seed / 65_536) % n }
@@ -129,9 +152,7 @@ test('whatever the two histories are, each cut is told once, on its own ask', ()
     const record: Turn[] = []
     truth.forEach((one, i) => {
       if (lacks === 'record' && next(4) === 0) return
-      const items = [ask(`n${i}`, one.text), answer(`b${i}`, one.reply)], last = record.at(-1)
-      if (last && next(3) === 0) record[record.length - 1] = { ...last, items: [...last.items, ...items] }
-      else record.push(turn(`turn-${record.length + 1}`, items))
+      record.push(turn(`turn-${record.length + 1}`, [ask(`n${i}`, one.text), answer(`b${i}`, one.reply)]))
     })
     if (!record.length || !held.length) continue
     const out = joined(record, held)

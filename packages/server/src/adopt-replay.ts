@@ -437,14 +437,19 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
     return one.first === other.first && (one.first !== '' || one.steps.size === other.steps.size) || sameWork[o]!.has(n)
   }
   const proven = (o: number, n: number) => answered(o, n) && samePictures(ours[o]!.item, theirs[n]!.item)
+  // Where the record has every ask of the desk's, what it has more can be the
+  // same words typed in a terminal, with the same first answer: then a step they
+  // share is the proof, two that each ran others are not one by their words, and
+  // nothing is matched from the end before the steps are compared.
   let start = 0, a = ours.length, b = theirs.length
-  while (start < a && start < b && same(start, start) && proven(start, start)) { join(start, start); start++ }
-  while (a > start && b > start && same(a - 1, b - 1) && proven(a - 1, b - 1)) join(--a, --b)
+  while (start < a && start < b && same(start, start) && proven(start, start) && (!strict || !our[start]!.steps.size || sameWork[start]!.has(start))) { join(start, start); start++ }
+  while (!strict && a > start && b > start && same(a - 1, b - 1) && proven(a - 1, b - 1)) join(--a, --b)
   const width = b - start + 1
   if ((a - start) * (b - start) > PAIR_LIMIT) return strict && { matches: strict, lone: new Set(), named }
   // The longest run of asks both records have, in the same order, and of those the one with most of the same work.
   const longest = new Float64Array((a - start + 1) * width)
-  const worth = (o: number, n: number) => same(o, n) ? PAIR_LIMIT + Number(answered(o, n)) + Number(samePictures(ours[o]!.item, theirs[n]!.item)) : 0
+  const alike = (o: number, n: number) => sameWork[o]!.has(n) ? 3 : Number(answered(o, n) && !(strict && our[o]!.steps.size && their[n]!.steps.size))
+  const worth = (o: number, n: number) => same(o, n) ? PAIR_LIMIT + alike(o, n) + Number(samePictures(ours[o]!.item, theirs[n]!.item)) : 0
   for (let o = a - 1; o >= start; o--) for (let n = b - 1; n >= start; n--) {
     const at = (o - start) * width + n - start, one = worth(o, n)
     longest[at] = Math.max(one && longest[at + width + 1]! + one, longest[at + width]!, longest[at + 1]!)
@@ -511,7 +516,8 @@ const FILLER = /^no response requested\.?$/i
 
 /**
  * Whether the agent went on with a turn after the desk saw it end: its record
- * closes the turn with an answer the desk never saw the start of. Only that is
+ * closes the turn with an answer the desk never saw the start of, or with one
+ * that stands after steps it never saw, however that begins. Only that is
  * proof. The same answer with more words in it, or a step after it, is what the
  * agent still wrote down as it was cut, and a time in the record can be that of
  * the reading.
@@ -519,26 +525,26 @@ const FILLER = /^no response requested\.?$/i
 const wentOn = (told: readonly AgentItem[], seen: readonly AgentItem[]): boolean => {
   const last = told.findLast(item => isStep(item) || (item.type === 'assistantMessage' && item.text.trim() !== '' && !FILLER.test(item.text.trim())))
   if (last?.type !== 'assistantMessage') return false
-  const words = last.text.trim()
-  return !seen.some(item => item.type === 'assistantMessage' && item.text.trim() !== '' && (words.startsWith(item.text.trim()) || item.text.trim().startsWith(words)))
+  const begun = (one: AgentItem): boolean => one.type === 'assistantMessage' && one.text.trim() !== '' &&
+    seen.some(item => item.type === 'assistantMessage' && item.text.trim() !== '' && (one.text.trim().startsWith(item.text.trim()) || item.text.trim().startsWith(one.text.trim())))
+  return !begun(last) || told.slice(told.findIndex(begun), told.indexOf(last)).some(item => isStep(item) && !seen.some(one => one.id === item.id))
 }
 
 /** What starts a piece of work: an ask, or an order. */
 const isOpening = (item: AgentItem): boolean => personKey(item) !== null || isOrder(item)
 
-/** The held turns that did not finish, with the turn of the record each ended in, or `null` where the agent went on with it. */
+/** The held turns that did not finish, with the turn of the record each ended in, or `null` where that turn went on. */
 type Endings = ReadonlyMap<Turn, { readonly turn: number; readonly ending: Partial<Turn> } | null>
 
 /**
  * Where the desk's endings belong in the record (decisions, "A turn the quit
  * cut is recorded as cut"). A turn ended under its last ask, wherever the
  * record has that one: in a turn that starts with another ask, or in the second
- * of two. A record that goes on with the next ask in the same turn is split
- * there, since a turn has one end; `places` then name where each item went.
+ * of two. A turn of the record that goes on with a later ask stays as it is.
  */
-function placeEndings(turns: readonly Turn[], held: Pick<Session, 'turns'>, places: readonly Map<AgentItem, Place>[], savedAt: number | null): { turns: readonly Turn[]; endings: Endings } {
+function placeEndings(turns: readonly Turn[], held: Pick<Session, 'turns'>, places: readonly ReadonlyMap<AgentItem, Place>[], savedAt: number | null): Endings {
   const ends = new Map(held.turns.flatMap(turn => { const ending = isNoticeTurn(turn) ? null : cutOverlay(turn, savedAt, false); return ending ? [[turn, ending] as const] : [] }))
-  if (!ends.size) return { turns, endings: new Map() }
+  if (!ends.size) return new Map()
   const flat = turns.flatMap((turn, t) => turn.items.map((item, i) => ({ item, place: { turn: t, item: i } })))
   const starts: number[] = []
   turns.reduce((n, turn) => { starts.push(n); return n + turn.items.length }, 0)
@@ -557,7 +563,7 @@ function placeEndings(turns: readonly Turn[], held: Pick<Session, 'turns'>, plac
   for (const one of lines) take(one, n => { const { steps, first } = workUnder(rows, n); return [...one.first.steps].some(id => steps.has(id)) || (first !== '' && first === one.first.first) })
   for (const one of lines) take(one, () => true)
   const stepAt = new Map(flat.flatMap(({ item }, n) => isStep(item) ? [[String(item.id), n] as const] : []))
-  const splits = new Map<number, number[]>(), found = new Map<Turn, { at: number; ending: Partial<Turn> } | null>()
+  const endings = new Map<Turn, { turn: number; ending: Partial<Turn> } | null>()
   for (const { turn, at, item } of opened) {
     const ending = ends.get(turn), start = indexOf(item) ?? startOf.get(turn) ?? (isOpening(item) ? undefined : turn.items.map(one => stepAt.get(isStep(one) ? String(one.id) : '')).find(n => n !== undefined))
     if (!ending || start === undefined) continue
@@ -568,36 +574,13 @@ function placeEndings(turns: readonly Turn[], held: Pick<Session, 'turns'>, plac
       const n = isStep(seen) ? stepAt.get(String(seen.id)) : seen.type === 'notice' ? lineAt.get(noticeWords(seen.text))?.find(one => one > end) : undefined
       if (n !== undefined && n > end && n < limit) end = n
     }
-    const t = flat[end]!.place.turn, stop = Math.min(limit, starts[t]! + turns[t]!.items.length), own = turns[t]!
-    if (wentOn(rows.slice(Math.max(start + 1, starts[t]!), stop), turn.items.slice(at + 1))) { found.set(turn, null); continue }
-    if (stop < starts[t]! + own.items.length) { const list = splits.get(t) ?? []; list.push(stop - starts[t]!); splits.set(t, list) }
+    const t = flat[end]!.place.turn, own = turns[t]!, close = starts[t]! + own.items.length
+    if (limit < close || wentOn(rows.slice(Math.max(start + 1, starts[t]!), close), turn.items.slice(at + 1))) { endings.set(turn, null); continue }
     // A failure the agent names, and a turn it says still runs, are its own to tell.
-    else if (own.status === 'inProgress' || (own.status === 'failed' && !isCutOff(own))) continue
-    found.set(turn, { at: end, ending })
+    if (own.status === 'inProgress' || (own.status === 'failed' && !isCutOff(own))) continue
+    endings.set(turn, { turn: t, ending })
   }
-  if (!splits.size) return { turns, endings: new Map([...found].map(([turn, one]) => [turn, one && { turn: flat[one.at]!.place.turn, ending: one.ending }])) }
-  // The part that goes on has the number the desk gave that turn, so it keeps it at the next opening.
-  const heldAt = new Map(held.turns.flatMap(turn => turn.items.flatMap(item => { const n = indexOf(item) ?? (item === turn.items[0] ? startOf.get(turn) : undefined); return n === undefined ? [] : [[n, turn.id] as const] })))
-  const ids = new Set(turns.flatMap(turn => [String(turn.id), ...turn.items.map(item => String(item.id))]))
-  const out: Turn[] = [], moved = new Map<number, Place>()
-  turns.forEach((turn, t) => {
-    const cuts = [0, ...new Set((splits.get(t) ?? []).sort((a, b) => a - b))]
-    cuts.forEach((from, k) => {
-      const to = cuts[k + 1] ?? turn.items.length
-      for (let i = from; i < to; i++) moved.set(starts[t]! + i, { turn: out.length, item: i - from })
-      if (cuts.length === 1) { out.push(turn); return }
-      let id = String(k === 0 ? turn.id : heldAt.get(starts[t]! + from) ?? `${turn.id}-next`)
-      while (k > 0 && ids.has(id)) id = `${id}-desk`
-      ids.add(id)
-      // What the record says of the whole turn is true of its last part, but not how long that took.
-      const { startedAt, durationMs: _duration, ...whole } = turn
-      const items = turn.items.slice(from, to)
-      out.push(to === turn.items.length ? { ...whole, id: id as Turn['id'], items }
-        : { id: id as Turn['id'], ...(turn.model !== undefined ? { model: turn.model } : {}), status: 'completed', items, ...(k === 0 && startedAt !== undefined ? { startedAt } : {}) })
-    })
-  })
-  for (const map of places) for (const [item, place] of map) map.set(item, moved.get(starts[place.turn]! + place.item)!)
-  return { turns: out, endings: new Map([...found].map(([turn, one]) => [turn, one && { turn: moved.get(one.at)!.turn, ending: one.ending }])) }
+  return endings
 }
 
 /** A turn of the record with the desk's ending in place of its own. */
@@ -619,7 +602,8 @@ export function adoptNativeReplay(read: Session, held: Pick<Session, 'turns'>, s
   const paired = pairAsks(replayed, held)
   if (!paired) return null
   const { matches, lone, named } = paired
-  const { turns, endings } = placeEndings(inOwnWords(withSentContext(replayed, matches), matches), held, [matches, named], savedAt)
+  const turns = inOwnWords(withSentContext(replayed, matches), matches)
+  const endings = placeEndings(turns, held, [matches, named], savedAt)
   const readIds = new Set(turns.flatMap(turn => turn.items.map(item => String(item.id))))
   /** An order the agent never got can have the number of an ask: the two are not one row. */
   const askIds = new Set(turns.flatMap(turn => turn.items.flatMap(item => item.type === 'userMessage' ? [String(item.id)] : [])))

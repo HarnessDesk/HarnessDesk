@@ -8937,18 +8937,19 @@ Continue, and was saved so. The join now lays the same ending over the turn, by 
 same rule (`cutOverlay`).
 
 - **It goes where the turn's last ask is**, however that ask was matched: by its
-  words, its step or its answer, or as an order or a report nobody typed. When the
-  record has that turn and the next one as one, it is split there, since a turn has
-  one end.
+  words, its step or its answer, or as an order or a report nobody typed.
+- **Only where that turn of the record holds no later ask**; else it stays as the record has it.
 - **When it ended comes with it**, also where the record names another time, which can
   be that of the reading. A failure the agent names itself stays the agent's.
 - **A turn the agent went on with is not cut.** The proof is an answer at the end of
-  that turn in the record which the desk never saw the start of. More words in the
-  same answer, or a step after it, are what the agent still wrote down as it was cut,
-  and "No response requested." is a line it fills a gap with. A time proves nothing.
+  that turn in the record which the desk never saw the start of, or one after steps
+  it never saw, however that begins. More words in the same answer, or a step after
+  it, are what the agent still wrote down as it was cut, and "No response requested."
+  is a line it fills a gap with. A time proves nothing.
 - **Of asks in the same words, the one with the same work after it is meant**, also
-  where the record has more of them than the desk. "Continue" is said often, and the
-  first one used to be taken.
+  where the record has more of them than the desk. "Continue" is said often, in a
+  terminal too, and often gets the same first words: a step both have outranks them,
+  and two that each ran other steps are not one by their words.
 - **After a crash the turn ended at the last save.** Opening the chat shows such a turn
   as stopped before the record is read, so the host keeps which ones they were for the
   join. A chat that is not joined still reads Stopped after a crash, without a time.
