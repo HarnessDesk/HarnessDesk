@@ -1,8 +1,25 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { expect, type Page } from '@playwright/test'
+
+const PREVIEW = fileURLToPath(new URL('../../packages/ui/src/preview', import.meta.url))
+const DEMO_CHECKOUT = /\/Users\/[^/]+\/code\/HarnessDesk|\/\.(?:codex|claude|harnessdesk)\/worktrees/
+
+/** The preview modules whose source names a demo checkout, by the path the dev server gives them. */
+const demoCheckoutModules = (): ReadonlySet<string> => new Set(readdirSync(PREVIEW, { recursive: true, encoding: 'utf8' })
+  .filter(file => /\.tsx?$/.test(file) && DEMO_CHECKOUT.test(readFileSync(join(PREVIEW, file), 'utf8')))
+  .map(file => `/src/preview/${file.split('\\').join('/')}`))
 
 /** Real controls on the synthetic preview store, including pointer/keyboard restore paths. */
 export async function mountFocusFixture(page: Page) {
-  await page.route('**/src/preview/**', async route => {
+  // Only the fixtures that name a demo checkout are fetched again. Each fetch
+  // is a connection of its own, and the preview has more modules than macOS
+  // lets wait for one server (128): with three browsers opening it at once,
+  // fetching all of them had most reset.
+  const demo = demoCheckoutModules()
+  await page.route(url => demo.has(url.pathname), async route => {
     const response = await route.fetch()
     // Synthetic fixtures use a demo checkout, including in hover titles. A
     // module's own `/@fs/` imports keep the real path, or they would 404 in a
