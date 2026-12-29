@@ -789,7 +789,10 @@ known to be done, and Teams with Seats in those states stay in view,
 even when that takes more than five rows. A worktree keeps one conversation in
 view: the one it was made for, or those that came to it later once that one is archived. Its
 work is done when its last turn left nothing uncommitted and the branch it was made from
-has its commits; a squash merge is not seen as done, so that conversation stays. Whether the branch
+has its commits; a squash merge is not seen as done, so that conversation stays. Where no base was
+named, that branch is the one the project has checked out, or its default branch if only that one has
+the commits. Worktrees from before an update that began to keep this are looked at once, after the
+start and one after another. Whether the branch
 has them is asked again when the window comes back to the front and when **Show more** opens the
 open project's list. **Show more** expands the whole list
 and **Show less** folds it again; one row left over is shown instead of **Show more**.

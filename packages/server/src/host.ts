@@ -4526,6 +4526,9 @@ export class Host {
     this.#startIdleReaper()
     this.onDispose(() => this.#closeLead())
     await this.#features.initialize()
+    // Behind everything else, so that no start waits for git.
+    void this.#listedWorktrees.lookAtOlder(() => this.#disposed).catch((error: unknown) =>
+      this.#logger.warn('the worktrees from before this version could not be looked at', { error: describeError(error) }))
   }
 
   /**

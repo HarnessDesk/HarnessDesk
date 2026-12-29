@@ -46,7 +46,8 @@ const sharing = <T>(work: (key: string) => Promise<T>): ((key: string) => Promis
  *
  * It also keeps what is known of the work in each, for the list of
  * conversations: done when its last turn left nothing uncommitted and the
- * branch it was made from has its commits. Anything else is not known to be
+ * branch it was made from has its commits. Where no base was named, that is the
+ * branch the project has checked out, or its default one. Anything else is not known to be
  * done, a squash merge included. No listing looks inside a worktree or compares
  * contents: a worktree is asked for uncommitted files once, when a turn in it
  * ends. The host's own callers read the plain list.
@@ -106,14 +107,54 @@ export class WorktreesWithChats extends Worktrees {
     this.index.setWorktreeWork(path, { clean: null, done: false })
   }
 
-  async turnEnded({ path, branch, root }: Pick<SessionWorktreeRecord, 'path' | 'branch' | 'root'>): Promise<void> {
+  async turnEnded(tree: Pick<SessionWorktreeRecord, 'path' | 'branch' | 'root'>): Promise<void> {
+    const seen = await this.#look(tree)
+    if (!seen) return
+    this.index.setWorktreeWork(tree.path, { from: seen.from, clean: seen.files === '' ? seen.head : null })
+    await this.settled(tree.root)
+  }
+
+  /** Where a worktree stands: null when a turn began in it meanwhile. */
+  async #look({ path, branch, root }: Pick<SessionWorktreeRecord, 'path' | 'branch' | 'root'>): Promise<{ head: string | null; files: string | null; from: string | null } | null> {
     const turn = this.#turns.get(path)
     const head = await git(path, 'rev-parse', '--verify', 'HEAD').catch(() => null)
     const files = head && await git(path, 'status', '--porcelain', '--untracked-files=normal').catch(() => null)
-    const from = this.index.worktreeWork(path).from ?? (branch && await startBranchOf(root, branch).catch(() => null))
-    if (this.#turns.get(path) !== turn) return
-    this.index.setWorktreeWork(path, { from, clean: files === '' ? head : null })
-    await this.settled(root)
+    const from = this.index.worktreeWork(path).from ?? (branch && head ? await startBranchOf(root, branch).catch(() => null) ?? await this.#likelyStart(root, branch, head) : null)
+    return this.#turns.get(path) === turn ? { head, files, from } : null
+  }
+
+  /**
+   * Where a worktree with no recorded start came from: nobody named a base, so
+   * it was cut from the branch the project had checked out. That can be another
+   * one by now, so the default branch is taken where only it has the commits.
+   */
+  async #likelyStart(root: string, branch: string, head: string): Promise<string | null> {
+    const [open, usual] = await Promise.all(['HEAD', 'refs/remotes/origin/HEAD'].map(ref => git(root, 'symbolic-ref', '--quiet', '--short', ref).catch(() => '')))
+    const names = [...new Set([open!, usual!.replace(/^origin\//, '')])].filter(name => name && name !== branch)
+    for (const name of names) if (await git(root, 'merge-base', '--is-ancestor', head, `refs/heads/${name}`).then(() => true, () => false)) return name
+    return names[0] ?? null
+  }
+
+  /**
+   * Worktrees from before any of this was kept have nothing on record, and
+   * their conversations would stay in view for good. Each is looked at once,
+   * one after another, so that nobody waits for it. What git cannot tell is not
+   * written down: that conversation stays, and the next start asks again.
+   */
+  async lookAtOlder(stopped: () => boolean): Promise<void> {
+    const unseen = this.index.worktreesUnseen()
+    for (const root of new Set(unseen.map(tree => tree.root))) {
+      for (const tree of unseen.filter(one => one.root === root)) {
+        if (stopped()) return
+        // A turn began in it since the start: its end is what looks.
+        if (this.#turns.has(tree.path)) continue
+        const seen = await this.#look(tree)
+        if (stopped()) return
+        if (seen && seen.files !== null) this.index.setWorktreeWork(tree.path, { from: seen.from, clean: seen.files === '' ? seen.head : null })
+      }
+      if (stopped()) return
+      await this.settled(root)
+    }
   }
 
   /** Asks which of a repository's worktrees are merged, and keeps the answer. No answer leaves what was known. */

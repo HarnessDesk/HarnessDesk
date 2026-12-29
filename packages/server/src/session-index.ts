@@ -1165,6 +1165,14 @@ export class SessionIndex {
     return this.#db.prepare(`SELECT DISTINCT path,branch FROM session_worktrees WHERE root=? AND state='present'`).all(root) as unknown as Pick<SessionWorktreeRecord, 'path' | 'branch'>[]
   }
 
+  /** The worktrees of conversations still listed whose start is not on record: most are from before any of it was kept. */
+  worktreesUnseen(): readonly Pick<SessionWorktreeRecord, 'path' | 'branch' | 'root'>[] {
+    const rows = this.#db.prepare(`SELECT w.path,w.branch,w.root FROM session_worktrees w JOIN sessions s USING(runtime,id)
+      WHERE w.state='present' AND s.removed_at IS NULL AND COALESCE(s.archived,0)=0 GROUP BY w.path ORDER BY MAX(s.updated_at) DESC`)
+      .all() as unknown as Pick<SessionWorktreeRecord, 'path' | 'branch' | 'root'>[]
+    return rows.filter(row => !this.worktreeWork(row.path).from)
+  }
+
   worktreeWork(path: string): WorktreeWork {
     const value = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(`worktree-work:${worktreePathKey(path)}`)?.['value']
     return typeof value === 'string' ? JSON.parse(value) as WorktreeWork : { from: null, clean: null, done: false }
