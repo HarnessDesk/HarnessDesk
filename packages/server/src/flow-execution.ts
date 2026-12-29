@@ -77,7 +77,7 @@ import {
 } from './flow-evidence.js'
 import { decideLoop, FINDINGS_PAUSE, QUESTION_STOP, roundLimit } from './findings/rounds.js'
 import { ensureDirectory, syncDirectory } from './directory-sync.js'
-import { strayedAdvice, type Strayed } from './card-commit.js'
+import { strayedAdvice, type Named, type Strayed } from './card-commit.js'
 import { handedCheckout, writes } from './flow-handed.js'
 import { INDEPENDENT_PROVIDER, independentProviderReason, type FlowIndependenceRuntimes } from './flow-provider.js'
 import { mayCommit, resolveCheckGuard, reviewsIn } from './flow-policy.js'
@@ -153,7 +153,7 @@ export type StoredFlowExecution = FlowExecution & {
   /** Each card refused or stopped because its Seat was on another branch, with the commits its own branch lacked then: it is not finished without them. */
   lacked?: Readonly<Record<string, readonly string[]>>
   /** Those of them that another branch had then: the card is let off one only when it was on a branch and nothing has it any more. */
-  lackedNamed?: Readonly<Record<string, readonly string[]>>
+  lackedNamed?: Readonly<Record<string, readonly Named[]>>
 }
 
 interface PersonAddition { readonly round: number; readonly text: string }
@@ -585,7 +585,7 @@ export interface FlowExecutionPort {
    * Why a Seat's folder is not the checkout and branch the desk recorded for it, with what puts it right; null when it is.
    * `left` are commits that branch lacked before: it is not right without them. `named` are those another branch had then.
    */
-  strayed?(seat: SeatRecord, left?: readonly string[], named?: readonly string[]): Promise<Strayed | null>
+  strayed?(seat: SeatRecord, left?: readonly string[], named?: readonly Named[]): Promise<Strayed | null>
   /**
    * Runs a flow's check command through the bounded runner, and records its
    * result as that card's check evidence, awaited before this resolves — a
@@ -1099,10 +1099,11 @@ const unheldAnswer = (card: number): string => `Card #${card} has no Seat left t
 /** How the stop on a worktree that is not where its card's commits go ends: what a commit or a finish there afterwards answers. */
 const GO_ON = 'Then open its conversation and tell it to go on: the Run goes on from this card.'
 const uncommittedWork = (files: number): string => `${files} file${files === 1 ? '' : 's'} from its work ${files === 1 ? 'is' : 'are'} not committed`
-const strayedStall = (card: number, { why, back }: Strayed, files: number): string =>
-  `Card #${card} is waiting for you: ${why}. ${files > 0 ? `${uncommittedWork(files)}. ` : ''}${back}. ${GO_ON}`
+const strayedStart = (card: number, why = ''): string => `Card #${card} is waiting for you: ${why && `${why}. `}`
+const strayedStall = (card: number, { why, back, instead }: Strayed, files: number): string =>
+  `${strayedStart(card, why)}${files > 0 ? `${uncommittedWork(files)}. ` : ''}${back}. ${instead ? `${instead}. ` : ''}${GO_ON}`
 const stoppedStrayed = (run: StoredFlowExecution, card: number): boolean =>
-  run.state === 'stalled' && !!run.reason?.startsWith(`Card #${card} is waiting for you: `) && run.reason.endsWith(GO_ON)
+  run.state === 'stalled' && !!run.reason?.startsWith(strayedStart(card)) && run.reason.endsWith(GO_ON)
 /**
  * The Run with what a card refused for its branch leaves on it: the commits that branch lacks, and a stop on it that says what is so
  * now. `told`: the Run stops on those words, so commits that somebody threw away hold the card no longer.
@@ -1110,10 +1111,11 @@ const stoppedStrayed = (run: StoredFlowExecution, card: number): boolean =>
 const withStrayed = (run: StoredFlowExecution, card: number, strayed: Strayed, files: number, told = false): StoredFlowExecution => {
   const had = run.lacked?.[card], lacks = told && strayed.gone ? [] : [...new Set([...had ?? [], ...strayed.lacks])]
   const named = run.lackedNamed?.[card] ?? []
+  const more = (strayed.named ?? []).filter((one) => !named.some(({ commit, branch }) => commit === one.commit && branch === one.branch))
   return {
     ...run,
     ...(lacks.length !== had?.length ? { lacked: { ...run.lacked, [card]: lacks } } : {}),
-    ...(strayed.named && !named.includes(strayed.named) ? { lackedNamed: { ...run.lackedNamed, [card]: [...named, strayed.named] } } : {}),
+    ...(more.length > 0 ? { lackedNamed: { ...run.lackedNamed, [card]: [...named, ...more] } } : {}),
     ...(stoppedStrayed(run, card) ? { reason: strayedStall(card, strayed, files) } : {}),
   }
 }
@@ -2646,16 +2648,17 @@ export class FlowExecutions {
     const { seat } = this.#seatForCard(run, card)
     if (!seat) return null
     const added = await this.#uncommittedOf(goal, card, seat, before)
-    if (added === null) return null
     const key = `${goal}#${card}`
     // commit_work would refuse these files: the same answer here, never each tool naming the other. With none, a card that was
     // refused for its branch is still held to the commits its own branch lacks.
-    const lacked = added.length === 0 ? this.#get(run.id).lacked?.[card] : []
-    const strayed = lacked ? await this.#port.strayed?.(seat, lacked, this.#get(run.id).lackedNamed?.[card]) ?? null : null
-    if (strayed && added.length + strayed.lacks.length > 0) {
-      await this.#keepStrayed(run.id, card, strayed, added.length)
-      return `Refused: ${strayed.why}, so #${card} is not finished${added.length > 0 ? `: ${uncommittedWork(added.length)}` : ''}. ${strayedAdvice(strayed)}`
+    // Files that could not be compared refuse nothing, and let no such commit go either.
+    const files = added?.length ?? 0, lacked = files === 0 ? this.#get(run.id).lacked?.[card] : []
+    const strayed = lacked && (added || lacked.length > 0) ? await this.#port.strayed?.(seat, lacked, this.#get(run.id).lackedNamed?.[card]) ?? null : null
+    if (strayed && files + strayed.lacks.length > 0) {
+      await this.#keepStrayed(run.id, card, strayed, files)
+      return `Refused: ${strayed.why}, so #${card} is not finished${files > 0 ? `: ${uncommittedWork(files)}` : ''}. ${strayedAdvice(strayed)}`
     }
+    if (added === null) return null
     if (added.length === 0) {
       this.#uncommitted.delete(key)
       this.#strayed.delete(key)

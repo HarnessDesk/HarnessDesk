@@ -3044,13 +3044,24 @@ keeps the name it was made with, for good.
   the next card opened without the work. The Run keeps which commits the branch
   lacked, and `complete_claim` refuses until they are there, also after a restart. A
   person can still finish the card by hand.
-- **Commits somebody threw away hold it once.** With their branch deleted on purpose the
-  card could never be finished. They count as thrown away only when another branch had
-  them at the refusal and now no ref, no stash and no worktree has any of them: a history
-  that names one does not count. Commits made on no branch are nowhere as soon as the
-  worktree goes back, which throws nothing away, so they are held until they are there. So
-  are all of them where Git does not answer. The finish is still refused, for the whole of that
-  turn, and when it ends the Run stops and says how many will not be part of the result,
+- **Git not answering is never "nothing is missing".** A commit Git cannot read, because it
+  was pruned, the folder was cloned again or Git took too long, used to count as there, and
+  the card was finished without it in silence. It is held like a missing one, and the words
+  say that Git could not read it. A merge cannot bring back what is not there, so a stop
+  over missing commits also names the other way out: Mark done on the card.
+- **Commits somebody threw away hold it once.** With their branch deleted
+  on purpose the card could never be finished. They count as thrown away only when the
+  branch that had them at the refusal is gone, under that name and any it was renamed to, and
+  no ref, no stash and no worktree has any of them: a history that names one does not count,
+  nor does a commit put in another's place with `git replace`. Commits made on no branch are
+  nowhere as soon as the worktree goes back, which throws nothing away, so they are held
+  until they are there. So are all of them where Git does not answer.
+- **A branch that still stands is asked for as it is now.** One that was amended or rebased no
+  longer has the commits from the refusal, and nobody threw them away. What it has now is
+  asked for, never the version from before, and once that is there the card is free. A commit
+  taken back on it, with nothing in its place, is asked for as before.
+- **The person hears of it before the card goes.** The finish is still refused, for the whole of
+  that turn, and when it ends the Run stops and says how many will not be part of the result,
   with the command that brings them back. Only from that stop on do they hold nothing, so
   an agent cannot delete a branch and finish without the person hearing of it.
 - **The same Run then goes on.** The next commit on the right branch, or a finish with

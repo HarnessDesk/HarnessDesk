@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
 import { flowStepOf, placeCard } from '@harnessdesk/protocol'
@@ -214,6 +214,29 @@ test('an agent that goes away in a turn after its worktree was put right does no
   await settled(async () => !(run().reason ?? '').includes('it is on elsewhere'), 'the stop is looked at again')
 })
 
+/** A card refused for its branch, with a commit made there by hand; stopped for it, and its worktree back where it belongs. */
+const leftBehind = async (t: TestContext, stopped = true) => {
+  const desk = await openDesk(t)
+  const team = await desk.team()
+  const { lane, branch, handed, endTurn, commit, finish, run, tell } = team
+  await handed()
+  await git(lane, 'switch', '-q', '-c', 'elsewhere')
+  await writeFile(join(lane, 'one.md'), '1\n')
+  assert.match(await commit('Part one'), /^Refused: /)
+  await git(lane, 'add', '.')
+  await git(lane, 'commit', '-q', '-m', 'Part one')
+  const made = await git(lane, 'rev-parse', 'HEAD')
+  assert.match(await finish(), /^Refused: /)
+  if (stopped) {
+    endTurn()
+    await settled(async () => run().state !== 'running', 'the Run stops')
+  }
+  await git(lane, 'switch', '-q', branch)
+  if (stopped) await tell('Go on without it.')
+  assert.match(await finish(), /without 1 commit/, 'while the other branch has it, the card is held')
+  return { ...desk, ...team, made }
+}
+
 /* Commits thrown away on purpose do not hold their card for good, and are never left out without a word to the person. */
 for (const [who, stopped] of [['the person, while the Run is stopped', true], ['the agent, in the turn it made them in', false]] as const) {
   test(`commits thrown away hold the card once, and the Run says so: ${who}`, LIMIT, async (t) => {
@@ -252,3 +275,31 @@ for (const [who, stopped] of [['the person, while the Run is stopped', true], ['
     assert.equal(run().state, 'running')
   })
 }
+
+test('a commit Git cannot read holds the card until the person marks it done', LIMIT, async (t) => {
+  const { repo, host, goal, made, board, endTurn, finish, run, sent, tell } = await leftBehind(t)
+  await repo.git('branch', '-D', 'elsewhere')
+  // As a prune leaves it.
+  await rm(join(repo.dir, '.git', 'objects', made.slice(0, 2), made.slice(2)))
+  for (let turns = 2; turns; turns--) {
+    const refused = await finish()
+    assert.ok(refused.startsWith('Refused: ') && refused.includes('Git could not read 1 commit it had when it was not'), refused)
+    endTurn()
+    await settled(async () => (run().reason ?? '').includes('Git could not read 1 commit'), 'the stop says it')
+    await tell('Go on.')
+    assert.deepEqual([run().state, sent()], ['stalled', 1])
+  }
+  assert.match(run().reason ?? '', /If it is not needed, choose Mark done on the card\. Then open its conversation and tell it to go on/)
+  await host().call('team/intent', { room: goal, id: 1, action: 'done' })
+  endTurn()
+  await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
+  assert.deepEqual([run().state, run().reason], ['running', null])
+})
+
+test('more changed files than the desk compares do not let a card go without its commits', LIMIT, async (t) => {
+  const { lane, board, finish } = await leftBehind(t)
+  await Promise.all(Array.from({ length: 501 }, (_, at) => writeFile(join(lane, `made-${at}.txt`), '')))
+  const refused = await finish()
+  assert.ok(refused.startsWith('Refused: ') && refused.includes('without 1 commit'), refused)
+  assert.equal((await board()).board.intents.length, 1)
+})
