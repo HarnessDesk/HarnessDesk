@@ -213,6 +213,9 @@ export const withoutCompaction = (text: string): string => {
  */
 export const isCompactionSummary = (text: string): boolean => text.trim() !== '' && withoutCompaction(text).trim() === ''
 
+/** The line a replay has where an agent compacted its history, in place of the summary it wrote. */
+export const COMPACTION_NOTICE = 'Continued from a previous conversation'
+
 /**
  * What a conversation's first message is called, before it's cut to a row's
  * width. That is the first line of the person's own words, after any context
