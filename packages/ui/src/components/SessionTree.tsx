@@ -44,12 +44,12 @@ import {
 } from '../design'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 
-import { isBusy, sessionKey, sessionId, runtimeId, sessionModel, type Session, type SessionId, type SessionKey, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
+import { isBusy, sessionKey, sessionId, runtimeId, sessionModel, type Session, type SessionId, type SessionKey, type SessionSummary, type TeamState, type WorkspaceEntry } from '@harnessdesk/protocol'
 import { childrenOfSession } from '../lib/subagent-flow'
 
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
-import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
+import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, onlyChangedAgentsHold, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { backgroundFailureLabel } from '../lib/tasks'
 import { countOf, wentWithPackages } from '../lib/archived'
 import { whereNamesDiffer } from '../lib/name-cut'
@@ -422,7 +422,7 @@ const SessionRow = memo(({
           icon={<ArchiveIcon size={13} />}
           label="Archive"
           disabled={Boolean(summary.conversation)}
-          title={summary.conversation ? 'Linked sessions are kept together.' : 'Hide it from the sidebar; restore it from Archive'}
+          title={summary.conversation ? 'A chat that changed agents can’t be archived yet.' : 'Hide it from the sidebar; restore it from Archive'}
           onSelect={() => void store.archiveSession(summary.id, summary.runtime, label)}
         />
         {/* Only Delete everywhere wears the bin: Remove leaves the agent's own
@@ -436,7 +436,7 @@ const SessionRow = memo(({
           // everywhere, so it is said under the label, not on hover (blind
           // test round 23; AGENTS.md rule 9).
           hint={summary.conversation ? undefined : onlyCopy ? 'This is the only copy.' : runtime ? `${agentName} keeps its copy.` : undefined}
-          title={summary.conversation ? 'Linked sessions are kept together.' : undefined}
+          title={summary.conversation ? 'A chat that changed agents can’t be removed yet.' : undefined}
           onSelect={() => void store.removeSession(summary.id, summary.runtime)}
         />
         <MenuSeparator />
@@ -446,7 +446,7 @@ const SessionRow = memo(({
           danger
           disabled={Boolean(summary.conversation) || runtime?.capabilities.deleteHistory !== 'trash'}
           hint={!summary.conversation && runtime?.capabilities.deleteHistory === 'trash' ? 'Moves it to the Trash' : undefined}
-          title={summary.conversation ? 'Linked sessions are kept together.' : !runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
+          title={summary.conversation ? 'A chat that changed agents can’t be deleted yet.' : !runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
             ? `Delete permanently in ${agentName}.` : runtime.capabilities.deleteHistory !== 'trash'
               ? `${agentName} doesn’t support deletion.` : undefined}
           onSelect={() => onDelete(summary)}
@@ -556,6 +556,7 @@ const GroupHead = ({
   open,
   pinned,
   holdsOpen,
+  teamHere,
   onToggle,
   onToggleAll,
   onNewWorktree,
@@ -567,6 +568,8 @@ const GroupHead = ({
   pinned: boolean
   /** The folder the app has open is this project's: its home, or a clone of it. */
   holdsOpen: boolean
+  /** A Team draws a row in this project. */
+  teamHere: boolean
   onToggle: () => void
   /** ⌥-click on the chevron: the whole list, not this one folder. */
   onToggleAll: () => void
@@ -630,6 +633,7 @@ const GroupHead = ({
         group={group}
         current={current}
         actualRoot={actualRoot}
+        teamHere={teamHere}
         at={menu.at}
         onClose={menu.close}
         onNewWorktree={onNewWorktree}
@@ -1095,6 +1099,28 @@ const rowOf = (session: Session): SessionSummary => ({
 // must not move the user's project into a different sidebar band mid-interaction.
 const knownProject = (group: ProjectGroup) => group.sessions.length === 0 || group.sessions.some(row => row.folderBinding !== null)
 
+/**
+ * The projects shown without opening "Other projects": the one you are in, the
+ * pinned ones, and every verified one while there are two or fewer. A project
+ * that only chats that changed agents hold, with no Team row, is not one of the
+ * two: it waits under "Other projects" however few there are. The list and the
+ * keys that walk it both ask here.
+ */
+const nearProjects = (
+  groups: readonly ProjectGroup[],
+  { current, pinnedRoots, saved, hasTeam }: {
+    readonly current: ProjectGroup | undefined
+    readonly pinnedRoots: readonly string[]
+    readonly saved: readonly (WorkspaceEntry | null)[]
+    readonly hasTeam: (group: ProjectGroup) => boolean
+  },
+): ReadonlySet<ProjectGroup> => {
+  const left = new Set(groups.filter(group => onlyChangedAgentsHold(group, saved) && !hasTeam(group)))
+  const counts = (group: ProjectGroup): boolean => knownProject(group) && !left.has(group)
+  const few = groups.filter(counts).length <= 2
+  return new Set(groups.filter(group => group === current || pinnedRoots.includes(group.root) || (few && counts(group))))
+}
+
 export interface ProjectList {
   readonly groups: ProjectGroup[]
   readonly noFolder: SessionSummary[]
@@ -1340,7 +1366,6 @@ export const useConversationOrder = (): readonly string[] => {
     const closed = new Set(migratedRoots(folded, snapshot.workspace, groups))
     const pinnedRoots = migratedRoots(pinnedProjects, snapshot.workspace, groups)
     const current = groupHolding(groups, snapshot.workspace)
-    const fewProjects = groups.filter(knownProject).length <= 2
     const historyByKey = new Map(snapshot.history.map(summary => [String(sessionKey(summary.runtime, summary.id)), summary]))
     const roomsByProject = roomsByProjectFor(snapshot.teams, snapshot.foldersGone, [snapshot.workspace, ...snapshot.workspaces], false)
     const shownTeams = new Set(teamsInput(snapshot).filter(input => teamInSidebar(teamListRow(input))).map(input => input.team.id))
@@ -1351,11 +1376,13 @@ export const useConversationOrder = (): readonly string[] => {
         // even when that Seat’s separate checkout has since disappeared.
         keepGone: snapshot.listPrefs.agent === null,
       }) }))
+    const near = nearProjects(groups, { current, pinnedRoots, saved: [snapshot.workspace, ...snapshot.workspaces],
+      hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => shownTeams.has(room.id))) })
     return conversationOrder({
       pinned,
-      projects: groups.map((group) => {
-        const near = group === current || pinnedRoots.includes(group.root) || (fewProjects && knownProject(group))
-        return { open: !closed.has(group.root) && (near || othersOpen), sessions: group.sessions.filter(loose), teams: teamsIn(projectRoots(group)) }
+      // As drawn: the near ones first, then what "Other projects" holds.
+      projects: [...groups.filter(group => near.has(group)), ...groups.filter(group => !near.has(group))].map((group) => {
+        return { open: !closed.has(group.root) && (near.has(group) || othersOpen), sessions: group.sessions.filter(loose), teams: teamsIn(projectRoots(group)) }
       }),
       chats: noFolder.filter(loose),
       chatTeams: teamsIn(chatFolders),
@@ -1785,13 +1812,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   // The project the folder you have open belongs to — its home, or a clone of
   // it — read from the groups, never by comparing the folder with a home.
   const currentGroup = groupHolding(groups, snapshot.workspace)
-  const fewProjects = groups.filter(knownProject).length <= 2
   const pinnedRoots = migratedRoots(snapshot.listPrefs.pinned, snapshot.workspace, groups)
-  const near = groups.filter(
-    (group) =>
-      group === currentGroup || pinnedRoots.includes(group.root) || (fewProjects && knownProject(group)),
-  )
-  const far = groups.filter((group) => !near.includes(group))
 
   useEffect(() => {
     const tree = treeRef.current
@@ -1807,6 +1828,10 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const teamInputs = teamsInput(snapshot)
   const teamInputsById = new Map(teamInputs.map(input => [input.team.id, input]))
   const teamRows = new Map(teamInputs.map(input => [input.team.id, teamListRow(input)]))
+  const nearSet = nearProjects(groups, { current: currentGroup, pinnedRoots, saved: [snapshot.workspace, ...snapshot.workspaces],
+    hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => teamInSidebar(teamRows.get(room.id)))) })
+  const near = groups.filter((group) => nearSet.has(group))
+  const far = groups.filter((group) => !nearSet.has(group))
   // A fold hides matches without removing them from the search results.
   const hasChatRooms = chatFolders.some(root => (roomsByProject.get(root) ?? []).some(room => teamInSidebar(teamRows.get(room.id))))
   const hasSearchRows = hasChatRooms || pinnedRows.length > 0 || noFolder.some(summary => !teamKeys.has(String(sessionKey(summary.runtime, summary.id)))) || groups.some((group) =>
@@ -2033,6 +2058,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
           open={open}
           pinned={pinnedRoots.includes(group.root)}
           holdsOpen={group === currentGroup}
+          teamHere={rooms.length > 0}
           onToggle={() => toggle(group.root)}
           onToggleAll={toggleAll}
           onNewWorktree={(root) => store.askNewWorktree(root)}
@@ -2121,9 +2147,10 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   rowRoom.lists.current = foldedLists
   const selectedRows = selectionOrder.filter(row => selection.has(String(sessionKey(row.runtime, row.id))))
   const linkedSelection = selectedRows.some(row => Boolean(row.conversation))
-  const archiveTitle = linkedSelection ? 'Linked sessions are kept together.' : 'Hide them from the sidebar; restore them from Archive'
+  const archiveTitle = linkedSelection ? 'A chosen chat changed agents and can’t be archived yet.' : 'Hide them from the sidebar; restore them from Archive'
   const cannotDeleteCount = selectedRows.filter(row => row.conversation || snapshot.runtimes.find(runtime => runtime.id === row.runtime)?.capabilities.deleteHistory !== 'trash').length
-  const deleteTitle = cannotDeleteCount ? `${cannotDeleteCount} selected conversation${cannotDeleteCount === 1 ? '' : 's'} cannot be deleted from here.` : undefined
+  const deleteTitle = linkedSelection ? 'A chosen chat changed agents and can’t be deleted yet.'
+    : cannotDeleteCount ? `${cannotDeleteCount} selected conversation${cannotDeleteCount === 1 ? '' : 's'} cannot be deleted from here.` : undefined
   const allPinned = selectedRows.every(row => snapshot.listPrefs.pinnedSessions.includes(String(sessionKey(row.runtime, row.id))))
   const pinSelected = () => {
     for (const row of selectedRows) if (allPinned || !snapshot.listPrefs.pinnedSessions.includes(String(sessionKey(row.runtime, row.id)))) store.toggleSessionPinned(String(sessionKey(row.runtime, row.id)))

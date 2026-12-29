@@ -807,6 +807,11 @@ you opened leads; among several, the one worked in first keeps the name.
 Each conversation's branch still says where it ran. Runtimes that report no git
 join the project another session placed their folder in. The current project
 stays open; the rest fold under **Other projects**.
+A project held only by chats that changed agents, with no saved folder naming it
+and no Team row, is under **Other projects** however few projects there are, and
+does not count toward the two that are always shown. That is where **Remove
+project…** leaves one. Opening its folder again, one of those chats or a new one
+there brings it back.
 
 Conversations in folders created by the host, including under previous chats locations,
 and conversations whose folder is unknown share **Chats**, folded by default
@@ -1442,6 +1447,11 @@ of them, and the way to Settings › Archive. The question a project's menu asks
 names the number that goes and keeps it while the rows leave the list. A
 Team's conversations stay until it is wrapped, and so does one that is still
 working; the question says how many, and Remove project waits for them.
+A chat that changed agents cannot be archived yet. **Remove project…** goes past
+it: the question says how many such chats stay and where (**Other projects**,
+**Pinned** for a pinned one, search for one whose folder is gone). Remove forgets
+every saved folder that names the project and takes its pin off. The files and
+those chats stay as they are.
 
 A worktree removed by hand (History › Worktrees › Remove, or git itself)
 while its conversation stays is different: opening the conversation does not

@@ -1,7 +1,7 @@
 import { ROW_STATE_TITLE } from '../design'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { describe, afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   runtimeId,
@@ -2902,16 +2902,30 @@ it('gives a linked conversation\'s refused rows their reason, never the conseque
   const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { deleteHistory: 'trash', listHistory: true } } as unknown as RuntimeInfo
   const summary = { runtime: owner, id: sessionId('linked-row'), title: 'Linked task', cwd: '/repo', createdAt: 1, updatedAt: 2,
     status: { type: 'notLoaded' }, conversation: { conversationId: 'c1', segments: [] } } as unknown as SessionSummary
-  const snapshot = { ...emptySnapshot(), history: [summary], runtimes: [runtime] }
+  // No folder is saved here, so the project waits under "Other projects".
+  const snapshot = { ...emptySnapshot(), history: [summary], runtimes: [runtime], listPrefs: { ...emptySnapshot().listPrefs, othersOpen: true } }
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Linked task"]')!.click())
   const menu = document.querySelector('[role="menu"]')!
   const item = (label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
-  for (const label of ['Archive', 'Remove from HarnessDesk', 'Delete everywhere…']) {
+  for (const [label, verb] of [['Archive', 'archived'], ['Remove from HarnessDesk', 'removed'], ['Delete everywhere…', 'deleted']] as const) {
     expect(item(label).getAttribute('aria-disabled')).toBe('true')
-    expect(item(label).querySelector('[data-menu-hint]')?.textContent).toBe('Linked sessions are kept together.')
+    expect(item(label).querySelector('[data-menu-hint]')?.textContent).toBe(`A chat that changed agents can’t be ${verb} yet.`)
   }
+})
+
+it('says of several selected chats that a chosen one changed agents', () => {
+  const rows = ['plain', 'linked'].map(id => summary({ id }))
+  const conversation = { conversationId: 'c1', segments: [{ runtime: rows[1]!.runtime, sessionId: rows[1]!.id }] }
+  const { container: tree } = treeWith([], [rows[0]!, { ...rows[1]!, conversation }])
+  for (const id of ['plain', 'linked']) act(() => tree.querySelector<HTMLButtonElement>(`button[aria-label="${id}"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
+  const archive = [...tree.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')].find(one => one.textContent === 'Archive')!
+  expect(archive.disabled).toBe(true)
+  expect(archive.title).toBe('A chosen chat changed agents and can’t be archived yet.')
+  const remove = [...tree.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')].find(one => one.textContent === 'Delete')!
+  expect(remove.disabled).toBe(true)
+  expect(remove.title).toBe('A chosen chat changed agents and can’t be deleted yet.')
 })
 
 it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, readableHistory: false }, { listHistory: false, deskCopy: true }])('warns when the desk holds the only readable body: %s', patch => {
@@ -3981,4 +3995,60 @@ it('shows the live clear even when a sidebar result still carries a quiet timest
   expect(quiet()).not.toBeNull()
   view.update({ sessions: new Map([[key, { ...row, quietSince: undefined, turns: [] } as unknown as Session]]) })
   expect(quiet()).toBeNull()
+})
+
+describe('a project that only chats that changed agents still hold', () => {
+  const changed = (id: string, cwd: string) => ({
+    ...summary({ id, cwd }),
+    conversation: { conversationId: id, segments: [{ runtime: runtimeId('codex'), sessionId: sessionId(`${id}-earlier`) }, { runtime: runtimeId('codex'), sessionId: sessionId(id) }] },
+  })
+  const projects = (tree: HTMLElement): string[] => [...tree.querySelectorAll<HTMLElement>('[data-project-root]')].map(one => one.dataset.projectRoot!)
+  const otherRow = (tree: HTMLElement) => [...tree.querySelectorAll('button')].find(one => one.textContent?.startsWith('Other projects'))
+  /* What the sidebar holds after Remove, and after a restart: the history, and no saved folder that names the project. */
+  const draw = (rows: readonly SessionSummary[], saved: readonly string[] = [], prefs: Partial<AppSnapshot['listPrefs']> = {}) => {
+    const view = treeWith([], rows, [], prefs)
+    view.update({ workspace: null, workspaces: saved.map(path => ({ path, name: path, lastOpenedAt: 1 })) })
+    return view
+  }
+
+  it('waits under Other projects even when it is the only one', () => {
+    const shut = draw([changed('kept', '/work/removed')])
+    expect(otherRow(shut.container)).toBeDefined()
+    expect(projects(shut.container)).toEqual([])
+    const open = draw([changed('kept', '/work/removed')], [], { othersOpen: true })
+    expect(projects(open.container)).toEqual(['/work/removed'])
+    expect(open.container.querySelector('[data-session-key]')).not.toBeNull()
+  })
+
+  it('does not count toward the two that are always shown', () => {
+    const view = draw([changed('kept', '/work/removed'), summary({ id: 'a', cwd: '/work/a' }), summary({ id: 'b', cwd: '/work/b' })])
+    expect([...projects(view.container)].sort()).toEqual(['/work/a', '/work/b'])
+    expect(otherRow(view.container)).toBeDefined()
+  })
+
+  it.each([
+    { case: 'three or more projects are listed', rows: [changed('kept', '/work/removed'), ...['a', 'b', 'c'].map(id => summary({ id, cwd: `/work/${id}` }))], saved: [] },
+  ])('stays there when $case', ({ rows, saved }) => {
+    expect(projects(draw(rows, saved).container)).not.toContain('/work/removed')
+  })
+
+  it.each([
+    { case: 'a saved folder names it again', rows: [changed('kept', '/work/removed')], saved: ['/work/removed'], prefs: {} },
+    { case: 'an ordinary chat is beside it', rows: [changed('kept', '/work/removed'), summary({ id: 'plain', cwd: '/work/removed' })], saved: [], prefs: {} },
+    { case: 'the person pins it again', rows: [changed('kept', '/work/removed')], saved: [], prefs: { pinned: ['/work/removed'] } },
+  ])('is shown as any project when $case', ({ rows, saved, prefs }) => {
+    const view = draw(rows, saved, prefs)
+    expect(projects(view.container)).toEqual(['/work/removed'])
+    expect(otherRow(view.container)).toBeUndefined()
+  })
+
+  it('opens Other projects for the chat of it that is on screen', () => {
+    const kept = changed('kept', '/work/removed')
+    const view = treeWith([], [kept], [], {}, undefined, sessionKey(kept.runtime, kept.id))
+    view.update({ workspace: null, workspaces: [] })
+    view.update({ activeSessionKey: null })
+    vi.mocked(view.store.setOthersOpen).mockClear()
+    view.update({ activeSessionKey: sessionKey(kept.runtime, kept.id) })
+    expect(view.store.setOthersOpen).toHaveBeenCalledWith(true)
+  })
 })

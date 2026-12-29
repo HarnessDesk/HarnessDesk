@@ -7251,7 +7251,7 @@ export class Host {
     if (owner && key) {
       if (changesSession) this.#assertSegmentWritable(owner)
       if (this.#switching.has(key)) throw new Error('Wait for the agent switch to finish.')
-      if (['session/delete', 'session/archive', 'session/remove'].includes(method) && this.#sessionIndex.conversations.contains(owner.runtime, owner.sessionId)) throw new Error('This session is part of a switched conversation. Its history is kept with that conversation.')
+      if (['session/delete', 'session/archive', 'session/remove'].includes(method) && this.#sessionIndex.conversations.contains(owner.runtime, owner.sessionId)) throw new Error(`A chat that changed agents can’t be ${method === 'session/archive' ? 'archived' : method === 'session/delete' ? 'deleted' : 'removed'} yet.`)
       this.#segmentChanges.set(key, (this.#segmentChanges.get(key) ?? 0) + 1)
     }
     const finish = method !== 'session/prepare-eviction' && method !== 'session/cache-snapshot' && typeof address?.runtime === 'string' && typeof address.sessionId === 'string'

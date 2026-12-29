@@ -582,6 +582,19 @@ export const groupHolding = (
 }
 
 /**
+ * Whether only chats that changed agents still hold this project: every
+ * conversation listed under it is one, which cannot be archived or removed,
+ * and no saved folder names it. Remove leaves a project like this, and it
+ * reads the same after a restart: the history and the saved folders say it.
+ */
+export const onlyChangedAgentsHold = (
+  group: ProjectGroup,
+  saved: readonly (WorkspaceEntry | null | undefined)[],
+): boolean =>
+  group.sessions.length > 0 && group.sessions.every((row) => row.conversation !== undefined) &&
+  !saved.some((workspace) => groupHolding([group], workspace) !== undefined)
+
+/**
  * `listPrefs.pinned`/`.collapsed`, corrected for the spellings a project's
  * pin or fold could have been recorded under.
  *
