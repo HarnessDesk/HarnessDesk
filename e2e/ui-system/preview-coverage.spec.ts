@@ -290,6 +290,21 @@ test.describe('preview coverage', () => {
       await expect(dialog).toHaveCount(0)
     })
 
+    test('coverage of what stands in for part of a conversation', async () => {
+      const page = getPage()
+      // The composer cannot be drawn while a turn runs, so Stop stands where it was.
+      await page.goto('/preview.html?faults=composer')
+      await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+      const stopped = await collectCoverage(page)
+      expect(stopped.covered).toContain('components/StopTurn.tsx#StopTurn')
+      for (const component of stopped.covered) covered.add(component)
+      await page.goto('/preview.html?frame-wall=conversation&frame-missing-copy=1')
+      await expect(page.getByRole('button', { name: 'Copy what this window has', exact: true })).toBeVisible()
+      const missing = await collectCoverage(page)
+      expect(missing.covered).toContain('components/MissingFromCopy.tsx#MissingFromCopy')
+      for (const component of missing.covered) covered.add(component)
+    })
+
     test(`coverage page 2`, async () => {
       const page = getPage(); test.setTimeout(360_000);
       await page.goto('/preview.html')
@@ -514,14 +529,16 @@ test.describe('preview coverage', () => {
       const storageCoverage = await collectCoverage(page)
       expect(storageCoverage.covered).toContain('components/Storage.tsx#StorageSection')
       for (const component of storageCoverage.covered) covered.add(component)
-      // Kept worktrees, and discarding one, are Archive's.
-      await page.goto('/preview.html')
+      // Kept worktrees, and discarding one, are Archive's. This one holds commits on no branch, and a file Git has only part of.
+      await page.goto('/preview.html?partly&lost-commits')
       const archive = page.locator('[data-frame-id="settings-archive"]')
       await archive.getByRole('button', { name: 'Review the workspace settings actions', exact: true }).first().click()
       await page.getByRole('menuitem', { name: 'Discard worktree…', exact: true }).click()
-      await expect(page.getByRole('alertdialog', { name: 'Discard worktree?' })).toBeVisible()
+      const discard = page.getByRole('alertdialog', { name: 'Discard worktree?' })
+      await expect(discard).toContainText('This also deletes 1 commit that is on no branch')
       const discardCoverage = await collectCoverage(page)
-      expect(discardCoverage.covered).toContain('components/DiscardWorktree.tsx#DiscardWorktree')
+      expect(discardCoverage.covered).toEqual(expect.arrayContaining(['components/DiscardWorktree.tsx#DiscardWorktree',
+        'components/WorktreeAlerts.tsx#LostCommits', 'components/WorktreeAlerts.tsx#PartlyInGitFiles']))
       for (const component of discardCoverage.covered) covered.add(component)
     })
 
