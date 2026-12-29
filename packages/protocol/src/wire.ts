@@ -1154,9 +1154,9 @@ export interface BriefRequest {
   readonly id: string
   readonly kind: ApprovalType
   /**
-   * Only what the desk can vouch for, cut short: a command's program name, the names of the files, the name of a tool
-   * server and its tool, or a question the agent asks itself with its choices. Absent when the kind is all that is told.
-   * The person reads the details in the app.
+   * Only what the desk can vouch for, cut short: the program name of a single command, the paths of the files and how
+   * many are not shown, the name of a tool server and its tool, or a question the agent asks itself with its choices.
+   * Absent when the kind is all that is told. The person reads the details in the app.
    */
   readonly text?: string
 }

@@ -2940,9 +2940,11 @@ the request is the usual card in that task's conversation. The assistant's wait
 is told only what the desk can vouch for, so it can tell you, and only you can
 answer, in HarnessDesk, where the details are:
 
-- a command: the program's name, never an argument, and nothing that is being
-  typed into a running command;
-- a change to files: their names;
+- a single command: the program's name, never an argument, and nothing that is
+  being typed into a running command. A line that may run more than one
+  command, or starts with a word such as `sudo` that only starts another, is
+  not named;
+- a change to files: their paths, and how many are not shown;
 - a tool approval, or a message from a tool server: the name of the server or
   the tool, never its words;
 - a question the agent asks itself: the question and its choices, left out when

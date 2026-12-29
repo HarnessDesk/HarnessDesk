@@ -652,6 +652,74 @@ test('of a command an assistant is told the program’s name, never an argument 
   assert.doesNotMatch(JSON.stringify(await read()), /hunter2|jane/)
 })
 
+test('a line that runs more than one command, or a word that only starts another, is the kind alone', async t => {
+  const { ask, words } = await asking(t)
+  const lines: [string, string | null][] = [
+    ['cd /w && rm -rf build', null],
+    ["/bin/zsh -lc 'cd /w && rm -rf build'", null],
+    ['true || rm -rf build', null],
+    ['ls; rm -rf build', null],
+    ['cat list | tee copy', null],
+    ['sleep 1 & rm -rf build', null],
+    ['set -e\nrm -rf build', null],
+    // Taking the shell off joins a script's lines, so the break is looked for before.
+    ["bash -lc 'set -e\nrm -rf build'", null],
+    ['ls\rrm -rf build', null],
+    ['(rm -rf build)', null],
+    ['echo $(rm -rf build)', null],
+    ['echo `rm -rf build`', null],
+    ['true > data.db', null],
+    ['sudo rm -rf /', null],
+    ["bash -lc 'sudo rm -rf /'", null],
+    ['/usr/bin/env rm -rf build', null],
+    ...['doas', 'xargs', 'nohup', 'time', 'nice', 'exec', 'command', 'eval', 'sh', 'bash', 'zsh', 'timeout 5', 'ssh host', 'npx', 'SUDO.EXE']
+      .map((starter): [string, null] => [`${starter} rm -rf build`, null]),
+    ['find . -name x -delete', null],
+    ['find . -exec rm {} +', null],
+    ['find . -name x', 'find'],
+    ['rm -rf build', 'rm'],
+    ['rm -rf build\n', 'rm'],
+    ["/bin/zsh -lc 'rm -rf build'", 'rm'],
+  ]
+  for (const [line] of lines) ask(command(line))
+  const told = await words()
+  // Thirty-two are listed at a time.
+  assert.deepEqual(lines.slice(0, 32).map(([line], index) => [line, told[index]]), lines.slice(0, 32))
+  const rest = await asking(t)
+  for (const [line] of lines.slice(32)) rest.ask(command(line))
+  assert.deepEqual((await rest.words()).map((name: string | null, index: number) => [lines[32 + index]![0], name]), lines.slice(32))
+})
+
+test('a path that may not be told is counted, so a request never looks smaller than it is', async t => {
+  const { ask, words } = await asking(t)
+  const change = (path: string) => ({ path, diff: '', kind: { type: 'update' } })
+  const files = (...paths: string[]) => ({ type: 'fileChange', changes: paths.map(change) })
+  const token = `ghp_${'a1B2c3D4'.repeat(5).slice(0, 36)}`
+  ask(files('/w/a.txt', '/w/API_KEY=abcd1234efgh', '/w/b.txt', '/w/a.txt'))
+  ask(files('/w/API_KEY=abcd1234efgh', `/w/${token}`))
+  ask(files(`/w/${token.slice(0, 20)}\u200b${token.slice(20)}`, '/w/a.txt'))
+  ask(files(`/w/${token.slice(0, 20)} \n ${token.slice(20)}`))
+  const many = Array.from({ length: 100 }, (_, index) => `/w/file-${String(index).padStart(3, '0')}.txt`)
+  ask(files(...many))
+  const [some, none, hidden, broken, long] = await words()
+  assert.deepEqual([some, none, hidden, broken], ['/w/a.txt\n/w/b.txt\n(1 path not shown)', '(2 paths not shown)', '/w/a.txt\n(1 path not shown)', '(1 path not shown)'])
+  // What does not fit is counted too, and only whole paths are told.
+  const shown = long.split('\n'), note = shown.pop()
+  assert.ok(long.length <= 500)
+  assert.deepEqual(shown, many.slice(0, shown.length))
+  assert.equal(note, `(${100 - shown.length} paths not shown)`)
+})
+
+test('a secret split by a break is found with the spaces beside it', async t => {
+  const { ask, words, read } = await asking(t)
+  const token = `ghp_${'a1B2c3D4'.repeat(5).slice(0, 36)}`
+  const [head, tail] = [token.slice(0, 20), token.slice(20)]
+  for (const gap of [' \n', '\n ', '  \n\n  ', ' \u200b ', ' \r ', ' \t ', ' \u2028 ']) ask(question(`Use ${head}${gap}${tail} here?`))
+  ask(question('Set password =  \n abcd1234efgh ?'))
+  assert.deepEqual(await words(), Array(8).fill(null))
+  assert.doesNotMatch(JSON.stringify(await read()), /abcd1234|ghp_/)
+})
+
 test('of a tool server an assistant is told the name, never its words', async t => {
   const { ask, words, read } = await asking(t)
   const summary = 'Allow the docs server to read as jane@example.com?'

@@ -162,8 +162,8 @@ assistant, what a task changed and what a skill says leave out files, lines and
 changes that look like they hold a password, a key or a token; a plugin you
 installed answers for itself. A task that is waiting for you also hands the
 assistant the kind of each request and, where the desk can vouch for it, a few
-words: a command's program name and no argument, the names of the files, the
-name of a tool server and its tool, or a question the agent asks itself with its
+words: the program name of a single command and no argument, the paths of the
+files, the name of a tool server and its tool, or a question the agent asks itself with its
 choices, cut to 500 characters and left out when it looks like it holds one of
 those. Nothing typed into a running command, no tool server's message and no
 saved sign-in's card is passed on. A text check cannot find a bare password, so

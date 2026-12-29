@@ -168,20 +168,44 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
 const plainName = (name: unknown): string | null =>
   typeof name === 'string' && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/.test(name) && !holdsSecret(name) ? name : null
 
-/** A command's program, without its shell, its folder or any argument. Null when its first word is no plain name. */
+/**
+ * What puts a second command into a line, or a part of it beyond its first word: an operator, a break, a subshell, a
+ * substitution or a redirect. A quoted one counts too: in doubt, the kind alone.
+ */
+const SECOND_COMMAND = /[;&|<>$`()\r\n]/
+/** Programs and shell words that start what they are handed, so their own name says nothing of what runs. */
+const STARTERS: ReadonlySet<string> = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'ash', 'ksh', 'mksh', 'csh', 'tcsh', 'fish', 'busybox', 'toybox', 'pwsh', 'powershell', 'cmd', 'wsl',
+  'sudo', 'doas', 'su', 'runuser', 'pkexec', 'gosu', 'ssh', 'chroot',
+  'env', 'xargs', 'nohup', 'time', 'timeout', 'gtimeout', 'nice', 'ionice', 'chrt', 'taskset', 'numactl', 'stdbuf', 'setsid',
+  'unshare', 'nsenter', 'flock', 'watch', 'parallel', 'caffeinate', 'arch', 'script', 'expect', 'unbuffer', 'systemd-run',
+  'sandbox-exec', 'firejail', 'bwrap', 'proot', 'fakeroot', 'xcrun', 'npx', 'bunx', 'uvx', 'pipx',
+  'exec', 'command', 'eval', 'builtin', 'source', 'trap', 'coproc', 'noglob', 'nocorrect', 'repeat',
+])
+
+/**
+ * The program of a line that runs one command, without its shell, its folder or any argument. Null when the line may
+ * run more than that program, or its first word is no plain name.
+ */
 function programOf(command: string): string | null {
-  const [first] = shellCommandLineOf(command).trim().split(/\s+/)
+  // Looked for in the line as sent: taking the shell off joins a script's lines.
+  const sent = command.trim()
+  if (SECOND_COMMAND.test(sent)) return null
+  const line = shellCommandLineOf(sent).trim()
+  const [first] = line.split(/\s+/)
   // A folder is taken off, and nothing that would make the word a setting, a quote or an address is.
-  return plainName(/^(?:[A-Za-z]:\\(?:[^\s=:'"$`\\]+\\)*|[^\s=:'"$`\\]*\/)?([^\\/]+)$/.exec(first ?? '')?.[1])
+  const name = plainName(/^(?:[A-Za-z]:\\(?:[^\s=:'"$`\\]+\\)*|[^\s=:'"$`\\]*\/)?([^\\/]+)$/.exec(first ?? '')?.[1])
+  if (!name || STARTERS.has(name.toLowerCase().replace(/\.(?:exe|cmd|bat|com)$/, ''))) return null
+  // `find` deletes, and starts other programs, from an argument.
+  return name === 'find' && /\s['"]?-(?:delete|exec|execdir|ok|okdir)\b/.test(line) ? null : name
 }
 
 const toolNames = (...names: readonly unknown[]): string | null => names.map(plainName).filter(Boolean).join(' · ') || null
 
-const fileNames = (changes: readonly FileChange[]): string | null =>
-  changes.map(change => terminalText(change.path).trim()).filter(name => name && !holdsSecret(name)).join('\n') || null
-
 /** Line breaks and what a reader does not see: a secret split by one is still a secret. */
-const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]+/u
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u
+/** A run of those and of spaces, which go together: a break often has a space beside it. */
+const GAP = /[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]+/gu
 /** Past this many of them a text cannot be looked through, and is not told. */
 const BREAKS_CHECKED = 100
 
@@ -190,7 +214,7 @@ const BREAKS_CHECKED = 100
  * a token is known by its edges, which the words on the lines around it would otherwise be glued to.
  */
 function splitSecret(text: string): boolean {
-  const pieces = text.split(UNSEEN)
+  const pieces = text.replace(GAP, gap => UNSEEN.test(gap) ? '\n' : gap).split('\n')
   if (pieces.length > BREAKS_CHECKED || holdsSecret(pieces.join(''))) return true
   // Only what is told can leak, so a run begins within it; no secret is longer than a few of it.
   for (let from = 0, at = 0; from < pieces.length && at < REQUEST_CHARS; at += pieces[from++]!.length) {
@@ -200,6 +224,32 @@ function splitSecret(text: string): boolean {
     }
   }
   return false
+}
+
+/** Whether words an agent wrote hold a secret: as they came, cleaned, or with what could split one taken out. */
+function secretIn(words: string): boolean {
+  // Every kind of break is one to look across, the ones cleaning would drop among them.
+  const broken = terminalText(words.replace(/[\t\v\f\r\u0085]/g, '\n'), true)
+  return holdsSecret(words) || holdsSecret(terminalText(words, true)) || splitSecret(broken)
+}
+
+/**
+ * The paths of the files, and how many are not shown: one that may hold a secret, or one there is no room for, is
+ * counted, so that the request never looks smaller than it is. Only whole paths: part of one is another path.
+ */
+function filePaths(changes: readonly FileChange[]): string | null {
+  const paths = [...new Set(changes.map(change => change.path))]
+  const shown: string[] = []
+  // Some of the room is for the count.
+  let room = REQUEST_CHARS - 40
+  for (const path of paths) {
+    const told = terminalText(path).trim()
+    if (!told || told.length > room || secretIn(path)) continue
+    shown.push(told)
+    room -= told.length + 1
+  }
+  const left = paths.length - shown.length
+  return [...shown, ...(left ? [`(${left} ${left === 1 ? 'path' : 'paths'} not shown)`] : [])].join('\n') || null
 }
 
 /**
@@ -218,21 +268,20 @@ function requestWords(request: Approval): string | null {
   switch (request.type) {
     // Nothing of what is typed into a running command: that is where passwords are.
     case 'command': return request.kind === 'stdin' ? null : programOf(request.command)
-    case 'fileChange': return fileNames(request.changes)
+    case 'fileChange': return filePaths(request.changes)
     case 'permission': {
       if (request.flowBoardTool) return toolNames(request.flowBoardTool.server, request.flowBoardTool.tool)
       // Facts are the adapter's own only on a tool confirmation; elsewhere their labels can be an input's keys.
       if (request.asks === 'tool') return toolNames(...['Server', 'Tool'].map(label => request.facts?.find(fact => fact.label === label)?.value))
       if (request.asks === 'command') return request.command === undefined ? null : programOf(request.command)
-      return fileNames(request.changes ?? [])
+      return filePaths(request.changes ?? [])
     }
     case 'elicitation': return plainName(request.server)
     case 'userInput': {
       if (!agentsOwn(request)) return null
       const words = request.questions.map(({ question, options }) =>
         options.length ? `${question} (${options.map(option => option.label).join(' / ')})` : question).join('\n')
-      const clean = terminalText(words, true).trim()
-      return holdsSecret(words) || holdsSecret(clean) || splitSecret(clean) ? null : clean
+      return secretIn(words) ? null : terminalText(words, true).trim()
     }
   }
 }
