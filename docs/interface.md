@@ -507,17 +507,22 @@ read the same, wherever the press was made: those three, or **Restart Now** in
 the dialog that offers it. A restart offer still open closes. The app can be used
 meanwhile.
 
-The quit the install itself makes asks nothing about work going on. Until macOS
-has unpacked the version no restart has been asked for, so a quit of yours is an
-ordinary quit: it asks about work going on, and with **Keep agents running** on
-it finishes that work in the menu bar. Either way the press is withdrawn, nothing
-restarts on its own, and the row offers the restart again if you stay in the app
-or open it again. The update then installs when the app quits, without opening
-it again, if macOS has finished unpacking by then; if it has not, a later start
-downloads or finds it and offers it again. A quit question already open at the
-press that you answer with Cancel, while macOS is still unpacking, withdraws the
-press too. Once the restart is under way, an open question closes with its window
-and is not asked again.
+With a turn running or a message on its way, the press first asks what Quit
+asks, in the same words and with the button **Restart to Update**; new chats a
+window is still starting are counted as Quit counts them. **Cancel** changes
+nothing. **Restart to Update** goes on as above, and nothing is asked again, not
+when the restart comes and not for a chat that starts work meanwhile. It asks
+with **Keep agents running** on too: the restart stops the agents either way.
+With nothing at work the press goes at once. While this question or a quit's is
+open, another press does nothing.
+
+Until macOS has unpacked the version no restart has been asked for, so a quit of
+yours is an ordinary quit: it asks about work going on, and with **Keep agents
+running** on it finishes that work in the menu bar. Either way the press is
+withdrawn, nothing restarts on its own, and the row offers the restart again if
+you stay in the app or open it again. The update then installs when the app
+quits, without opening it again, if macOS has finished unpacking by then; if it
+has not, a later start downloads or finds it and offers it again.
 
 If the install fails, the row offers the restart again and a dialog gives the
 reason; the next press tries again. On macOS only the system's own updater says
@@ -2593,7 +2598,8 @@ work still running. While the app saves before closing, the menu shows
 keeps the app in the menu bar until someone answers or chooses Quit Now.
 A paused reply stays with its conversation and, on its own, lets the app quit.
 Installing an update, a shutdown or logout, and SIGTERM or SIGINT stop the
-agents as Quit always did. With it on, a quit that will finish in the menu bar
+agents as Quit always did; **Restart to Update** asks first when work is going
+on. With it on, a quit that will finish in the menu bar
 does not ask the Quit / Cancel question, because it stops nothing; Quit Now can
 start shutdown without asking. The one thing it would stop is a new chat that a
 window is still starting, since the window closes: then it asks about those

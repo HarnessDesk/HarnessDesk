@@ -13136,3 +13136,12 @@ Before a worktree's folder goes, the question names what Git ignores in it. The 
 - **It does not see everything, and the sentence says so.** Of `node_modules` it reads the top only, and a script somebody wrote into `dist/` looks like a built one. So what can be built again is said to be, "except for files you put there yourself".
 - **Sorted before it is cut.** Remove and Discard read the worktree before they ask, and that reading was cut to forty names in Git's order: sixty `dist/` folders left `uploads/` unnamed. They now take the whole list, and what is left out is counted on the side it belongs to.
 - **Two seconds, then the careful words.** On a worktree of 1.3 GB the look took 0.3 s. That it gave up is not held against the disk: the removal's own check would have been refused on its word. When it is late, fails or is not sent, nothing is said to be built again. The removal itself is held to its own checks, as before: this only changes what is said.
+
+## Restart to Update asks before it stops chats — 2026-12-28
+
+The press was taken as consent, so the restart stopped working chats without a word, minutes later.
+
+- **Quit's own question, asked at the press.** The same count, sentence and facts, with the button named Restart to Update, so there is one wording to keep true. Cancel changes nothing. A yes is the only asking: not again at the handover, nor for a chat that starts while macOS unpacks, since the row says what will happen.
+- **With agents kept running it asks the same.** Quit asks nothing about working chats there because it stops none. The install's quit is forced and stops them, so what Quit asks under that setting would promise they go on.
+- **One question at a time.** A quit waits for the open restart question as it does for its own, and a press while a quit question stands does nothing.
+- This replaces “Installing an update … ask nothing” in the entry on new chats a window is starting.

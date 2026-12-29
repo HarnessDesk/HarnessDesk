@@ -814,6 +814,7 @@ const startAppUpdates = () => {
     line: updateLine.get,
     native: process.platform === 'darwin' ? nativeUpdater : null,
     quitting: () => ['deciding', 'closing', 'abandoning', 'exiting'].includes(quitController.state),
+    confirmRestart: () => quitConfirmation.askToRestart(),
     // Chromium's network, as the updater uses: it follows the system's proxy, which Node's does not.
     fetch: (url, options) => net.fetch(url, { ...options, signal: AbortSignal.timeout(20_000) }),
     onMenu: (item) => {

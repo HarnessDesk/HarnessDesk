@@ -18,6 +18,8 @@
  *   "Restart to Update (x.y.z)" afterwards; quitting installs it regardless.
  * - Only a check the person asked for answers with a dialog — "up to date",
  *   the restart offer, or the error. Silence after a click reads as broken.
+ * - A press over chats at work first asks the quit question (`confirmRestart`);
+ *   until it is answered yes, nothing has happened.
  * - From the press to the restart the item says it is updating and takes no
  *   second press. macOS unpacks the download only after electron-updater has
  *   called it downloaded, for minutes and with no word of progress, so the
@@ -109,6 +111,8 @@ export const attachAppUpdates = ({
   native = null,
   /** Whether a quit is already under way. */
   quitting = () => false,
+  /** Whether a restart may go ahead: true at once, a promise while the person is asked, false while a question stands. */
+  confirmRestart = () => true,
   onCheckResult = () => {},
   log = () => {},
   /** Which releases this install follows, and how to ask for the beta line's. */
@@ -150,6 +154,8 @@ export const attachAppUpdates = ({
   // answers a failed one with an `error` event, and nothing sets `interactive`
   // on the way to an install (review of #221, round 2).
   let installing = false
+  // Whether a press waits on the person's answer about chats at work. Nothing has happened yet.
+  let confirming = false
   // Whether that install has asked the updater for the restart. From then the windows close for it.
   let handedOver = false
   // Whether macOS has the update unpacked, or said it could not: it says either once.
@@ -247,8 +253,7 @@ export const attachAppUpdates = ({
     // An app that is closing is on its way to the restart, however long saving takes.
     if (!quitting()) installFailed(new Error(`HarnessDesk had not restarted after ${GIVE_UP_AFTER_MS / 60_000} minutes.`))
   }
-  const install = () => {
-    if (installing) return
+  const begin = () => {
     installing = true
     offer?.abort()
     // Said before anything is asked of the updater: a handover closes the windows.
@@ -263,6 +268,25 @@ export const attachAppUpdates = ({
     } catch (error) {
       installFailed(error)
     }
+  }
+  /** Every press comes here, from wherever it was made, and is asked about once. */
+  const install = () => {
+    if (installing || confirming) return
+    const answer = confirmRestart()
+    if (answer === true) return begin()
+    if (answer === false) return
+    confirming = true
+    // The offer's own sheet would stand in front of the question.
+    offer?.abort()
+    void answer
+      .then((goes) => {
+        confirming = false
+        if (goes) begin()
+      })
+      .catch((error) => {
+        confirming = false
+        log('app update question failed', { error: String(error?.message ?? error) })
+      })
   }
   /**
    * A quit of the person's, or their no to one: a press still waiting on macOS is withdrawn, so nothing restarts
@@ -332,7 +356,7 @@ export const attachAppUpdates = ({
   }
 
   const check = (wanted = false) => {
-    if (installing || phase === 'checking' || phase === 'downloading') return
+    if (installing || confirming || phase === 'checking' || phase === 'downloading') return
     /* A downloaded update is the newest there is to find, and checking again
        only loses it: the updater's `checking-for-update` takes the phase off
        ready, and the four-hourly check turned "Restart to Update" back into
