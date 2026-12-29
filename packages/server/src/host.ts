@@ -14346,17 +14346,25 @@ export class Host {
     }
   }
 
+  /**
+   * The turns a record was reopened with that the desk saw start and never end: a crash. The registry shows such a turn as
+   * stopped, with no word of why or when, so a join with the agent's record is given it as it was saved.
+   */
+  readonly #unendedAtOpen = new WeakMap<SessionRecord, { readonly turns: ReadonlySet<TurnId>; readonly savedAt: number }>()
+
   async #prepareReopenTranscript(runtime: RuntimeId, id: SessionId, check: () => void = () => {}): Promise<void> {
     // Rehydrate an existing durable body before the runtime can synchronously
     // announce a replay. This gives that replay the current record and exact
     // observed base, so it cannot replace a richer, unbound startup snapshot.
     if (!this.registry.get(runtime, id) && !this.#sessionIndex.isRemoved(runtime, id)) {
-      const kept = await this.#transcripts.recover(runtime, id)
+      const saved = await this.#transcripts.recoverSaved(runtime, id), kept = saved?.session
       check()
       if (kept && !this.registry.get(runtime, id) && !this.#sessionIndex.isRemoved(runtime, id)) {
         const base = this.#transcripts.observeBase(kept, false)
         if (base) {
           const record = this.registry.upsert(kept, null)
+          const unended = new Set(kept.turns.flatMap(turn => turn.status === 'inProgress' ? [turn.id] : []))
+          if (unended.size) this.#unendedAtOpen.set(record, { turns: unended, savedAt: saved.savedAt })
           this.#durableTranscriptBases.set(record, base)
           this.#transcripts.bindBase(record.session, record.bodyGeneration, base)
           this.#transcripts.record(record.session, { generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
@@ -16146,7 +16154,7 @@ export class Host {
         if (!lanes.includes(id) && !finished) continue
       }
       const line = goal.sentence.trim().split(/[\r\n]/, 1)[0]!.replace(/\s+/g, ' ')
-      throw new Error(`“${line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line}” works on this branch. Rename it after you wrap the Team.`)
+      throw new Error(`“${line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line}” works on this branch. After you wrap the Team you can rename it, but its restored chats may then open in the main checkout.`)
     }
     if (stopping) throw unknown('is recording where a card of a Team here finished, and that may be this branch. Try again in a moment.')
     if (this.#evidence.seats.recording().some((place) => samePath(place, project))) throw unknown('is recording a Team that starts here, and it may work on this branch. Try again in a moment.')
@@ -17159,7 +17167,9 @@ export class Host {
     const loose = captured ? [captured.local, captured.quarantine, captured].flatMap(material => material.turns.flatMap(turn =>
       turn.items.flatMap(item => [...item.candidates, ...(item.replacement ? [item.replacement] : [])]))) : []
     const bodies = [held.session, ...this.#transcripts.pendingBodies(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch)]
-    const adopted = adoptNativeReplay(read, held.session)
+    const unended = this.#unendedAtOpen.get(held)
+    const turns = unended ? held.session.turns.map((turn): Turn => unended.turns.has(turn.id) && turn.status === 'interrupted' && turn.completedAt == null ? { ...turn, status: 'inProgress' } : turn) : held.session.turns
+    const adopted = adoptNativeReplay(read, { turns }, unended?.savedAt ?? held.session.updatedAt)
     if (!adopted || !replayCoversPeople(adopted, bodies, loose)) return undefined
     const { historyPending: _pending, ...body } = adopted
     if (!isDeepStrictEqual(body.turns, held.session.turns)) this.#logger.warn('Conversation history restored from the agent', { reason: 'replay-conflict', runtime, sessionId: held.session.id })
@@ -17400,6 +17410,7 @@ export class Host {
     // items; fold against that proven replacement instead.
     if ((replaceReplayTurns || clearReplayUsage) && held && !held.transcriptIncomplete && event.type === 'session/started') {
       held.session = { ...held.session, ...(replaceReplayTurns ? { turns: event.session.turns } : {}), ...(clearReplayUsage ? { usage: null } : {}) }
+      if (adoptedReplay) this.#unendedAtOpen.delete(held)
     }
     if (event.type === 'account/changed') {
       this.#signInRequired.delete(runtime)

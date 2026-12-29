@@ -2540,7 +2540,8 @@ written from then on was in memory only and the next restart lost it. Now:
   to any ask. The desk's words are the ones kept. An ID the replay uses for
   another row is given up by the desk's. A standing order is matched like an ask,
   by its words or the work under it, never by its number, and one the agent never
-  got stays like such an ask. Joining a second time changes nothing.
+  got stays like such an ask. How a turn ended is the desk's to say here too (see "A
+  turn the quit cut is recorded as cut"). Joining a second time changes nothing.
 - **It is joined also where nothing disagrees** but the replay is the thinner
   one: a message that never reached the agent used to vanish on a reopen.
 - **While a turn runs nothing is joined.** A record read or announced meanwhile
@@ -3007,7 +3008,9 @@ keeps the name it was made with, for good.
 - **So the desk does not rename a branch a Team works on.** The person could rename
   it in the desk's own Git screen, and then every commit was refused on the branch
   they had just named. `git/renameBranch` now refuses a branch that a lane, a
-  Seat or a finished card of a Team in this project has on record, and says to wrap the Team first. A
+  Seat or a finished card of a Team in this project has on record, and says to wrap the Team first.
+  It says too what the rename costs after that: the record keeps the old name, so Restore of
+  a chat whose worktree is gone opens in the main checkout. A
   finished or stopped Team refuses too, until it is wrapped. It is asked from
   memory, when the rename is asked for and again directly before Git runs, and
   waits for nothing. When the desk could not read its Teams, it names the file; when
@@ -8926,6 +8929,30 @@ thread ends the turn with the same line as a plain row, so neither shows an
 answer cut off mid-word with nothing after it. No wire field was added: the
 status was on the wire, and the phone takes the line as one of the agent rows
 it already draws.
+
+**Also where the two histories are joined (2026-12-29).** A chat with a file or a
+picture in a message is joined at every opening, and the join took the ending from
+the agent's record: a cut or stopped turn read "completed", without its sentence and
+Continue, and was saved so. The join now lays the same ending over the turn, by the
+same rule (`cutOverlay`).
+
+- **It goes where the turn's last ask is**, however that ask was matched: by its
+  words, its step or its answer, or as an order or a report nobody typed.
+- **Only where that turn of the record holds no later ask**; else it stays as the record has it.
+- **When it ended comes with it**, also where the record names another time, which can
+  be that of the reading. A failure the agent names itself stays the agent's.
+- **A turn the agent went on with is not cut.** The proof is an answer at the end of
+  that turn in the record which the desk never saw the start of, or one after steps
+  it never saw, however that begins. More words in the same answer, or a step after
+  it, are what the agent still wrote down as it was cut, and "No response requested."
+  is a line it fills a gap with. A time proves nothing.
+- **Of asks in the same words, the one with the same work after it is meant**, also
+  where the record has more of them than the desk. "Continue" is said often, in a
+  terminal too, and often gets the same first words: a step both have outranks them,
+  and two that each ran other steps are not one by their words.
+- **After a crash the turn ended at the last save.** Opening the chat shows such a turn
+  as stopped before the record is read, so the host keeps which ones they were for the
+  join. A chat that is not joined still reads Stopped after a crash, without a time.
 
 ## Runtime setup and switch traps (2026-12-07)
 
