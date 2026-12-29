@@ -54,6 +54,8 @@ export interface PhoneRunFacts {
   readonly asks: readonly PhoneRunNeed[]
   /** The ids of the seats that wait for the person, whether they asked or not, so the step such a seat works on reads as waiting. */
   readonly waiting?: ReadonlySet<string>
+  /** What holds up a seat that waits with no request open, by the seat's id: its replies are held, its agent is at its limit or not added. */
+  readonly holds?: ReadonlyMap<string, string>
   /** The cards of plugin steps whose question to the person is open now. That one was once asked says nothing of now. */
   readonly consents?: ReadonlySet<number>
   /** What of the Run's own is already on the branch the person's open step would merge into (#2932). */
@@ -396,10 +398,11 @@ const WHY_LIMIT = 600
 /**
  * Why a Run stands still, in the words the window has for it (`runStory`, `runReasonWords`), or null. A stall, a budget
  * that ran out, an answer no rule follows, a plugin's step that ended it and a stop somebody else made each have one.
- * So does a Run that says it is running and waits: for its findings, a checkout, evidence, or a trigger on hold. The
- * person's own stop has none, `stoppedBy` says it; nor has a step of theirs or a request, whose words are in `needs`.
+ * So does a Run that says it is running and waits: for its findings, a checkout, evidence, a trigger on hold, or a
+ * seat that is held up (`holds`). The person's own stop has none, `stoppedBy` says it; nor has a step of theirs or a
+ * request, whose words are in `needs`.
  */
-const whyItStands = ({ execution, cards }: PhoneRunFacts): string | null => {
+const whyItStands = ({ execution, cards, holds }: PhoneRunFacts): string | null => {
   const words = (reason: string): string => runReasonWords(reason, execution.document.flow.rules)
   const story = runStory({ execution, cards, reasonWords: words })
   if (execution.state !== 'running') return story.state === 'done' ? null
@@ -407,7 +410,14 @@ const whyItStands = ({ execution, cards }: PhoneRunFacts): string | null => {
   if (story.state === 'needs-you') return story.detail
   const last = execution.rounds.at(-1)?.state
   const waits = execution.intake?.heldFor ?? (last === 'waiting-evidence' || last === 'opening' ? execution.reason : null)
-  return waits ? words(waits) : null
+  if (waits) return words(waits)
+  // Its seat stands still while the Run goes on: the card's own words first, as on the seat's row in the window.
+  for (const round of execution.rounds) {
+    const left = round.state === 'running' ? cards.filter(card => round.cards.includes(card.id) && card.state !== 'done' && card.state !== 'abandoned') : []
+    const held = left.find(card => card.blockedBy === 'hand' && card.blockedReason?.trim())?.blockedReason ?? (left.length ? round.seats.map(seat => holds?.get(seat)).find(Boolean) : null)
+    if (held) return `${stepName(round.role)}: ${held}`
+  }
+  return null
 }
 
 /** The light form a Team's item carries in the snapshot: the same derivation, so the list and the page agree. */

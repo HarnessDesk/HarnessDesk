@@ -340,6 +340,21 @@ test('a Run that ended short of its end can be run again from a phone, as a new 
   assert.equal((await page(second.id)).canRunAgain, undefined)
 })
 
+test('a Run whose seat holds its waiting replies says so on its page', async (t) => {
+  const { host, project, allow } = await desk(t)
+  await allow(true)
+  const { revision } = (await host.call('workspace/team/flows', { project })).flows.find(flow => flow.id === 'fix-and-check')!
+  const params = { project, flow: 'fix-and-check', goal: 'Fix the banner', key: KEY, ...PHONE }
+  await host.call('workspace/team/preview', { ...params, revision })
+  const started = await host.call('workspace/team/start', params)
+  const { session } = await until(async () => ((await host.call('goal/read', { goal: started.id })) as GoalView).members[0], 'a seated writer')
+  const record = await until(async () => host.registry.get(session.runtime as never, session.sessionId as never), 'the seat’s record')
+  const page = async () => { const run = await host.call('workspace/team/run/read', { id: started.id, ...PHONE }); return [run.state, run.path?.[0]?.state, run.why, run.canStop] }
+  assert.deepEqual(await page(), ['running', 'working', undefined, true])
+  record.queue = { ...record.queue, status: 'paused' }
+  assert.deepEqual(await page(), ['running', 'waiting', 'Fixer: Queued work is paused', true])
+})
+
 test('a Run whose seat asks needs its person: the page says what, the Inbox raises the Team, and the phone answers the seat', async (t) => {
   const { host, runtime, project, allow } = await desk(t)
   await allow(true)

@@ -933,6 +933,18 @@ const answered = (outcome: string) => [card(1, 'writer', 'done', 'committed'), c
 const held = (heldFor: string) => ({ intake: { trigger: 'trigger-1', dispatchHeld: true, heldFor } }) as unknown as Partial<FlowExecution>
 const byAssistant = { kind: 'stopped', by: 'person', via: { via: 'mcp', client: 'Builder@1.0' } } as const
 
+test('a Run that goes on while its seat stands still says what holds the seat, and on which step', () => {
+  const at = (over: Partial<PhoneRunFacts>) => { const run = phoneTeamRun({ ...atReferee([]), execution: execution([round(1, 'writer', 'running', ['seat-writer'])]), cards: [card(1, 'writer', 'claimed')], ...over })!; return [run.state, run.path?.[0]?.state, run.why] }
+  const held = (seat: string, why: string): Partial<PhoneRunFacts> => ({ waiting: new Set([seat]), holds: new Map([[seat, why]]) })
+  assert.deepEqual(at({}), ['running', 'working', undefined])
+  assert.deepEqual(at(held('seat-writer', 'Agent A reached its usage limit')), ['running', 'waiting', 'Writer: Agent A reached its usage limit'])
+  assert.deepEqual(at(held('seat-reviewer', 'Queued work is paused')), ['running', 'working', undefined], 'a seat of another step holds nothing up')
+  assert.deepEqual(at({ ...held('seat-writer', 'Queued work is paused'), cards: [card(1, 'writer', 'done', 'committed')] })[2], undefined, 'its work is in')
+  // The card's own words come first, as they do on the seat's row in the window.
+  const byHand = { ...card(1, 'writer', 'open'), state: 'blocked' as const, blockedBy: 'hand' as const, blockedReason: 'Which key do I use?' }
+  assert.deepEqual(at({ ...held('seat-writer', 'Queued work is paused'), cards: [byHand] }), ['running', 'waiting', 'Writer: Which key do I use?'])
+})
+
 test('a Run that stands still says why, in the words the window uses', () => {
   for (const [what, facts, why] of [
     ['stalled', atReviewer({ state: 'stalled', end: { kind: 'stalled' }, reason: 'The Seat for card #3 could not be opened: its model is gone.\nNext: fix what stopped card #3, then choose Run again.' }),

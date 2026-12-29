@@ -322,7 +322,11 @@ and cleaned as other text for a phone is. These have one:
 - a stop somebody else made, when they gave a reason;
 - a Run that is still running and waits: for findings to be resolved, for a
   checkout or a pull request to be put right, for any other evidence, or for a
-  trigger that is on hold.
+  trigger that is on hold;
+- a Run that is still running while the seat at work is held up, with the step's
+  name in front: its card was blocked by hand, its waiting replies are held, its
+  agent is at a usage limit and asks where the work goes next, or its agent is
+  not added.
 
 A Run that is moving, is ready, was merged or is complete has none, nor has one
 the person stopped (`stoppedBy` says so) or one that waits for something listed
