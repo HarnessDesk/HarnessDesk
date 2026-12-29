@@ -492,7 +492,9 @@ agents; its model and effort are checked against that agent's own catalogue. A p
 (`docs/phone-actions.md`). With Run it sends words to add to a running turn or
 to the Lead's worker, each with a key it made; the desk keeps, for 48 hours in
 `phone-acts.json` in its state directory, each such key with the device id
-that sent it, what it was for and its short answer, and never the words. With
+that sent it, what it was for and its short answer, and never the words. A
+phone or browser that lost Run and asks again with its key is still sent that
+short answer while it has Read. With
 Read it is sent a session's background tasks (each one's id, label, kind,
 state, command line, times and a one-line summary, never its output) and a
 review's findings (each one's title, text of at most 1,200 characters,
