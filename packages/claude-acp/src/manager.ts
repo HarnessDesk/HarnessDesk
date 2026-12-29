@@ -112,7 +112,8 @@ export class ClaudeManager implements ManagerSession {
       settingSources: [],
       settings: { disableAllHooks: true, disableBundledSkills: true, autoMemoryEnabled: false, disableClaudeAiConnectors: true },
       strictMcpConfig: true,
-      mcpServers: { [SERVER]: { type: 'sdk', name: SERVER, timeout: CALL_MS, alwaysLoad: true, instance: this.#server() } } as unknown as Options['mcpServers'] & object,
+      // One that is only asked something has no tool server at all.
+      mcpServers: (options.tools.length ? { [SERVER]: { type: 'sdk', name: SERVER, timeout: CALL_MS, alwaysLoad: true, instance: this.#server() } } : {}) as unknown as Options['mcpServers'] & object,
       permissionMode: 'default',
       canUseTool: async (name, input) => this.#ours(name) ? { behavior: 'allow', updatedInput: input } : this.#refuse(name),
       hooks: { PreToolUse: [{ hooks: [async input => {
@@ -181,14 +182,14 @@ export class ClaudeManager implements ManagerSession {
 
   async close(): Promise<void> { this.#end(failed('stopped')) }
 
-  /** How the agent's connection to the desk's tools stands, null when it names none. Any other tool server means it is not held; no answer in time means it is not there. */
+  /** How the agent's connection to the desk's tools stands, null when it names none; with none to hand over there is nothing to wait for. Any other tool server means it is not held; no answer in time means it is not there. */
   async #connected(ms: number): Promise<string | null> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(failed('failed', 'tools')), Math.max(0, ms)) })
     try {
       const servers = await Promise.race([this.#query.mcpServerStatus(), late])
       if (servers.some(server => server.name !== SERVER && server.status !== 'disabled')) throw failed('not-held', 'toolServer')
-      return servers.find(server => server.name === SERVER)?.status ?? null
+      return this.#tools.size === 0 ? 'connected' : servers.find(server => server.name === SERVER)?.status ?? null
     } finally { clearTimeout(timer) }
   }
 

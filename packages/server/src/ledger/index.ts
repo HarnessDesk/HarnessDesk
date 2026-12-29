@@ -580,6 +580,12 @@ export class Ledger {
     }
   }
 
+  /** Prices as this machine last knew them, for a choice between models. Fetches nothing. */
+  async knownRates(): Promise<(model: string) => ModelRates | null> {
+    await (this.#warmed ?? this.#pricing.recall())
+    return (model) => this.#pricing.rateFor(model)
+  }
+
   /** Prices load once, lazily: nothing is fetched for a screen nobody opened. */
   async warm(): Promise<void> {
     this.#warmed ??= this.#pricing.warm().catch(() => undefined)

@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { sameWorkspaceFolderIdentity, browserProfileStorageName, hasEveryWord, meaningfulWords, sessionIndexCompare, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
+import { sameWorkspaceFolderIdentity, browserProfileStorageName, hasEveryWord, meaningfulWords, sessionIndexCompare, labelLines, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, revisedQueued, tryParse, userContentValidator, type SessionQueue, type UserContent } from '@harnessdesk/protocol'
 
 import { PICTURE_HELD } from './cut-turn.js'
@@ -625,11 +625,10 @@ export class SessionIndex {
         AND s.runtime IN (${runtimes.map(() => '?').join(',')})`).iterate(...runtimes) as Iterable<Pick<Row, 'runtime' | 'id' | 'updated_at' | 'title' | 'preview'>>
     const found: { rank: number; runtime: RuntimeId; id: SessionId; updatedAt: number }[] = []
     for (const row of rows) {
-      const name = nameOf(row)?.toLocaleLowerCase()
-      if (!name) continue
-      const rank = name === needle ? 0 : name.startsWith(needle) ? 1 : name.includes(needle) ? 2
-        : words.length > 1 && hasEveryWord(name, words) ? 3 : null
-      if (rank !== null) found.push({ rank, runtime: row.runtime, id: row.id, updatedAt: row.updated_at })
+      // A short name leaves words of the first message out, so the whole line is searched beside it.
+      const rank = Math.min(Infinity, ...labelLines(row.title, row.preview).map(line => line.toLocaleLowerCase()).map(text =>
+        text === needle ? 0 : text.startsWith(needle) ? 1 : text.includes(needle) ? 2 : words.length > 1 && hasEveryWord(text, words) ? 3 : Infinity))
+      if (rank !== Infinity) found.push({ rank, runtime: row.runtime, id: row.id, updatedAt: row.updated_at })
     }
     found.sort((a, b) => a.rank - b.rank || sessionIndexCompare(a, b))
     // One query for the rows that go back, then in the order found above: a query each costs twenty times that.
@@ -854,7 +853,7 @@ export class SessionIndex {
     }
     if (options.repoRoot !== undefined) { where += ` AND ${listingRoot}=? AND NOT (f.path IS NULL AND raw.physical_path IS NOT NULL AND raw.physical_path<>s.cwd)`; params.push(options.repoRoot) }
     if (options.query) {
-      where += " AND s.title LIKE ? ESCAPE '\\'"
+      where += " AND COALESCE(NULLIF(s.title,''),s.preview) LIKE ? ESCAPE '\\'"
       params.push(`%${options.query.replace(/[\\%_]/g, '\\$&')}%`)
     }
     if (options.cursor) {

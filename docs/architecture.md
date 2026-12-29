@@ -831,7 +831,8 @@ folders when no project is chosen), `logs/` (`host.ndjson`, set aside at 10 MB a
 `archive.json`,
 `names.json`, `session-picks.json` (the model, effort and permission mode each
 conversation was last on; while a model changed from a phone is watched, its
-permissions as they stood before), `team/`, `acp-registry.json`, `downloads/`,
+permissions as they stood before), `chat-names.json` (the names agents gave when
+asked), `team/`, `acp-registry.json`, `downloads/`,
 `attachment-trust.json` and `attachments/seats/` (a person's local approvals
 and every Seat's frozen attachment history), and `goals/memory-archive/`
 (retained citation snapshots, beside `goals/` itself).

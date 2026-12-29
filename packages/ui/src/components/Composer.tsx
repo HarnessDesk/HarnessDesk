@@ -64,6 +64,7 @@ import { CARRY_LABEL } from '../lib/handoff'
 import { plainWords } from '../lib/health'
 import { brandOf } from '../lib/identity'
 import { READINESS_LABEL, unavailableReadiness } from '../lib/readiness'
+import { sessionLabel } from '../lib/sessions'
 import { PLAN_EDIT_SOURCE, planEditNote } from '../lib/plan-edits'
 import { sessionPlan } from '../lib/todos'
 import { cycle, detectTrigger, stripTrigger } from '../lib/triggers'
@@ -245,7 +246,7 @@ const useComposerItems = (
           // The runtime travels in the id: the menu hands back only the item,
           // and the id is the one place to put what picking it needs to know.
           id: `session:${entry.runtime}:${entry.id}`,
-          name: entry.title?.trim() || entry.preview?.trim() || 'Untitled session',
+          name: sessionLabel(entry.title, entry.preview),
           hint: entry.cwd.split('/').pop() ?? entry.cwd,
           badge: 'session',
         }))

@@ -85,7 +85,7 @@ it('keeps the name when that chat is archived, and follows a rename', () => {
 
 it('says a date and the first words where no title is known, and never an id', () => {
   const place = (known?: Worktree['chat']) => sessionBranches([], null, [tree(known ? { chat: known } : {})]).place(tree())
-  expect(place(chat('maker', null, 'why is the cart count wrong'))).toBe('Dec 12, 2020 · why is the cart count wrong')
+  expect(place(chat('maker', null, 'why is the cart count wrong'))).toBe('Dec 12, 2020 · Why is the cart count wrong')
   expect(place(chat('maker', null))).toBe('Chat from Dec 12, 2020')
   expect(place()).toBe('Worktree without a chat')
 })

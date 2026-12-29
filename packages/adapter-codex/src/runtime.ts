@@ -1447,11 +1447,28 @@ export class CodexRuntime implements AgentRuntime {
   async openManager(options: ManagerSessionOptions): Promise<ManagerSession> {
     if (this.#disposed) throw new ManagerError('failed', 'The agent has stopped.')
     if (!this.info.manager) throw new ManagerError('not-held', 'This version of the agent cannot be held to managing only.')
-    const manager = await CodexManager.open(this.#managerServer, options)
+    const manager = await CodexManager.open(this.#managerServer, options, async () => (await this.#server.request('account/read', {})).account)
     this.#managers.add(manager)
     manager.onEnd(() => this.#managers.delete(manager))
     if (this.#disposed) { await manager.close(); throw new ManagerError('failed', 'The agent has stopped.') }
     return manager
+  }
+
+  /**
+   * Both read the sign-in in Codex's own folder, so they part only over what the conversations' process is given beside
+   * it, a token or a key by variable, or over another provider. Codex takes `OPENAI_API_KEY` only where nobody signed in
+   * with ChatGPT, and says itself which of the two it is on. On a key it is not the person's sign-in but their money.
+   */
+  async managerSharesAccount({ id, cwd }: { readonly id: SessionId; readonly cwd: string | null }): Promise<boolean> {
+    if (this.#sessions.get(String(id))?.modelProvider !== 'openai') return false
+    const given = Object.entries(this.#launch.env).filter(([name, value]) => value?.trim() && /^(?:OPENAI|CODEX)_/.test(name) && /KEY|TOKEN|SECRET|AUTH/.test(name)).map(([name]) => name)
+    if (given.some(name => name !== 'OPENAI_API_KEY')) return false
+    try {
+      await this.#providerRead
+      if (this.#provider !== 'openai' || await this.#resolveProvider(cwd ?? undefined) !== 'openai') return false
+      const { account } = await this.#server.request('account/read', {})
+      return account?.type === 'chatgpt'
+    } catch { return false }
   }
 
   createSession(options: SessionOptions): Promise<AgentSession> {

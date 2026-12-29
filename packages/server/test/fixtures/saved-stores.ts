@@ -8,6 +8,7 @@ import { runtimeId, sessionId } from '@harnessdesk/protocol'
 import { AccountSlots } from '../../src/accounts.js'
 import { SessionArchive } from '../../src/archive.js'
 import { AttachmentTrust } from '../../src/attachments/trust.js'
+import { ChatNames } from '../../src/chat-names.js'
 import { CredentialBroker } from '../../src/credentials.js'
 import { CommandsSeen } from '../../src/evidence/seen.js'
 import { Logger, StateStore } from '../../src/index.js'
@@ -45,6 +46,15 @@ export const FIRST: readonly Store[] = [
     name: 'names.json', file: 'names.json',
     save: (dir, name) => new SessionNames(join(dir, 'names.json')).set(agent, id(name), name),
     read: async dir => (await new SessionNames(join(dir, 'names.json')).entries()).map(one => one.name),
+  },
+  {
+    name: 'chat-names.json', file: 'chat-names.json',
+    save: (dir, name) => new ChatNames(join(dir, 'chat-names.json')).keep(agent, id(name), name),
+    read: async dir => {
+      const names = new ChatNames(join(dir, 'chat-names.json'))
+      await names.load()
+      return ['one', 'two'].filter(name => names.nameOf(agent, id(name)) === name)
+    },
   },
   {
     name: 'session-picks.json', file: 'session-picks.json',

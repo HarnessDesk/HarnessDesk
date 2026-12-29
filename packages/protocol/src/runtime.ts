@@ -1552,6 +1552,13 @@ export interface AgentRuntime {
    * when it needs one. Rejects with a `ManagerError`.
    */
   openManager?(options: ManagerSessionOptions): Promise<ManagerSession>
+  /**
+   * Whether what is said in a manager session goes out by the very account this open conversation uses. A manager
+   * session runs on the agent's own sign-in and nothing else, while a conversation may be running on a key, a helper or
+   * a token that takes its place. True only when nothing the person or the project configured could put the two on
+   * different accounts; false whenever that is not certain. Absent: nobody can say.
+   */
+  managerSharesAccount?(conversation: { readonly id: SessionId; readonly cwd: string | null }): Promise<boolean>
 
   createSession(options: SessionOptions): Promise<AgentSession>
   /** Bring an existing session back into memory so it can take turns again. */

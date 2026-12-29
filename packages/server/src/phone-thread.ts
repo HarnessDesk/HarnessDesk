@@ -1934,7 +1934,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     ...(session.historyPending ? { historyPending: true } : {}),
     ...(input.leadControl ? { leadChatHolder: input.leadControl.holder } : {}),
     id: input.id,
-    title: scrub(sessionLabel(input.title ?? session.title, session.preview, '') || firstAsk(session) || sessionLabel(null, input.opening, '') || '') || 'Untitled',
+    title: scrub(sessionLabel(input.title ?? session.title, session.preview || firstAsk(session) || input.opening, '')) || 'Untitled',
     ...(project ? { project } : {}),
     ...input.place,
     agent: { name: context.seat, ...(context.agent ? { agent: context.agent } : {}), ...(input.model ? { model: input.model } : {}), ...(context.brand ? { brand: context.brand } : {}) },

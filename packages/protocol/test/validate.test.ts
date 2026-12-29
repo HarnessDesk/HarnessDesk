@@ -8,6 +8,7 @@ import {
   isString,
   knownMethods,
   literalUnion,
+  nameChatsOf,
   optional,
   parseClientMessage,
   shape,
@@ -249,4 +250,10 @@ test('phone photos accept bounded JPEG data only and questions do not carry appr
   const params = { id: 'ask', session: 'agent:session', answers: [{ choices: ['1'] }] }
   assert.doesNotThrow(() => parseClientMessage({ id: 2, method: 'workspace/question/answer', params }))
   assert.throws(() => parseClientMessage({ id: 2, method: 'workspace/question/answer', params: { ...params, allow: true } }))
+})
+
+test('whether chats are named automatically is on or off, and on where nobody chose', () => {
+  assert.deepEqual([{}, { nameChats: true }, { nameChats: false }].map(nameChatsOf), [true, true, false])
+  for (const nameChats of [true, false]) parseClientMessage({ id: 1, method: 'app/state/set', params: { patch: { nameChats } } })
+  assert.throws(() => parseClientMessage({ id: 1, method: 'app/state/set', params: { patch: { nameChats: 'no' } } }), ValidationError)
 })

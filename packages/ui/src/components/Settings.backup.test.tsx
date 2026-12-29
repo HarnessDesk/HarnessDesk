@@ -50,6 +50,7 @@ const render = (store: AppStore): void => {
 }
 
 const renderGeneral = (store: AppStore): void => {
+  Object.assign(store, { loadNameChats: () => new Promise<boolean>(() => {}) })
   act(() => {
     root.render(
       <StoreProvider store={store}>

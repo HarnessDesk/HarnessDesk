@@ -12,9 +12,9 @@ const inDialog = async (deleteSession: AppStore['deleteSession'], check: (view: 
   notice: ReturnType<typeof vi.fn>
   onClose: ReturnType<typeof vi.fn>
   summary: SessionSummary
-}) => Promise<void>) => {
+}) => Promise<void>, over: Partial<SessionSummary> = {}) => {
   const runtime = { id: runtimeId('agent'), presentation: { name: 'Agent' }, capabilities: { deleteHistory: 'trash' } } as unknown as RuntimeInfo
-  const summary: SessionSummary = { id: sessionId('synthetic'), runtime: runtime.id, title: 'Synthetic task', cwd: '/repo', createdAt: 1, updatedAt: 2, status: { type: 'notLoaded' } }
+  const summary: SessionSummary = { id: sessionId('synthetic'), runtime: runtime.id, title: 'Synthetic task', cwd: '/repo', createdAt: 1, updatedAt: 2, status: { type: 'notLoaded' }, ...over }
   const snapshot = { ...emptySnapshot(), runtimes: [runtime] }
   const notice = vi.fn()
   const onClose = vi.fn()
@@ -42,6 +42,15 @@ it.each([1, 0])('deletes a conversation with %i native files after one confirmat
     expect(notice).toHaveBeenCalledWith('info', 'Moved to the Trash')
     expect(onClose).toHaveBeenCalledOnce()
   })
+})
+
+it('shows how a chat nobody named opened, so two named alike are told apart before one goes', async () => {
+  const preview = 'can you please fix the checkout total, it rounds twice when a coupon and a gift card meet on one order'
+  await inDialog(vi.fn(), async ({ dialog }) => {
+    expect(dialog.textContent).toContain('Delete "Fix the checkout total, it rounds twice" everywhere?')
+    expect(dialog.textContent).toContain(preview)
+  }, { title: null, preview })
+  await inDialog(vi.fn(), async ({ dialog }) => { expect(dialog.textContent).not.toContain(preview) }, { title: 'Checkout total', preview })
 })
 
 it('says what went with its worktree', async () => {
