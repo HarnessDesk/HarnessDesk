@@ -201,7 +201,12 @@ transport.send = async request => answer ? answer(request) : usual(request)
 const start = async id`) + `
 /** A reply that calls a tool: the request that carries its result needs the key once more. */
 const callsTool = () => ({ status: 200, body: JSON.stringify({ id: 'msg_2', type: 'message', role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: 'toolu_1', name: 'desk_summary', input: {} }], stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 5 } }) })
-const journalled = reason => until(() => readFileSync(join(stateDir, 'lead', 'desk.ndjson'), 'utf8').includes(reason))
+// Written, and nothing more written since: a line is in the file a moment before the desk goes by it.
+const journalled = reason => { let last = '', since = 0; return until(() => {
+  const now = readFileSync(join(stateDir, 'lead', 'desk.ndjson'), 'utf8')
+  if (now !== last) { last = now; since = Date.now() }
+  return now.includes(reason) && Date.now() - since > 400
+}) }
 const look = window => [window.waitReason, window.wayOut, window.failure ?? null]
 const toAgent = async () => {
   await desk.call('lead/agent/choose', { use: { kind: 'agent', agent: 'codex' } })
