@@ -8806,6 +8806,8 @@ Not done here: a per-hunk conflict view, a drafted commit message in the commit 
 - **The message is on the card too, and is the person's.** It is proposed from the conversation's name and can be changed. No co-author line is added, since that would be in the commit and not on the card; `commit_work` still adds it.
 - **A merge that is refused after the commit says both.** What would refuse the merge anyway (a merge underway in the main checkout, the branch checked out elsewhere) is asked before the commit. The rest, such as the person's own edits in the way, leaves the commit on the worktree's branch: "Committed as 1a2b3c4, not merged into main", with Git's reason, over the line that offers the merge again.
 
+- **Without its project, a worktree has nothing to merge into, and the card says that instead** *(B24)*. A project moved or deleted from under a chat takes the worktree's index and history with it, so Git can say nothing there, and the last offer used to come back. `worktree/mergeState` now answers `projectGone`, for a worktree a chat has on record and from the disk alone, and the notice says where the project was and where the chat's files are, with **Show files** and **Archive**. Nothing is deleted or joined again by the desk: put the project back at its place and the offer returns. Not done: joining a worktree to a project at its new place (`git worktree repair`), since the chat's record names the old one too.
+
 Rejected: asking the agent for the message first (a turn, and its files could change under the card), and falling back to the desk only after the agent failed (every press would first cost a turn that cannot succeed).
 
 ## A conflicted file is settled block by block in Changes — 2026-11-25

@@ -16,10 +16,10 @@ import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protoco
  * - merged: done, push, or remove the worktree.
  */
 
-export type MergeBackChoiceId = 'commit' | 'review' | 'later' | 'merge' | 'bring' | 'agent' | 'self' | 'abort' | 'push' | 'remove' | 'done'
+export type MergeBackChoiceId = 'commit' | 'review' | 'later' | 'merge' | 'bring' | 'agent' | 'self' | 'abort' | 'push' | 'remove' | 'done' | 'show' | 'archive'
 
 export interface MergeBackView {
-  readonly kind: 'uncommitted' | 'ready' | 'conflicts' | 'merged' | 'pending'
+  readonly kind: 'uncommitted' | 'ready' | 'conflicts' | 'merged' | 'pending' | 'project-gone'
   readonly tone: 'neutral' | 'warning' | 'success'
   readonly message: string
   readonly detail?: string
@@ -61,9 +61,23 @@ const leftOut = ({ leavesOut = [] }: WorktreeMergeState): string | null => {
 /**
  * The notice for this state, or null when there is nothing to ask: the work
  * is already in the base, or there is no base to merge into. `name` is what
- * the conversation is called.
+ * the conversation is called, `path` where its worktree is. Without its
+ * project there is nothing to merge into, and that is what it says instead.
  */
-export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<WorktreeMergeBack, { kind: 'merged' }> | null, name = ''): MergeBackView | null => {
+export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<WorktreeMergeBack, { kind: 'merged' }> | null, name = '', path = ''): MergeBackView | null => {
+  if (state.projectGone) {
+    return {
+      kind: 'project-gone',
+      tone: 'warning',
+      message: "This project's folder is gone.",
+      detail: `This chat's files are still in ${path}. To merge them, put the project back at ${state.projectGone}.`,
+      choices: [
+        { id: 'show', label: 'Show files', primary: true, opens: true },
+        { id: 'archive', label: 'Archive' },
+        { id: 'later', label: 'Not now' },
+      ],
+    }
+  }
   if (merged) {
     return {
       kind: 'merged',
@@ -166,7 +180,7 @@ export const mergeBackPendingView = (base: string, outlasting = false): MergeBac
 
 /** The state a dismissal is held against: new work shows the notice again. */
 export const mergeBackMark = (state: WorktreeMergeState): string =>
-  [state.branch, state.ahead, state.uncommitted.join('\0'), state.merging, state.conflicts.join('\0')].join('|')
+  [state.branch, state.ahead, state.uncommitted.join('\0'), state.merging, state.conflicts.join('\0'), ...(state.projectGone ? [state.projectGone] : [])].join('|')
 
 /** What the agent was asked for the commit before the desk made it itself. Sent no more; conversations from then have it (`app-actions.ts`). */
 export const commitPrompt = (base: string): string =>

@@ -843,6 +843,11 @@ export interface WorktreeMergeState {
    * hooks, sign. The desk runs nothing an agent could have written. Absent when that makes no difference.
    */
   readonly leavesOut?: readonly ('hooks' | 'signature')[]
+  /**
+   * Where the worktree's project was, when it is not there any more: moved, deleted, on a disk that is away.
+   * Git can say nothing here then, so every other field is empty and nothing can be merged; the worktree's files are as they were.
+   */
+  readonly projectGone?: string
 }
 
 /**

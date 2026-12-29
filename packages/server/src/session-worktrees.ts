@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { findOption, sessionKey, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RunsUnseen, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageCleanupPreview, StorageKeptWorktree, Worktree, WorktreeChanges, WorktreeCommit } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, partlyInGitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, WorktreePartlyInGitError, type WorktreeClaim } from './worktree.js'
+import { assertOwnWorktree, clearHalfRestored, createDetached, goneProjectOf, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, partlyInGitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, WorktreePartlyInGitError, type WorktreeClaim } from './worktree.js'
 import { dropBranch, type BranchGrounds } from './branch-removal.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { gitCommandsOff } from './git-hardening.js'
@@ -268,6 +268,12 @@ export class SessionWorktrees {
   /** The conversations recorded at a path, as its worktree's mark names them (`worktree/bringHome`). */
   namesAt(path: string): Promise<readonly string[]> {
     return this.#serial(async () => this.index.worktreesAt(path).filter(row => row.state !== 'removed').map(nameOf))
+  }
+
+  /** Where the project of the worktree at `path` was, when it is not there any more. Only for a worktree some chat has here. */
+  projectGone(path: string): string | null {
+    const record = this.index.worktreesAt(path).find(row => row.state !== 'removed')
+    return record ? goneProjectOf(record.path, record.root) : null
   }
 
   /** A chat that never got its first message lets go of the worktree it was started in, which was there before it. */
@@ -635,7 +641,9 @@ export class SessionWorktrees {
         const exists = await access(record.path).then(() => true, () => false)
         check()
         if (!exists) throw new SessionFolderGoneError('The worktree folder no longer exists. Recreate it before reopening.', record.path)
-        throw new Error('The managed worktree could not be verified. Review it before reopening.')
+        const gone = goneProjectOf(record.path, record.root)
+        throw new Error(gone ? `The project is no longer at ${gone}. This chat’s files are still in ${record.path}.`
+          : 'The managed worktree could not be verified. Review it before reopening.')
       }
       const saved = this.index.get(runtime, id)?.cwd
       // Until its agent has heard that it is back here, what it reports can still be the main checkout.

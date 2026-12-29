@@ -53,12 +53,13 @@ const sessionAt = (cwd: string, busy = false, title?: string) => ({
   turns: [],
 })
 
-const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false, title }: { state?: WorktreeMergeState; cwd?: string; busy?: boolean; armed?: boolean; title?: string } = {}) => {
+const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false, listed = true, title }: { state?: WorktreeMergeState; cwd?: string; busy?: boolean; armed?: boolean; listed?: boolean; title?: string } = {}) => {
   let snapshot = {
     ...emptySnapshot(),
     status: 'open',
-    worktrees: [MAIN, TREE],
+    worktrees: listed ? [MAIN, TREE] : [],
     sessions: new Map([[KEY, sessionAt(cwd, busy, title)]]),
+    history: [{ ...sessionAt(cwd, busy, title), worktree: { path: TREE.path, branch: TREE.branch, state: 'present' } }],
   } as unknown as AppSnapshot
   const listeners = new Set<() => void>()
   let current = state
@@ -98,6 +99,8 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
     mergeBackSeen: (key: string) => seen.get(key) ?? null,
     rememberMergeBack: (key: string, value: unknown) => { if (value) seen.set(key, value); else seen.delete(key) },
     openDetailsTab: vi.fn(),
+    revealWorkspace: vi.fn(async () => {}),
+    archiveSession: vi.fn(async () => {}),
     resultNotice: vi.fn(),
   } as unknown as AppStore
   await act(async () => {
@@ -323,6 +326,42 @@ it('does not offer the conflict again while the read after the agent’s commit 
   await act(async () => answer({ ...STATE, ahead: 1 }))
   expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
   expect(text()).toContain('Merged into main.')
+})
+
+const GONE: WorktreeMergeState = { base: null, branch: null, ahead: 0, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [], projectGone: '/work/doomed' }
+
+it('says that the project is gone in place of a merge that cannot be, and where the files are (B24)', async () => {
+  const { store, byHand } = await rig({ state: UNCOMMITTED, title: 'Retry the parser once' })
+  ;(store.mergeWorktreeBack as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+    byHand(GONE)
+    throw new Error('Nothing was committed or merged: the project is no longer at /work/doomed.')
+  })
+  await act(async () => button('Commit and merge to main')!.click())
+  expect(text()).toContain("This project's folder is gone.")
+  expect(text()).toContain(`This chat's files are still in ${TREE.path}. To merge them, put the project back at /work/doomed.`)
+  // Said once, and nothing offers a merge.
+  expect(text()).not.toContain('Nothing was committed or merged')
+  expect(button('Commit and merge to main')).toBeUndefined()
+  await act(async () => button('Show files')!.click())
+  expect(store.revealWorkspace).toHaveBeenCalledWith(TREE.path)
+  await act(async () => button('Archive')!.click())
+  expect(store.archiveSession).toHaveBeenCalledWith('thread-1', 'codex', 'Retry the parser once')
+})
+
+it('says so too when the worktree is in no list any more, as after a restart, and offers the merge once the project is back', async () => {
+  const { store, byHand, settle } = await rig({ state: GONE, listed: false })
+  expect(text()).toContain("This project's folder is gone.")
+  byHand({ ...UNCOMMITTED, projectGone: undefined } as Partial<WorktreeMergeState>)
+  await settle({}, true)
+  await settle({}, false)
+  expect(text()).not.toContain("This project's folder is gone.")
+  expect(button('Commit and merge to main')).toBeDefined()
+  expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
+})
+
+it('is not a merge offer for a worktree this window does not list', async () => {
+  await rig({ state: UNCOMMITTED, listed: false })
+  expect(text()).toBe('')
 })
 
 it('offers the agent, the person or an abort for a conflict in the worktree', async () => {

@@ -59,9 +59,13 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   // a preview's) that keeps no such memory simply has none.
   const seen = session?.cwd ? store.mergeBackSeen?.(key) ?? null : null
   const remembered = seen && session?.cwd === seen.path ? seen : null
-  const path = worktree?.path ?? remembered?.path ?? null
+  // Without its project a worktree is in no list, so the conversation's own record of it says where to ask.
+  const row = snapshot.history.find((entry) => entry.runtime === session?.runtime && entry.id === session?.id)
+  const own = row?.worktree && row.worktree.state !== 'removed' && row.worktree.path === session?.cwd ? row.worktree.path : null
+  const path = worktree?.path ?? remembered?.path ?? own
 
-  const [state, setState] = useState<WorktreeMergeState | null>(remembered?.state ?? null)
+  const [said, setState] = useState<WorktreeMergeState | null>(remembered?.state ?? null)
+  const state = worktree || remembered || said?.projectGone ? said : null
   const [merged, setMerged] = useState<Merged | null>(remembered?.merged ?? null)
   const [working, setWorking] = useState(false)
   const [mergingInto, setMergingInto] = useState<string | null>(null)
@@ -105,10 +109,11 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   }, [])
 
   /** What the worktree says now, unless a later read has been asked for since. */
-  const reread = useCallback(async (at: string): Promise<void> => {
+  const reread = useCallback(async (at: string): Promise<WorktreeMergeState> => {
     const read = ++reads.current
     const next = await store.mergeState(at)
     if (read === reads.current) setState(next)
+    return next
   }, [store])
 
   const merge = useCallback(async (at: string, base: string, commit?: { readonly files: readonly string[]; readonly message: string }): Promise<void> => {
@@ -120,8 +125,8 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
       await reread(at)
     } catch (failure) {
       // A merge can be refused once its commit is made: the card then says what is left, with the reason under it.
-      await reread(at).catch(() => {})
-      throw failure
+      // Its project gone is a card of its own, which says all of it.
+      if (!(await reread(at).catch(() => null))?.projectGone) throw failure
     } finally { setMergingInto(null) }
   }, [store, reread])
 
@@ -197,8 +202,8 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   if (armed !== null && !merged) return <MergeBackCard view={mergeBackPendingView(armed, running && !busy)} busy onChoose={() => {}} />
   if (mergingInto !== null && !merged) return <MergeBackCard view={mergeBackMergingView(mergingInto)} busy onChoose={() => {}} />
   if (busy) return null
-  const row = snapshot.history.find((entry) => entry.runtime === session?.runtime && entry.id === session?.id)
-  const view = mergeBackView(state, merged, session ? indexedSessionLabel(row ?? session, session, '') : '')
+  const name = session ? indexedSessionLabel(row ?? session, session, '') : ''
+  const view = mergeBackView(state, merged, name, path)
   if (!view || (dismissed && !merged)) return null
   if (running && (view.kind === 'uncommitted' || view.kind === 'ready')) return null
 
@@ -250,6 +255,12 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         return
       case 'remove':
         setRemoving(true)
+        return
+      case 'show':
+        void store.revealWorkspace(path)
+        return
+      case 'archive':
+        if (session) void store.archiveSession(session.id, session.runtime, name)
         return
       case 'later':
       case 'done':
