@@ -208,3 +208,47 @@ it('Open in the New Team sheet never does nothing: a folder that is gone is said
     root = createRoot(container)
   }
 })
+
+it('a folder that is there but is another one now says it changed, on every row of it, and opens again in one click', async () => {
+  const CHANGED = 'storefront changed since you opened it.'
+  const changed = ({ paths }: { paths: readonly string[] }): FolderWhereabouts[] => paths.map(path => ({ path, state: 'changed', message: CHANGED, found: path }))
+  const history = [OLD, NEW].map((cwd, at) => ({ id: `s${at}`, runtime: runtime.id, title: 'Cart', preview: null, cwd, git: null, repo: { root: cwd, worktree: false },
+    status: { type: 'notLoaded' }, createdAt: 1, updatedAt: 1, archived: false })) as unknown as SessionSummary[]
+  const mounted = (node: React.ReactNode, over: Partial<AppSnapshot> = {}) => {
+    const made = storeWith(null, over)
+    const answer = made.request.getMockImplementation()!
+    made.request.mockImplementation(((method: HostMethodName, params: never) => method === 'workspace/locate' ? Promise.resolve(changed(params)) : answer(method, params)) as never)
+    mount(made.store, node)
+    return made
+  }
+  mounted(<SessionTree now={2} />, { history })
+  await settle()
+  const heads = [...container.querySelectorAll<HTMLElement>('[draggable="true"]')]
+  expect(heads).toHaveLength(2)
+  for (const head of heads) {
+    expect(head.textContent).toContain('Folder changed')
+    expect(head.textContent).not.toContain('not found')
+  }
+  act(() => root.unmount())
+  root = createRoot(container)
+  const { open } = mounted(<WorkspaceMenu group={{ root: OLD, name: 'storefront', folders: [OLD], sessions: [], updatedAt: 0 }}
+    current actualRoot={OLD} at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} />)
+  await settle()
+  expect(document.body.textContent).toContain(CHANGED)
+  await act(async () => menuItem('Open again').click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(OLD)
+})
+
+it('Open in the New Team sheet opens a folder that changed: the press is the person opening it again', async () => {
+  const refusal = 'The project folder changed or is no longer available. Open the intended folder again.'
+  const { store, request, open } = storeWith(null, {}, { 'flow/catalog': () => { throw new Error(refusal) }, 'agent/list': () => [], 'worktree/list': () => [] })
+  const answer = request.getMockImplementation()!
+  request.mockImplementation(((method: HostMethodName, params: never) => method === 'workspace/locate'
+    ? Promise.resolve([{ path: OLD, state: 'changed', message: 'storefront changed since you opened it.', found: OLD }]) : answer(method, params)) as never)
+  vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
+  mount(store, <FrontDoor context={{ kind: 'project', root: OLD }} onClose={() => {}} onStarted={() => {}} />)
+  await settle()
+  await act(async () => button('Open storefront').click())
+  await settle()
+  expect(open).toHaveBeenCalledExactlyOnceWith(OLD)
+})

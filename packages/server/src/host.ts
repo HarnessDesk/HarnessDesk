@@ -334,6 +334,7 @@ import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
+import { knownFolders, locateFolders } from './folder-whereabouts.js'
 import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
@@ -5723,6 +5724,23 @@ export class Host {
         throw error
       }
     }
+    // Whether the Lead's own project is a folder open here, by the check its tools make. Asked before every model request:
+    // while it is not, each tool would be refused, and only the person can open it. Said in the log once each time it
+    // changes, by what the disk says of the folder and never by its path.
+    let projectClosed = false
+    const projectOpen = async (): Promise<boolean> => {
+      const { path } = project
+      const open = await this.#leadBudgets.port.member(project) && await realpath(path).then(real => real === path, () => false)
+      if (projectClosed !== open) return open
+      projectClosed = !open
+      if (open) this.#logger.info('Lead project folder is open here again')
+      else {
+        const [where] = await locateFolders([path], { home: homedir(), known: knownFolders(this.#state.state.workspaces) }).catch(() => [])
+        this.#logger.warn('Lead project folder is not open here', { folder: where?.state === 'present' ? 'not-opened' : where?.state ?? 'unknown' })
+      }
+      return open
+    }
+    const mayWake = async () => await projectOpen() && await this.#leadManager().mayWake()
     // One timer for the soonest reminder, armed once the minute tick exists below; every ledger change re-arms it.
     let reminderTimer: LeadReminderTimer | null = null
     // The short names the Lead knows chats by, kept in its journal (`lead/chat-handles.ts`).
@@ -5921,6 +5939,7 @@ export class Host {
       })),
       noteDispatchNotStarted: id => journal.noteDispatchNotStarted(id),
       member: () => this.#leadBudgets.port.member(project),
+      selected: () => this.#leadChatProject?.path === project.path,
       testFolder: async (runtime, id, root, cwd) => {
         const test = this.#sessionIndex.testCheckout(runtime, id)
         if (!test || !samePath(test.source, root) || !samePath(test.path, cwd)) return false
@@ -6169,7 +6188,7 @@ export class Host {
         compactContext: async (trigger: 'due' | 'overflow') => await this.#leadControls?.compactForWake(trigger) ?? false,
       } : {}),
       readMemoryStatus: () => this.#leadMemoryStatusForWake(),
-      mayWake: () => this.#leadManager().mayWake(),
+      mayWake, projectOpen,
       onManagementStopped: reason => {
         if (reason === 'lead-host-shutdown') void this.#leadChats?.close()
         else if (reason === 'lead-disabled' || reason === 'lead-request-cancelled') this.#leadChats?.incidents?.cancel(reason === 'lead-disabled')
@@ -6390,7 +6409,7 @@ export class Host {
         }
         return null
       },
-      mayWake: () => this.#leadManager().mayWake(),
+      mayWake, projectOpen,
       automaticProject: async path => {
         const root = await this.#confineGitRoot(path)
         if (!samePath(root, resolve(path)) || !this.#leadAssembly) throw leadRefusal('lead-project-missing')
@@ -6448,12 +6467,14 @@ export class Host {
     const automatic = new LeadAutomaticGoals({ journal, send: async (input, origin, root, trigger) => { const result = await lifetime.run(() => controls.send(input, origin, root, trigger)); if (!result) throw leadRefusal('lead-unavailable'); return result },
       enabled: leadAvailable,
       quiet: async () => leadQuietAt(await this.#leadPlanner().readSchedule(), new Date()),
+      // Not the project: a firing may be for one of its own, and the send looks at the one it is for.
       mayWake: () => this.#leadManager().mayWake(),
       gateMention: () => autonomy.gate('mention'),
     })
     this.#leadAutomatic = { project, owner: automatic }
     const repeats = new LeadRepeats({ planner: this.#leadPlanner(), journal, now: () => Date.now(),
-      available: leadAvailable, start: (task, slot) => { if (!leadAvailable()) return Promise.reject(leadRefusal('lead-unavailable')); return controls.runScheduled(task, slot) }, gate: () => autonomy.gate('repeat'), mayWake: () => this.#leadManager().mayWake() })
+      available: leadAvailable, start: (task, slot) => { if (!leadAvailable()) return Promise.reject(leadRefusal('lead-unavailable')); return controls.runScheduled(task, slot) }, gate: () => autonomy.gate('repeat'),
+      mayWake: async () => await controls.projectOpenLately() && await this.#leadManager().mayWake() })
     this.#leadRepeats = repeats
     let lastSettled: string | null = null
     const settleRepeat = () => lifetime.run(async () => {
@@ -10031,6 +10052,8 @@ export class Host {
   /** Which repositories are a project's may have changed, and with them which folders a conversation was given from it. */
   #rejudgeRoots(): void {
     for (const record of this.registry.all()) this.#rootsJudge.judge(record, true)
+    // The Lead may have waited for the folder that was opened, or have lost the one that was closed. What it was not woken for is looked at again.
+    void this.#leadControls?.projectChanged().then(open => { if (open) this.#leadService?.evidenceChanged() }).catch(() => {})
   }
 
   /** A first local action can restore the latest direct folder before any window asks for its recents. */

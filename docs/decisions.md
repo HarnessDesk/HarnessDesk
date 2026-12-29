@@ -42,6 +42,54 @@ A person looked at another app while the desk asked **Allow this phone?**. The p
 
 **The rule:** a dialog that waits for a device offers its yes only while the device is there to be let in.
 
+## The first Resume after a move to an agent failed once: looked for, not found — 2026-12-29
+
+On a real desk the Lead was moved from a model key to a signed-in agent. The first Resume ended in `lead-agent-failed` after 3.5 seconds with nothing spent, and the next message worked. The cause was not found, so nothing was changed.
+
+**What it looks like.** With the scripted agents, one thing gave the same picture: the agent starts, and its session fails twice within the one request. A cold start and two failed sessions took 3.3 seconds, with nothing spent. After the second failure the desk leaves the agent alone for five minutes (`LEFT_ALONE`), and a message sent at once is refused the same way without asking it. It works after the five minutes, or when the agent is chosen again.
+
+**Ruled out by running it**, each time from a key thread that had stopped on refused tools, then the move, then Resume:
+
+- The move itself, to either kind of scripted agent: Resume answers.
+- An agent that had never been started on that desk: it is started first, and Resume answers in 3.1 seconds.
+
+**Ruled out by reading:**
+
+- The old process taking the new session with it. The transport is reset only for a process that ran on an agent, and the next request waits until the old one is gone.
+- A request that was called off. It gets the same code in the log, but only when the Lead's process ends, and the thread then says that instead.
+- An agent that is taken for started because the desk remembers it. What is remembered does not say that it can manage, so it is started.
+- Something in the Lead's own empty folder. That would have failed the next message too.
+
+**What is left** is why a real agent fails twice right after its first start. One candidate is a bridge whose tools are not all listed yet: that fails the session as `tools`, and the second try follows at once. The scripted agent shows that this gives the same picture, not that it happened.
+
+**Where to look next time:** the desk's log has a line for each failure, "the agent that runs the Lead did not answer", with `failure` and `what`, right before "Lead request failed".
+
+---
+
+## The Lead asks for its project folder, not for permissions — 2026-12-28
+
+After a disk was replaced, the Lead's project was no longer an open folder. Reading the thread still worked, so the Lead looked ready. Every tool of its chats was refused in words without a code, so the model read "could not complete", tried three times, and the thread stopped on "Your computer refused the requested operation. Check its permissions." The permissions had nothing to do with it, Resume repeated it, and the log had no reason. Opening the folder put it right at once.
+
+- **One cause, one sentence.** "Dex's project folder needs to be opened again on this computer." It is the Lead's page and the phone's, with **Open folder** behind it on the computer.
+- **It is said before it costs anything.** The desk looks before every model request, so no turn starts to find it out. It also looks when a window reads the thread, so the page says it as soon as it is up.
+- **What the person writes stays in the box.** A message is refused before it is written down. Queueing it would have sent words into a project the person might not open again.
+- **The button opens that folder, not a picker.** The Lead's project is one path. A picker would let the person choose another folder and leave the Lead waiting. The press is the person's opening of it, with no check loosened: if the folder is gone, the ordinary refusal says so.
+- **It goes on by itself, because opening the folder was the answer.** Only a thread that stopped for this does. One that waits for something else waits as before.
+
+**The rule:** a refusal that only the person can lift names what they have to do, and nothing is asked of a model until they have.
+
+---
+
+## A folder that is another one now says it changed — 2026-12-28
+
+A disk was replaced and its contents copied back. Every saved project was at its old path with a new identity, so the desk refused to act in it, and rightly: it cannot tell a copy from a stranger's folder. But the refusal had no face. One project in the sidebar read *Folder not found* for a folder that was there, and a second with the same fault showed nothing at all.
+
+- **`workspace/locate` compares what it measured with what was saved.** A folder that is there under another identity is `changed`, and its sentence says so. It was `present`, which is what every surface reads as fine. A project opened through a link whose old folder is gone, while the link leads to another folder, is `changed` too, not `missing`.
+- **The way back is the same folder, by the person's own press.** *Open again* is an ordinary open, and the only thing that saves the new identity. Nothing is opened for them, and the identity check is as strict as it was.
+- **Any row that matches is enough.** Two saved rows can name one path; the folder is fine while either holds its identity. A row saved without an identity says nothing.
+
+**The rule:** a folder the desk refuses never looks like one it accepts.
+
 ---
 
 ## Git writes over a person's file only when they have read its name — 2026-12-28

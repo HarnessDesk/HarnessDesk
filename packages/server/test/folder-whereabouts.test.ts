@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -109,6 +109,29 @@ test('a folder moved to another known place is found by its recorded identity', 
   assert.equal(where?.state === 'missing' && where.found, after)
 })
 
+test('a folder that is there and is another one now is changed, not missing and not unmarked', async (t) => {
+  const { scratch, home } = await homes(t)
+  const first = join(scratch, 'first'), second = join(scratch, 'second'), kept = join(scratch, 'kept'), linked = join(scratch, 'linked')
+  for (const path of [first, second, kept]) await mkdir(path)
+  await symlink(second, linked)
+  const known = await Promise.all([first, second, kept].map(async path => ({ path, realPath: path, name: `The ${path.split('/').at(-1)}`, identity: (await readWorkspaceFolder(path)).identity! })))
+  // Two saved folders come back from a copy of the disk: the same paths, other folders.
+  for (const path of [first, second]) { await rename(path, `${path}-before`); await mkdir(path) }
+
+  const changed = (path: string, name: string) => ({ path, state: 'changed', message: `${name} at ${path} changed since you opened it. Open it again to use it.`, found: path })
+  assert.deepEqual(await locateFolders([first, second, kept, scratch], { home, known }),
+    [changed(first, 'The first'), changed(second, 'The second'), { path: kept, state: 'present' }, { path: scratch, state: 'present' }])
+
+  // One row of two that matches is enough, and a folder with no recorded identity says nothing.
+  const now = (await readWorkspaceFolder(first)).identity!
+  assert.deepEqual(await locateFolders([first], { home, known: [...known, { path: first, identity: now }] }), [{ path: first, state: 'present' }])
+  assert.deepEqual(await locateFolders([first], { home, known: [{ path: first }] }), [{ path: first, state: 'present' }])
+
+  // Opened through a link that leads elsewhere now: the folder behind it is gone, the one the person chose is there.
+  const [behind] = await locateFolders([`${second}-gone`], { home, known: [{ path: linked, realPath: `${second}-gone`, name: 'Shop', identity: '1:2:3' }] })
+  assert.deepEqual(behind, { path: `${second}-gone`, state: 'changed', message: `Shop at ${linked} changed since you opened it. Open it again to use it.`, found: linked })
+})
+
 test('a moved folder is offered over a copy of its disk, and neither is offered when the two cannot be told apart', async () => {
   const gone = '/work/app', moved = '/work/app-renamed', copy = '/Volumes/copy/app'
   const disk = (numbers: Record<string, number>) => async (path: string) => {
@@ -161,4 +184,21 @@ test('over the wire: locate names the folder found, and opening a missing folder
   // Using the folder found is an ordinary open.
   const opened = await client.call('workspace/open', { path: join(home, 'code', 'app') }) as { path: string }
   assert.equal(opened.path, join(home, 'code', 'app'))
+})
+
+test('over the wire: a project whose folder is another one now is changed until it is opened again', async (t) => {
+  const { scratch } = await homes(t)
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const folder = join(scratch, 'shop')
+  await mkdir(folder)
+  await client.call('workspace/open', { path: folder })
+  await rename(folder, `${folder}-before`)
+  await mkdir(folder)
+  const state = async () => (await client.call('workspace/locate', { paths: [folder] }) as readonly { state: string }[])[0]!.state
+  assert.equal(await state(), 'changed')
+  await client.call('workspace/open', { path: folder })
+  assert.equal(await state(), 'present')
 })

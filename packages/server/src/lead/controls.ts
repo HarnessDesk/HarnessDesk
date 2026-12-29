@@ -22,9 +22,15 @@ export const LEAD_REOFFER_WAIT_MS = 15_000
 /** How long a request waits for a settings mark still being written before it reads the mark as it stands. */
 const LEAD_SHOWN_WRITE_WAIT_MS = 3_000
 
+/** The Lead's project is not open here. Only the person opens a folder, so nothing is asked of a model until they have. */
+const PROJECT_CLOSED = 'lead-request-project-closed'
+/** How long a window's read believes the last answer about the project. Asking starts Git; whatever would reach a model asks anew. */
+const PROJECT_READ_MS = 5_000
+
 /** Trusted host feedback survives the resume transition that clears the wait.
  * It is supplied as current context, rather than fabricated assistant history. */
 const leadRecoveryContext = (reason: string | null): string | null => {
+  if (reason === PROJECT_CLOSED) return 'Desk observation: The person has opened your project folder again, so your tools answer again. Go on with what they asked.'
   const fixes: Record<string, string> = {
     'lead-plan-not-independent': 'The previous reviewed plan was refused because its reviewer could not be shown to use a different provider from its implementer.',
     'lead-plan-unseatable': 'The previous reviewed plan was refused because an agent could not hold its required permissions.',
@@ -84,6 +90,8 @@ interface LeadControlsOptions {
   readonly automaticProject?: (path: string) => Promise<void>
   /** Whether the desk may wake the Lead by itself now. Left out: it may. */
   readonly mayWake?: () => Promise<boolean>
+  /** Whether the Lead's project is a folder open here now. Left out: it is. */
+  readonly projectOpen?: () => Promise<boolean>
   readonly project: LeadProject
   readonly model: string
   readonly now: () => number
@@ -168,6 +176,10 @@ export class LeadControls {
   #runningSince: { readonly goal: string | null; readonly at: number } | null = null
   #continuation: Promise<void> | null = null
   #continueAgain = false
+  /** The last answer about the Lead's project; undefined before anybody asked. */
+  #projectClosed: boolean | undefined
+  /** When that was, and what the journal had come to. */
+  #projectRead = { at: 0, seq: -1 }
   #requestInFlight = false
   #automaticRequest = false
   /** Set only by a path the person took (their own message, their plan approval, their resume); read once by the next request. */
@@ -295,6 +307,10 @@ export class LeadControls {
     // Settings reads may yield to a journal write. Retry from one coherent revision.
     if (settings.name !== state.name || settings.policy.revision !== state.policy?.revision || JSON.stringify(settings.caps) !== JSON.stringify(state.budget?.caps) || settings.spendLimitUsdMicros !== state.spendLimit?.usdMicros || JSON.stringify(settings.follow) !== JSON.stringify(state.follow)) return this.#projection(liveActions)
     if (this.#failedRevision === state.seq) throw leadRefusal('lead-projection-failed')
+    // The disk is asked now and then for a window's read, and at once for a turn that stopped on it since. Any other
+    // notification, which may come many times a second, says what was found last.
+    const stood = state.managementReason === PROJECT_CLOSED, read = this.#projectRead
+    if (this.#projectClosed === undefined || (liveActions || stood) && performance.now() - read.at >= PROJECT_READ_MS || stood && !this.#projectClosed && read.seq !== state.seq) await this.#readProject()
     let thread: ReturnType<typeof leadWindowThread>
     // Journaled tool reads and wake rows do not change worker requests or check
     // evidence. Only notifications may reuse these facts; window reads stay live.
@@ -319,8 +335,10 @@ export class LeadControls {
     try { thread = leadWindowThread(state, this.options.project, settings, this.options.now(), [
       ...(this.options.readWorkerApprovals?.() ?? []), ...leadApprovalCards(personActions, state.contract?.digest ?? '')]) }
     catch { this.#failedRevision = state.seq; throw leadRefusal('lead-projection-failed') }
-    const wayOut = settings.unavailable ? null : this.#wayOut(state)
-    const waitReason = hasUncertainLeadChatEffect(state) && !state.chatEffectsAcknowledged ? 'lead-chat-effect-uncertain' : state.phase === 'waiting-for-user' && (LEAD_MANAGEMENT_REASONS as readonly (string | null)[]).includes(state.managementReason)
+    // It stands before every other wait: whatever the person does about those is refused while the folder is not open.
+    const closed = this.#projectClosed === true && !settings.unavailable && !this.#inFlight()
+    const wayOut = settings.unavailable || closed && this.#wayOut(state) === 'resume' ? null : this.#wayOut(state)
+    const waitReason = closed ? PROJECT_CLOSED : hasUncertainLeadChatEffect(state) && !state.chatEffectsAcknowledged ? 'lead-chat-effect-uncertain' : state.phase === 'waiting-for-user' && state.managementReason !== PROJECT_CLOSED && (LEAD_MANAGEMENT_REASONS as readonly (string | null)[]).includes(state.managementReason)
       ? state.managementReason : null
     const running = leadProgress(state), team = leadRunTeam(state)
     // The journal keeps no clock for the phase change; the host remembers when it first saw this goal run.
@@ -366,10 +384,41 @@ export class LeadControls {
   #wayOut(state: LeadState): LeadWindowProjection['wayOut'] {
     if (['stopped', 'accepted', 'declined'].includes(state.phase) || state.budget?.stop || state.recoveryBlocked) return null
     if (state.cards.some(card => card.type === 'plan' && !state.decidedCards.includes(`${card.id}:${card.revision}`))) return 'decide-plan'
-    if (leadWaitNeedsChange(state.managementReason)) return null
+    // The folder can be open again by now. Then the wait is over, and what is left is to go on.
+    if (leadWaitNeedsChange(state.managementReason) && state.managementReason !== PROJECT_CLOSED) return null
     if (state.managementReason === 'lead-predecessor-unavailable' || state.managementReason === 'lead-predecessor-unverifiable') return null
     return this.#resumable(state, true) ? 'resume' : null
   }
+  async #readProject(): Promise<boolean> {
+    const { seq } = this.options.journal.state, closed = await this.options.projectOpen?.() === false
+    this.#projectRead = { at: performance.now(), seq }
+    return this.#projectClosed = closed
+  }
+  /** For whoever decides by the Lead being free, which a wait can change: an answer a few seconds old will do. */
+  async projectOpenLately(): Promise<boolean> {
+    return !(this.#projectClosed === undefined || performance.now() - this.#projectRead.at >= PROJECT_READ_MS ? await this.#readProject() : this.#projectClosed)
+  }
+  /** Refused before anything is written down: the words stay in the box they were written in, and the open window says why. */
+  async #refuseClosedProject(): Promise<void> {
+    if (!await this.#readProject()) return
+    void this.#notify(true)
+    throw leadRefusal('lead-project-closed')
+  }
+  /**
+   * Folders were opened or closed here. The window is told when that changes what the Lead waits on, and a thread that
+   * stopped only for this goes on: opening the folder was the person's answer. True when its project is open again.
+   */
+  projectChanged(): Promise<boolean> { return this.#queue(async () => {
+    if (this.#closed) return false
+    const before = this.#projectClosed, closed = await this.#readProject(), { journal } = this.options
+    const stood = journal.state.phase === 'waiting-for-user' && journal.state.managementReason === PROJECT_CLOSED
+    if (closed === before && !stood) return false
+    if (!closed && stood && this.#resumable(journal.state, true)) {
+      await this.#keepStanding()
+      await this.#commitRequest(committed => journal.resume(journal.state.seq, this.#unanswered(), committed), false, PROJECT_CLOSED, false)
+    } else void this.#notify(true)
+    return !closed
+  }) }
   /** A press may be what found the key unreadable, and the journal does not move: the open window is told, so its card changes too. */
   #refuseUnreadable(): never {
     void this.#notify(true)
@@ -439,6 +488,9 @@ export class LeadControls {
     }
     const previous = journal.state.sends.find(send => send.key === input.idempotencyKey)
     if (previous) return { messageId: previous.messageId, revision: previous.revision }
+    // Before anything looks whether the Lead is free, since this takes a moment. An automatic goal may move the Lead to a
+    // project of its own, which is looked at there.
+    if (!automaticProject || automaticProject === this.options.project.path) await this.#refuseClosedProject()
     const origin = automaticOrigin ? parseLeadOrigin(automaticOrigin) : null
     const idle = () => canOfferAutomaticLeadGoal(journal.state, input.idempotencyKey)
     if (origin && !idle()) throw leadRefusal('lead-request-in-flight')
@@ -909,6 +961,8 @@ export class LeadControls {
   }) }
   runScheduled(task: LeadScheduledTask, slot: number): Promise<{ logicalGoalId: string; approved: boolean; reason?: string }> { return this.#queue(async () => {
     const { journal, service } = this.options
+    // By an answer a few seconds old, so that the Lead is not found busy only because of the wait. The request itself asks anew.
+    if ((!task.project || task.project === this.options.project.path) && !await this.projectOpenLately()) throw leadRefusal('lead-project-closed')
     if (this.#inFlight() || !(canBeginLeadGoal(journal.state) || journal.state.phase === 'draft' && !journal.state.messages.length)) throw leadRefusal('lead-request-in-flight')
     // The same scan as a typed send: a scheduled title or goal reaches the thread and the model.
     if (leadContainsSecret([task.title, task.goal])) throw leadRefusal('lead-secret-refused')
@@ -1057,6 +1111,7 @@ export class LeadControls {
     const status = await this.options.service.status('anthropic', true)
     if (status.unavailable) throw leadRefusal('lead-runtime-unsupported')
     const parsed = parseLeadResume(input)
+    await this.#refuseClosedProject()
     this.#expectRevision(parsed.expectedRevision)
     const reason = this.options.journal.state.managementReason
     if (reason === 'lead-predecessor-unavailable' || reason === 'lead-predecessor-unverifiable') throw leadRefusal('lead-no-person-wait')

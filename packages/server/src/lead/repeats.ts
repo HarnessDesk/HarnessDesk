@@ -35,6 +35,8 @@ export class LeadRepeats {
       return
     }
     if (this.port.mayWake && !await this.port.mayWake()) return
+    // It became busy while that was asked: the slot stays due, and the next tick looks again.
+    if (!this.#idle()) return
     let result: Awaited<ReturnType<typeof this.port.start>>
     try { result = await this.port.start(due.task, due.slot) }
     catch {

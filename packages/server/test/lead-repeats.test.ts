@@ -68,6 +68,18 @@ test('a desk asleep over several slots coalesces to one newest slot, including a
   assert.equal(leadDueTask({ ...schedule, tasks: [{ ...task, lastRunAt: due.slot }] }, wake), null)
 })
 
+test('a slot stays due when the Lead became busy while the desk looked whether it may be woken', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'lead-repeat-')), planner = new LeadPlanner(home), journal = await memoryJournal()
+  await planner.writeSchedule({ version: 1, tasks: [{ ...task, approved: undefined, perRunCaps: undefined }], quiet: null })
+  await planner.markRan(task.id, task.lastRunAt!)
+  let starts = 0
+  const repeats = new LeadRepeats({ planner, journal, now: () => new Date(2026, 9, 26, 10).getTime(), async start() { starts++; throw new Error('busy') },
+    mayWake: async () => { await journal.appendMessage('person', 'Existing work', 'person'); return true } })
+  await repeats.tick()
+  assert.equal(starts, 0)
+  assert.equal((await planner.readSchedule()).tasks[0]!.runs?.length ?? 0, 0, 'nothing is recorded, so the next tick takes it')
+})
+
 test('busy and paused slots are recorded once and never queue; stop ends the repeat', async () => {
   const home = await mkdtemp(join(tmpdir(), 'lead-repeat-')), planner = new LeadPlanner(home), journal = await memoryJournal()
   await planner.writeSchedule({ version: 1, tasks: [{ ...task, approved: undefined, perRunCaps: undefined }], quiet: null })
