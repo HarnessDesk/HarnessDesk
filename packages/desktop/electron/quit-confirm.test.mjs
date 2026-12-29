@@ -213,3 +213,20 @@ test('a signal while the question is on screen does not wait on it', async () =>
   await settled()
   assert.equal(log.disposals, 1)
 })
+
+test('every quit but an install’s own is told, and one the person says no to is told again', async () => {
+  for (const [name, options, expected] of [
+    ['Cancel', { working: () => 1, ask: async () => 1 }, 2],
+    ['Quit', { working: () => 1, ask: async () => 0 }, 1],
+    ['nothing working', { working: () => 0, ask: async () => assert.fail('nothing to ask') }, 1],
+    ['the install’s own', { working: () => 1, ask: async () => assert.fail('asks nothing'), installing: () => true }, 0],
+  ]) {
+    const app = new EventEmitter()
+    let told = 0
+    app.quit = () => {}
+    attachQuitConfirmation(app, { ...options, onStay: () => { told += 1 } })
+    app.emit('before-quit', { preventDefault() {} })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(told, expected, name)
+  }
+})

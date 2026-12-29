@@ -499,6 +499,32 @@ with five quiet seconds at startup and no notice while connected. A native
 update advisory is one action row above the seat. More carries Terminal and its
 Control-backtick toggle; the terminal stays at main's bottom.
 
+The update row reads **Restart to Update (x.y.z)** once an update is downloaded.
+From the press it reads **Updating, restarts by itself** and takes no second
+press; macOS may still be unpacking the new version, which takes minutes. The
+application menu's item and the button under **Settings › General › Updates**
+read the same, wherever the press was made: those three, or **Restart Now** in
+the dialog that offers it. A restart offer still open closes. The app can be used
+meanwhile.
+
+The quit the install itself makes asks nothing about work going on. Until macOS
+has unpacked the version no restart has been asked for, so a quit of yours is an
+ordinary quit: it asks about work going on, and with **Keep agents running** on
+it finishes that work in the menu bar. Either way the press is withdrawn, nothing
+restarts on its own, and the row offers the restart again if you stay in the app
+or open it again. The update then installs when the app quits, without opening
+it again, if macOS has finished unpacking by then; if it has not, a later start
+downloads or finds it and offers it again. A quit question already open at the
+press that you answer with Cancel, while macOS is still unpacking, withdraws the
+press too. Once the restart is under way, an open question closes with its window
+and is not asked again.
+
+If the install fails, the row offers the restart again and a dialog gives the
+reason; the next press tries again. On macOS only the system's own updater says
+that an install failed, so an error beside it leaves the install going. The offer
+also comes back after ten minutes with neither a restart nor a reason, counted
+again from the moment the restart is asked for.
+
 Hide-sidebar, back and forward sit on the title-bar row beside the macOS
 traffic lights, and move into the header of whatever the middle shows — a
 conversation or a room — whenever the sidebar is not standing beside it: put

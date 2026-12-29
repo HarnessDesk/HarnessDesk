@@ -5,6 +5,10 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## Unreleased
+
+- **Restart to Update says that it is working.** After the press macOS unpacks the new version, for minutes, with nothing on screen, so the press looked dead. The sidebar, the application menu and Settings now read **Updating, restarts by itself**, and a second press does nothing. Quitting while it unpacks asks about working chats like any quit, and nothing restarts after it. If the install fails, or no restart comes in ten minutes, the offer comes back with the reason and the next press tries again.
+
 ## 0.8.0-beta.7 — 2026-12-27
 
 This beta is repairs. We used HarnessDesk to work on HarnessDesk, from the Mac, a browser and a phone, with up to ten conversations at once, and fixed what got in the way. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.

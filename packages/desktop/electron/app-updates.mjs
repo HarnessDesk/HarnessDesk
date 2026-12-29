@@ -18,6 +18,13 @@
  *   "Restart to Update (x.y.z)" afterwards; quitting installs it regardless.
  * - Only a check the person asked for answers with a dialog — "up to date",
  *   the restart offer, or the error. Silence after a click reads as broken.
+ * - From the press to the restart the item says it is updating and takes no
+ *   second press. macOS unpacks the download only after electron-updater has
+ *   called it downloaded, for minutes and with no word of progress, so the
+ *   press waits here for Electron's own `update-downloaded`. An error or
+ *   nothing to unpack, said by that updater, or `GIVE_UP_AFTER_MS` brings the
+ *   offer back. So does a quit of the person's while it waits: theirs is an
+ *   ordinary quit, and only the one the install makes asks nothing.
  * - `HARNESSDESK_UPDATE_FEED` points the updater somewhere else — a staging
  *   feed, or a local one in the verification rig — and is also the one door
  *   into checking from an unpackaged build.
@@ -35,6 +42,9 @@ export const FIRST_CHECK_AFTER_MS = 30_000
 
 /** How often a running app re-asks the feed. */
 export const CHECK_EVERY_MS = 4 * 60 * 60 * 1000
+
+/** How long an asked-for install may take to restart the app before the offer comes back. */
+export const GIVE_UP_AFTER_MS = 10 * 60_000
 
 /** The runtime feed override, empty and whitespace treated as absent. */
 export const feedOverride = (env) => {
@@ -73,6 +83,8 @@ const menuFor = (phase, version) => {
       return { label: 'Downloading Update…', enabled: false, action: 'none' }
     case 'ready':
       return { label: `Restart to Update (${version})`, enabled: true, action: 'install' }
+    case 'updating':
+      return { label: 'Updating, restarts by itself', enabled: false, action: 'none' }
     default:
       return { label: 'Check for Updates…', enabled: true, action: 'check' }
   }
@@ -93,6 +105,10 @@ export const attachAppUpdates = ({
   onMenu,
   showDialog,
   onInstallFailed = () => {},
+  /** Electron's own updater where it unpacks what was downloaded (macOS), and null where nothing is unpacked first. */
+  native = null,
+  /** Whether a quit is already under way. */
+  quitting = () => false,
   onCheckResult = () => {},
   log = () => {},
   /** Which releases this install follows, and how to ask for the beta line's. */
@@ -101,7 +117,7 @@ export const attachAppUpdates = ({
 }) => {
   if (!updatesAllowed({ packaged, env, platform })) {
     onMenu(null)
-    return { check: () => {}, menu: () => null, follow: () => {}, installing: () => false, checkedAt: () => null, couldNotCheck: () => false, ready: () => null, dispose: () => {} }
+    return { check: () => {}, menu: () => null, follow: () => {}, installing: () => false, stay: () => {}, checkedAt: () => null, couldNotCheck: () => false, ready: () => null, dispose: () => {} }
   }
 
   // Downloads start on their own; a downloaded update installs on quit even
@@ -134,6 +150,14 @@ export const attachAppUpdates = ({
   // answers a failed one with an `error` event, and nothing sets `interactive`
   // on the way to an install (review of #221, round 2).
   let installing = false
+  // Whether that install has asked the updater for the restart. From then the windows close for it.
+  let handedOver = false
+  // Whether macOS has the update unpacked, or said it could not: it says either once.
+  let staged = false
+  let unpackFailed = false
+  // Ends an install that neither restarts the app nor says why, and withdraws an offer an install has overtaken.
+  let deadline = null
+  let offer = null
   // For Settings to say: when a check last found nothing newer, and whether the last one could not be made.
   let checkedAt = null
   let couldNotCheck = false
@@ -153,16 +177,16 @@ export const attachAppUpdates = ({
   let checkGeneration = 0
   let reportedGeneration = -1
 
-  const menu = () =>
-    menuFor(phase, readyVersion) === null
-      ? null
-      : {
-          ...menuFor(phase, readyVersion),
-          click: () => {
-            if (menuFor(phase, readyVersion).action === 'install') install()
-            else check(true)
-          },
-        }
+  const item = () => menuFor(installing ? 'updating' : phase, readyVersion)
+  const menu = () => ({
+    ...item(),
+    // Read at the click: an item drawn before a press must not act on the one after it.
+    click: () => {
+      const { action } = item()
+      if (action === 'install') install()
+      else if (action === 'check') check(true)
+    },
+  })
   const publish = () => onMenu(menu())
 
   /* Every dialog goes through here. The shell treats an unhandled rejection
@@ -179,33 +203,93 @@ export const attachAppUpdates = ({
       })
   }
 
+  /** Nothing is updating any more, for whatever reason: the item is the offer again. */
+  const settle = () => {
+    installing = false
+    handedOver = false
+    clearTimeout(deadline)
+    publish()
+  }
+  const arm = () => {
+    clearTimeout(deadline)
+    deadline = setTimeout(giveUp, GIVE_UP_AFTER_MS)
+    deadline.unref?.()
+  }
+
   /* The one way an update is installed, from the menu or from the offer. A
      failure is logged under its own name and said, because silence after a
      click reads as broken. It comes two ways. electron-updater 6.8.9 turns
      most into an `error` event: `BaseUpdater.install` catches its installer's
      throw and emits it, and `MacUpdater` forwards the native updater's. The
      handler below answers those while `installing` is set (review of #221,
-     round 2). And `quitAndInstall` can still throw: from the menu nothing
-     caught that, the shell read it as a crash and relaunched, and a second
-     click inside a minute made the crash policy give up (#175, review of
-     #221, round 1). */
+     round 2), except where macOS unpacks: there its own updater is listened to,
+     since electron-updater can fail at something beside it. And
+     `quitAndInstall` can still throw: from the menu nothing caught that, the
+     shell read it as a crash and relaunched, and a second click inside a
+     minute made the crash policy give up (#175, review of #221, round 1). */
   const installFailed = (error) => {
-    installing = false
+    settle()
     const reason = String(error?.message ?? error)
     log('app update install failed', { error: reason })
     ask({ type: 'error', message: "The update couldn't be installed.", detail: reason, buttons: ['OK'] }, onInstallFailed, onInstallFailed)
   }
-  const install = () => {
-    installing = true
+  const handOver = () => {
+    handedOver = true
+    // Its own ten minutes: the first may be nearly spent, and must not run out while the windows close.
+    arm()
     try {
       updater.quitAndInstall()
     } catch (error) {
       installFailed(error)
     }
   }
+  const giveUp = () => {
+    // An app that is closing is on its way to the restart, however long saving takes.
+    if (!quitting()) installFailed(new Error(`HarnessDesk had not restarted after ${GIVE_UP_AFTER_MS / 60_000} minutes.`))
+  }
+  const install = () => {
+    if (installing) return
+    installing = true
+    offer?.abort()
+    // Said before anything is asked of the updater: a handover closes the windows.
+    publish()
+    if (!native || staged) return handOver()
+    arm()
+    // Still unpacking: its `update-downloaded` hands over. Asked a second time, macOS would unpack it twice.
+    if (!unpackFailed) return
+    unpackFailed = false
+    try {
+      native.checkForUpdates()
+    } catch (error) {
+      installFailed(error)
+    }
+  }
+  /**
+   * A quit of the person's, or their no to one: a press still waiting on macOS is withdrawn, so nothing restarts
+   * over what they chose. Once the restart is asked for there is nothing to withdraw, and its closing windows end
+   * an open question with what reads as a no.
+   */
+  const stay = () => {
+    if (installing && !handedOver) settle()
+  }
+
+  native?.on('update-downloaded', () => {
+    staged = true
+    if (installing && !handedOver) handOver()
+  })
+  native?.on('error', (error) => {
+    if (!staged) unpackFailed = true
+    if (installing) installFailed(error)
+  })
+  native?.on('update-not-available', () => {
+    if (staged) return
+    unpackFailed = true
+    if (installing) installFailed(new Error('macOS could not unpack the update.'))
+  })
 
   /** What a downloaded update offers: restart now, or let it install at the next quit. */
   const offerRestart = () => {
+    offer = new AbortController()
     ask(
       {
         message: `HarnessDesk ${readyVersion} is ready`,
@@ -215,6 +299,9 @@ export const attachAppUpdates = ({
         // Electron answers 0 for either, and 0 is Restart Now (review, round 1).
         defaultId: 0,
         cancelId: 1,
+        signal: offer.signal,
+        // Withdrawn once an install starts elsewhere; it takes the front no more for that.
+        inPlace: true,
       },
       (choice) => {
         if (choice === 0) install()
@@ -245,7 +332,7 @@ export const attachAppUpdates = ({
   }
 
   const check = (wanted = false) => {
-    if (phase === 'checking' || phase === 'downloading') return
+    if (installing || phase === 'checking' || phase === 'downloading') return
     /* A downloaded update is the newest there is to find, and checking again
        only loses it: the updater's `checking-for-update` takes the phase off
        ready, and the four-hourly check turned "Restart to Update" back into
@@ -389,7 +476,9 @@ export const attachAppUpdates = ({
   updater.on('error', (error) => {
     // An install that was asked for is answered as an install, not as a check.
     if (installing) {
-      installFailed(error)
+      // Where macOS unpacks, only its own updater says the install failed, and it is heard directly.
+      if (!native) installFailed(error)
+      else log('app update error during an install', { error: String(error?.message ?? error) })
       return
     }
     checkFailed(error)
@@ -407,17 +496,19 @@ export const attachAppUpdates = ({
     check,
     follow,
     menu,
-    /** An install was asked for: the quit that follows is not the person's to cancel. */
-    installing: () => installing,
+    /** The restart has been asked for: the quit that follows is the install's own, not the person's to cancel. */
+    installing: () => handedOver,
+    stay,
     /** When a check last found nothing newer; null before one has. */
     checkedAt: () => checkedAt,
     /** Whether the last check on this line could not be made. */
     couldNotCheck: () => couldNotCheck,
     /** The version downloaded and waiting for the next quit; null when there is none. */
-    ready: () => (phase === 'ready' ? readyVersion : null),
+    ready: () => (phase === 'ready' && !installing ? readyVersion : null),
     dispose: () => {
       clearTimeout(first)
       clearInterval(every)
+      clearTimeout(deadline)
     },
   }
 }

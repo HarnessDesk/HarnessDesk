@@ -3,7 +3,8 @@ import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { attachAppUpdates, feedOverride, updatesAllowed } from './app-updates.mjs'
+import { GIVE_UP_AFTER_MS, attachAppUpdates, feedOverride, updatesAllowed } from './app-updates.mjs'
+import { attachQuitConfirmation } from './quit-confirm.mjs'
 
 /**
  * The updater's decisions, exercised against a fake electron-updater. What is
@@ -807,4 +808,360 @@ test('a failed automatic download is reported once and never left as an unhandle
   assert.equal(menus.at(-1).label, 'Check for Updates…')
   assert.equal(flow.menu().enabled, true)
   flow.dispose()
+})
+
+/**
+ * electron-updater 6.8.9's MacUpdater over Electron's own updater. It says `update-downloaded` first and only then
+ * hands the file to macOS, which unpacks it with no word of progress. A press before that ends leaves a listener and
+ * returns, and every further press leaves another one.
+ */
+const fakeMac = () => {
+  const native = new EventEmitter()
+  native.calls = { checks: 0, restarts: 0 }
+  native.checkForUpdates = () => { native.calls.checks += 1 }
+  native.quitAndInstall = () => { native.calls.restarts += 1 }
+  const updater = fakeUpdater()
+  let staged = false
+  native.on('update-downloaded', () => { staged = true })
+  native.on('error', (error) => updater.emit('error', error))
+  updater.quitAndInstall = () => {
+    updater.calls.installs += 1
+    if (staged) native.quitAndInstall()
+    else native.on('update-downloaded', () => native.quitAndInstall())
+  }
+  const downloaded = () => {
+    updater.emit('update-downloaded', { version: '0.2.0' })
+    native.checkForUpdates()
+  }
+  return { updater, native, downloaded }
+}
+
+const OFFER = 'Restart to Update (0.2.0)'
+const UPDATING = 'Updating, restarts by itself'
+
+/** The shell's wiring on a Mac, with a dialog that stays open until the test answers it. */
+const macRig = (extra = {}) => {
+  const mac = fakeMac()
+  const menus = [], dialogs = [], answers = []
+  let failed = 0
+  const flow = attachAppUpdates({
+    updater: mac.updater, native: mac.native, env: {}, packaged: true, version: '0.1.0',
+    onMenu: (item) => menus.push(item && { label: item.label, enabled: item.enabled }),
+    showDialog: (request) => new Promise((resolve) => { dialogs.push(request); answers.push(resolve) }),
+    onInstallFailed: () => { failed += 1 },
+    ...extra,
+  })
+  const said = () => ({ label: flow.menu().label, enabled: flow.menu().enabled })
+  const press = () => flow.menu().click()
+  return { ...mac, flow, menus, dialogs, answers, said, press, failed: () => failed }
+}
+const updating = { label: UPDATING, enabled: false }
+const offered = { label: OFFER, enabled: true }
+const turn = () => new Promise((resolve) => setImmediate(resolve))
+
+test('from the press on, the item says it is updating, and a second press starts nothing', () => {
+  const rig = macRig()
+  rig.downloaded()
+  const item = rig.flow.menu()
+  item.click()
+  assert.deepEqual(rig.said(), updating)
+  assert.deepEqual(rig.menus.at(-1), updating, 'the menu and the window are told at once')
+  assert.equal(rig.flow.installing(), false, 'no restart has been asked for yet, so a quit is still the person’s')
+  assert.equal(rig.flow.ready(), null, 'Settings no longer says it installs when you quit')
+  // The item as it was drawn before the press, and the one drawn after it.
+  item.click()
+  rig.press()
+  assert.equal(rig.dialogs.length, 0, 'nor is the restart offered again')
+  rig.native.emit('update-downloaded')
+  rig.native.emit('update-downloaded')
+  assert.equal(rig.flow.installing(), true)
+  assert.equal(rig.updater.calls.installs, 1)
+  assert.equal(rig.native.calls.restarts, 1)
+  assert.equal(rig.native.calls.checks, 1, 'macOS unpacks it once')
+  rig.flow.dispose()
+})
+
+test('a press once macOS has unpacked restarts at once', () => {
+  const rig = macRig()
+  rig.downloaded()
+  rig.native.emit('update-downloaded')
+  rig.press()
+  assert.equal(rig.native.calls.restarts, 1)
+  assert.deepEqual(rig.said(), updating)
+  rig.flow.dispose()
+})
+
+test('Restart Now in the offer says the same as the menu, and a check asked for meanwhile offers nothing', async () => {
+  const rig = macRig()
+  rig.downloaded()
+  rig.flow.check(true)
+  rig.answers[0](0)
+  await turn()
+  assert.deepEqual(rig.said(), updating)
+  rig.flow.check(true)
+  assert.equal(rig.dialogs.length, 1)
+  rig.native.emit('update-downloaded')
+  assert.equal(rig.native.calls.restarts, 1)
+  rig.flow.dispose()
+})
+
+test('an offer still open when the update starts elsewhere is withdrawn, and its answer installs nothing more', async () => {
+  const rig = macRig()
+  rig.downloaded()
+  rig.flow.check(true)
+  assert.equal(rig.dialogs[0].signal.aborted, false)
+  assert.equal(rig.dialogs[0].inPlace, true, 'being able to withdraw it brings no window to the front')
+  rig.press()
+  assert.equal(rig.dialogs[0].signal.aborted, true)
+  rig.answers[0](0)
+  await turn()
+  rig.native.emit('update-downloaded')
+  assert.equal(rig.updater.calls.installs, 1)
+  rig.flow.dispose()
+})
+
+test('an unpacking that fails brings the offer back with the reason, and the next press unpacks again', () => {
+  const rig = macRig()
+  rig.downloaded()
+  rig.press()
+  rig.native.emit('error', new Error('Code signature did not pass validation'))
+  assert.deepEqual(rig.said(), offered)
+  assert.deepEqual(rig.menus.at(-1), offered)
+  assert.equal(rig.flow.installing(), false)
+  assert.equal(rig.flow.ready(), '0.2.0')
+  assert.equal(rig.dialogs.at(-1).message, "The update couldn't be installed.")
+  assert.equal(rig.dialogs.at(-1).detail, 'Code signature did not pass validation')
+  assert.equal(rig.failed(), 0, 'the repair surface waits for the answer')
+  rig.press()
+  assert.deepEqual(rig.said(), updating)
+  assert.equal(rig.native.calls.checks, 2)
+  rig.native.emit('update-downloaded')
+  assert.equal(rig.native.calls.restarts, 1)
+  rig.flow.dispose()
+})
+
+test('an unpacking that failed before the press is tried again by the press, not waited for', () => {
+  // macOS says this once. electron-updater asked again for nothing, so the press waited for ever.
+  const rig = macRig()
+  rig.downloaded()
+  rig.native.emit('error', new Error('No space left on device'))
+  assert.equal(rig.dialogs.length, 0, 'nobody had asked')
+  rig.press()
+  assert.equal(rig.native.calls.checks, 2)
+  rig.native.emit('error', new Error('No space left on device'))
+  assert.deepEqual(rig.said(), offered)
+  assert.equal(rig.dialogs.at(-1).detail, 'No space left on device')
+  rig.flow.dispose()
+})
+
+test('macOS finding nothing to unpack is a failed install too', () => {
+  const rig = macRig()
+  rig.downloaded()
+  rig.press()
+  rig.native.emit('update-not-available')
+  assert.deepEqual(rig.said(), offered)
+  assert.equal(rig.dialogs.at(-1).detail, 'macOS could not unpack the update.')
+  rig.press()
+  assert.equal(rig.native.calls.checks, 2)
+  rig.flow.dispose()
+})
+
+test('no restart and no error for ten minutes brings the offer back, and nothing restarts on its own after that', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const rig = macRig()
+  rig.downloaded()
+  rig.press()
+  t.mock.timers.tick(GIVE_UP_AFTER_MS - 1)
+  assert.deepEqual(rig.said(), updating)
+  t.mock.timers.tick(1)
+  assert.equal(GIVE_UP_AFTER_MS, 10 * 60_000)
+  assert.deepEqual(rig.said(), offered)
+  assert.equal(rig.dialogs.at(-1).detail, 'HarnessDesk had not restarted after 10 minutes.')
+  rig.answers.at(-1)(0)
+  await turn()
+  assert.equal(rig.failed(), 1)
+  rig.native.emit('update-downloaded')
+  assert.equal(rig.native.calls.restarts, 0, 'the offer is an offer again')
+  rig.press()
+  assert.equal(rig.native.calls.restarts, 1)
+  assert.equal(rig.native.calls.checks, 1, 'the unpacking that was under way is not begun a second time')
+  rig.flow.dispose()
+})
+
+test('a restart that macOS was asked for and never made is given up on as well', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const rig = macRig()
+  rig.downloaded()
+  rig.native.emit('update-downloaded')
+  rig.press()
+  t.mock.timers.tick(GIVE_UP_AFTER_MS)
+  assert.deepEqual(rig.said(), offered)
+  rig.press()
+  assert.equal(rig.native.calls.restarts, 2)
+  rig.flow.dispose()
+})
+
+test('the ten minutes say nothing over an app that is already closing', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const rig = macRig({ quitting: () => true })
+  rig.downloaded()
+  rig.press()
+  t.mock.timers.tick(GIVE_UP_AFTER_MS)
+  assert.deepEqual(rig.said(), updating)
+  assert.equal(rig.dialogs.length, 0)
+  rig.flow.dispose()
+})
+
+test('a quit the person says no to leaves nothing updating, and the offer works', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const rig = macRig()
+  rig.downloaded()
+  rig.flow.stay()
+  assert.deepEqual(rig.said(), offered, 'nothing was updating')
+  rig.press()
+  rig.flow.stay()
+  assert.deepEqual(rig.said(), offered)
+  assert.deepEqual(rig.menus.at(-1), offered)
+  assert.equal(rig.flow.installing(), false)
+  rig.native.emit('update-downloaded')
+  t.mock.timers.tick(GIVE_UP_AFTER_MS)
+  assert.equal(rig.native.calls.restarts, 0)
+  assert.equal(rig.dialogs.length, 0)
+  rig.press()
+  assert.equal(rig.native.calls.restarts, 1)
+  rig.flow.dispose()
+})
+
+test('the shell waits on macOS’s own updater, and tells the updates of a quit that was declined', async () => {
+  const source = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8')
+  const slice = (from, to) => {
+    const start = source.indexOf(from), end = source.indexOf(to, start)
+    assert.ok(start >= 0 && end > start, from)
+    return source.slice(start, end)
+  }
+  const mac = fakeMac()
+  const run = new Function('attachAppUpdates', 'electronUpdater', 'nativeUpdater', 'app', 'process', 'showMessage', 'net',
+    'let updateLine={get:()=>"stable",keep:async()=>{}}, appUpdates=null, updateMenuItem=null, repairMode=true, repairStopping=false, logger=null;\n' +
+    slice('const startAppUpdates = () => {', '/** The repair dialog owns its lifetime') + '\nconst flow = startAppUpdates(); return flow')
+  const flow = run(attachAppUpdates, { autoUpdater: mac.updater }, mac.native, { isPackaged: true, getVersion: () => '0.1.0' },
+    { env: {}, platform: 'darwin' }, async () => 1, { fetch: async () => ({ ok: false }) })
+  mac.downloaded()
+  flow.menu().click()
+  assert.equal(mac.updater.calls.installs, 0, 'the restart is asked for once macOS has unpacked')
+  mac.native.emit('update-downloaded')
+  assert.equal(mac.native.calls.restarts, 1)
+  flow.dispose()
+  let options, stays = 0
+  new Function('attachQuitConfirmation', 'app', 'process', 'showMessage', 'appUpdates',
+    slice('const quitConfirmation = attachQuitConfirmation(app, {', '/**\n * Quit. With'))(
+    (_app, given) => { options = given }, {}, { env: {} }, async () => 1, { stay: () => { stays += 1 } })
+  options.onStay()
+  assert.equal(stays, 1)
+  // The offer can be withdrawn and still opens where it did: only the stalled quit's question takes the front.
+  const owners = []
+  const showMessage = new Function('mainWindow', 'BaseWindow', 'app', 'dialog', 'process',
+    slice('const showMessage = async (request) => {', '\n/**\n * The command line this app carries') + '\nreturn showMessage')(
+    null, class { constructor() { owners.push(this) } show() {} isDestroyed() { return true } }, { focus() {} },
+    { showMessageBox: async () => ({ response: 1 }) }, { platform: 'darwin' })
+  await showMessage({ message: 'ready', signal: new AbortController().signal, inPlace: true })
+  assert.equal(owners.length, 0)
+  await showMessage({ message: 'still saving', signal: new AbortController().signal })
+  assert.equal(owners.length, 1)
+})
+
+/** The real quit question over the real updates, wired as the shell wires them. `answer` presses its button. */
+const askingDesk = ({ working = 2, background = false } = {}) => {
+  const rig = macRig()
+  const app = new EventEmitter(), questions = []
+  let quits = 0
+  app.quit = () => {
+    const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
+    app.emit('before-quit', event)
+    if (!event.defaultPrevented) quits += 1
+  }
+  attachQuitConfirmation(app, {
+    working: () => working, installing: () => rig.flow.installing(), onStay: () => rig.flow.stay(),
+    finishesInBackground: async () => background,
+    ask: () => new Promise((resolve) => questions.push(resolve)),
+  })
+  const quit = async () => { app.quit(); await turn() }
+  const answer = async (response) => { questions.at(-1)(response); await turn() }
+  return { ...rig, quit, answer, questions, quits: () => quits }
+}
+
+test('a question open at the press is closed by the restart’s own windows, which takes nothing back', async () => {
+  for (const unpackedFirst of [true, false]) {
+    const desk = askingDesk()
+    desk.downloaded()
+    if (unpackedFirst) desk.native.emit('update-downloaded')
+    await desk.quit()
+    desk.press()
+    if (!unpackedFirst) desk.native.emit('update-downloaded')
+    // Closing the windows for the restart ends the question with Cancel: nobody answered it.
+    await desk.answer(1)
+    assert.deepEqual(desk.said(), updating, `unpacked first: ${unpackedFirst}`)
+    assert.equal(desk.flow.installing(), true)
+    await desk.quit()
+    assert.equal(desk.questions.length, 1, 'the restart’s own quit is not asked about')
+    assert.equal(desk.quits(), 1)
+    desk.flow.dispose()
+  }
+})
+
+test('a quit by the person while macOS unpacks asks about work as any quit does, and withdraws the press', async () => {
+  const desk = askingDesk()
+  desk.downloaded()
+  desk.press()
+  await desk.quit()
+  assert.equal(desk.questions.length, 1)
+  await desk.answer(0)
+  assert.equal(desk.quits(), 1)
+  // macOS finishes while the app is still saving: the person said Quit, not restart.
+  desk.native.emit('update-downloaded')
+  assert.equal(desk.updater.calls.installs, 0)
+  desk.flow.dispose()
+})
+
+test('with agents kept running that quit goes as it would without an update, and nothing restarts over them', async () => {
+  const desk = askingDesk({ background: true })
+  desk.downloaded()
+  desk.press()
+  await desk.quit()
+  assert.equal(desk.questions.length, 0)
+  assert.equal(desk.quits(), 1)
+  assert.deepEqual(desk.said(), offered, 'the window opened again offers the restart')
+  desk.native.emit('update-downloaded')
+  assert.equal(desk.updater.calls.installs, 0)
+  desk.flow.dispose()
+})
+
+test('the ten minutes start again at the handover, so they cannot run out while the windows close', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const rig = macRig()
+  rig.downloaded()
+  rig.press()
+  t.mock.timers.tick(GIVE_UP_AFTER_MS - 1_000)
+  rig.native.emit('update-downloaded')
+  t.mock.timers.tick(GIVE_UP_AFTER_MS - 1)
+  assert.deepEqual(rig.said(), updating)
+  assert.equal(rig.dialogs.length, 0)
+  t.mock.timers.tick(1)
+  assert.deepEqual(rig.said(), offered)
+  rig.flow.dispose()
+})
+
+test('an error that is not macOS’s leaves the install going, unpacked or not', () => {
+  // electron-updater copies its block map after macOS has the file; a full disk there says nothing about the unpacking.
+  const rig = macRig()
+  rig.downloaded()
+  rig.press()
+  rig.updater.emit('error', new Error('ENOSPC: copyfile current.blockmap'))
+  assert.deepEqual(rig.said(), updating)
+  assert.equal(rig.dialogs.length, 0)
+  rig.native.emit('update-downloaded')
+  assert.equal(rig.native.calls.restarts, 1)
+  rig.updater.emit('error', new Error('ENOSPC: copyfile current.blockmap'))
+  assert.deepEqual(rig.said(), updating)
+  assert.equal(rig.dialogs.length, 0)
+  rig.flow.dispose()
 })
