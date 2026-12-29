@@ -1148,7 +1148,7 @@ describe('the composer when nothing is running', () => {
       },
     })
     expect(textarea().placeholder).toBe('Adds to the 1 message already waiting')
-    expect(container.querySelector('[aria-label="Queue"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Queue after 1 waiting"]')).not.toBeNull()
     expect(container.querySelector('[aria-label="Send"]')).toBeNull()
   })
 
@@ -1196,7 +1196,7 @@ describe('the composer when nothing is running', () => {
  * one that starts a turn.
  */
 describe('what the action button says about when the message goes', () => {
-  const action = (label: 'Send' | 'Queue' | 'Queue for after this turn'): HTMLButtonElement => {
+  const action = (label: 'Send' | `Queue after ${number} waiting` | 'Queue for after this turn'): HTMLButtonElement => {
     const element = container.querySelector(`[aria-label="${label}"]`)
     if (!element) throw new Error(`no ${label} button`)
     return element as HTMLButtonElement
@@ -1227,7 +1227,38 @@ describe('what the action button says about when the message goes', () => {
   it('draws the deferred weight when a held queue is ahead of it', () => {
     mount({ busy: false, queue: held })
     type('go')
-    expect(action('Queue').dataset.when).toBe('later')
+    expect(action('Queue after 1 waiting').dataset.when).toBe('later')
+  })
+
+  /**
+   * The placeholder says how many are ahead, and is gone with the first letter typed. So the button says it too, and
+   * for a held queue the other half: this press lets none of them go (`queue.test.ts` in the server has that).
+   */
+  it('says how many go first once there is something to send, and that a held queue sends nothing yet', () => {
+    const row = (id: string, more: object = {}) => ({ id, input: [{ type: 'text', text: id }], queuedAt: 0, state: 'queued', ...more })
+    const later = { sendAt: Date.now() + 3_600_000 }
+    const three = [row('q0'), row('q1'), row('q2'), row('q3', later)]
+    const paused = { status: 'paused', reason: 'stopped', messages: three } as unknown as SessionQueue
+    mount({ busy: false, queue: paused })
+    type('go')
+    expect(action('Queue after 3 waiting').title).toBe('Queue after 3 waiting. It waits until you press Send now.')
+    act(() => action('Queue after 3 waiting').focus())
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe('Queue after 3 waiting · ↵')
+    act(() => action('Queue after 3 waiting').click())
+    expect(calls.queue).toHaveBeenCalledTimes(1)
+    // One reply held by the agent's refusal, ahead of others that are not: this one is held behind it.
+    mount({ busy: false, queue: { status: 'waiting', reason: null, messages: [row('q0', { held: 'Refused.' }), row('q1')] } as unknown as SessionQueue })
+    type('go')
+    expect(action('Queue after 2 waiting').title).toBe('Queue after 2 waiting. It waits until you press Send now.')
+    // Not held: they go by themselves, and this one after them.
+    mount({ busy: false, queue: { status: 'waiting', reason: null, messages: [row('q0')] } as unknown as SessionQueue })
+    type('go')
+    expect(action('Queue after 1 waiting').title).toBe('Queue after 1 waiting')
+    // While a turn runs, the turn is what it waits for, as before.
+    mount({ busy: true, queue: paused })
+    type('go')
+    expect(action('Queue for after this turn').title).toBe('Queue for after this turn')
   })
 
   /**
