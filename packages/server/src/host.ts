@@ -7812,7 +7812,8 @@ export class Host {
     if (!otherFolderIdentity(saved.identity, read.value.identity)) return
     // Measured again, after any reading that began before, so that the list and a chat on screen say so at once.
     void this.#sessionIndexRepos.refreshMissing(saved.path, read.value)
-    throw changedWorkspaceFolder()
+    // With the mark of a conversation whose folder is gone, as opening it has: whoever reads the mark hears one thing for both.
+    throw new SessionFolderGoneError(changedWorkspaceFolder().message, saved.path)
   }
 
   /** The folder just read is the saved one with its birth moved back: the project and its conversations are saved with that. */

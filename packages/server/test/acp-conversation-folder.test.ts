@@ -87,7 +87,7 @@ for (const folder of ['retargeted alias', 'replacement directory'] as const) {
   }
 }
 
-test('an already live ACP conversation continues without a second load when its folder moves', async t => {
+test('an already live ACP conversation takes no reply in a folder put in the place of its own, and goes on when its own is back', async t => {
   const root = await realpath(tempDir('hd-open-folder-')), project = join(root, 'project')
   await mkdir(project)
   const desk = await launch(root)
@@ -102,6 +102,10 @@ test('an already live ACP conversation continues without a second load when its 
   const resumed = await desk.host.call('session/resume', { runtime: desk.runtime, sessionId: session.id })
   assert.equal(resumed.folderGone, true, 'the live handle and the replacement directory have separate identities')
   assert.equal(desk.host.registry.get(desk.runtime, session.id)?.live, active)
+  await assert.rejects(send(desk, session.id, 'Not here'), isFolderGone)
+  assert.equal(JSON.parse(await readFile(join(root, 'peer.json'), 'utf8'))[session.id].turns.length, 1)
+  await rename(project, join(root, 'another'))
+  await rename(join(root, 'moved'), project)
   await send(desk, session.id, 'Still here')
   assert.deepEqual(await loadedFolders(root, session.id), [])
 })
