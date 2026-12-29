@@ -521,6 +521,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         id: 'folder',
         group: 'Actions',
         label: 'Open a project folder…',
+        keywords: 'add project new project',
         hint: '⌘O',
         icon: <FolderOpenIcon size={14} />,
         run: () => {

@@ -134,3 +134,9 @@ it('opens the Flows library from "Flows", not New Team (mara-69)', async () => {
   await act(async () => flows.click())
   expect(openFlows).toHaveBeenCalledTimes(1)
 })
+
+it.each(['add project', 'new project'])('leads "%s" with opening a project folder', async word => {
+  await mount()
+  await type(word)
+  expect(highlighted()).toContain('Open a project folder…')
+})
