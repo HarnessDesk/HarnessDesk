@@ -792,7 +792,7 @@ work is done when its last turn left nothing uncommitted and the branch it was m
 has its commits; a squash merge is not seen as done, so that conversation stays. Where no base was
 named, that branch is the one the project has checked out, or its default branch if only that one has
 the commits. Worktrees from before an update that began to keep this are looked at once, after the
-start and one after another. Whether the branch
+start and one after another, and each start asks again which are merged by now. Whether the branch
 has them is asked again when the window comes back to the front and when **Show more** opens the
 open project's list. **Show more** expands the whole list
 and **Show less** folds it again; one row left over is shown instead of **Show more**.

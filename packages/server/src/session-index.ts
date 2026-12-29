@@ -1165,23 +1165,28 @@ export class SessionIndex {
     return this.#db.prepare(`SELECT DISTINCT path,branch FROM session_worktrees WHERE root=? AND state='present'`).all(root) as unknown as Pick<SessionWorktreeRecord, 'path' | 'branch'>[]
   }
 
-  /** The worktrees of conversations still listed whose start is not on record: most are from before any of it was kept. */
-  worktreesUnseen(): readonly Pick<SessionWorktreeRecord, 'path' | 'branch' | 'root'>[] {
+  /** The worktrees of conversations still listed whose work is not known to be done. `seen`: one was looked at, or has had a turn, since that is kept. */
+  worktreesNotDone(): readonly (Pick<SessionWorktreeRecord, 'path' | 'branch' | 'root'> & { readonly seen: boolean })[] {
     const rows = this.#db.prepare(`SELECT w.path,w.branch,w.root FROM session_worktrees w JOIN sessions s USING(runtime,id)
       WHERE w.state='present' AND s.removed_at IS NULL AND COALESCE(s.archived,0)=0 GROUP BY w.path ORDER BY MAX(s.updated_at) DESC`)
       .all() as unknown as Pick<SessionWorktreeRecord, 'path' | 'branch' | 'root'>[]
-    return rows.filter(row => !this.worktreeWork(row.path).from)
+    return rows.flatMap(row => { const work = this.#worktreeWork(row.path); return work?.done ? [] : [{ ...row, seen: work !== null }] })
   }
 
   worktreeWork(path: string): WorktreeWork {
+    return this.#worktreeWork(path) ?? { from: null, clean: null, done: false }
+  }
+
+  #worktreeWork(path: string): WorktreeWork | null {
     const value = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(`worktree-work:${worktreePathKey(path)}`)?.['value']
-    return typeof value === 'string' ? JSON.parse(value) as WorktreeWork : { from: null, clean: null, done: false }
+    return typeof value === 'string' ? JSON.parse(value) as WorktreeWork : null
   }
 
   /** Kept with the index, so the list says it after a restart without asking git. */
-  setWorktreeWork(path: string, change: Partial<WorktreeWork>): void {
-    const before = this.worktreeWork(path), work = { ...before, ...change }
-    if (work.from === before.from && work.clean === before.clean && work.done === before.done) return
+  setWorktreeWork(path: string, change: Partial<WorktreeWork>, looked = false): void {
+    const kept = this.#worktreeWork(path), before = kept ?? { from: null, clean: null, done: false }, work = { ...before, ...change }
+    // That one was looked at is worth a line even where there was nothing to say, so that it is not looked at again.
+    if ((kept || !looked) && work.from === before.from && work.clean === before.clean && work.done === before.done) return
     this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
       .run(`worktree-work:${worktreePathKey(path)}`, JSON.stringify(work))
     if (work.done !== before.done) for (const record of this.worktreesAt(path)) if (record.state !== 'removed') this.#notify(record.runtime, record.id, false)

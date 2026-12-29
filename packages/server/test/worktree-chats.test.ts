@@ -258,23 +258,49 @@ test('worktrees from before any of this was kept are looked at once, and what ca
   assert.deepEqual(again.filter(line => line.includes('status')), [], 'each is looked at once')
 
   // The project is on another branch by now: work that is in its default branch is done, work that is in neither is not.
-  const [usual, neither] = [await made('usual', null), await made('neither', null)]
-  for (const tree of [usual, neither]) await commit(tree.path, `${tree.branch.split('/').at(-1)}.txt`)
+  const [usual, later] = [await made('usual', null), await made('later', null)]
+  for (const tree of [usual, later]) await commit(tree.path, `${tree.branch.split('/').at(-1)}.txt`)
   await git(repo, 'branch', 'topic')
   await git(repo, 'merge', '-q', '--no-edit', usual.branch)
   await git(repo, 'switch', '-q', 'topic')
   await git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
   await worktrees.lookAtOlder(() => false)
   assert.deepEqual(done(), ['merged', 'unrecorded', 'usual'])
-  await worktrees.turnEnded(usual)
-  assert.deepEqual(done(), ['merged', 'unrecorded', 'usual'], 'the end of a turn keeps what was found of its start')
+  // Merged after it was looked at, and with a tag in the way of the short name.
+  await git(repo, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD')
+  await git(repo, 'switch', '-q', 'main')
+  await git(repo, 'tag', 'main')
+  await git(repo, 'merge', '-q', '--no-edit', later.branch)
+  await worktrees.settled(repo)
+  await git(repo, 'tag', '-d', 'main')
+  assert.deepEqual(done(), ['later', 'merged', 'unrecorded', 'usual'])
+  await git(repo, 'switch', '-q', 'topic')
+  await worktrees.settled(repo)
+  assert.deepEqual(done(), ['later', 'merged', 'unrecorded', 'usual'], 'what the project is on afterwards changes nothing')
+  await commit(later.path, 'by-hand.txt')
+  await worktrees.settled(repo)
+  assert.deepEqual(done(), ['merged', 'unrecorded', 'usual'])
 
-  // A quit in between leaves the rest for the next start.
+  // A quit in between leaves the rest for the next start: before the look, and before the question about merges.
   await made('late')
   await worktrees.lookAtOlder(() => true)
   assert.deepEqual(done(), ['merged', 'unrecorded', 'usual'])
+  let asked = 0
+  await worktrees.lookAtOlder(() => ++asked > 2)
+  assert.deepEqual(done(), ['merged', 'unrecorded', 'usual'])
   await worktrees.lookAtOlder(() => false)
   assert.deepEqual(done(), ['late', 'merged', 'unrecorded', 'usual'])
+})
+
+test('a worktree nothing can be said of is looked at once too', async (t) => {
+  const { repo, index, worktrees, chat } = await desk(t)
+  const home = await worktreeHome(repo, join(repo, '..', 'state')), path = join(home, 'session-loose')
+  await git(repo, 'worktree', 'add', '-q', '--detach', path, 'main')
+  chat('loose', path, null, 1)
+  await git(repo, 'checkout', '-q', '--detach')
+  assert.ok((await gitStarted(t, () => worktrees.lookAtOlder(() => false))).some(line => line.includes('status')))
+  assert.deepEqual(await gitStarted(t, () => worktrees.lookAtOlder(() => false)), [])
+  assert.ok(!index.list().data[0]!.worktree?.done)
 })
 
 test('a start branch that is gone takes no other chat’s place in the question', posix, async (t) => {
