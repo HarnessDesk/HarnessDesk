@@ -5,7 +5,7 @@ import type {
 import { landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
 import { comparisonMergeOf, runStopper, shownOutcome } from '@harnessdesk/client/views'
 
-import { phoneTeamTitle, scrub, scrubText } from './phone-redact.js'
+import { phoneTeamTitle, scrub, scrubTextStrict } from './phone-redact.js'
 
 /**
  * A Team's latest Flow run as a phone reads it, derived from what the host
@@ -255,7 +255,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
       return fact.kind === 'check' && fact.advisory !== true && fact.name === role.id && fact.run === role.check.run && own.has(record.card!.id) ? [{ record, fact }] : []
     }).sort((a, b) => a.record.observedAt - b.record.observedAt).at(-1)
     // Read tier, and a Run the window started may run any command: a path or a key in it is not sent.
-    const base = { name: scrub(role.id, 60) || 'check', command: scrubText(role.check.run, COMMAND) }
+    const base = { name: scrub(role.id, 60) || 'check', command: scrubTextStrict(role.check.run, COMMAND) }
     if (!latest) return [{ ...base, state: under ? 'running' : 'not-run', exit: null, commit: null }]
     const { record, fact } = latest
     // About the subject only when it ran at that commit, on a clean checkout the desk proved stayed there.

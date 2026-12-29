@@ -10,7 +10,7 @@ import {
 import type { Device, DeviceSurface } from '@harnessdesk/phone-link'
 
 import { BROWSER_SURFACE, browserItem, browserTeamRun } from './browser-device.js'
-import { scrub } from './phone-redact.js'
+import { scrub, scrubStrict } from './phone-redact.js'
 import { TOOL_APPROVAL_TITLE } from './phone-thread.js'
 import { scheduledLines } from './lead/scheduled-words.js'
 import { bool, every, list, maybe, num, oneOf, orNull, record, shape, str, word, yes, type Cut } from './browser-shape.js'
@@ -127,8 +127,8 @@ const approvalTurn = shape<Turn<'approval'>>({
   allowAtDesk: maybe(yes), denyLabel: maybe(str), files: maybe(every(change)), requestedAt: maybe(num), decidedAt: maybe(num),
 })
 const turn = oneOf<BrowserTurn>('type', {
-  you: shape<Turn<'you'>>({ type: word('you'), id: str, text: str, attachments: list(str), lead: maybe(shape<{ readonly name: string }>({ name: str })) }),
-  agent: shape<Turn<'agent'>>({ type: word('agent'), id: str, markdown: str, notice: maybe(yes) }),
+  you: shape<Turn<'you'>>({ type: word('you'), id: str, text: str, attachments: list(str), lead: maybe(shape<{ readonly name: string }>({ name: str })), cut: maybe(yes) }),
+  agent: shape<Turn<'agent'>>({ type: word('agent'), id: str, markdown: str, notice: maybe(yes), cut: maybe(yes) }),
   work: shape<Turn<'work'>>({ type: word('work'), id: str, seconds: num, summary: str, steps: list(step), running: maybe(yes) }),
   changes: shape<Turn<'changes'>>({ type: word('changes'), id: str, files: list(change) }),
   // What is asked is read whole here or the request is not offered at all: `command` and `why` are never shortened.
@@ -378,7 +378,7 @@ const PLAIN_WORDS: ReadonlySet<string> = new Set((
  * is the one meant. A name is compared and never made into a pattern: it is whatever somebody typed, of any length.
  */
 const withoutAccounts = (text: string, names: AccountNames): string => {
-  const spelled = names.flatMap(({ typed, agent }) => [...new Set([typed, typed.trim(), typed.replace(/\s+/g, ' ').trim(), scrub(typed.slice(0, LONGEST_SCRUBBED), LONGEST_SCRUBBED)])].map(name => ({ name, agent })))
+  const spelled = names.flatMap(({ typed, agent }) => [...new Set([typed, typed.trim(), typed.replace(/\s+/g, ' ').trim(), scrub(typed.slice(0, LONGEST_SCRUBBED), LONGEST_SCRUBBED), scrubStrict(typed.slice(0, LONGEST_SCRUBBED), LONGEST_SCRUBBED)])].map(name => ({ name, agent })))
     .filter(({ name }) => NAMING.test(name) && !PLAIN_WORDS.has(name.toLowerCase())).sort((a, b) => b.name.length - a.name.length)
   if (spelled.length === 0) return text
   /** How much of the sentence from here on is this name, or 0. */

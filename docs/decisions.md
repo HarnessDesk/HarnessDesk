@@ -39,6 +39,44 @@ A chat started on a small model was named as a larger one about twenty minutes l
 
 Rule: a name, an effort or a permission shown for a chat is what its next message runs under, or it is not shown; and nothing the desk remembers may widen what an agent brought back.
 
+## A phone is told what the next message runs on, or nothing — 2026-12-29
+
+A chat nobody held open named another model on the phone and in the browser than the one its next message ran on: reading it loads it in its agent, and the agent answers with its own defaults. After the app was started again, a chat read from the desk's own copy named no model and no permission at all, so the next message went out unseen.
+
+- **Read as the window's read is.** The phone's read lays the kept choice over what the agent answered, by the same rule, and no longer takes what the record was last told for a chat that is not open.
+- **Without a list, only what the desk decides itself.** After a restart the desk keeps the model by its name, and its own Approvals. Both are put back before the next message, so both are shown, the model only while the agent is not known to have dropped it.
+- **An agent's own permission mode is left out there.** The desk keeps it too, and puts it back only where the agent's own list shows that this lets it do no more than what it came back on, which can be more careful than what was last seen. Only opening the chat tells. A wrong word about permissions is worse than none. So is a Team seat's, an Agent's and a read-only chat's, which take theirs from how they were opened.
+- **Rejected:** opening the chat to ask. Reading never starts work.
+
+**The rule:** what a reader is told a chat runs on is what the next message runs on, proved by the message, or it is left out.
+
+## A long word is not a key — 2026-12-29
+
+Any run of 40 letters, digits and hyphens left the desk as an ellipsis, since a key looks like that. So did a chat named with hyphens, a project folder with a long name, a file path in an answer and a line of one letter. On the phone the chat kept 19 of its 197 characters, and the project was `…`.
+
+- **A run stays when it reads as words,** in what a person or an agent wrote. A digit in front of a letter, a capital inside a word, or more digits than half the letters makes it a key. So do letters that do not follow each other in words: the desk holds the 340 pairs that do, half of all there are, and allows one other in sixteen. Of 2,000 random strings of each kind, those of letters and digits all stay hidden.
+- **What is unclear is a key.** Hashes, base64 and minified code stay hidden, and so does a long word of a language whose pairs are not in the list. A passphrase of real words cannot be told from a title and is shown, as one under 40 characters always was, unless something names it: a value called a recovery, seed or pass phrase is hidden whatever it is made of, over all its lines. Where one is named with no `:` or `=`, the rest of the line keeps the strict rule.
+- **A project's name is never judged by its length.** It is the folder's own. A chat's title is judged as prose: it can be the first line of a message, with a pasted token in it, and the desk cannot always tell that from a name the person typed.
+- **The known forms come first and are as they were:** the prefixes, named secrets, headers, links with a password, addresses. A private key is now hidden as one block, since its lines were only ever hidden for being long.
+- **Output, diffs and commands keep the old rule.** They are not prose, and a command to approve must not be shown with a key in it.
+- **No request opened with it.** A phone answers a tool call, a plugin's or a Flow's step, a check to run again and a line the Lead proposes only when it shows the whole of it, and each asked that by comparing the text with its cleaned self. Read as prose, a step with a long word in its arguments became one a phone could allow. They compare by the strict rule.
+
+**The rule:** a text is hidden for what it looks like, never only for its length, and what cannot be told apart is hidden.
+
+## A phone reads what was said, whole — 2026-12-29
+
+A phone and a browser got the first 4,000 characters of an answer and of the person's own message, cut inside a table or a code block with an ellipsis, and nothing said there was more. A log pasted from the phone itself came back without its last lines, which held the error, and without its request paths: `GET /v1/orders/97566` was `GET …`, since a route looks like a place on the computer.
+
+- **As much as may be sent.** Both are whole up to 32,000 characters, what one message from a phone may hold. A longer one ends where a reader would end it, after a whole paragraph, table or code block, and the turn says so (`cut`), so the page can say the rest is on the computer.
+- **Never less than half of what fits.** One line and then a file is the usual long answer, and ended after a whole block it was that one line. When what stands before the block is under half, the block is ended inside, at a line, and a code block is closed where it stands, in a list item or a quote too.
+- **Only what was said.** A title, a step's detail, a note and a waiting reply stay as short as they were. So does the message the desk writes to a Team seat in the person's place: it can carry a diff, and a diff leaves only through the change view, which holds credentials back. The Lead's own view of a conversation is unchanged: it goes to a model.
+- **One rule for a route.** The person's words are held to the rule an answer's inline routes had: the first folder is none a computer usually has and is not on this one, and the path is not in the project or the home folder. In their words it is looked for everywhere, since a log is not inline code. The disk is asked about first folders only, so a log with hundreds of paths under one is one question. Keys, tokens and addresses are looked for first and win.
+- **A part of a route that could be a token is hidden, the rest is not.** Sixteen characters that are not words, a long number, or something after a `:` is `…`, and `GET /v1/orders/…` still says what was asked for. A UUID is hidden too: an order has one, and so has a link that needs no sign-in, and nothing in it tells the two apart.
+- **A chat past 512 KB shortens before it forgets.** The newest long text is whole, the older ones are short and say so, and the room left makes them whole again, newest first. Only then is the oldest turn left out. Rejected: dropping turns as soon as whole texts filled the room, which took turns off the screen that had been there.
+- **Not more often.** The phone asks for a thread as often as it did, and gets it whole each time, as it did. What one read weighs grows with what was said: a 24,000-character log adds about 20 KB. A message is cleaned once and not at every read, unless its words, the project's folders or what the disk answers for its paths changed.
+
+**The rule:** what a person or an agent said leaves whole and marked where it ends; what the desk wrote in their place does not.
+
 ## A role nobody chose a model for starts as a new conversation would — 2026-12-28
 
 New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.

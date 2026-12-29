@@ -16,7 +16,7 @@ import {
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, phoneTurnId, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
-import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText, tidyText } from './phone-redact.js'
+import { cleanedOnce, folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubBrief, scrubName, scrubStrict, scrubText, scrubTextStrict, scrubWords, tidyText } from './phone-redact.js'
 import { HomeFileReadError } from './home-file.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
@@ -50,7 +50,7 @@ export const phoneInbox = (inbox: LeadInbox, answerable?: ReadonlySet<string>): 
   }),
 })
 
-const clean = (text: string, limit = 200) => !/[\/\\…\p{Cc}\p{Cf}]/u.test(text) && scrub(text, limit) === text
+const clean = (text: string, limit = 200) => !/[\/\\…\p{Cc}\p{Cf}]/u.test(text) && scrubStrict(text, limit) === text
 const safeKey = (key: string) => clean(key, 80) && !phoneSecretName(key) && !/(artifact|bytes|logs?\b)/i.test(key)
 const faithful = (input: FlowJson, depth = 0): boolean => {
   if (depth > 8) return false
@@ -840,7 +840,7 @@ export const phoneTaskToken = (task: BackgroundTask): string =>
 /** A session's background tasks as a phone lists them, running first: each cut to named fields, with no output. */
 export const phoneTasks = (tasks: readonly BackgroundTask[]): PhoneTask[] =>
   tasks.map((task): PhoneTask => {
-    const command = task.command ? scrubText(task.command, 200) : '', summary = task.summary ? scrub(task.summary, 200) : ''
+    const command = task.command ? scrubTextStrict(task.command, 200) : '', summary = task.summary ? scrub(task.summary, 200) : ''
     return {
       id: task.id, token: phoneTaskToken(task), label: scrub(task.label, 120) || 'Task',
       kind: task.server ? 'server' : task.job ? 'job' : task.kind, state: task.state,
@@ -1254,7 +1254,8 @@ export class PhoneWork {
     const queue = live.queue ? phoneQueue(live.queue, now, seat) : null
     const thread = buildThread({
       ...(onMessage ? { onMessage } : {}),
-      ...(showAnswerRoutes ? { projectAnswer: text => scrubAnswer(text, [read.cwd, summary?.repo?.root, this.#ports.home]) } : {}),
+      // A Team seat is briefed in the person's place by the desk, which can hand it a diff: those words stay short and closely hidden.
+      ...(showAnswerRoutes ? { projectAnswer: (text, item, own) => cleanedOnce(item, own ? seat ? scrubBrief : scrubWords : scrubAnswer, text, [read.cwd, summary?.repo?.root, this.#ports.home]) } : {}),
       ...(control ? { leadControl: control } : {}),
       ...(permissions.length ? { permissions } : {}),
       ...(model ? { model } : {}),
@@ -1344,7 +1345,7 @@ export class PhoneWork {
         if (known !== undefined) return known
         const at = canonicalPath(folder), held = open.filter(one => one.places.some(place => samePath(place, at)))
         // One project goes by the name a call may use. Several open folders of one repository go by the name they share.
-        const names = new Set(held.length === 1 ? [nameOf.get(held[0]!.root) ?? ''] : held.map(one => scrub(one.name, 60)))
+        const names = new Set(held.length === 1 ? [nameOf.get(held[0]!.root) ?? ''] : held.map(one => scrubName(one.name, 60)))
         const name = names.size === 1 ? [...names][0]! || null : null
         told.set(folder, name)
         return name
@@ -1360,7 +1361,7 @@ export class PhoneWork {
     const open = assistant ? this.#ports.assistantProjects?.() ?? []
       : [...new Set(this.#ports.projectRoots())].map(root => ({ root, name: this.#ports.projectName?.(root) ?? folderName(root) ?? '' }))
     for (const { root, name: called } of open) {
-      const name = scrub(called, 60)
+      const name = scrubName(called, 60)
       if (!name) continue
       const roots = names.get(name) ?? []
       roots.push(root)
@@ -1723,14 +1724,14 @@ export class PhoneWork {
     try { seen = await look(found.run, found.card) } catch (error) {
       return { key, ...said('checkBusy', scrub(error instanceof Error ? error.message : '', 200) || 'This check cannot be run again now.') }
     }
-    if (scrubText(seen.command, CHECK_COMMAND) !== tidyText(seen.command)) {
+    if (scrubTextStrict(seen.command, CHECK_COMMAND) !== tidyText(seen.command)) {
       return { key, ...said('commandHidden', 'This check’s command cannot be shown whole on a phone. Run it again on the desk.') }
     }
     const expiresAt = this.#ports.now() + CHECK_LOOK_MS
     for (const [slot, held] of this.#checkLooks) if (held.expiresAt <= this.#ports.now()) this.#checkLooks.delete(slot)
     if (this.#checkLooks.size >= CHECK_LOOKS_HELD) this.#checkLooks.delete(this.#checkLooks.keys().next().value!)
     this.#checkLooks.set(`${device.id}\u0000${key}`, { team: params.id, check: params.check, run: found.run, card: found.card, token: seen.token, expiresAt })
-    return { key, check: params.check, command: scrubText(seen.command, CHECK_COMMAND), commit: seen.commit, timeout: seen.timeout, expiresAt }
+    return { key, check: params.check, command: scrubTextStrict(seen.command, CHECK_COMMAND), commit: seen.commit, timeout: seen.timeout, expiresAt }
   }
 
   /** Runs the looked-at check again, once per key. The token of the look is the desk's own: the phone never holds it. */

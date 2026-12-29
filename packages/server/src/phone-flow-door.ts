@@ -13,7 +13,7 @@ import { checksBeforeAnyWriter, writerRole } from './flow-handed.js'
 import { serializeFlowPolicy } from './flow-policy.js'
 import { CHANGED_CHECKOUT } from './flow-preview.js'
 import { phoneStartStands, type DeviceDoor } from './flows.js'
-import { scrub, scrubText, tidyText } from './phone-redact.js'
+import { scrub, scrubStrict, scrubTextStrict, tidyText } from './phone-redact.js'
 import { PHONE_KEY_TTL_MS, PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStartClaim, type PhoneStarts, type PhoneStartTicket } from './phone-starts.js'
 
 /**
@@ -121,7 +121,7 @@ const KEY_STOPS = 'That key is stopping a Run. Use a new one to start work.'
 const NOT_THIS_TEAMS_RUN = 'That is not a Run of this Team on this computer. Open the Team again and stop the Run it shows.'
 const TOO_MANY_STOPS = 'This phone has sent as many stops as this computer keeps in two days. Stop this Run on the desk.'
 /** Whether a catalogue id, which is a file's name, reaches a phone exactly as it is: no address, nothing key-shaped. */
-const sendable = (id: string): boolean => id.length <= 128 && scrub(id, 200) === id && scrubText(id, 200) === id
+const sendable = (id: string): boolean => id.length <= 128 && scrubStrict(id, 200) === id && scrubTextStrict(id, 200) === id
 const FILE_NOT_SHOWN = 'This Flow’s file name cannot be sent to a phone in full.'
 const UNREADABLE = 'The computer could not read this Flow.'
 
@@ -144,7 +144,7 @@ const COMMAND_SHOWN = 1000
  */
 const shownWhole = (command: string): boolean =>
   !leadDataContainsCredential(command) &&
-  scrubText(command, COMMAND_SHOWN) === tidyText(command)
+  scrubTextStrict(command, COMMAND_SHOWN) === tidyText(command)
 
 const refused = (code: PhoneStartRefusal, problem: string): PhoneStartRefused => ({ problem: scrub(problem, 300) || 'The computer refused this.', code })
 
@@ -394,7 +394,7 @@ export class PhoneFlowDoor {
       key, expiresAt, machine, project, goal,
       flow: { id: params.flow, revision: params.revision, name: scrub(policy.name, 80) || params.flow },
       seats,
-      checks: preview.commands.map(command => ({ name: scrub(command.role, 60) || 'check', command: scrubText(command.run, COMMAND_SHOWN) })),
+      checks: preview.commands.map(command => ({ name: scrub(command.role, 60) || 'check', command: scrubTextStrict(command.run, COMMAND_SHOWN) })),
       person,
       budget: { rounds: (policy.budget ?? DEFAULT_FLOW_BUDGET).rounds, withoutProgress: (policy.budget ?? DEFAULT_FLOW_BUDGET).withoutProgress },
       startsLeft: view.remaining,
