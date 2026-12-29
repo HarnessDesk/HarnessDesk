@@ -1,7 +1,7 @@
 import { NO_CAPABILITIES, runtimeId, type LeadAgentChoice, type LeadAgentView, type LeadProofLine, type LeadWindowProjection, type LeadWorkBoard, type LeadWorkCard, type LeadWorkStage, leadWorkGroup, type RuntimeInfo } from '@harnessdesk/protocol'
 
 /** The Lead on a signed-in agent: what runs it, what it has handed out, and what shows each asked-for thing is done. */
-export const LEAD_AGENT_SCENES = ['agent-home', 'agent-needed', 'agent-first-wake', 'agent-out', 'agent-stand-in', 'agent-long-model', 'work-proof', 'work-unchecked', 'settings-agents'] as const
+export const LEAD_AGENT_SCENES = ['agent-home', 'agent-needed', 'agent-first-wake', 'agent-out', 'agent-stand-in', 'agent-long-model', 'work-proof', 'work-unchecked', 'settings-agents', 'settings-agents-key-unreadable'] as const
 export type LeadAgentScene = typeof LEAD_AGENT_SCENES[number]
 export const isLeadAgentScene = (scene: string): scene is LeadAgentScene => (LEAD_AGENT_SCENES as readonly string[]).includes(scene)
 
@@ -20,6 +20,8 @@ export const leadAgentView = (scene: LeadAgentScene): LeadAgentView => scene ===
   : scene === 'agent-stand-in' ? view({ current: 'beta', model: 'Small', agents: agents({ problem: 'limit', retryAt: back() }) })
   // A model whose name is longer than the composer's one-word agent place: cut short, it names another model.
   : scene === 'agent-long-model' ? view({ model: 'GPT-6.2-Sol' })
+  // Moved to an agent with a saved key this computer can no longer read: only this view says so.
+  : scene === 'settings-agents-key-unreadable' ? view({ keyStored: true, keyUnreadable: true })
   : view()
 
 const card = (n: number, runtime: string, title: string, project: string, stage: LeadWorkStage, extra: Partial<LeadWorkCard> = {}): LeadWorkCard => ({ id: `work-${n}`, title, project, stage, group: leadWorkGroup(stage),
@@ -44,7 +46,7 @@ export const leadAgentProjection = (scene: LeadAgentScene, base: LeadWindowProje
   const say = (id: string, revision: number, role: 'user' | 'assistant', text: string, refs?: readonly { readonly kind: 'work'; readonly id: string }[]) => ({ version: 1 as const, id, revision, role, text, ...(refs ? { refs } : {}) })
   const handed = [say('ask', 1, 'user', 'Add coupons to checkout in storefront, and make the calendar page faster in bookings.'),
     say('handed', 2, 'assistant', 'Both are under way.', [{ kind: 'work', id: 'work-1' }, { kind: 'work', id: 'work-2' }])]
-  const messages = scene === 'agent-home' || scene === 'agent-needed' || scene === 'agent-long-model' || scene === 'settings-agents' ? []
+  const messages = scene === 'agent-home' || scene === 'agent-needed' || scene === 'agent-long-model' || scene === 'settings-agents' || scene === 'settings-agents-key-unreadable' ? []
     : scene === 'agent-first-wake' || scene === 'agent-stand-in' ? handed
     : [...handed, say('done', 3, 'assistant', scene === 'work-unchecked' ? 'The coupons are written. Nobody has checked them yet.' : 'The coupons are finished. Two of the five things you asked for are shown.', [{ kind: 'work', id: 'work-1' }])]
   return { ...base, wayOut: scene === 'agent-out' ? 'resume' : null, ...(scene === 'agent-out' ? { waitReason: 'lead-request-agent-limit' as const } : {}),

@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A saved Lead key that can't be read says so on an agent too.** With an agent chosen under **Runs on**, Settings › Lead called the same key **Configured**. It now reads **Can't be read on this computer** either way. Dex goes on running on the agent, and the saved key is not touched.
 - **The model's name is whole in Dex's message box.** A longer name was cut short, so **GPT-6.2-Sol** read **GPT-6**, which is another model. It is now cut only when the row has no more room, and then ends in an ellipsis.
 - **An answer that Quit or Stop cut off still says so after a restart.** In a chat with a file or a picture, the half answer looked finished when you opened it again: the line saying it was stopped was gone, and so was **Continue**. Both now stay, with the time it really ended, also after a crash. An answer the agent did finish later reads as finished. Chats already saved as finished stay that way.
 - **Replies you typed while an agent worked are kept when HarnessDesk quits.** They were lost by a quit, and the question before it did not say so. After a quit or **Restart to Update** they wait above the message box again with **Stopped when HarnessDesk quit.**, and go when you press **Send now**. A message set for later still goes with the app, as its menu says.

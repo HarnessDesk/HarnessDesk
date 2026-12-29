@@ -96,9 +96,11 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
     void submit({ credential: { provider: 'anthropic', key: value } }, () => setEditingKey(false))
   }
   // A key another build's keystore item encrypted is stored and useless here; the row says so instead of Configured.
-  // Running on an agent, the Lead's status says a key is configured though none may be stored, so the agents' own view says which it is.
+  // Running on an agent, the Lead's status says a key is configured and reads, though none may be stored, so the agents' own view says which it is.
   const keyStored = brain ? brain.keyStored : settings.key.configured, keyMissing = brain?.use.kind === 'key' && !keyStored
-  const keyUnreadable = keyStored && settings.key.unreadable === true
+  const keyUnreadable = keyStored && (settings.key.unreadable === true || brain?.keyUnreadable === true)
+  // Only a key in use holds anything up: on an agent the Lead goes on without it.
+  const keyHolds = keyUnreadable && brain?.runs !== 'agent'
   const waiting = (type: LeadCard['type']) => { const card = cards.find(card => card.type === type); return card ? <Row title="Waiting for your approval in the conversation" control={<Button variant="outline" onClick={() => onOpen(card.id)}>Open</Button>} /> : null }
   const allowed = settings.policy.rules.filter(rule => rule.effect === 'allow')
   const notice = error && <Banner role="alert" tone="warning">{error}</Banner>
@@ -151,7 +153,7 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
       <Rows>
         <Row title="Key" titleChip={<Chip tone={keyUnreadable ? 'warning' : 'neutral'}>{keyUnreadable ? "Can't be read on this computer" : keyStored ? 'Configured' : 'Not set'}</Chip>}
           // A consequence the chip cannot carry: nothing is sent until the key is entered again.
-          desc={keyUnreadable ? 'Nothing is sent until you enter it again.' : undefined} control={<InlineParts>
+          desc={keyHolds ? 'Nothing is sent until you enter it again.' : undefined} control={<InlineParts>
           {editingKey ? <><Input ref={key} aria-label="Provider key" type="password" autoComplete="new-password" disabled={pending} /><Button disabled={pending || settings.key.protection !== 'encrypted'} aria-busy={pending} onClick={credential}>Save</Button><Button variant="quiet" disabled={pending} onClick={() => { if (key.current) key.current.value = ''; setEditingKey(false) }}>Cancel</Button></>
             : <Button variant="outline" disabled={pending} onClick={() => setEditingKey(true)}>{keyUnreadable ? 'Enter again…' : keyStored ? 'Replace…' : 'Add…'}</Button>}
           {keyStored && <Button variant="destructive" disabled={pending} onClick={() => setRemove(true)}>Remove</Button>}

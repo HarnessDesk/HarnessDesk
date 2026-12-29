@@ -36,6 +36,8 @@ export interface LeadManagerOptions {
   /** The desk's last reading of an agent's allowance; it never asks the agent. */
   readonly usage: (runtime: AgentRuntime) => UsageReport | null
   readonly keyStored: () => Promise<boolean>
+  /** Whether the stored key is one this computer cannot read. The record is only read. */
+  readonly keyUnreadable: () => Promise<boolean>
   /** Whether somebody is at a window or phone of this desk, or still has an answer coming. Left out: always. */
   readonly here?: () => Promise<boolean>
   readonly report?: (event: LeadAgentEvent) => void
@@ -130,8 +132,8 @@ export class LeadManager {
     this.options.changed?.()
   }
   async view(): Promise<LeadAgentView> {
-    const [{ use, away, asked }, keyStored, active, standing, { runtimes, next }] = await Promise.all([this.#read(), this.options.keyStored(), this.active(), this.standing(), this.#candidates()])
-    return { version: 1, use, next, runs: active ? 'agent' : 'key', keyStored, current: standing.agent, model: this.#modelName(standing), agents: this.#agents(use.kind === 'agent' ? use.agent : null).filter(installed).map(runtime => {
+    const [{ use, away, asked }, keyStored, keyUnreadable, active, standing, { runtimes, next }] = await Promise.all([this.#read(), this.options.keyStored(), this.options.keyUnreadable(), this.active(), this.standing(), this.#candidates()])
+    return { version: 1, use, next, runs: active ? 'agent' : 'key', keyStored, ...(keyUnreadable ? { keyUnreadable } : {}), current: standing.agent, model: this.#modelName(standing), agents: this.#agents(use.kind === 'agent' ? use.agent : null).filter(installed).map(runtime => {
       const { problem, retryAt, unasked } = this.#standing(runtime), manages = !!runtime.info.manager
       return { id: String(runtime.info.id), name: runtime.info.presentation.name, ...(unasked ? {} : { manages }), away: this.#away(runtime, away), ...(asked.includes(this.#agent(runtime)) ? { asked: true as const } : {}), ...(runtimes.includes(runtime) ? {} : { same: true as const }), ...(problem && (manages || problem !== 'missing') ? { problem } : {}), ...(retryAt === undefined ? {} : { retryAt }) }
     }) }

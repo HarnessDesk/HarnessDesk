@@ -260,6 +260,19 @@ it('settings: on an agent with no key stored there is no key to remove, though t
   expect(button('Remove')).toBeUndefined()
 })
 
+it('settings: on an agent, a saved key this computer cannot read is not called Configured, and nothing waits on it', async () => {
+  // The status on an agent says a key is configured and reads, so only the agents' view can tell the truth of it.
+  const { box, store } = await mount('settings-agents-key-unreadable')
+  expect(store.lead.state.settings!.key.unreadable).toBeUndefined()
+  const key = [...box.querySelectorAll('section[aria-label="API key"] [data-slot="row"]')].find(one => one.textContent?.startsWith('Key'))!
+  expect(key.textContent).toContain("Can't be read on this computer")
+  expect(key.textContent).not.toContain('Configured')
+  // The Lead runs on the agent: nothing it sends waits on this key.
+  expect(key.textContent).not.toContain('Nothing is sent')
+  expect(button('Enter again…')).toBeDefined()
+  expect(button('Remove')).toBeDefined()
+})
+
 it('settings: set to run on a key that is gone, they offer to add one', async () => {
   const { box } = await mount('settings-agents', method => method === 'lead/agent/read' ? { ...leadAgentView('settings-agents'), use: { kind: 'key' }, runs: 'key', keyStored: false, current: null, model: null } : undefined)
   expect(box.textContent).toContain('Not set')

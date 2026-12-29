@@ -138,8 +138,9 @@ test('a key sealed by another key reads as unreadable, and the Lead goes on with
       out.settings = [settings.key.configured, settings.key.unreadable, settings.runsOn ?? null]
       out.thread = (await thread()).thread.messages.map(one => one.text)
       const view = await desk.call('lead/agent/read', {})
-      out.view = [view.runs, view.keyStored, view.agents.map(one => one.name)]
-      await desk.call('lead/agent/choose', { use: { kind: 'agent', agent: 'codex' } })
+      out.view = [view.runs, view.keyStored, view.keyUnreadable, view.agents.map(one => one.name)]
+      const chosen = await desk.call('lead/agent/choose', { use: { kind: 'agent', agent: 'codex' } })
+      out.chosen = [chosen.runs, chosen.keyStored, chosen.keyUnreadable]
       const answered = await ask('Two')
       out.answered = [answered.thread.messages.map(one => one.text), answered.waitReason, answered.settings.runsOn.name]
       out.requests = requests
@@ -148,7 +149,8 @@ test('a key sealed by another key reads as unreadable, and the Lead goes on with
   })
   assert.deepEqual(out['settings'], [true, true, null], 'the key is there and cannot be read, and the Lead is still set to it')
   assert.deepEqual(out['thread'], ['One', 'From the key.'])
-  assert.deepEqual(out['view'], ['key', true, ['Codex']])
+  assert.deepEqual(out['view'], ['key', true, true, ['Codex']])
+  assert.deepEqual(out['chosen'], ['agent', true, true], 'on an agent the saved key is still said to be one this computer cannot read')
   assert.deepEqual(out['answered'], [['One', 'From the key.', 'Two', 'From the agent.'], null, 'Codex'])
   assert.deepEqual(out['requests'], ['same'], 'nothing was asked of the model service after the key was lost')
   assert.equal(out['untouched'], true, 'nothing is written over the key')

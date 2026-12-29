@@ -300,7 +300,7 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
 const LeadSurface = ({ scene }: { readonly scene: LeadScene }) => {
   useTheme()
   const store = useStore(), snapshot = useSnapshot(), current = snapshot.workbench.navigation.current
-  if (scene.startsWith('app-shell') || scene === 'no-folder' || scene === 'project-closed' || (isLeadAgentScene(scene) && scene !== 'settings-agents' || scene === 'key-locked')) return <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}><TopBarProvider><ShellHostsProvider>
+  if (scene.startsWith('app-shell') || scene === 'no-folder' || scene === 'project-closed' || (isLeadAgentScene(scene) && !scene.startsWith('settings-') || scene === 'key-locked')) return <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}><TopBarProvider><ShellHostsProvider>
     <Workbench pageActive pages={<MainPages onSignIn={() => {}} onNewTeam={() => {}} libraryImportIntent={0} />} sidebar={<Sidebar activeDestination="lead" onOpenSettings={() => {}} onOpenLibrary={() => {}} onOpenAgents={() => {}} onOpenTeams={() => {}} onOpenUsage={() => {}} onBrowseFolders={() => {}} onSignIn={() => {}} onSearch={() => {}} />} />
     <ShellOutlets activeOwner="destination:lead" hostOwner="work" />
   </ShellHostsProvider></TopBarProvider></ShellProvider>
