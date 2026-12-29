@@ -1120,7 +1120,15 @@ records no name. Past five lines the notice ends with "and N more" (the count st
 its ten minutes are up or a phone pairs.
 Then choose Allow or Not now on the desk, in the one **Allow this phone?**
 dialog, which appears whatever page is open; Settings › Mobile does not ask a
-second time. Phones lists the name,
+second time. If the phone's link drops while the desk asks (its person looked at
+another app), the dialog says that it is not connected and to open HarnessDesk on
+it and try the same code again. **Allow** is off and the match code is left out
+until the same phone is back; **Not now** still ends it. If the desk has reached
+its limit of paired devices meanwhile, the dialog says that instead. A phone that
+is connected is asked about before one that is away. Once it cannot come back,
+because two minutes since it first showed the code, or the code's own time, are
+over, the dialog says **This phone has gone** and offers **New code**, which opens
+Settings › Mobile with one. Phones lists the name,
 Read/Run/Answer grants (and Use apps, below), and **Connected on this network**,
 **Connected through your account** or the last-seen time. Remove asks for
 confirmation, disconnects the device and requires a new pairing to return;

@@ -73,6 +73,12 @@ export interface PhonePendingView {
   readonly requestedAt: number
   /** The code it showed, by `PhonePairing.id`: which phone is behind which code. Absent from an older desk. */
   readonly code?: string
+  /**
+   * Set while the phone's link is down, when it cannot be allowed. `away`: the same phone may still come back with the
+   * same code. `full`: the same, but the desk has the most devices it allows by now, so it would be turned away. `gone`:
+   * it may not come back any more; the entry stays until it is answered no or a new code is made.
+   */
+  readonly left?: 'away' | 'full' | 'gone'
 }
 
 export interface PhoneLinkState {
@@ -86,7 +92,8 @@ export interface PhoneLinkState {
   readonly pending: readonly PhonePendingView[]
   /**
    * The latest pairing codes a phone has used, by `PhonePairing.id`, oldest first (at most eight). A code is used the
-   * moment a phone shows it, before "Allow this phone?" is asked, and stays used whatever the answer: it works once.
+   * moment a phone shows it, before "Allow this phone?" is asked, and stays used whatever the answer: it works once, for
+   * one phone, which may show it again only while it is still being asked about (`PhonePendingView.left`).
    */
   readonly usedCodes: readonly string[]
   /**

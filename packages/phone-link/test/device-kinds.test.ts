@@ -724,7 +724,7 @@ describe('a browser or an assistant on the link', () => {
     }
   })
 
-  test('one that leaves before it is answered is not left waiting, and cannot be let in', async () => {
+  test('one that leaves before it is answered cannot be let in: a phone may come back to its question, any other kind is not left waiting', async () => {
     // Long enough that only its leaving ends the wait.
     await start(60_000)
     for (const kind of ['assistant', 'phone'] as const) {
@@ -735,7 +735,8 @@ describe('a browser or an assistant on the link', () => {
       assert.equal(asked!.code, service.usedCodes().at(-1))
       assert.deepEqual(Object.keys(asked!).filter(name => !['id', 'name', 'devicePub', 'deviceId', 'kind', 'code', 'requestedAt'].includes(name)), [])
       sim.close()
-      await until(() => service.pending().length === 0, 'its request goes with it')
+      if (kind === 'phone') await until(() => service.pending()[0]?.left === 'away', 'its request waits for it')
+      else await until(() => service.pending().length === 0, 'its request goes with it')
       assert.equal(service.allow(asked!.id, ['read', 'run']), false)
       assert.deepEqual(service.devices(), [])
     }

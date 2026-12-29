@@ -329,6 +329,10 @@ export const FrameWall = () => {
         next.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices: [], pending: [], usedCodes: [], replacedCodes: [], refusals: [], refusalsMore: 0 } })
       }
     }
+    // A phone that showed its code: `ask`, it waits; `away`, its link dropped and it may come back; `full`, there is no room for it by now; `gone`, it may not.
+    const phoneScene = query.get('frame-phone')
+    if (phoneScene === 'ask' || phoneScene === 'away' || phoneScene === 'full' || phoneScene === 'gone') next.phone.changed({ method: 'phone/changed', params: { ...next.phone.state, enabled: true, usedCodes: ['preview-code'],
+      pending: [{ id: 'preview-ask', name: 'Jane Doe’s phone', deviceId: 'A1B2C3D4E5F6', requestedAt: Date.now(), code: 'preview-code', ...(phoneScene === 'ask' ? {} : { left: phoneScene }) }] } })
     const assistantScene = query.get('frame-assistants')
     if (assistantScene) next.assistants.changed({ method: 'assistants/changed', params: assistantScene === 'list' || assistantScene === 'connect' ? assistantsFixture(Date.now()) : assistantScene === 'account' ? assistantAccountAskFixture(Date.now()) : assistantScene === 'project' ? assistantProjectFixture(Date.now()) : assistantAskFixture(Date.now(), assistantScene === 'more') })
     // A code for one elsewhere needs an account that makes one, and its connection, which this desk then has.

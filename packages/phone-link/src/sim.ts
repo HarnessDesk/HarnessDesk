@@ -125,5 +125,8 @@ export class PhoneSim {
   }
 
   close(): void { this.#socket?.close() }
+
+  /** Stops reading, so a close from the desk is never answered: a phone put away with its link still up. Returns what ends that. */
+  hold(): () => void { this.#socket?.pause(); return () => this.#socket?.resume() }
   utf8 = utf8
 }
