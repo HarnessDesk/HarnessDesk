@@ -1393,6 +1393,13 @@ export interface HostMethods {
    * switched conversation refuse it as they do on the desk. Answers `{}`; the new value arrives with the next thread read.
    */
   'workspace/session/option': { params: { readonly id: string; readonly optionId: string; readonly value: string }; result: Record<string, never> }
+  /**
+   * Changes a session's model, its effort, or both, to what its thread's `model` lists. Run tier; at least one of the
+   * two is given. It holds from the next message, through the desk's own `session/options/set`, and both take or
+   * neither does. A change of model never lets the agent do more without asking: what it loosened is put back, and
+   * where that cannot be done the call is refused and the earlier model stands. The same pick again is a yes.
+   */
+  'workspace/session/model': { params: { readonly id: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra' } & PhoneCaller; result: Record<string, never> }
   'workspace/session/rename': { params: { readonly id: string; readonly title: string }; result: HostMethods['session/setTitle']['result'] }
   'workspace/session/archive': { params: { readonly id: string; readonly archived: boolean }; result: HostMethods['session/archive']['result'] }
   'workspace/session/pin': { params: { readonly id: string; readonly pinned: boolean }; result: null }

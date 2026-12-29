@@ -1558,7 +1558,11 @@ controls with something more careful to move to (`id`, `name`, `value`, and
 `choices` limited to the pickable values, the current one marked `risky` if it
 is), from the options the desk already holds, never by opening the session,
 and none for a Lead-held conversation; `choosePermissions` in the snapshot says the desk takes
-the change. A new session uses the desk's selected runtime, or one of the ready
+the change. `workspace/session/model` {`id`, `model`?, `effort`?} needs Run too and
+changes what the thread lists as `model` (`changeModel` in the snapshot), through the same
+option change. `CarefulChanges` (`packages/server/src/careful-change.ts`) keeps the session's
+controls as they stood before it, puts back what the agent loosened, then and with the first
+turn on the new model, and holds back a message while something stays loosened. A new session uses the desk's selected runtime, or one of the ready
 agents the snapshot lists in `agents` (default first, each with its own
 models), and may select a model and effort from that agent's reported
 catalogue. The snapshot's `startDefaults` names what a start on the default

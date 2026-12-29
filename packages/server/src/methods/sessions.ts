@@ -36,6 +36,7 @@ import { HomeFileReadError } from '../home-file.js'
 import { StartRefused } from '../phone-work.js'
 import { projectRootsWith } from '../project-repositories.js'
 import { readKeptTranscriptFile } from '../kept-transcript.js'
+import { OptionUnconfirmed } from '../careful-change.js'
 import { resumeSeatSession } from '../session-resume.js'
 import { folderIsGone, startFolderIsGone, takeBackStart } from '../start-take-back.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
@@ -72,10 +73,10 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
     }
     const expire = () => {
       expired = true
-      const message = dispatched
-        ? 'The agent did not confirm this setting change in time. It may still take effect. Check the current setting before trying again.'
-        : 'The session did not open in time. This setting change was not sent.'
-      finish(() => reject(new Error(message)))
+      const error = dispatched
+        ? new OptionUnconfirmed('The agent did not confirm this setting change in time. It may still take effect. Check the current setting before trying again.')
+        : new Error('The session did not open in time. This setting change was not sent.')
+      finish(() => reject(error))
     }
     const timer = setTimeout(expire, OPTION_CALLER_WAIT_MS)
     const overdue = () => {

@@ -778,6 +778,8 @@ export interface PhoneWorkCapabilities {
   readonly chooseAgent: boolean
   /** A session's permission controls can be changed (`workspace/session/option`), never to a risky choice. */
   readonly choosePermissions: boolean
+  /** A session's model and effort can be changed (`workspace/session/model`), where its thread says `model`. Absent on a desk that cannot. */
+  readonly changeModel?: boolean
   readonly attach: boolean
   readonly undo: boolean
   readonly decide: boolean
@@ -804,6 +806,14 @@ export interface PhoneModelChoice {
   readonly hint: string
   readonly efforts: readonly ('low' | 'medium' | 'high' | 'extra')[]
   readonly fast: boolean
+}
+
+/** What a session runs on, and what it can change to. `value` is one of `models`' ids. */
+export interface PhoneSessionModel {
+  readonly value: string
+  readonly effort?: 'low' | 'medium' | 'high' | 'extra'
+  /** At most 32 KB of them: past that the hints go first, then the models furthest down the list, never the current one. */
+  readonly models: readonly PhoneModelChoice[]
 }
 
 /** One choice of a permission control, in the agent's own words. Never a high-risk one: those are made at the desk. */
@@ -1110,6 +1120,14 @@ export interface PhoneWorkThread {
    * the session (it was never opened since the desk started), and by a desk older than this field.
    */
   readonly permissions?: readonly PhoneSessionPermission[]
+  /**
+   * The model the session runs on, its effort in the phone's steps, and the models it can change to now
+   * (`workspace/session/model`). `effort` is left out where the model has none, or stands on a level the phone has no
+   * step for. The whole field is left out where this session cannot change it: a Team's seat, a helper, an archived
+   * one, one the Lead holds, an agent with no choice of model, and one whose options the desk does not hold yet. The name
+   * alone, for the header, is `agent.model`.
+   */
+  readonly model?: PhoneSessionModel
   /** What waits to be sent to the session, in order. Left out while nothing waits, and by a desk older than this field. */
   readonly queue?: PhoneWorkQueue
 }

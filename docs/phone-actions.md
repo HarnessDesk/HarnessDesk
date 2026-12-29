@@ -44,6 +44,7 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
 |---|---|---|
 | Continue a held conversation in a copy | `workspace/session/continueInCopy` | Run |
 | Add words to the running turn | `workspace/session/steer` | Run |
+| Change a session's model or effort | `workspace/session/model` | Run |
 | Send one waiting reply now | `workspace/session/queue` with `now` | Run |
 | A session's background tasks | `workspace/session/tasks`, `workspace/session/task/stop` | Read, Run |
 | Mark a session unread | `workspace/session/unread` | Read |
@@ -58,6 +59,18 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   count again. A phone or browser can add them to an open Team seat under the
   same device rights as any session. With no running turn, or with an agent
   that cannot take words while it works, the draft stays with the device.
+- **A new model never lets the agent do more.** `workspace/session/model` takes
+  the session's `id` and a `model`, an `effort`, or both, from the list its
+  thread carries as `model`; `capabilities.changeModel` says a desk takes it.
+  It goes through the desk's own option change and holds from the next message;
+  a running turn goes on. Both take or neither does. What the agent loosened
+  with the new model is put back before the phone hears yes. Where it will not
+  go back, the earlier model is, and the phone is told why. An agent that
+  loosens it later is put back then, and gets no message while it stays so. An
+  effort waits while the agent works, because some agents take one only by
+  starting again. The same pick again is a yes, so it carries no key. A thread
+  says no `model` for a Team's seat, an archived session, one the Lead holds,
+  an agent with no choice of model, and a session the desk has not opened yet.
 - **"Send now" refuses before it touches the queue.** The desk's own "send
   now" stops the turn for an agent that cannot take words; a phone's leaves
   the reply waiting, in its place and with its time. A reply held for a

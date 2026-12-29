@@ -66,6 +66,7 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
+import { CarefulChanges } from './careful-change.js'
 import { keepAsSettled, sendAsSettled } from './careful-start.js'
 import { PhoneWork, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
@@ -7640,10 +7641,13 @@ export class Host {
 
   /** Runtime acceptance is work even before a turn/started event arrives. */
   readonly #dispatching = new Map<string, number>()
+  /** Models changed from a phone or a browser, and what their agents may do without asking because of it: nothing more. */
+  readonly #carefulChanges = new CarefulChanges(at => this.registry.get(at.runtime, at.sessionId)?.live ?? null)
 
   async #dispatch<T>(params: { runtime: RuntimeId; sessionId: SessionId }, work: (live: AgentSession) => Promise<T>): Promise<T> {
     return this.#holdDispatch(params, async () => {
       const live = await this.#live(params)
+      await this.#carefulChanges.ready(params)
       this.#assertDispatchable(params)
       return work(live)
     })
@@ -9122,6 +9126,7 @@ export class Host {
           const seatRefusal = seatApprovalsRefusal(params.optionId, params.value,
             this.#evidence.seats.latestOf(runtime, String(params.sessionId))?.standing)
           if (seatRefusal) throw new Error(seatRefusal)
+          this.#carefulChanges.chosen({ runtime, sessionId: params.sessionId }, params.optionId, params.value)
         },
         rememberOptionChange: params => {
           const runtime = this.#runtime(params).info.id
@@ -17228,6 +17233,7 @@ export class Host {
       event = { ...event, session: native }
     }
     if (this.#disposed) return
+    this.#carefulChanges.heard(runtime, event)
     const id = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : undefined
     if (source && id && event.type !== 'session/closed' && event.type !== 'session/detached' && this.#withheldResumeEvents.has(String(sessionKey(runtime, id)))) return
     const computerKey = id === undefined ? null : `${runtime}\u0000${id}`
@@ -20400,6 +20406,7 @@ export class Host {
         return record ? record.live?.options() ?? record.session.options ?? null : null
       },
       liveOptions: async (runtime, id) => (await this.#live({ runtime, sessionId: id })).options(),
+      holdCareful: (runtime, id) => this.#carefulChanges.hold({ runtime, sessionId: id }),
       // The same hold agent switching refuses on; `session/options/set` itself has no Lead rule.
       leadHolds: (runtime, id) => !!this.#leadOwnsWorker?.(runtime, id, false) || !!this.#leadChatControl?.directs(`${runtime}:${id}`),
       setOption: async params => { await this.call('session/options/set', params) },

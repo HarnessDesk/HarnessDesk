@@ -465,7 +465,12 @@ Permissions control that asks no confirmation and is not on Plan, including
 one already at its most careful value or frozen by another control, which
 lists its current value as its only choice: each control's id, the agent's
 scrubbed label and choice descriptions, the current value and the pickable
-values, and whether the current one is risky; no path or account. New sessions may choose a model and effort from the default
+values, and whether the current one is risky; no path or account. With Run it
+can also change such a session's model or effort (`workspace/session/model`:
+the session id, a listed model's id, one of four effort steps). Where that can
+be done, a thread read carries the model the session runs on, its effort, and
+the models its agent offers it, in the same fields as below and at most 32 KB
+of them. A paired browser is sent the same. New sessions may choose a model and effort from the default
 runtime's own catalogue; the phone receives its model names, descriptions,
 effort choices and fast-tier capability, never a hard-coded model list. It
 also receives up to eight agents a session can start on, default first. Each

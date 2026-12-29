@@ -8,7 +8,7 @@ import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
 import { brandKeyField, HOST_APPROVALS_OPTION_ID, NO_MODELS_AVAILABLE, openedNone, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
 import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, FindingDecisionRow, FindingRunView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
-import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, LeadWorkCard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
+import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, LeadWorkCard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionModel, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, sessionKey, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneActProblem, type PhoneApprovalState, type PhoneDeviceKind, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
@@ -23,6 +23,7 @@ import { isManagedChatFolder } from './chats.js'
 import { canonicalPath } from './path-identity.js'
 import { samePath } from './worktree.js'
 import type { AssistantProjects } from './assistant-device.js'
+import type { CarefulHold } from './careful-change.js'
 import type { StateStore } from './state.js'
 import type { PhoneCallerDevice, PhoneFlowDoor } from './phone-flow-door.js'
 import { PhoneActUnsettled } from './phone-acts.js'
@@ -280,6 +281,8 @@ export interface PhoneWorkPorts {
   readonly liveOptions?: (runtime: RuntimeId, id: SessionId) => Promise<readonly ConfigOption[]>
   /** The desk's own `session/options/set`, through the host's door, so its checks are the desk's. Host-only. */
   readonly setOption?: (params: HostParams<'session/options/set'>) => Promise<void>
+  /** Taken right before a change of model, so that nothing the agent loosens with it stays (`CarefulChanges`). Undefined where the session is not open. */
+  readonly holdCareful?: (runtime: RuntimeId, id: SessionId) => CarefulHold | undefined
   /** Whether the Lead holds this conversation now (its worker, or a chat it directs that the person has not taken over). */
   readonly leadHolds?: (runtime: RuntimeId, id: SessionId) => boolean
   /** Whether a piece of text could hold a secret. */
@@ -318,6 +321,8 @@ const NO_TEAM_RUN = 'That Team has no Flow run this phone can read.'
  * read still running is waited on by later snapshots before it counts as failed).
  */
 const AGENT_MODELS_WAIT = 2_000, AGENT_MODELS_RETRY = 60_000
+/** How long a thread waits for what the agent's catalogue adds to the models its session lists. The next read has it. */
+const CATALOGUE_WAIT = 300
 
 /** What a snapshot got from a read it would not wait for past `AGENT_MODELS_WAIT`. */
 /** A bounded read's answer: its value, still running past the wait, or failed (`hung`: still running past the retry). */
@@ -451,6 +456,50 @@ export const phoneSessionModel = (options: readonly ConfigOption[] | null): stri
   const option = options?.find(one => one.type === 'select' && one.category === 'model')
   if (!option || option.type !== 'select') return undefined
   return scrub(option.choices.find(choice => choice.value === option.currentValue)?.label ?? '', 60) || undefined
+}
+
+type Select = Extract<ConfigOption, { type: 'select' }>
+const selectOf = (options: readonly ConfigOption[], category: 'model' | 'thought_level'): Select | undefined => {
+  const option = options.find(one => one.category === category)
+  return option?.type === 'select' ? option : undefined
+}
+/** The effort levels a session stands before now, as `effortId` reads them: none while the desk would refuse a change. */
+const levelsOf = (options: readonly ConfigOption[]): readonly { readonly id: string }[] => {
+  const effort = selectOf(options, 'thought_level')
+  return !effort || effort.disabled || effort.confirm ? [] : effort.choices.flatMap(choice => choice.disabled || choice.risk ? [] : [{ id: choice.value }])
+}
+/** One a person can pick away from the desk: there, open to them, and not a wider reach under a model's name. */
+const pickableModel = (model: Select, value: string) => model.confirm ? undefined : model.choices.find(choice => choice.value === value && !choice.disabled && !choice.risk)
+
+/** How much of a thread its models may take, in bytes of JSON: an agent can list hundreds. */
+const MODEL_BYTES = 32 * 1024
+
+/**
+ * What a session runs on and can change to, from its own option list. The agent's catalogue adds what the list does
+ * not say of a model it is not on: its efforts, and whether it has a fast tier. Undefined where there is no choice.
+ */
+export const phoneSessionModels = (options: readonly ConfigOption[], known: readonly ModelInfo[] | null): PhoneSessionModel | undefined => {
+  const option = selectOf(options, 'model')
+  if (!option || option.disabled || option.confirm) return undefined
+  const levels = levelsOf(options), stands = selectOf(options, 'thought_level')?.currentValue
+  const effort = stands === undefined ? undefined : phoneEffort(levels, stands)
+  const about = new Map((known ?? []).map(model => [model.id, model]))
+  const listed = option.choices.filter(choice => choice.value === option.currentValue || pickableModel(option, choice.value) && !about.get(choice.value)?.hidden)
+  const infos = listed.map((choice): ModelInfo => ({
+    ...about.get(choice.value), id: choice.value, displayName: choice.label, description: choice.description ?? about.get(choice.value)?.description ?? '', supportsImages: false,
+    hidden: false, reasoningLevels: choice.value === option.currentValue ? levels.map(({ id }) => ({ id, label: id })) : about.get(choice.value)?.reasoningLevels ?? [],
+  }))
+  let models = modelChoices(infos)
+  const current = models.find(model => model.id === option.currentValue)
+  if (!current || models.length < 2 && current.efforts.length < 2) return undefined
+  const fits = (some: readonly PhoneModelChoice[]) => Buffer.byteLength(JSON.stringify(some)) <= MODEL_BYTES
+  if (!fits(models)) models = models.map(model => ({ ...model, hint: '' }))
+  while (!fits(models)) {
+    const last = models.findLastIndex(model => model.id !== option.currentValue)
+    if (last < 0) return undefined
+    models.splice(last, 1)
+  }
+  return { value: option.currentValue, ...(effort ? { effort } : {}), models }
 }
 
 /** What a browser may set one of a new session's permission controls to: what it opens on, or a more careful value. */
@@ -1016,7 +1065,8 @@ export class PhoneWork {
       capabilities: { ...CAPABILITIES, attach: ids.some(id => this.#ports.imageInput?.(id)), startTeam: !!this.#ports.startTeam && projects.length > 0, ...(startFlow === undefined ? {} : { startFlow }),
         // A phone's later actions: each said only where this desk can do it.
         steer: !!this.#ports.acts && !!this.#ports.steerTurn, queueNow: !!this.#ports.queueControl, tasks: true, markUnread: true,
-        findings: !!this.#ports.teamRun, checkRetry: !!this.#ports.acts && !!this.#ports.teamRun, leadSteer: !!this.#ports.acts, choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: agents.some(agent => agent.models.length > 0 || agent.loading) || models.length > 0, chooseAgent: agents.length > 1 },
+        findings: !!this.#ports.teamRun, checkRetry: !!this.#ports.acts && !!this.#ports.teamRun, leadSteer: !!this.#ports.acts, choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined,
+        changeModel: !!this.#ports.setOption && !!this.#ports.liveOptions && !!this.#ports.holdCareful, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: agents.some(agent => agent.models.length > 0 || agent.loading) || models.length > 0, chooseAgent: agents.length > 1 },
       threads: [],
     }
   }
@@ -1127,8 +1177,10 @@ export class PhoneWork {
     // Only what the desk already holds: reading a conversation never opens it, and an archived one is not offered.
     const options = this.#ports.setOption && !seat && !summary?.archived && !this.#ports.leadHolds?.(runtime, session) ? this.#ports.options?.(runtime, session) ?? read.options ?? null : null
     const permissions = options ? phoneSessionPermissions(options) : []
-    // The model the session runs on, as its own list names it: a fact for the conversation's header. A phone cannot
-    // change it, so it is read whatever the phone may set, and left out when the desk holds no list for the session.
+    // What it can change to, for a phone and not for the Lead, whose own read of a chat has no use for a list of models.
+    const changeModel = options && showAnswerRoutes && this.#ports.holdCareful ? phoneSessionModels(options, await this.#catalogue(runtime)) : undefined
+    // The model the session runs on, as its own list names it: a fact for the conversation's header, read whatever the
+    // phone may set, and left out when the desk holds no list for the session.
     const model = phoneSessionModel(this.#ports.options?.(runtime, session) ?? read.options ?? null)
     // What waits to be sent, as the desk's strip lists it.
     const queue = live.queue ? phoneQueue(live.queue, now, seat) : null
@@ -1138,6 +1190,7 @@ export class PhoneWork {
       ...(control ? { leadControl: control } : {}),
       ...(permissions.length ? { permissions } : {}),
       ...(model ? { model } : {}),
+      ...(changeModel ? { changeModel } : {}),
       ...(queue ? { queue } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
       project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), title: summary?.title, opening: summary?.preview, decided,
@@ -1963,6 +2016,102 @@ export class PhoneWork {
       await set({ runtime, sessionId: session, optionId: option.id, value: params.value })
       return {}
     })
+  }
+
+  /** The last catalogue read of each agent, for a thread, which is read again at every step of its turn and waits on none. */
+  readonly #catalogues = new Map<string, readonly ModelInfo[]>()
+  async #catalogue(runtime: RuntimeId): Promise<readonly ModelInfo[] | null> {
+    const key = String(runtime)
+    const reading = this.#ports.knownModels(runtime).then(models => { if (models) this.#catalogues.set(key, models) }, () => {})
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([reading, new Promise<void>(resolve => { timer = setTimeout(resolve, CATALOGUE_WAIT) })])
+    clearTimeout(timer)
+    return this.#catalogues.get(key) ?? null
+  }
+
+  /** Changes of a session's model on their way, so that a second press finds what the first one did. */
+  readonly #changing = new Map<string, Promise<unknown>>()
+  async #oneAtATime<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const mine = (this.#changing.get(key) ?? Promise.resolve()).then(work, work)
+    this.#changing.set(key, mine)
+    try { return await mine } finally { if (this.#changing.get(key) === mine) this.#changing.delete(key) }
+  }
+
+  /**
+   * Changes a session's model, its effort, or both, through the desk's own option change, to what the desk offers for
+   * it now. Both take or neither does. Whatever the agent loosened with it is put back before this answers yes
+   * (`CarefulHold`); where it will not go back the earlier model is, and the change is refused.
+   */
+  async sessionModel(params: HostParams<'workspace/session/model'>): Promise<HostResult<'workspace/session/model'>> {
+    const { runtime, session, key, seat } = this.#target(params.id)
+    const { liveOptions: read, setOption: set, holdCareful } = this.#ports
+    if (seat || !read || !set || !holdCareful) return refuse('Change this session’s model on the desk.')
+    const mayStart = params.phone === undefined ? undefined : this.#ports.heldDevice?.(params.phone)
+    const still = (): void => {
+      if (this.#target(params.id).seat) refuse('Change this session’s model on the desk.')
+      if (this.#ports.leadHolds?.(runtime, session)) refuse('The Lead is managing this conversation. Take it over on the desk to change its model.')
+      asked(mayStart)
+    }
+    still()
+    return this.#oneAtATime(key, () => guarded(async () => {
+      const options = await read(runtime, session)
+      still()
+      const model = selectOf(options, 'model'), from = { model: model?.currentValue, effort: selectOf(options, 'thought_level')?.currentValue }
+      const moves = params.model !== undefined && params.model !== from.model
+      const choice = moves && model ? pickableModel(model, params.model) : undefined
+      if (moves && model?.disabled) return refuse(scrub(model.disabled, 200) || 'This session’s model cannot be changed right now.')
+      if (moves && !choice) return refuse('That model is not offered here any more. Refresh and choose another.')
+      const unchanged = moves ? ' The model was not changed.' : ''
+      const noEffort = `That effort is not available for this model.${unchanged}`
+      // An agent can take a new effort by starting again, which would end the turn it is in. A new model never does.
+      const working = (): boolean => { const live = this.#ports.live(runtime, session); return live.running || live.deliveringReply === true }
+      const busy = `The agent is working. Change its effort when it is done.${unchanged}`
+      const had = from.effort === undefined ? undefined : phoneEffort(levelsOf(options), from.effort)
+      if (params.effort !== undefined && params.effort !== had && working()) return refuse(busy)
+      if (moves && params.effort !== undefined) {
+        const levels = await this.#catalogue(runtime).then(models => models?.find(one => one.id === params.model))
+        // Levels read for whatever model happened to be open say nothing of this one.
+        if (levels?.reasoningLevels.length && !levels.reasoningLevelsShared && effortId(levels.reasoningLevels, params.effort) === undefined) return refuse(noEffort)
+        still()
+      }
+      const hold = holdCareful(runtime, session)
+      if (!hold) return refuse('Open this session again before changing its model.')
+      const put = (option: Select, value: string) => hold.change(() => set({ runtime, sessionId: session, optionId: option.id, value }))
+      const askAsBefore = async (): Promise<void> => {
+        const why = await hold.keep()
+        if (why) refuse(`With ${scrub(choice?.label ?? '', 60) || 'this effort'} this agent may do more without asking: ${scrub(why, 160)}.`)
+      }
+      try {
+        if (moves) {
+          await put(model!, params.model)
+          await askAsBefore()
+          if (selectOf(hold.options(), 'model')?.currentValue === from.model && choice!.aliasOf !== from.model) return refuse(`This agent stayed on ${phoneSessionModel(hold.options()) ?? 'its model'}. Choose another model.`)
+        }
+        if (params.effort === undefined) return {}
+        const effort = selectOf(hold.options(), 'thought_level'), value = effortId(levelsOf(hold.options()), params.effort)
+        if (!effort || value === undefined) return refuse('That effort is not available for this model.')
+        if (effort.currentValue === value) return {}
+        // The effort it had, which the new model did not keep, is not one the person asked to change.
+        if (working()) return params.effort === had ? {} : refuse('The agent is working. Change its effort when it is done.')
+        still()
+        await put(effort, value)
+        await askAsBefore()
+        return {}
+      } catch (error) {
+        const now = selectOf(hold.options(), 'model'), effort = () => selectOf(hold.options(), 'thought_level')
+        const moved = now !== undefined && now.currentValue !== from.model
+        // An agent that has stopped answering is not asked for more. The desk's own words say how that stands.
+        if (!hold.answered() || !moved && effort()?.currentValue === from.effort) { await hold.keep(); throw error }
+        if (moved && from.model !== undefined) await put(now, from.model).catch(() => {})
+        const level = effort()
+        if (level && from.effort !== undefined && level.currentValue !== from.effort && !working() && levelsOf(hold.options()).some(one => one.id === from.effort)) await put(level, from.effort).catch(() => {})
+        await hold.keep()
+        const said = scrub(error instanceof Error ? error.message : '', 260) || 'The desk could not do that.'
+        if (!moved) return refuse(`${said} ${effort()?.currentValue === from.effort ? 'The effort was not changed.' : 'The earlier effort could not be put back.'}`)
+        return refuse(selectOf(hold.options(), 'model')?.currentValue === from.model ? `${said} The model was not changed.`
+          : `${said} The earlier model could not be put back. Look at this session on the computer before you send anything.`)
+      }
+    }))
   }
 
   async stop(params: HostParams<'workspace/stop'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>): Promise<HostResult<'workspace/stop'>> {

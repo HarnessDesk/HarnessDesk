@@ -3,7 +3,8 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { approvalId, HOST_APPROVALS_OPTION_ID, NoModelsAvailableError, refusedToOpen, runtimeId, sessionId, type Approval, type ConfigOption } from '@harnessdesk/protocol'
+import { approvalId, HOST_APPROVALS_OPTION_ID, NoModelsAvailableError, refusedToOpen, runtimeId, sessionId, type AgentSession, type Approval, type ConfigOption } from '@harnessdesk/protocol'
+import { CarefulChanges } from '../src/careful-change.js'
 import { browserDeskResult, browserDeskSnapshot, browserRefusal, browserRefusalWords } from '../src/browser-desk.js'
 import { NOT_SETTLED, PhoneActs } from '../src/phone-acts.js'
 import { scrub } from '../src/phone-redact.js'
@@ -509,4 +510,33 @@ test('a browser copies and sends once, rechecking run and the copy’s permissio
   assert.deepEqual(await run(5), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
   assert.deepEqual(await run(5), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
   assert.equal(copies, 5)
+})
+
+test('a browser changes a session’s model only while it may start work, asked again right before the change', async t => {
+  const options = (model: string): ConfigOption[] => [{ id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: model, choices: [{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }] }]
+  let model = 'one', opening = (): void => {}
+  const live = { options: () => options(model), setOption: async (_id: string, value: string) => { model = value } } as unknown as AgentSession
+  const careful = new CarefulChanges(() => live)
+  const { work, state } = await rig(t, {
+    options: () => options(model), liveOptions: async () => { opening(); return options(model) }, knownModels: async () => null,
+    setOption: async ({ value }) => { model = String(value) }, holdCareful: (runtime, sessionId) => careful.hold({ runtime, sessionId }),
+  })
+  assert.deepEqual(await work.sessionModel({ id: SESSION, model: 'two', ...BROWSER }), {})
+  assert.equal(model, 'two')
+  // Start work is taken back while the desk opens the session.
+  opening = () => { state.may = false }
+  await assert.rejects(work.sessionModel({ id: SESSION, model: 'one', ...BROWSER }), GONE)
+  assert.equal(model, 'two')
+  assert.deepEqual(await work.sessionModel({ id: SESSION, model: 'one', ...PHONE }), {})
+
+  const thread = { id: SESSION, title: 'Fix the importer', agent: { name: 'Agent A', model: 'One' }, status: 'done', turns: [],
+    model: { value: 'one', effort: 'high', later: 'later-value', models: [{ id: 'one', name: 'One', hint: 'Everyday work', efforts: ['low', 'high', 'later-value'], fast: true, later: 'later-value' }] } }
+  assert.deepEqual((browserDeskResult('workspace/thread/read', thread, ['read']) as { model: unknown }).model,
+    { value: 'one', effort: 'high', models: [{ id: 'one', name: 'One', hint: 'Everyday work', efforts: ['low', 'high'], fast: true }] })
+  const { model: _none, ...without } = thread
+  assert.ok(!('model' in (browserDeskResult('workspace/thread/read', without, ['read']) as object)))
+  assert.deepEqual(browserDeskResult('workspace/session/model', { later: 'later-value' }, ['read', 'run']), {})
+  const able = { startSession: true, attach: false, chooseModel: true, chooseAgent: true, choosePermissions: true }
+  assert.equal(browserDeskSnapshot({ capabilities: { ...able, changeModel: true } }, ['read', 'run']).capabilities.changeModel, true)
+  assert.ok(!('changeModel' in browserDeskSnapshot({ capabilities: able }, ['read', 'run']).capabilities), 'an older desk says nothing of it')
 })

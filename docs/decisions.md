@@ -7,6 +7,21 @@ the rule is the last line of its section.
 
 ---
 
+## A new model never lets an agent do more without asking — 2026-12-29
+
+A person could pick a model when they started a session on their phone, and never again. At the desk they can at any time, because there they see what else moves. Some agents change their permission mode with the model, offer another list of modes, or let the same mode do more; some say so only after they said yes. On a phone nobody would see that a session that asked before each edit no longer asks.
+
+- **The desk's own change, with its result read back.** `workspace/session/model` sets the model through `session/options/set`, so every rule of the desk holds, and compares the session's controls with how they stood right before it. What lets the agent do more is what a careful start calls so (`freer`), and also a permission control that went away or came new: what an agent does without a control it had is not known.
+- **Put back, or refused.** The earlier value is set again and read back before the phone hears yes. Where it does not stay, the earlier model is put back and the phone is told which setting it was. A model and an effort are one request: both take or neither does.
+- **An agent can say it late.** What loosens afterwards is put back when the agent says so, until some seconds into the first turn on the new model. A change the desk stopped waiting for can still land, so that one is watched until it does. Every message is held to it at the moment it leaves, whoever wrote it, and is refused in words while something stays loosened.
+- **What a person decides stands.** A permission set at the desk, or one an agent takes on after the person answered it, is the new measure and is never taken back.
+- **The agent's effort waits for the turn.** Some agents take a new effort only by starting again, which ends the turn they are in, and nothing says beforehand which. From a phone it is refused while the agent works. A model is not.
+- **Only what can be picked is sent.** A model that is off, or that is marked as letting the agent do more, is not in the thread's list and is refused if it is asked for. The list is the session's own; the agent's catalogue only adds the efforts of the models it is not on. It takes at most 32 KB of a thread: descriptions go first, then the last models, never the current one.
+- **Not at the desk.** The window's own change of model is as it was: the permission it moves is beside it on the screen.
+- **Rejected:** setting the permission the new model would start with. That is the agent's choice for a new session, not what this one was told to ask.
+
+**The rule:** a change made away from the desk is compared with what stood before it, and leaves the agent asking at least as much.
+
 ## A role nobody chose a model for starts as a new conversation would — 2026-12-28
 
 New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.

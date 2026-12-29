@@ -85,9 +85,9 @@ phone lacks.
   its changes, findings and saved Flows, the Lead's conversation and timetable,
   what a Flow's step waits for, and plugin cards.
 - **Start work** (`run`): start, message, add to a running turn, queue, stop,
-  rename, pin and archive a session; make its permissions more careful; preview,
-  start and stop a Team; run a check again; write to the Lead, stop it and let
-  it go on; press a card's button.
+  rename, pin and archive a session; make its permissions more careful; change
+  its model and effort; preview, start and stop a Team; run a check again; write
+  to the Lead, stop it and let it go on; press a card's button.
 - **Answer** (`answer`): decide an approval, a question, a Flow step, a card's
   question and what the Lead waits for.
 - **Not in a browser:** the computer's screen, signing agents in, deleting,

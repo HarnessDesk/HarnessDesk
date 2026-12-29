@@ -1647,6 +1647,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/continueInCopy': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),
+  'workspace/session/model': (value, path = '') => {
+    const params = phoneShape({ id: phoneText(300), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) })(value, path)
+    if (params.model === undefined && params.effort === undefined) throw new ValidationError(`${path}.model`, 'names a model, an effort or both')
+    return params
+  },
   'workspace/session/rename': phoneShape({ id: phoneText(300), title: (value, path) => phoneText(200)(value, path).trim() }),
   'workspace/session/archive': phoneShape({ id: phoneText(300), archived: isBoolean }),
   'workspace/session/pin': phoneShape({ id: phoneText(300), pinned: isBoolean }),

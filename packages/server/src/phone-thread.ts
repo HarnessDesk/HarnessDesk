@@ -1,4 +1,4 @@
-import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
+import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionModel, type PhoneSessionPermission } from '@harnessdesk/protocol'
 import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -1353,6 +1353,8 @@ export interface ThreadInput {
   readonly permissions?: readonly PhoneSessionPermission[]
   /** The model the session is on, by the name its own list gives it (`phoneSessionModel`). */
   readonly model?: string
+  /** What it can change to, where it can. */
+  readonly changeModel?: PhoneSessionModel
   readonly id: string
   readonly session: Session
   readonly running: boolean
@@ -1474,6 +1476,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
       ...asks,
     ],
     ...(input.permissions?.length ? { permissions: input.permissions } : {}),
+    ...(input.changeModel ? { model: input.changeModel } : {}),
     ...(input.queue ? { queue: input.queue } : {}),
   }
   const bounded = boundThread(result, () => { truncated = true })
