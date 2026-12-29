@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
-import { approvalId, itemId, runtimeId, sessionId, turnId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
+import { CodexRuntime } from '@harnessdesk/adapter-codex'
+import { agentClosedMessage, approvalId, itemId, runtimeId, sessionId, stoppedTurnLine, turnId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { CLOSED_CUT_MESSAGE, cutTurn, isCutOff, QUIT_CUT_MESSAGE } from '../src/cut-turn.js'
 import { TranscriptStore } from '../src/transcripts.js'
@@ -155,6 +156,7 @@ test('a turn that finished is left as the backend read it', async () => {
   })
 })
 
+const CODEX = fileURLToPath(new URL('../../../adapter-codex/test/fixtures/fake-codex.mjs', import.meta.url))
 const PEER = fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/fake-acp-agent.mjs', import.meta.url))
 
 test('quitting the host mid-turn records the turn as cut, and it is still cut after a relaunch', { timeout: 30_000 }, async (t) => {
@@ -178,6 +180,55 @@ test('quitting the host mid-turn records the turn as cut, and it is still cut af
   assert.equal(last.error?.code, 'interrupted')
   assert.equal(last.error?.message, QUIT_CUT_MESSAGE)
   assert.ok((last.durationMs ?? 0) < 20_000)
+})
+
+test('an answer whose agent closed by itself says so, on the desk, in the window and when it is opened again', { timeout: 30_000 }, async (t) => {
+  const first = await start()
+  const client = await Client.connect(first.server)
+  const { id } = await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: tempDir('hd-agent-closed-') } }) as Session
+  const running = turn('t1', [item('u', 'userMessage'), item('a', 'assistantMessage'), item('c', 'command', { status: 'inProgress' })], { status: 'inProgress', startedAt: Date.now() - 5_000 })
+  first.runtime.emit({ type: 'turn/started', sessionId: id, turn: running })
+  const at = Date.now()
+  first.runtime.emit({ type: 'session/detached', sessionId: id, ended: { message: agentClosedMessage('Fake'), at } })
+  await client.until(() => client.events.some(event => event.type === 'session/detached'), 10_000)
+  const last = async () => (await client.call('session/read', { runtime: FAKE_RUNTIME_ID, sessionId: id }) as Session).turns
+  const read = (await last()).at(-1)!
+  // The next message opens it again, and the backend has its own word for how the turn ended.
+  first.runtime.sessions.delete(id)
+  first.runtime.stored.set(String(id), [turn('t1', [item('u', 'userMessage')], { status: 'interrupted' })])
+  await client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: id, input: [{ type: 'text', text: 'Continue' }] })
+  const above = (await last()).find(one => String(one.id) === 't1')!
+  client.close()
+  await halt(first)
+  t.after(() => rm(first.stateDir, { recursive: true, force: true }))
+  const store = new TranscriptStore(join(first.stateDir, 'transcripts'))
+  t.after(() => store.close())
+  const kept = (await store.recover(FAKE_RUNTIME_ID, id))!
+  // The backend saw a start and no end, and calls it stopped.
+  const replayed = (await store.enrich({ ...kept, turns: [turn('t1', [item('u', 'userMessage')], { status: 'interrupted' })] })).turns.at(-1)!
+  for (const [where, one] of Object.entries({ read, above, kept: kept.turns.find(one => String(one.id) === 't1')!, replayed })) {
+    assert.equal(stoppedTurnLine(one), 'Fake closed unexpectedly. Send a message to continue.', where)
+    assert.equal(one.completedAt, at, where)
+    assert.deepEqual(one.interruptedItems, ['c'], where)
+  }
+})
+
+test('a Codex process that is killed in the middle of an answer: the chat says it closed', { timeout: 60_000 }, async (t) => {
+  const home = tempDir('hd-codex-killed-')
+  const claims = join(home, 'servers')
+  await writeFile(claims, '')
+  const codex = new CodexRuntime({ id: runtimeId('codex'), codexHome: home, binaryPath: CODEX, env: { FAKE_CODEX_MODE: 'hold', FAKE_CODEX_CLAIMS: claims } })
+  const rig = await start({}, undefined, codex as unknown as FakeRuntime)
+  t.after(() => stop(rig))
+  const client = await Client.connect(rig.server)
+  t.after(() => client.close())
+  const { id } = await client.call('session/create', { runtime: 'codex', options: { cwd: home } }) as Session
+  await client.call('turn/send', { runtime: 'codex', sessionId: id, input: [{ type: 'text', text: 'A long answer' }] })
+  await client.until(() => client.events.some(event => event.type === 'turn/started'), 10_000)
+  process.kill(Number((await readFile(claims, 'utf8')).trim().split('\n')[0]), 'SIGKILL')
+  await client.until(() => client.events.some(event => event.type === 'session/detached'), 10_000)
+  const { turns } = await client.call('session/read', { runtime: 'codex', sessionId: id }) as Session
+  assert.equal(stoppedTurnLine(turns.at(-1)!), 'Codex closed unexpectedly. Send a message to continue.')
 })
 
 test('quitting while a command waits for its approval records that it never started, and a replay keeps that (#2701)', { timeout: 30_000 }, async (t) => {

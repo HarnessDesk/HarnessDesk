@@ -22,6 +22,7 @@ import {
 import {
   laneEnvironmentOf,
   isNativeServerName,
+  agentClosedMessage,
   sessionId as makeSessionId,
   type AccountStatus,
   findOption,
@@ -2706,7 +2707,8 @@ export class CodexRuntime implements AgentRuntime {
     this.#identityActionEpoch++
     // `restarting` is emitted only by app-server's exit handler after the exact child exited.
     // `stopped` alone is not proof: stop() reports it before awaiting process exit.
-    if (state.type === 'restarting' || state.type === 'failed' && state.error.code === 'crashed') this.#forgetResumeOwners()
+    const died = state.type === 'restarting' || state.type === 'failed' && state.error.code === 'crashed'
+    if (died) this.#forgetResumeOwners()
     const resting = state.type === 'stopped' && this.#idleStopped
     if (state.type !== 'stopped') {
       this.#idleStopped = false
@@ -2746,7 +2748,8 @@ export class CodexRuntime implements AgentRuntime {
       this.#reviewTurns.clear()
       this.tasks.dispose()
       this.#approvals.abandonAll('The Codex runtime restarted.')
-      if (!this.#disposed) for (const id of lost) this.#emit({ type: 'session/detached', sessionId: makeSessionId(id) })
+      const ended = died ? { ended: { message: agentClosedMessage(this.info.presentation.name), at: Date.now() } } : {}
+      if (!this.#disposed) for (const id of lost) this.#emit({ type: 'session/detached', sessionId: makeSessionId(id), ...ended })
       if (!resting) {
         this.#catalog.invalidate()
         this.#catalog.forgetWarning()

@@ -935,7 +935,7 @@ export class SessionRegistry {
    * record so callers can react without a second lookup.
    */
   apply(runtime: RuntimeId, event: AgentEvent, preservePendingClose = false): SessionRecord | undefined {
-    if (event.type === 'session/detached') this.detachAll(runtime, event.sessionId)
+    if (event.type === 'session/detached') this.detachAll(runtime, event.sessionId, undefined, event)
     if (event.type === 'session/closed' && !preservePendingClose) this.cancelPendingOpen(runtime, event.sessionId)
     if (event.type === 'session/started') {
       return this.upsert(event.session, this.get(runtime, event.session.id)?.live ?? null)
@@ -1066,7 +1066,7 @@ export class SessionRegistry {
    * has to tell its clients about — a queue that quietly stopped looks to the
    * user like a message that vanished.
    */
-  detachAll(runtime: RuntimeId, session?: SessionId, preserveAdmissions: ReadonlySet<object> = new Set()): SessionRecord[] {
+  detachAll(runtime: RuntimeId, session?: SessionId, preserveAdmissions: ReadonlySet<object> = new Set(), told?: AgentEvent): SessionRecord[] {
     for (const [key, binding] of this.#coordinatedOwners) {
       if (binding.runtime === runtime && (session === undefined || key === sessionKey(runtime, session))) if (!preserveAdmissions.has(binding.owner)) this.#coordinated.detach(binding.owner, key)
     }
@@ -1083,7 +1083,8 @@ export class SessionRegistry {
       // next read must not be believed when it says otherwise.
       record.running.clear()
       const previous = record.session
-      record.session = this.#settle(record, record.session)
+      // An agent that says it ended by itself has its own word for how the turn did; else it was stopped.
+      record.session = this.#settle(record, told ? reduceSession(record.session, told) : record.session)
       this.#detached?.(record, previous)
       // A detached session has no turn to wait for, so nothing would ever
       // drain the queue. Hold it rather than dropping it: the agent came back

@@ -8982,6 +8982,12 @@ same rule (`cutOverlay`).
   and words that keep coming leave none, so a killed app had lost the whole answer that
   was on screen. A conversation is now saved two seconds after its first unsaved change
   at the latest, or after ten times what its last save took: a long one costs more.
+- **An agent that ended by itself is named.** A dead Codex left "Stopped." under the answer,
+  the word for a person's Stop, so nobody knew to look for a cause. The adapter knows an
+  exit nobody asked for from one it was asked for, and says so on `session/detached`
+  (`ended`: the sentence, by the agent's name on screen, and when). The turn is then cut
+  like the quit's, with the same Continue: "Codex closed unexpectedly." A stop, a rest or a
+  restart for an update carries no `ended`, and its turn reads as before.
 
 ## Words not sent are kept by the host — 2026-12-29
 

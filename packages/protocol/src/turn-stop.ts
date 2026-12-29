@@ -1,9 +1,19 @@
 import { deskContextContent, wrapContext } from './context-envelope.js'
-import type { UserContent } from './items.js'
+import type { AgentItem, UserContent } from './items.js'
 import type { Turn } from './session.js'
 
 /** The line under a turn a person stopped. The next message, or the desk's Continue, carries on. */
 export const STOPPED_TURN_LINE = 'Stopped. Send a message to continue.'
+
+/** The line under a turn whose agent's program ended by itself, by the name the agent wears on screen. */
+export const agentClosedMessage = (name: string): string => `${name} closed unexpectedly. Send a message to continue.`
+
+/**
+ * What a turn reads when the app closed under it. The words are the stopped
+ * turn's own vocabulary (`code: 'interrupted'`, a neutral notice, the next
+ * message carries on), with the reason named.
+ */
+export const QUIT_CUT_MESSAGE = 'Stopped when HarnessDesk quit. Send a message to continue.'
 
 /** How to carry on is said once, under the latest turn; an earlier stopped turn was carried on already. */
 const CARRY_ON = /\s*Send a message to continue\.?$/
@@ -22,6 +32,36 @@ export const stoppedTurnLine = (turn: Pick<Turn, 'status' | 'error'>, latest = t
       : null
   if (line === null || latest) return line
   return line.replace(CARRY_ON, '') || 'Stopped.'
+}
+
+type Step = Extract<AgentItem, { type: 'toolCall' | 'command' | 'subagent' }>
+const isStep = (item: AgentItem): item is Step => item.type === 'toolCall' || item.type === 'command' || item.type === 'subagent'
+
+const spanOf = (turn: Turn, endedAt: number): number | null =>
+  typeof turn.startedAt === 'number' && Number.isFinite(turn.startedAt) && endedAt >= turn.startedAt ? endedAt - turn.startedAt : null
+
+/**
+ * The turn as it stood when the process ended, ended there: failed with the
+ * `interrupted` code, its pending steps no longer pending, and its time
+ * counted up to `endedAt` — the instant the host last knew it was alive —
+ * never to a later replay, which would count the hours the app was closed.
+ * `awaiting` names the commands whose approval was still open. One that already
+ * has output or a process was asked about a second time, so it did start.
+ */
+export const cutTurn = (turn: Turn, endedAt: number, message = QUIT_CUT_MESSAGE, awaiting: ReadonlySet<string> = new Set()): Turn => {
+  const pending = turn.items.filter(isStep).filter((item) => item.status === 'inProgress')
+  const unstarted = pending.filter((item) => item.type === 'command' && awaiting.has(String(item.id)) && !item.output && !item.processId && !item.startedInBackground)
+  const duration = spanOf(turn, endedAt)
+  return {
+    ...turn,
+    items: pending.length ? turn.items.map((item): AgentItem => isStep(item) && item.status === 'inProgress' ? { ...item, status: 'failed' } : item) : turn.items,
+    status: 'failed',
+    error: { message, code: 'interrupted' },
+    interruptedItems: pending.map((item) => item.id),
+    ...(unstarted.length ? { unstartedItems: unstarted.map((item) => item.id) } : {}),
+    completedAt: endedAt,
+    durationMs: duration,
+  }
 }
 
 /** How much of a stopped answer the carry-on message quotes back: enough to find the place, never the whole of a long answer. */
