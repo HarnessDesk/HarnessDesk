@@ -64,7 +64,23 @@ it('does not let an article or another short word stand for the beginning', () =
   const names = ['The checkout page on a phone held upright', 'The checkout page on a phone held sideways']
   const differs = whereNamesDiffer(names)
   expect(cut(names[0]!, 24, differs[0])).toBe('The checkout … upright')
-  expect(cut(names[0]!, 16, differs[0])).toBe('The checkout…')
+  // It does where more of the beginning would leave two rows that read the same.
+  expect([16, 13].map(width => names.map((name, index) => cut(name, width, differs[index])))).toEqual([
+    ['The … upright', 'The … sideways'], ['The … upright', 'The … sidewa…'],
+  ])
+})
+
+it('tells two names apart by a short first word where a longer beginning leaves no room for the difference', () => {
+  const names = ['Fix checkout.ts in the order service', 'Fix checkout.ts in the invoice service']
+  const differs = whereNamesDiffer(names)
+  const at = (width: number) => names.map((name, index) => cut(name, width, differs[index]))
+  expect(at(30)).toEqual(['Fix checkout.ts in the order…', 'Fix checkout.ts in … invoice…'])
+  expect(at(19)).toEqual(['Fix … order service', 'Fix … invoice…'])
+  for (let width = 9; width <= 40; width += 1) {
+    const [order, invoice] = at(width)
+    expect(order, `${width}`).not.toBe(invoice)
+    expect(order!.startsWith('Fix') && invoice!.startsWith('Fix'), `${width}: ${order} / ${invoice}`).toBe(true)
+  }
 })
 
 it('cuts a name no other row resembles only at its end', () => {

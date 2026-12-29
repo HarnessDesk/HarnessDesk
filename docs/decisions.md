@@ -429,7 +429,9 @@ The first drawing of this gave up the beginning when not even one shared word
 fitted beside the difference, and a sidebar read `… removal safety` and `…
 deletion review`: what set the rows apart, and nothing to say what they were. So
 the beginning stays at every width, at least its first word (two, where the
-first is as short as "The"). After it comes the first word that differs, then as
+first is as short as "The" or "Fix", unless the second takes the room of what
+differs: `Fix … order service` beside `Fix … invoice…`, not `Fix checkout.ts in…`
+twice). After it comes the first word that differs, then as
 much more of the beginning as fits, then more of the difference. Where not one
 whole word of the difference fits, it is cut into, from two letters up: the only
 other choice is two rows that read the same. With less room than that the name

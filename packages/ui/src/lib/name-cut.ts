@@ -58,15 +58,16 @@ const beginning = (text: string, fits: (part: string) => boolean): string | null
 
 const graphemes = (text: string): readonly string[] => letters ? Array.from(letters.segment(text), (part) => part.segment) : Array.from(text)
 
-/** A beginning shorter than this, "A" or "The", does not say what a row is. */
+/** A beginning shorter than this, "A" or "The", does not say what a row is while there is room for more. */
 const SAYS = 4
 /** The fewest letters of a word worth showing of it. */
 const TELLS = 2
 
 /**
  * The beginning of a name, then where it differs from another, from `differs`
- * on. The first words always stay. Null when there is no room for them and
- * enough of the difference to tell it by.
+ * on. The first words always stay: enough of them to say what the row is, or
+ * the first alone where more would leave two rows that read the same. Null when
+ * there is no room for that and enough of the difference to tell it by.
  */
 const toldApart = (name: string, differs: number, fits: (text: string) => boolean): string | null => {
   const shared = name.slice(0, differs), rest = name.slice(differs)
@@ -76,32 +77,37 @@ const toldApart = (name: string, differs: number, fits: (text: string) => boolea
   const whole = heads.length
   const draw = (head: number, tail: string): string => head < whole ? `${heads[head]} … ${tail}` : `${shared}${tail}`
   const says = heads.findIndex((head) => head.length >= SAYS)
-  const least = says < 0 ? whole : says
-  /** The most of the beginning that fits before `tail`; null when the least of it does not. */
-  const before = (tail: string): number | null => {
-    if (shared.length <= READ && fits(draw(whole, tail))) return whole
-    const more = last(whole - least, (step) => fits(draw(least + step, tail)))
-    return more < 0 ? null : least + more
+  const enough = says < 0 ? whole : says
+  return toldFrom(enough) ?? (enough > 0 ? toldFrom(0) : null)
+
+  /** The name with at least the beginning `least`. */
+  function toldFrom(least: number): string | null {
+    /** The most of the beginning that fits before `tail`; null when the least of it does not. */
+    const before = (tail: string): number | null => {
+      if (shared.length <= READ && fits(draw(whole, tail))) return whole
+      const more = last(whole - least, (step) => fits(draw(least + step, tail)))
+      return more < 0 ? null : least + more
+    }
+    if (rest.length <= READ) {
+      const head = before(rest)
+      if (head !== null) return draw(head, rest)
+    }
+    const tails = beginnings(rest)
+    const word = tails[0] ?? (rest.length <= READ ? rest : null)
+    const wordTail = word === null ? null : word === rest ? rest : `${word}…`
+    const head = wordTail === null ? null : before(wordTail)
+    if (head !== null) {
+      // One whole word of the difference, then the beginning, then more of the difference.
+      const more = last(tails.length, (step) => fits(draw(head, `${tails[step]}…`)))
+      return draw(head, more < 0 ? wordTail! : `${tails[more]}…`)
+    }
+    // Not one whole word of it fits: cutting into it is the only way left to show it.
+    const parts = graphemes((tails[0] ?? rest).slice(0, READ))
+    const part = (step: number): string => `${parts.slice(0, TELLS + step).join('')}…`
+    const short = least < whole || shared.length <= READ
+    const more = short ? last(parts.length - TELLS + 1, (step) => fits(draw(least, part(step)))) : -1
+    return more < 0 ? null : draw(least, part(more))
   }
-  if (rest.length <= READ) {
-    const head = before(rest)
-    if (head !== null) return draw(head, rest)
-  }
-  const tails = beginnings(rest)
-  const word = tails[0] ?? (rest.length <= READ ? rest : null)
-  const wordTail = word === null ? null : word === rest ? rest : `${word}…`
-  const head = wordTail === null ? null : before(wordTail)
-  if (head !== null) {
-    // One whole word of the difference, then the beginning, then more of the difference.
-    const more = last(tails.length, (step) => fits(draw(head, `${tails[step]}…`)))
-    return draw(head, more < 0 ? wordTail! : `${tails[more]}…`)
-  }
-  // Not one whole word of it fits: cutting into it is the only way left to show it.
-  const parts = graphemes((tails[0] ?? rest).slice(0, READ))
-  const part = (step: number): string => `${parts.slice(0, TELLS + step).join('')}…`
-  const short = least < whole || shared.length <= READ
-  const more = short ? last(parts.length - TELLS + 1, (step) => fits(draw(least, part(step)))) : -1
-  return more < 0 ? null : draw(least, part(more))
 }
 
 /**
