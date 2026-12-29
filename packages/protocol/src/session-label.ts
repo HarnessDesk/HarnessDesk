@@ -1,16 +1,8 @@
-import { openingOf, openingOfContent, opensEnvelope, splitContextContent } from './context-envelope.js'
+import { CHAT_NAME_WIDTH, chatNameOf } from './chat-name.js'
+import { isAgentMessageSource, isHandoffSource, openingOf, openingOfContent, opensEnvelope, splitContextContent } from './context-envelope.js'
 import type { UserContent } from './items.js'
 import type { Session } from './session.js'
 
-/**
- * A conversation's display name. Titles win; otherwise the preview — the
- * first thing the user wrote — with any context block HarnessDesk prepended
- * (a hand-off packet, a referenced conversation) stripped, since that block
- * was written for the model, not for the list. A message that is only blocks —
- * a hand-off sent with nothing typed — is called by its first block's label,
- * the hand-off's, which is how the host, the adapters and the Cursor bridge
- * name it too (`openingOf`, #186).
- */
 /**
  * A message that is only a command — `/compact`, `/pence-check`, `/review:pr` — says what to run, not what the
  * conversation is about, so it names nothing (#2416). A command with words after it, or a path, is not bare.
@@ -29,25 +21,78 @@ export const namingOpeningOf = (content: readonly UserContent[]): string => {
   return isBareCommand(typed) ? '' : opening
 }
 
+/** Where the agents and the host cut the line they keep of a first message. */
+const KEPT_LINE = 120
+
+/**
+ * The line a chat's title or its kept first message is read as, with any context block HarnessDesk prepended (a
+ * hand-off packet, a referenced conversation) stripped, since that block was written for the model, not for the list.
+ * A message that is only blocks — a hand-off sent with nothing typed — is called by its first block's label, which is
+ * how the host, the adapters and the Cursor bridge name it too (`openingOf`, #186).
+ */
+const lineOf = (raw: string | null | undefined): string => {
+  const text = openingOf(raw?.trim() ?? '')
+  // An agent's own title may be a truncated block with no closing tag —
+  // the splitter leaves it whole: all envelope, no name. What counts as an
+  // envelope is the protocol's to say, not a fourth copy of the pattern
+  // here: words that only start with it, `<context-free grammars`, are a
+  // name (review of #207, round 1; #224).
+  const candidate = opensEnvelope(text) ? '' : text
+  return candidate.split('\n').find((line) => line.trim() !== '')?.trim() ?? ''
+}
+
+/**
+ * The name somebody gave a chat. An agent that has none lists some chats by the person's own message again, whole: that
+ * is what was typed, not a name, so a long title that only repeats the kept line gives way to the short one made of it.
+ */
+const givenName = (title: string | null | undefined, preview: string | null | undefined): string => {
+  const titled = lineOf(title)
+  if (titled.length <= CHAT_NAME_WIDTH) return titled
+  const said = lineOf(preview)
+  return said && (titled.startsWith(said) || said.startsWith(titled.replace(/\s*(?:…|\.\.\.)$/, ''))) ? '' : titled
+}
+
+/** The short name of a chat from the line kept of its first message (`chatNameOf`), or that line where the desk wrote it. */
+const nameFrom = (line: string): string => {
+  if (isHandoffSource(line)) {
+    const [, from = '', chat = '', end = ''] = /^([^“]*“)([^“”]*)(.*)$/s.exec(line) ?? []
+    return chat.length > CHAT_NAME_WIDTH ? `${from}${chatNameOf(chat)}${end || '”'}` : line
+  }
+  if (isAgentMessageSource(line)) return line
+  // A line that was cut can end in half a word, which must not end the name.
+  return chatNameOf(line.length < KEPT_LINE - 1 ? line : `${line.replace(/(?<=\S)\s+\S*$/, '')}…`) || line
+}
+
+/**
+ * A conversation's display name, everywhere one is shown. A name somebody gave it, the person or its agent, stands as
+ * it is. Otherwise the desk makes a short one from the person's first words (`chatNameOf`); the words themselves are
+ * `sessionOpening`, for the row's hover and for a search.
+ */
 export const sessionLabel = (
   title: string | null | undefined,
   preview: string | null | undefined,
   fallback = 'Untitled session',
 ): string => {
-  const firstLine = (raw: string): string => {
-    const text = openingOf(raw)
-    // An agent's own title may be a truncated block with no closing tag —
-    // the splitter leaves it whole: all envelope, no name. What counts as an
-    // envelope is the protocol's to say, not a fourth copy of the pattern
-    // here: words that only start with it, `<context-free grammars`, are a
-    // name (review of #207, round 1; #224).
-    const candidate = opensEnvelope(text) ? '' : text
-    return candidate.split('\n').find((line) => line.trim() !== '')?.trim() ?? ''
-  }
-  const titled = firstLine(title?.trim() ?? '')
+  const titled = givenName(title, preview)
   if (titled) return titled
-  return firstLine(preview?.trim() ?? '') || fallback
+  const line = lineOf(preview)
+  return line ? nameFrom(line) : fallback
 }
+
+/** What a chat's short name was made from: the whole line, as its person typed it. Null where somebody named the chat. */
+export const sessionOpening = (title: string | null | undefined, preview: string | null | undefined): string | null => {
+  const titled = givenName(title, preview), line = lineOf(preview)
+  // The desk writes its short name into an agent's own list where that list would show something else.
+  return line && (!titled || titled === nameFrom(line)) ? line : null
+}
+
+/** The lines a search by name looks through: the name a chat shows, and the whole line its person began it with. */
+export const labelLines = (title: string | null | undefined, preview: string | null | undefined): readonly string[] =>
+  [...new Set([sessionLabel(title, preview, ''), lineOf(preview)])].filter(Boolean)
+
+/** Whether the words are in a chat's name or in its first line: a short name hides nothing from a search. */
+export const labelMatches = (title: string | null | undefined, preview: string | null | undefined, needle: string): boolean =>
+  labelLines(title, preview).some((line) => line.toLocaleLowerCase().includes(needle.trim().toLocaleLowerCase()))
 
 /**
  * How the opening message is called, for a row with no name yet, by the rule

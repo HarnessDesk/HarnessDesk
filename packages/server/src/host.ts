@@ -8785,7 +8785,7 @@ export class Host {
       modelOf: (runtime, sessionId) => this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.session.settings?.model || undefined,
       titleOf: (runtime, sessionId) => {
         const at = key(runtime, sessionId)
-        return this.registry.get(at.runtime, at.sessionId)?.session.title ?? this.#sessionIndex.get(at.runtime, at.sessionId)?.title ?? 'Conversation'
+        return this.registry.get(at.runtime, at.sessionId)?.session.title ?? this.#sessionIndex.called(at.runtime, at.sessionId) ?? 'Conversation'
       },
       turns: (runtime, sessionId) => {
         const at = key(runtime, sessionId)
@@ -8908,7 +8908,7 @@ export class Host {
       packet: async (from, meta) => {
         const at = key(from.runtime, from.sessionId)
         const transcript = await this.#readTranscript(this.#runtime({ runtime: at.runtime }), at.sessionId, false)
-        return carryOnPacket(transcript.turns, { ...meta, title: transcript.title ?? 'Conversation' })
+        return carryOnPacket(transcript.turns, { ...meta, title: transcript.title ?? this.#sessionIndex.called(at.runtime, at.sessionId) ?? 'Conversation' })
       },
       // A Team or Flow seat: the flow engine answers for its run, opens its replacement, and takes it back.
       seat: {
@@ -9033,7 +9033,7 @@ export class Host {
     const store = this.#sessionIndex.conversations
     store.reconcile(request, source.session.turns)
     const packet = store.pending(request) ?? buildCarryOnPacket(source.session.turns, {
-      fromName: from.info.presentation.name, title: source.session.title ?? 'Conversation', at: Date.now(), manualSwitch: true,
+      fromName: from.info.presentation.name, title: source.session.title ?? this.#sessionIndex.called(runtime, source.session.id) ?? 'Conversation', at: Date.now(), manualSwitch: true,
     })
     const known = this.#sessionIndex.knownIds(targetRuntime)
     for (const one of this.registry.all()) if (one.runtime === targetRuntime) known.add(one.session.id)
@@ -12038,6 +12038,7 @@ export class Host {
       record?.seatedAs?.name ??
       this.#names.nameOf(runtimeId(runtime), makeSessionId(sessionId)) ??
       record?.session.title ??
+      this.#sessionIndex.called(runtimeId(runtime), makeSessionId(sessionId)) ??
       this.#runtimes.get(runtimeId(runtime))?.info.presentation.name ??
       runtime
     )

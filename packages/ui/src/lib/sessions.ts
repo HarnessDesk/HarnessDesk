@@ -1,6 +1,6 @@
-import { sessionLabel, type Session } from '@harnessdesk/protocol'
+import { labelMatches, sessionLabel, sessionOpening, type Session } from '@harnessdesk/protocol'
 
-export { firstAsk, sessionLabel } from '@harnessdesk/protocol'
+export { firstAsk, sessionLabel, sessionOpening } from '@harnessdesk/protocol'
 
 /**
  * Indexed titles keep the person's name when live runtime metadata is older.
@@ -12,6 +12,19 @@ export const indexedSessionLabel = (
   live?: Pick<Session, 'title' | 'preview'>,
   fallback?: string,
 ): string => sessionLabel(indexed.title ?? live?.title, live?.preview ?? indexed.preview, fallback)
+
+/** The person's whole first line under a short name the desk made of it, for a row's hover. Null where the chat has a name. */
+export const indexedSessionOpening = (
+  indexed: Pick<Session, 'title' | 'preview'>,
+  live?: Pick<Session, 'title' | 'preview'>,
+): string | null => sessionOpening(indexed.title ?? live?.title, live?.preview ?? indexed.preview)
+
+/** Whether a search finds a row: by the name it shows, or by the words that name was made from. */
+export const indexedSessionMatches = (
+  indexed: Pick<Session, 'title' | 'preview'>,
+  live: Pick<Session, 'title' | 'preview'> | undefined,
+  needle: string,
+): boolean => labelMatches(indexed.title ?? live?.title, live?.preview ?? indexed.preview, needle)
 
 /** Where the agents and the host cut a conversation's first ask for its preview. */
 export const OPENING_CAP = 120

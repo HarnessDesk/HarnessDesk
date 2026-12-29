@@ -7,6 +7,21 @@ the rule is the last line of its section.
 
 ---
 
+## A chat nobody named has a short name in its person's own words — 2026-12-29
+
+Most agents never name a conversation. Every list then showed the first line of the first message, whole: a sidebar, and more so a phone, of rows that all began "Can you please" and ended in an ellipsis before the part that told them apart.
+
+`chatNameOf` (`packages/protocol/src/chat-name.ts`) makes the name, and `sessionLabel` is the only door to it: the window, the phone, the browser, Dex's list, notifications, search results and a hand-off all call it. It takes no model, so it is there with the first message, for every agent and every chat already on the desk.
+
+- **Whose words.** It leaves words out and never puts one in. What goes is the greeting, the asking ("can you", "I want you to", "帮我", "してください"), a path or a link down to its last part, and what comes after the first whole thought. An issue number or a file named later in the line comes back in brackets, because it is what tells two chats apart. At most 48 columns, or a word more where that ends the thought; a Chinese, Japanese or Korean character takes two, and words stay whole.
+- **Which line.** The line kept of a message (`openingOf`) is no longer its first but the one that says something: the sentence around a pasted log, a stack trace or a block of code, not the paste. A message that is nothing but a paste is called by its error line.
+- **A name somebody gave wins,** the person's or the agent's, whatever its length. An agent that lists an unnamed chat by its own first message has not given a name: a long title that only repeats the kept line counts as none.
+- **Nothing is hidden.** The whole line is the row's hover (`sessionOpening`), and a search looks through it beside the name (`labelMatches`).
+- **Two that come out alike** are told apart as they already were, by the agent or branch chip or a number in the sidebar.
+- **Rejected:** storing the short name as the title. Every row would then look named, a better rule could not reach the chats already there, and the agent's own name, when it comes, would have to fight it.
+
+**The rule:** a list shows `sessionLabel`, never a title or a preview by itself, and a name the desk makes holds only words its person wrote.
+
 ## A role nobody chose a model for starts as a new conversation would — 2026-12-28
 
 New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.

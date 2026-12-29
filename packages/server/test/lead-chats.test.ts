@@ -178,6 +178,14 @@ test('Lead bounded list cursors enumerate beyond foreign rows without revealing 
   await assert.rejects(r.service.list({ cursor: 'made-up' }), /cursor/i)
 })
 
+test('Lead calls a chat nobody named by the short name every other list shows', async t => {
+  const r = await rig(t)
+  r.row('asked', r.root, 1000, { title: null, preview: 'Hi, can you please fix the checkout total, it rounds twice when a coupon and a gift card meet' })
+  r.row('silent', r.root, 999, { title: null, preview: null })
+  const page = await r.service.list({ limit: 5 })
+  assert.deepEqual(page.items.map((item: { title: string }) => item.title), ['Fix the checkout total, it rounds twice', 'Conversation'])
+})
+
 test('Lead list pages also fit the provider byte limit with Unicode titles and resume at the first omitted row', async t => {
   const r = await rig(t)
   for (let i = 0; i < 60; i++) r.row(`chat-${i}`, r.root, 1000 - i, { title: '研究进度'.repeat(40) })

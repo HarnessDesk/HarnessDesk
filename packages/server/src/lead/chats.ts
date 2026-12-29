@@ -5,7 +5,7 @@ import { LeadChatHeldError, type LeadChatControlStore } from './chat-control.js'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { decideLeadPermission, leadBudgetProjection, leadBudgetWorkHeld, leadRequestFenced, summarizeLeadArguments, type LeadPermissionCall, type LeadPermissionContext, type LeadState } from '@harnessdesk/lead'
-import { runtimeId, sessionId, sessionIndexCursorOf, type HostParams, type HostResult, type LeadProject, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionIndexCursorOf, sessionLabel, type HostParams, type HostResult, type LeadProject, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 import type { SessionIndex } from '../session-index.js'
 import type { PhoneWork } from '../phone-work.js'
 import { folderName, scrub } from '../phone-redact.js'
@@ -435,7 +435,7 @@ export class LeadChats {
       const id = `${summary.runtime}:${summary.id}`
       try { await this.#target(id, false) } catch { continue }
       const live = this.ports.live(summary.runtime, summary.id)
-      const item: typeof items[number] = { id, title: scrub(summary.title ?? summary.preview ?? '', 160) || 'Conversation',
+      const item: typeof items[number] = { id, title: scrub(sessionLabel(summary.title, summary.preview, ''), 160) || 'Conversation',
         state: live.waiting ? 'waiting' : this.incidents?.waiting(id) || live.running ? 'running' : 'idle', stage: this.#stageOf(id), updatedAt: summary.updatedAt }
       // Counts alone do not bound UTF-8 or escaped JSON. Leave room for the
       // opaque continuation token and each row's handle, and stop before consuming the omitted row.
@@ -750,7 +750,7 @@ export class LeadChats {
     if (!summary) return null
     const live = this.ports.live(runtime, session)
     if (!live.running && !live.subagents) return null
-    return scrub(summary.title ?? summary.preview ?? '', LEAD_WORK_LIMITS.titleChars) || 'Conversation'
+    return scrub(sessionLabel(summary.title, summary.preview, ''), LEAD_WORK_LIMITS.titleChars) || 'Conversation'
   }
   send(input: HostParams<'lead/chat/send'>, currentRetry?: () => boolean, retryStarted?: () => void, retryBusy?: () => void): Promise<HostResult<'lead/chat/send'>> {
     const { effectId, cause = 'automatic', ...params } = input

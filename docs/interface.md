@@ -888,8 +888,9 @@ reaches them and keep the focused row in view.
 
 **Every open conversation whose folder is still there has a row.** The desk
 records its conversations even when a runtime keeps no history of its own.
-A conversation open in this window is named by its title or its first ask and
-filed under the checkout its folder belongs to, or under its Team. The active row is
+A conversation open in this window is named by its title, or by a short name
+made from its first message with the whole line on hover, and is filed under
+the checkout its folder belongs to, or under its Team. The active row is
 scrolled into view when it changes: a list long enough to hold a month of
 rooms kept it thousands of pixels below the fold.
 

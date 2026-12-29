@@ -1125,7 +1125,7 @@ const reviewTitle = (target: ReviewRequest): string => {
     case 'commit':
       return `Review of commit ${target.sha.slice(0, 7)}`
     case 'custom':
-      return `Review: ${nameFromMessage(target.instructions, 48) ?? 'custom instructions'}`
+      return `Review: ${nameFromMessage(target.instructions) ?? 'custom instructions'}`
   }
 }
 

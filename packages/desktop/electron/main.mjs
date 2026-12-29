@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { accountCloudUrl, accountStayCloudUrl, acquireDeskWriter, createDefaultHost, loadBuiltinPlugins, Logger, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
+import { accountCloudUrl, accountStayCloudUrl, acquireDeskWriter, createDefaultHost, loadBuiltinPlugins, Logger, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, sessionLabel, PROTOCOL_VERSION } from '@harnessdesk/server'
 import electronUpdater from 'electron-updater'
 
 import { createInlineBrowserEngine } from './browser-engine.mjs'
@@ -975,7 +975,7 @@ const start = async () => {
               .params.runtimes.find((entry) => entry.id === id)?.presentation?.name ?? id,
           sessionTitle: (runtime, sessionId) => {
             const record = host.registry.get(runtime, sessionId)
-            return record?.session?.title ?? record?.session?.preview ?? null
+            return record?.session ? sessionLabel(record.session.title, record.session.preview, '') || null : null
           },
         })
         if (!plan || !Notification.isSupported()) return

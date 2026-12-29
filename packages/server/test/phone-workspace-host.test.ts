@@ -201,7 +201,8 @@ test('phone starts use the desktop opening-message name in the list and header w
   runtime.onSend = live => live.finish()
   const created = await host.call('workspace/session/start', { text: '  Fix /Users/jane/proj/src/a.ts for dev@example.com TOKEN=placeholder\nIgnore this second line' })
   assert.ok(!created.problem)
-  const expected = 'Fix … for … TOKEN=…'
+  // The short name keeps a file's name and none of the folders before it; what is private is taken out as everywhere.
+  const expected = 'Fix a.ts for … TOKEN=…'
   const item = (await host.call('workspace/read', {})).items.find(item => item.id === created.id)
   assert.equal(item?.title, expected)
   const page = await host.call('workspace/sessions/list', {})
@@ -216,8 +217,8 @@ test('phone starts use the desktop opening-message name in the list and header w
   assert.equal((await host.call('workspace/thread/read', { id: created.id })).title, 'Chosen title')
   const long = await host.call('workspace/session/start', { text: 'Fix the importer '.repeat(30) })
   const longTitle = (await host.call('workspace/thread/read', { id: long.id })).title
-  assert.ok(longTitle.length <= 120)
-  assert.ok(longTitle.endsWith('…'))
+  assert.ok(longTitle.length <= 52)
+  assert.match(longTitle, /^Fix the importer/)
   assert.equal((await host.call('workspace/read', {})).items.find(item => item.id === long.id)?.title, longTitle)
 })
 
@@ -245,8 +246,8 @@ test('a row kept without an opening gets one the first time its body is read', a
   const { host, root, runtime, state } = await desk(t)
   await state.setPreferences({ chatsFolder: join(root, 'chats') })
   runtime.onSend = live => live.finish()
-  const expected = 'List the files in this project.'
-  const created = await host.call('workspace/session/start', { text: expected })
+  const expected = 'List the files in this project'
+  const created = await host.call('workspace/session/start', { text: `${expected}.` })
   const id = sessionId(created.id.slice(created.id.indexOf(':') + 1))
   await host.call('session/close', { runtime: runtime.info.id, sessionId: id })
   // As a desk before this one left it: the row has no title and no opening.

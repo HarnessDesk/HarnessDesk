@@ -2050,8 +2050,19 @@ it('uses the first ask while the history row still has no title or preview', () 
   const { container: tree } = treeWith([], [indexed], [live], {}, undefined, key)
 
   const row = tree.querySelector<HTMLButtonElement>('button[data-active]')
-  expect(row?.textContent).toContain(firstAsk)
+  // The row says a short name; the whole of what was asked is on its hover.
+  expect(row?.textContent).toContain('List the storefront files')
+  expect(row?.textContent).not.toContain('product cards')
+  expect(row?.title.split('\n')[0]).toContain(firstAsk)
   expect(row?.textContent).not.toContain('Untitled session')
+})
+
+it('says nothing but its name on the hover of a chat somebody named', () => {
+  const named = summary({ id: 'named', title: 'Storefront map', preview: 'List the storefront files and tell me where the product cards are implemented.' })
+  const { container: tree } = treeWith([], [named], [])
+  const row = [...tree.querySelectorAll<HTMLElement>('button[title]')].find(one => one.textContent?.includes('Storefront map'))
+  expect(row?.title).toContain('Storefront map')
+  expect(row?.title).not.toContain('product cards')
 })
 
 it('reads the ask past the context blocks the composer puts before it', () => {

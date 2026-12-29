@@ -121,7 +121,7 @@ test('an unloaded untitled session uses its scrubbed indexed opening as the desk
   const f = await fixture()
   try {
     f.index.upsert(summary('opening', { title: '', preview: 'Fix /Users/jane/proj/src/a.ts for dev@example.com\nSecond line' }))
-    assert.equal(f.workspace.sessionsList({}).rows[0]?.title, 'Fix … for …')
+    assert.equal(f.workspace.sessionsList({}).rows[0]?.title, 'Fix a.ts for …')
   } finally { await f.done() }
 })
 
