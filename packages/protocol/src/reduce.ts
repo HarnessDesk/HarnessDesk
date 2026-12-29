@@ -476,6 +476,10 @@ export const reduceAll = (session: Session, events: Iterable<AgentEvent>): Sessi
 export const currentTurn = (session: Session): Turn | undefined =>
   session.turns.length > 0 ? session.turns[session.turns.length - 1] : undefined
 
+/** The turn that runs, for a Stop or words meant for that one and no other; undefined while none does. */
+export const runningTurnId = (session: Session | null | undefined): TurnId | undefined =>
+  session?.turns.findLast((turn) => turn.status === 'inProgress')?.id
+
 export const isBusy = (session: Session): boolean =>
   session.status.type === 'active' || currentTurn(session)?.status === 'inProgress'
 

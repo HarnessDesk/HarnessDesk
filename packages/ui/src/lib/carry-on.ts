@@ -1,6 +1,9 @@
 import type { CarryOnIncidentView, CarryOnSide, CarryOnTarget, CarryOnTargetState } from '@harnessdesk/protocol'
+import { carryOnAskedText, carryOnCauseText } from '@harnessdesk/client/views'
 
 import { formatReset } from './limits'
+
+export { carryOnAskedText, carryOnCauseText }
 
 /**
  * The words a carry-on incident is said in, shared by the card over the
@@ -52,18 +55,6 @@ export const CARRY_ON_TARGET_CHIP: Readonly<Record<CarryOnTargetState, string>> 
 /** The varying fact beside the card's sentence: when the account comes back, or came back. */
 export const carryOnResetLine = (incident: Pick<CarryOnIncidentView, 'resetsAt' | 'choices'>, now = Date.now()): string =>
   incident.resetsAt === undefined ? 'No reset time known' : `${incident.choices.continue ? 'Reset' : 'Resets'} at ${formatReset(incident.resetsAt, now)}`
-
-/**
- * What happened, in a sentence that names who: a usage limit, or a refusal
- * over the account's billing, which is credit to add rather than a reset to
- * wait for (blind tests sam-26, kenji-18).
- */
-export const carryOnCauseText = (incident: Pick<CarryOnIncidentView, 'cause'>, who: string): string =>
-  incident.cause === 'billing' ? `${who} was refused for its account’s billing or balance` : `${who} reached its usage limit`
-
-/** What an asked incident says first: what stopped the conversation, or, once the limit has reset, that it can go on. */
-export const carryOnAskedText = (incident: Pick<CarryOnIncidentView, 'cause' | 'choices'>, who: string): string =>
-  incident.choices.continue ? `${who}’s usage limit has reset` : carryOnCauseText(incident, who)
 
 /**
  * A failed turn the agent refused over the account's billing or balance, as its record says: the adapter's own flag,

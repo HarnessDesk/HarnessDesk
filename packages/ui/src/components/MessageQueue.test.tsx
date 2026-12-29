@@ -236,9 +236,13 @@ describe('MessageQueue', () => {
   })
 
   it('drops one message, and throws the whole queue away', () => {
-    mount(waiting('first', 'second'))
+    const queue = waiting('first', 'second')
+    mount({ ...queue, messages: queue.messages.map((message, at) => at === 1 ? { ...message, rev: 3 } : message) })
     click(button('Remove', 1))
-    expect(calls.unqueue).toHaveBeenCalledWith('q1', KEY)
+    // With the revision it shows, so that a message changed meanwhile is not the one removed.
+    expect(calls.unqueue).toHaveBeenCalledWith('q1', KEY, 3)
+    click(button('Remove', 0))
+    expect(calls.unqueue).toHaveBeenLastCalledWith('q0', KEY, 0)
     click(button('Discard all'))
     expect(calls.clearQueue).toHaveBeenCalledWith(KEY)
   })
@@ -501,7 +505,7 @@ describe('MessageQueue', () => {
     expect(container.textContent).toContain('You have hit your usage limit.')
     expect(container.textContent).toContain('1 message waiting')
     click(button('Send now'))
-    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY)
+    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY, 0)
   })
 
   /** Every waiting row can go now; its hover says what that does to the running turn. */
@@ -512,7 +516,7 @@ describe('MessageQueue', () => {
     // Mid-turn, on an agent that cannot take a message into a running turn.
     expect(sends[1]!.title).toBe('Stop the running turn and send this message')
     click(sends[1]!)
-    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q1', KEY)
+    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q1', KEY, 0)
 
     mount(waiting('one'), KEY, { sessions: new Map([[KEY, { ...session('s1'), status: { type: 'idle' } }]]) })
     expect(button('Send now').title).toBe('Send this message now')
@@ -770,9 +774,9 @@ describe('a message timed to send later', () => {
   it('can be sent now, edited and removed like any waiting message', () => {
     mount({ status: 'waiting', reason: null, messages: [timed('later', NOW + 60 * 60_000)] })
     click(button('Send now'))
-    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY)
+    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY, 0)
     click(button('Remove'))
-    expect(calls.unqueue).toHaveBeenCalledWith('q0', KEY)
+    expect(calls.unqueue).toHaveBeenCalledWith('q0', KEY, 0)
     expect(button('Edit').disabled).toBe(false)
   })
 })

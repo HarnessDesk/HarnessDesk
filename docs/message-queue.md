@@ -28,7 +28,7 @@ real keystrokes and mouse clicks.
 | --- | --- |
 | Enter, nothing running | Sent now, exactly as before ✓ |
 | Enter **while a turn runs** | Queued. The strip appears, the composer clears ✓ |
-| Enter while the queue is **held** | Joins the back of the queue. The composer says *"Adds to the 1 message already waiting"* (or *N messages*) — never a silent no-op ✓ |
+| Enter while the queue is **held** | Joins the back of the queue. The composer says *"Adds to the 1 message already waiting"* (or *N messages*) — never a silent no-op ✓. With something typed, the send button says *Queue after 1 waiting*, and its hover that it waits until you press **Send now**: from the window, this press lets none of them go |
 | **⌘↵** / **Ctrl+↵** where the agent can steer | Steers into the running turn: no new turn, nothing queued ✓ (Codex) |
 | **⌘↵** / **Ctrl+↵** where it cannot | Queues, exactly like Enter. The placeholder never offers what the runtime refuses ✓ |
 | Holding **⌘** / **Ctrl** for 150 ms where the agent can steer | The queue button becomes **Add to this turn**; releasing the key turns it back. ⌘-clicking it steers ✓ |
@@ -43,6 +43,7 @@ real keystrokes and mouse clicks.
 | The turn finishes **cleanly** | The head of the queue goes out as **its own turn**, and is answered ✓ |
 | Several are waiting | One per turn, in the order typed — never merged ✓ |
 | The turn is **stopped** | The queue **holds**. If a reply is already with the agent and its turn has not appeared, Stop asks you to try again once it starts. |
+| **Stop** comes just after its turn ended | Nothing is stopped and nothing is held: the next message is already being answered. The window says *That turn had already ended.*, and Stop is there for the turn that runs now. **Add to this turn** goes by the same rule: the words come back and join no other turn |
 | The turn **fails** — a limit, a crash | The same hold, carrying the backend's own reason |
 | A message sent **straight out** is refused | Replies queued behind it are held with the agent's reason until you let them go. Replies that were already waiting before it still go, each at its usual time. |
 | A queued send begins but its confirmation is lost | A Lead follow-up leaves the queue. The conversation keeps its words and attachment names so you can check before sending it again. The chat waits for you, and any other queued messages stay held. Your own message goes back into the held queue. |
@@ -60,6 +61,7 @@ real keystrokes and mouse clicks.
 | Click **✕** on the last row | The strip disappears unless there is an unconfirmed send to review. The removed message is never sent. |
 | **Send now** on a held queue | The chosen reply goes out and the queue resumes, every held reply with it. One timed for later still waits for its time. An unconfirmed delivery keeps the queue held for review. |
 | **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. If delivery could not be confirmed, the reply stays held for review and cannot send at its scheduled time. |
+| **Send now** or **Remove** comes just after the message was changed on another device | It is neither sent nor removed, and says so: *That message was changed meanwhile.* It waits as it now reads |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |

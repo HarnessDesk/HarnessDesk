@@ -1,4 +1,4 @@
-import { isStoppable, type SessionKey } from '@harnessdesk/protocol'
+import { isStoppable, runningTurnId, type SessionKey } from '@harnessdesk/protocol'
 
 import { Button } from '../design'
 import { usePane, useSessionKey, useSnapshot, useStore } from '../state/context'
@@ -17,6 +17,6 @@ export const StopTurn = ({ keys }: { readonly keys?: readonly SessionKey[] }) =>
   if (!starting && running.length === 0) return null
   return <Button type="button" variant="outline" size="sm" onClick={() => {
     if (starting) store.stopStart(draft)
-    for (const key of running) void store.interrupt(key).catch(() => undefined)
+    for (const key of running) void store.interrupt(key, runningTurnId(snapshot.sessions.get(key))).catch(() => undefined)
   }}><StopIcon size={12} />Stop</Button>
 }

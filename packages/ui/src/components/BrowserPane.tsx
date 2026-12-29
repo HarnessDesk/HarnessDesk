@@ -28,6 +28,7 @@ import {
   type BrowserPageSize,
   type RuntimeInfo,
   type SessionKey,
+  type TurnId,
 } from '@harnessdesk/protocol'
 
 import {
@@ -775,6 +776,8 @@ interface Driving {
    * at. When it cannot be said, it is not said.
    */
   readonly key: SessionKey | null
+  /** The turn whose step it is: the one Stop is for. */
+  readonly turn?: TurnId
   readonly info: RuntimeInfo | null
   /** How many conversations are working the page right now. */
   readonly count: number
@@ -814,6 +817,7 @@ const useDriving = (): Driving | null => {
           who: info?.presentation.name ?? 'Runtime',
           step: index + 1,
           key,
+          turn: turn.id,
           info,
           count: 1,
         }
@@ -2334,7 +2338,7 @@ const BrowserPaneContent = () => {
               <Button
                 type="button"
                 variant="action" size="sm" className={styles.doingStop}
-                onClick={() => void store.interrupt(driving.key as SessionKey)}
+                onClick={() => void store.interrupt(driving.key as SessionKey, driving.turn)}
               >
                 Stop
               </Button>

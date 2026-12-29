@@ -1762,6 +1762,12 @@ rl.on('line', (line) => {
       // this process happened to leave `settingsState` — cwd most of all,
       // the one setting a test routinely gives a fresh value at `thread/start`.
       Object.assign(settingsState, sharedSettings.get(params.threadId) ?? {})
+      // FAKE_CODEX_RESUME_FROM_CONFIG=1 is the agent that keeps nothing of a thread's permissions or mode: a resumed
+      // thread stands on what its configuration says, however it was left.
+      if (method === 'thread/resume' && process.env['FAKE_CODEX_RESUME_FROM_CONFIG'] === '1') {
+        Object.assign(settingsState, { approvalPolicy: 'on-request', approvalsReviewer: 'user', permissions: null, sandboxMode: 'workspace-write', sandboxPolicy: null })
+        if ('mode' in settingsState) settingsState.mode = 'default'
+      }
       declaredTools = sharedTools.get(params.threadId) ?? []
       settingsState.cwd = cwdByThread.get(params.threadId) ?? settingsState.cwd
       THREAD = method === 'thread/resume' ? params.threadId : nextThreadId()
