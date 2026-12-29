@@ -1,6 +1,6 @@
 import { carryOnAskedText, heldCards, pendingFlowCards, QUEUE_PAUSED, RUNTIME_NOT_ADDED, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
-import { cutChild, cutTurn, cutWorkText, LATE_HELD, QUIT_HELD, UNWRITTEN_HELD } from './cut-turn.js'
+import { cutChild, cutTurn, cutWorkText, LATE_HELD, PICTURE_HELD, QUIT_HELD, UNWRITTEN_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
@@ -351,7 +351,7 @@ import { LibraryUpdates } from './library-updates.js'
 import { LibraryUsageReader } from './library-usage.js'
 import { McpConnectionTests } from './mcp-test.js'
 import type { Logger } from './log.js'
-import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, withCutTasks, workOutlastsTurn, type SessionRecord } from './registry.js'
+import { SessionRegistry, hasQueuedContent, judgedSettings, seatedSession, seatedSettings, withCutTasks, workOutlastsTurn, type SessionRecord } from './registry.js'
 import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity, type WorkspaceRecord } from './state.js'
@@ -5422,6 +5422,8 @@ export class Host {
    * go, because the next start would send it a second time. The caller puts it back and holds the queue (`#holdUnwritten`).
    */
   #handOver(record: SessionRecord, message: QueuedMessage): void {
+    // Queued with something in it, so what it had was a picture the disk no longer has.
+    if (!hasQueuedContent(message.input)) throw new Error(PICTURE_HELD)
     this.#handedOver.add(message.id)
     if (!this.#saveReplies(record) && this.#keepsReply(record, message)) throw new UnwrittenReplyError(UNWRITTEN_HELD)
   }
@@ -15899,15 +15901,19 @@ export class Host {
             return
           }
           this.registry.queuedHold(record, sending.id)?.()
+          let taken = false
           const goes = (): string | undefined => {
             // Refused here for its permission, the message is still on the disk: only what goes is taken off.
             // The person's Resume counts for the message at the head as their Send now does, once; a resume by anything else leaves no mark.
             const handoff = this.#beginSegmentSend(record, current, scope, true, this.#ownResumes.delete(record) || explicit)
             this.#handOver(record, sending)
+            taken = true
             return handoff
           }
           // The first message after a switch of agents carries the packet: that it goes is written with it, or neither is.
-          const handoff = scope ? this.#sessionIndex.together(goes) : goes()
+          let handoff: string | undefined
+          try { handoff = scope ? this.#sessionIndex.together(goes) : goes() }
+          catch (error) { throw taken ? new UnwrittenReplyError(UNWRITTEN_HELD) : error }
           admit?.dispatchStarted?.()
           const pending = this.#markSendPending(record, true)
           releaseSend = pending.release
