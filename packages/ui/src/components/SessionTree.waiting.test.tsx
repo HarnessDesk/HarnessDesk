@@ -63,7 +63,7 @@ const draw = async (first: AppSnapshot) => {
   const listeners = new Set<() => void>()
   const store = {
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
-    getSnapshot: () => state, setListPrefs: vi.fn(), forgetFolders: vi.fn(),
+    getSnapshot: () => state, setListPrefs: vi.fn(), forgetFolders: vi.fn(), renameSession: vi.fn(),
     transport: { request: async (method: string, params: { paths: readonly string[] }) => method === 'workspace/locate'
       ? params.paths.map(path => ({ path, state: missing.includes(path) ? 'missing' : 'present', message: '', found: null })) : null },
   } as unknown as AppStore
@@ -190,4 +190,45 @@ it('makes room for a project that comes up when the open one fills the list', as
   const shown = container.querySelectorAll('[data-left-row]').length
   publish(stateWith([...history], { approvals: waitsIn('snake') }))
   expect(container.querySelectorAll('[data-left-row]')).toHaveLength(shown)
+})
+
+const press = (element: Element, type: string) => act(async () => { element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true })) })
+
+it('leaves a project where it is while the person types in it or has the keyboard there', async () => {
+  const history = [...THREE, chat('apple', '/game', 4)], open = prefs({ othersOpen: true })
+  const publish = await draw(stateWith(history, open))
+  expect(projects()).toEqual(['/notes', '/shop', '/game'])
+  await press(container.querySelector('button[aria-label="apple"]')!, 'contextmenu')
+  await press([...document.querySelectorAll('[role^="menuitem"]')].find(one => one.textContent?.startsWith('Rename'))!, 'click')
+  await act(async () => { await new Promise(done => setTimeout(done, 60)) })
+  const box = container.querySelector('input')!
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'Apples'); box.dispatchEvent(new Event('input', { bubbles: true })) })
+  act(() => box.focus())
+  publish(stateWith(history, { ...open, approvals: waitsIn('snake') }))
+  expect(container.querySelector('input')).toBe(box)
+  expect(box.value).toBe('Apples')
+  expect(document.activeElement).toBe(box)
+  expect(mark('snake')).toBe('Waiting for your approval')
+  // Once the keyboard is somewhere else it comes up, without waiting for anything else to happen.
+  expect(projects()).toEqual(['/notes', '/shop', '/game'])
+  const elsewhere = document.body.appendChild(document.createElement('button'))
+  act(() => elsewhere.focus())
+  expect(projects()).toEqual(['/notes', '/game', '/shop'])
+  elsewhere.remove()
+})
+
+it('keeps the project the person came from, and one that came up, until they change project again', async () => {
+  const at = (path: string, extra: Partial<AppSnapshot> = {}) => stateWith(THREE, { workspace: folder(path), workspaces: ['/notes', '/shop', '/game'].map(one => folder(one)), ...extra })
+  const publish = await draw(at('/notes', { approvals: waitsIn('snake') }))
+  expect(projects()).toEqual(['/notes', '/game'])
+  // Answered: it does not go under the person's eyes, nor come and go with each request.
+  publish(at('/notes'))
+  expect(projects()).toEqual(['/notes', '/game'])
+  expect(walked).toEqual(['note', 'snake'].map(id => sessionKey(runtime, sessionId(id))))
+  publish(at('/game', { activeSessionKey: sessionKey(runtime, sessionId('snake')) }))
+  expect(projects()).toEqual(['/game', '/notes'])
+  expect(walked).toEqual(['snake', 'note'].map(id => sessionKey(runtime, sessionId(id))))
+  publish(at('/shop'))
+  expect(projects()).toEqual(['/shop', '/game'])
+  expect(mark('Other projects')).toBe('1 other project')
 })

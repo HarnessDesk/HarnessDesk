@@ -6,6 +6,7 @@ import { useHeldOrder } from '../lib/held-order'
 import { useRevealOpened } from '../lib/reveal-opened'
 import { onWindowReturn } from '../lib/window-return'
 import { useRowRoom, type FoldedList } from '../lib/row-room'
+import { stayingProjects, useKeepStaying } from '../lib/staying-projects'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { teamsInput } from '../lib/teams-snapshot'
 import { goneProjectFolders, roomsByProjectFor } from '../lib/room-folders'
@@ -42,7 +43,7 @@ import {
   buttonVariants,
   useContextMenu,
 } from '../design'
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 
 import { isBusy, sessionKey, sessionId, runtimeId, sessionModel, type Session, type SessionId, type SessionKey, type SessionSummary, type TeamState, type WorkspaceEntry } from '@harnessdesk/protocol'
 import { childrenOfSession } from '../lib/subagent-flow'
@@ -1109,7 +1110,7 @@ const knownProject = (group: ProjectGroup) => group.sessions.length === 0 || gro
  * two: it waits under "Other projects" however few there are. Nor is one you
  * added that holds nothing yet, which folds no project with work in it. The
  * list and the keys that walk it both ask here, and add those where something
- * waits for you (`projectWaits`).
+ * waits for you (`projectWaits`) and those that stay (`stayingProjects`).
  */
 const nearProjects = (
   groups: readonly ProjectGroup[],
@@ -1414,6 +1415,7 @@ const pinnedRowsOf = (
  * is named once, in Pinned.
  */
 export const useConversationOrder = (): readonly string[] => {
+  const store = useStore()
   const snapshot = useSnapshot()
   const { groups, noFolder, hiddenPinned, chatFolders } = useProjectList()
   const teamKeys = useTeamKeys()
@@ -1442,7 +1444,8 @@ export const useConversationOrder = (): readonly string[] => {
     const near = nearProjects(groups, { current, pinnedRoots, saved: [snapshot.workspace, ...snapshot.workspaces],
       hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => shownTeams.has(room.id))) })
     const waits = projectWaits(snapshot, { teamKeys, lifted, teamRows, roomsOf: group => projectRoots(group).flatMap(root => roomsByProject.get(root) ?? []) })
-    const inSight = (group: ProjectGroup): boolean => near.has(group) || waits(group)
+    const { stay } = stayingProjects(store, current?.root ?? null)
+    const inSight = (group: ProjectGroup): boolean => near.has(group) || stay.has(group.root) || waits(group)
     return conversationOrder({
       pinned,
       // As drawn: the near ones first, then what "Other projects" holds.
@@ -1452,7 +1455,7 @@ export const useConversationOrder = (): readonly string[] => {
       chats: noFolder.filter(loose),
       chatTeams: teamsIn(chatFolders),
     })
-  }, [groups, noFolder, hiddenPinned, chatFolders, teamKeys, pinnedSessions, folded, pinnedProjects, othersOpen, snapshot])
+  }, [groups, noFolder, hiddenPinned, chatFolders, teamKeys, pinnedSessions, folded, pinnedProjects, othersOpen, snapshot, store])
 }
 
 /**
@@ -1898,7 +1901,12 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const nearSet = nearProjects(groups, { current: currentGroup, pinnedRoots, saved: [snapshot.workspace, ...snapshot.workspaces],
     hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => teamInSidebar(teamRows.get(room.id)))) })
   // Under the pointer a project stays where it is; its fold says that something in it waits.
-  const near = hold.fold('projects', groups, group => group.root, group => nearSet.has(group) || waits(group))
+  // So does one the keyboard is in: coming up draws it anew, without what was being typed there.
+  const currentRoot = currentGroup?.root ?? null, { stay, changed: cameHere } = stayingProjects(store, currentRoot)
+  const focusedProject = treeRef.current?.contains(document.activeElement) ? document.activeElement?.closest<HTMLElement>('[data-project-root]')?.dataset.projectRoot : undefined
+  const near = hold.fold('projects', groups, group => group.root, group => nearSet.has(group) || stay.has(group.root)
+    || waits(group) && (cameHere || group.root !== focusedProject))
+  useKeepStaying(store, currentRoot, stay, near.filter(waits).map(group => group.root))
   const far = groups.filter((group) => !near.includes(group))
   // A fold hides matches without removing them from the search results.
   const hasChatRooms = chatFolders.some(root => (roomsByProject.get(root) ?? []).some(room => teamInSidebar(teamRows.get(room.id))))
@@ -1970,6 +1978,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
    * sort. Everything else in the list is still ordered by recency or name,
    * and nothing you did not touch changes place.
    */
+  const [, keyboardLeft] = useReducer((count: number) => count + 1, 0)
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<DropTarget | null>(null)
   const [announcement, setAnnouncement] = useState('')
@@ -2270,6 +2279,12 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
 
   const tree = (
     <LeftColumnGroup label="Conversations" heading={false} ref={treeRef} onKeyDown={onTreeKeyDown} {...hold.handlers}
+      onBlurCapture={event => {
+        hold.handlers.onBlurCapture(event)
+        const from = event.target.closest('[data-project-root]')
+        // What waited for the keyboard to leave this project comes up now.
+        if (from && !(event.relatedTarget instanceof Node && from.contains(event.relatedTarget))) keyboardLeft()
+      }}
       role="group" aria-label="Conversations" data-region="session-tree">
       {pinnedBand}
       {projectsHead}

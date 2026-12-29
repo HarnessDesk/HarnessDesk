@@ -809,8 +809,9 @@ you opened leads; among several, the one worked in first keeps the name.
 Each conversation's branch still says where it ran. Runtimes that report no git
 join the project another session placed their folder in. The current project
 stays open; the rest fold under **Other projects**, except one where a
-conversation or a Team waits for you: it stands with the current one until
-nothing in it waits. While the pointer is over the list it does not move, and
+conversation or a Team waits for you: it stands with the current one, and so
+does the one you came from, until you change project again. While the pointer is
+over the list, or the keyboard in that project, it does not move, and
 **Other projects** carries the **Needs you** mark instead. A project you folded,
 and **Chats** while folded, carry that mark too.
 A project you added with **Open Folder** stays in the list with or without

@@ -590,9 +590,15 @@ list, and the row read "Other projects 2". An agent that waits is work in front
 of the person, wherever it runs.
 
 - A project where a conversation or a Team waits stands beside the open one, as
-  a pinned one does, and folds again when nothing in it waits. What waits is
+  a pinned one does. What waits is
   what the rows already mark **Needs you**; a failed turn or an unread reply
   folds as before.
+- It stays until the person changes project again, and so does the one they came
+  from. Folding it with the answer took it from under their eyes, made it come
+  and go with every request, and stepping into it folded away the project they
+  had been in.
+- It does not move while the keyboard is in it: a name being typed there would
+  be lost.
 - It comes into view when the pointer leaves the list, by the rule above. Until
   then the folded row has the mark, beside its count.
 - A long project fills the list, and what came up would stand below its edge. The
