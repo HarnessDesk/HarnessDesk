@@ -293,6 +293,12 @@ rows on screen are asked first, so a rename shows at once. A worktree is known
 by its path. A branch name is looked up only in its own repository, because two
 projects can each have a branch of the same name.
 
+The first name in the mark wins whatever has become of that conversation's
+record: it may sit at another path, the worktree having moved, or say the
+worktree went while the folder still stands. Either way a later conversation
+recorded at the path took the name over. A new worktree at a used path starts
+with no names, so it takes none from the one before it.
+
 A worktree that was moved is at a path no conversation knows. Its mark moves
 with it, so the host still says whose it is, and where no listing was read its
 branch says it. The conversation's own record is left alone: Archive decides by
