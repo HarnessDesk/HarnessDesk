@@ -90,6 +90,8 @@ export interface UnplacedPicks {
   readonly permissions: Map<string, { readonly words: string; readonly value: string; readonly label?: string; readonly gone: boolean }>
   /** The person has been told: by a message of their own that was refused, or by the queue that stopped with the words. The next message they send themselves goes. */
   said?: boolean
+  /** The words were put in the conversation, for a refused message that no person saw refused. */
+  noticed?: boolean
 }
 
 /** A hold in words, one sentence for each permission. */
