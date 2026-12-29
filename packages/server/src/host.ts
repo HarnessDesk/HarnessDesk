@@ -20010,6 +20010,11 @@ export class Host {
   /** The projects an assistant connected through the account is told of, by name. */
   assistantProjects(): AssistantProjects { return this.#phoneWorkView().assistantProjects() }
 
+  /** What a paired device's own earlier request came to, from the record of its keys and nothing else (`PhoneWork.earlier`). For the phone link alone: it is no method of the wire. */
+  earlierAnswer(device: string, since: number, method: string, params: unknown): Promise<{ readonly answer: unknown } | null> {
+    return this.#phoneWorkView().earlier(device, since, method, params)
+  }
+
   /**
    * Whether a device is paired now and may run things: `run` on its own row, and for an assistant Read beside it. With
    * Mobile off none may, and a link that is being turned off is off already.

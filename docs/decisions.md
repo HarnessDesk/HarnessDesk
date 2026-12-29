@@ -13560,3 +13560,15 @@ Wrapping archives the members, and Archive takes their clean worktrees and keeps
 - **What this costs.** Unarchiving a member whose branch went opens in the main checkout with the line it always had for a missing branch. Every commit is on the branch it was merged into.
 - **Limits.** A squash or rebase merge leaves commits Git does not find on the destination, so those branches stay. A desk stopped between the wrap and the last background removal leaves the empty folder. A lane's ports stay reserved until released in Settings, as before. A checkout locks no branch, so one that another program makes in the instant between the check for it and Git's `commit` is not seen; `git branch -d` has the same instant. Git older than 2.27 cannot prepare a change, and every branch stays.
 - **Rejected:** Archive's own “also delete its branch” for wraps. It measures against the main checkout's branch, which need not be where the change went, and it is a person's setting for their conversations.
+
+## What came of a request is said before "turned off" — 2026-12-29
+
+A reply went from a browser, the computer took it, and the answer was lost. Start work was turned off before the page asked again with the same key. The link refused at the door, so the words looked unsent, and the person sent them a second time later.
+
+- **The door asks the record before it refuses.** Only a call that needs Run, from a device that still has Read. The link package knows nothing of keys: it asks a hook, and with no answer the refusal is word for word what it was.
+- **Exactly the same request.** The key of this device, since it was let in, for the same action on the same thing. One table says what a key is for (`KEY_IS_FOR`), and the call and the look both read it, so they cannot come to differ.
+- **Only what was written down.** No agent is asked, no conversation is opened, no key is taken. A request that was refused left no record, and is refused again. That is also why words for the Lead's worker are not in it: a repeat of those answers with the Lead's window as it is now.
+- **It opens nothing.** Each answer is one that Read shows by another way: that the words are in the conversation, or that a conversation or a Run is there.
+- **Rejected:** a receipt call of its own at Read, as a Team's start has. Every phone and page would have to learn it, and they already ask again with the same key.
+
+**The rule:** a refusal never hides what was already done for the one that asked for it.

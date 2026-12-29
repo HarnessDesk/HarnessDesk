@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { approvalId, HOST_APPROVALS_OPTION_ID, NoModelsAvailableError, refusedToOpen, runtimeId, sessionId, type Approval, type ConfigOption } from '@harnessdesk/protocol'
 import { browserDeskResult, browserDeskSnapshot, browserRefusal, browserRefusalWords } from '../src/browser-desk.js'
-import { NOT_SETTLED, PhoneActs } from '../src/phone-acts.js'
+import { NOT_SETTLED, PhoneActs, PhoneActUnsettled } from '../src/phone-acts.js'
 import { scrub } from '../src/phone-redact.js'
 import { leavesApproving } from '../src/switch-permissions.js'
 import { PhoneWork, phoneSessionValues, phoneStartDefaults, type PhoneWorkPorts } from '../src/phone-work.js'
@@ -509,4 +509,63 @@ test('a browser copies and sends once, rechecking run and the copy’s permissio
   assert.deepEqual(await run(5), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
   assert.deepEqual(await run(5), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
   assert.equal(copies, 5)
+})
+
+test('what a key came to is looked up for the same device, action and target alone, and an action under way is waited for', async t => {
+  const dir = await scratch(t), path = join(dir, 'phone-acts.json')
+  let now = 1_000
+  const acts = new PhoneActs(path, () => now)
+  assert.equal(await acts.kept('browser-1', key(1), 'steer', SESSION, 0), null)
+  await assert.rejects(readFile(path), /ENOENT/, 'looking writes nothing')
+  await acts.once('browser-1', key(1), 'steer', SESSION, added)
+  assert.deepEqual(await acts.kept('browser-1', key(1), 'steer', SESSION, 1_000), { state: 'added' })
+  const others: readonly (readonly [why: string, ...asked: Parameters<PhoneActs['kept']>])[] = [
+    ['another device', 'browser-2', key(1), 'steer', SESSION, 0], ['another key', 'browser-1', key(2), 'steer', SESSION, 0],
+    ['another action', 'browser-1', key(1), 'session-send', SESSION, 0], ['another target', 'browser-1', key(1), 'steer', NEW, 0],
+    ['let in again since', 'browser-1', key(1), 'steer', SESSION, 1_001],
+  ]
+  for (const [why, ...asked] of others) assert.equal(await acts.kept(...asked), null, why)
+
+  // Under way: the answer once it is written down; nothing where it was refused after all; not settled where nobody can say.
+  const underWay = async (n: number, end: () => Promise<{ readonly queued?: boolean } | { readonly problem: string; readonly code: 'failed' }>) => {
+    let finish = () => {}
+    const gate = new Promise<void>(resolve => { finish = resolve })
+    const act = acts.once('browser-1', key(n), 'session-send', SESSION, async () => { await gate; return end() }).catch(() => {})
+    let said = false
+    const look = acts.kept('browser-1', key(n), 'session-send', SESSION, 0).finally(() => { said = true })
+    assert.equal(await acts.kept('browser-1', key(n), 'steer', SESSION, 0), null, 'another action does not wait for it')
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(said, false)
+    finish()
+    await act
+    return look
+  }
+  assert.deepEqual(await underWay(3, async () => ({ queued: true })), { queued: true })
+  assert.equal(await underWay(4, async () => ({ problem: 'Sign in on the computer.', code: 'failed' })), null)
+  assert.equal(await underWay(5, async () => { throw new Error('This browser is no longer allowed to start work on this computer.') }), null)
+  assert.deepEqual(await underWay(6, async () => { throw new PhoneActUnsettled() }), { problem: NOT_SETTLED, code: 'keyUsed' })
+
+  // After a restart as before it; gone with its two days; and nothing is said while the record cannot be read.
+  assert.deepEqual(await new PhoneActs(path, () => now).kept('browser-1', key(3), 'session-send', SESSION, 0), { queued: true })
+  await chmod(path, 0o000)
+  assert.equal(await new PhoneActs(path, () => now).kept('browser-1', key(3), 'session-send', SESSION, 0), null)
+  await chmod(path, 0o600)
+  now += 48 * 60 * 60 * 1000
+  assert.equal(await acts.kept('browser-1', key(3), 'session-send', SESSION, 0), null)
+})
+
+test('a copy, and a start that made its session and lost its answer, are told again as they were', async t => {
+  const { work, state } = await rig(t)
+  const copy = { id: SESSION, text: 'Pick up here', key: key(1) }, start = { text: 'Fix the importer', key: key(2) }
+  const earlier = (method: string, params: unknown) => work.earlier('browser-1', 0, method, params)
+  const made = await work.sessionContinueInCopy({ ...copy, ...BROWSER }, async (_source, began) => { began(); return { id: 'new-1' } as never }, () => [ASKS])
+  assert.deepEqual(made, { id: NEW })
+  assert.deepEqual(await earlier('workspace/session/continueInCopy', copy), { answer: made })
+  state.createFails = 'after'
+  const lost = await work.sessionStart({ ...start, ...BROWSER })
+  assert.deepEqual(lost, { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.deepEqual(await earlier('workspace/session/start', start), { answer: lost })
+  assert.equal(await earlier('workspace/session/start', { ...start, project: 'acme-app' }), null)
+  assert.equal(await earlier('toString', start), null)
+  assert.deepEqual([state.created, state.sent.length], [1, 1])
 })

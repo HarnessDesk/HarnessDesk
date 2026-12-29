@@ -152,7 +152,11 @@ desk and not only in the page:
 Turning a switch off holds for the next call, and for one the desk is still
 getting ready: whether the browser may start work is asked again right before a
 session is made, a message is sent, a check is run again or a Run is started or
-stopped, and a browser that was removed meanwhile may not. The open page is told at once (`may` in `workspace/read` and its
+stopped, and a browser that was removed meanwhile may not. A call refused for it
+says one thing more than no: a page that asks again, with the key it used, about
+something the computer took before the switch went off is told what came of it
+([phone-actions.md](phone-actions.md)), cut as that answer always is. Nothing is
+done for it, and an assistant is not told. The open page is told at once (`may` in `workspace/read` and its
 event), and draws only what is granted. Every call of a browser's that starts or
 answers something is written to the desk's log, with the browser and the call
 and nothing of what it said.
