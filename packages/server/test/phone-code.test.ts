@@ -346,6 +346,10 @@ test('a link that lets somebody in is hidden in a file as it is in an answer', (
     [`see https://acme.dev/password-reset/kitten/now.`, `see https://acme.dev/password-reset/${MARK}`], [`<a href="https://acme.dev/t/invite-happy-tiger">`, `<a href="https://acme.dev/t/${MARK}">`],
     [`open('acme://invite/orbit')`, `open('acme://invite/${MARK}')`], [`"url": "https:\\/\\/acme.dev\\/invite\\/orbit"`, `"url": "https:\\/\\/acme.dev\\/invite\\/${MARK}"`],
     [`go('https://acme.dev/start?invite=orbit&page=2')`, `go('https://acme.dev/start?invite=${MARK}&page=2')`],
+    // What stands after a `#` is read as the path is.
+    [`go('https://acme.dev/#/invite/orbit')`, `go('https://acme.dev/#/invite/${MARK}')`], [`go('https://acme.dev/app#invite/orbit/now')`, `go('https://acme.dev/app#invite/${MARK}')`], [`go('https://acme.dev/join#4kq9zt7w2m')`, `go('https://acme.dev/join#${MARK}')`], [`go('https://acme.dev/#/invite/4kq9zt7w2m=')`, `go('https://acme.dev/#/invite/${MARK}')`],
+    [`go('https://acme.dev/app#invite=orbit&page=2')`, `go('https://acme.dev/app#invite=${MARK}&page=2')`], [`go('https://acme.dev/app#/reset?token=orbit')`, `go('https://acme.dev/app#/reset?token=${MARK}')`], [`go('https://acme.dev/t#invite-happy-tiger')`, `go('https://acme.dev/t#${MARK}')`],
+    [`go('https://acme.dev/app?invite=orbit#/join/kitten')`, `go('https://acme.dev/app?invite=${MARK}#/join/${MARK}')`],
   ] as const) {
     assert.deepEqual(codeLines('a.ts', cwd)([line]), [{ text: wanted, hidden: true, cut: false }], line)
     assert.equal(screened('a.ts', line).may, false, line)
@@ -355,6 +359,7 @@ test('a link that lets somebody in is hidden in a file as it is in an answer', (
     `const link = 'https://acme.dev/login'`, `go('https://acme.dev/signup/start')`, `open(\`https://acme.dev/invite/\${code}\`)`, `get('https://acme.dev/invite/:code')`, `url: https://acme.dev/invite/{code}/accept`,
     `app.get('/invite/orbit', show)`, `see https://acme.dev/docs/reset-password.html`, `fetch('https://api.acme.dev/v1/sessions/current')`, `go('https://acme.dev/invite?share=true&page=2')`, `https://acme.dev/reset/password`,
     `https://acme.dev/oauth/token/`, `https://acme.dev/auth/login/callback`, `https://acme.dev/keys/42`,
+    `https://acme.dev/docs/invite#how-it-works`, `https://acme.dev/login#form`, `open(\`https://acme.dev/#/invite/\${code}\`)`, `https://acme.dev/#/invite/:code`, `https://git.acme.dev/shop/src/token.ts#L12-L20`, `https://acme.dev/#/login/callback`, `https://acme.dev/orders#/list?page=2`,
   ]) assert.deepEqual(codeLines('a.ts', cwd)([line]), [{ text: line, hidden: false, cut: false }], line)
 })
 
