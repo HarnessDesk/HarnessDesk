@@ -902,6 +902,7 @@ const betweenLines = (text: string, change: (part: string) => string): string =>
  * with it by its number.
  */
 const commandToApprove = (command: string, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): ReturnType<typeof commandForApproval> => {
+  if (keysIn(command).some(givesName)) return { text: '', whole: false }
   const bare = betweenLines(command, withoutUnseen)
   if (bare === betweenLines(command, part => part)) return commandForApproval(command, cwd, home, hasSecret)
   const view = commandForApproval(bare, cwd, home, hasSecret)
@@ -927,20 +928,25 @@ const isLeftOut = ({ label, value, full }: { readonly label: string; readonly va
   label === 'Also' && full !== undefined && /^\d+ more\b[\w ]*$/.test(value)
 /** Names an input gives a secret, beside those that say one in any text. */
 const INPUT_SECRET = /(?:^|[^a-z])(?:pwd|passcode|pin|jwt|cookies?)(?:[^a-z]|$)/i
-/** Whether an input, or a part of one, is given under a secret's name: as its key, or as `{"name":"API_KEY","value":"…"}`. */
+const givesName = (name: string): boolean => phoneSecretName(name) || INPUT_SECRET.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2'))
+/** The names an object or a list gives its parts: as keys, or as `{"name":"API_KEY","value":"…"}`. */
+const keysIn = (value: string): string[] => /^\s*[[{]/.test(value) ? [...value.matchAll(/"((?:[^"\\]|\\.)*)":(?!(?:null|true|false|"")[,}])/g), ...(/"value":/.test(value) ? value.matchAll(/"(?:name|key|header)":"((?:[^"\\]|\\.)*)"/g) : [])].map(part => part[1]!) : []
+/** What a line gives a name to, on it or on the next: `PIN: 481516`, `- cookie=…`. */
+const LINE_NAME = /^[^\w\n]*(?:export )?([A-Za-z_][\w .-]{0,40}?)["'`*]*[^\S\n]*[:=](?![^\S\n]*(?:null|true|false|""|'')[^\S\n]*,?[^\S\n]*$)\s*\S/gm
+/** Whether an input, a part of one or a line of several is given under a secret's name. */
 const givesSecret = (label: string, value: string): boolean => {
-  const parts = /^[[{]/.test(value) ? [...value.matchAll(/"((?:[^"\\]|\\.)*)":(?!(?:null|true|false|"")[,}])/g), ...(/"value":/.test(value) ? value.matchAll(/"(?:name|key|header)":"((?:[^"\\]|\\.)*)"/g) : [])] : []
-  return [label, ...parts.map(part => part[1]!)].some(name => phoneSecretName(name) || INPUT_SECRET.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2')))
+  const lines = value.replace(/\\[nrt]/g, '\n')
+  return [label, ...keysIn(value), ...(lines.includes('\n') ? [...lines.matchAll(LINE_NAME)].map(line => line[1]!) : [])].some(givesName)
 }
 
-/** A value of several lines, or one that could be read as quoted, as one JSON string: `"First\nSecond"`. JSON of one line and a path of Windows stay as they are. */
+/** A value of several lines, one with spaces around it, or one that could be read as quoted, as one JSON string: `"First\nSecond"`. JSON of one line and a path of Windows stay as they are. */
 const onOneLine = (value: string): string =>
-  !/[\n\t\\]|^"/.test(value) || /^(?:[[{]|[a-z]:\\|\\\\)[^\n\t]*$/i.test(value) || holdsUnseen(value.replace(/\r?\n|\t/g, '')) ? value : JSON.stringify(value)
+  !/[\n\t\\]|^["\s]|\s$/.test(value) || /^(?:[[{]|[a-z]:\\|\\\\)[^\n\t]*(?<!\s)$/i.test(value) || holdsUnseen(value.replace(/\r?\n|\t/g, '')) ? value : JSON.stringify(value)
 /** One fact under its name. It is screened with its breaks as well, written out or not: a secret can begin a line, or stand on the one after its name. */
 const factLine = (label: string, given: string, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): Said => {
   const value = placed(given, cwd, home), under = (text: string): string => [label, text].filter(Boolean).join(': '), one = namedLine(under(onOneLine(value)), cwd, home, hasSecret)
-  const secret = givesSecret(label, value) || [/\\[nrt]/g, /\s+|\\[nrt]/g].some((breaks, at) => !commandForApproval(under(value.replace(breaks, at ? ' ' : '\n')), null, null, hasSecret).whole)
-  return secret && (one.whole || /[\n\t\\]/.test(value)) ? { line: under(shownCommand({ text: '', whole: false })), whole: false } : one
+  const secret = [/\\[nrt]/g, /\s+|\\[nrt]/g].some((breaks, at) => !commandForApproval(under(value.replace(breaks, at ? ' ' : '\n')), null, null, hasSecret).whole)
+  return givesSecret(label, value) || (secret && (one.whole || /[\n\t\\]/.test(value))) ? { line: under(shownCommand({ text: '', whole: false })), whole: false } : one
 }
 
 /** What a tool is given, a line for each input as a phone reads it, for the Lead's card. Null where a part of it is cut, hidden or left out. */
@@ -1007,12 +1013,12 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   if (shell) {
     title = 'Run a command'
     const place = runsIn(shell.cwd, cwd, context.home, hasSecret)
-    const view = shell.unsaid || !shell.command?.trim() ? null : commandToApprove(shell.command, shell.cwd, context.home, hasSecret)
+    const view = (shell.unsaid && shell.unsaid !== 'input') || !shell.command?.trim() ? null : commandToApprove(shell.command, shell.cwd, context.home, hasSecret)
     readable = view?.whole === true && place.whole
     command = [view ? shownCommand(view) : shell.command === undefined ? 'Review the command on the desk.' : NO_COMMAND,
       place.whole || /[Rr]eview it on the desk/.test(place.line) ? place.line : `${place.line}\n${CUT_SHORT}`].filter(Boolean).join('\n')
     // Read from where it runs, and only as far as the session's own project goes.
-    const kind = readable && place.plain && shell.command !== undefined ? lowRiskCommandKind(shell.command, shell.cwd) : null
+    const kind = readable && !shell.unsaid && place.plain && shell.command !== undefined ? lowRiskCommandKind(shell.command, shell.cwd) : null
     highRisk = kind === null
     runsChecks = kind === 'run'
     elsewhere = place.line !== '' && !place.plain
