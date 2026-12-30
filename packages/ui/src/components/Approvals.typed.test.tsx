@@ -253,6 +253,16 @@ it('never answers with a key the input method has', () => {
   expect(respond).not.toHaveBeenCalled()
 })
 
+it('goes on after a key event that names no key, as a field filled in by the browser sends one', () => {
+  const failed = vi.fn((event: ErrorEvent) => event.preventDefault())
+  window.addEventListener('error', failed)
+  show([])
+  act(() => composer().focus())
+  act(() => { composer().dispatchEvent(new Event('keydown', { bubbles: true, cancelable: true })) })
+  window.removeEventListener('error', failed)
+  expect(failed).not.toHaveBeenCalled()
+})
+
 it('takes the words from a docked card a person clicked on', () => {
   show([command()], 'docked')
   act(() => composer().focus())

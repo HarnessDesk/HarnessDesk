@@ -62,9 +62,9 @@ let answered = { at: Number.NEGATIVE_INFINITY, digit: '' }
 const composes = (event: KeyboardEvent): boolean =>
   event.isComposing || event.keyCode === 229 || event.key === 'Dead' || event.key === 'Process'
 
-/** Whether a key types something. AltGr arrives as Ctrl and Alt on Windows. */
+/** Whether a key types something. AltGr arrives as Ctrl and Alt on Windows. A field the browser fills in sends a keydown that names no key. */
 export const types = (event: KeyboardEvent): boolean => composes(event)
-  || (event.key.length === 1 && !event.metaKey && (!event.ctrlKey || event.getModifierState('AltGraph')))
+  || (event.key?.length === 1 && !event.metaKey && (!event.ctrlKey || event.getModifierState('AltGraph')))
 
 const lately = (at: number, ms: number): boolean => {
   const ago = performance.now() - at
