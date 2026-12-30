@@ -1,6 +1,6 @@
 import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionModel, type PhoneSessionPermission } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
-import { basename, isAbsolute, relative, posix, win32 } from 'node:path'
+import { changeUnsaid, placeUseSaid, QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
+import { basename, isAbsolute, join, relative, posix, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
   AgentItem, Approval, ApprovalDecision, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
@@ -155,6 +155,8 @@ export interface Assessment {
    * the project's scripts rather than reading. The card offers it as before; a notification does not (`lowRiskCommandKind`).
    */
   readonly runsChecks: boolean
+  /** Whether a notification, which has room for one line, says as much of it as this card: not where a folder or a new name stands beside. */
+  readonly notice: boolean
 }
 
 /** Shell syntax that chains, redirects, substitutes or backgrounds: the command is then more than its first word says. */
@@ -792,16 +794,47 @@ const isPlainEdit = (approval: Extract<Approval, { type: 'permission' }>, cwd: s
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
 
-/** How many of a write's files its card names. */
-const FILES_NAMED = 6
-const changedFileLines = (changes: readonly FileChange[], cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): string => {
-  const lines = changes.slice(0, FILES_NAMED).map(change => {
-    const verb = change.kind.type === 'add' ? 'add' : change.kind.type === 'delete' ? 'delete' : 'edit'
-    // One outside the project is said by where it is: its name alone could be a file of the project.
-    const outside = insideProject(change.path, cwd) ? null : namedLine(change.path, cwd, home, hasSecret)
-    return `${verb} ${outside?.whole ? outside.line : projectPath(change.path, cwd)}`
+/** The most lines a request's card names things in, and the longest sentence of a plugin's step. */
+const NAMED_LINES = 12, STEP_SAID = 300
+
+/** A line of a card, and whether it says all of what it is about. */
+interface Said { readonly line: string; readonly whole: boolean }
+
+/** A file as a card names it: from the project, or by where it is, since its name alone could be a file of the project. */
+const namedFile = (path: string, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): Said => {
+  if (!insideProject(path, cwd) && (cwd || isAbsolute(path))) {
+    const outside = namedLine(path, cwd, home, hasSecret)
+    return outside.whole ? outside : { line: projectPath(path, cwd), whole: false }
+  }
+  const own = (cwd ? fileOf(path, cwd) : path).split('\\').join('/')
+  const line = withUnseen(own, bare => projectPath(bare, cwd))
+  return { line, whole: own !== '' && line === own }
+}
+
+/** What a write does to each of its files, a new name included. Not whole while one of them is not named, or not wholly. */
+const changedFileLines = (changes: readonly FileChange[], cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): Said => {
+  const named = (path: string): Said => namedFile(path, cwd, home, hasSecret)
+  const lines = changes.slice(0, NAMED_LINES).map((change): Said => {
+    const { kind, path } = change, file = named(path)
+    if (kind.type !== 'update' || !kind.movePath) return { line: `${kind.type === 'add' ? 'add' : kind.type === 'delete' ? 'delete' : 'edit'} ${file.line}`, whole: file.whole }
+    const to = named(kind.movePath)
+    return { line: HUNK.test(change.diff) ? `edit ${file.line} and move it to ${to.line}` : `move ${file.line} to ${to.line}`, whole: file.whole && to.whole }
   })
-  return [...lines, ...(changes.length > lines.length ? [`and ${changes.length - lines.length} more`] : [])].join('\n')
+  return {
+    line: [...lines.map(one => one.line), ...(changes.length > lines.length ? [`and ${changes.length - lines.length} more`] : [])].join('\n'),
+    whole: changes.length > 0 && changes.length === lines.length && lines.every(one => one.whole),
+  }
+}
+
+/** Where a command runs, where that is not the session's own folder: the same words do something else in another one. */
+const runsIn = (given: string | undefined, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): Said & { /** Whether going there is a plain step inside the project. */ readonly plain: boolean } => {
+  if (!given) return { line: 'The agent did not say in which folder. Review it on the desk.', whole: false, plain: false }
+  // An agent can say it from the session's folder.
+  const folder = cwd && !isAbsolute(given) && !win32.isAbsolute(given) && !given.startsWith('~') ? join(cwd, given) : given
+  // A Mac keeps `/tmp` and `/var` under a second name.
+  const at = (path: string): string => path.replace(/^\/private(?=\/(?:tmp|var)\/)/, '')
+  if (cwd && relative(at(cwd), at(folder)) === '') return { line: '', whole: true, plain: true }
+  return { ...namedLine(`Folder: ${folder}`, cwd, home, hasSecret), plain: lowRiskPlainKind(['cd', folder], cwd) === 'read' }
 }
 
 /** A command as a card shows it, or why it does not show all of it. */
@@ -813,8 +846,6 @@ const shownCommand = (view: ReturnType<typeof commandForApproval>): string => {
 
 /** Said under a request that is not all on its card. */
 const CUT_SHORT = '(cut short: review it on the desk)'
-/** The most lines a request's card names things in, and the longest sentence of a plugin's step. */
-const NAMED_LINES = 12, STEP_SAID = 300
 /** What can stand around a path in a sentence, so that a folder's name is never found inside a longer one. */
 const BEFORE_PATH = String.raw`(?:(?<=file://)|(?<![\w.~/\\-]))`, AFTER_PATH = String.raw`(?=$|[/\\\s"'\`”’;|&()<>,:?!]|\.(?:\s|$))`
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -851,7 +882,7 @@ const holdsUnseen = (text: string): boolean => withoutUnseen(text) !== text
  * shortened or hidden is not `whole`, and neither is one that came cut, one that says nothing, one with something in it
  * that nobody sees, or one with the name of the person's own folder left in a path.
  */
-const namedLine = (given: string, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): { readonly line: string; readonly whole: boolean } => {
+const namedLine = (given: string, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): Said => {
   const text = given.trim()
   if (holdsUnseen(text)) return { line: withUnseen(text, bare => namedLine(bare, cwd, home, hasSecret).line, said => placed(said, cwd, home)), whole: false }
   const said = placed(text, cwd, home), view = commandForApproval(said, null, null, hasSecret)
@@ -895,7 +926,8 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
   const { summary, facts = [], filesystem = [], network = [] } = approval
   const beside = [
     ...facts.filter(fact => fact.label !== 'Command').map(fact => ({ label: fact.label, value: fact.value, cut: fact.full !== undefined })),
-    ...filesystem.map(value => ({ label: 'Filesystem', value, cut: false })),
+    // A place with no word of what may be done there is named, and decided on the desk.
+    ...filesystem.map(value => ({ value, use: placeUseSaid(approval, value) })).map(({ value, use }) => ({ label: use ? `${use[0]!.toUpperCase()}${use.slice(1)}` : 'Filesystem', value, cut: !use })),
     ...network.map(value => ({ label: value === 'Network access' ? '' : 'Network', value, cut: false })),
     ...(approval.cwd !== undefined && cwd && approval.cwd !== cwd ? [{ label: 'Folder', value: approval.cwd, cut: false }] : []),
   ].filter(one => one.cut || !saysAlready(summary, one.value))
@@ -908,7 +940,7 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
     const view = commandToApprove(fact.value, cwd, home, hasSecret)
     return { line: shownCommand(view), whole: view.whole && fact.full === undefined }
   })
-  const all = [...said, ...commands]
+  const all = [...said, ...commands, ...(approval.options.some(option => option.intent === 'approve' && option.lasts === 'turn') ? [{ line: 'Until this turn ends', whole: true }] : [])]
   // One word is what kind of request it is ("Read"), and nothing of what.
   const says = approval.asks !== undefined || /\s/.test(summary.trim()) || facts.length + filesystem.length + network.length > 0
   const whole = says && beside.length <= NAMED_LINES && all.every(one => one.whole)
@@ -930,18 +962,23 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   const deny = options.find(option => option.intent === 'deny') ?? options.find(option => option.intent === 'cancel')
   let why = scrub(approval.reason ?? '', 200)
 
-  let title: string, command: string, highRisk: boolean, readable = true, runsChecks = false, plainEdit = false
+  let title: string, command: string, highRisk: boolean, readable = true, runsChecks = false, plainEdit = false, elsewhere = false, notice = true
   let files: PhoneWorkFileChange[] | undefined
   const shell = ((approval.type === 'command' && approval.kind !== 'stdin') ||
     (approval.type === 'permission' && approval.asks === 'command')) ? approval : undefined
   if (shell) {
     title = 'Run a command'
-    const view = shell.command === undefined ? null : commandToApprove(shell.command, shell.cwd, context.home, hasSecret)
-    readable = view?.whole === true
-    command = view ? shownCommand(view) : 'Review the command on the desk.'
-    const kind = readable && shell.command !== undefined ? lowRiskCommandKind(shell.command, shell.cwd) : null
+    const place = runsIn(shell.cwd, cwd, context.home, hasSecret)
+    const view = shell.unsaid || !shell.command?.trim() ? null : commandToApprove(shell.command, shell.cwd, context.home, hasSecret)
+    readable = view?.whole === true && place.whole
+    command = [view ? shownCommand(view) : shell.command === undefined ? 'Review the command on the desk.' : 'The agent did not say which command. Review it on the desk.',
+      place.whole || /[Rr]eview it on the desk/.test(place.line) ? place.line : `${place.line}\n${CUT_SHORT}`].filter(Boolean).join('\n')
+    // Read from where it runs, and only as far as the session's own project goes.
+    const kind = readable && place.plain && shell.command !== undefined ? lowRiskCommandKind(shell.command, shell.cwd) : null
     highRisk = kind === null
     runsChecks = kind === 'run'
+    elsewhere = place.line !== '' && !place.plain
+    notice = place.line === ''
   } else if (approval.type === 'command') {
     // Typing into a program that is already running: what is typed may be a password, and is never shown.
     title = 'Type into a running command'
@@ -973,14 +1010,16 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     why = fits ? shown.reason : ''
     highRisk = true
   } else if (approval.type === 'fileChange') {
-    title = `Change ${plural(approval.changes.length, 'file')}`
-    command = changedFileLines(approval.changes, cwd, context.home, hasSecret)
+    title = approval.changes.length ? `Change ${plural(approval.changes.length, 'file')}` : 'Change files'
+    const named = changedFileLines(approval.changes, cwd, context.home, hasSecret)
+    const opens = approval.grantRoot ? namedLine(approval.grantRoot, cwd, context.home, hasSecret) : null
     // What would be written, before it is: each file's path, its counts and the first lines of its change.
     const secret = keptFromCard(approval.changes, hasSecret), preview = secret ? null : approvalPreview(approval.changes, cwd)
     files = preview?.files
     // As with a command: what is not all on the card is not allowed from it.
-    readable = preview?.hidden === false
-    if (!readable) command = [command, secret ? MAY_HOLD_SECRET : PART_HIDDEN].join('\n')
+    readable = preview?.hidden === false && !preview.missing && named.whole && opens?.whole !== false
+    command = [named.line, ...(opens ? [`and write anywhere in ${opens.line} for this session`] : []), ...(readable ? [] : [notWhole(approval.changes, secret, preview)])].filter(Boolean).join('\n')
+    notice = !approval.changes.some(change => change.kind.type === 'update' && change.kind.movePath)
     highRisk = !!approval.grantRoot || approval.changes.length === 0 || !approval.changes.every(change => changeIsLowRisk(change, cwd))
   } else if (approval.changes?.length && !approval.asks) {
     // An edit asked as a permission is the same question: which files, and what is written in them.
@@ -1004,11 +1043,9 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
       const view = commandToApprove(fact.full ?? fact.value, cwd, context.home, hasSecret)
       return { line: `Command: ${shownCommand(view)}`, whole: view.whole }
     })
-    readable = says.whole && preview?.hidden === false && beside.every(one => one.whole)
-    command = [says.line,
-      changedFileLines(approval.changes, cwd, context.home, hasSecret),
-      ...beside.map(one => one.line),
-      ...(hidden ? [MAY_HOLD_SECRET] : preview?.hidden ? [PART_HIDDEN] : approval.changes.every(change => change.diff !== '') ? [] : ['The agent did not send every change to show here.'])].join('\n')
+    const named = changedFileLines(approval.changes, cwd, context.home, hasSecret), shows = preview?.hidden === false && !preview.missing && named.whole
+    readable = says.whole && shows && beside.every(one => one.whole)
+    command = [says.line, named.line, ...beside.map(one => one.line), ...(shows ? [] : [notWhole(approval.changes, hidden, preview)])].join('\n')
     files = preview?.files
     plainEdit = isPlainEdit(approval, cwd)
     highRisk = true
@@ -1033,15 +1070,21 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     highRisk = true
     why = 'Extra permissions need review on the desk.'
   }
+  if (approval.unsaid && readable) {
+    readable = false
+    highRisk = true
+    command = [command, CUT_SHORT].filter(Boolean).join('\n')
+  }
   // The warning mark: every request that is not a plain command keeps it whenever it needs the closer look (typed
   // input, a write outside the project or over a secret, a deletion, a change of what the agent may do). An edit asked
   // as a permission goes without it where the same edit asked as a file change does, and is read whole (`isPlainEdit`).
   // A command keeps it only for what `commandNeedsCaution` names.
-  const caution = highRisk && !(plainEdit && readable) && (!shell || shell.command === undefined || !readable || !!approval.extraGrants?.length || commandNeedsCaution(shell.command, shell.cwd))
+  const caution = highRisk && !(plainEdit && readable) && (!shell || shell.command === undefined || !readable || elsewhere || !!approval.extraGrants?.length || commandNeedsCaution(shell.command, shell.cwd))
 
   return {
     readable,
     runsChecks,
+    notice,
     options: { ...(once ? { once } : {}), ...(session ? { session } : {}), ...(deny ? { deny } : {}) },
     turn: {
       type: 'approval', id: String(approval.id), title, who: context.seat, command, why, highRisk, caution, state,
@@ -1061,6 +1104,10 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
 
 const MAY_HOLD_SECRET = 'Hidden: it may hold a secret. Review it on the desk.'
 const PART_HIDDEN = 'Part of this is hidden here. Review it on the desk.'
+/** Why a card of a write does not say all of it. */
+const notWhole = (changes: readonly FileChange[], secret: boolean, preview: { readonly missing: boolean } | null): string =>
+  changes.length === 0 ? 'The agent did not say which files. Review it on the desk.'
+    : secret ? MAY_HOLD_SECRET : preview?.missing ? 'The agent did not send every change to show here. Review it on the desk.' : PART_HIDDEN
 /** Whether a card shows no line of these changes: one is of a file that holds credentials, or has a secret in it. */
 const keptFromCard = (changes: readonly FileChange[], hasSecret: (text: string) => boolean): boolean =>
   changes.some(change => ofCredentials(change) || withoutSecrets(change, hasSecret) !== change.diff)
@@ -1083,11 +1130,14 @@ export const teamAskWords = (approval: Approval, cwd: string, context: ThreadCon
  * A write approval's files as the phone draws a change: path, counts, and the first lines of each, so a person sees
  * which file and what goes into it before Allow. Counts stay whole; a file's lines past the preview are left out.
  * `hidden` is about every line, also the ones the card has no room for: one of them is kept back, or too many to read.
+ * `missing` is a change with no line that can be read, or with fewer than it counts.
  */
-const approvalPreview = (changes: readonly FileChange[], cwd: string | null | undefined): { readonly files: PhoneWorkFileChange[]; readonly hidden: boolean } => {
+const approvalPreview = (changes: readonly FileChange[], cwd: string | null | undefined): { readonly files: PhoneWorkFileChange[]; readonly hidden: boolean; readonly missing: boolean } => {
   let unread = false
   const all = changesWithHunks(changes, cwd ?? '', () => {}, () => { unread = true })
-  return { hidden: unread || all.some(file => file.hidden), files: all.slice(0, PREVIEW_FILES).map(file => {
+  const missing = changes.some(change => changeUnsaid(change) || !isWholeText(change) && !HUNK.test(change.diff) && change.diff.replace(MOVED_TO, '').trim() !== '') ||
+    all.some(file => (['added', 'removed'] as const).some(kind => file[kind] !== file.hunks.reduce((sum, hunk) => sum + hunk.lines.filter(line => line.kind === (kind === 'added' ? 'add' : 'remove')).length, 0)))
+  return { hidden: unread || all.some(file => file.hidden), missing: missing && !unread, files: all.slice(0, PREVIEW_FILES).map(file => {
     let left = PREVIEW_LINES
     const hunks: PhoneDiffHunk[] = []
     for (const hunk of file.hunks) {
@@ -1110,6 +1160,10 @@ const seconds = (item: { durationMs?: number }): number | undefined =>
 const isUnifiedDeletion = (diff: string): boolean => /^(?:(?:diff --git |deleted file mode |index |--- |\+\+\+ )[^\n]*\n)*@@ -\d+(?:,\d+)? \+0(?:,0)? @@(?: |\r?(?:\n|$))/.test(diff)
 /** Whether a change carries a file's own text, all of it added or gone, rather than a patch. */
 const isWholeText = ({ kind, diff }: FileChange): boolean => kind.type === 'add' || (kind.type === 'delete' && !isUnifiedDeletion(diff))
+/** Where in the file a patch's lines stand: without one, none of its lines can be read. */
+const HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m
+/** The new name of a file, said once more under its patch. */
+const MOVED_TO = /^Moved to: .+$/m
 const contentLines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g)?.map(line => line.replace(/\r?\n$/, '').replace(/\r$/, '')) ?? []
 
 const countLines = (diff: string, kind: FileChange['kind']): { added: number; removed: number } => {

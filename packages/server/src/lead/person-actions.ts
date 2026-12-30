@@ -2,7 +2,7 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import { hasPendingLeadPlan, leadPlanRuns, type LeadJournal } from '@harnessdesk/lead'
-import { LEAD_APPROVAL_DETAIL_CHARS, leadWorkerApprovalAsciiPath, leadWorkerApprovalKey, leadWorkerApprovalTarget, type LeadWorkerApprovalKey } from '@harnessdesk/protocol'
+import { changeUnsaid, LEAD_APPROVAL_DETAIL_CHARS, leadWorkerApprovalAsciiPath, leadWorkerApprovalKey, leadWorkerApprovalTarget, type LeadWorkerApprovalKey } from '@harnessdesk/protocol'
 import type { Approval, HostParams, HostResult, LeadAction, LeadActionInput, Sha } from '@harnessdesk/protocol'
 import type { EvidencePlane } from '../evidence/plane.js'
 import type { Host } from '../host.js'
@@ -19,7 +19,7 @@ const requestOf = (approval: Approval): string => {
   switch (approval.type) {
     case 'command': return approval.kind === 'stdin' ? `send input to ${approval.command}: ${approval.input ?? ''}` : `run ${approval.command}`
     case 'permission': return approval.summary
-    case 'fileChange': return `change ${approval.changes.map(change => change.path).join(', ')}`
+    case 'fileChange': return `change ${approval.changes.map(({ path, kind }) => kind.type === 'update' && kind.movePath ? `${path} and move it to ${kind.movePath}` : path).join(', ')}${approval.grantRoot ? `, and write anywhere in ${approval.grantRoot} for this session` : ''}`
     case 'userInput': return `answer ${approval.tool}`
     case 'elicitation': return approval.message
   }
@@ -68,7 +68,7 @@ export class LeadPersonActions {
         const scope = [approval.reason, ...(approval.extraGrants ?? []).map(fact => `${fact.label}: ${fact.value}`)].filter(Boolean).join('\n')
         const content = approval.type === 'command' ? `Command: ${approval.command}\nWorking folder: ${approval.cwd}${approval.kind === 'stdin' ? `\nInput: ${approval.input ?? ''}` : ''}` : rawDiff
         const details = [content, scope].filter(value => value !== undefined && value !== '').join('\n') || undefined
-        const whole = (approval.type === 'command' || rawDiff !== undefined || approval.type === 'permission' && !approval.filesystem?.length && !approval.network?.length && !approval.facts?.length) &&
+        const whole = !approval.unsaid && !(approval.type === 'fileChange' && approval.changes.some(changeUnsaid)) && (approval.type === 'command' || rawDiff !== undefined || approval.type === 'permission' && !approval.filesystem?.length && !approval.network?.length && !approval.facts?.length) &&
           (!details || details.length <= LEAD_APPROVAL_DETAIL_CHARS)
         if (key) request = raw = key.kind === 'fileChange' ? `change ${key.path}` : approval.type === 'permission' ? approval.summary : raw
         let safe = whole && request === raw && request.length <= 240 && !leadContainsSecret([raw, details ?? '']) &&

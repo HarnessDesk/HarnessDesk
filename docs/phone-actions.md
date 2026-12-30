@@ -225,6 +225,27 @@ Concurrent calls using the same device, key and source share the same
 receipt. The persisted receipt answers retries without making another copy
 or sending another reply. The same key cannot start a different action.
 
+## What a request's card says
+
+`command` holds the card's lines, `files` the start of each change. Allow is
+offered when those lines say all that will be done. Otherwise `allowAtDesk` is
+set, the last line says why, and Decline stays.
+
+- **A write** names each file: `add`, `edit` or `delete` and its path, or
+  `move a.ts to b.ts` and `edit a.ts and move it to b.ts`. A folder it also
+  opens reads `and write anywhere in ~/other for this session`. More than
+  twelve files, a path that cannot be shown whole, or an edit without its lines
+  is decided on the desk.
+- **A command** is followed by `Folder: …` when it runs in another folder than
+  the session's. Outside the project it carries the mark.
+- **More permission** names each place with `Read:`, `Write:`,
+  `Read and write:` or `No access:`, then `Network access`, and
+  `Until this turn ends` when Allow holds that long. A part the desk cannot
+  read is decided there.
+- **A request that leaves out its command, its files or its folder** says so.
+- **A notification** has one line. A move, or a command in another folder, can
+  be opened from it and not answered.
+
 ## What a phone is told beside these
 
 - A Flow step's question in the inbox is pointed at the desk ("Continue on
