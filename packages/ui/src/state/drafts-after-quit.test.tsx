@@ -53,7 +53,7 @@ const open = async (before = () => {}): Promise<AppStore> => {
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { key: string; draft: UnsentMessage['draft'] | null; again?: true }) => {
     if (down) throw new Error('The connection closed.')
     if (method === 'app/unsent/get') { const kept = [...desk].map(([key, draft]) => ({ key, draft })); await slow; return kept }
-    if (method === 'app/unsent/keep' && params.again && gone.has(params.key)) return { kept: false, gone: true }
+    if (method === 'app/unsent/keep' && params.again && (gone.has(params.key) || desk.has(params.key))) return { kept: false, gone: true }
     if (method === 'app/unsent/keep') { gone[params.draft ? 'delete' : 'add'](params.key); if (params.draft) desk.set(params.key, JSON.parse(JSON.stringify(params.draft))); else desk.delete(params.key); return { kept: true } }
     return []
   }) as never)
@@ -166,19 +166,60 @@ it('words another window sent do not come back from this one, and what is writte
   expect(desk.get(one)).toMatchObject({ live: { text: 'sent there, and more' } })
 })
 
+/** This window's own storage as it is now: what the same window finds when it is loaded again. */
+const stored = (): (() => void) => {
+  const kept = Object.entries({ ...sessionStorage }) as [string, string][]
+  return () => { for (const [name, value] of kept) sessionStorage.setItem(name, value) }
+}
+
 it('a window that was loaded again does not bring back what another one sent', async () => {
   const first = await open()
   first.drafts.setLive(one, { text: 'sent there', attachments: [] })
   await settle(300)
+  const other = stored()
   first.drafts.setLive(one, { text: '', attachments: [] })
   await settle()
-  const kept = JSON.stringify({ [one]: { live: { text: 'sent there', attachments: [] }, recoverable: [] } })
-  const store = await open(() => sessionStorage.setItem('harnessdesk:drafts:v1', kept))
+  const store = await open(other)
   expect([store.drafts.live(one)?.text, desk.size]).toEqual(['sent there', 0])
   store.drafts.setLive(one, { text: '', attachments: [] })
   store.drafts.setLive(one, { text: 'sent there', attachments: [] })
   await settle(300)
   expect(desk.get(one)).toMatchObject({ live: { text: 'sent there' } })
+})
+
+it.each(['connects again', 'is loaded again'])('a window that %s with its old words leaves the newer ones another window wrote', async (how) => {
+  const first = await open()
+  first.drafts.setLive(one, { text: 'old words', attachments: [] })
+  await settle(300)
+  let store = await open()
+  expect(store.drafts.live(one)?.text).toBe('old words')
+  const other = stored()
+  first.drafts.setLive(one, { text: 'old words, and newer ones', attachments: [] })
+  await settle(300)
+  if (how === 'is loaded again') store = await open(other)
+  for (let times = 0; times < 2; times += 1) {
+    handlers(store).onStatus('reconnecting')
+    handlers(store).onStatus('open')
+    await settle()
+    expect(desk.get(one)).toMatchObject({ live: { text: 'old words, and newer ones' } })
+  }
+  store.drafts.setLive(one, { text: 'written here since', attachments: [] })
+  await settle(300)
+  expect(desk.get(one)).toMatchObject({ live: { text: 'written here since' } })
+})
+
+it('what was typed while the desk was away is kept after the window is loaded again', async () => {
+  const store = await open()
+  store.drafts.setLive(one, { text: 'before', attachments: [] })
+  await settle(300)
+  down = true
+  handlers(store).onStatus('reconnecting')
+  store.drafts.setLive(one, { text: 'before, and a paragraph more', attachments: [] })
+  await settle(300)
+  const own = stored()
+  down = false
+  await open(own)
+  expect(desk.get(one)).toMatchObject({ live: { text: 'before, and a paragraph more' } })
 })
 
 it('what was written in New Team is there after a quit, and gone once New Team lets it go', async () => {

@@ -77,6 +77,8 @@ interface StorageLike {
 
 const STORAGE_KEY = 'harnessdesk:drafts:v1'
 const LEGACY_STORAGE_KEY = 'harnessdesk:recoverable-drafts:v1'
+/** A print of what the desk last had of each box, beside the mirror: a reload tells by it which words are still untold. */
+const TOLD_KEY = 'harnessdesk:drafts:told:v1'
 const WRITE_DELAY_MS = 250
 /** Typing that never pauses is written this long after its first unwritten change at the latest. */
 const WRITE_LATEST_MS = 1_000
@@ -108,6 +110,12 @@ const defaultStorage = (): StorageLike | null => {
   } catch {
     return null
   }
+}
+
+const printOf = (text: string): string => {
+  let sum = 0
+  for (let at = 0; at < text.length; at += 1) sum = (Math.imul(sum, 31) + text.charCodeAt(at)) | 0
+  return `${text.length}:${sum}`
 }
 
 const copyDraft = (draft: Draft): Draft => ({
@@ -194,8 +202,9 @@ export class Drafts {
   #desk: DeskDrafts | null = null
   /** What the desk holds of each box, as text; null until it has said so. What differs from it is told. */
   #told: Map<string, string> | null = null
-  /** What was in a box when this window was loaded, or when the desk last went away: told as it is, it is told again. */
-  readonly #older: Map<string, string>
+  /** What the desk had of a box when this window was loaded, or when the desk last went away: told as it is, it is told again. */
+  readonly #older = new Map<string, string>()
+  readonly #prints = new Map<string, string>()
   /** The boxes this window's own storage had: a reload, which knows them better than the desk. */
   readonly #mirrored: ReadonlySet<SessionKey>
   readonly #adoptedListeners = new Set<() => void>()
@@ -213,7 +222,7 @@ export class Drafts {
     this.#onTooLong = options.onTooLong
     this.#read()
     this.#mirrored = new Set(this.#entries.keys())
-    this.#older = new Map(Object.entries(this.#serialized()).map(([key, draft]) => [key, JSON.stringify(draft)]))
+    this.#readPrints()
     const unassigned = this.live(LEGACY_NEW_SESSION_DRAFT_KEY)
     if (unassigned) {
       this.addRecoverable(UNSCOPED_RECOVERY_KEY, {
@@ -267,6 +276,27 @@ export class Drafts {
     } catch {
       // A malformed or unavailable legacy value is simply absent.
     }
+  }
+
+  #readPrints(): void {
+    let prints: unknown = null
+    try { prints = JSON.parse(this.#storage?.getItem(TOLD_KEY) ?? 'null') } catch { /* None: every box is told as new. */ }
+    if (!prints || typeof prints !== 'object') return
+    for (const [key, draft] of Object.entries(this.#serialized())) {
+      const text = JSON.stringify(draft), print = printOf(text)
+      if ((prints as Record<string, unknown>)[key] !== print) continue
+      this.#older.set(key, text)
+      this.#prints.set(key, print)
+    }
+  }
+
+  /** The desk has just this of these boxes now, or nothing. */
+  #deskHas(boxes: Iterable<readonly [string, string | undefined]>): void {
+    for (const [key, text] of boxes) {
+      if (text === undefined) this.#prints.delete(key)
+      else this.#prints.set(key, printOf(text))
+    }
+    try { this.#storage?.setItem(TOLD_KEY, JSON.stringify(Object.fromEntries(this.#prints))) } catch { /* A reload tells these words as new. */ }
   }
 
   #serialized(): Record<string, StoredDrafts> {
@@ -336,6 +366,8 @@ export class Drafts {
       entry.recoverable = [...[...stored.recoverable, ...beside].map((item) => ({ createdAt: Date.now(), ...item, id: ++this.#nextId })), ...entry.recoverable]
     }
     this.#told = told
+    const own = this.#serialized()
+    this.#deskHas([...told].filter(([key, text]) => JSON.stringify(own[key]) === text))
     this.#adopted++
     for (const listener of this.#adoptedListeners) listener()
     this.#emitRecoverableChange()
@@ -359,7 +391,7 @@ export class Drafts {
       const again = text !== undefined && this.#older.get(key) === text
       if (!again) this.#older.delete(key)
       desk.keep(key, draft ? { ...draft } : null, again).then(
-        (kept) => { this.#older.delete(key); if (!kept) this.#onTooLong?.() },
+        (kept) => { this.#older.delete(key); this.#deskHas([[key, kept ? text : undefined]]); if (!kept) this.#onTooLong?.() },
         () => { if (told.get(key) === text) hold(before) },
       )
     }

@@ -4427,8 +4427,8 @@ export interface HostMethods {
   'app/unsent/get': { params: Record<string, never>; result: readonly import('./unsent.js').UnsentMessage[] }
   /**
    * Window only. What one box holds now, or null once it was sent or cleared. `kept` is false for one too long to keep.
-   * `again` marks words a window had already told, or had when it was loaded, and that did not change in it since. They
-   * are refused, with `gone`, where the box was sent or cleared in another window meanwhile.
+   * `again` marks words the desk had from this window or gave it, and that did not change in it since. They are refused,
+   * with `gone`, where another window sent or cleared the box meanwhile, or wrote on in it.
    */
   'app/unsent/keep': { params: { readonly key: string; readonly draft: import('./unsent.js').UnsentMessage['draft'] | null; readonly again?: true }; result: { readonly kept: boolean; readonly gone?: true } }
   /**

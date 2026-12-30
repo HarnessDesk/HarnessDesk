@@ -84,9 +84,18 @@ test('words sent in one window do not come back from another that still has them
   assert.deepEqual(await one.call('app/unsent/get', {}), [])
 
   assert.deepEqual(await other.call('app/unsent/keep', { key: 'a', draft: words('hello') }), { kept: true }, 'written there since, they are new words')
-  assert.deepEqual(await one.call('app/unsent/keep', { key: 'a', draft: words('hello'), again: true }), { kept: true })
   assert.deepEqual(await one.call('app/unsent/keep', { key: 'b', draft: words('from before a restart'), again: true }), { kept: true }, 'the desk never let these go')
   one.close(); other.close()
+})
+
+test('an old copy another window still has does not replace newer words', async () => {
+  const home = tempDir('hd-unsent-'), one = new UnsentMessages(file(home))
+  await one.keep('a', words('old words'))
+  await one.keep('a', words('old words, and newer ones'))
+  assert.equal(await one.keep('a', words('old words'), true), 'gone')
+  assert.deepEqual((await one.list()).map(entry => entry.draft), [words('old words, and newer ones')])
+  assert.equal(await one.keep('a', words('written there since')), true)
+  await one.close()
 })
 
 test('a backup holds none of it', async t => {
