@@ -9,9 +9,8 @@ import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { CommandPalette } from './CommandPalette'
 
 /**
- * The palette's content search reaches the host's transcript store — the one
- * search that covers every agent — not only the runtimes that can search
- * their own history. Pinned here: a conversation that is in nobody's list but
+ * The palette's content search reaches the host's transcript store, the one
+ * search that covers every agent, and never an agent's own history. Pinned here: a conversation that is in nobody's list but
  * whose stored transcript matches still becomes a row, and the row shows the
  * transcript's own matching line with the match marked.
  */
@@ -117,7 +116,7 @@ it('a transcript-only conversation surfaces with the store’s matching line mar
     await new Promise((resolve) => setTimeout(resolve, 160))
   })
 
-  expect(request).toHaveBeenCalledWith('transcripts/searchPage', { query: 'treasure' })
+  expect(request).toHaveBeenCalledWith('transcripts/searchPage', { query: 'treasure', includeTeamSeats: true })
   expect(document.body.querySelector('[aria-label="Command palette"]')?.textContent).toContain('The forgotten thread')
   // The matched words are lifted to full ink and the semibold weight inside
   // the match line — the text role's own ink step, not a ground of their own,
@@ -172,17 +171,17 @@ it('tool output is requested only when the viewer enables it and is rendered as 
   expect(control.getAttribute('aria-pressed')).toBe('false')
   act(() => control.click())
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
-  expect(request).toHaveBeenLastCalledWith('transcripts/searchPage', { query: 'treasure', includeTools: true })
+  expect(request).toHaveBeenLastCalledWith('transcripts/searchPage', { query: 'treasure', includeTools: true, includeTeamSeats: true })
   expect(document.body.querySelector('[aria-label="Command palette"]')?.textContent).toContain('<img src=x onerror=alert(1)> treasure output')
   expect(document.body.querySelector('[aria-label="Command palette"]')?.textContent).toContain('Tool output')
   expect(document.body.querySelector('[aria-label="Command palette"] img[src="x"]')).toBeNull()
   act(() => control.click())
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
-  expect(request).toHaveBeenLastCalledWith('transcripts/searchPage', { query: 'treasure' })
+  expect(request).toHaveBeenLastCalledWith('transcripts/searchPage', { query: 'treasure', includeTeamSeats: true })
   expect(document.body.querySelector('[aria-label="Command palette"]')?.textContent).not.toContain('treasure output')
 })
 
-it('searches listed ACP history through the runtime capability', async () => {
+it('asks no agent for its own history, and lists no chat only the agent keeps', async () => {
   const { request } = await mount([{
     id: 'acp-cline',
     name: 'Agent',
@@ -194,8 +193,21 @@ it('searches listed ACP history through the runtime capability', async () => {
     await new Promise((resolve) => setTimeout(resolve, 160))
   })
 
-  expect(request).toHaveBeenCalledWith('session/search', { runtime: 'acp-cline', query: 'Older listed' })
-  expect(document.body.querySelector('[aria-label="Command palette"]')?.textContent).toContain('Older listed ACP conversation')
+  expect(document.body.querySelector('[aria-label="Command palette"]')?.textContent).not.toContain('Older listed ACP conversation')
+  expect(request.mock.calls.some(([method]) => method === 'session/search')).toBe(false)
+  expect(request).toHaveBeenCalledWith('transcripts/searchPage', { query: 'Older listed', includeTeamSeats: true })
+})
+
+it('lists a Seat once, found by its title and in its text, whether or not its Team is still on the desk', async () => {
+  const { request } = await mount()
+  const seat: SessionSummary = { ...LISTED_ACP, id: sessionId('seat'), title: 'Round the checkout total once', preview: null, teamId: 'no-such-team' }
+  request.mockImplementation(async (method: string) => method === 'transcripts/searchPage'
+    ? { hits: [{ summary: seat, line: 'the checkout total rounds twice', start: 4, end: 18 }], named: [seat], complete: true }
+    : { data: [], nextCursor: null })
+  type('checkout total')
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
+  const options = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')]
+  expect(options.map(one => one.textContent)).toEqual([expect.stringContaining('Round the checkout total once')])
 })
 
 it('never shows an answer to an earlier search under a newer one', async () => {

@@ -2343,8 +2343,9 @@ export interface HostMethods {
    * Content search across every agent's stored transcripts at once — the
    * host's record of what it watched, not any runtime's own history search.
    * A session never opened in HarnessDesk has no transcript here and cannot
-   * match; `session/search` on a runtime that searches its own history is the
-   * complement, and the palette runs both.
+   * match, which is what the palette wants: a chat only its agent keeps is
+   * found in Imported. `session/search` asks one runtime for those as well, and
+   * only older windows still call it.
    */
   'transcripts/search': {
     params: { readonly query: string; readonly includeTools?: boolean }
@@ -2353,12 +2354,15 @@ export interface HostMethods {
   /**
    * The same search, with a flag when the deadline or result limit leaves more to look through, and the
    * conversations whose name matches, however far down `session/index` they are. `named` lists what that
-   * index would — nothing archived, removed or in a Team — an exact name first. A host without it sends none.
+   * index would — nothing archived or removed, nor in a Team unless asked — an exact name first. A host
+   * without it sends none.
    */
   'transcripts/searchPage': {
     params: HostMethods['transcripts/search']['params'] & {
       /** Match names alone and read no text, as the sidebar's filter does. */
       readonly namesOnly?: boolean
+      /** Name a Team's conversations too, each with its `teamId`. An older host leaves them out. */
+      readonly includeTeamSeats?: boolean
     }
     result: { readonly hits: readonly TranscriptHit[]; readonly named?: readonly SessionSummary[]; readonly complete: boolean }
   }

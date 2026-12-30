@@ -728,7 +728,10 @@ author's side.
 The magnifier beside the brand says **Search everything (⌘K)** and opens the
 search palette across sessions, files, agents and commands. The funnel beside
 **Projects** filters the conversation list by title, including conversations the
-list has not loaded yet (the newest 100 names that match on the desk). Its field
+list has not loaded yet (the newest 100 names that match on the desk). A Seat
+shows under its Team when its own name or its conversation's title matches (up to
+100 more by title). The filter finds HarnessDesk's own conversations only; a chat
+that only its agent keeps is found in [Imported](#imported-history). Its field
 is named **Filter this list**, with the placeholder **Filter by title**. While a
 query is active,
 a **Filtered** chip stays beside Projects and its × clears the query, so a
@@ -2089,9 +2092,11 @@ says **HarnessDesk’s copy** in one quiet line at the top.
 The search palette finds a conversation by its name, or by words in your
 messages and the agent's answers. A name is found however old the conversation
 is and whichever agent had it, including a name you gave it; a name that matches
-is listed before a match in the text, and an exact name first. As in the sidebar,
-an archived, removed or Team conversation is not found by its name. **Include
-tool output** adds output from tools and commands, with those hits marked
+is listed before a match in the text, and an exact name first. A Team's
+conversation is found by its name too, also when its Team is no longer on the
+desk. An archived or removed one is not. No agent is asked for the chats it keeps
+for itself: those are found in [Imported](#imported-history). **Include tool
+output** adds output from tools and commands, with those hits marked
 **Tool output**. Reasoning stays outside search, and the choice is remembered
 on this viewer. When the desk reaches its time or result limit, it shows the
 matches it found and says there may be more.

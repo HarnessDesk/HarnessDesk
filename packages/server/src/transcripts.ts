@@ -1403,8 +1403,8 @@ export class TranscriptStore {
    *
    * This is the one search that treats every agent the same, because it reads
    * what the host watched rather than asking anyone. The adapters' own
-   * searches are narrower on purpose — Codex greps its rollouts, ACP agents
-   * can only offer their live previews — and the palette merges all three.
+   * searches also find what an agent keeps for itself, which is why neither
+   * the palette nor the sidebar's filter asks them.
    *
    * What is searched is what a person would call the conversation: their own
    * messages and the agent's answers. Tool output is opt-in; reasoning and

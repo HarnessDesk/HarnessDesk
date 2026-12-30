@@ -659,7 +659,7 @@ export const sessionMethods = {
   'transcripts/searchPage': async (ctx, params) => {
     const text = params.namesOnly ? { hits: [], complete: true } : await ctx.transcripts.searchPage(params.query, { includeTools: params.includeTools })
     // Read after the text, which takes a while: a conversation archived meanwhile is not named.
-    const names = ctx.sessionIndex.named(params.query, params.namesOnly ? NAMES_FOR_A_LIST : NAMES_FOR_A_SEARCH)
+    const names = ctx.sessionIndex.named(params.query, params.namesOnly ? NAMES_FOR_A_LIST : NAMES_FOR_A_SEARCH, params.includeTeamSeats)
     return { hits: text.hits, named: names.data, complete: text.complete && names.complete }
   },
 
