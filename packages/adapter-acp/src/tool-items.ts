@@ -182,7 +182,8 @@ const WIRE_TOOL_TITLE = /^(?:mcp__)?[A-Za-z0-9][A-Za-z0-9._-]*?__[A-Za-z0-9][A-Z
  */
 export const permissionInputFacts = (title: string | undefined, rawInput: unknown): readonly Beside[] => {
   if (!title || !WIRE_TOOL_TITLE.test(title.trim()) || rawInput === undefined || rawInput === null) return []
-  const all = Object.entries(objectOf(rawInput) ?? { input: rawInput }).map(([key, given]) => factOf(labelOf(key),
+  // A file it is given is not one it asks to change, which is what a `File` fact means to a conversation's limits.
+  const all = Object.entries(objectOf(rawInput) ?? { input: rawInput }).map(([key, given]) => factOf(labelOf(key).replace(/^File(?=$| \d+$)/, 'Input file'),
     given === null || given === undefined ? '(none)' : typeof given === 'string' ? given.trim() || '(empty)'
       : typeof given === 'object' && Object.keys(given).length === 0 ? '(empty)' : JSON.stringify(given)))
   const more = all.splice(BESIDE_MAX)

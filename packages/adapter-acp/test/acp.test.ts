@@ -1760,6 +1760,9 @@ test('a server’s tool shows everything it is given, and says what its card lea
   // Titled as its server and its name. A sentence with a colon in it is none.
   const titled = await permissionsFor(['tracker: save_issue', 'plugin_shop_tracker: save-issue', 'save_issue (tracker MCP Server)', 'mcp__tracker__save_issue', 'Fetch: the page', 'Save the issue'].map((title, at) => ask(20 + at, { title: 'Fix the cart' }, { title })))
   assert.deepEqual(titled.map(one => one.facts?.length), [1, 1, 1, 1, undefined, undefined])
+  // A file it is given is not one it asks to change: limits decline a request by its `File` facts.
+  const [file] = await permissionsFor([ask(30, { file: 'a.md', file_2: 'b.md' })])
+  assert.deepEqual(file!.facts, [{ label: 'Input file', value: 'a.md' }, { label: 'Input file 2', value: 'b.md' }])
   // Said on the call before the request for it, or on an earlier request, and not only on this one.
   const [noticed, again] = await permissionsFor([
     { notice: { toolCallId: 'tc-noticed', title: 'tracker__save_issue', kind: 'other', rawInput: { title: 'Fix the cart', priority: 2 } } },
