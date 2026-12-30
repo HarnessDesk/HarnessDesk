@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import {
   AFTER_NAME, assignmentKeys, COMMAND_HEX_RUN, COMMAND_NAME_WORD, COOKIE_HEADER, KEY, LONG_RUN, OAT02_KEY, phoneSecretName, secretValueLength, SHORT_KEY, withoutUrlCredentials,
 } from './phone-redact.js'
-import { HIDDEN_HERE } from './phone-reading.js'
+import { HIDDEN_HERE, invitationsIn } from './phone-reading.js'
 
 /**
  * A line of a file as a phone or a browser shows it, for a person who decides on it: every character is the file's
@@ -78,6 +78,9 @@ const signInSpans = (line: string): Span[] => {
   })
   return spans
 }
+
+const LINK = /[a-z][a-z0-9+.-]{0,30}:(?:\\*\/){2}[^\s"'`<>()|,;]+/gi
+const invitationSpans = (line: string): Span[] => [...line.matchAll(LINK)].flatMap(({ 0: link, index }) => invitationsIn(link).map(({ from, to }) => ({ from: index + from, to: index + to })))
 
 const LOCAL_PART = /[^\s@<>()[\]{}"'`,;:=|\\/]/
 /** A name of a computer, or its number: `name@4.17.21` is a version. */
@@ -437,6 +440,20 @@ const inKey = (lines: readonly string[]): boolean[] => {
   return inside
 }
 
+/** The name a settings file sets by the lines under it: `token: |`. */
+const BLOCK_OPENS = /^\s*(?:-\s+)*["']?([\w.-]+)["']?\s*:\s+(?:!\S+\s+)?[|>][-+\d]{0,2}\s*(?:#.*)?$/
+/** For each line of a hunk, whether it is of such a value whose name is a secret's: every line further in than the name, up to one that is not. */
+const inBlock = (lines: readonly string[]): boolean[] => {
+  let under = -1
+  return lines.map(line => {
+    const deep = line.search(/\S/)
+    if (under >= 0 && (deep < 0 || deep > under)) return deep >= 0 && !STANDS_FOR_ONE.test(line.trim())
+    const name = BLOCK_OPENS.exec(line)?.[1]
+    under = name && phoneSecretName(name) ? /^\s*(?:-\s+)*/.exec(line)![0].length : -1
+    return false
+  })
+}
+
 export interface CodeLine { readonly text: string; readonly hidden: boolean; readonly cut: boolean }
 
 /** A character nobody sees, or that turns the order of the ones around it. One that joins two pictures into one is seen. */
@@ -453,7 +470,7 @@ export const codeLines = (path: string, folder: string, here: ThisComputer = THI
   const program = PROGRAM.test(path), paths = pathSpans(folder, here)
   const kept = (line: string): Span[] => {
     const signIns = line.includes('@') ? signInSpans(line) : []
-    return [...keySpans(line), ...signIns, ...addressSpans(line, signIns), ...namedSpans(line, program), ...paths(line)].filter(span => span.to > span.from)
+    return [...keySpans(line), ...signIns, ...addressSpans(line, signIns), ...(line.includes(':') ? invitationSpans(line) : []), ...namedSpans(line, program), ...paths(line)].filter(span => span.to > span.from)
   }
   const clean = (line: string): CodeLine => {
     const spans = kept(line), unseen = [...line.matchAll(UNSEEN)]
@@ -488,7 +505,8 @@ export const codeLines = (path: string, folder: string, here: ThisComputer = THI
     return { text: text.slice(0, end) + LINE_GOES_ON, hidden: marks.length > 0, cut: true }
   }
   return lines => {
-    const keys = inKey(lines.map(line => line.replace(UNSEEN, '')))
-    return lines.map((line, index) => keys[index] && line.trim() ? { text: HIDDEN_HERE, hidden: true, cut: false } : clean(line))
+    const bare = lines.map(line => line.replace(UNSEEN, '')), keys = inKey(bare), blocks = program ? [] : inBlock(bare)
+    return lines.map((line, index) => keys[index] && line.trim() ? { text: HIDDEN_HERE, hidden: true, cut: false }
+      : blocks[index] ? { text: `${/^\s*/.exec(line)![0]}${HIDDEN_HERE}`, hidden: true, cut: false } : clean(line))
   }
 }

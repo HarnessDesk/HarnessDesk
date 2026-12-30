@@ -337,3 +337,33 @@ test('a secret written out stays hidden, wherever its statement puts it', () => 
   assert.equal(swapped.may, false)
   assert.doesNotMatch(swapped.read, /Q7x9/)
 })
+
+test('a link that lets somebody in is hidden in a file as it is in an answer', () => {
+  for (const [line, wanted] of [
+    [`const link = 'https://example.com/invite/orbit'`, `const link = 'https://example.com/invite/${MARK}'`], [`open("https://acme.dev/join/happy-tiger?from=mail")`, `open("https://acme.dev/join/${MARK}")`],
+    [`see https://acme.dev/password-reset/kitten/now.`, `see https://acme.dev/password-reset/${MARK}`], [`<a href="https://acme.dev/t/invite-happy-tiger">`, `<a href="https://acme.dev/t/${MARK}">`],
+    [`open('acme://invite/orbit')`, `open('acme://invite/${MARK}')`], [`"url": "https:\\/\\/acme.dev\\/invite\\/orbit"`, `"url": "https:\\/\\/acme.dev\\/invite\\/${MARK}"`],
+    [`go('https://acme.dev/start?invite=orbit&page=2')`, `go('https://acme.dev/start?invite=${MARK}&page=2')`],
+  ] as const) {
+    assert.deepEqual(codeLines('a.ts', cwd)([line]), [{ text: wanted, hidden: true, cut: false }], line)
+    assert.equal(screened('a.ts', line).may, false, line)
+  }
+  // A page about it, a route that is filled in later, and a program's own path are the file's words.
+  for (const line of [
+    `const link = 'https://acme.dev/login'`, `go('https://acme.dev/signup/start')`, `open(\`https://acme.dev/invite/\${code}\`)`, `get('https://acme.dev/invite/:code')`, `url: https://acme.dev/invite/{code}/accept`,
+    `app.get('/invite/orbit', show)`, `see https://acme.dev/docs/reset-password.html`, `fetch('https://api.acme.dev/v1/sessions/current')`, `go('https://acme.dev/invite?share=true&page=2')`, `https://acme.dev/reset/password`,
+    `https://acme.dev/oauth/token/`, `https://acme.dev/auth/login/callback`, `https://acme.dev/keys/42`,
+  ]) assert.deepEqual(codeLines('a.ts', cwd)([line]), [{ text: line, hidden: false, cut: false }], line)
+})
+
+test('a value on the lines under its name is hidden to the end of its block', () => {
+  const lines = ['name: shop', 'auth:', '  - token: |', '      kite-blue', '', '      orbit  ', '    user: jane-doe', '  password: >-', '    correct horse', '  secret: |', '    ${{ secrets.DEPLOY }}', '  note: |', '    ordinary words']
+  const wanted = ['name: shop', 'auth:', '  - token: |', `      ${MARK}`, '', `      ${MARK}`, '    user: jane-doe', '  password: >-', `    ${MARK}`, '  secret: |', '    ${{ secrets.DEPLOY }}', '  note: |', '    ordinary words']
+  assert.deepEqual(codeLines('deploy.yaml', cwd)(lines).map(line => line.text), wanted)
+  assert.deepEqual(screened('deploy.yaml', lines.join('\n')), { may: false, read: wanted.join('\n') })
+  // The block of a line that is taken out ends where the new one begins.
+  const swapped = screened('deploy.yaml', 'token: |\n  ${TOKEN}\nuser: jane', 'token: |\n  kite-blue')
+  assert.deepEqual(swapped, { may: false, read: ['token: |', `  ${MARK}`, 'token: |', '  ${TOKEN}', 'user: jane'].join('\n') })
+  // In a program such a sign is its own.
+  assert.equal(screened('a.ts', 'type A = { token: |\n  Held }').may, true)
+})
