@@ -396,7 +396,7 @@ import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey, type CarryOnAccount } from './carry-on/incidents.js'
 import { asksThePerson, isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
-import { keptValue, standingAt, unplacedWords, widening, withKeptPicks, type UnplacedPicks, type Widening } from './kept-picks.js'
+import { keptValue, settleRun, standingAt, standsOn, unplacedWords, widening, withKeptPicks, type UnplacedPicks, type Widening } from './kept-picks.js'
 import { keptOptions } from './phone-kept.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
@@ -5263,7 +5263,7 @@ export class Host {
     // A permission that could not be put back is still the one the conversation was left on, until the person settles it.
     for (const [optionId, held] of this.#unplacedPicks.get(recordKey(record))?.permissions ?? []) {
       picks[optionId] = held.value
-      categories[optionId] = 'mode'
+      categories[optionId] = held.category ?? 'mode'
       if (held.label) labels[optionId] = held.label
       else delete labels[optionId]
     }
@@ -9350,6 +9350,8 @@ export class Host {
           // A choice made after the last turn is the conversation's after a restart too, and it settles a kept one that had no place.
           const set = this.registry.get(runtime, params.sessionId)
           const chose = set?.live?.options().find(one => one.id === params.optionId)
+          const held = set && this.#unplacedPicks.get(recordKey(set))
+          if (chose && held) settleRun(held, set.live?.options() ?? [], chose)
           if (chose && set) this.#settleUnplaced(recordKey(set), chose)
           if (set?.live && params.optionId !== HOST_APPROVALS_OPTION_ID) void this.#rememberPicks(set)
           // A permission that is changed may be one the hold read the limits back with: where the conversation stores limits and has
@@ -14877,10 +14879,19 @@ export class Host {
         // was let go in this run of the app without the control stood like that, and goes on.
         if (!widest(was) && (remembered || now || Object.hasOwn(stored, came.id))) hold(came.id, to, named(came, to), true, moved(was, undefined))
       }
+      // A model or an effort the agent said yes to and is not on: the next message would run on another without a word.
+      for (const [optionId, value] of placed) {
+        const option = live.options().find(one => one.id === optionId), category = isModel(optionId) ? 'model' : option?.category
+        if (!option || category !== 'model' && category !== 'thought_level' || standsOn(option, value)) continue
+        const label = kept(optionId, value) ?? named(option, value)
+        unplaced.permissions.set(optionId, { value: String(value), label, gone: false, category, words: `${agent} did not take back the ${category === 'model' ? 'model' : 'effort'} this conversation was on (${label}). It is on ${named(option, option.currentValue)} now.` })
+        // The model is set first, and an effort is its model's.
+        if (category === 'model') break
+      }
       // Its model came from away from the desk: what had no place is held as strictly as before the app started again, and by
       // that guard alone. No message of a person's meets a hold in a Team's seat, so there it is only said, below.
       const seated = this.#evidence.seats.of(runtime.info.id, String(id)).some(seat => !seat.closed)
-      for (const held of this.#carefulChanges.opened({ runtime: runtime.info.id, sessionId: id }, live, remembered?.away === true, seated ? undefined : unplaced.permissions)) unplaced.permissions.delete(held)
+      for (const held of this.#carefulChanges.opened({ runtime: runtime.info.id, sessionId: id }, live, remembered?.away === true, seated ? undefined : new Map([...unplaced.permissions].filter(([, one]) => !one.category)))) unplaced.permissions.delete(held)
       // In a chat only the desk used a model can loosen after this too: what was put back here holds until the first message
       // has gone. Not where others set the permissions: a Team's seat, or a chat kept read-only.
       const others = seated || !!this.#sessionIndex.testCheckout(runtime.info.id, id) || this.#sessionIndex.readOnlyBrief(runtime.info.id, id)
@@ -15865,6 +15876,9 @@ export class Host {
   /** Mark only an explicitly admitted person message, for its exact owner and closed Seat. */
   #beginSegmentSend(record: SessionRecord, live: AgentSession, scope: import('./conversation-segments.js').HandoffScope | null, waiting = false, own = false): string | undefined {
     this.#carefulChanges.assertReady({ runtime: record.runtime, sessionId: record.session.id })
+    const held = this.#unplacedPicks.get(recordKey(record))
+    if (held) settleRun(held, live.options())
+    if (held?.permissions.size === 0) this.#unplacedPicks.delete(recordKey(record))
     this.#refuseUnplacedPick(record, waiting, own)
     if (!scope) return
     const settings = live.settings()

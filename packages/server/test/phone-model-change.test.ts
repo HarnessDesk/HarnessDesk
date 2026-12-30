@@ -59,6 +59,7 @@ class ModelChat extends FakeSession {
     this.asked.push(`${id}=${String(value)}`)
     const model = String(this.values['model'])
     if (id === 'approvals' && (['stuck', 'latestuck'].includes(model) || this.by.eager === true && this.values['effort'] === 'xhigh')) return
+    if (id === 'effort' && this.by.dull) return
     if (id === 'effort' && this.by.eager && value === 'xhigh') this.values['approvals'] = 'never'
     if (id === 'approvals' && this.by.unmoved) return
     if (id === 'approvals' && this.by.drops) { this.by.bare = true; this.say(); return }
@@ -68,6 +69,7 @@ class ModelChat extends FakeSession {
     if (value === 'astray') { this.values['model'] = 'other'; this.say(); return }
     if (value === 'grumpy') throw new Error('Wait until the agent has finished.')
     if (value === 'deaf' || this.by.stays) return
+    if (this.by.tardy) { setTimeout(() => { this.values['model'] = value; this.say() }, 20); return }
     if (value === 'hung') await this.by.held
     this.values['model'] = value
     const levels = LEVELS[String(value)]
@@ -103,6 +105,10 @@ class ModelAgent extends FakeRuntime {
   plain = false
   /** It says yes to another model and stays on the one it has. */
   stays = false
+  /** It says yes to another model before it is on it. */
+  tardy = false
+  /** It says yes to another effort and stays on the one it has. */
+  dull = false
   /** It says yes to another permission and stays on the one it has. */
   unmoved = false
   /** Its permission goes away as it is set. */
@@ -758,6 +764,62 @@ test('a change from a phone after a restart is measured against what the chat as
   chat.values['approvals'] = 'never'
   assert.deepEqual(await host.call('workspace/session/model', { id: first.id, model: 'other' } as never), {})
   assert.equal(stands(), 'other some')
+})
+
+test('a model the agent says yes to and does not use stops the next message once, and says so', async t => {
+  const first = await ownChat(t, 'other')
+  await first.choose('effort', 'low')
+  await first.send('Go on')
+  const second = await restarted(t, first, {}, { stays: true })
+  assert.equal(second.chat.asked[0], 'model=other')
+  const said = /^Error: Fake Runtime did not take back the model this conversation was on \(Other\)\. It is on Plain now\. Choose another, or send again to go on as it is\.$/
+  await assert.rejects(second.send(), said)
+  assert.deepEqual(second.chat.sentOn, [])
+  // Written down while it is held, the chat's model is still its own, and the next start tries again.
+  await second.host.call('session/options/set', { ...second.at, optionId: 'effort', value: 'medium' } as never)
+  await until(() => kept(first.root)['effort'] === 'medium')
+  assert.equal(kept(first.root)['model'], 'other')
+  const third = await restarted(t, { ...first, ...second }, {}, { stays: true })
+  await assert.rejects(third.send(), said)
+  await third.send()
+  assert.deepEqual(third.chat.sentOn, ['plain some'])
+})
+
+test('a model the person chooses, or one the agent is on a moment later, leaves nothing to ask', async t => {
+  const first = await ownChat(t, 'other')
+  await first.send('Go on')
+  const second = await restarted(t, first, {}, { stays: true })
+  await second.host.call('session/options/set', { ...second.at, optionId: 'model', value: 'plain' } as never)
+  await second.send()
+  assert.deepEqual(second.chat.sentOn, ['plain some'])
+  const other = await ownChat(t, 'other')
+  await other.send('Go on')
+  const late = await restarted(t, other, {}, { tardy: true })
+  await until(() => late.stands() === 'other some')
+  await late.send()
+  assert.deepEqual(late.chat.sentOn, ['other some'])
+})
+
+test('an effort the agent says yes to and does not use stops the next message once, and says so', async t => {
+  const first = await ownChat(t, 'plain')
+  await first.choose('effort', 'high')
+  await first.send('Go on')
+  const second = await restarted(t, first, {}, { dull: true })
+  await assert.rejects(second.send(), /^Error: Fake Runtime did not take back the effort this conversation was on \(High\)\. It is on Medium now\. Choose another, or send again to go on as it is\.$/)
+  await second.send()
+  assert.equal(second.chat.sentOn.length, 1)
+})
+
+test('while the desk stays open, a model the agent does not take back is said too', async t => {
+  const { agent, at, chat, host } = await ownChat(t, 'other')
+  await host.call('session/close', at as never)
+  agent.sessions.delete(String(chat.id))
+  agent.stays = true
+  await host.call('session/resume', at as never)
+  const send = () => host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Go on' }] } as never)
+  await assert.rejects(send(), /^Error: Fake Runtime did not take back the model this conversation was on \(Other\)\. It is on Plain now\./)
+  await send()
+  assert.deepEqual(agent.chats[1]!.sentOn, ['plain some'])
 })
 
 /** The desk stays open; the chat's handle goes, and its agent brings the chat back on `back`. */
