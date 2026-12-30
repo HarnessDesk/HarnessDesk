@@ -193,7 +193,7 @@ export const permissionInputFacts = (title: string | undefined, rawInput: unknow
   if (rawInput === undefined || rawInput === null || !wire && (sentence !== '' && !/\s/.test(sentence) || !/^(?:other|fetch)$/.test(kind || 'other'))) return []
   // A file it is given is not one it asks to change, which is what a `File` fact means to a conversation's limits.
   const all = Object.entries(objectOf(rawInput) ?? { input: rawInput }).map(([key, given]) => factOf(labelOf(key).replace(/^File(?=$| \d+$)/, 'Input file'),
-    given === null || given === undefined ? '(none)' : typeof given === 'string' ? given.trim() || '(empty)'
+    given === null || given === undefined ? '(none)' : typeof given === 'string' ? given.trim() ? given : '(empty)'
       : typeof given === 'object' && Object.keys(given).length === 0 ? '(empty)' : JSON.stringify(given))).filter(({ label, value, full = value }) => wire || !saysInput(sentence, label, full))
   const more = all.splice(BESIDE_MAX)
   return more.length ? [...all, { label: 'Also', value: `${more.length} more ${more.length === 1 ? 'input is' : 'inputs are'} not shown here`, full: listOf(more) }] : all
@@ -206,9 +206,14 @@ export const permissionInput = (update: AcpToolCallUpdate, previous: ToolItemSta
 
 /** What an agent writes in place of a part it leaves out: `[Payload omitted due to length]`. */
 const OMITTED = /\[(?:[\w-]+ ){0,3}(?:omitted|truncated)\b[^\]]*\]/i
-/** Whether the agent wrote, anywhere in what it says of the call, that a part of it is left out. */
-export const permissionInputOmitted = (title: string, reason: string | null, rawInput: unknown): boolean =>
-  [title, reason ?? '', JSON.stringify(rawInput) ?? ''].some(text => OMITTED.test(text))
+/** Whether the agent wrote, anywhere in what it says of the call, that a part of it is left out. The words of a change can hold such a mark of their own: there it is one only where it is all there is. */
+export const permissionInputOmitted = (title: string, reason: string | null, rawInput: unknown, changes = false): boolean =>
+  [title, reason ?? '', JSON.stringify(rawInput, (key, value: unknown) => changes && typeof value === 'string' && EDIT_INPUT.test(key) && value.trim().replace(OMITTED, '') ? '' : value) ?? ''].some(text => OMITTED.test(text))
+
+/** What a run that asks for more is given beside its command, and whether any of `texts` says that it does. */
+export const permissionWider = (input: Record<string, unknown>): readonly Beside[] =>
+  permissionInputFacts(undefined, Object.fromEntries(Object.entries(input).filter(([key]) => !COMMAND_INPUT.test(key))))
+export const saysWider = (texts: readonly string[]): boolean => texts.some(text => ESCALATION.test(text))
 
 /** Everything an input holds that is no part of a change to these files, under the name it came with. */
 const besideIn = (input: Record<string, unknown>, shown: (path: string) => boolean, edits: boolean, depth = 0): Beside[] => Object.entries(input).flatMap(([key, given]): Beside[] => {
@@ -223,7 +228,7 @@ const besideIn = (input: Record<string, unknown>, shown: (path: string) => boole
     if (depth < EDIT_DEPTH) return (Array.isArray(given) ? given : [given]).flatMap(part => { const inner = objectOf(part); return inner ? besideIn(inner, shown, edits, depth + 1) : [] })
   }
   const command = COMMAND_INPUT.test(key)
-  const value = typeof given === 'string' ? text
+  const value = typeof given === 'string' ? command ? text : given
     : command && Array.isArray(given) ? given.map(part => typeof part === 'string' ? part : JSON.stringify(part)).join(' ') : JSON.stringify(given)
   return [command ? factOf('Command', value, COMMAND_SHOWN_CHARS) : factOf(labelOf(key), value)]
 })
