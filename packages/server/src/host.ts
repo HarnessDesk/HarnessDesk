@@ -7040,6 +7040,18 @@ export class Host {
     return this.#leadPlannerFiles ??= new LeadPlanner(this.#state.directory)
   }
 
+  /** What is on its way to the Lead now, by the key it was sent with. */
+  readonly #leadSending = new Map<string, { readonly text: string; readonly ask: string | undefined; readonly by: string | undefined; readonly receipt: Promise<HostResult<'lead/thread/send'>> }>()
+
+  /** The same request from the same device while its first is on its way waits for that one and gets its receipt. */
+  #leadSendOnce({ idempotencyKey: key, text, ask, device }: HostParams<'lead/thread/send'>, send: () => Promise<HostResult<'lead/thread/send'>>): Promise<HostResult<'lead/thread/send'>> {
+    const under = this.#leadSending.get(key)
+    if (under) return under.text === text && under.ask === ask && under.by === device?.id ? under.receipt : send()
+    const receipt = send().finally(() => this.#leadSending.delete(key))
+    this.#leadSending.set(key, { text, ask, by: device?.id, receipt })
+    return receipt
+  }
+
   async #leadWindow(): Promise<LeadControls> {
     if (this.#leadEnabled !== true) throw leadRefusal('lead-unavailable')
     if (!this.#leadControls) await this.#leadAssembly?.ensure()
@@ -9594,13 +9606,16 @@ export class Host {
       leadThreadRead: async () => (await this.#leadWindow()).readThread(),
       // One inbox for the bell and the phone: the Lead's window, the desk's needs-you work, and the kept notices.
       leadInbox: () => this.#leadInboxRead(),
-      leadThreadSend: async (params) => {
+      leadThreadSend: params => this.#leadSendOnce(params, async () => {
         const held = params.device?.id.startsWith('phone:') ? this.#heldBrowser(params.device.id.slice('phone:'.length)) : undefined
         // The Lead's own refusals are a closed list, so why this one stopped is kept here and said in its place.
         let gone: unknown
         const still = held && (() => { try { held() } catch (error) { gone = error; throw error } })
-        // A text that answers the question just asked is checked against its expiry first, and its receipt names this device.
         this.leadPresence.touched()
+        // Sent before under this key: that one's receipt, before the question it answered refuses a second answer.
+        const before = (await this.#leadWindow()).sentBefore(params)
+        if (before) return before
+        // A text that answers the question just asked is checked against its expiry first, and its receipt names this device.
         const answered = await this.leadPresence.beforeSend(params.device, params.text, params.ask)
         try {
           const receipt = await (await this.#leadWindow()).send(params, undefined, undefined, undefined, still)
@@ -9611,7 +9626,7 @@ export class Host {
           if (answered) await answered(false).catch(() => {})
           throw gone ?? error
         }
-      },
+      }),
       leadThreadWaiting: async params => (await this.#leadWindow()).changeWaiting(params),
       leadApprovalRevoke: async params => (await this.#leadWindow()).revokeApproval(params),
       leadActionPerform: async params => (await this.#leadWindow()).perform(params),
