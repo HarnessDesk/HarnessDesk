@@ -94,10 +94,14 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
 
   for (const [item0, theme] of (['light', 'dark'] as const).entries()) for (const [item1, width] of ([1280, 720]).entries()) test(`R11.3 the provisional conversation title matches in the bar and selected row [item ${[item0, item1].join('-')}]`, async ({ page }) => {
     const task = 'List the storefront files and tell me where the product cards are implemented.'
+    // Until its agent names it, a chat is called by the first thing the person asked for.
+    const name = 'List the storefront files'
     await openFrame(page, 'frame-wall=conversation&frame-fix5-live-title=1', theme, width)
-    await expect(page.locator('[data-topbar-title]')).toContainText(task.slice(0, 54))
+    await expect(page.locator('[data-topbar-title]')).toContainText(name)
+    await expect(page.locator('[data-topbar-title]')).not.toContainText('tell me where')
     const selected = page.locator('[data-region="session-row"] [aria-current="page"]')
-    await expect(selected).toHaveAttribute('aria-label', task)
+    await expect(selected).toHaveAttribute('aria-label', name)
+    await expect(selected).toHaveAttribute('title', new RegExp(`^${task.replaceAll('.', '\\.')}`))
     await expect(selected).not.toContainText('Untitled session')
 
 

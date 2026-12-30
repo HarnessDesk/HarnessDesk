@@ -49,7 +49,9 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark' = 'l
     await page.evaluate(() => (window as Window & { __hdFrameWall: { finishStoppedTurn(): void } }).__hdFrameWall.finishStoppedTurn())
     await expect(room).toHaveAttribute('title', /Stopped/)
     await expect(room.locator('..').getByRole('img', { name: 'Working', exact: true })).toHaveCount(0)
-    await expect(page.locator('[data-slot="team-overview"] [aria-label="Run"]')).toContainText('The person stopped this run.')
+    // Who stopped it is said once, on the card under the Flow, so the line above it goes.
+    await expect(page.locator('[data-slot="run-view"]')).toContainText('Stopped by you')
+    await expect(page.locator('[data-slot="team-overview"] [aria-label="Run"]')).not.toContainText('Stopp')
     await expect(page.locator('[data-slot="run-view"] [data-step-row="researcher"][data-presentation="activity"]')).toHaveAttribute('data-flow-state', 'stopped')
 
 
