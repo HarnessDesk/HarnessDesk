@@ -14641,14 +14641,15 @@ export class Host {
    *   cannot make the agent's own, perhaps wider, permission the remembered one with nobody told.
    */
   readonly #unplacedPicks = new Map<string, UnplacedPicks>()
-  /** The message at the head of each queue the person asked to go on, until it is tried. */
-  readonly #ownResumes = new WeakMap<SessionRecord, string>()
+  /** The message at the head of each queue the person asked to go on, as it read then, until it is tried. */
+  readonly #ownResumes = new WeakMap<SessionRecord, { readonly id: string; readonly rev: number }>()
 
   /** The person's Resume is their word for the message that goes next, and for no other. Where nothing is due it is no word at all. */
   #ownResume(record: SessionRecord): void {
-    const now = Date.now(), next = this.#priorityReply(record) ?? record.queue.messages.find(one => !one.held && isDueQueued(one, now))?.id
+    const now = Date.now(), first = this.#priorityReply(record)
+    const next = record.queue.messages.find(one => first === undefined ? !one.held && isDueQueued(one, now) : one.id === first)
     if (next === undefined) this.#ownResumes.delete(record)
-    else this.#ownResumes.set(record, next)
+    else this.#ownResumes.set(record, { id: next.id, rev: next.rev ?? 0 })
   }
 
   /** A choice the person made of `chose` settles the part of a hold it answers, and nothing else of it. */
@@ -16225,8 +16226,8 @@ export class Host {
           let taken = false
           const goes = (): string | undefined => {
             // Refused here for its permission, the message is still on the disk: only what goes is taken off.
-            // The person's Resume counts for the message at the head as their Send now does, once; a resume by anything else leaves no mark.
-            const resumed = this.#ownResumes.get(record) === sending.id
+            // The person's Resume counts for the message at the head, as it read then, as their Send now does, once; a resume by anything else leaves no mark.
+            const asked = this.#ownResumes.get(record), resumed = asked?.id === sending.id && asked.rev === (sending.rev ?? 0)
             this.#ownResumes.delete(record)
             const handoff = this.#beginSegmentSend(record, current, scope, true, resumed || explicit)
             this.#handOver(record, sending)
