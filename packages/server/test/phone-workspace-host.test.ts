@@ -464,7 +464,7 @@ test('the host lets a phone answer an approval through the window’s own path, 
   assert.equal(turn.type, 'approval')
   assert.notEqual(turn.id, 'ap-deny')
   assert.match(turn.id, /^hd1:[A-Za-z0-9_-]{43}$/)
-  assert.deepEqual(turn.type === 'approval' ? [turn.state, turn.highRisk, turn.command, 'sessionGrant' in turn] : null, ['pending', true, 'rm -rf build', false])
+  assert.deepEqual(turn.type === 'approval' ? [turn.state, turn.highRisk, turn.command, 'sessionGrant' in turn] : null, ['pending', true, 'rm -rf build\nFolder: /w', false])
   assert.equal((await host.call('workspace/read', {})).items.find(one => one.id === id)?.phase, 'needsYou')
 
   await assert.rejects(host.call('workspace/approval/decide', { id: turn.id, session: id, allow: true, scope: 'session' }), /cannot be allowed for the whole session/)
