@@ -1,6 +1,8 @@
 import { readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 
+import type { PhoneDiffLine } from '@harnessdesk/protocol'
+
 import {
   AFTER_NAME, assignmentKeys, COMMAND_HEX_RUN, COMMAND_NAME_WORD, COOKIE_HEADER, KEY, LONG_RUN, OAT02_KEY, phoneSecretName, secretValueLength, SHORT_KEY, withoutUrlCredentials,
 } from './phone-redact.js'
@@ -138,6 +140,8 @@ const notesIn = (line: string): Span[] => {
   return notes
 }
 
+const withoutNote = (line: string): string => { const note = notesIn(line).at(-1); return note?.to === line.length ? line.slice(0, note.from) : line }
+
 /** Where a string that opens at `from` closes, or the end of the line. */
 const closes = (line: string, from: number, quote: string): number => {
   for (let at = from; at < line.length; at++) {
@@ -246,6 +250,31 @@ const namedSpans = (line: string, program: boolean): Span[] => {
   return spans
 }
 
+/** The secret's name a line of a program ends right after, with its sign and at most a type between (`const key: string =`): its value is on the next line. */
+const leftOpen = (line: string): string => {
+  const code = withoutNote(line).trimEnd()
+  if (!/[=:]$/.test(code)) return ''
+  for (const { index, prefix } of assignmentKeys(code)) {
+    const name = prefix.replace(AFTER_NAME, '')
+    if ((phoneSecretName(name) || COOKIE_HEADER.test(name)) && !/\b(?:type|class)\s+$/.test(code.slice(Math.max(0, index - 8), index)) &&
+      /^(?:[\w\s.<>|&?[\]]*=)?=*$/.test(code.slice(index + prefix.length))) return name
+  }
+  return ''
+}
+/** For each line of a hunk that begins with a string, the name left open on the line before it, in the file as it was or as it will be. */
+const namesAbove = (lines: readonly string[], kinds: readonly PhoneDiffLine['kind'][]): string[] => {
+  const open = lines.map(leftOpen), above = lines.map(() => '')
+  for (const other of ['add', 'remove']) {
+    let before = ''
+    lines.forEach((line, at) => {
+      if (kinds[at] === other) return
+      if (before && /^\s*["'`]/.test(line)) above[at] = before
+      before = open[at]!
+    })
+  }
+  return above
+}
+
 // ------------------------------------------------------------------------ a program's own words, for the general screen
 
 /** Words a program puts between two others. Any other two side by side are a person's words, or a value of several. */
@@ -254,7 +283,6 @@ const BETWEEN = /^(?:await|async|new|try|yield|return|typeof|void|not|and|or|if|
 const STATEMENT_LINES = 40, READ_LINE = 2_000, TIMES_OVER = 60
 /** A line that goes on with the statement above it. */
 const GOES_ON = /^\s*(?:[?:.|&+]|\/(?![/*]))/
-const withoutNote = (line: string): string => { const note = notesIn(line).at(-1); return note?.to === line.length ? line.slice(0, note.from) : line }
 
 /** The words of the statement or argument at `from`, its strings left out, and whether it goes on after `text`. */
 const statement = (text: string, from: number): { readonly words: string; readonly open: boolean; readonly inString: boolean } => {
@@ -470,20 +498,21 @@ export const unseenByNumber = (line: string): string => line.replace(UNSEEN_IN_A
 export const withoutUnseen = (line: string): string => line.replace(UNSEEN_IN_A_LINE, '')
 
 /** How the lines of one file in one folder are shown. `here` says whether a path's first folder is one of this computer. */
-export const codeLines = (path: string, folder: string, here: ThisComputer = THIS_COMPUTER): ((lines: readonly string[]) => CodeLine[]) => {
+export const codeLines = (path: string, folder: string, here: ThisComputer = THIS_COMPUTER): ((lines: readonly string[], kinds?: readonly PhoneDiffLine['kind'][]) => CodeLine[]) => {
   const program = PROGRAM.test(path), paths = pathSpans(folder, here)
-  const kept = (line: string): Span[] => {
-    const signIns = line.includes('@') ? signInSpans(line) : []
-    return [...keySpans(line), ...signIns, ...addressSpans(line, signIns), ...(line.includes(':') ? invitationSpans(line) : []), ...namedSpans(line, program), ...paths(line)].filter(span => span.to > span.from)
+  const kept = (line: string, above: string): Span[] => {
+    const signIns = line.includes('@') ? signInSpans(line) : [], under: Span[] = []
+    if (above) writtenOut(line, line.search(/\S/), withoutNote(line).length, above, null, under)
+    return [...under, ...keySpans(line), ...signIns, ...addressSpans(line, signIns), ...(line.includes(':') ? invitationSpans(line) : []), ...namedSpans(line, program), ...paths(line)].filter(span => span.to > span.from)
   }
-  const clean = (line: string): CodeLine => {
-    const spans = kept(line), unseen = [...line.matchAll(UNSEEN)]
+  const clean = (line: string, above = ''): CodeLine => {
+    const spans = kept(line, above), unseen = [...line.matchAll(UNSEEN)]
     if (unseen.length) {
       // A name or a key with such a character in it is read without it as well.
       const places: number[] = []
       let next = 0
       for (let at = 0; at < line.length; at++) if (unseen[next]?.index === at) next++; else places.push(at)
-      for (const { from, to } of kept(line.replace(UNSEEN, ''))) spans.push({ from: places[from]!, to: places[to - 1]! + 1 })
+      for (const { from, to } of kept(line.replace(UNSEEN, ''), above)) spans.push({ from: places[from]!, to: places[to - 1]! + 1 })
       for (const { 0: char, index } of unseen) spans.push({ from: index, to: index + 1, mark: byNumber(char) })
     }
     spans.sort((a, b) => a.from - b.from || b.to - a.to)
@@ -508,9 +537,9 @@ export const codeLines = (path: string, folder: string, here: ThisComputer = THI
     if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? '')) end--
     return { text: text.slice(0, end) + LINE_GOES_ON, hidden: marks.length > 0, cut: true }
   }
-  return lines => {
-    const bare = lines.map(line => line.replace(UNSEEN, '')), keys = inKey(bare), blocks = program ? [] : inBlock(bare)
+  return (lines, kinds = []) => {
+    const bare = lines.map(line => line.replace(UNSEEN, '')), keys = inKey(bare), blocks = program ? [] : inBlock(bare), above = program ? namesAbove(bare, kinds) : []
     return lines.map((line, index) => keys[index] && line.trim() ? { text: HIDDEN_HERE, hidden: true, cut: false }
-      : blocks[index] ? { text: `${/^\s*/.exec(line)![0]}${HIDDEN_HERE}`, hidden: true, cut: false } : clean(line))
+      : blocks[index] ? { text: `${/^\s*/.exec(line)![0]}${HIDDEN_HERE}`, hidden: true, cut: false } : clean(line, above[index]))
   }
 }
