@@ -89,7 +89,7 @@ A person could pick a model when they started a session on their phone, and neve
 - **Looser is judged in one way.** The guard and that open ask the same question (`widening`): out of planning is looser, then the agent's own order, then its marks. What cannot be told counts as looser.
 - **What a person changes inside the agent itself** is taken back while the change is watched, since the desk cannot tell it from the model's doing. Afterwards it is theirs, and the file holds it.
 - **A change at the desk is the desk's.** The window's own change of model is as it was, since the permission it moves is beside it on the screen. Once the agent took a model chosen there, the session is measured from what stands then; any other setting counts for itself alone. Another model chosen at the desk ends the phone's change; what that one had already loosened is still put back, unless the person chooses that permission.
-- **Yes means that model.** Where the agent goes to another one than was asked for, the earlier one is put back and the phone is told where it went.
+- **Yes means that model.** Where the agent goes to another one than was asked for, the earlier one is put back and the phone is told where it went. It is looked at right after the model is set and again after the effort, since an agent can answer the effort with its old model.
 - **Rejected:** setting the permission the new model would start with. That is the agent's choice for a new session, not what this one was told to ask.
 
 **The rule:** a change made away from the desk is compared with what stood before it, and leaves the agent asking at least as much.

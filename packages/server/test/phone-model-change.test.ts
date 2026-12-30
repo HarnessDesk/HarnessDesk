@@ -65,6 +65,7 @@ class ModelChat extends FakeSession {
     if (id === 'approvals' && this.by.drops) { this.by.bare = true; this.say(); return }
     if (id === 'approvals' && this.by.slow) { this.values[id] = value; this.say(); await pause(60); return }
     if (id === 'approvals' && this.by.refuses) throw new Error('Not now.')
+    if (id === 'effort' && this.by.drifts) { this.values['model'] = this.by.drifts; this.by.drifts = null }
     if (id !== 'model') { this.values[id] = value; this.say(); return }
     if (value === 'astray') { this.values['model'] = 'other'; this.say(); return }
     if (value === 'grumpy') throw new Error('Wait until the agent has finished.')
@@ -113,6 +114,8 @@ class ModelAgent extends FakeRuntime {
   unmoved = false
   /** Its permission goes away as it is set. */
   drops = false
+  /** The next effort it takes puts it on this model, once. */
+  drifts: string | null = null
   /** What it brings a conversation back on after it started again. */
   back: Values = {}
   constructor(models: readonly ModelInfo[] = NAMES.map((id): ModelInfo => ({ id, displayName: title(id), supportsImages: false, ...(id === 'plain' ? { isDefault: true } : {}),
@@ -405,6 +408,21 @@ test('an effort that would ask less is refused and put back the same way', async
   await assert.rejects(pick({ effort: 'extra' }), /^Error: With this effort this agent may do more without asking: Approvals is on “Never ask”\. The effort was not changed\.$/)
   assert.equal(stands(), 'plain medium some')
   assert.deepEqual(await pick({ effort: 'high' }), {})
+})
+
+test('an agent that leaves the new model as its effort is set is not a yes, and both go back', async t => {
+  for (const [drifts, asked, said] of [
+    ['plain', { model: 'other', effort: 'low' }, /^Error: This agent went back to Plain when its effort was set\. The effort was not changed\.$/],
+    ['humble', { model: 'other', effort: 'low' }, /^Error: This agent went to Humble, not to Other\. The model was not changed\.$/],
+    ['other', { model: 'plain', effort: 'low' }, /^Error: This agent went to Other, not to Plain\. The model was not changed\.$/],
+  ] as const) {
+    const { agent, chat, pick, send, stands } = await desk(t)
+    agent.drifts = drifts
+    await assert.rejects(pick(asked), said)
+    assert.equal(stands(), 'plain medium some', drifts)
+    await send('Go on')
+    assert.equal(chat.sentOn.at(-1), 'plain some')
+  }
 })
 
 test('while the agent works its model can change and the turn goes on; its effort waits', async t => {
