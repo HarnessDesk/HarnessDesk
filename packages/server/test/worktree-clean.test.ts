@@ -251,9 +251,9 @@ for (const [what, clean] of [['is missing', 'a-program-that-is-not-here'], ['say
   const { base, path, ways } = await stripped(t), { look, go } = ways['Bring back']
   writeFileSync(join(base, 'person'), `[filter "strip"]\n\tclean = "${clean}"\n\tsmudge = cat\n`)
   put(path, { 'more.ipynb': 'new code\nOUTPUT:\n' }); utimesSync(join(path, 'more.ipynb'), 1, 1)
-  const held = await look() as { files: readonly string[] }
+  const held = await look() as { stateId?: string; files: readonly string[] }
   assert.ok(held.files.includes('more.ipynb'))
-  await assert.rejects(go(), /modified file/)
+  await assert.rejects(go(held.stateId), /modified file/)
   assert.ok(existsSync(join(path, 'more.ipynb')))
 })
 
