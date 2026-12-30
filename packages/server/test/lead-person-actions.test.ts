@@ -112,6 +112,11 @@ test('a worker’s request that leaves out what it does offers only No, and a mo
     assert.deepEqual([action.choices, action.details], [['no'], undefined], label)
     assert.match(action.request, /full request is on the desk/)
   }
+  // A change to a file asked as a permission: its lines are not on this card, so there is no Yes, with them in the request or not.
+  for (const details of [{ facts: [{ label: 'File', value: 'demo.ts' }] }, { facts: [{ label: 'File 1', value: 'demo.ts' }, { label: 'File 2', value: 'other.ts' }] }, { facts: [{ label: 'File', value: 'demo.ts' }], changes: [change()] }, { changes: [change()] }, { summary: 'Save an issue', facts: [{ label: 'Body', value: 'Notes:\nPIN: 481516' }] }]) {
+    const action = await read({ summary: 'Edit demo.ts', ...details })
+    assert.deepEqual([action.choices, action.details], [['no'], undefined], JSON.stringify(details))
+  }
   for (const [kind, diff, request] of [['delete', '', 'delete demo.ts'], ['delete', 'old\n', 'delete demo.ts'], ['add', 'new\n', 'create demo.ts'], ['add', '', 'create demo.ts'], ['update', '@@ -1 +1 @@\n-a\n+b', 'change demo.ts']] as const) {
     const one = await read({ type: 'fileChange', changes: [change({ kind: { type: kind }, diff })] })
     assert.deepEqual([one.request, one.details, one.choices], [request, diff || undefined, ['yes-once', 'no']], request)
