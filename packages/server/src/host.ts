@@ -14763,11 +14763,13 @@ export class Host {
         const now = marked(optionId) ?? option, came = brought.find(one => one.id === optionId)
         const judged = remembered && now ? this.#widening(came ? standingAt(now, came, value as OptionValue) : now, value as OptionValue, remembered) : 'notWider'
         if (judged === 'wider') continue
-        if (option?.currentValue === value) { placed.set(optionId, value as OptionValue); continue }
+        // Before the value it stands on is looked at: the model may have moved it to the kept one a moment ago.
         if (judged === 'unknown' && option) {
-          hold(optionId, value, kept(optionId, value), false, `This conversation was on ${kept(optionId, value) ?? named(option, value)} and ${agent} brought it back on ${named(option, option.currentValue)}.`)
+          const from = came ?? option
+          hold(optionId, value, kept(optionId, value), false, `This conversation was on ${kept(optionId, value) ?? named(option, value)} and ${agent} brought it back on ${named(from, from.currentValue)}.${option.currentValue === from.currentValue ? '' : ` It is on ${named(option, option.currentValue)} now.`}`)
           continue
         }
+        if (option?.currentValue === value) { placed.set(optionId, value as OptionValue); continue }
         const refusal = seatApprovalsRefusal(optionId, value as OptionValue, standing) ??
           (option ? refuseOptionValue(option, value as OptionValue) : 'The control is no longer available.')
         if (refusal) {

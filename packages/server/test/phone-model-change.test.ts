@@ -449,13 +449,13 @@ test('while the agent works, what a new model loosens is put back in that same t
 /** What the desk keeps of the chat for the next time it starts. */
 const kept = (root: string): Record<string, string> => JSON.parse(readFileSync(join(root, 'session-picks.json'), 'utf8')).entries[0].picks
 /** The app is quit and started again, and the agent brings the chat back on `back`. */
-const restarted = async (t: TestContext, before: Awaited<ReturnType<typeof desk>>, back: Values, stays = false) => {
+const restarted = async (t: TestContext, before: Awaited<ReturnType<typeof desk>>, back: Values, traits: Partial<ModelAgent> = {}) => {
   await before.host.dispose()
   const agent = new ModelAgent()
   agent.kind = before.agent.kind
   agent.plain = true
-  agent.stays = stays
   agent.back = back
+  Object.assign(agent, traits)
   agent.onSend = chat => chat.finish()
   const { host } = await hostWith(t, agent, before.root)
   const at = { runtime: runtimeId('tuned'), sessionId: before.chat.id }
@@ -571,7 +571,7 @@ test('a chat whose permission went away with its model holds the next message af
   const first = await desk(t)
   first.agent.held = new Promise(() => {})
   await assert.rejects(first.pick({ model: 'hung' }), /did not confirm/)
-  const second = await restarted(t, first, { model: 'bare' }, true)
+  const second = await restarted(t, first, { model: 'bare' }, { stays: true })
   for (let i = 0; i < 2; i++) await assert.rejects(second.send(), /may do more without asking since its model changed: it has no permission setting\./)
   assert.deepEqual(second.chat.sentOn, [])
 })
@@ -630,6 +630,24 @@ for (const eager of ['takes', true] as const) test(`an effort that is set again 
   if (eager === true) await assert.rejects(send(), /came back on Ask for everything and is on Never ask now/)
   else await send()
   assert.deepEqual(agent.chats[0]!.sentOn, eager === true ? [] : ['plain all'])
+})
+
+test('a permission nobody can compare is put to the person, also where the model of the chat has already moved it to what was kept', async t => {
+  const first = await ownChat(t, 'wide', 'never', 'unranked')
+  await first.send('Go on')
+  const second = await restarted(t, first, { model: 'plain', approvals: 'some' })
+  assert.equal(second.stands(), 'wide never')
+  await assert.rejects(second.send(), /^Error: This conversation was on Never ask and Fake Runtime brought it back on Agent decides\. It is on Never ask now\. Choose another, or send again to go on as it is\.$/)
+  assert.deepEqual(second.chat.sentOn, [])
+  await second.send()
+  assert.deepEqual(second.chat.sentOn, ['wide never'])
+  // Brought back on what was kept, whatever its model does then, it goes on without a question.
+  let last = second
+  for (const back of [{ model: 'plain', approvals: 'never' }, { model: 'wide', approvals: 'never' }]) {
+    last = await restarted(t, { ...first, ...last }, back)
+    await last.send()
+    assert.deepEqual(last.chat.sentOn, ['wide never'])
+  }
 })
 
 /** The desk stays open; the chat's handle goes, and its agent brings the chat back on `back`. */
