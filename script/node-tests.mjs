@@ -68,6 +68,8 @@ export const GROUPS = [
     // nightly carried past 120s. So is the file whose agents go away and are
     // waited for: two of its cases sit through all three waits, 40s each time,
     // and the Lead's wire file, where one case fills 4,096 kept receipts: 117s in CI.
+    // The last four are many short cases, each on a host and an agent process of its
+    // own: 93 to 114s in CI on a good day, and one of them past 120s on a slow one.
     patterns: [
       'packages/server/dist/test/flow-host-evidence-*.test.js',
       'packages/server/dist/test/flow-host-hand-back.test.js',
@@ -75,6 +77,10 @@ export const GROUPS = [
       'packages/cli/dist/test/e2e*.test.js',
       'packages/server/dist/test/lead-journal.test.js',
       'packages/server/dist/test/lead-methods.test.js',
+      'packages/server/dist/test/careful-start.test.js',
+      'packages/server/dist/test/consult.test.js',
+      'packages/server/dist/test/idle-runtime.test.js',
+      'packages/server/dist/test/job-notices.test.js',
     ],
     timeout: 600_000, node: 22,
   },
@@ -169,7 +175,7 @@ export const readSeconds = (root = ROOT) => {
  * much past five minutes of tests: Node 22 carries the unit and end-to-end
  * groups, Node 26 the Lead's, whose four end-to-end files each fill a job.
  */
-export const JOBS = { 22: 3, 26: 4 }
+export const JOBS = { 22: 5, 26: 4 }
 
 /** Files at once in a group's invocation: its own setting, else Node's default on a four-core runner. */
 const parallel = group => group.concurrency ?? 3
