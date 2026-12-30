@@ -109,6 +109,8 @@ class ModelAgent extends FakeRuntime {
   stays = false
   /** It says yes to another model before it is on it, and starts that one on its own effort. */
   tardy = false
+  /** An effort none of its models has any more. */
+  lost = ''
   /** It says yes to another effort and stays on the one it has. */
   dull = false
   /** It says yes to another permission and stays on the one it has. */
@@ -130,7 +132,7 @@ class ModelAgent extends FakeRuntime {
     return this.first ? [...all].sort((a, b) => Number(b.id === 'approvals') - Number(a.id === 'approvals')) : all
   }
   private lists(values: Values): readonly ConfigOption[] {
-    const model = String(values['model']), levels = LEVELS[model]
+    const model = String(values['model']), levels = this.lost ? LEVELS[model]?.filter(level => level !== this.lost) : LEVELS[model]
     return [
       { id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: model, choices: [
         ...this.models.map(one => ({ value: one.id, label: one.displayName, ...(one.description ? { description: one.description } : {}) })), ...this.extra.map(value => ({ value, label: title(value) })),
@@ -918,6 +920,16 @@ for (const [effort, model, back] of [['xhigh', 'plain', { model: 'other' }], ['l
     assert.deepEqual([second.chat.sentOn, second.chat.values['effort']], [[`${model} some`], effort])
   })
 }
+
+test('an agent that is on the model of the chat a moment later, which no longer has its effort, leaves nothing to ask', async t => {
+  const first = await ownChat(t, 'plain')
+  await first.choose('effort', 'xhigh')
+  await first.send('Go on')
+  const second = await restarted(t, first, { model: 'other' }, { tardy: true, lost: 'xhigh' })
+  await until(() => second.stands() === 'plain some')
+  await second.send()
+  assert.deepEqual([second.chat.sentOn, second.chat.values['effort']], [['plain some'], 'medium'])
+})
 
 /** The desk stays open; the chat's handle goes, and its agent brings the chat back on `back`. */
 const reopened = async (t: TestContext, approvals: string, back: Values, unmoved: boolean, kind?: ModelAgent['kind']) => {

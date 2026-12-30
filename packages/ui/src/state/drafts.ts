@@ -202,7 +202,8 @@ export class Drafts {
    * nothing, then what it was told since. Written before the desk is told, so an answer that never comes, or a reload,
    * leaves nothing out.
    */
-  readonly #known = new Map<string, readonly string[]>()
+  readonly #known = new Map<string, readonly { readonly print: string; readonly telling?: number }[]>()
+  #tellings = 0
   /** The boxes somebody wrote in since the desk was last told: only that replaces words this window never knew. */
   readonly #typed = new Set<string>()
   /** The boxes this window's own storage had: a reload, which knows them better than the desk. */
@@ -281,29 +282,28 @@ export class Drafts {
   #readKnown(): void {
     try {
       const known = JSON.parse(this.#storage?.getItem(KNOWN_KEY) ?? 'null') as Record<string, unknown> | null
-      for (const [key, prints] of Object.entries(known ?? {})) if (this.#mirrored.has(key as SessionKey) && Array.isArray(prints)) this.#known.set(key, prints.map(String))
+      for (const [key, prints] of Object.entries(known ?? {})) if (this.#mirrored.has(key as SessionKey) && Array.isArray(prints)) this.#known.set(key, prints.map((print) => ({ print: String(print) })))
     } catch { /* Nothing is known: the desk's own words stand until somebody writes here. */ }
   }
 
-  #knows(key: string, prints: readonly string[]): void {
-    this.#known.set(key, prints)
-    try { this.#storage?.setItem(KNOWN_KEY, JSON.stringify(Object.fromEntries(this.#known))) } catch { /* As above, after a reload. */ }
+  #knows(key: string, known: readonly { readonly print: string; readonly telling?: number }[]): void {
+    this.#known.set(key, known)
+    try { this.#storage?.setItem(KNOWN_KEY, JSON.stringify(Object.fromEntries([...this.#known].map(([name, each]) => [name, each.map((one) => one.print)])))) } catch { /* As above, after a reload. */ }
   }
 
   /**
-   * The desk answered: it holds this, or nothing of this window's. What it was told before no longer counts, the same
-   * words of an earlier time included. Where they are on their way once more, what is between is let go too soon,
-   * which only makes the desk refuse.
+   * The desk answered one telling: it holds this, or nothing of this window's, and what it was told before no longer
+   * counts. By its number and not its words: the same ones can be on their way more than once. One that is not there
+   * was read over by `connect`, which knows better.
    */
-  #confirmed(key: string, print: string, holds: boolean): void {
-    const known = this.#known.get(key) ?? []
-    this.#knows(key, [holds ? print : '', ...known.slice(known.lastIndexOf(print) + 1)])
+  #confirmed(key: string, telling: number, print: string): void {
+    const known = this.#known.get(key) ?? [], at = known.findIndex((one) => one.telling === telling)
+    if (at >= 0) this.#knows(key, [{ print }, ...known.slice(at + 1)])
   }
 
   /** It was refused, or never went out. */
-  #neverHad(key: string, print: string): void {
-    const known = this.#known.get(key) ?? [], last = known.lastIndexOf(print)
-    this.#knows(key, known.filter((_, at) => at !== last))
+  #neverHad(key: string, telling: number): void {
+    this.#knows(key, (this.#known.get(key) ?? []).filter((one) => one.telling !== telling))
   }
 
   #serialized(): Record<string, StoredDrafts> {
@@ -363,7 +363,7 @@ export class Drafts {
       const key = name as SessionKey, text = unsentText(draft), adopts = this.#adopted === 0 && !this.#mirrored.has(key) && !this.#forgotten.has(key)
       if (this.#adopted > 0 && !before?.has(name) && !this.#entries.has(key)) continue
       told.set(name, text)
-      if (adopts || (own[name] && unsentText(own[name]) === text)) this.#knows(name, [unsentPrint(text)])
+      if (adopts || (own[name] && unsentText(own[name]) === text)) this.#knows(name, [{ print: unsentPrint(text) }])
       if (!adopts) continue
       const stored = parseStored(draft, () => ++this.#nextId)
       if (!stored) continue
@@ -394,17 +394,17 @@ export class Drafts {
       if (text === before) continue
       const hold = (value: string | undefined): void => { if (value === undefined) told.delete(key); else told.set(key, value) }
       hold(text)
-      const print = text === undefined ? '' : unsentPrint(text), over = this.#known.get(key) ?? ['']
-      this.#knows(key, [...over, print])
-      desk.keep(key, draft ? { ...draft } : null, again, over).then(
+      const print = text === undefined ? '' : unsentPrint(text), known = this.#known.get(key) ?? [{ print: '' }], telling = ++this.#tellings
+      this.#knows(key, [...known, { print, telling }])
+      desk.keep(key, draft ? { ...draft } : null, again, known.map((one) => one.print)).then(
         (kept) => {
-          if (kept === 'gone' && draft) this.#neverHad(key, print)
-          else this.#confirmed(key, print, kept === true && draft !== undefined)
+          if (kept === 'gone' && draft) this.#neverHad(key, telling)
+          else this.#confirmed(key, telling, kept === true ? print : '')
           if (kept === false) this.#onTooLong?.()
         },
         (error: { unanswered?: true } | null) => {
           if (told.get(key) === text) hold(before)
-          if (!error?.unanswered) this.#neverHad(key, print)
+          if (!error?.unanswered) this.#neverHad(key, telling)
         },
       )
     }

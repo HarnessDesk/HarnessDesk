@@ -266,6 +266,27 @@ it('words put back to what they were after an answer was lost leave what another
   expect(desk.get(one)).toMatchObject({ live: { text: 'go now' } })
 })
 
+it('the same words told twice, with others between, leave what another window wrote before the last answer came', async () => {
+  const store = await open(), answers: (() => void)[] = [], request = store.transport.request
+  store.transport.request = (async (...asked: Parameters<typeof request>) => {
+    const answer = await request.apply(store.transport, asked)
+    if (asked[0] === 'app/unsent/keep') await new Promise<void>(go => answers.push(go))
+    return answer
+  }) as never
+  for (const text of ['go', 'go now', 'go later', 'go']) {
+    store.drafts.setLive(one, { text, attachments: [] })
+    await settle(300)
+  }
+  expect(answers).toHaveLength(4)
+  for (const answered of answers.slice(0, 3)) { answered(); await settle() }
+  const other = await open()
+  other.drafts.setLive(one, { text: 'go now', attachments: [] })
+  await settle(300)
+  store.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  expect(desk.get(one)).toMatchObject({ live: { text: 'go now' } })
+})
+
 it('a message sent beside one under Restore is gone from the desk, whatever number another window gave that one', async () => {
   const store = await open(), refused = (text: string) => store.drafts.addRecoverable(one, { text, attachments: [], detail: 'The agent refused it.' })
   store.drafts.removeRecoverable(one, refused('an earlier one')!.id)
