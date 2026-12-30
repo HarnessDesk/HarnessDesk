@@ -2527,6 +2527,15 @@ The files are compared a piece at a time, because Node reads none of more than
 2 GiB at once. What a filter prints on the side, or that it is missing, is no answer
 to the question and does not take its place.
 
+Bring it back has carried only that id. An `.env` or a database that came after the
+question went with the folder, and so did the wrong branch come home when somebody had
+switched it. Its press now also carries what the dialog said (`shownAt` in
+`worktree-contents.ts`): the branch, its commit, and what Git ignores there, by name.
+Names and not contents, because a file that was named goes whatever is in it by then, and a
+program still at work in the folder would make it ask for ever. In folders Git ignores whole,
+only settings, keys and databases count, except in `node_modules`. After the switch it is
+looked at once more, and something new keeps the worktree.
+
 **The rule:** a refusal says what a person can do about it, and a yes covers what
 it named and nothing that came later.
 

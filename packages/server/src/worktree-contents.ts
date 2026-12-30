@@ -154,6 +154,26 @@ const keyOf = async (git: CheckoutReader, contents: WorktreeContents, inside: re
   return createHash('sha256').update(JSON.stringify([head, staged, contents.output, [...facts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)])).digest('hex')
 }
 
+/**
+ * What the question before a worktree is brought back tells of: its branch and
+ * commit, and by name what Git ignores there, with the settings, keys and
+ * databases in those folders. What is in a file does not count, since it was
+ * said that the file goes. `id` stands for all of it.
+ */
+export interface Shown { readonly branch: string | null; readonly ignored: readonly string[]; readonly id: string }
+export const shownAt = (at: Checkout): Promise<Shown> => readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, async git => {
+  // The listing compares no file, so no filter has a word in it, and it is quick.
+  const [head, commit, listed] = await Promise.all([readFile(join(git.gitDir, 'HEAD'), 'utf8'), git.run(['rev-parse', '--revs-only', 'HEAD']),
+    git.run(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'])])
+  const entries = listed.split('\0').filter(Boolean)
+  const inside = await worstWithin(git.root, entries.filter(path => path.endsWith('/') && basename(path) !== 'node_modules'), read => read()).catch(() => [])
+  // A database in use makes files beside it and takes them away again.
+  const ignored = [...new Set([...entries, ...inside].map(path => path.replace(/-(?:wal|shm|journal)$/i, '')))].sort()
+    .filter((path, at, all) => !(path.endsWith('/') && all[at + 1]?.startsWith(path)))
+  const branch = /^ref: refs\/heads\/(.+)$/m.exec(head)?.[1] ?? null
+  return { branch, ignored, id: createHash('sha256').update(JSON.stringify([branch, commit.trim(), ignored])).digest('hex').slice(0, 32) }
+})
+
 /** What Git leaves in an entry whose checkout it did not finish. Anything else came from work in it. */
 const UNFINISHED = new Set(['HEAD', 'ORIG_HEAD', 'commondir', 'gitdir', 'locked', 'index', 'index.lock', 'logs', 'refs', 'info', 'config.worktree', 'harnessdesk', 'harnessdesk-written'])
 
