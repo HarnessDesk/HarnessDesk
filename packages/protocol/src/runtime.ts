@@ -1565,8 +1565,9 @@ export interface AgentRuntime {
   resumeSession(id: SessionId, options?: Partial<SessionOptions>): Promise<AgentSession>
   /**
    * What this conversation's agent was told to allow from then on has ended: the next open has to be a new session of
-   * it, or be refused, and never one the agent still holds from before. For an agent whose close does not end a session
-   * at once; one whose close does needs none of this.
+   * it, or be refused, and never one the agent still holds from before. An open that has to wait for that says so
+   * (`endingEarlier` in the status). For an agent whose close does not end a session at once; one whose close does needs
+   * none of this.
    */
   openAfresh?(id: SessionId): void
   /** Exact per-session owner generation for an attempt. Must not be reused after the owning generation dies. */

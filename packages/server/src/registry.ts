@@ -504,6 +504,8 @@ export class SessionRegistry {
     const existing = this.#records.get(sessionKey(session.runtime, session.id))
     if (existing) {
       const previous = existing.session
+      // A read says how the agent keeps it, not that its earlier session is still ending: only the agent takes that back.
+      if (previous.status.type === 'idle' && previous.status.endingEarlier && session.status.type === 'idle' && !live) session = { ...session, status: previous.status }
       existing.session = this.#laid(
         existing,
         mergeRead(existing.session, this.#settle(existing, session), (turn) => existing.watched.has(turn.id)),

@@ -62,7 +62,7 @@ import { createRoot } from 'react-dom/client'
 import { GUIDES_MODES, useGuides, useGuidesMode } from '../design/explorer/guides'
 import { requestedSteps, runSceneSteps } from './scene-steps'
 
-import { runtimeId, sessionId, sessionKey, type RuntimeId, type Worktree, type WorktreeChanges } from '@harnessdesk/protocol'
+import { itemId, runtimeId, sessionId, sessionKey, turnId, type RuntimeId, type Session, type Worktree, type WorktreeChanges } from '@harnessdesk/protocol'
 
 import { BringHome } from '../components/BringHome'
 import { Conversation } from '../components/Conversation'
@@ -251,6 +251,20 @@ const writingWorktreeStore = SHOW_EMPTY ? previewStore({
   ...emptyConversationStore.getSnapshot(),
   firstSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add a dark mode toggle to the settings page.', writingWorktree: true }]]),
 }) : store
+/* A message to a conversation whose folder was replaced, while its agent ends the session from before; then a moment after. */
+const waitingSendStore = (ending: boolean) => SHOW_EMPTY ? previewStore({
+  ...emptyConversationStore.getSnapshot(),
+  sessions: new Map([[PREVIEW_EMPTY_SESSION_KEY, {
+    ...emptyConversationStore.getSnapshot().sessions.get(PREVIEW_EMPTY_SESSION_KEY)!,
+    status: { type: 'idle', ...(ending ? { endingEarlier: true } : {}) },
+    turns: [{ id: turnId('before'), status: 'completed', startedAt: 1, completedAt: 2, items: [
+      { type: 'userMessage', id: itemId('before-asked'), content: [{ type: 'text', text: 'Which page shows the opening hours?' }] },
+      { type: 'assistantMessage', id: itemId('before-said'), text: 'The contact page, above the map.' },
+    ] }],
+  } as unknown as Session]]),
+  waitingSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add the hours for the holidays there.', after: new Set(['before']) }]]),
+}) : store
+const waitingEarlierStore = waitingSendStore(true), waitedEarlierStore = waitingSendStore(false)
 /* A test run's hundreds of refused pushes into throwaway repositories, as one
    line, and the one refused in the project itself on a line of its own. */
 const deskNote = (id: string, command: string, fold?: string) => ({ id, type: 'notice', kind: 'git:steering', ...(fold ? { fold } : {}),
@@ -1102,6 +1116,50 @@ const PreviewContent = () => {
               <PaneProvider
                 scope={{
                   paneId: 'preview-starting-worktree' as never,
+                  view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
+                  sessionKey: PREVIEW_EMPTY_SESSION_KEY,
+                }}
+              >
+                <ConversationFrame><Conversation
+                  onChooseProject={() => {}}
+                  onSignIn={() => {}}
+                  onOpenUsage={() => {}}
+                  onOpenRuntimes={() => {}}
+                /></ConversationFrame>
+              </PaneProvider>
+            </StoreProvider>
+          </div>
+        </Frame>
+      )}
+      {SHOW_EMPTY && (
+        <Frame id="conversation-waiting-earlier" title="Conversation — waits for its agent’s earlier session">
+          <div className="h-[560px]">
+            <StoreProvider store={waitingEarlierStore}>
+              <PaneProvider
+                scope={{
+                  paneId: 'preview-waiting-earlier' as never,
+                  view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
+                  sessionKey: PREVIEW_EMPTY_SESSION_KEY,
+                }}
+              >
+                <ConversationFrame><Conversation
+                  onChooseProject={() => {}}
+                  onSignIn={() => {}}
+                  onOpenUsage={() => {}}
+                  onOpenRuntimes={() => {}}
+                /></ConversationFrame>
+              </PaneProvider>
+            </StoreProvider>
+          </div>
+        </Frame>
+      )}
+      {SHOW_EMPTY && (
+        <Frame id="conversation-waited-earlier" title="Conversation — a moment after">
+          <div className="h-[560px]">
+            <StoreProvider store={waitedEarlierStore}>
+              <PaneProvider
+                scope={{
+                  paneId: 'preview-waited-earlier' as never,
                   view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
                   sessionKey: PREVIEW_EMPTY_SESSION_KEY,
                 }}

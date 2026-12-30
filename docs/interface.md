@@ -3516,10 +3516,14 @@ other way of opening it does this. What they had been allowed to do stays with
 the folder before: an *Always*, a conversation's own *Allow*, other folders a
 limit let them write under it, and replies still queued, which wait for you.
 Where the agent holds on to the session it was told *Always* in, the first reply
-waits for it to end, about a minute, or says to try again. A
-turn from before reads as it did and offers no Undo or Review. A Team's and a
-seat's conversations, one with a worktree of its own and one that is working
-stay as they were.
+waits for it to end, about a minute, or says to try again. The message stands in
+the conversation as sent from the first moment, over **Waiting for <agent> to end
+its session from before the folder changed. Your message goes then, within about
+a minute.**, with nothing turning; then **Starting the session…** until the turn
+begins. What you type meanwhile queues behind it, and quitting then keeps it there
+for you to send. A turn from before reads as it did and offers no Undo or Review.
+A Team's and a seat's conversations, one with a worktree of its own and one that
+is working stay as they were.
 
 Before a reply goes in — sent, queued, added to a running turn,
 sent from a phone or a task the command line continues — the desk reads the

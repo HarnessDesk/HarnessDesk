@@ -702,6 +702,13 @@ export interface AppSnapshot {
    */
   readonly firstSends: ReadonlyMap<SessionKey, FirstSend>
   /**
+   * A message to a conversation whose agent is still ending the session from
+   * before its folder was replaced (`endingEarlier`), by conversation. That
+   * takes up to a minute; the message is shown as sent meanwhile, until it is
+   * on the transcript. `after` is the turns that were there when it was sent.
+   */
+  readonly waitingSends: ReadonlyMap<SessionKey, FirstSend & { readonly after: ReadonlySet<string> }>
+  /**
    * Which draft each pane holds, by pane id. A pane gets a new id whenever a
    * fresh draft is shown in it — "New session", closing its conversation, a
    * folder switch — so a send still making an earlier draft's conversation
@@ -1265,6 +1272,7 @@ const EMPTY: AppSnapshot = {
   raceStart: null,
   draftsStarting: new Map(),
   firstSends: new Map(),
+  waitingSends: new Map(),
   draftIds: new Map(),
   draftContextPicker: null,
   boardEvidence: new Map(),

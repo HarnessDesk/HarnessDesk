@@ -314,6 +314,11 @@ export type SessionStatus =
        * an ACP agent's delegation list); absent means none is known to run.
        */
       readonly subagentsRunning?: boolean
+      /**
+       * It is being opened again after its folder was replaced, and its agent has not ended the session from before:
+       * until it has, a message waits, since what that session was told to allow must not carry on. Absent otherwise.
+       */
+      readonly endingEarlier?: boolean
     }
   | { readonly type: 'active' }
   | { readonly type: 'error'; readonly message?: string }
