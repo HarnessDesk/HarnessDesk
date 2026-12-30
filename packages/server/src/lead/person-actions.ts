@@ -71,10 +71,12 @@ export class LeadPersonActions {
         // An agent can ask to run a command as a permission. Without its line or its folder nobody can say yes to it.
         const runs = approval.type === 'command' || approval.type === 'permission' && approval.asks === 'command' ? approval : undefined
         const content = runs ? `Command: ${runs.command}\nWorking folder: ${runs.cwd}${runs.type === 'command' && runs.kind === 'stdin' ? `\nInput: ${runs.input ?? ''}` : ''}` : rawDiff
-        // What a tool is given stands under its sentence, as on a phone. A part that cannot be said leaves only No.
-        const inputs = approval.type === 'permission' && approval.asks === undefined && approval.facts?.length ? inputsWhole(approval.facts, record.session.cwd, homedir(), text => leadContainsSecret([text])) : undefined
+        // What a tool is given stands under its sentence, as on a phone. A part that cannot be said leaves only No, and so
+        // does a change to a file, whose lines are not on this card.
+        const changesFile = approval.type === 'permission' && (!!approval.changes?.length || !!approval.facts?.some(fact => /^File(?: \d+)?$/.test(fact.label)))
+        const inputs = approval.type === 'permission' && approval.asks === undefined && !changesFile && approval.facts?.length ? inputsWhole(approval.facts, record.session.cwd, homedir(), text => leadContainsSecret([text])) : undefined
         const details = [content, inputs ?? undefined, scope].filter(value => value !== undefined && value !== '').join('\n') || undefined
-        const whole = !approval.unsaid && !(approval.type === 'fileChange' && approval.changes.some(changeUnsaid)) && (!runs || !!runs.command?.trim() && !!runs.cwd) && (approval.type === 'command' || rawDiff !== undefined || approval.type === 'permission' && !approval.filesystem?.length && !approval.network?.length && (!approval.facts?.length || !!inputs)) &&
+        const whole = !approval.unsaid && !(approval.type === 'fileChange' && approval.changes.some(changeUnsaid)) && (!runs || !!runs.command?.trim() && !!runs.cwd) && (approval.type === 'command' || rawDiff !== undefined || approval.type === 'permission' && !approval.filesystem?.length && !approval.network?.length && !changesFile && (!approval.facts?.length || !!inputs)) &&
           (!details || details.length <= LEAD_APPROVAL_DETAIL_CHARS)
         if (key) request = raw
         let safe = whole && request === raw && request.length <= 240 && !leadContainsSecret([raw, details ?? '']) &&

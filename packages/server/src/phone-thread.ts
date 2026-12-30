@@ -932,7 +932,7 @@ const givesName = (name: string): boolean => phoneSecretName(name) || INPUT_SECR
 /** The names an object or a list gives its parts: as keys, or as `{"name":"API_KEY","value":"…"}`. */
 const keysIn = (value: string): string[] => /^\s*[[{]/.test(value) ? [...value.matchAll(/"((?:[^"\\]|\\.)*)"\s*:(?!\s*(?:null|true|false|"")\s*[,}])/g), ...(/"value"\s*:/.test(value) ? value.matchAll(/"(?:name|key|header)"\s*:\s*"((?:[^"\\]|\\.)*)"/g) : [])].map(part => part[1]!) : []
 /** What a line gives a name to, on it or on the next: `PIN: 481516`, `- cookie=…`. */
-const LINE_NAME = /^[^\w\n]*(?:export )?([A-Za-z_][\w .-]{0,40}?)["'`*]*[^\S\n]*[:=](?![^\S\n]*(?:null|true|false|""|'')[^\S\n]*,?[^\S\n]*$)\s*\S/gm
+const LINE_NAME = /^[^\w\n]*(?:export )?([A-Za-z_][\w .-]{0,40}?)["'`*]*[^\S\n]*[:=](?![^\S\n]*(?:null|true|false|""|'')[^\S\n]*,?[^\S\n]*$)(?=\s*\S)/gm
 /** Whether an input, a part of one or a line of several is given under a secret's name. */
 const givesSecret = (label: string, value: string): boolean => {
   const lines = value.replace(/\\[nrt]/g, '\n')
@@ -948,6 +948,14 @@ const factLine = (label: string, given: string, cwd: string | null | undefined, 
   const secret = [/\\[nrt]/g, /\s+|\\[nrt]/g].some((breaks, at) => !commandForApproval(under(value.replace(breaks, at ? ' ' : '\n')), null, null, hasSecret).whole)
   return givesSecret(label, value) || (secret && (one.whole || /[\n\t\\]/.test(value))) ? { line: under(shownCommand({ text: '', whole: false })), whole: false } : one
 }
+
+/**
+ * What is screened of a fact, and how much of its line is shown. One the desk's card cuts is read past the cut, so a
+ * secret that lies across it is found, and shown as far as there. In an object or a list a name can come after its value.
+ */
+const pastCut = ({ label, value, full }: { readonly label: string; readonly value: string; readonly full?: string }): { readonly value: string; readonly most: number } =>
+  full && value.endsWith('…') ? { value: full.trimStart().slice(0, /^\s*[[{]/.test(full) ? 16 * CUT_READ : CUT_READ), most: label === 'Command' ? value.length : `${label}: ${value}`.length } : { value, most: Infinity }
+const upTo = (line: string, most: number): string => line.length > most ? `${line.slice(0, most - 1)}…` : line
 
 /** What a tool is given, a line for each input as a phone reads it, for the Lead's card. Null where a part of it is cut, hidden or left out. */
 export const inputsWhole = (facts: NonNullable<Extract<Approval, { type: 'permission' }>['facts']>, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): string | null => {
@@ -967,7 +975,7 @@ const onlyReads = ({ summary, asks, filesystem, network, networkAccess, extraGra
 const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): { readonly text: string; readonly whole: boolean } => {
   const { summary, facts = [], filesystem = [], network = [] } = approval
   const beside: { readonly label: string; readonly value: string; readonly cut: boolean; readonly most?: number }[] = [
-    ...facts.filter(fact => fact.label !== 'Command' && !isLeftOut(fact)).map(({ label, value, full }) => ({ label, value, cut: full !== undefined, ...(full && value.endsWith('…') ? { value: full.slice(0, CUT_READ), most: `${label}: ${value}`.length } : {}) })),
+    ...facts.filter(fact => fact.label !== 'Command' && !isLeftOut(fact)).map(fact => ({ label: fact.label, cut: fact.full !== undefined, ...pastCut(fact) })),
     // A place with no word of what may be done there is named, and decided on the desk.
     ...filesystem.map(value => ({ value, use: placeUseSaid(approval, value) })).map(({ value, use }) => ({ label: use ? `${use[0]!.toUpperCase()}${use.slice(1)}` : 'Filesystem', value, cut: !use })),
     ...network.map(value => ({ label: value === 'Network access' ? '' : 'Network', value, cut: false })),
@@ -977,13 +985,12 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
     // An empty one has no value to hide, whatever its name.
     const nothing = NOTHING.test(value), one = nothing ? namedLine(label, cwd, home, hasSecret) : factLine(label, value, cwd, home, hasSecret)
     if (nothing) return { line: `${one.line}: ${value}`, whole: one.whole }
-    return { line: one.line.length > most ? `${one.line.slice(0, most - 1)}…` : one.line, whole: one.whole && !cut && value.trim() !== '' }
+    return { line: upTo(one.line, most), whole: one.whole && !cut && value.trim() !== '' }
   }), ...facts.filter(isLeftOut).map(({ label, value }) => ({ line: `${label}: ${value}`, whole: false }))]
   // A command among the facts is a command like any other: screened for secrets, and all of it on the card.
-  // One the desk's card cuts is read past the cut too, and shown as far as there.
-  const commands = facts.filter(fact => fact.label === 'Command').map(({ value, full }) => {
-    const cut = full !== undefined && value.endsWith('…'), view = commandToApprove(cut ? full.slice(0, CUT_READ) : value, cwd, home, hasSecret), line = shownCommand(view)
-    return { line: cut && line.length > value.length ? `${line.slice(0, value.length - 1)}…` : line, whole: view.whole && full === undefined }
+  const commands = facts.filter(fact => fact.label === 'Command').map(fact => {
+    const { value, most } = pastCut(fact), view = commandToApprove(value, cwd, home, hasSecret)
+    return { line: upTo(shownCommand(view), most), whole: view.whole && fact.full === undefined }
   })
   const all = [...said, ...commands, ...(approval.options.some(option => option.intent === 'approve' && option.lasts === 'turn') ? [{ line: 'Until this turn ends', whole: true }] : [])]
   // One word is what kind of request it is ("Read"), and nothing of what.
@@ -1082,8 +1089,8 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     // What it asks for beside the change is said under it: a command is screened as any command is.
     const beside = (approval.facts ?? []).filter(fact => !namesChangedFile(fact, approval.changes!)).map(fact => {
       if (fact.label !== 'Command') {
-        const one = factLine(fact.label, fact.value, cwd, context.home, hasSecret), whole = one.whole && fact.full === undefined
-        return { line: whole || /[Rr]eview it on the desk/.test(one.line) ? one.line : `${one.line}\n${CUT_SHORT}`, whole }
+        const { value, most } = pastCut(fact), one = factLine(fact.label, value, cwd, context.home, hasSecret), whole = one.whole && fact.full === undefined
+        return { line: whole || /[Rr]eview it on the desk/.test(one.line) ? one.line : `${upTo(one.line, most)}\n${CUT_SHORT}`, whole }
       }
       const view = commandToApprove(fact.full ?? fact.value, cwd, context.home, hasSecret)
       return { line: `Command: ${shownCommand(view)}`, whole: view.whole }

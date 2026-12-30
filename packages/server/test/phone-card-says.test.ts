@@ -298,7 +298,7 @@ test('a secret on any line of a value is not shown', () => {
     'A=1\nDB_PASSWORD=kite-blue', 'name: x\npassword: kite-blue', 'name: x\npassword:\n  kite-blue', JSON.stringify({ a: 1, password: 'kite-blue' }, null, 2), JSON.stringify({ a: 1, password : 'kite-blue' }, null, 2).replace('":', '" :'),
     JSON.stringify({ body: 'A=1\nDB_PASSWORD=kite-blue' }), 'First\nsk-abcdefghijklmnop', 'Authorization: Bearer\n kite-blue-kite-blue',
     // Under a name of an input's own, on a line of its own.
-    'First\nPIN: kite-blue', 'pwd: kite-blue\nSecond', 'First\n- cookie=kite-blue; a=b\nSecond', 'First\n"passcode" : "kite-blue"', 'First\nsessionCookie:\n  kite-blue', JSON.stringify({ body: 'First\nPIN: kite-blue' }), 'First\r\n  export JWT=kite-blue',
+    'First\nPIN: kite-blue', 'Notes:\nPIN: kite-blue', 'Notes:\n\n  pwd: kite-blue', 'pwd: kite-blue\nSecond', 'First\n- cookie=kite-blue; a=b\nSecond', 'First\n"passcode" : "kite-blue"', 'First\nsessionCookie:\n  kite-blue', JSON.stringify({ body: 'First\nPIN: kite-blue' }), 'First\r\n  export JWT=kite-blue',
   ]) for (const facts of [[{ label: 'Body', value }], [{ label: 'Body', value: `${value.slice(0, 500)}…`, full: `${value}\n${'word '.repeat(120)}` }]]) {
     const one = card({ type: 'permission', summary: 'Save an issue', facts, options: [allow, deny] })
     atDesk(one, JSON.stringify(facts))
@@ -326,6 +326,18 @@ test('a secret under a name is hidden in a tool’s command, and in a value with
   for (const text of [`${'echo word '.repeat(49)}${key} ${'word '.repeat(60)}`, `${'echo word '.repeat(48)}TOKEN=kite-blue-orbit-${'moon-'.repeat(40)}`]) {
     atDesk(long(text), text)
     assert.doesNotMatch(long(text).turn.command, /ghp_|aB3d|kite/, text)
+  }
+  // Also with spaces before it, beside a change to a file, and where the name of a value comes after it.
+  const cut = (label: string, value: string, full: string) => ({ label, value: `${value.slice(0, 500)}…`, full }), note = `${' '.repeat(8)}${'word '.repeat(96)}${key}`
+  const late = JSON.stringify([{ value: 'kite-blue', description: 'word '.repeat(410), name: 'API_KEY' }])
+  for (const [name, one] of [
+    ['spaces before a command', tool([cut('Command', `echo ${key}`, `${' '.repeat(1985)}echo ${key}${' word'.repeat(200)}`)])],
+    ['a note beside a change', tool([{ label: 'File', value: `${CWD}/src/a.ts` }, cut('Note', note, `${note} ${'word '.repeat(60)}`)], { changes: [edit(`${CWD}/src/a.ts`)] })],
+    ['a name after its value, in a command', tool([cut('Command', late, late)])],
+    ['a name after its value', tool([cut('Env', late, late)])],
+  ] as const) {
+    atDesk(one, name)
+    assert.doesNotMatch(one.turn.command, /ghp_|aB3d|kite/, name)
   }
   const plain = long('echo word '.repeat(300))
   atDesk(plain, 'a long command')
