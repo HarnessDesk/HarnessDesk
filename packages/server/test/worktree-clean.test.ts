@@ -82,7 +82,7 @@ const stripped = async (t: T, files: Readonly<Record<string, string>> = {}, pers
     History: history(path),
     'History, own': history(own),
     'Bring back': { look: () => worktreeMethods['worktree/changes'](ctx, { path }),
-      go: (_expect?: string, partlyInGit?: string) => worktreeMethods['worktree/bringHome'](ctx, { path, ...(partlyInGit ? { partlyInGit } : {}) }) },
+      go: (expect?: string, partlyInGit?: string) => worktreeMethods['worktree/bringHome'](ctx, { path, ...(expect ? { expect } : {}), ...(partlyInGit ? { partlyInGit } : {}) }) },
   }
   // Until it is added again, Git calls a file whose size changed modified, though it would commit nothing of it.
   const save = (next: Readonly<Record<string, string>>): void => { put(path, next); git(path, 'add', '-A') }
@@ -101,7 +101,8 @@ for (const way of ['Remove', 'History', 'Bring back'] as const) test(`${way}: a 
   await assert.rejects(go(held.stateId), NOT_ALL('run.ipynb'))
   // Another one has come since, and then the same one with other results.
   commit({ 'more.ipynb': 'code too\nOUTPUT: a second run\n' })
-  await assert.rejects(go(held.stateId, held.partlyInGit!.id), NOT_ALL('more.ipynb', 'run.ipynb'))
+  if (way === 'Bring back') await assert.rejects(go(held.stateId, held.partlyInGit!.id), /changed, so nothing moved/)
+  await assert.rejects(go(way === 'Bring back' ? undefined : held.stateId, held.partlyInGit!.id), NOT_ALL('more.ipynb', 'run.ipynb'))
   save({ 'more.ipynb': 'code too\nOUTPUT:\n' })
   const again = await look() as typeof held
   assert.deepEqual(again.partlyInGit?.files, ['run.ipynb'])
@@ -111,6 +112,60 @@ for (const way of ['Remove', 'History', 'Bring back'] as const) test(`${way}: a 
   const last = await look() as typeof held
   await go(last.stateId, last.partlyInGit!.id)
   assert.equal(existsSync(path), false)
+})
+
+/** The same worktree with every file whole in Git, an `.env` and a folder that Git ignores, and the question of Bring it back read. */
+const asked = async (t: T) => {
+  const fixed = await stripped(t, { '.gitignore': 'dist\n.env*\ndata/\nlocal/\n' }), { look, go } = fixed.ways['Bring back']
+  fixed.save({ 'run.ipynb': 'better code\nOUTPUT:\n' })
+  put(fixed.path, { '.env': 'TOKEN=one\n', 'data/cache.txt': 'one\n' })
+  const held = await look() as Held
+  return { ...fixed, look, press: () => go(held.stateId), go }
+}
+const SINCE: Readonly<Record<string, (at: Awaited<ReturnType<typeof asked>>) => unknown>> = {
+  'an ignored file': ({ path }) => put(path, { '.env.local': 'TOKEN=mine\n' }),
+  'an ignored folder': ({ path }) => put(path, { 'local/notes.txt': 'mine\n' }),
+  'a database in a folder that was named': ({ path }) => put(path, { 'data/deep/app.sqlite': 'rows\n' }),
+  'another branch': ({ path }) => git(path, 'switch', '-qc', 'other'),
+  'another commit': ({ commit }) => commit({ 'tracked.txt': 'more\n' }),
+}
+for (const [what, since] of Object.entries(SINCE)) test(`Bring it back, with ${what} since the question: nothing moves, and it asks again`, async t => {
+  const at = await asked(t), { repo, path, press, look, go } = at
+  since(at)
+  const now = git(path, 'branch', '--show-current')
+  await assert.rejects(press(), (error: Error & { wireCode?: string }) => error.wireCode === 'worktreeChanged' && /The worktree changed, so nothing moved\./.test(error.message))
+  assert.equal(git(repo, 'branch', '--show-current'), 'main')
+  assert.equal(git(path, 'branch', '--show-current'), now)
+  assert.equal(readFileSync(join(path, '.env'), 'utf8'), 'TOKEN=one\n')
+  const again = await look() as Held & { readonly branch?: string }
+  assert.equal(again.branch, now, 'the question names the branch it is on now')
+  assert.equal((await go(again.stateId)).branch, now)
+  assert.equal(existsSync(path), false)
+})
+
+test('Bring it back asks only once while what was named is written to, and packages and a database in use change', async t => {
+  const { path, press } = await asked(t)
+  put(path, { '.env': 'TOKEN=two\n', 'data/cache.txt': 'two\n', 'data/next.txt': 'new\n' })
+  await press()
+  assert.equal(existsSync(path), false)
+  const other = await stripped(t, { '.gitignore': '*.db*\nnode_modules\n' }), { look, go } = other.ways['Bring back']
+  other.save({ 'run.ipynb': 'better code\nOUTPUT:\n' })
+  put(other.path, { 'app.db': 'rows\n', 'app.db-journal': 'row\n', 'node_modules/one/index.js': '' })
+  const held = await look() as Held
+  rmSync(join(other.path, 'app.db-journal')); put(other.path, { 'app.db-wal': 'row\n', 'node_modules/two/local.db': '' })
+  await go(held.stateId)
+  assert.equal(existsSync(other.path), false)
+})
+
+test('an ignored file saved while the main checkout switches keeps the worktree, and is named', async t => {
+  const { repo, path, press, tree } = await asked(t), hook = join(repo, '.git', 'hooks', 'post-checkout')
+  put(repo, { '.git/hooks/post-checkout': `#!/bin/sh\nfor folder in '${dirname(path)}'/.hd-checking-*; do echo mine > "$folder/.env.local"; done\n` }); chmodSync(hook, 0o755)
+  const done = await press()
+  assert.equal(git(repo, 'branch', '--show-current'), tree.branch)
+  assert.equal(done.stays, true)
+  assert.match(done.warning ?? '', /its worktree stays .*Something was saved there meanwhile: \.env\.local\./)
+  assert.equal(readFileSync(join(path, '.env.local'), 'utf8'), 'mine\n')
+  assert.equal(readFileSync(join(path, '.env'), 'utf8'), 'TOKEN=one\n')
 })
 
 test('a yes to discarding what is not committed does not cover a file Git has only in part', async t => {

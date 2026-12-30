@@ -1,11 +1,13 @@
 import { resolve, sep } from 'node:path'
 
-import { isBusy, type HostParams } from '@harnessdesk/protocol'
+import { isBusy, type HostParams, type HostResult } from '@harnessdesk/protocol'
 
 import type { EffectStarted } from '../dispatch-admission.js'
 import { inventory, WorktreeInventoryChanged } from '../git-worktree.js'
 import { assertWorktreeInPlace, confineToOpenRepository, openRepositoryRoot, repositoryRoot, worktreeRemovalBlock } from '../worktree.js'
 import { canonicalPath } from '../path-identity.js'
+import { shownAt } from '../worktree-contents.js'
+import { worktreeEntryOf } from '../worktree-entry.js'
 import { makeForStart } from '../failed-starts.js'
 import { noteMadeWorktree } from '../start-take-back.js'
 import { assertAbsolute, confineWorkspaceAction, workspaceActionPath } from '../workspace.js'
@@ -80,7 +82,7 @@ export const worktreeMethods = {
     })
   },
 
-  'worktree/changes': async (ctx, params) => {
+  'worktree/changes': async (ctx, params): Promise<HostResult<'worktree/changes'>> => {
     await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     if (params.forRemoval) {
       assertWorktreeInPlace(params.path)
@@ -89,7 +91,9 @@ export const worktreeMethods = {
       const { commits, commitsUnread, stateId } = held
       return { ...await ctx.worktrees.changes(params.path, held, { toAsk: true }), ...(commits ? { commits } : {}), ...(commitsUnread === undefined ? {} : { commitsUnread }), stateId, removalBlocked }
     }
-    return ctx.worktrees.changes(params.path, undefined, { toAsk: true })
+    // Read first: what comes in between is then in the answer and not in the id, and the press asks again.
+    const shown = await worktreeEntryOf(params.path).then(shownAt).catch(() => null)
+    return { ...await ctx.worktrees.changes(params.path, undefined, { toAsk: true }), ...(shown ? { branch: shown.branch, stateId: shown.id } : {}) }
   },
 
   'worktree/remove': async (ctx, params) => {
@@ -135,7 +139,7 @@ export const worktreeMethods = {
     }
     const target = canonicalPath(params.path)
     assertUnused(target)
-    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused, params.partlyInGit)
+    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused, params)
   },
 
   'worktree/mergeState': async (ctx, params) => {

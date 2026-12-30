@@ -48,7 +48,7 @@ import { useSessionBranches } from '../lib/session-branches'
 import { ltr } from '../lib/projects'
 import styles from './GitWorktrees.module.css'
 import { SessionBranchesDialog } from './SessionBranches'
-import { LostCommits, LOSES_THAT_PART, losesCommits, PartlyInGitFiles } from './WorktreeAlerts'
+import { LostCommits, LOSES_THAT_PART, losesCommits, named, PartlyInGitFiles } from './WorktreeAlerts'
 
 /**
  * Worktrees, managed.
@@ -428,7 +428,7 @@ const RemoveAsk = ({
   const consequence = held === null
     ? 'Reading what is in it…'
     : gone
-      ? 'The folder is already gone; this drops git’s record of it.'
+      ? `The folder is already gone; this drops git’s record of it${discards ? `, and with it what was staged there: ${named(held.changes.map((change) => change.path), held.changeCount)}` : ''}.`
       : discards ? `${lost(held)} would be deleted.` : partly || commits ? 'The folder goes.' : 'The folder goes, and there is nothing in it to lose.'
   return (
     <ConfirmDialog

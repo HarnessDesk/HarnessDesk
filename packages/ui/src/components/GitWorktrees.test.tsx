@@ -356,6 +356,25 @@ it.each([
   expect(request).toHaveBeenCalledWith('git/worktreeRemove', { root: MAIN, path: OTHER, force: true, expect: 'reviewed' })
 })
 
+it('names what was staged in a worktree whose folder is gone, since only Git’s record has it', async () => {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'git/worktrees') return [tree(MAIN, { branch: 'main', isMain: true, isCurrent: true }), tree(OTHER, { branch: 'draft', prunable: { reason: 'gone' } })]
+    if (method === 'git/worktreeInventory') return { changes: ['a.txt', 'b.txt', 'c.txt', 'd.txt'].map((path) => ({ path, status: 'M ' })), ignored: [], changeCount: 4, ignoredCount: 0, stateId: 'reviewed' }
+    if (method === 'git/worktreeRemove') return { branch: 'draft' }
+    throw new Error(`unexpected ${method}`)
+  })
+  const snapshot = { ...emptySnapshot(), status: 'open' } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, notice: vi.fn() } as unknown as AppStore
+  await act(async () => {
+    root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
+  })
+  const action = await openWorktreeActions(OTHER)
+  await act(async () => action('Remove…')!.click())
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('this drops git’s record of it, and with it what was staged there: a.txt, b.txt, c.txt and 1 more. The branch draft is kept either way.')
+  await act(async () => button('Remove and discard')!.click())
+  expect(request).toHaveBeenCalledWith('git/worktreeRemove', { root: MAIN, path: OTHER, force: true, expect: 'reviewed' })
+})
+
 it.each(['a failed prune', 'a partial prune'] as const)('shows the next checkout’s files after %s', async outcome => {
   const stale = '/work/storefront-stale'
   const safe = '/work/storefront-safe'

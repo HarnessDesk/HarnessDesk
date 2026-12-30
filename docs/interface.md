@@ -1758,6 +1758,8 @@ Any other folder (`uploads/`), and a file of your own inside build output
 nothing is said to be built again. The same holds for **Remove worktree** and
 **Discard worktree**.
 It waits while a conversation in the worktree is still working, asked again right before the folder goes. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
+When the worktree is on another branch or commit than the dialog said, or git ignores
+something there that it did not name, nothing moves and the dialog asks again.
 If the incoming branch would overwrite a file Git does not track in the main checkout,
 the dialog names the file and leaves both checkouts in place. Both checkouts
 also stay in place if Git cannot finish checking the incoming paths.
@@ -1798,6 +1800,12 @@ If only the detached checkout holds its commits, Remove asks you to create a
 branch at its current commit first. History prunes other stale records and
 names any record it kept to preserve a commit. Search History for the commit
 ID it shows and choose **Create branch here…** before pruning that record.
+A worktree whose folder is gone can also have staged files, changes a stopped rebase set
+aside or commits of a submodule in that record alone. Prune keeps such a record and says what
+is in it; Remove names it and asks.
+
+A worktree of your own with submodules is not removed here unless it has uncommitted files
+you agree to discard, because nothing looks for commits that only a submodule has.
 
 The inventory includes paths inside submodules, including files saved in an
 uninitialized submodule directory. If the inventory changes

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { isBusy, type Worktree, type WorktreeChanges } from '@harnessdesk/protocol'
+import { isBusy, type HostResult, type Worktree, type WorktreeChanges } from '@harnessdesk/protocol'
 
 import { ConfirmDialog } from '../design'
 import { isPathInside } from '../lib/paths'
@@ -52,7 +52,7 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
   const store = useStore()
   const snapshot = useSnapshot()
   const runtime = useRuntime()
-  const [changes, setChanges] = useState<WorktreeChanges | null>(null)
+  const [changes, setChanges] = useState<HostResult<'worktree/changes'> | null>(null)
   const [unread, setUnread] = useState<string | null>(null)
   const [mainChanges, setMainChanges] = useState<WorktreeChanges | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
@@ -61,6 +61,8 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
   const main = snapshot.worktrees.find((entry) => entry.isMain)
   const folder = main?.path.split('/').filter(Boolean).at(-1) ?? 'the main checkout'
   const mainPath = main?.path ?? null
+  // As it was just read: the list may be older, and the press carries this one.
+  const branch = changes?.branch ?? worktree.branch
 
   useEffect(() => {
     let cancelled = false
@@ -113,7 +115,7 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
     }
     setBusy(true)
     setRefused(null)
-    const problem = await store.bringWorktreeHome(worktree.path, ...(partly ? [partly.id] : []))
+    const problem = await store.bringWorktreeHome(worktree.path, partly?.id, changes?.stateId)
     setBusy(false)
     if (problem === 'changed') {
       setChanges(null)
@@ -144,7 +146,7 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
             from {main.branch}
           </>
         )}{' '}
-        to {worktree.branch}, with every commit made here. The
+        to {branch}, with every commit made here. The
         worktree's folder is removed, and with it anything git ignores there; the branch is not.
       </p>
 
@@ -155,7 +157,7 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
       {mainChanges && carried > 0 && (
         <p>
           {folder} has {describeUncommitted(mainChanges)} not committed. Git carries{' '}
-          {carried === 1 ? 'it' : 'them'} onto {worktree.branch}, or refuses the
+          {carried === 1 ? 'it' : 'them'} onto {branch}, or refuses the
           switch if {carried === 1 ? 'it clashes' : 'they clash'} with it.
         </p>
       )}

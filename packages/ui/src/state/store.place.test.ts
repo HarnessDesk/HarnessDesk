@@ -1005,9 +1005,9 @@ describe('bringing a worktree back', () => {
     await openIn(TREE)
     vi.mocked(store.transport.request).mockRejectedValueOnce(Object.assign(new Error('Git has run.ipynb, but not all that is in it, so nothing was deleted.'), { code: 'worktreeChanged' }))
 
-    expect(await store.bringWorktreeHome(TREE, 'one')).toBe('changed')
+    expect(await store.bringWorktreeHome(TREE, 'one', 'shown')).toBe('changed')
 
-    expect(store.transport.request).toHaveBeenLastCalledWith('worktree/bringHome', { path: TREE, partlyInGit: 'one' })
+    expect(store.transport.request).toHaveBeenLastCalledWith('worktree/bringHome', { path: TREE, expect: 'shown', partlyInGit: 'one' })
     expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, sessionId('s-1')))
     expect(store.getSnapshot().notices.at(-1)?.message).toContain('Git has run.ipynb')
   })

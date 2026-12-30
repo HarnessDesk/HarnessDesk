@@ -225,18 +225,27 @@ test('a worktree whose commits cannot be looked for says so, and goes only with 
   assert.equal(await gone(path), true)
 })
 
-test('a yes to the commits does not take a submodule along', async () => {
+for (const whose of ['ours', 'the person’s own'] as const) test(`a yes to the commits does not take a submodule along: ${whose}`, async () => {
   const { repo, beside, state } = await seedRepo()
   const inside = join(beside, 'inside')
   await git(beside, 'clone', '-q', repo, inside)
   await git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inside, 'inside')
   await git(repo, 'commit', '-qm', 'Submodule')
-  const { path } = await new Worktrees(state).create(repo, { name: 'Task' })
+  const { path } = whose === 'ours' ? await new Worktrees(state).create(repo, { name: 'Task' }) : await add(repo, 'mine', { kind: 'new', branch: 'mine' }, state)
+  // A commit on a branch of the submodule, which is back where the project has it: no status and no inventory tells.
+  await git(path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '-q', 'inside')
+  const sub = join(path, 'inside'), before = (await git(sub, 'rev-parse', 'HEAD')).trim()
+  await git(sub, 'switch', '-qc', 'work')
+  await git(sub, 'commit', '-q', '--allow-empty', '-m', 'Not pushed')
+  await git(sub, 'checkout', '-q', before)
   await git(path, 'update-ref', 'refs/worktree/kept', (await git(repo, 'commit-tree', '-m', 'Set aside', 'HEAD^{tree}')).trim())
   const held = await inventoryOf(repo, path, state)
+  assert.equal(held.changeCount, 0)
   assert.equal(held.commits?.length, 1)
-  await assert.rejects(remove(repo, path, true, held.stateId, state), /contains submodules, so nothing was deleted\. To delete it, archive its conversation and choose Discard worktree there\./)
-  assert.equal(await gone(path), false)
+  await assert.rejects(remove(repo, path, true, held.stateId, state), whose === 'ours'
+    ? /contains submodules, so nothing was deleted\. To delete it, archive its conversation and choose Discard worktree there\./
+    : /contains submodules, so nothing was deleted\. .* run git worktree remove --force in a terminal\./)
+  assert.equal((await git(sub, 'log', '-1', '--format=%s', 'work')).trim(), 'Not pushed')
 })
 
 test('a folder of the person’s own does not go while only its record has a commit, unless they were shown it', async () => {
@@ -269,6 +278,64 @@ for (const verb of ['Removing', 'Pruning'] as const) {
     assert.equal(at(await list(repo, state), '/draft'), undefined)
   })
 }
+
+/** Work that only Git's record of a worktree has, once its folder is gone. Each answers with what names it. */
+const ONLY_THERE: Readonly<Record<string, (path: string, repo: string) => Promise<string>>> = {
+  'a staged file': async path => {
+    await writeFile(join(path, 'a.txt'), 'an hour of work\n')
+    await git(path, 'add', 'a.txt')
+    return 'a.txt'
+  },
+  'a commit under a ref of its own': async (path, repo) => {
+    const kept = (await git(repo, 'commit-tree', '-m', 'Set aside', 'HEAD^{tree}')).trim()
+    await git(path, 'update-ref', 'refs/worktree/kept', kept)
+    return kept.slice(0, 10)
+  },
+  'what a stopped rebase set aside': async (path, repo) => {
+    await writeFile(join(path, 'a.txt'), 'on the branch\n')
+    await git(path, 'commit', '-qam', 'Branch')
+    await writeFile(join(repo, 'a.txt'), 'on main\n')
+    await git(repo, 'commit', '-qam', 'Main')
+    await writeFile(join(path, 'b.txt'), 'an edit nobody committed\n')
+    await assert.rejects(git(path, 'rebase', '--autostash', 'main'))
+    await git(path, 'add', '-A') // The conflict is settled, and what was set aside waits for the end.
+    return (await readFile(join((await git(path, 'rev-parse', '--absolute-git-dir')).trim(), 'rebase-merge', 'autostash'), 'utf8')).trim().slice(0, 10)
+  },
+  'a commit of a submodule': async path => {
+    await git(path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '-q', 'inside')
+    await git(join(path, 'inside'), 'commit', '-q', '--allow-empty', '-m', 'Not pushed')
+    const made = (await git(join(path, 'inside'), 'rev-parse', 'HEAD')).trim()
+    await git(join(path, 'inside'), 'checkout', '-q', 'HEAD~1')
+    return `${made.slice(0, 10)} in inside`
+  },
+}
+for (const [what, does] of Object.entries(ONLY_THERE)) test(`a worktree whose folder is gone: ${what} is in its record alone, so Prune keeps it, and Remove asks for it by name`, async () => {
+  const { repo, beside, state } = await seedRepo()
+  await writeFile(join(repo, 'b.txt'), 'one\n')
+  await git(beside, 'clone', '-q', repo, 'inside')
+  await git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', join(beside, 'inside'), 'inside')
+  await git(repo, 'add', '.')
+  await git(repo, 'commit', '-qm', 'Submodule')
+  await git(repo, 'config', 'gc.worktreePruneExpire', 'now')
+  const { path } = await add(repo, 'draft', { kind: 'new', branch: 'draft' }, state)
+  const { path: empty } = await add(repo, 'empty', { kind: 'new', branch: 'empty' }, state)
+  const name = await does(path, repo)
+  await rm(path, { recursive: true })
+  await rm(empty, { recursive: true })
+
+  const pruned = await prune(repo, state)
+  assert.ok(at(await list(repo, state), '/draft'), 'its record is still there')
+  assert.deepEqual(pruned.removed, ['empty'], 'and one with nothing of its own goes')
+  const said = pruned.warning ?? ''
+  assert.ok(said.includes(`Kept ${path}, because only Git’s record of it has `) && said.includes(name), said)
+
+  await assert.rejects(remove(repo, path, true, 'gone', state), /draft changed since you looked/)
+  assert.ok(at(await list(repo, state), '/draft'))
+  const held = await inventoryOf(repo, path, state)
+  assert.ok([...held.changes.map(change => change.path), ...held.commits ?? []].some(one => one.startsWith(name)), JSON.stringify(held))
+  assert.deepEqual(await remove(repo, path, true, held.stateId, state), { branch: held.commits && what.includes('rebase') ? null : 'draft' })
+  assert.equal(at(await list(repo, state), '/draft'), undefined)
+})
 
 test('a missing or temporary checkout does not keep the live checkout’s commits', async () => {
   const { repo, state } = await seedRepo()

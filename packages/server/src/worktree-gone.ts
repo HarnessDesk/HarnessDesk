@@ -51,8 +51,8 @@ export interface GoneWorktree {
 /** `own`, and the commit it was at when nothing else has that. */
 export const ownOf = ({ own, commit }: Pick<GoneWorktree, 'own' | 'commit'>): readonly string[] => [...commit && !commit.on ? [`commit ${commit.id}`] : [], ...own]
 /** The end of "because …". */
-export const onlyInRecord = (own: readonly string[]): string =>
-  `only Git’s record of its worktree has ${own.length <= 5 ? own.join(', ') : `${own.slice(0, 5).join(', ')} and ${own.length - 5} more`}`
+export const onlyInRecord = (own: readonly string[], whose = 'its worktree'): string =>
+  `only Git’s record of ${whose} has ${own.length <= 5 ? own.join(', ') : `${own.slice(0, 5).join(', ')} and ${own.length - 5} more`}`
 
 /** Whose entry it has to be, by the rule of `assertOwnWorktree`. */
 export interface GoneClaim { readonly root: string; readonly names: readonly string[]; readonly contested?: boolean }
@@ -86,14 +86,15 @@ const submodulesIn = async (folder: string, top = folder): Promise<{ readonly na
 }
 
 const read = <T>(work: () => Promise<T>): Promise<T> => work()
-/** What only this entry has, so that it would go with it. */
-const onlyIn = async (root: string, entry: string): Promise<Pick<GoneWorktree, 'own' | 'commit'>> => {
+/** What only this entry has, so that it would go with it. `unread` hears of a history that cannot be told, which is an error otherwise. */
+const onlyIn = async (root: string, entry: string, unread: (error: HistoryUnread) => void = error => { throw error }): Promise<Pick<GoneWorktree, 'own' | 'commit'>> => {
+  const told = (commits: Promise<string[]>): Promise<string[]> => commits.catch((error: unknown) => { if (!(error instanceof HistoryUnread)) throw error; unread(error); return [] })
   const look = <T>(at: string, work: (git: CheckoutReader) => Promise<T>) => readCheckout({ folder: root, entry: at }, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, work)
   const [commit, own] = await look(entry, async git => [await looseCommit(git, read),
-    [...(await unnamedCommits(git, read)).map(id => `commit ${shortCommit(id)}`), ...(await stagedOnly(git, read)).map(file => `staged ${file}`)]] as const)
+    [...(await told(unnamedCommits(git, read))).map(id => `commit ${shortCommit(id)}`), ...(await stagedOnly(git, read)).map(file => `staged ${file}`)]] as const)
   const within: string[] = []
   for (const sub of await submodulesIn(join(entry, 'modules'))) {
-    within.push(...await look(sub.entry, async git => [...(await unpushedCommits(git, read)).map(id => `commit ${shortCommit(id)} in ${sub.name}`),
+    within.push(...await look(sub.entry, async git => [...(await told(unpushedCommits(git, read))).map(id => `commit ${shortCommit(id)} in ${sub.name}`),
       ...(await stagedOnly(git, read)).map(file => `staged ${sub.name}/${file}`)]))
   }
   return { own: [...own, ...within], ...(commit ? { commit } : {}) }
@@ -139,6 +140,22 @@ export const goneWorktree = async (path: string, { root, names, contested }: Gon
   return { entry, ...await onlyIn(root, entry).catch((error: unknown) => {
     throw new WorktreeStaysAway(error instanceof HistoryUnread ? error.reason : 'it could not be told what only Git’s record of its worktree has', undefined, { cause: error })
   }) }
+}
+
+/**
+ * The same look for History, which drops a record because a person says so, by the path of its worktree and whoever
+ * made that. `unread` is why the commits cannot be told; anything else that cannot be read is an error, and the record stays.
+ */
+export const ownInRecord = async (root: string, path: string): Promise<{ readonly entries: readonly string[]; readonly own: readonly string[]; readonly unread?: string }> => {
+  const common = await commonDir(root), link = join(canonicalPlace(path), '.git'), own: string[] = []
+  const entries = common ? (await entriesOf(common)).filter(one => samePath(one.link, link)).map(one => one.entry) : []
+  let unread: string | undefined
+  try {
+    for (const entry of entries) own.push(...(await onlyIn(root, entry, error => { unread ??= error.reason })).own)
+  } catch (error) {
+    throw new Error(`It could not be told what only Git’s record of ${path} has, so the record stays.`, { cause: error })
+  }
+  return { entries, own, ...(unread === undefined ? {} : { unread }) }
 }
 
 const ASIDE = 'harnessdesk-worktrees'

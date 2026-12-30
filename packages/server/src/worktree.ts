@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
-import { repoKey, type GitWorktreeInventory, type HostResult, type PartlyInGit, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeCommit, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
+import { repoKey, type GitWorktreeInventory, type HostParams, type HostResult, type PartlyInGit, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeCommit, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { defaultStateDir } from './state.js'
 import { assertAbsolute } from './workspace.js'
@@ -14,7 +14,7 @@ import { parsePorcelain } from './porcelain.js'
 import { branchHolds, dropBranch, heldWords, type BranchGrounds } from './branch-removal.js'
 import { gitCommandsOff, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { assertEditsLeaveRoom, assertIgnoredFilesPreserved } from './git-ignored.js'
-import { automaticCheckout, GitWarning, readCheckout, readGit } from './git-read.js'
+import { automaticCheckout, GitWarning, readCheckout, readGit, type CheckoutReader } from './git-read.js'
 import { commitsLeft, commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
 import { gitReason, gitSaid } from './git-reason.js'
@@ -23,7 +23,7 @@ import { pathWithin, samePath, worktreePathKey } from './path-identity.js'
 import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, realpath, realpathNativeSync, rm, rmdir, stat } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, MARK, markIn, worktreeEntryOf, type Checkout } from './worktree-entry.js'
 import { finishAside, WorktreeStaysAway } from './worktree-gone.js'
-import { cutOffContents, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeContents, type WorktreeLook } from './worktree-contents.js'
+import { cutOffContents, shownAt, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeContents, type WorktreeLook } from './worktree-contents.js'
 import { worstFirst } from './worktree-output.js'
 import { prepareRemoval, WorktreeAsideError } from './worktree-removal.js'
 import { looseCommit, noteWritten, partlyInGit, shortCommit, unnamedCommits, branchHistories, type RefAt } from './worktree-written.js'
@@ -106,6 +106,12 @@ export class WorktreePartlyInGitError extends Error {
     super(`Git has ${named(files)}, but not all that is in ${files.length === 1 ? 'it' : 'them'}, so nothing was deleted.`)
     this.name = 'WorktreePartlyInGitError'
   }
+}
+
+/** Asked again and not refused: nothing moved, and the question is read anew. */
+class NotAsShownError extends Error {
+  readonly wireCode = 'worktreeChanged'
+  constructor() { super('The worktree changed, so nothing moved. Review it again before bringing it back.') }
 }
 
 /**
@@ -466,8 +472,8 @@ export class Worktrees {
     return remove(path, { ...options, manual: true, stateDir: this.stateDir }).then(({ branch }) => ({ branch }))
   }
 
-  bringHome(path: string, names: readonly string[] = [], assertUnused?: (target: string) => void, partlyInGit?: string): Promise<HostResult<'worktree/bringHome'>> {
-    return bringHome(path, { stateDir: this.stateDir, names, ...(assertUnused ? { assertUnused } : {}), ...(partlyInGit === undefined ? {} : { partlyInGit }) })
+  bringHome(path: string, names: readonly string[] = [], assertUnused?: (target: string) => void, { partlyInGit, expect }: Pick<HostParams<'worktree/bringHome'>, 'partlyInGit' | 'expect'> = {}): Promise<HostResult<'worktree/bringHome'>> {
+    return bringHome(path, { stateDir: this.stateDir, names, ...(assertUnused ? { assertUnused } : {}), ...(partlyInGit === undefined ? {} : { partlyInGit }), ...(expect === undefined ? {} : { expect }) })
   }
 
   mergeState(path: string): Promise<WorktreeMergeState> {
@@ -1333,6 +1339,14 @@ export const assertHead = async (listed: { readonly head: string | null; readonl
   }
 }
 
+/** Initialized or not, as Git asks it before it removes a worktree without `--force`. What only a submodule has is in no inventory. */
+const submodulesIn = async (git: CheckoutReader, entry: string): Promise<boolean> => {
+  let found = (await readdir(join(entry, 'modules')).catch(() => [])).length > 0
+  await git.fields(['ls-files', '--stage', '-z'], line => { found ||= line.startsWith('160000 ') })
+  return found
+}
+export const holdsSubmodules = (at: Checkout): Promise<boolean> => readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, git => submodulesIn(git, at.entry))
+
 /**
  * What `git worktree remove` checks itself without `--force`, and two things it
  * does not: a file that a checkout would write another way, and a commit only
@@ -1352,8 +1366,7 @@ export const assertGitWouldRemove = async (target: string, at: Checkout, yes: { 
       if (partly && partly.id !== yes.partlyInGit) throw new WorktreePartlyInGitError(partly.files)
     }
     if (yes.force) return assertPartsMayGo()
-    let submodules = (await readdir(join(at.entry, 'modules')).catch(() => [])).length > 0
-    await git.fields(['ls-files', '--stage', '-z'], line => { submodules ||= line.startsWith('160000 ') })
+    const submodules = await submodulesIn(git, at.entry)
     const entries = parsePorcelain(await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'])).map(entry => ({ path: entry.path, status: `${entry.index}${entry.worktree}` }))
     if (entries.length) throw new WorktreeDirtyError(target, summarizeChanges(entries, [], 0))
     await assertPartsMayGo()
@@ -1405,6 +1418,8 @@ interface BringHomeOptions {
   readonly names?: readonly string[]
   /** The `id` of the files Git has only in part that the person said may go. */
   readonly partlyInGit?: string
+  /** The `id` of what the person was shown (`shownAt`): its branch, its commit, and what Git ignores there. */
+  readonly expect?: string
   /** Throws while a conversation works in the folder: asked when its turn in the queue comes, and again with nothing between it and the removal. */
   readonly assertUnused?: (target: string) => void
 }
@@ -1485,6 +1500,18 @@ const bringHomeInCheckout = async (
 
   const claim = { root: main, names: options.names ?? [] }
   await assertOwnWorktree(path, claim)
+  const nothingMoved = (error: unknown): never => {
+    // Said the same way as at every other removal, and with the code that makes the window ask again.
+    if (error instanceof WorktreePartlyInGitError || error instanceof NotAsShownError || error instanceof SwitchRefusedError || error instanceof WorktreeAsideError) throw error
+    throw new Error(`${basename(main)} could not remove the worktree at ${target}, so nothing moved. ${error instanceof Error ? error.message : String(error)}`)
+  }
+  let ignored: readonly string[] = []
+  const assertAsShown = async (at: Checkout): Promise<void> => {
+    const now = await shownAt(at)
+    if (options.expect !== undefined && options.expect !== now.id) throw new NotAsShownError()
+    ignored = now.ignored
+  }
+  await worktreeEntryOf(target).then(assertAsShown).catch(nothingMoved)
   // Uncommitted work would be destroyed by the removal below, and the
   // removal is not optional. Same refusal as `remove`, so both surfaces word
   // the loss identically — and there is no `force` here at all: discarding
@@ -1498,11 +1525,6 @@ const bringHomeInCheckout = async (
   const { branch } = entry, twin = trees.find((other) => other !== entry && other.branch === branch)
   if (twin) throw new Error(`${branch} is checked out at ${twin.path} too, so ${basename(main)} could not switch to it and nothing moved.`)
   await assertWouldSwitch(main, branch)
-  const nothingMoved = (error: unknown): never => {
-    // Said the same way as at every other removal, and with the code that makes the window ask again.
-    if (error instanceof WorktreePartlyInGitError || error instanceof SwitchRefusedError || error instanceof WorktreeAsideError) throw error
-    throw new Error(`${basename(main)} could not remove the worktree at ${target}, so nothing moved. ${error instanceof Error ? error.message : String(error)}`)
-  }
   const removeFolder = await prepareRemoval(main, target).catch(nothingMoved)
   const look = async (at: Checkout): Promise<void> => {
     await assertGitWouldRemove(target, at, options)
@@ -1533,11 +1555,14 @@ const bringHomeInCheckout = async (
     // A program that still works in the folder had all this time to save something there.
     await assertGitWouldRemove(target, at, options)
     await assertHead({ head: entry.head, branch: null }, at)
+    const more = (await shownAt(at)).ignored.filter(path => !ignored.includes(path))
+    if (more.length) throw new Error(`Something was saved there meanwhile: ${named(more)}.`)
   }
   // The first thing this changes, and it can be refused — a locked worktree,
   // a submodule, a file written in between — before anything has moved.
   await removeFolder(async at => {
     await look(at)
+    await assertAsShown(at)
     // Again, last of all: the main checkout is worked in while the worktree is read.
     await assertWouldSwitch(main, branch)
   }, () => {

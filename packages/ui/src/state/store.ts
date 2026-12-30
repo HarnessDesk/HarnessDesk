@@ -9776,8 +9776,9 @@ export class AppStore {
    * (`worktree/bringHome`). Resolves to null when it is done, or to what
    * went wrong in the host's own words — the dialog that asked shows the
    * refusal where the click was, not as a toast gone by the time anyone
-   * looks for it. 'changed' when a file Git has only in part is there that the
-   * question did not name: nothing moved, and the dialog asks again.
+   * looks for it. 'changed' when the worktree is no longer as the question said
+   * (`expect`), or a file Git has only in part is there that it did not name:
+   * nothing moved, and the dialog asks again.
    *
    * A conversation cannot follow its folder: its working directory was
    * fixed when it began, and the folder is gone. So the one in front, if it
@@ -9785,7 +9786,7 @@ export class AppStore {
    * packet — the same agent, the packet any hand-off sends — and every other
    * pane still pointed at the folder is closed, as removal closes them.
    */
-  async bringWorktreeHome(path: string, partlyInGit?: string): Promise<string | null> {
+  async bringWorktreeHome(path: string, partlyInGit?: string, expect?: string): Promise<string | null> {
     const key = this.#snapshot.activeSessionKey
     const inside = (cwd: string): boolean => isPathInside(cwd, path)
     // Read before asking: a refusal can take the folder with it, and then the
@@ -9793,7 +9794,7 @@ export class AppStore {
     const listed = this.#snapshot.worktrees.some((entry) => entry.path === path)
     const main = this.#snapshot.worktrees.find((entry) => entry.isMain)?.path
     const home = await this.transport
-      .request('worktree/bringHome', { path, ...(partlyInGit ? { partlyInGit } : {}) })
+      .request('worktree/bringHome', { path, ...(expect ? { expect } : {}), ...(partlyInGit ? { partlyInGit } : {}) })
       .catch((error: unknown) => {
         if ((error as { code?: unknown } | null)?.code !== 'worktreeChanged') return describe(error)
         this.resultNotice('warning', describe(error))
