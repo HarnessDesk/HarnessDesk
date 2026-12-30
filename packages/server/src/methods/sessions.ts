@@ -973,10 +973,12 @@ export const sessionMethods = {
   'session/setTitle': async (ctx, params) => {
     const root = ctx.conversations.read(params)?.segments[0]
     // From here the name is the person's: no agent is asked for one, and one being asked for is dropped.
-    await ctx.chatNames.settle(root?.runtime ?? params.runtime, makeSessionId(root?.sessionId ?? params.sessionId)).catch(() => {})
+    // The name does not wait for that to be written: the next name, with nothing left to write, would go first.
+    const settled = ctx.chatNames.settle(root?.runtime ?? params.runtime, makeSessionId(root?.sessionId ?? params.sessionId)).catch(() => {})
     if (root) {
       await ctx.names.set(root.runtime, root.sessionId, params.title)
       ctx.sessionIndex.setTitle(root.runtime, root.sessionId, params.title.trim() || null)
+      await settled
       return null
     }
     const runtime = ctx.runtimes.resolve(params)
@@ -994,6 +996,7 @@ export const sessionMethods = {
       await ctx.names.set(runtime.info.id, makeSessionId(params.sessionId), params.title)
       ctx.sessionIndex.setTitle(runtime.info.id, makeSessionId(params.sessionId), params.title.trim() || null)
     }
+    await settled
     return null
   },
 
