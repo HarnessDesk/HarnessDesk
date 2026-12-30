@@ -15983,11 +15983,11 @@ export class Host {
       })
     } catch (error) {
       if (steered) throw error
-      this.#restoreWaitingReply(record, id)
       if (dispatched && !steerRejection(error)) {
         this.#holdUnconfirmedReply(record, id, error)
         throw error
       }
+      this.#restoreWaitingReply(record, id)
       if (error instanceof UnwrittenReplyError) {
         this.#holdUnwritten(record)
         this.#pushQueue(record)
@@ -16003,13 +16003,13 @@ export class Host {
       void this.#drain(record)
       throw error
     } finally {
-      this.#handedOver.delete(id)
       // If recording the person's words failed after delivery, they still went to the agent.
       if (steered) {
         this.registry.cancelQueued(record, id)
+        this.#handedOver.delete(id)
         this.#pushQueue(record)
         void this.#drain(record)
-      }
+      } else this.#handedOver.delete(id)
     }
   }
 
@@ -16037,13 +16037,14 @@ export class Host {
 
   #holdUnconfirmedReply(record: SessionRecord, id: string, error: unknown): void {
     // A possibly delivered timed reply must require review too. Only a definite refusal preserves its schedule.
-    record.queue = { ...record.queue, messages: record.queue.messages.map(message => {
-      if (message.id !== id || message.sendAt === undefined) return message
-      const { sendAt: _time, ...untimed } = message
-      return revisedQueued(untimed)
-    }) }
+    // In one step: each change is written, and a crash between two would find it waiting for its time again.
+    const messages = record.queue.messages.map((message): QueuedMessage => {
+      if (message.id !== id) return message
+      const { sendAt, ...untimed } = message
+      return { ...(sendAt === undefined ? untimed : revisedQueued(untimed)), state: 'queued' }
+    })
     this.#queuedNow.delete(record)
-    this.registry.pauseQueue(record, `${QUEUED_SEND_UNCONFIRMED_MESSAGE} ${describeError(error)}`, { afterUnconfirmedSend: true })
+    record.queue = { messages, status: 'paused', reason: `${QUEUED_SEND_UNCONFIRMED_MESSAGE} ${describeError(error)}`, unconfirmedSend: true }
     this.#pushQueue(record)
     this.#queuedDeliveryNotice(record)
   }
@@ -16212,11 +16213,11 @@ export class Host {
           this.#pushQueue(record)
           return
         }
-        this.#restoreWaitingReply(record, sending.id)
         if (sendStarted && !agentRefused(error)) {
           this.#holdUnconfirmedReply(record, sending.id, error)
           return
         }
+        this.#restoreWaitingReply(record, sending.id)
         if (explicit) explicitRefusal = describeError(error)
         if (error instanceof UnwrittenReplyError) this.#holdUnwritten(record)
         // A hold stops the queue however the message was sent: what is due behind it must not go on by itself.

@@ -845,7 +845,6 @@ export class SessionRegistry {
     const admission = this.#queuedAdmissions.get(record)?.get(id)
     this.#queuedAdmissions.get(record)?.delete(id)
     this.#queuedPersonSeats.get(record)?.delete(id)
-    this.releaseHolds(record, id)
     const messages = record.queue.messages.filter((message) => message.id !== id)
     // Emptying a paused queue resolves the pause: there is nothing left to hold.
     // So does leaving only messages timed for later: the pause was about what
@@ -854,6 +853,8 @@ export class SessionRegistry {
     const now = Date.now()
     const released = messages.length === 0 || (record.queue.status === 'paused' && !messages.some(message => isDueQueued(message, now)))
     record.queue = released && !record.queue.unconfirmedSend ? { messages, status: 'waiting', reason: null } : { ...record.queue, messages }
+    // After the message has gone: the queue is written at each change, and never with a device's message but not its check.
+    this.releaseHolds(record, id)
     admission?.queueRemoved?.()
   }
 
@@ -901,8 +902,8 @@ export class SessionRegistry {
     const admissions = [...this.#queuedAdmissions.get(record)?.values() ?? []]
     this.#queuedAdmissions.delete(record)
     this.#queuedPersonSeats.delete(record)
-    this.releaseHolds(record)
     record.queue = emptyQueue()
+    this.releaseHolds(record)
     for (const admission of admissions) admission.queueRemoved?.()
   }
 
