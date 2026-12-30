@@ -954,7 +954,7 @@ const factLine = (label: string, given: string, cwd: string | null | undefined, 
  * secret that lies across it is found, and shown as far as there. In an object or a list a name can come after its value.
  */
 const pastCut = ({ label, value, full }: { readonly label: string; readonly value: string; readonly full?: string }): { readonly value: string; readonly most: number } =>
-  full && value.endsWith('…') ? { value: full.trimStart().slice(0, /^\s*[[{]/.test(full) ? 16 * CUT_READ : CUT_READ), most: label === 'Command' ? value.length : `${label}: ${value}`.length } : { value, most: Infinity }
+  full && value.endsWith('…') ? { value: (label === 'Command' ? full.trimStart() : full).slice(0, /^\s*[[{]/.test(full) ? 2 * CUT_READ - 200 : CUT_READ), most: label === 'Command' ? value.length : `${label}: ${value}`.length } : { value, most: Infinity }
 const upTo = (line: string, most: number): string => line.length > most ? `${line.slice(0, most - 1)}…` : line
 
 /** What a tool is given, a line for each input as a phone reads it, for the Lead's card. Null where a part of it is cut, hidden or left out. */
@@ -984,7 +984,7 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
   const said = [namedLine(summary, cwd, home, hasSecret), ...beside.slice(0, NAMED_LINES).map(({ label, value, cut, most = Infinity }) => {
     // An empty one has no value to hide, whatever its name.
     const nothing = NOTHING.test(value), one = nothing ? namedLine(label, cwd, home, hasSecret) : factLine(label, value, cwd, home, hasSecret)
-    if (nothing) return { line: `${one.line}: ${value}`, whole: one.whole }
+    if (nothing) return { line: `${one.line}: ${value}`, whole: one.whole && !cut }
     return { line: upTo(one.line, most), whole: one.whole && !cut && value.trim() !== '' }
   }), ...facts.filter(isLeftOut).map(({ label, value }) => ({ line: `${label}: ${value}`, whole: false }))]
   // A command among the facts is a command like any other: screened for secrets, and all of it on the card.
@@ -1090,7 +1090,8 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     const beside = (approval.facts ?? []).filter(fact => !namesChangedFile(fact, approval.changes!)).map(fact => {
       if (fact.label !== 'Command') {
         const { value, most } = pastCut(fact), one = factLine(fact.label, value, cwd, context.home, hasSecret), whole = one.whole && fact.full === undefined
-        return { line: whole || /[Rr]eview it on the desk/.test(one.line) ? one.line : `${upTo(one.line, most)}\n${CUT_SHORT}`, whole }
+        const line = upTo(one.line, most)
+        return { line: whole || /[Rr]eview it on the desk/.test(line) ? line : `${line}\n${CUT_SHORT}`, whole }
       }
       const view = commandToApprove(fact.full ?? fact.value, cwd, context.home, hasSecret)
       return { line: `Command: ${shownCommand(view)}`, whole: view.whole }

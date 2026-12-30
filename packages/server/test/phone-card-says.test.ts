@@ -339,6 +339,15 @@ test('a secret under a name is hidden in a tool’s command, and in a value with
     atDesk(one, name)
     assert.doesNotMatch(one.turn.command, /ghp_|aB3d|kite/, name)
   }
+  // The break before a name counts, and spaces before "(none)" do not make a cut value an empty one.
+  const pin = `\nPIN: 481516${' word'.repeat(150)}`, blank = `${' '.repeat(500)}(none)`
+  for (const one of [tool([cut('Prompt', pin.trim(), pin)]), tool([{ label: 'File', value: `${CWD}/src/a.ts` }, cut('Prompt', pin.trim(), pin)], { changes: [edit(`${CWD}/src/a.ts`)] })]) {
+    atDesk(one, 'a name after a break')
+    assert.doesNotMatch(one.turn.command, /481516/)
+  }
+  atDesk(tool([{ label: 'Prompt', value: '…', full: blank }], { summary: 'Save an issue' }), 'spaces, then (none)')
+  const listed = JSON.stringify({ message: ' word'.repeat(810) })
+  assert.ok(tool([cut('Prompt', listed, listed)]).turn.command.length > 500)
   const plain = long('echo word '.repeat(300))
   atDesk(plain, 'a long command')
   assert.deepEqual(said(plain), ['tracker__save_issue', `${'echo word '.repeat(50)}…`, '(cut short: review it on the desk)'])
