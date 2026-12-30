@@ -3263,7 +3263,9 @@ a Seat whose grant cannot write may call it: a Seat that can write could put a
 test in its tree that reads secrets or calls the network, have the host run
 it, read what it printed, and repeat. When a check card the reviewer's card
 depends on has a recorded result for the selected check and handed commit,
-the tool can return that result. For a fresh run, the host cuts a detached
+the tool can return that result, unless the checkout also held something that
+was not committed: that may be what made it pass, so the commit is asked again,
+alone. For a fresh run, the host cuts a detached
 checkout at the handed commit (the card's seating's base, one of the commits it was handed, or its
 checkout's committed `HEAD`), with hooks off, and removes it afterwards, on a
 timeout or an abort too. Cutting the tree has its own three-minute limit,
@@ -3403,7 +3405,10 @@ its files come from. A submodule the card itself added or moved, which
 `.gitmodules` does name, is refused as the person's to commit. Either one that
 somebody else has staged stays staged and holds up nothing. And the tool refuses while another open card whose Seat may
 commit works in the same checkout, since "changed since my claim" would then
-include that card's work too; isolating the role is the way through.
+include that card's work too; isolating the role is the way through. A card
+whose Run stopped before it was finished counts as well, once it was claimed:
+what it left is still there for it to go on with. Stopping that Run for good,
+or a newer Run that takes the work over, ends that.
 
 When a merge is in progress, Git requires a commit of the whole index rather
 than a pathspec. `commit_work` concludes the resolved merge with both parents,
@@ -10301,6 +10306,8 @@ Rejected: opening a temporary file in the app (which file type, and a file left 
 **Endings with no next step.** An unrouted ending says which card answered and with what, that no step follows, and that the person can run it again or change the card. A stall with no recorded reason says that instead of echoing anything.
 
 **Runs the person stopped stay in Needs you.** D3 (the Teams board, above) decided that stopped work needs the person, and this keeps that decision. Stopping does not settle what becomes of the work: unfinished cards are kept, and the Team is neither wrapped nor run again. So the card now says what is left: "You stopped the Run", then run it again or wrap it when you are done, how many unfinished tasks are kept, and the person's own note when they wrote one. A stop the desk made keeps its own reason. The host is not consistent here: `endingNeedsYou` in `goals/plane.ts` counts only a desk stop, so a run the person stopped puts the Team in the board's Needs you but not in the Inbox, the bell or a push. That is still to be settled. A person who just stopped a Run does not need a push about it, so the Inbox's reading may be the right one there.
+
+**On a phone and in a browser it is under Ended (2026-12-29).** There such a Team read "Needs you" when the Run was stopped during its check and "Ready to wrap" when it was stopped after the work was committed, while its own page said Stopped and asked nothing. The desk now gives it the stage `idle`, reason `stopped`. What its finished cards still lack does not count. A held reply, an agent that waits for an answer and a card that is not finished do count, so a real question is never filed away. A stop the desk made stays as it was, and so does the Teams board in the window.
 
 **Rule:** a Needs you card's first sentence carries the ask, because the Teams card shows only that sentence. It never offers "Open the Team to answer" when nothing asks a question.
 

@@ -993,6 +993,8 @@ const stageOf = (view: GoalView, execution: PhoneTeamInput['execution']): PhoneT
 
 const statusOf = (view: GoalView, execution: PhoneTeamInput['execution']): PhoneTeamStatus => {
   if (view.goal.state === 'wrapped' || view.activity === null) return 'done'
+  // The person stopped its Run and nobody asks for anything: the desk's own stage says so, whatever the board has left.
+  if (view.stage === 'idle' && view.stageReason === 'stopped') return 'stopped'
   if (view.activity === 'needs-you') return 'needs-you'
   if (view.activity === 'ready-to-wrap') return 'ready'
   return execution && (execution.state === 'stopped' || execution.state === 'stalled') ? 'stopped' : 'working'

@@ -1293,8 +1293,9 @@ worktree. When the worktree is on another one, `complete_claim` does not name
 `commit_work`: both give the one command that puts it right, from what Git says
 then: the branch's name back, a switch back, or a switch and a merge of the commits
 the branch lacks. If the turn ends like that, the Run stops, and the card waits for
-the person and says the same. `complete_claim` then refuses until those commits are
-on the branch, even with nothing left to commit. Once the card's work is there, the
+the person and says the same. `complete_claim` refuses until those commits are
+on the branch, even with nothing left to commit, and also when no `commit_work` was
+refused before. Once the card's work is there, the
 same Run goes on.
 
 A Goal's checkout is shared by default, and most shipped flows are not

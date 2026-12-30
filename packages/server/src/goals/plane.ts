@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import {
-  activityOf, cardsLeftBehind, checkoutWait, pullRequestWait, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, sessionKey,
+  activityOf, cardsLeftBehind, checkoutWait, pullRequestWait, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, runOfCard, sessionKey,
   type BoardEvidence, type CarryFindingsInput, type EvidenceRecord, type FindingReceipt, type FlowExecution, type FlowPermission, type FlowRun, type FlowSeat,
   type Goal, type GoalCitation, type GoalCreateInput, type GoalMemoryIndex, type GoalOrigin, type GoalReceiptEvidenceSeat, type GoalReceipt, type GoalSeatRequest, type GoalView, type SeatStarts,
   type Intent, type SeatId, type SeatRecord, type SessionPointer, type TeamSnapshotOrder, type TeamState,
@@ -23,7 +23,7 @@ import { goalMembers, memberNames, memberProjection, strandedRelease, teamNewsSe
 import { recoverOperation, releaseSeat, reserveEmpty, type CarryPort, type GoalOperation, type GoalOperationPort, type WrapLeft } from './operations.js'
 import { GoalStore, type GoalDocument } from './store.js'
 import { citationBlob, previewWrap, Wraps, type WrapInput } from './wrap.js'
-import { comparisonResults, currentGoalRun } from '@harnessdesk/client/views'
+import { comparisonResults, currentGoalRun, runStopper } from '@harnessdesk/client/views'
 
 /**
  * What `GoalPlane` needs from memory beyond the citation/resolution pair
@@ -359,8 +359,9 @@ export class GoalPlane {
       })
     })
     const dependencies = document.goal.dependsOn.flatMap((id) => this.store.standing(id) ? [this.store.read(id).goal] : [])
-    const personNeedsYou = this.port.held(board) || members.some((seat) => this.port.waits(seat.session)) ||
-      placements.some((one) => one.column === 'needs' && one.why !== 'nothing checked')
+    const asked = this.port.held(board) || members.some((seat) => this.port.waits(seat.session))
+    const needs = board.intents.filter((_, index) => placements[index]!.column === 'needs' && placements[index]!.why !== 'nothing checked')
+    const personNeedsYou = asked || needs.length > 0
     const busy = problem !== null || members.some((seat) => this.port.busy(seat.session)) ||
       placements.some((one) => one.column === 'review') ||
       (evidence?.cards.some((card) => card.running.length > 0 && !leftBehind.has(card.card)) ?? false)
@@ -375,7 +376,10 @@ export class GoalPlane {
     // A reservation may name a successor that has no execution yet. Its
     // predecessor's ending still feeds legacy activity, but is not this start.
     const stageRun = document.flowReservation ? executions.find(run => run.id === document.flowReservation!.run) ?? null : current ?? null
-    const stageActivity = !document.restored && document.flowReservation && !stageRun && !personNeedsYou ? 'working' : activity
+    // The person stopped this Run, so what its finished cards still lack asks nothing of them, and neither does wrapping. Somebody who asks does.
+    const stoppedByPerson = stageRun?.state === 'stopped' && runStopper(stageRun.end)?.who === 'person' && !asked &&
+      needs.every((card) => card.state === 'done' && runOfCard(card, executions)?.id === stageRun.id)
+    const stageActivity = activity !== null && (stoppedByPerson || (document.flowReservation && !stageRun && !personNeedsYou)) ? 'working' : activity
     // "Working" is also what activityOf says for any open Team that is not ready to wrap; with no Seat busy and no run
     // live, the phone and the Lead read it as running and drew a spinner over a Team whose every Seat was idle.
     const { stage, reason: stageReason } = teamLeadStage({ goal: document.goal, activity: stageActivity,

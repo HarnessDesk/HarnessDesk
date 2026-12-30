@@ -149,6 +149,22 @@ test('commits left behind stop the card again, and the person may finish it with
   assert.equal((await board()).board.intents[0]!.state, 'done')
 })
 
+test('work committed by hand on another branch does not finish the card there, also when no commit was refused before', LIMIT, async (t) => {
+  const { repo, team } = await openDesk(t)
+  const { lane, branch, board, handed, finish } = await team()
+  await handed()
+  await git(lane, 'switch', '-q', '-c', 'elsewhere')
+  await writeFile(join(lane, 'one.md'), '1\n')
+  await git(lane, 'add', '.')
+  await git(lane, 'commit', '-q', '-m', 'Part one')
+  const refused = await finish()
+  assert.ok(refused.startsWith('Refused: ') && refused.includes(`it is on elsewhere, not ${branch}`) && refused.includes(`1 commit there is not on ${branch}.`), refused)
+  assert.equal((await board()).board.intents.length, 1, 'the next step is not opened without the work')
+  await typed(repo.dir, refused)
+  assert.match(await finish(), /^Completed #1/)
+  await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
+})
+
 /* The stop says what was wrong when it stopped. A later turn can end without a commit or a finish, and by then that may not be so. */
 test('a turn that ends with the worktree put right takes the stop away, and the card goes on', LIMIT, async (t) => {
   const { team } = await openDesk(t)

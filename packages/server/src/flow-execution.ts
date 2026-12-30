@@ -2649,11 +2649,11 @@ export class FlowExecutions {
     if (!seat) return null
     const added = await this.#uncommittedOf(goal, card, seat, before)
     const key = `${goal}#${card}`
-    // commit_work would refuse these files: the same answer here, never each tool naming the other. With none, a card that was
-    // refused for its branch is still held to the commits its own branch lacks.
+    // commit_work would refuse these files: the same answer here, never each tool naming the other. With none, the card is
+    // still held to the commits its own branch lacks, whether or not it was refused for its branch before.
     // Files that could not be compared refuse nothing, and let no such commit go either.
-    const files = added?.length ?? 0, lacked = files === 0 ? this.#get(run.id).lacked?.[card] : []
-    const strayed = lacked && (added || lacked.length > 0) ? await this.#port.strayed?.(seat, lacked, this.#get(run.id).lackedNamed?.[card]) ?? null : null
+    const files = added?.length ?? 0, lacked = files === 0 ? this.#get(run.id).lacked?.[card] ?? [] : []
+    const strayed = added || lacked.length > 0 ? await this.#port.strayed?.(seat, lacked, this.#get(run.id).lackedNamed?.[card]) ?? null : null
     if (strayed && files + strayed.lacks.length > 0) {
       await this.#keepStrayed(run.id, card, strayed, files)
       return `Refused: ${strayed.why}, so #${card} is not finished${files > 0 ? `: ${uncommittedWork(files)}` : ''}. ${strayedAdvice(strayed)}`
@@ -2729,8 +2729,11 @@ export class FlowExecutions {
        Seat may commit, sharing it, leaves changes this one cannot tell from
        its own, and committing them would put another card's work under this
        one's name. */
-    if (await this.#committerSharing(seat.checkout.cwd, goal, card)) {
-      return "Refused: another card is working in this checkout, so its changes can't be told apart from yours; nothing was committed. Ask the person to commit, or isolate the role."
+    const other = await this.#committerSharing(seat.checkout.cwd, goal, card)
+    if (other) {
+      return other === 'working'
+        ? "Refused: another card is working in this checkout, so its changes can't be told apart from yours; nothing was committed. Ask the person to commit, or isolate the role."
+        : "Refused: another card in this checkout stopped before it was finished, and the changes it left can't be told apart from yours; nothing was committed. Ask the person to commit, or to finish or stop that card's Team."
     }
     if (run.lead && !await this.#mayDispatch(run.id)) return 'Refused: Lead dispatch stopped.'
     if (!this.#port.commitWork) return 'Refused: this desk cannot commit for a Seat.'
@@ -2805,12 +2808,16 @@ export class FlowExecutions {
    * Whether another open card, whose Seat may commit, works in the checkout
    * at `cwd` — any run's. Folders are compared by their real paths, the way
    * the host compares folders, so one checkout named through a link
-   * (`/tmp` and `/private/tmp`) is still one checkout.
+   * (`/tmp` and `/private/tmp`) is still one checkout. A stalled run's card
+   * counts once it was claimed: what it left is still there, for that card to
+   * go on with. Not when a newer run has taken the work over.
    */
-  async #committerSharing(cwd: string, goal: string, card: number): Promise<boolean> {
+  async #committerSharing(cwd: string, goal: string, card: number): Promise<'working' | 'stopped' | null> {
     const mine = await realPathOf(cwd)
+    let stopped = false
     for (const run of this.#runs.values()) {
-      if (run.state !== 'running' || run.document.format !== 'agents') continue
+      const stalled = run.state === 'stalled'
+      if ((run.state !== 'running' && !stalled) || run.document.format !== 'agents' || (stalled && this.#continued(run))) continue
       const intents = this.#team.stateFor(run.goal).intents
       for (const round of run.rounds) {
         const role = run.document.flow.roles.find((one) => one.id === round.role)
@@ -2821,13 +2828,15 @@ export class FlowExecutions {
           const binding = bindings[index]
           if (!binding || !mayCommit(binding.agent, binding.grant)) continue
           const intent = intents.find((one) => one.id === other)
-          if (!intent || done(intent)) continue
+          if (!intent || done(intent) || (stalled && !intent.claim && this.#team.dirtyPathsBefore(run.goal, other) === undefined)) continue
           const { seat } = this.#seatForCard(run, other)
-          if (seat && !seat.closed && (await realPathOf(seat.checkout.cwd)) === mine) return true
+          if (!seat || seat.closed || (await realPathOf(seat.checkout.cwd)) !== mine) continue
+          if (!stalled) return 'working'
+          stopped = true
         }
       }
     }
-    return false
+    return stopped ? 'stopped' : null
   }
 
   async #recordedReviewCheck(
@@ -2844,7 +2853,8 @@ export class FlowExecutions {
     if (!complete) return null
     const fact = records.findLast(({ fact, restored, round: n }) => !restored && n === round.n &&
       fact.kind === 'check' && !fact.advisory && fact.name === name && fact.run === check.run && fact.at === at)?.fact
-    if (fact?.kind !== 'check' || fact.counted === false) return null
+    // What lay beside the commit may be what made it pass, so the commit is asked again, alone.
+    if (fact?.kind !== 'check' || fact.counted === false || fact.dirty) return null
     const { exit, timedOut, tail } = fact
     const verdict = timedOut
       ? `${name} timed out`

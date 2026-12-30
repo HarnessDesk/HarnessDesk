@@ -7835,11 +7835,12 @@ export class Host {
    */
   async #assertReplyFolder({ runtime, sessionId }: { runtime: RuntimeId; sessionId: SessionId }): Promise<void> {
     const saved = this.#sessionIndex.folder(runtime, sessionId)?.binding
-    if (!saved?.identity || this.#keepsItsLimits(runtime, sessionId) || this.#indexTeamOf(runtime, sessionId)) return
+    if (!saved?.identity || this.#keepsItsLimits(runtime, sessionId)) return
     const read = await measureWorkspaceFolder(saved.path)
     if (read.settled !== 'value' || !read.value.identity) return
     this.#keepFolderBirth(saved, read.value)
-    if (!otherFolderIdentity(saved.identity, read.value.identity)) return
+    // Whose it is comes last: it is asked only of a folder that did change, so an ordinary message costs no lookup more.
+    if (!otherFolderIdentity(saved.identity, read.value.identity) || this.#indexTeamOf(runtime, sessionId)) return
     // Measured again, after any reading that began before, so that the list and a chat on screen say so at once.
     void this.#sessionIndexRepos.refreshMissing(saved.path, read.value)
     // With the mark of a conversation whose folder is gone, as opening it has: whoever reads the mark hears one thing for both.
