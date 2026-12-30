@@ -565,6 +565,29 @@ it('a first message that is only a picture shows the picture while its session s
   expect(container.textContent).toContain('Starting the session…')
 })
 
+it('a message that waits for the agent to end its earlier session is shown as sent, and says what it waits for', () => {
+  const sent = new Map([[KEY, { text: 'What is in this folder?', after: new Set<string>() }]])
+  const before = { ...session(), turns: [{ id: turnId('t1'), status: 'completed', items: [{ type: 'assistantMessage', id: itemId('a1'), text: 'Earlier answer.' }] }] } as unknown as Session
+  render(rig({ ...before, status: { type: 'idle', endingEarlier: true } }, new Map(), { waitingSends: sent }).store)
+  expect(container.textContent).toContain('Earlier answer.')
+  expect(container.textContent).toContain('What is in this folder?')
+  expect(container.textContent).toContain('Waiting for Codex to end its session from before the folder changed. Your message goes then, within about a minute.')
+  expect(container.querySelector('[data-slot="spinner"]')).toBeNull()
+
+  render(rig(before, new Map(), { waitingSends: sent }).store)
+  expect(container.textContent).toContain('What is in this folder?')
+  expect(container.textContent).toContain('Starting the session…')
+  expect(container.textContent).not.toContain('Waiting for Codex')
+})
+
+it('a conversation whose earlier messages could not be restored shows the one that waits, not that there is nothing', () => {
+  render(rig({ ...session(), createdAt: 1, updatedAt: 2, itemsLoaded: true, status: { type: 'idle', endingEarlier: true } }, new Map(),
+    { waitingSends: new Map([[KEY, { text: 'What is in this folder?', after: new Set<string>() }]]) }).store)
+  expect(container.textContent).toContain('What is in this folder?')
+  expect(container.textContent).toContain('Waiting for Codex to end its session')
+  expect(container.textContent).not.toContain('Nothing to show')
+})
+
 it('an empty conversation with nothing on its way still opens on the welcome', () => {
   render(rig(session(), new Map(), { firstSends: new Map() }).store)
   expect(container.textContent).not.toContain('Starting the session…')

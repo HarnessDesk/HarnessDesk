@@ -178,16 +178,37 @@ const focusAtRisk = (scroller: HTMLElement): Element | null => {
  * first prompt — a worktree cut, an agent started — and an empty pane in that
  * time reads as a message lost.
  */
-const FirstMessageStarting = ({ text, attached = [], writingWorktree }: FirstSend) => (
+const FirstMessageStarting = ({ writingWorktree, ...sent }: FirstSend) => (
   <Page width="reading" gutter="none" role="status" aria-label="Starting the session">
-    {(text.trim() !== '' || attached.length > 0) && (
-      <ItemView item={{ id: 'first-message' as UserMessageItem['id'], type: 'userMessage', content: [...(text.trim() !== '' ? [{ type: 'text' as const, text }] : []), ...attached] }} />
-    )}
+    <MessageSent {...sent} />
     <ConversationEmptyState row height="content">
       <Spinner size="sm" tone="brand" />
       <Text role="prose" ink="muted">{writingWorktree ? 'Writing the worktree’s files…' : 'Starting the session…'}</Text>
     </ConversationEmptyState>
   </Page>
+)
+
+const MessageSent = ({ text, attached = [] }: FirstSend) => (
+  <>
+    {(text.trim() !== '' || attached.length > 0) && (
+      <ItemView item={{ id: 'first-message' as UserMessageItem['id'], type: 'userMessage', content: [...(text.trim() !== '' ? [{ type: 'text' as const, text }] : []), ...attached] }} />
+    )}
+  </>
+)
+
+/**
+ * A message to a conversation whose folder was replaced, while its agent ends
+ * the session from before: that one may have been told to allow things in the
+ * other folder. It takes up to a minute and nothing turns meanwhile, since
+ * nothing here says how far it is.
+ */
+const MessageWaiting = ({ ending, agent, ...sent }: FirstSend & { ending: boolean; agent: string }) => (
+  <div role="status" aria-label="Message waiting">
+    <MessageSent {...sent} />
+    <ReadingMeasure><Text as="div" role="prose" ink="secondary">{ending
+      ? `Waiting for ${agent} to end its session from before the folder changed. Your message goes then, within about a minute.`
+      : 'Starting the session…'}</Text></ReadingMeasure>
+  </div>
 )
 
 const RemovedAgentNotice = ({ session, linked, onOpenRuntimes }: {
@@ -638,6 +659,7 @@ export const Conversation = ({
   const [bringingHome, setBringingHome] = useState(false)
   const [creatingBranchRoot, setCreatingBranchRoot] = useState<string | null>(null)
   const loading = key ? loadingSessions.has(key) : false
+  const waiting = key ? snapshot.waitingSends.get(key) : undefined
   const sessionRuntime = session ? runtimes.find((entry) => entry.id === session.runtime) : undefined
   const unavailableSessionMessage = sessionUnavailable(snapshot, session)
   // Removed, or present but unable to run: either way the composer cannot send.
@@ -958,7 +980,7 @@ export const Conversation = ({
               <Text role="prose" ink="muted">{loading ? 'Loading transcript…' : 'Transcript unavailable'}</Text>
             </ConversationEmptyState>
           </ConversationThread>
-        ) : session && (items.length > 0 || lineage) ? (
+        ) : session && (items.length > 0 || lineage || waiting) ? (
           <ConversationThread
             ref={scroll}
             onScroll={onScroll}
@@ -979,7 +1001,7 @@ export const Conversation = ({
             data-following-end={pinned ? '' : undefined}
           >
             {session.worktreeWarning && <ReadingMeasure><Banner tone="neutral" compact>{session.worktreeWarning}</Banner></ReadingMeasure>}
-            {!hasRealTurn && !lineage && !removed && emptyState}
+            {!hasRealTurn && !lineage && !removed && !waiting && emptyState}
             <div ref={transcriptContent} data-transcript-content><Page key={key} width="reading" gutter="none">
             {lineage && <ConversationHistory lineage={lineage} destination={find.destination} onRevealEarlier={() => setPinned(false)} />}
             {session.deskCopy && !removed && <ReadingMeasure><Text as="div" role="prose" ink="secondary">HarnessDesk’s copy — {runtimes.find(entry => entry.id === session.runtime)?.presentation.name ?? 'The runtime'}’s own record is unavailable.</Text></ReadingMeasure>}
@@ -1037,6 +1059,7 @@ export const Conversation = ({
                 </>
               )
             }}</FaultBoundary>)}
+            {waiting && <MessageWaiting {...waiting} ending={session.status.type === 'idle' && session.status.endingEarlier === true} agent={sessionRuntime?.presentation.name ?? 'the agent'} />}
             <ConversationFindings key={key} session={session} />
             </Page></div>
             {pane && key && keyboardHere !== false && <QuoteReply transcript={scroll} paneId={pane.paneId} sessionKey={key} />}

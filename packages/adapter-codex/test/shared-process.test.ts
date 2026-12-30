@@ -394,6 +394,28 @@ test('a conversation that has to open afresh waits for Codex to close the thread
   assert.equal((await d.helpers()).length, 2)
 })
 
+test('an open that waits for the thread from before says so, and takes it back however the wait ends', async (t) => {
+  for (const end of ['closed', 'out of time', 'Codex gone'] as const) await t.test(end, async (t) => {
+    const d = await account(t, { FAKE_CODEX_UNLOAD_MS: '1' }, ['unload'], end === 'out of time' ? { afreshMs: 200 } : {})
+    const session = await d.seat('seat')
+    await d.turn(session)
+    await ownStop(session).interruptTurn()
+    await until(() => d.ended(session), 'the turn to end')
+    d.runtime.openAfresh(session.id)
+    await session.close()
+    const from = d.events.length
+    const said = () => d.events.slice(from).flatMap((event) => event.type === 'session/status' && event.sessionId === session.id && event.status.type === 'idle' ? [event.status.endingEarlier === true] : [])
+    const reopened = d.runtime.resumeSession(session.id, { cwd: join(d.dir, 'seat') }).then(() => 'opened', (error: Error) => error.message)
+    await until(() => said().length > 0, 'the wait to be said')
+    if (end === 'closed') await d.release('unload')
+    if (end === 'Codex gone') process.kill((await d.servers())[0]!, 'SIGKILL')
+    const outcome = await reopened
+    if (end === 'closed') assert.equal(outcome, 'opened')
+    if (end === 'out of time') assert.match(outcome, /has not ended yet/)
+    assert.deepEqual([said().filter(Boolean).length, said()[0], said().at(-1)], [1, true, false], 'said once, and not left standing')
+  })
+})
+
 test('where Codex never closes the thread the reopen is refused in plain words, and works once it has', async (t) => {
   const d = await account(t, { FAKE_CODEX_UNLOAD_MS: '1' }, ['unload'], { afreshMs: 200 })
   const seat = await d.seat('seat')

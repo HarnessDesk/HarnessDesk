@@ -577,6 +577,12 @@ const settledWithin = (work: Promise<unknown>, ms: number): Promise<void> => new
   void work.then(done, done)
 })
 
+/** A message as its conversation shows it before it is on the transcript. */
+const sentAs = (input: readonly UserContent[]): FirstSend => {
+  const attached = input.filter((part) => part.type !== 'text')
+  return { text: messageText(input), ...(attached.length > 0 ? { attached } : {}) }
+}
+
 class NoAnswer extends Error { constructor() { super('The agent did not answer.') } }
 
 /** The answer, or `NoAnswer`: a question nobody answers may not hold up a chat for good. */
@@ -6879,8 +6885,7 @@ export class AppStore {
       return this.#snapshot.layout.focused !== pane || current?.kind !== 'conversation' || current.session !== null ||
         id !== draftIdOf(this.#snapshot, pane) || draftKey !== newSessionDraftKey(this.#snapshot)
     }
-    const attached = input.filter((part) => part.type !== 'text')
-    const mine: FirstSend = { text: messageText(input), ...(attached.length > 0 ? { attached } : {}) }
+    const mine = sentAs(input)
     const settings = { ...(approvals ? { approvals } : {}), ...(carried ? { carried } : {}), values }
     this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
     let key: SessionKey | null = null, saved = false
@@ -12666,13 +12671,23 @@ export class AppStore {
       return false
     }
     let sent = false
+    // The first of several: the desk queues the others behind it, and shows them there.
+    const mine = !start && sendAt === undefined && !this.#sending.has(key) ? { ...sentAs(input), after: new Set(this.#snapshot.sessions.get(key)?.turns.map(turn => String(turn.id))) } : null
+    if (mine) {
+      this.#sending.set(key, mine)
+      // Opened by the first key typed, it can be waiting already, and says nothing more until that is over.
+      if (this.#endsEarlier(key)) this.#patch({ waitingSends: new Map(this.#snapshot.waitingSends).set(key, mine) })
+    }
     try {
       // From here the agent may have it. The desk writes that down first, so it is looked for in its conversation rather than sent again.
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }), ...(start?.record ? { start: start.record.id } : {}) }))
+      const taken = await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }), ...(start?.record ? { start: start.record.id } : {}) }))
       sent = true
+      // In the queue it is drawn there.
+      if (mine && taken?.sent === false) this.#dropWaitingSend(key)
       return true
     } catch (error) {
       this.#dropFirstSend(key)
+      if (mine) this.#dropWaitingSend(key)
       const message = isRuntimeNotRegistered(error) ? RUNTIME_NOT_ADDED
         : (error as { unanswered?: unknown } | null)?.unanswered === true ? 'The connection to HarnessDesk was lost, and your message may have arrived. Look before you send it again.'
         : describe(error)
@@ -12686,8 +12701,24 @@ export class AppStore {
       else this.resultNotice('error', message, copy ? { label: 'Continue in a copy', run: copy } : undefined, undefined, subject)
       return false
     } finally {
+      if (mine) this.#sending.delete(key)
       if (start) this.endStart(start, sent)
     }
+  }
+
+  /** Messages on their way to a conversation that is there already: shown only where its agent has something to end first. */
+  readonly #sending = new Map<SessionKey, FirstSend & { readonly after: ReadonlySet<string> }>()
+
+  #endsEarlier(key: SessionKey, sessions = this.#snapshot.sessions): boolean {
+    const status = sessions.get(key)?.status
+    return status?.type === 'idle' && status.endingEarlier === true
+  }
+
+  #dropWaitingSend(key: SessionKey): void {
+    if (!this.#snapshot.waitingSends.has(key)) return
+    const waitingSends = new Map(this.#snapshot.waitingSends)
+    waitingSends.delete(key)
+    this.#patch({ waitingSends })
   }
 
   /** `rev` is the message as the person saw it (`QueuedMessage.rev`): one changed since stays, and it says so. */
@@ -15121,6 +15152,8 @@ export class AppStore {
     if (!target) return
     // A conversation that closed or failed before its first turn shows that, not "Starting the session…".
     if (event.type === 'session/closed' || event.type === 'error') this.#dropFirstSend(sessionKey(runtime, target))
+    // Taken by an agent that then went without a word: it is not on its way any more.
+    if (event.type === 'session/closed' || event.type === 'session/detached' || event.type === 'error') this.#dropWaitingSend(sessionKey(runtime, target))
     if (this.#announcedStarts.size > 0) {
       const key = sessionKey(runtime, target)
       if ((event.type === 'error' && !event.error.retrying) || (event.type === 'turn/completed' && event.turn.status === 'failed')) this.#sayStartFailed(key)
@@ -15324,6 +15357,17 @@ export class AppStore {
         for (const key of arrived) firstSends.delete(key)
         next.firstSends = firstSends
       }
+    }
+    if (patch.sessions && (this.#sending.size > 0 || next.waitingSends.size > 0)) {
+      const waitingSends = new Map(next.waitingSends)
+      for (const [key, mine] of this.#sending) if (this.#endsEarlier(key, next.sessions)) waitingSends.set(key, mine)
+      for (const [key, { after }] of waitingSends) {
+        const session = next.sessions.get(key)
+        if (!session || session.status.type === 'error' || session.turns.some(turn => !after.has(String(turn.id)) && !isNoticeTurn(turn)
+          && (turn.status !== 'inProgress' || turn.items.some(item => item.type === 'userMessage')))
+          || session.status.type === 'idle' && this.#snapshot.sessions.get(key)?.status.type === 'active') waitingSends.delete(key)
+      }
+      if (waitingSends.size > 0 || next.waitingSends.size > 0) next.waitingSends = waitingSends
     }
     next.inbox = this.#teamInbox.reconcile(next, this.#snapshot)
     next.foldersGone = roomFoldersGone(next.foldersGone, this.#snapshot.teams, patch.teams)

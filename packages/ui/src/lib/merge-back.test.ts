@@ -43,6 +43,15 @@ describe('mergeBackView', () => {
     expect(mergeBackView({ ...uncommitted, merging: true, conflicts: ['a.ts'] })?.kind).toBe('conflicts')
   })
 
+  it('names the branch where it is not the conversation’s own, and its commits, a few and in one line each', () => {
+    const own = { own: 'harnessdesk/parser', read: 'park' }
+    const on = { base: 'main', branch: 'park', tip: 'b', baseTip: 'a', ahead: 0, behind: 0, uncommitted: ['a.ts'], merging: false, mergeHead: null, conflicts: [] }
+    const detail = (state: object) => mergeBackView({ ...on, ...state } as WorktreeMergeState, null, 'Name', '', own)?.detail
+    expect(detail({})).toBe('1 file not committed on park.')
+    expect(detail({ ahead: 7, commits: ['One', 'Two', 'Three', 'Four', `Five ${'word '.repeat(30)}`] }))
+      .toBe('1 file not committed, and 7 commits on park go in with it: “One”, “Two”, “Three”, “Four”, “Five word word word word word word word word word word word word word…” and 2 more.')
+  })
+
   it('says how many commits already on the branch go in with the files', () => {
     const detail = (more: Partial<WorktreeMergeState>) => mergeBackView({ ...STATE, uncommitted: ['a.ts'], ...more })?.detail
     expect(detail({})).toBe('1 file not committed, and 2 commits go in with it.')

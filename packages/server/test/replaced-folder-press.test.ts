@@ -23,8 +23,8 @@ const press = (chat: Pick<Chat, 'host' | 'path'>) => chat.host.call('workspace/o
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /** A chat whose agent was told "always" in its own session, over the scripted Codex, which keeps a released thread loaded. */
-const alwaysChat = async (t: TestContext, options: { readonly afreshMs?: number } = {}) => {
-  const desk = await evidenceDesk(t)
+const alwaysChat = async (t: TestContext, options: { readonly afreshMs?: number } = {}, host: { readonly sendAcceptDeadlineMs?: number } = {}) => {
+  const desk = await evidenceDesk(t, host)
   const home = await realpath(tempDir('hd-replaced-'))
   const path = join(home, 'storefront'), gate = join(home, 'unload.gate')
   await makeProject(path, 'notes.txt', 'the first folder\n')
@@ -66,11 +66,53 @@ for (const rested of [false, true]) {
     const reply = chat.say('after').then(() => { sent = true })
     await pause(500)
     assert.equal(sent, false, 'the reply waits while the agent still holds the session with its yes')
+    assert.deepEqual(chat.record().session.status, { type: 'idle', endingEarlier: true }, 'and whoever looks is told so')
     await chat.unload()
     await reply
+    assert.equal('endingEarlier' in chat.record().session.status, false)
     await chat.asked()
   })
 }
+
+test('words typed while the first reply still waits for the earlier session stay behind it, however long that is', async t => {
+  const chat = await alwaysChat(t, {}, { sendAcceptDeadlineMs: 100 })
+  await chat.replace()
+  await press(chat)
+  const queue = (text: string) => chat.host.call('turn/queue', { ...chat.at, input: words(text) }) as Promise<{ sent: boolean }>
+  const first = queue('after')
+  await until(() => chat.record().session.status.type === 'idle' && 'endingEarlier' in chat.record().session.status || null, 'the wait to be said', 15_000)
+  // A click on the chat reads it again meanwhile; the wait is still said.
+  await chat.host.call('session/read', chat.at)
+  assert.deepEqual(chat.record().session.status, { type: 'idle', endingEarlier: true })
+  assert.deepEqual([chat.record().running.size, chat.record().approvals.size], [0, 0], 'never over a turn or a question')
+  await pause(400)
+  // What a phone and the browser page go by.
+  const { items } = await chat.host.call('workspace/read', {} as never) as unknown as { items: { id: string; stage: string; line: string }[] }
+  assert.deepEqual(items.filter(item => item.id === `codex:${chat.at.sessionId}`).map(item => [item.stage, item.line]), [['working', 'Working']])
+  assert.equal((await queue('and then')).sent, false)
+  assert.match(JSON.stringify(chat.record().queue.messages.map(message => message.input)), /^\[\[\{[^[]*and then/)
+  await chat.unload()
+  assert.equal((await first).sent, true)
+  await chat.asked()
+  assert.equal(chat.record().queue.messages.length, 1, 'the end of the wait is not the end of a turn')
+})
+
+test('a quit in that wait keeps the reply, first of those that wait, for the person to send', async t => {
+  const chat = await alwaysChat(t)
+  await chat.replace()
+  await press(chat)
+  const queue = (text: string) => chat.host.call('turn/queue', { ...chat.at, input: words(text) })
+  const first = queue('after').catch(() => {})
+  await until(() => chat.record().session.status.type === 'idle' && 'endingEarlier' in chat.record().session.status || null, 'the wait to be said', 15_000)
+  await queue('and then')
+  await chat.stop()
+  // At once, not when the minute would have been over.
+  await Promise.race([first, pause(5_000).then(() => assert.fail('the wait outlived the desk'))])
+  const index = new SessionIndex(join(chat.stateDir, 'sessions.sqlite'))
+  const kept = index.savedReplies().find(one => String(one.id) === String(chat.at.sessionId))?.queue
+  index.close()
+  assert.deepEqual([kept?.status, kept?.messages.map(message => message.input.map(part => part.type === 'text' ? part.text : '').join(''))], ['paused', ['after', 'and then']])
+})
 
 test('where the agent does not let go of its session the reply is refused in words to act on, and goes later', async t => {
   const chat = await alwaysChat(t, { afreshMs: 300 })

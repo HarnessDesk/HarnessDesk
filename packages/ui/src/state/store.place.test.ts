@@ -648,6 +648,63 @@ describe('where a draft starts', () => {
     expect(store.getSnapshot().firstSends.has(key)).toBe(false)
   })
 
+  it('shows a message to a conversation that is there while its agent ends the session from before, and no longer', async () => {
+    const said = (id: string, status = 'completed') => ({ id, status, items: [{ type: 'userMessage', id: `u-${id}`, content: [{ type: 'text', text: id }] }] })
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    const status = (id: string, value: object) => handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId(id), status: value } as never)
+    const waiting = () => store.getSnapshot().waitingSends
+    for (const end of ['its turn', 'a refusal']) {
+      const id = end === 'its turn' ? 'taken' : 'refused', key = sessionKey(AGENT, sessionId(id))
+      handlers.onEvent(AGENT, { type: 'session/started', session: { ...conversation(id, REPO.path), turns: [said('before')] } } as never)
+      let settle!: (ok: boolean) => void
+      answers['turn/queue'] = () => new Promise((resolve, reject) => { settle = ok => ok ? resolve({ queuedId: null, sent: true }) : reject(new Error('No.')) })
+      const sent = store.queue([{ type: 'text', text: 'Say hello' }], key)
+      await vi.waitFor(() => expect(settle).toBeTypeOf('function'))
+      // An ordinary send is on the transcript at once, and is not drawn twice.
+      expect(waiting().size).toBe(0)
+      status(id, { type: 'idle', endingEarlier: true })
+      expect(waiting().get(key)).toMatchObject({ text: 'Say hello' })
+      status(id, { type: 'idle' })
+      expect(waiting().has(key)).toBe(true)
+      if (end === 'its turn') {
+        handlers.onEvent(AGENT, { type: 'turn/started', sessionId: sessionId(id), turn: said('now', 'inProgress') } as never)
+        expect(waiting().size).toBe(0)
+      }
+      settle(end === 'its turn')
+      expect(await sent).toBe(end === 'its turn')
+      expect(waiting().size).toBe(0)
+    }
+  })
+
+  it('shows a message sent once that wait has begun, and leaves one that is queued to the queue', async () => {
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    const key = sessionKey(AGENT, sessionId('typed'))
+    handlers.onEvent(AGENT, { type: 'session/started', session: conversation('typed', REPO.path) } as never)
+    // The first key typed opened it, so the wait was said before anything was sent.
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('typed'), status: { type: 'idle', endingEarlier: true } } as never)
+    let settle!: (sent: boolean) => void
+    answers['turn/queue'] = () => new Promise(resolve => { settle = sent => resolve({ queuedId: sent ? null : 'q1', sent }) })
+    const sent = store.queue([{ type: 'text', text: 'Say hello' }], key)
+    expect(store.getSnapshot().waitingSends.get(key)).toMatchObject({ text: 'Say hello' })
+    await vi.waitFor(() => expect(settle).toBeTypeOf('function'))
+    settle(false)
+    expect(await sent).toBe(true)
+    expect(store.getSnapshot().waitingSends.size).toBe(0)
+  })
+
+  it.each(['session/closed', 'session/detached'] as const)('drops a message its agent took and then went away from without a word (%s)', async (gone) => {
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    const key = sessionKey(AGENT, sessionId('gone'))
+    handlers.onEvent(AGENT, { type: 'session/started', session: conversation('gone', REPO.path) } as never)
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('gone'), status: { type: 'idle', endingEarlier: true } } as never)
+    answers['turn/queue'] = { queuedId: null, sent: true }
+    expect(await store.queue([{ type: 'text', text: 'Say hello' }], key)).toBe(true)
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('gone'), status: { type: 'idle' } } as never)
+    expect(store.getSnapshot().waitingSends.has(key)).toBe(true)
+    handlers.onEvent(AGENT, { type: gone, sessionId: sessionId('gone') } as never)
+    expect(store.getSnapshot().waitingSends.size).toBe(0)
+  })
+
   it('keeps what was attached to the first message with it while its session starts', async () => {
     answers['session/create'] = conversation('first', REPO.path)
     store.startDraftIn(null)

@@ -282,6 +282,8 @@ it('sends what the card was read for, though the worktree has moved on, and then
   await act(async () => button('Commit and merge to main')!.click())
   expect(vi.mocked(store.mergeWorktreeBack).mock.calls[0]![2]).toEqual(SHOWN)
   expect(text()).toContain(why)
+  await act(async () => button('Look again')!.click())
+  expect(vi.mocked(store.mergeWorktreeBack)).toHaveBeenCalledTimes(1)
   await act(async () => button('Commit and merge to main')!.click())
   expect(vi.mocked(store.mergeWorktreeBack).mock.calls[1]![2]).toEqual({ branch: 'other', tip: 'c2c2c2c', mergeHead: null, baseTip: 'a0a0a0a' })
 })
@@ -291,7 +293,8 @@ it('does not carry an armed merge to another branch the worktree was switched to
   await settle({ ...RESOLVED, branch: 'other', tip: 'c2c2c2c' }, false)
   expect(store.takeMergeBack).toHaveBeenCalled()
   expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
-  expect(button('Merge into main')).toBeDefined()
+  expect(button('Merge into main')).toBeUndefined()
+  expect(button('Look again')).toBeDefined()
 })
 
 it('says what is left when the work is committed and its merge is refused', async () => {
@@ -602,4 +605,59 @@ it('does not run a merge already asked for until what the turn left running has 
   await background(false)
   expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main', COUNTED, undefined)
   expect(text()).toContain('Merged into main.')
+})
+
+/** Somebody switched the worktree to another branch, which has commits of its own. */
+const SWITCHED: Partial<WorktreeMergeState> = { branch: 'park', tip: 'c2c2c2c', ahead: 2, commits: ['Half a fair page', 'Try the lake'] }
+
+it('asks again when the worktree went to another branch, and names it and its commits before any press takes them', async () => {
+  const { store, byHand } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
+  expect(button('Commit and merge to main')).toBeDefined()
+  byHand(SWITCHED)
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+
+  expect(text()).toContain('This worktree is on park now, not harnessdesk/parser.')
+  expect(text()).toContain('1 file not committed, and 2 commits on park go in with it: “Half a fair page”, “Try the lake”.')
+  expect(button('Commit and merge to main')).toBeUndefined()
+  // Nor from the command menu, which offers what the notice does.
+  expect(mergeBackOffer(KEY as never)?.label).toBe('Look again')
+
+  await act(async () => button('Look again')!.click())
+  expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
+  // Looked at, it is offered as what it is.
+  expect(text()).toContain('1 file not committed, and 2 commits on park go in with it: “Half a fair page”, “Try the lake”.')
+  await act(async () => button('Commit and merge to main')!.click())
+  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main', { branch: 'park', tip: 'c2c2c2c', mergeHead: null, baseTip: 'a0a0a0a' },
+    { files: ['src/parser.ts'], message: 'Change parser.ts' })
+})
+
+it('asks again for committed work too, and once more when the branch changes while it is looked at', async () => {
+  const { store, byHand } = await rig()
+  byHand(SWITCHED)
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(button('Merge into main')).toBeUndefined()
+  // Yet another branch by the time of the press: what is shown is what is there now.
+  byHand({ branch: 'lake', commits: ['The lake'], ahead: 1 })
+  await act(async () => button('Look again')!.click())
+  expect(text()).toContain('1 commit on lake is not in main yet.')
+  expect(text()).toContain('“The lake”')
+  expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
+  byHand(SWITCHED)
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(text()).toContain('This worktree is on park now, not lake.')
+  expect(button('Merge into main')).toBeUndefined()
+})
+
+it('asks again when the worktree was already on another branch as the conversation opened', async () => {
+  await rig({ state: { ...STATE, ...SWITCHED } })
+  expect(text()).toContain('This worktree is on park now, not harnessdesk/parser.')
+  expect(button('Merge into main')).toBeUndefined()
+})
+
+it('remembers that the other branch was looked at when the person leaves and comes back', async () => {
+  const { leaveAndReturn } = await rig({ state: { ...STATE, ...SWITCHED } })
+  await act(async () => button('Look again')!.click())
+  expect(button('Merge into main')).toBeDefined()
+  await leaveAndReturn()
+  expect(button('Merge into main')).toBeDefined()
 })

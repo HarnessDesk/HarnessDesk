@@ -1287,6 +1287,8 @@ export class Host {
    * whatever it says of sub-agents. See `subagentsOnly` in `#foldEvent`.
    */
   readonly #turnSinceIdle = new Set<string>()
+  /** The conversations whose agent is still ending the session from before their folder was replaced (`endingEarlier`). */
+  readonly #endingEarlier = new Set<string>()
   /** Object identity is an irreversible computer-authority epoch, even if completion arrives late. */
   readonly #computerTurns = new Map<string, { readonly turnId: TurnId }>()
   readonly #broadcasters = new Set<Broadcast>()
@@ -5524,6 +5526,15 @@ export class Host {
    * where nothing changes, so a busy database holds the quit up once at most, and a write that fails never stops it.
    */
   #keepWaitingReplies(): void {
+    // Sent, and still waiting for the agent to end its earlier session: it never had the words, so they are kept as the first of the replies.
+    for (const record of this.registry.all()) {
+      const words = this.#endingEarlier.has(recordKey(record)) ? this.#sendingNow.get(recordKey(record))?.words : undefined
+      if (!words) continue
+      try {
+        const kept = this.registry.enqueue(record, this.#nextQueuedId(), words, undefined, undefined, undefined, undefined, true)
+        record.queue = { ...record.queue, messages: [kept, ...record.queue.messages.filter(one => one !== kept)] }
+      } catch (error) { this.#logger.warn('a reply still waiting to be sent could not be kept', { error: String(error) }) }
+    }
     const now = Date.now(), changes = this.registry.all().flatMap(record => {
       const asked = this.#currentQueuedNow(record)?.id
       const messages = record.queue.messages.map((one): QueuedMessage => {
@@ -15768,7 +15779,7 @@ export class Host {
    * Released when the accepted turn is observed or the send rejects. A direct
    * send also has a deadline (#424); a queued one has it once it was accepted.
    */
-  readonly #sendingNow = new Map<string, { readonly queued: boolean; turn?: TurnId }>()
+  readonly #sendingNow = new Map<string, { readonly queued: boolean; turn?: TurnId; readonly again?: () => void; words?: readonly UserContent[] }>()
 
   /** Tells the message sent last that another has gone: a reply queued from now on is behind that one. */
   readonly #nextSend = new WeakMap<SessionRecord, () => void>()
@@ -15778,12 +15789,14 @@ export class Host {
     let waiting: ReadonlySet<string> | undefined
     this.#nextSend.get(record)?.()
     this.#nextSend.set(record, () => { waiting = new Set(record.queue.messages.map(message => message.id)) })
+    let released = false
     // The mark is owned: only the send that set it may take it off. A send
     // whose deadline passed, and whose agent then answered after a later send
     // had marked the same conversation, must not clear the later one's mark.
-    const mark: { readonly queued: boolean; turn?: TurnId } = { queued }
+    const mark: { readonly queued: boolean; turn?: TurnId; again: () => void; words?: readonly UserContent[] } = { queued, again: () => {
+      if (!released && deadline) { clearTimeout(deadline); deadline = backstop() }
+    } }
     this.#sendingNow.set(key, mark)
-    let released = false
     const release = () => {
       if (released) return false
       released = true
@@ -15794,7 +15807,10 @@ export class Host {
     // A backstop, not work: once the agent has taken the message the mark comes
     // off with its `turn/started` and nothing clears this, so a referenced timer
     // would hold the whole process open until it fired.
-    const backstop = () => setTimeout(() => {
+    const backstop = (): ReturnType<typeof setTimeout> => setTimeout(() => {
+      // Its agent still ends the session from before the folder was replaced, which has an end of its own: words typed meanwhile wait behind these.
+      // It starts over once that is done (`again`).
+      if (!released && !this.#disposed && this.#endingEarlier.has(key)) { deadline = backstop(); return }
       if (!release() || this.#disposed) return
       if (queued && record.queue.status === 'waiting') void this.#drain(record)
       this.#recoverSeatAfterSend(record)
@@ -15802,6 +15818,8 @@ export class Host {
     let deadline = queued ? undefined : backstop()
     return {
       release,
+      /** The person's words, until they are handed over: a quit in the wait for the earlier session keeps them. */
+      keep: (words: readonly UserContent[] | undefined) => { if (words) mark.words = words; else delete mark.words },
       behind: (id: string) => waiting?.has(id) ?? true,
       accepted: (turn: TurnId) => {
         mark.turn = turn
@@ -15836,6 +15854,7 @@ export class Host {
     older: ReadonlySet<string> = new Set(record.queue.messages.map(message => message.id)), own = false): Promise<TurnId> {
     if (this.#sendingNow.get(recordKey(record))?.queued) throw new Error('A queued reply is still starting. Wait for it before sending.')
     const pending = this.#markSendPending(record, false)
+    if (own) pending.keep(input)
     this.#nameByOpening(record, input)
     let sendStarted = false
     let standAgain = (): void => {}
@@ -15857,6 +15876,7 @@ export class Host {
         effectStarted?.stillAllowed?.()
         const handoff = this.#beginSegmentSend(record, live, scope, false, own)
         standAgain = this.#passUnplacedPick(record, own)
+        pending.keep(undefined)
         effectStarted?.()
         admitLive?.dispatchStarted?.()
         sendStarted = true
@@ -18518,8 +18538,14 @@ export class Host {
     const priorStatus = priorRecord?.session.status
     const turnKey = eventSession === undefined ? null : `${runtime}\u0000${String(eventSession)}`
     if (turnKey !== null && event.type === 'turn/started') this.#turnSinceIdle.add(turnKey)
-    if (turnKey !== null && (event.type === 'session/closed' || event.type === 'session/detached')) this.#turnSinceIdle.delete(turnKey)
-    const subagentsOnly = event.type === 'session/status' && event.status.type === 'idle' && priorStatus?.type === 'idle' &&
+    if (turnKey !== null && (event.type === 'session/closed' || event.type === 'session/detached')) { this.#turnSinceIdle.delete(turnKey); this.#endingEarlier.delete(turnKey) }
+    // An idle that says its agent began, or finished, ending the session from before is no turn's end either: a reopen is on its way.
+    const endsEarlier = event.type === 'session/status' && event.status.type === 'idle' && event.status.endingEarlier === true
+    const reopening = turnKey !== null && event.type === 'session/status' && (endsEarlier || this.#endingEarlier.delete(turnKey))
+    if (turnKey !== null && endsEarlier) this.#endingEarlier.add(turnKey)
+    else if (turnKey !== null && reopening) this.#sendingNow.get(turnKey)?.again?.()
+    const subagentsOnly = reopening && event.type === 'session/status' && event.status.type === 'idle' ||
+      event.type === 'session/status' && event.status.type === 'idle' && priorStatus?.type === 'idle' &&
       (priorStatus.subagentsRunning === true) !== (event.status.subagentsRunning === true) &&
       (turnKey === null || !this.#turnSinceIdle.has(turnKey))
     if (turnKey !== null && event.type === 'session/status' && event.status.type === 'idle' && !subagentsOnly) this.#turnSinceIdle.delete(turnKey)

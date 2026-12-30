@@ -5,7 +5,7 @@ import type { WorktreeMergeState } from '@harnessdesk/protocol'
 import { MergeBackCard } from '../components/MergeBackNotice'
 import { BranchIcon, DiffIcon } from '../components/Icons'
 import { Button, ChangeStats, Chip, CodeText, ComposerNoticeStack, ComposerShell, Text } from '../design'
-import { mergeBackPendingView, mergeBackView } from '../lib/merge-back'
+import { mergeBackPendingView, mergeBackView, type MergeBackBranches } from '../lib/merge-back'
 import { useTheme } from '../state/theme'
 
 /**
@@ -22,6 +22,7 @@ const NOOP = (): void => {}
 const BASE = 'main'
 const BRANCH = 'harnessdesk/checkout-retry'
 const STATE: WorktreeMergeState = { base: BASE, branch: BRANCH, tip: 'b1b1b1b', baseTip: 'a0a0a0a', ahead: 1, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
+const ON_ANOTHER: WorktreeMergeState = { ...STATE, branch: 'gift-cards', ahead: 2, commits: ['Half of the gift card form', 'Try a shorter address step'], uncommitted: ['src/api/retry.ts'] }
 
 /** The conversation's header as it is, with the worktree's branch. */
 const ConversationHead = () => (
@@ -67,14 +68,17 @@ const Conversation = ({ notice }: { notice: ReactNode }) => (
   </div>
 )
 
-const Card = ({ state, merged, error }: { state: WorktreeMergeState; merged?: Parameters<typeof mergeBackView>[1]; error?: string }) => {
-  const view = mergeBackView(state, merged, 'Retry the checkout call', '/work/worktrees/storefront-3f/checkout-retry')
+const Card = ({ state, merged, error, branches }: { state: WorktreeMergeState; merged?: Parameters<typeof mergeBackView>[1]; error?: string; branches?: MergeBackBranches }) => {
+  const view = mergeBackView(state, merged, 'Retry the checkout call', '/work/worktrees/storefront-3f/checkout-retry', branches)
   return <Conversation notice={view ? <MergeBackCard view={view} onChoose={NOOP} {...(error ? { error } : {})} /> : null} />
 }
 
 export const MERGE_BACK_FRAMES = [
   ['uncommitted', 'The turn ended with work not committed', () => <Card state={{ ...STATE, ahead: 0, uncommitted: ['src/api/checkout.ts', 'src/api/retry.ts', 'src/api/checkout.test.ts'] }} />],
   ['uncommitted-with-commits', 'Work not committed, on a branch with commits', () => <Card state={{ ...STATE, ahead: 2, uncommitted: ['src/api/retry.ts'] }} />],
+  ['moved', 'The worktree went to another branch', () => <Card branches={{ own: BRANCH, read: BRANCH }} state={ON_ANOTHER} />],
+  ['moved-looked-at', 'That branch, looked at', () => <Card branches={{ own: BRANCH, read: ON_ANOTHER.branch }} state={ON_ANOTHER} />],
+  ['moved-committed', 'Commits of that branch, looked at', () => <Card branches={{ own: BRANCH, read: ON_ANOTHER.branch }} state={{ ...ON_ANOTHER, uncommitted: [] }} />],
   ['uncommitted-many', 'More files than fit, in a project with commit hooks', () => <Card state={{ ...STATE, ahead: 0, leavesOut: ['hooks'], uncommitted: Array.from({ length: 40 }, (_, at) => `packages/storefront/src/features/checkout/steps/step-${at + 1}.ts`) }} />],
   ['uncommitted-refused', 'Nothing was committed, and why', () => <Card error="Nothing was committed: Git has no name and email for you here. Set user.name and user.email in Git, then try again." state={{ ...STATE, ahead: 0, uncommitted: ['src/api/checkout.ts'] }} />],
   ['committed-not-merged', 'Committed, and the merge was refused', () => <Card error="Committed as 1a2b3c4, not merged into main. Your local changes to src/api/checkout.ts would be overwritten by the merge. Commit or stash those changes in the checkout being merged into, then merge again." state={STATE} />],

@@ -711,6 +711,9 @@ export class CodexRuntime implements AgentRuntime {
     this.#disposeServer = []
     this.#approvals.abandonAll('The Codex runtime is shutting down.')
     this.#sessions.clear()
+    // An open that waits for a thread to be closed waits for nothing any more.
+    this.#afresh.clear()
+    this.#releases.clear()
     this.tasks.dispose()
     await Promise.all([this.#server.stop(), ...[...this.#managers].map(manager => manager.close())])
     this.#forgetResumeOwners()
@@ -1581,19 +1584,26 @@ export class CodexRuntime implements AgentRuntime {
    */
   async #closedForGood(id: SessionId, check: () => void): Promise<void> {
     const until = Date.now() + this.#afreshMs
-    while (this.#afresh.has(id)) {
-      await this.#sessions.get(id)?.close()
-      if (await this.#unsubscribe(id) === 'notLoaded') return
-      check()
-      const left = until - Date.now()
-      if (left <= 0) throw new Error('its earlier session has not ended yet. Try again in a minute, or restart HarnessDesk.')
-      // Without an answer nothing says the close will be announced, so it is asked again soon.
-      const closed = this.#releases.closed(id)
-      await new Promise<void>((resolve) => {
-        const later = setTimeout(resolve, closed ? left : Math.min(left, CLOSING_WAIT_MS))
-        void closed?.then(() => { clearTimeout(later); resolve() })
-      })
-      check()
+    let said = false
+    try {
+      while (this.#afresh.has(id)) {
+        await this.#sessions.get(id)?.close()
+        if (await this.#unsubscribe(id) === 'notLoaded') return
+        check()
+        const left = until - Date.now()
+        if (left <= 0) throw new Error('its earlier session has not ended yet. Try again in a minute, or restart HarnessDesk.')
+        // Codex takes up to its minute: whoever has a message waiting is told what for.
+        if (!said) { said = true; this.#emit({ type: 'session/status', sessionId: id, status: { type: 'idle', endingEarlier: true } }) }
+        // Without an answer nothing says the close will be announced, so it is asked again soon.
+        const closed = this.#releases.closed(id)
+        await new Promise<void>((resolve) => {
+          const later = setTimeout(resolve, closed ? left : Math.min(left, CLOSING_WAIT_MS))
+          void closed?.then(() => { clearTimeout(later); resolve() })
+        })
+        check()
+      }
+    } finally {
+      if (said) this.#emit({ type: 'session/status', sessionId: id, status: { type: 'idle' } })
     }
   }
 

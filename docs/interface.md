@@ -1734,7 +1734,9 @@ is the person's own. When the files changed meanwhile, or the commit or the merg
 cannot be made, the notice says why. A press takes the work the notice was read
 for: when the worktree is on another branch or has other commits by then, or main
 has moved under a notice that counted against it, nothing is committed or merged
-and the notice shows what is there now, with the reason. Work that changes the project's own Git
+and the notice shows what is there now, with the reason. Once the worktree is on
+another branch, the notice says which and names the commits that would go in, and
+offers **Look again** before it offers the merge. Work that changes the project's own Git
 hooks, where Git would run them at the merge, is not merged by a press, committed
 or not: the notice names them and offers **Review first**, and the merge is the
 person's own. When the project's folder was moved or
@@ -3514,10 +3516,14 @@ other way of opening it does this. What they had been allowed to do stays with
 the folder before: an *Always*, a conversation's own *Allow*, other folders a
 limit let them write under it, and replies still queued, which wait for you.
 Where the agent holds on to the session it was told *Always* in, the first reply
-waits for it to end, about a minute, or says to try again. A
-turn from before reads as it did and offers no Undo or Review. A Team's and a
-seat's conversations, one with a worktree of its own and one that is working
-stay as they were.
+waits for it to end, about a minute, or says to try again. The message stands in
+the conversation as sent from the first moment, over **Waiting for <agent> to end
+its session from before the folder changed. Your message goes then, within about
+a minute.**, with nothing turning; then **Starting the session…** until the turn
+begins. What you type meanwhile queues behind it, and quitting then keeps it there
+for you to send. A turn from before reads as it did and offers no Undo or Review.
+A Team's and a seat's conversations, one with a worktree of its own and one that
+is working stay as they were.
 
 Before a reply goes in — sent, queued, added to a running turn,
 sent from a phone or a task the command line continues — the desk reads the
