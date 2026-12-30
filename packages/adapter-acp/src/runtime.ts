@@ -1103,6 +1103,9 @@ export class AcpRuntime implements AgentRuntime {
   #forgetResumeOwners(connection?: AcpConnection, owners = [...this.#resumeOwners.entries()], released?: AgentSession | 'idle'): void {
     for (const [id, owner] of owners) {
       if (this.#resumeOwners.get(id) !== owner || connection && owner.track?.connection !== connection) continue
+      // An open the agent refused has ended, with the agent's own reason, and left nothing that a death would have to end. What
+      // stops after it, the process made for it or the shared one now at rest, must not reach the host before that reason.
+      if (owner.track?.refused) continue
       this.#resumeOwners.delete(id)
       this.#resumeEventFence.forget(id, owner.token)
       owner.died()
