@@ -7868,6 +7868,8 @@ class AcpSession implements AgentSession {
     this.#pendingForms.delete(id)
     const asked = this.#permissionCalls.get(id)
     this.#permissionCalls.delete(id)
+    // Asked again and answered otherwise, a call is no longer one that was refused.
+    if (asked?.toolCallId) this.#refusedCalls.delete(asked.toolCallId)
     if (asked?.toolCallId && asked.approval.type === 'permission' && decision.type === 'option' &&
         asked.approval.options.some(option => option.id === decision.optionId && option.intent === 'deny')) {
       this.#refusedCalls.add(asked.toolCallId)
@@ -8372,6 +8374,22 @@ class AcpSession implements AgentSession {
   }
 
   /** Tool-return status is not child status: only the root settling ends it. */
+  /**
+   * A call the person refused, left open by its agent as the turn ends: it never ran. Left as it is, its edit counts as
+   * one the turn made, right under the line that says it was declined.
+   */
+  #closeRefused(turn: MutableTurn): void {
+    for (const [id, state] of turn.tools ?? []) {
+      if (state.item.status !== 'inProgress' || !this.#refusedCalls.has(id)) continue
+      const item: typeof state.item = { ...state.item, status: 'declined' }
+      const at = turn.items.findIndex(one => one.id === id)
+      if (at === -1) continue
+      turn.items[at] = item
+      turn.tools?.set(id, { ...state, item })
+      this.#emit({ type: 'item/completed', sessionId: this.id, turnId: turn.id, item })
+    }
+  }
+
   #finishToolDelegations(turn: MutableTurn, reason: string): void {
     for (const [id, state] of turn.tools ?? []) {
       if (state.item.type !== 'subagent' || state.item.status !== 'inProgress') continue
@@ -8924,6 +8942,7 @@ class AcpSession implements AgentSession {
     this.#closePermissionAsks(turn)
     const completedAt = Date.now()
     const reason = typeof stopReason === 'string' ? stopReason : stopReason == null ? 'end_turn' : String(stopReason)
+    this.#closeRefused(turn)
     this.#finishToolDelegations(turn, reason)
     // A decline is sent to the agent as its own refusal option, never as a
     // cancel; an agent that answers one by ending the whole turn did so
@@ -8986,6 +9005,7 @@ class AcpSession implements AgentSession {
     if (this.#currentTurn?.id !== turn.id) return
     this.#closePermissionAsks(turn)
     const completedAt = Date.now()
+    this.#closeRefused(turn)
     this.#finishToolDelegations(turn, 'failed')
     const finished: Turn = {
       id: turn.id,

@@ -1474,6 +1474,30 @@ test('an edit the person declined stays declined when the agent then reports it 
   assert.equal((edit as { status?: string }).status, 'declined')
 })
 
+test('an edit the person declined is declined too when its agent never says how it ended', async t => {
+  // Left open, it counted as made: "3 files changed" stood under "Denied" for files nobody wrote.
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = record(runtime)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  for (const [option, status] of [['edit/decline', 'declined'], ['edit/allow-once', 'inProgress']] as const) {
+    const from = tape.events.length
+    await session.send([{ type: 'text', text: 'approve edits' }])
+    const event = await tape.until(e => e.type === 'approval/requested' && tape.events.indexOf(e) >= from)
+    assert.equal(event.type, 'approval/requested')
+    if (event.type !== 'approval/requested') return
+    await session.respondToApproval(event.approval.id, { type: 'option', optionId: option })
+    const end = await tape.until(e => e.type === 'turn/completed' && tape.events.indexOf(e) >= from)
+    assert.equal(end.type, 'turn/completed')
+    if (end.type !== 'turn/completed') return
+    const states = Object.fromEntries(end.turn.items.flatMap(item => item.type === 'fileChange' ? [[String(item.id), item.status]] : []))
+    // The one it was not asked about is as it was: nobody refused it.
+    assert.deepEqual(states, { 'edit-call-17': status, unrelated: 'inProgress' })
+    assert.equal(tape.events.slice(from).some(e => e.type === 'item/completed' && String(e.item.id) === 'edit-call-17'), status === 'declined')
+  }
+})
+
 test('a tool titled by its wire name shows its input, and a decline that ends the turn is not read as the person\'s Stop', async t => {
   // Blind test K28: an external browser request read as its identifier alone,
   // and declining it ended the turn under a line that said the person stopped it.
