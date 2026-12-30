@@ -2650,11 +2650,11 @@ export class FlowExecutions {
     const added = await this.#uncommittedOf(goal, card, seat, before)
     const key = `${goal}#${card}`
     // commit_work would refuse these files: the same answer here, never each tool naming the other. With none, the card is
-    // still held to the commits its own branch lacks, whether or not it was refused for its branch before.
+    // still held to the commits its own branch lacks, whether or not it was refused for its branch before, and to there being one.
     // Files that could not be compared refuse nothing, and let no such commit go either.
     const files = added?.length ?? 0, lacked = files === 0 ? this.#get(run.id).lacked?.[card] ?? [] : []
     const strayed = added || lacked.length > 0 ? await this.#port.strayed?.(seat, lacked, this.#get(run.id).lackedNamed?.[card]) ?? null : null
-    if (strayed && files + strayed.lacks.length > 0) {
+    if (strayed && (strayed.unnamed || files + strayed.lacks.length > 0)) {
       await this.#keepStrayed(run.id, card, strayed, files)
       return `Refused: ${strayed.why}, so #${card} is not finished${files > 0 ? `: ${uncommittedWork(files)}` : ''}. ${strayedAdvice(strayed)}`
     }

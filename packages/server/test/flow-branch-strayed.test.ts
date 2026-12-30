@@ -165,6 +165,40 @@ test('work committed by hand on another branch does not finish the card there, a
   await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
 })
 
+for (const [how, move] of [
+  ['renamed', async (lane: string) => { await git(lane, 'branch', '-m', 'elsewhere') }],
+  ['deleted, with its work on another', async (lane: string, branch: string) => { await git(lane, 'switch', '-q', '-c', 'elsewhere'); await git(lane, 'branch', '-D', branch) }],
+] as const) test(`a card with everything committed is not finished when its branch was ${how}`, LIMIT, async (t) => {
+  const { repo, team } = await openDesk(t)
+  const { lane, branch, board, handed, endTurn, commit, finish, run, sent, tell } = await team()
+  await handed()
+  await writeFile(join(lane, 'one.md'), '1\n')
+  assert.match(await commit('Part one'), /^Committed 1 file/)
+  await move(lane, branch)
+  const refused = await finish()
+  assert.ok(refused.startsWith('Refused: ') && refused.includes(`it is on elsewhere, not ${branch}`), refused)
+  assert.doesNotMatch(refused, /\b0 /)
+  endTurn()
+  await settled(async () => run().state !== 'running' || sent() > 1, 'the turn’s end is answered')
+  assert.deepEqual([run().state, sent()], ['stalled', 1])
+  assert.ok((run().reason ?? '').includes(`it is on elsewhere, not ${branch}`), run().reason ?? '')
+  await typed(repo.dir, run().reason ?? '')
+  await tell('Go on.')
+  assert.match(await finish(), /^Completed #1/)
+  await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
+  assert.match(await repo.git('ls-tree', '--name-only', branch), /^one\.md$/m)
+})
+
+test('a card is finished from another branch when its own branch is there and has everything', LIMIT, async (t) => {
+  const { team } = await openDesk(t)
+  const { lane, handed, commit, finish } = await team()
+  await handed()
+  await writeFile(join(lane, 'one.md'), '1\n')
+  assert.match(await commit('Part one'), /^Committed 1 file/)
+  await git(lane, 'switch', '-q', '-c', 'elsewhere')
+  assert.match(await finish(), /^Completed #1/)
+})
+
 /* The stop says what was wrong when it stopped. A later turn can end without a commit or a finish, and by then that may not be so. */
 test('a turn that ends with the worktree put right takes the stop away, and the card goes on', LIMIT, async (t) => {
   const { team } = await openDesk(t)
