@@ -171,6 +171,19 @@ test('a request for more permission says each place, read or write, and how long
   atDesk(wider({ filesystem: ['/opt/tools'], access: [{ path: '/opt/tools', may: 'read' }], extraGrants: [{ label: 'Additional permissions', value: '{}' }] }), 'a part that was not read')
 })
 
+test('a sentence that ends in the same place does not take away what may be done there', () => {
+  const wider = (may: readonly string[], over: object = {}) => card({ type: 'permission', summary: 'Access /opt/tools', filesystem: ['/opt/tools'], access: may.map(one => ({ path: '/opt/tools', may: one })), options: [allow, deny], ...over })
+  assert.deepEqual(said(wider(['read'])), ['Access /opt/tools', 'Read: /opt/tools'])
+  assert.deepEqual(said(wider(['write'])), ['Access /opt/tools', 'Write: /opt/tools'])
+  assert.deepEqual(said(wider(['read', 'write'])), ['Access /opt/tools', 'Read and write: /opt/tools'])
+  const facts = (label: string, summary = 'Access /opt/tools', value = '/opt/tools') => said(card({ type: 'permission', summary, facts: [{ label, value }], options: [allow, deny] }))
+  // A fact that says what is done with it stays. One that is only the place, or its address, is not said twice.
+  assert.deepEqual(facts('Delete'), ['Access /opt/tools', 'Delete: /opt/tools'])
+  assert.deepEqual(said(card({ type: 'permission', summary: 'Access /opt/tools', cwd: '/opt/tools', options: [allow, deny] })), ['Access /opt/tools', 'Folder: /opt/tools'])
+  for (const label of ['File', 'File 1', 'Path', 'File path']) assert.deepEqual(facts(label), ['Access /opt/tools'], label)
+  assert.deepEqual(facts('Address', 'Fetch https://example.com/a', 'https://example.com/a'), ['Fetch https://example.com/a'])
+})
+
 test('a file change that also opens a folder for writing says so', () => {
   const one = card({ type: 'fileChange', changes: [edit('src/a.ts')], grantRoot: `${HOME}/other` })
   assert.deepEqual(said(one), ['edit src/a.ts', 'and write anywhere in ~/other for this session'])

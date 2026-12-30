@@ -913,6 +913,9 @@ const commandToApprove = (command: string, cwd: string | null | undefined, home:
 const saysAlready = (sentence: string, value: string): boolean =>
   /[/\\.:]/.test(value) && new RegExp(String.raw`(?:^|[\s"'\`“‘])${escaped(value)}["'\`”’]?\??$`).test(sentence.trim())
 
+/** A label that says only what kind of place follows. Any other says what is done with it (`Write`, `Delete`), and stays. */
+const ONLY_A_PLACE = /^(?:(?:(?:file|absolute|relative|target) )?(?:file|path)(?: \d+)?|address|url|network|)$/i
+
 /** Whether a request is to read, look for or fetch one thing, and reaches no further than that. */
 const onlyReads = ({ summary, asks, filesystem, network, networkAccess, extraGrants, browser, gateway }: Extract<Approval, { type: 'permission' }>): boolean =>
   asks === undefined && !filesystem?.length && !network?.length && !networkAccess && !extraGrants?.length && !browser && !gateway &&
@@ -930,7 +933,7 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
     ...filesystem.map(value => ({ value, use: placeUseSaid(approval, value) })).map(({ value, use }) => ({ label: use ? `${use[0]!.toUpperCase()}${use.slice(1)}` : 'Filesystem', value, cut: !use })),
     ...network.map(value => ({ label: value === 'Network access' ? '' : 'Network', value, cut: false })),
     ...(approval.cwd !== undefined && cwd && approval.cwd !== cwd ? [{ label: 'Folder', value: approval.cwd, cut: false }] : []),
-  ].filter(one => one.cut || !saysAlready(summary, one.value))
+  ].filter(one => one.cut || !ONLY_A_PLACE.test(one.label) || !saysAlready(summary, one.value))
   const said = [namedLine(summary, cwd, home, hasSecret), ...beside.slice(0, NAMED_LINES).map(({ label, value, cut }) => {
     const one = namedLine(label ? `${label}: ${value}` : value, cwd, home, hasSecret)
     return { ...one, whole: one.whole && !cut && value.trim() !== '' }
