@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { findOption, sessionKey, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RunsUnseen, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageCleanupPreview, StorageKeptWorktree, Worktree, WorktreeChanges, WorktreeCommit } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { assertOwnWorktree, clearHalfRestored, createDetached, goneProjectOf, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, partlyInGitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, WorktreePartlyInGitError, type WorktreeClaim } from './worktree.js'
+import { assertOwnWorktree, clearHalfRestored, createDetached, goneProjectOf, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, partlyInGitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, changes, withCommits, branchExists, deleteSessionBranch, sessionBranchFacts, WorktreePartlyInGitError, type WorktreeClaim } from './worktree.js'
 import { dropBranch, type BranchGrounds } from './branch-removal.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { gitCommandsOff } from './git-hardening.js'
@@ -44,8 +44,8 @@ const kept = (why: string): WorktreeCleanup => ({ warning: `The session’s work
 
 const isClean = ({ modified, untracked, ignoredCount, commits, commitsUnread }: WorktreeChanges): boolean =>
   !modified && !untracked && !ignoredCount && !commits?.length && commitsUnread === undefined
-/** The commits a question named, to compare with those that would go now. */
-const commitsShown = async (at: Checkout): Promise<string> => { const { commits, unread } = await commitsOnlyAt(at); return JSON.stringify([commits, unread]) }
+/** All the commits a question was about, to compare with those that would go now. */
+const commitsMeant = ({ ids, unread }: Awaited<ReturnType<typeof commitsOnlyAt>>): string => JSON.stringify([ids, unread])
 
 /** What the person was told of one on no branch still has to be so. */
 const assertSameCommit = (told: WorktreeCommit | null, now: WorktreeCommit): void => {
@@ -1117,9 +1117,10 @@ export class SessionWorktrees {
     // One reading for the question and its stamp: what the list names, files inside submodules
     // included, is what the discard is held to. A save after it no longer matches the stamp.
     const held = await inventory(record.path, { exactIgnored: true, allChanges: true, allIgnored: true })
-    const [pending, commit] = await Promise.all([changesWithCommits(record.path, held, { toAsk: true }), worktreeEntryOf(record.path).then(looseCommitAt)])
+    const at = await worktreeEntryOf(record.path)
+    const [found, history, commit] = await Promise.all([changes(record.path, held, { toAsk: true }), commitsOnlyAt(at), looseCommitAt(at)]), pending = withCommits(found, history)
     const stamp = randomUUID()
-    const approved = { path: record.path, inventory: held.stateId, commits: JSON.stringify([pending.commits ?? [], pending.commitsUnread]), partlyInGit: pending.partlyInGit?.id, commit, stamp }
+    const approved = { path: record.path, inventory: held.stateId, commits: commitsMeant(history), partlyInGit: pending.partlyInGit?.id, commit, stamp }
     this.#previews.set(JSON.stringify([record.runtime, record.id]), approved)
     // Stamp is bound to the conversation as well as the full, uncapped inventory.
     return { changes: pending, stamp, holdsRepository: held.holdsRepository === true, ...(commit ? { commit } : {}) }
@@ -1133,7 +1134,7 @@ export class SessionWorktrees {
       if (!approved || approved.stamp !== stamp || !samePath(approved.path, record.path)) throw new Error('Review the worktree before discarding it.')
       this.#previews.delete(key)
       if (await this.#forgetGone(record)) return { discarded: true }
-      if (approved.inventory !== (await inventory(record.path, { exactIgnored: true })).stateId || approved.commits !== await commitsShown(await worktreeEntryOf(record.path))
+      if (approved.inventory !== (await inventory(record.path, { exactIgnored: true })).stateId || approved.commits !== commitsMeant(await commitsOnlyAt(await worktreeEntryOf(record.path)))
         || !isDeepStrictEqual(approved.commit, await looseCommitAt(await worktreeEntryOf(record.path)))
         || (await partlyInGitAt(await worktreeEntryOf(record.path)))?.id !== approved.partlyInGit) {
         return { discarded: false, preview: await this.#preview(record) }
@@ -1143,7 +1144,7 @@ export class SessionWorktrees {
         ownedBy: this.#claim(record),
         assertCommit: now => { assertSameCommit(approved.commit, now) },
         verifyRemoval: async (_entry, at) => {
-          if ((await inventory(at.folder, { exactIgnored: true, entry: at.entry })).stateId !== approved.inventory || await commitsShown(at) !== approved.commits || (await partlyInGitAt(at))?.id !== approved.partlyInGit) throw new Error('The worktree changed. Review it again before discarding.')
+          if ((await inventory(at.folder, { exactIgnored: true, entry: at.entry })).stateId !== approved.inventory || commitsMeant(await commitsOnlyAt(at)) !== approved.commits || (await partlyInGitAt(at))?.id !== approved.partlyInGit) throw new Error('The worktree changed. Review it again before discarding.')
         },
         assertUnused: target => { this.#assertUnused(this.#kept(runtime, id).path, target) } })
       this.index.worktreeState(record.path, 'removed', removed.branch)

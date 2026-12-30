@@ -12,13 +12,14 @@ import { isRevisionName } from './git-revision.js'
 
 import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@harnessdesk/protocol'
 
-import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, commitsOnlyAt, holdsSubmodules, mainEntryFolder, partlyInGitAt, readGitWorktreeList, readyToAdd, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
+import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, commitsOnlyAt, commitsSaid, holdsSubmodules, mainEntryFolder, partlyInGitAt, readGitWorktreeList, readyToAdd, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
 
 import { gitReason } from './git-reason.js'
 import { onlyInRecord, ownInRecord } from './worktree-gone.js'
 import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
 import { assertNoOtherDisk } from './worktree-mounts.js'
 import { prepareRemoval, whileLooking, whileRemoving } from './worktree-removal.js'
+import { COMMITS_NAMED } from './worktree-written.js'
 import { parsePorcelain } from './porcelain.js'
 import { isWithinPath } from './path-confinement.js'
 import { holdRoots, isMissingWorkspaceFileError, rootHeld } from './workspace.js'
@@ -569,13 +570,14 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
   if (!entry) return shown
   // What only Git's entry for the worktree names goes with it as the files do, and no status lists it: a yes covers those that were shown.
   // One Git cannot read keeps this way out, and the question says so.
-  const { commits, unread } = await commitsOnlyAt({ folder: path, entry }).catch(() => ({ commits: [], unread: 'Git could not read its history' }))
-  if (!commits.length && unread === undefined) return shown
+  const history = await commitsOnlyAt({ folder: path, entry }).catch(() => ({ commits: [], ids: [], unread: 'Git could not read its history' })), { ids, unread } = history
+  if (!ids.length && unread === undefined) return shown
   return {
     ...shown,
-    ...(commits.length ? { commits } : {}),
+    ...commitsSaid(history),
     ...(unread === undefined ? {} : { commitsUnread: unread }),
-    stateId: createHash('sha256').update(JSON.stringify([held.stateId, commits, unread ?? null])).digest('hex'),
+    // Of all of them, not of those it names: what comes beyond the list was not shown either.
+    stateId: createHash('sha256').update(JSON.stringify([held.stateId, ids, unread ?? null])).digest('hex'),
   }
 }
 
@@ -692,9 +694,9 @@ const recordInventory = async (root: string, path: string): Promise<GitWorktreeI
   const { entries, own, unread } = await ownInRecord(root, path), names = (kind: string) => own.filter(one => one.startsWith(kind)).map(one => one.slice(kind.length))
   const changes = names('staged ').map(file => ({ path: file, status: 'M ' })), ids = names('commit ')
   const said = ids.length ? (await Promise.all(entries.map(entry => commitsOnlyAt({ folder: root, entry })))).flatMap(({ commits }) => commits) : []
-  const commits = ids.map(id => said.find(line => line.startsWith(`${id} `)) ?? id)
+  const commits = ids.slice(0, COMMITS_NAMED).map(id => said.find(line => line.startsWith(`${id} `)) ?? id)
   return {
-    changes, ignored: [], changeCount: changes.length, ignoredCount: 0, ...(commits.length ? { commits } : {}), ...(unread === undefined ? {} : { commitsUnread: unread }),
+    changes, ignored: [], changeCount: changes.length, ignoredCount: 0, ...commitsSaid({ commits, ids }), ...(unread === undefined ? {} : { commitsUnread: unread }),
     stateId: own.length || unread !== undefined ? createHash('sha256').update(JSON.stringify([own, unread ?? null])).digest('hex') : 'gone',
   }
 }
@@ -878,7 +880,7 @@ const said = (held: GitWorktreeInventory): string => {
   if (held.ignoredCount > 0) {
     parts.push(`${held.ignoredCount} ignored file${held.ignoredCount === 1 ? '' : 's'} or folder${held.ignoredCount === 1 ? '' : 's'}`)
   }
-  const commits = held.commits?.length ?? 0
+  const commits = held.commitCount ?? held.commits?.length ?? 0
   if (commits > 0) parts.push(`${commits} commit${commits === 1 ? '' : 's'} no branch has`)
   if (held.commitsUnread !== undefined) parts.push('commits that could not be looked for')
   return parts.join(' and ')

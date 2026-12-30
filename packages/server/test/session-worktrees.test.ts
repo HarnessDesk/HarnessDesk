@@ -95,6 +95,24 @@ test('Discard names a file Git has only in part, and asks again when it was writ
   assert.equal(await exists(tree.path), false)
 })
 
+test('Discard counts every commit that is on no branch, and asks again for one beyond those it names', async t => {
+  const { host, pointer, tree } = await fixture(t)
+  let last = tree.head!
+  for (let at = 0; at < 20; at++) last = git(tree.path, 'commit-tree', '-p', last, '-m', `Set aside ${at}`, `${tree.head}^{tree}`)
+  git(tree.path, 'update-ref', 'refs/worktree/twenty', last)
+  await writeFile(join(tree.path, '.env'), 'synthetic value')
+  await host.call('session/archive', { ...pointer, archived: true })
+  const first = await host.call('session/worktreePreview', pointer)
+  assert.deepEqual([first.changes.commits?.length, first.changes.commitCount], [20, undefined])
+  // An older one comes last, so the twenty that are named stay the same.
+  const old = execFileSync('git', ['-C', tree.path, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit-tree', '-m', 'Older work', `${tree.head}^{tree}`],
+    { encoding: 'utf8', env: { ...process.env, GIT_COMMITTER_DATE: '2020-01-01T00:00:00Z' } }).trim()
+  git(tree.path, 'update-ref', 'refs/worktree/older', old)
+  const refused = await host.call('session/discardWorktree', { ...pointer, stamp: first.stamp })
+  assert.deepEqual([refused.discarded, refused.preview?.changes.commits?.length, refused.preview?.changes.commitCount], [false, 20, 21])
+  assert.equal((await host.call('session/discardWorktree', { ...pointer, stamp: refused.preview!.stamp })).discarded, true)
+})
+
 test('deleting a test conversation takes its checkout along', async t => {
   const { host, repo, runtime } = await fixture(t, false, false, new HoldFake())
   await host.call('workspace/open', { path: repo })

@@ -1375,7 +1375,7 @@ batch goes on in any other page, and says at the end how many went. The keyboard
 stays on that one button from Discard to Stop and back. Archiving a
 conversation also closes the browser it worked in.
 **Review** opens the individual confirmation, which names what will be lost, commits
-that are on no branch included,
+that are on no branch included (twenty by name, all of them in the count),
 and asks again if that inventory changes, files inside submodules included. A kept worktree on no
 branch goes like the others, here and in the batch, while a branch or a tag of the
 project has its commit, and the question says which: "Its commit 0123456789 stays on
