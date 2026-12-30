@@ -170,7 +170,7 @@ it('where the message box was: Folder changed, and Open again opens the project'
   expect(buttons()).toContain('Archive')
   const again = [...document.body.querySelectorAll('button')].find(one => one.textContent?.trim() === 'Open again')!
   await act(async () => again.click())
-  expect(open).toHaveBeenCalledExactlyOnceWith(PROJECT, { chosen: true })
+  expect(open).toHaveBeenCalledExactlyOnceWith(PROJECT, { chosen: true, staysOn: sessionKey(runtimeId('agent'), sessionId('s1')) })
 })
 
 it('a conversation that stays with the old folder is not told that opening it again will help', async () => {

@@ -775,7 +775,7 @@ it('opens again the saved project that holds the folder it names, not the main f
   Object.assign(store, { openWorkspace: open })
   render(store)
   act(() => [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Open again')!.click())
-  expect(open).toHaveBeenCalledExactlyOnceWith('/p', { chosen: true })
+  expect(open).toHaveBeenCalledExactlyOnceWith('/p', { chosen: true, staysOn: sessionKey(one.runtime, one.id) })
 })
 
 it('keeps the captured folder editable while the old spelling is missing, including a resume without its binding', () => {

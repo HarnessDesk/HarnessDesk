@@ -76,7 +76,7 @@ export const FolderGone = ({ folder, said, binding, replaced, project }: {
       role="status"
       title="Folder changed"
       actions={<>
-        {replaced && <BannerAction onClick={() => void store.openWorkspace(project ?? folder, { chosen: true })}>Open again</BannerAction>}
+        {replaced && <BannerAction onClick={() => void store.openWorkspace(project ?? folder, { chosen: true, ...(key ? { staysOn: key } : {}) })}>Open again</BannerAction>}
         {copy}
         <BannerAction variant="secondary" onClick={archive}>Archive</BannerAction>
       </>}
