@@ -98,6 +98,12 @@
   max-width: none;
 }
 
+/* The empty gap before it is distance enough: the row's own step after an
+   empty gap is room the words can use, and at 320px they were a pixel short. */
+:global([data-slot='composer-gap']) + .trackRoomy {
+  margin-inline-start: calc(-1 * var(--hd-space-1));
+}
+
 /* Only the folder name is allowed to yield its content-sized width. */
 .trackShrinkable {
   flex: 0 1 auto;
