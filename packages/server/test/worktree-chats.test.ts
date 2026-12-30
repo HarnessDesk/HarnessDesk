@@ -353,7 +353,8 @@ test('merging a worktree back says its work is done', async (t) => {
   await commit(repo, 'meanwhile.txt')
   await worktrees.turnEnded({ path: tree.path, branch: tree.branch, root: repo })
   assert.equal(index.get(runtime, sessionId('maker'))?.worktree?.done, undefined)
-  await worktrees.mergeBack(tree.path)
+  const { branch, tip } = await worktrees.mergeState(tree.path)
+  await worktrees.mergeBack(tree.path, 'main', undefined, { branch: branch!, tip: tip!, mergeHead: null })
   assert.equal(index.get(runtime, sessionId('maker'))?.worktree?.done, true)
 })
 

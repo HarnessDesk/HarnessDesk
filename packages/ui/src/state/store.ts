@@ -215,6 +215,7 @@ import {
   type InsightOrderPreview,
   type Worktree,
   type WorktreeMergeBack,
+  type WorktreeMergeSeen,
   type WorktreeMergeState,
   type AgentFieldEdit,
   type AuthoringDocument,
@@ -11536,12 +11537,13 @@ export class AppStore {
    * (`worktree/mergeBack`). A merge that would conflict changes nothing in
    * the main checkout and stops in the worktree instead; the outcome says
    * which. Refusals reject, in the host's own words, for the notice that
-   * asked to show where the click was. `commit` is what the notice named: the
+   * asked to show where the click was. `seen` is what that notice was read for:
+   * the host merges that work, or none. `commit` is what the notice named: the
    * host commits those files, and no others, before it merges.
    */
-  async mergeWorktreeBack(path: string, base: string, commit?: { readonly files: readonly string[]; readonly message: string }): Promise<WorktreeMergeBack> {
+  async mergeWorktreeBack(path: string, base: string, seen: WorktreeMergeSeen, commit?: { readonly files: readonly string[]; readonly message: string }): Promise<WorktreeMergeBack> {
     try {
-      return await this.transport.request('worktree/mergeBack', { path, base, ...(commit ? { commit } : {}) })
+      return await this.transport.request('worktree/mergeBack', { path, base, seen, ...(commit ? { commit } : {}) })
     } finally {
       await this.loadWorktrees()
     }
@@ -11564,7 +11566,7 @@ export class AppStore {
    * answer. Held here rather than in the notice so the answer
    * survives the conversation being looked away from mid-turn.
    */
-  #mergeBackArmed = new Map<SessionKey, string>()
+  #mergeBackArmed = new Map<SessionKey, { readonly base: string; readonly branch: string }>()
   /** The state each conversation's merge-back notice was dismissed at; new work shows it again. */
   #mergeBackDismissed = new Map<SessionKey, string>()
   /** What each conversation's merge-back notice last showed, so looking away and back never blanks it. */
@@ -11581,21 +11583,21 @@ export class AppStore {
     else this.#mergeBackSeen.delete(key)
   }
 
-  /** Arms a merge back into `base`, the branch the person was offered. */
-  armMergeBack(key: SessionKey, base: string): void {
-    this.#mergeBackArmed.set(key, base)
+  /** Arms a merge back of `branch`, the worktree's, into `base`, as the person was offered it. */
+  armMergeBack(key: SessionKey, base: string, branch: string): void {
+    this.#mergeBackArmed.set(key, { base, branch })
   }
 
   /** The branch a merge back is armed into for `key`, or null, leaving it armed. */
   mergeBackArmedFor(key: SessionKey): string | null {
-    return this.#mergeBackArmed.get(key) ?? null
+    return this.#mergeBackArmed.get(key)?.base ?? null
   }
 
-  /** The branch a merge back was armed into for `key`, or null; disarms it. */
-  takeMergeBack(key: SessionKey): string | null {
-    const base = this.#mergeBackArmed.get(key) ?? null
+  /** The merge back that was armed for `key`, or null; disarms it. */
+  takeMergeBack(key: SessionKey): { readonly base: string; readonly branch: string } | null {
+    const armed = this.#mergeBackArmed.get(key) ?? null
     this.#mergeBackArmed.delete(key)
-    return base
+    return armed
   }
 
   dismissMergeBack(key: SessionKey, at: string): void {

@@ -619,7 +619,9 @@ for (const operation of ['bringHome', 'mergeBack'] as const) {
     await git(tree.path, 'commit', '-qm', 'add branch configuration')
     const incoming = (await git(tree.path, 'rev-parse', 'HEAD')).trim()
 
-    const result = worktrees[operation](tree.path).catch((error: unknown) => error)
+    const result = (operation === 'mergeBack'
+      ? worktrees.mergeBack(tree.path, 'main', undefined, { branch: tree.branch!, tip: incoming, mergeHead: null })
+      : worktrees.bringHome(tree.path)).catch((error: unknown) => error)
     const refusal = await result
     assert.equal(await readFile(join(repo, '.env'), 'utf8'), 'private main settings\n')
     assert.equal(await readFile(join(tree.path, '.env.local'), 'utf8'), 'private worktree settings\n')

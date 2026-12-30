@@ -426,10 +426,11 @@ test('a worktree cut from the other folder cannot be merged back, brought home o
   await writeFile(join(tree.path, 'work.txt'), 'on the branch\n')
   gitIn(tree.path, 'add', '.')
   gitIn(tree.path, 'commit', '-q', '-m', 'work')
+  const seen = { branch: tree.branch!, tip: gitIn(tree.path, 'rev-parse', 'HEAD'), mergeHead: null }
   await chat.replace()
   await press(chat)
   const head = gitIn(chat.path, 'rev-parse', 'HEAD')
-  await assert.rejects(chat.host.call('worktree/mergeBack', { path: tree.path, base: 'main' }))
+  await assert.rejects(chat.host.call('worktree/mergeBack', { path: tree.path, base: 'main', seen }))
   await assert.rejects(chat.host.call('worktree/bringHome', { path: tree.path }))
   await rm(tree.path, { recursive: true, force: true })
   await assert.rejects(chat.host.call('session/restoreWorktree', { runtime: chat.at.runtime, sessionId: inTree.id }))

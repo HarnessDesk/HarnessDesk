@@ -107,9 +107,10 @@ export class WorktreesWithChats extends Worktrees {
     return tree
   }
 
-  override async mergeBack(path: string, base?: string): Promise<WorktreeMergeBack> {
+  override async mergeBack(...asked: Parameters<Worktrees['mergeBack']>): Promise<WorktreeMergeBack> {
+    const [path] = asked
     try {
-      return await super.mergeBack(path, base)
+      return await super.mergeBack(...asked)
     } finally {
       // Bringing the branch up to date first moves it past the commit its last turn ended on, so this one is looked at again.
       const tree = this.index.worktreesAt(path).find(one => one.state === 'present')

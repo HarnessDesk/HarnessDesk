@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { isBusy, subagentsOutlastTurn, type SessionKey, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { ActionError, ComposerNotice, DecisionNotice, Input } from '../design'
-import { mergeBackMark, mergeBackMergingView, mergeBackPendingView, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
+import { mergeBackMark, mergeBackMergingView, mergeBackPendingView, mergeBackShown, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
 import { offerMergeBack, type MergeBackOffer } from '../lib/merge-back-offer'
 import { indexedSessionLabel } from '../lib/sessions'
 import { useTreeRefresh } from '../lib/tree-refresh'
@@ -116,10 +116,12 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     return next
   }, [store])
 
-  const merge = useCallback(async (at: string, base: string, commit?: { readonly files: readonly string[]; readonly message: string }): Promise<void> => {
+  /** `from` is what the notice showed when it was pressed: the merge is of that work, or none. */
+  const merge = useCallback(async (at: string, from: WorktreeMergeState, commit?: { readonly files: readonly string[]; readonly message: string }): Promise<void> => {
+    const base = from.base ?? ''
     setMergingInto(base)
     try {
-      const outcome = await (commit ? store.mergeWorktreeBack(at, base, commit) : store.mergeWorktreeBack(at, base))
+      const outcome = await store.mergeWorktreeBack(at, base, mergeBackShown(from, !commit), commit)
       if (outcome.kind === 'merged') setMerged(outcome)
       setWritten(null)
       await reread(at)
@@ -174,10 +176,10 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         if (next.ahead > 0 || next.uncommitted.length > 0 || next.merging) setMerged(null)
         setDismissed(store.mergeBackDismissed(key, mergeBackMark(next)))
         // The answer given before the turn: merge once the agent is done —
-        // into the branch it was given for, never one the main checkout
-        // switched to meanwhile, which asks again instead.
+        // from the branch it was given on into the one it was given for.
+        // Either checkout switched meanwhile asks again instead.
         const armed = running ? null : store.takeMergeBack(key)
-        if (armed !== null && next.base === armed && mergeBackView(next)?.kind === 'ready') void act(() => merge(path, armed))
+        if (armed !== null && next.base === armed.base && next.branch === armed.branch && mergeBackView(next)?.kind === 'ready') void act(() => merge(path, next))
       },
       () => {
         settled()
@@ -215,11 +217,11 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     store.takeMergeBack(key)
     switch (id) {
       case 'commit':
-        if (view.files && commitMessage) void act(() => merge(path, base, { files: view.files!, message: commitMessage }))
+        if (view.files && commitMessage) void act(() => merge(path, state, { files: view.files!, message: commitMessage }))
         return
       case 'agent':
         void act(async () => {
-          if (await store.queue([{ type: 'text', text: resolvePrompt(base, state.conflicts) }], key)) store.armMergeBack(key, base)
+          if (await store.queue([{ type: 'text', text: resolvePrompt(base, state.conflicts) }], key)) store.armMergeBack(key, base, branch)
         })
         return
       case 'review':
@@ -227,7 +229,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         store.openDetailsTab('changes')
         return
       case 'merge':
-        void act(() => merge(path, base))
+        void act(() => merge(path, state))
         return
       case 'bring':
         void act(async () => {
