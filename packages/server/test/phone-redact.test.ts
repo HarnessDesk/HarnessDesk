@@ -288,6 +288,17 @@ test('camelCase secret key names are redacted without changing ordinary assignme
   assert.equal(scrubProjectText('compass=north tokenizer=plain', cwd), 'compass=north tokenizer=plain')
 })
 
+test('pairing and sign-in fields stay on the desk even when their values are short', () => {
+  for (const key of ['pairingCode', 'invite_code', 'device-code', 'userCode', 'verificationCode', 'oneTimeCode', 'recovery_code', 'authCode', 'OTP', 'totp', 'code_verifier', 'pushKey']) {
+    const field = `${key}=123456`
+    assert.equal(scrubText(field), `${key}=…`)
+    assert.equal(scrubProjectText(`{"${key}":"123456","ok":true}`, cwd), `{"${key}":…,"ok":true}`)
+    assert.deepEqual(commandForApproval(`send --${field}`, cwd, null, () => false), { text: '', whole: false })
+  }
+  const ordinary = 'exitCode=1 status_code=OK publicKey=sample code=ok'
+  assert.equal(scrubText(ordinary), ordinary)
+})
+
 test('ordinary assignments cannot hide nested secret assignments or URL query tokens', () => {
   assert.equal(scrubProjectText('https://example.com/docs?foo=1&token=shortplaceholder', cwd), 'https://example.com/docs?foo=1&token=…')
   assert.equal(scrubProjectText('message="PASSWORD=shortplaceholder"', cwd), 'message="PASSWORD=…"')

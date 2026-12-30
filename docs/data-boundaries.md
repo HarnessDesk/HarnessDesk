@@ -410,6 +410,10 @@ removed, or code not accepted) over its encrypted session.
 
 A paired phone can receive the Lead thread and redacted work projections,
 page active and archived session metadata, and read their redacted transcripts.
+The desk also hides values assigned to named sign-in fields such as
+`pairingCode`, `userCode`, `otp`, `code_verifier` and `pushKey`.
+A command with one of these assignments needs review on the desk. This
+best-effort text filter cannot identify an unlabelled short number as a code.
 It also receives up to 50 sorted, scrubbed admitted project names for starting
 a session, including projects with no sessions yet; ambiguous names and the
 folders the desk makes for no-folder chats are omitted, and no project root

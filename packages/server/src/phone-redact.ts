@@ -55,11 +55,14 @@ const ALREADY_HIDDEN = /^[…\uFDD0](?=$|[\r\n,;)}\]>]|["'](?:$|[\r\n,;)}\]>]))/
 /** What an account or a wallet is restored with, by name. It is made of words, so its name is all that tells it from them. */
 const PHRASE_NAME = '(?:recovery|seed|back-?up|wallet|pass)[ _-]?phrases?|(?:recovery|seed|back-?up)[ _-]?words|recovery[ _-]?(?:codes?|keys?)|mnemonic'
 const SECRET_NAME = new RegExp(`(?:^|[_-])(?:password|passwd|pass|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|bearer|credentials?)(?:[_-]|$)|(?:${PHRASE_NAME})$`, 'i')
+// Short codes deserve the same treatment as keys. Keep ordinary fields such as exitCode and publicKey readable.
+const SIGN_IN_NAME = /(?:^|_)(?:otp|totp|(?:pairing|invite|device|user|verification|one_?time|recovery|auth)_?code|code_?verifier|push_?key)(?:_|$)/i
 
 // A structured key can contain punctuation where the assignment scanner starts a new word, as in db.password.
-export const phoneSecretName = (name: string): boolean => SECRET_NAME.test(
-  name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^a-zA-Z0-9]+/g, '_'),
-)
+export const phoneSecretName = (name: string): boolean => {
+  const key = name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^a-zA-Z0-9]+/g, '_')
+  return SECRET_NAME.test(key) || SIGN_IN_NAME.test(key)
+}
 
 /** `Cookie:` and `Set-Cookie:`, whose value is a list of pairs in whatever quoting its printer used. */
 const COOKIE_HEADER = /^(?:set-)?cookie$/i

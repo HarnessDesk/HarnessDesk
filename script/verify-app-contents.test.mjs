@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -17,6 +17,16 @@ const writeArchive = (path, files) => {
 }
 const file = { size: 1, offset: '0' }
 const APP_FILES = { electron: { files: { 'main.mjs': file } }, node_modules: { files: {} }, 'package.json': file }
+
+// Model the installed bundle inside the private temporary folder, even with umask 077.
+// Set the starting modes before adding links or making individual entries unreadable.
+const setBundleModes = (app) => {
+  chmodSync(app, 0o755)
+  for (const entry of readdirSync(app, { recursive: true, withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue
+    chmodSync(join(entry.parentPath, entry.name), entry.isDirectory() ? 0o755 : 0o644)
+  }
+}
 
 const bundle = (t, { ui = true, version = '1.2.3' } = {}) => {
   const top = mkdtempSync(join(tmpdir(), 'hd-app-contents-'))
@@ -53,6 +63,7 @@ test('an unreadable Info.plist fails rather than passing', (t) => {
 
 test('a complete bundle of the right version passes, reading Info.plist with plutil', { skip: spawnSync('plutil', ['-help']).error ? 'plutil is macOS only' : false }, (t) => {
   const app = bundle(t, { version: '1.2.3' })
+  setBundleModes(app)
   verifyAppContents(app, '1.2.3')
   assert.throws(() => verifyAppContents(app, '9.9.9'), /version 1\.2\.3/)
 })
@@ -81,6 +92,7 @@ test('a file or folder that only its owner can read fails, naming it', { skip: p
   mkdirSync(module, { recursive: true })
   writeFileSync(join(module, 'package.json'), '{}')
   writeFileSync(join(module, 'run'), '')
+  setBundleModes(app)
   chmodSync(join(module, 'run'), 0o755)
   symlinkSync('nowhere', join(module, 'link'))
   verifyAppReadable(app)
