@@ -1315,6 +1315,8 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, 
 
 /** A cut-off write's step: no counts, like a proposal, but not one — nothing waits on it now. */
 const CUT_OFF_EDIT = 'Stopped before editing '
+/** A declined one's, in the desk's words: no counts either, and nothing waits on it. */
+const DECLINED_EDIT = 'Declined to '
 
 /** An adapter can put a whole command or path in this field. Only names reach a phone. */
 const toolTitle = (item: ToolCallItem, hasSecret: (text: string) => boolean): string => {
@@ -1345,13 +1347,14 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
     case 'fileChange': {
       const merged = mergeChanges(item.changes, cwd)
       const target = merged.length === 1 ? basename(merged[0]!.path) : plural(merged.length, 'file')
+      const action = item.changes.length > 0 && item.changes.every(change => change.kind.type === 'add') ? 'create' : 'edit'
       // A write still waiting on its approval is a proposal, not a change, as the desk's row says (#2355): no counts yet.
       if (item.status === 'inProgress' && waiting.has(id)) {
         // Before the agent has named a file there is nothing to count: never "Wants to edit 0 files".
         if (merged.length === 0) return step(id, 'edit', 'Wants to make changes', { files: [] })
-        const created = item.changes.length > 0 && item.changes.every(change => change.kind.type === 'add')
-        return step(id, 'edit', `Wants to ${created ? 'create' : 'edit'} ${target}`, { files: merged.map(file => file.path) })
+        return step(id, 'edit', `Wants to ${action} ${target}`, { files: merged.map(file => file.path) })
       }
+      if (item.status === 'declined') return step(id, 'edit', `${DECLINED_EDIT}${merged.length === 0 ? 'edit files' : `${action} ${target}`}`, { files: merged.map(file => file.path) })
       // A write the stop cut off before it landed (its approval declined by Stop) never happened: no "Edited" and no
       // counts, the same rule the turn's change card keeps (blind test round 24).
       if (turn && cutOffByStop(item, turn)) return step(id, 'edit', `${CUT_OFF_EDIT}${target}`, { files: merged.map(file => file.path) })
@@ -1482,7 +1485,7 @@ const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTrunc
  * is wanted.
  */
 const summaryOf = (items: readonly AgentItem[], steps: readonly PhoneWorkStep[], planWithNoToolCall: boolean): string => {
-  const proposals = steps.filter(one => one.kind === 'edit' && one.added === undefined && !one.title.startsWith(CUT_OFF_EDIT))
+  const proposals = steps.filter(one => one.kind === 'edit' && one.added === undefined && ![CUT_OFF_EDIT, DECLINED_EDIT].some(opening => one.title.startsWith(opening)))
   const proposed = new Set(proposals.flatMap(one => one.files)).size
   const parts = [
     ...turnWorkCounts(items, planWithNoToolCall),

@@ -536,6 +536,18 @@ test('a write a stop cut off never reads as changed: no card, no "Edited" step (
   assert.deepEqual(card.files.map(file => file.path), ['first.txt'], 'an edit that landed before the stop still counts')
 })
 
+test('a write the person declined never reads as made: its step says so, without counts, and no card', () => {
+  const refused = (name: string, kind: 'add' | 'update'): AgentItem => ({ id: itemId(name), type: 'fileChange', status: 'declined', changes: [{ path: name, kind: { type: kind }, diff: '@@ -1 +1 @@\n-old\n+new\n' }] })
+  const turns = thread([refused('prices.ts', 'update'), refused('tax.ts', 'add')]).turns
+  assert.equal(turns.find(t => t.type === 'changes'), undefined)
+  const work = turns.find(t => t.type === 'work') as Extract<typeof turns[number], { type: 'work' }>
+  assert.deepEqual(work.steps.map(s => [s.title, s.added, s.removed, s.failed]), [['Declined to edit prices.ts', undefined, undefined, false], ['Declined to create tax.ts', undefined, undefined, false]])
+  assert.doesNotMatch(work.summary, /file/i, 'neither made nor still wanted')
+  const both = thread([change('first.txt', '@@ -1 +1 @@\n-old\n+new\n'), refused('prices.ts', 'update')]).turns
+  const card = both.find(t => t.type === 'changes') as Extract<typeof both[number], { type: 'changes' }>
+  assert.deepEqual(card.files.map(file => file.path), ['first.txt'])
+})
+
 test('a command the desk going cut before it finished never reads as run (#2701)', () => {
   const waited: AgentItem = { id: itemId('waited'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'inProgress', actions: [] }
   const ran: AgentItem = { id: itemId('ran'), type: 'command', command: 'pnpm lint', cwd, origin: 'agent', status: 'completed', actions: [], output: 'ok', exitCode: 0 }
