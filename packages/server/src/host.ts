@@ -14641,14 +14641,15 @@ export class Host {
    *   cannot make the agent's own, perhaps wider, permission the remembered one with nobody told.
    */
   readonly #unplacedPicks = new Map<string, UnplacedPicks>()
-  /** The message at the head of each queue the person asked to go on, until it is tried. */
-  readonly #ownResumes = new WeakMap<SessionRecord, string>()
+  /** The message at the head of each queue the person asked to go on, as it read then, until it is tried. */
+  readonly #ownResumes = new WeakMap<SessionRecord, { readonly id: string; readonly rev: number }>()
 
   /** The person's Resume is their word for the message that goes next, and for no other. Where nothing is due it is no word at all. */
   #ownResume(record: SessionRecord): void {
-    const now = Date.now(), next = this.#priorityReply(record) ?? record.queue.messages.find(one => !one.held && isDueQueued(one, now))?.id
+    const now = Date.now(), first = this.#priorityReply(record)
+    const next = record.queue.messages.find(one => first === undefined ? !one.held && isDueQueued(one, now) : one.id === first)
     if (next === undefined) this.#ownResumes.delete(record)
-    else this.#ownResumes.set(record, next)
+    else this.#ownResumes.set(record, { id: next.id, rev: next.rev ?? 0 })
   }
 
   /** A choice the person made of `chose` settles the part of a hold it answers, and nothing else of it. */
@@ -14669,7 +14670,8 @@ export class Host {
     // one word, whichever way it goes. The Lead's, an assistant's or a message whose time came is refused with the words
     // and leaves the hold. The person is told by a message of their own that is refused, or by the queue, which stops and
     // says why.
-    if (own && held.said) { this.#unplacedPicks.delete(key); return }
+    // The hold goes as that message is handed over (`#passUnplacedPick`).
+    if (own && held.said) return
     if (own || waiting) held.said = true
     // A message nobody typed and no queue shows (a job's end waking the agent, the Lead's) is refused where no person
     // sees the refusal: the words go into the conversation, once for the hold.
@@ -14679,6 +14681,17 @@ export class Host {
     }
     // A message that waited is not typed again: it is sent from where it waits.
     throw Object.assign(new Error(`${unplacedWords(held)} Choose another, or ${waiting ? 'send the waiting message' : 'send again'} to go on as it is.`), { wireCode: 'pickUnplaced' })
+  }
+
+  /**
+   * The person's word let their message past the hold: it goes as the message is handed over. Where that message did not go,
+   * the word is spent and the hold stands again (the answer puts it back), so that no other message goes on it.
+   */
+  #passUnplacedPick(record: SessionRecord, own: boolean): () => void {
+    const key = recordKey(record), held = own ? this.#unplacedPicks.get(key) : undefined
+    if (!held) return () => {}
+    this.#unplacedPicks.delete(key)
+    return () => { if (!this.#unplacedPicks.has(key)) this.#unplacedPicks.set(key, held) }
   }
 
   /** `#asKept` for a phone, which also reads conversations no agent has listed the controls of since the app started. */
@@ -15778,6 +15791,7 @@ export class Host {
     const pending = this.#markSendPending(record, false)
     this.#nameByOpening(record, input)
     let sendStarted = false
+    let standAgain = (): void => {}
     try {
       const send = async (live: AgentSession) => {
         const scope = this.#sessionIndex.conversations.scope({ runtime: record.runtime, sessionId: record.session.id })
@@ -15795,6 +15809,7 @@ export class Host {
         admitLive?.assertDispatch?.()
         effectStarted?.stillAllowed?.()
         const handoff = this.#beginSegmentSend(record, live, scope, false, own)
+        standAgain = this.#passUnplacedPick(record, own)
         effectStarted?.()
         admitLive?.dispatchStarted?.()
         sendStarted = true
@@ -15815,6 +15830,7 @@ export class Host {
       pending.release()
       // Only a definite refusal: words that may have arrived can still start their turn.
       if (!sendStarted || agentRefused(error)) {
+        standAgain()
         if (sendStarted && record.queue.messages.length > 0) {
           this.registry.holdBehind(record, id => !older.has(id) && pending.behind(id), describeError(error))
           this.#pushQueue(record)
@@ -16185,6 +16201,7 @@ export class Host {
       let sendStarted = false
       let releaseSend: (() => void) | undefined
       let sendingAdmission: DispatchAdmission<AgentSession> | undefined
+      let standAgain = (): void => {}
       try {
         await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, async current => {
           const admit = this.registry.queuedAdmission(record, sending.id)
@@ -16215,12 +16232,13 @@ export class Host {
           let taken = false
           const goes = (): string | undefined => {
             // Refused here for its permission, the message is still on the disk: only what goes is taken off.
-            // The person's Resume counts for the message at the head as their Send now does, once; a resume by anything else leaves no mark.
-            const resumed = this.#ownResumes.get(record) === sending.id
+            // The person's Resume counts for the message at the head, as it read then, as their Send now does, once; a resume by anything else leaves no mark.
+            const asked = this.#ownResumes.get(record), resumed = asked?.id === sending.id && asked.rev === (sending.rev ?? 0)
             this.#ownResumes.delete(record)
             const handoff = this.#beginSegmentSend(record, current, scope, true, resumed || explicit)
             this.#handOver(record, sending)
             taken = true
+            standAgain = this.#passUnplacedPick(record, resumed || explicit)
             return handoff
           }
           // The first message after a switch of agents carries the packet: that it goes is written with it, or neither is.
@@ -16294,6 +16312,7 @@ export class Host {
           this.#holdUnconfirmedReply(record, sending.id, error)
           return
         }
+        standAgain()
         this.#restoreWaitingReply(record, sending.id)
         if (explicit) explicitRefusal = describeError(error)
         if (error instanceof UnwrittenReplyError) this.#holdUnwritten(record)

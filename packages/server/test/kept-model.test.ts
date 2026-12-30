@@ -4,7 +4,7 @@
  * message really ran on (`FAKE_ACP_RAN_ON`), so the name on the screen and the run are checked apart.
  */
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -188,7 +188,7 @@ test('an agent that comes back without naming its permission is asked about once
 })
 
 /** A chat left on `auto_edit` that its agent brings back on its widest mode with the control greyed, after the app started again: opened, not yet sent to. */
-const heldAfterRestart = async (t: TestContext) => {
+const heldAfterRestart = async (t: TestContext, gate = false) => {
   const first = await desk(t, {}, RANKED)
   const created = await first.client.call('session/create', { runtime: first.runtime.info.id, options: { cwd: first.dir } }) as Session
   const chat = { runtime: first.runtime.info.id, sessionId: created.id }
@@ -196,7 +196,8 @@ const heldAfterRestart = async (t: TestContext) => {
   await first.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'one' }] })
   await until('the reply', () => first.record(created.id)!.session.turns.some(turn => turn.status === 'completed'))
   await first.host.dispose()
-  const env = { ...RANKED, FAKE_ACP_LOAD_MODE: 'yolo', FAKE_ACP_GREY_ON_LOAD: 'mode' }
+  const env = { ...RANKED, FAKE_ACP_LOAD_MODE: 'yolo', FAKE_ACP_GREY_ON_LOAD: 'mode', ...(gate ? { FAKE_ACP_LOAD_GATE: join(first.dir, 'gate') } : {}) }
+  if (gate) await writeFile(join(first.dir, 'gate'), '')
   const second = await desk(t, {}, env, first.dir)
   assert.equal(value(await second.client.call('session/resume', chat) as Session, 'mode'), 'yolo')
   return { second, chat, env }
@@ -432,4 +433,68 @@ test('a Resume whose message the disk will not let go holds the queue, and Send 
   await second.client.call('turn/queue/now', { ...chat, id: queuedId })
   await until('the waiting message', async () => (await second.ran()).length === 2)
   assert.equal(second.record(chat.sessionId)?.queue.messages.length, 0)
+})
+
+for (const press of ['turn/queue/flush', 'turn/queue/now'] as const) for (const by of ['the disk', 'the agent'] as const) test(`a yes for one message is none for the next where ${by} refuses it (${press})`, async (t) => {
+  const { second, chat } = await heldAfterRestart(t)
+  const queue = () => second.record(chat.sessionId)!.queue
+  const later = async (text: string, ahead: number) => (await second.client.call('turn/queue', { ...chat, input: [{ type: 'text', text }], sendAt: Date.now() + ahead }) as { queuedId: string }).queuedId
+  const first = await later('first', 150)
+  await until('the queue to say why it waits', () => /send the waiting message to go on as it is/.test(queue().reason ?? ''))
+  const next = await later('next', 2_500)
+  const save = SessionIndex.prototype.saveReplies
+  t.after(() => { SessionIndex.prototype.saveReplies = save })
+  const live = second.record(chat.sessionId)!.live!, send = live.send
+  let asked = by === 'the disk'
+  if (by === 'the disk') SessionIndex.prototype.saveReplies = () => { throw new Error('disk full') }
+  else live.send = async () => { asked = true; throw Object.assign(new Error('Not now.'), { code: -32000 }) }
+  await second.client.call(press, press === 'turn/queue/now' ? { ...chat, id: first } : chat).catch(() => {})
+  await until('the refusal', () => asked && queue().status === 'paused' && queue().messages.every(one => one.state === 'queued'))
+  assert.deepEqual([(await second.ran()).length, queue().messages.map(one => one.id)], [1, [first, next]], 'it did not go')
+  SessionIndex.prototype.saveReplies = save
+  live.send = send
+  await second.client.call('turn/queue/cancel', { ...chat, id: first })
+  assert.equal(queue().status, 'waiting', 'nothing else holds the next one')
+  await until('its time', async () => queue().status === 'paused' || (await second.ran()).some(one => one.text === 'next'))
+  assert.ok(!(await second.ran()).some(one => one.text === 'next'), 'nothing ran under the wider permission unseen')
+  assert.match(queue().reason ?? '', /send the waiting message to go on as it is/)
+  // Their yes for this one is asked for once, and it goes.
+  await second.client.call('turn/queue/now', { ...chat, id: next })
+  await until('the next message', async () => (await second.ran()).some(one => one.text === 'next'))
+})
+
+test('a typed yes the agent refuses is none for a message whose time comes', async (t) => {
+  const { second, chat } = await heldAfterRestart(t), typed = { ...chat, input: [{ type: 'text' as const, text: 'two' }] }
+  await assert.rejects(second.client.call('turn/send', typed), (error: Error) => PERMISSION_HELD.test(error.message))
+  const live = second.record(chat.sessionId)!.live!, send = live.send
+  live.send = async () => { throw Object.assign(new Error('Not now.'), { code: -32000 }) }
+  await assert.rejects(second.client.call('turn/send', typed), /Not now\./)
+  live.send = send
+  await second.client.call('turn/queue', { ...chat, input: [{ type: 'text', text: 'later' }], sendAt: Date.now() + 150 })
+  await until('its time', async () => second.record(chat.sessionId)?.queue.status === 'paused' || (await second.ran()).length > 1)
+  assert.equal((await second.ran()).length, 1, 'nothing ran under the wider permission unseen')
+  // They were told already: typed again, it goes without another question.
+  await second.client.call('turn/send', typed)
+  await until('the typed message', async () => (await second.ran()).length === 2)
+})
+
+for (const from of ['the window', 'a phone'] as const) test(`a Resume from ${from} is the person's word for the words they saw, not for those changed while the chat opens`, async (t) => {
+  const { second, chat } = await heldAfterRestart(t, true), gate = join(second.dir, 'gate')
+  const queue = () => second.record(chat.sessionId)!.queue
+  const { queuedId } = await second.client.call('turn/queue', { ...chat, input: [{ type: 'text', text: 'as seen' }], sendAt: Date.now() + 150 }) as { queuedId: string }
+  await until('the queue to say why it waits', () => /send the waiting message to go on as it is/.test(queue().reason ?? ''))
+  // The agent's process is replaced under the chat, so that the Resume has to open it again.
+  assert.equal((await second.client.call('runtime/refreshCatalog', { runtime: chat.runtime }) as { refreshed: boolean }).refreshed, true)
+  assert.equal(second.record(chat.sessionId)?.live, null)
+  await rm(gate)
+  const resumed = from === 'the window' ? second.client.call('turn/queue/flush', chat) : second.client.call('workspace/session/queue', { id: `${chat.runtime}:${chat.sessionId}`, action: 'continue' })
+  await until('the queue to go on', () => queue().status === 'waiting')
+  await second.client.call('turn/queue/update', { ...chat, id: queuedId, input: [{ type: 'text', text: 'changed' }] })
+  await writeFile(gate, '')
+  await resumed
+  await until('the answer', async () => queue().status === 'paused' || (await second.ran()).length > 1)
+  assert.equal((await second.ran()).length, 1, 'nothing ran under the wider permission unseen')
+  assert.match(queue().reason ?? '', /send the waiting message to go on as it is/)
+  await second.client.call('turn/queue/flush', chat)
+  await until('the changed message', async () => (await second.ran()).at(-1)?.text === 'changed')
 })
