@@ -1313,3 +1313,25 @@ test('a custom Commit co-author is the desk line, beside the agent’s own credi
   assert.ok('commit' in await commitCardWork(root, [], `Change again\n\n${custom}`, null, custom))
   assert.equal(await parsedTrailers(root), `${custom}\n`)
 })
+
+test('commit_work stores line endings as the person’s own Git does, and still runs no filter', async (t) => {
+  const root = await repo(t), global = join(root, '..', 'global'), attributes = join(root, '..', 'attributes')
+  await git(root, 'config', '--local', '--unset-all', 'core.autocrlf').catch(() => {})
+  await writeFile(attributes, '*.txt text\n*.big filter=strip\n')
+  await writeFile(global, `[core]\n\tattributesFile = ${attributes}\n\tautocrlf = true\n[filter "strip"]\n\tclean = touch ${join(root, '..', 'ran')}; cat\n`)
+  const saved = process.env['GIT_CONFIG_GLOBAL']
+  process.env['GIT_CONFIG_GLOBAL'] = global
+  try {
+    const before = await snapshot(root)
+    await writeFile(join(root, 'shared.txt'), 'original\r\nmore\r\n')
+    const done = await commitCardWork(root, before, 'Add a line')
+    assert.ok('commit' in done, JSON.stringify(done))
+    assert.equal(await git(root, 'show', 'HEAD:shared.txt'), 'original\nmore\n')
+    await writeFile(join(root, 'a.big'), 'big\n')
+    assert.match(JSON.stringify(await commitCardWork(root, before, 'Add a file')), /go through a git filter/)
+    assert.equal(await exists(join(root, '..', 'ran')), false)
+  } finally {
+    if (saved === undefined) delete process.env['GIT_CONFIG_GLOBAL']
+    else process.env['GIT_CONFIG_GLOBAL'] = saved
+  }
+})

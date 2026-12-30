@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { copyFile, lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { access, copyFile, lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,7 +9,7 @@ import { DEFAULT_COMMIT_COAUTHOR } from '@harnessdesk/plugins'
 import type { RuntimePresentation } from '@harnessdesk/protocol'
 
 import { renamesAtClaim } from './evidence/revision.js'
-import { HARDENED_GIT_CONFIG, gitFiltersOff } from './git-hardening.js'
+import { HARDENED_GIT_CONFIG, gitCommandsOff, gitFiltersOff } from './git-hardening.js'
 import { readGit } from './git-read.js'
 import { samePath, shellCheckoutIdentity } from './worktree.js'
 
@@ -62,6 +63,8 @@ const attributedMessage = async (
   credit: RuntimePresentation['coAuthor'],
   deskCredit: string | null,
 ): Promise<string> => {
+  // Nobody to credit: the message goes in as it was written.
+  if (!credit && !deskCredit) return message.endsWith('\n') ? message : `${message}\n`
   const comments: string[] = []
   for (const key of ['core.commentChar', 'core.commentString']) {
     const value = await git(cwd, ['config', '--get', key], { env: readEnv() }).catch(() => '')
@@ -83,10 +86,16 @@ const attributedMessage = async (
   return trailers('--where=end', '--if-exists=addIfDifferent', '--if-missing=add', ...credits.flatMap((line) => ['--trailer', line]))
 }
 
+/** Why nothing was committed, for a screen that says it in words of its own: `about` is what it is about, files or Git's reason. */
+export interface NotCommitted {
+  readonly because: 'unread' | 'moved' | 'conflicts' | 'filtered' | 'author' | 'git-version' | 'repositories' | 'git'
+  readonly about?: readonly string[]
+}
+
 export type CardCommit =
   | { readonly commit: string; readonly paths: readonly string[] }
   /** `strayed`: the folder is not the checkout and branch the desk recorded, which another try does not change. */
-  | { readonly refused: string; readonly strayed?: Strayed }
+  | { readonly refused: string; readonly strayed?: Strayed; readonly why?: NotCommitted }
 
 /**
  * The environment the checkout is read in: the person's own configuration, as
@@ -144,6 +153,30 @@ const identityOf = async (cwd: string): Promise<{ readonly name: string; readonl
   }
   const [name, email] = await Promise.all([read('user.name'), read('user.email')])
   return name && email ? { name, email } : null
+}
+
+/**
+ * How the person's own Git turns a file into what is stored: line endings, and the attributes file they keep for every
+ * project. The commit reads no configuration of theirs, so without these a file saved with their line endings would go
+ * in as rewritten from top to bottom. None of them names a program; a filter an attribute asks for is refused before.
+ */
+const storedAs = async (cwd: string): Promise<string[]> => (await Promise.all(['core.autocrlf', 'core.eol', 'core.safecrlf', 'core.attributesFile'].map(async (key) => {
+  try {
+    const value = await git(cwd, ['config', ...(key === 'core.attributesFile' ? ['--type=path'] : []), '--null', '--get', key], { env: readEnv() })
+    return ['-c', `${key}=${value.split('\0')[0]}`]
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return [] // Not set.
+    throw error
+  }
+}))).flat()
+
+/** What the person's own `git commit` here would do that the desk's never does: run the commit hooks, sign. Reading it runs nothing. */
+export const leftOutOfCommit = async (cwd: string): Promise<readonly ('hooks' | 'signature')[]> => {
+  const ask = async (...args: string[]): Promise<string> => (await run('git', ['-C', cwd, ...args], { timeout: 10_000 }).catch(() => ({ stdout: '' }))).stdout.replace(/\n$/, '')
+  // Without the desk's own settings: they name another hooks folder, which is the point of them.
+  const [folder, signs, named] = await Promise.all([ask('rev-parse', '--path-format=absolute', '--git-path', 'hooks'), ask('config', '--type=bool', '--get', 'commit.gpgSign'), ask('config', '--name-only', '--get-regexp', '^hook\\..*\\.command$')])
+  const hooks = folder ? await Promise.all(['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'].map((name) => access(join(folder, name), constants.X_OK).then(() => true, () => false))) : []
+  return [...(hooks.includes(true) || named ? ['hooks' as const] : []), ...(signs === 'true' ? ['signature' as const] : [])]
 }
 
 /** Runs git with `input` on its standard input, never through a shell. */
@@ -555,6 +588,11 @@ const refusedRepositories = async (top: string, paths: readonly string[]): Promi
  * `Co-authored-by:` line (`commitCoAuthorOf` makes it), or null for none.
  * `made` is the checkout the desk gave the Seat: a folder that is no longer it
  * is refused, before anything is read and again just before the commit.
+ *
+ * `shown` is for a person's own press (`worktree/mergeBack`): every changed
+ * file, as the screen named them. It commits those and nothing else, so a file
+ * that came or went since is a refusal, and it may conclude a merge with files
+ * nobody has staged yet, since those were named too.
  */
 export const commitCardWork = async (
   cwd: string,
@@ -563,7 +601,10 @@ export const commitCardWork = async (
   credit: RuntimePresentation['coAuthor'] = null,
   deskCredit: string | null = DEFAULT_COMMIT_COAUTHOR,
   made: MadeCheckout | null = null,
+  shown: readonly string[] | null = null,
 ): Promise<CardCommit> => {
+  // For the person's screen only: an agent is told in the sentence it is refused with.
+  const because = (why: NotCommitted['because'], about?: readonly string[]): { readonly why?: NotCommitted } => shown ? { why: { because: why, ...(about ? { about } : {}) } } : {}
   if (message.trim() === '') return { refused: 'Refused: a commit needs a message, so nothing was committed.' }
   if (message.length > COMMIT_MESSAGE_LIMIT) {
     return { refused: `Refused: the message is longer than ${COMMIT_MESSAGE_LIMIT} characters, so nothing was committed.` }
@@ -584,8 +625,9 @@ export const commitCardWork = async (
   const filters = await gitFiltersOff(top, { env: readEnv() })
   const merging = await git(top, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']).then(() => true, () => false)
   // A submodule is its own repository: the commit it is on is listed, and its files are never looked at.
-  const status = ['status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=dirty']
-  let shown: string[]
+  // What a person was shown is held to name by name: a new folder is the files in it, and a renamed file both its names.
+  const status = ['status', '--porcelain=v1', ...(shown ? ['--untracked-files=all', '--no-renames'] : ['--untracked-files=normal']), '--ignore-submodules=dirty']
+  let spelled: string[]
   let lines: string[]
   let entries: ReturnType<typeof zEntries>
   let unmoved: ReadonlySet<string>
@@ -595,14 +637,26 @@ export const commitCardWork = async (
       git(top, status, read), git(top, [...status, '-z'], read), git(top, [...status, '--ignore-submodules=all', '-z'], read),
     ])
     lines = plain.split('\n').filter((line) => line.trim() !== '')
-    shown = lines.map(displayPath)
+    spelled = lines.map(displayPath)
     entries = zEntries(nul)
     unmoved = new Set(zEntries(without).map((entry) => entry.path))
   } catch (error) {
-    return { refused: `Refused: the checkout could not be read (${firstLine(error)}), so nothing was committed.` }
+    return { refused: `Refused: the checkout could not be read (${firstLine(error)}), so nothing was committed.`, ...because('unread', [firstLine(error)]) }
   }
-  if (shown.length !== entries.length) {
-    return { refused: 'Refused: the checkout changed while it was being read, so nothing was committed. Call commit_work again.' }
+  if (spelled.length !== entries.length) {
+    return { refused: 'Refused: the checkout changed while it was being read, so nothing was committed. Call commit_work again.', ...because('moved') }
+  }
+  if (shown) {
+    const named = new Set(shown)
+    // A submodule that moved, which the project says not to look at: nobody was shown it, and it stays as it is.
+    const kept = entries.map((entry) => named.has(entry.path) || unmoved.has(entry.path))
+    spelled = spelled.filter((_path, index) => kept[index])
+    entries = entries.filter((_entry, index) => kept[index])
+    const now = new Set(entries.map((entry) => entry.path)), missing = [...named].filter((path) => !now.has(path))
+    // A repository inside this one with changes of its own is shown, and its files are never committed from here.
+    const inside = (await Promise.all(missing.map(async (path) => await isFolder(join(top, path)) ? [path] : []))).flat()
+    if (inside.length > 0) return { refused: 'Refused: a repository inside this one has changes of its own.', ...because('repositories', inside) }
+    if (missing.length > 0 || now.size > named.size) return { refused: 'Refused: the files are not the ones that were shown.', ...because('moved') }
   }
   const renames = renamesAtClaim(before)
   const seen = new Set([...before, ...renames.map(({ to }) => displayPath(`   ${to}`))])
@@ -615,22 +669,22 @@ export const commitCardWork = async (
     seen.has(spelled) || dirtyAtClaim(entry.path, seen) || (entry.status.includes('D') && !folders.has(entry.path) && dirtyAtClaim(entry.path, left))
     || (entry.from !== null && (dirtyAtClaim(entry.from, seen) || dirtyAtClaim(entry.from, left)))
   if (merging) {
-    const conflicts = shown.filter((_path, index) => /U|AA|DD/.test(entries[index]!.status))
+    const conflicts = spelled.filter((_path, index) => /U|AA|DD/.test(entries[index]!.status))
     if (conflicts.length) {
-      return { refused: `Refused: these files still have conflicts: ${conflicts.join(', ')}, so nothing was committed.` }
+      return { refused: `Refused: these files still have conflicts: ${conflicts.join(', ')}, so nothing was committed.`, ...because('conflicts', conflicts) }
     }
     const stagedBefore = entries.filter((entry, index) => {
       const staged = entry.status[0] !== ' ' && entry.status[0] !== '?'
       // A staged rename must not hide a pre-card edit under a new name.
-      return staged && beside(entry, shown[index]!)
+      return staged && beside(entry, spelled[index]!)
     }).map((entry) => entry.path)
     if (stagedBefore.length) {
       return { refused: `Refused: these files were already dirty when this card was claimed and are staged: ${stagedBefore.join(', ')}, so the merge would commit the person’s own edits.` }
     }
   }
-  let own = entries.filter((entry, index) => merging
+  let own = entries.filter((entry, index) => merging && !shown
     ? entry.status[0] !== ' ' && entry.status[0] !== '?'
-    : !beside(entry, shown[index]!))
+    : !beside(entry, spelled[index]!))
   if (!merging && own.some((entry) => !unmoved.has(entry.path))) {
     // A project may say to ignore a submodule that moved. Git then stages nothing for it, and complete_claim does not count it.
     try {
@@ -651,17 +705,17 @@ export const commitCardWork = async (
     : !path.endsWith('/') && unmoved.has(path) && isFolder(join(top, path))))).includes(true)
   const toStage = paths.filter((path) => !settled.has(path))
   const filtered = await filteredAmong(top, paths).catch(() => null)
-  if (filtered === null) return { refused: 'Refused: the checkout’s git attributes could not be read, so nothing was committed.' }
+  if (filtered === null) return { refused: 'Refused: the checkout’s git attributes could not be read, so nothing was committed.', ...because('unread') }
   if (filtered) {
-    return { refused: 'Refused: some of this card’s files go through a git filter (such as LFS), so nothing was committed. Commit them yourself, or ask the person to.' }
+    return { refused: 'Refused: some of this card’s files go through a git filter (such as LFS), so nothing was committed. Commit them yourself, or ask the person to.', ...because('filtered') }
   }
   const identity = await identityOf(top)
   if (!identity) {
-    return { refused: 'Refused: this checkout has no git author (user.name and user.email), so nothing was committed. Set one, then call commit_work again.' }
+    return { refused: 'Refused: this checkout has no git author (user.name and user.email), so nothing was committed. Set one, then call commit_work again.', ...because('author') }
   }
   const version = (await git(top, ['--version']).catch(() => '')).match(/^git version (\d+)\.(\d+)/)
   if (!version || Number(version[1]) < 2 || (Number(version[1]) === 2 && Number(version[2]) < 32)) {
-    return { refused: 'Refused: committing a card requires Git 2.32 or newer for co-author trailers, so nothing was committed.' }
+    return { refused: 'Refused: committing a card requires Git 2.32 or newer for co-author trailers, so nothing was committed.', ...because('git-version') }
   }
   const scratch = await mkdtemp(join(tmpdir(), 'harnessdesk-commit-'))
   try {
@@ -679,10 +733,11 @@ export const commitCardWork = async (
       GIT_COMMITTER_NAME: identity.name,
       GIT_COMMITTER_EMAIL: identity.email,
     })
-    const config = [...filters, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false']
+    // `core.hooksPath` leaves out the hooks a configuration names itself.
+    const config = [...filters, ...await gitCommandsOff(top, { env: readEnv() }), ...await storedAs(top), '-c', 'gc.auto=0', '-c', 'maintenance.auto=false']
     const add = (from: string): string[] => ['add', '--all', `--pathspec-from-file=${from}`, '--pathspec-file-nul']
     // With no path at all, `git add --all` takes the whole checkout.
-    const staging = !merging && toStage.length > 0
+    const staging = (!merging || shown !== null) && toStage.length > 0
     const start = (await git(top, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { env }).catch(() => '')).trim()
     const base = start || (await git(top, ['hash-object', '-t', 'tree', '/dev/null'], { env })).trim()
     try {
@@ -699,7 +754,7 @@ export const commitCardWork = async (
       }
       // The copy holds whatever is staged. What somebody else staged is not in this commit, and stays staged.
       if (!merging) inner = inner.filter((path) => paths.some((one) => `${path}/`.startsWith(one.endsWith('/') ? one : `${one}/`)))
-      if (inner.length) return refusedRepositories(top, inner)
+      if (inner.length) return { ...await refusedRepositories(top, inner), ...because('repositories', inner) }
       // Reading the checkout took a while, and the agent may still be working in it.
       const since = await stray()
       if (since) return since
@@ -727,7 +782,7 @@ export const commitCardWork = async (
       }
       return { commit, paths }
     } catch (error) {
-      return { refused: `Refused: git did not commit (${firstLine(error)}), so nothing was committed.` }
+      return { refused: `Refused: git did not commit (${firstLine(error)}), so nothing was committed.`, ...because('git', [firstLine(error)]) }
     }
   } finally {
     await rm(scratch, { recursive: true, force: true })

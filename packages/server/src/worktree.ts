@@ -18,7 +18,7 @@ import { automaticCheckout, GitWarning, readCheckout, readGit } from './git-read
 import { commitsLeft, commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
 import { gitReason, gitSaid } from './git-reason.js'
-import { mergeBack, mergeState } from './merge-back.js'
+import { mergeBack, mergeState, type ShownCommit } from './merge-back.js'
 import { pathWithin, samePath, worktreePathKey } from './path-identity.js'
 import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, realpath, realpathNativeSync, rm, rmdir, stat } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, MARK, markIn, worktreeEntryOf, type Checkout } from './worktree-entry.js'
@@ -188,12 +188,31 @@ export const assertWorktreeInPlace = (path: string, target?: string): void => {
   if (found) assertProjectInPlace(path)
 }
 
+/** Where the worktree at `path` says its project's Git folder is. Null without a worktree's `.git` file. */
+const projectGitOf = (path: string): string | null => {
+  const file = join(path, '.git')
+  try {
+    const entry = gitLink(file, readFileSync(file, 'utf8'))
+    return basename(dirname(entry)) === 'worktrees' ? dirname(dirname(entry)) : null
+  } catch { return null }
+}
+
+/**
+ * What is not there any more of the project the worktree at `path` belongs to: its folder `root`, or only the Git
+ * folder. Null while it is there, and while nobody can tell. No Git is run: it has nothing to say without its folder.
+ */
+export const goneProjectOf = (path: string, root: string): string | null => {
+  const gone = (at: string): boolean => {
+    try { return lstatSync(at, { throwIfNoEntry: false }) === undefined } catch { return false }
+  }
+  const git = projectGitOf(path)
+  return git && gone(git) ? gone(root) ? root : git : null
+}
+
 /** A worktree whose project's Git folder is gone from where it was: Git cannot read or remove it until the two are joined again. */
 const assertProjectInPlace = (path: string): void => {
-  const file = join(path, '.git')
-  let entry: string
-  try { entry = gitLink(file, readFileSync(file, 'utf8')) } catch { return } // No worktree's `.git` file: not this fault.
-  if (basename(dirname(entry)) !== 'worktrees' || existsSync(dirname(dirname(entry)))) return
+  const git = projectGitOf(path)
+  if (!git || existsSync(git)) return
   throw new Error(`Nothing was deleted, because the project folder was moved or is gone; if it was moved, running git worktree repair ${JSON.stringify(path)} in it joins them again.`)
 }
 
@@ -455,8 +474,8 @@ export class Worktrees {
     return mergeState(path, { stateDir: this.stateDir })
   }
 
-  mergeBack(path: string, base?: string): Promise<WorktreeMergeBack> {
-    return mergeBack(path, { stateDir: this.stateDir, ...(base === undefined ? {} : { base }) })
+  mergeBack(path: string, base?: string, commit?: ShownCommit): Promise<WorktreeMergeBack> {
+    return mergeBack(path, { stateDir: this.stateDir, ...(base === undefined ? {} : { base }), ...(commit ? { commit } : {}) })
   }
 }
 

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import type { GitStoppedMerge, LandedMerge } from '@harnessdesk/protocol'
 
 import { readGit } from './git-read.js'
+import { gitCommandsOff } from './git-hardening.js'
 import {
   assertChangeKeepsFiles,
   assertHardResetAgreed,
@@ -709,9 +710,17 @@ export const fetch = async (root: string): Promise<{ summary: string }> => withG
 
 // --------------------------------------------------------- merge and rebase
 
+/** For a merge the desk makes as part of another step, rather than the one a person asked for by name. */
+interface MergeHow {
+  /** The commit `ref` was looked at as: one that moved since is refused. */
+  readonly at?: string
+  /** False in a checkout an agent writes in: a hook there can be the agent's own. */
+  readonly hooks?: false
+}
+
 /** Merges a revision into the current branch, leaving conflicts in place. */
-export const merge = async (root: string, ref: string, expectedBranch?: string): Promise<MergeOutcome> =>
-  withGitMutation(root, () => mergeWithin(root, ref, expectedBranch))
+export const merge = async (root: string, ref: string, expectedBranch?: string, how: MergeHow = {}): Promise<MergeOutcome> =>
+  withGitMutation(root, () => mergeWithin(root, ref, expectedBranch, undefined, how))
 
 /**
  * The subject git itself would have written had it been handed the name.
@@ -807,9 +816,10 @@ const intoName = async (root: string, branch: string): Promise<string | null> =>
   return into
 }
 
-const mergeWithin = async (root: string, ref: string, expectedBranch?: string, prepare?: () => Promise<() => void>): Promise<MergeOutcome> => {
+const mergeWithin = async (root: string, ref: string, expectedBranch?: string, prepare?: () => Promise<() => void>, { at, hooks }: MergeHow = {}): Promise<MergeOutcome> => {
   const before = await head(root)
   const revision = await resolveCommitish(root, ref)
+  if (at !== undefined && revision !== at) throw new Error(`${ref} changed while it was being merged, so nothing was merged. Look again before merging.`)
   const branch = await currentBranch(root)
   const moved = 'The destination branch changed. Close this question and check Changes before merging.'
   if (expectedBranch !== undefined && branch !== expectedBranch) throw new Error(moved)
@@ -827,9 +837,10 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   await assertMergeKeepsFiles(root, [revision], how)
   // Preparing reads the attempt again, which takes a while, and Git merges into whatever is checked out by then.
   if (expectedBranch !== undefined && await currentBranch(root) !== expectedBranch) throw new Error(moved)
+  const without = hooks === false ? ['-c', 'core.hooksPath=/dev/null', ...await gitCommandsOff(root)] : []
   check?.()
   try {
-    await personGit(root, ['merge', '--no-edit', keepIgnored, ...(message ? ['-m', message] : []), revision])
+    await personGit(root, [...without, 'merge', '--no-edit', keepIgnored, ...(message ? ['-m', message] : []), revision])
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {

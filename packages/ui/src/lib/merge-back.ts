@@ -5,22 +5,30 @@ import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protoco
  * the host's `worktree/mergeState` and the last merge's outcome. Pure, so the
  * notice, its tests and the preview rig all draw from one place.
  *
- * Four questions, each with its answers recommended first:
- * - work not committed yet: have the agent commit it, then merge;
+ * Five questions, each with its answers recommended first:
+ * - work not committed yet: commit the files named here, then merge. The desk
+ *   commits, since an agent held to its folder cannot (B19), so every file is
+ *   named and the message is there to read and change;
  * - commits ready: said as a fact with a Merge button, not asked — nobody
  *   asked to merge, so the notice offers the step rather than poses it;
+ * - work that changes the hooks Git runs at the merge: to be read first, and
+ *   never merged by one press;
  * - a merge stopped on conflicts in the worktree: the agent resolves them,
  *   the person does, or the merge is aborted;
  * - merged: done, push, or remove the worktree.
  */
 
-export type MergeBackChoiceId = 'commit' | 'review' | 'later' | 'merge' | 'bring' | 'agent' | 'self' | 'abort' | 'push' | 'remove' | 'done'
+export type MergeBackChoiceId = 'commit' | 'review' | 'later' | 'merge' | 'bring' | 'agent' | 'self' | 'abort' | 'push' | 'remove' | 'done' | 'show' | 'archive'
 
 export interface MergeBackView {
-  readonly kind: 'uncommitted' | 'ready' | 'conflicts' | 'merged' | 'pending'
+  readonly kind: 'uncommitted' | 'ready' | 'hooks' | 'conflicts' | 'merged' | 'pending' | 'project-gone'
   readonly tone: 'neutral' | 'warning' | 'success'
   readonly message: string
   readonly detail?: string
+  /** Every file the first answer commits. */
+  readonly files?: readonly string[]
+  /** The commit's message as proposed; the person may change it. */
+  readonly commitMessage?: string
   readonly choices: readonly { readonly id: MergeBackChoiceId; readonly label: string; readonly primary?: boolean; readonly title?: string; readonly opens?: boolean }[]
 }
 
@@ -33,11 +41,45 @@ export const someFiles = (files: readonly string[], shown = 2): string => {
   return rest > 0 ? `${names.join(', ')} and ${rest} more` : names.join(', ')
 }
 
+/** The most files the card can name. More are not read there, so they are committed where they can be: in Changes. */
+export const FILES_NAMED = 100
+
+/** The commit's subject from what the conversation is called, or from the files when it has no name yet. */
+export const commitSubject = (name: string, files: readonly string[]): string => {
+  const said = name.replace(/\s+/g, ' ').trim()
+  if (!said) return `Change ${someFiles(files)}`
+  if (said.length <= 72) return said
+  const cut = said.slice(0, 72), space = cut.lastIndexOf(' ')
+  return `${(space > 36 ? cut.slice(0, space) : cut).replace(/[\s,.;:–—-]+$/u, '')}…`
+}
+
+/** What the desk's commit does not do and the person's own would, or null when that is nothing. */
+const leftOut = ({ leavesOut = [] }: WorktreeMergeState): string | null => {
+  const hooks = leavesOut.includes('hooks'), signature = leavesOut.includes('signature')
+  if (!hooks && !signature) return null
+  return hooks && signature ? 'Commit hooks do not run, and the commit is not signed.' : hooks ? 'Commit hooks do not run.' : 'The commit is not signed.'
+}
+
 /**
  * The notice for this state, or null when there is nothing to ask: the work
- * is already in the base, or there is no base to merge into.
+ * is already in the base, or there is no base to merge into. `name` is what
+ * the conversation is called, `path` where its worktree is. Without its
+ * project there is nothing to merge into, and that is what it says instead.
  */
-export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<WorktreeMergeBack, { kind: 'merged' }> | null): MergeBackView | null => {
+export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<WorktreeMergeBack, { kind: 'merged' }> | null, name = '', path = ''): MergeBackView | null => {
+  if (state.projectGone) {
+    return {
+      kind: 'project-gone',
+      tone: 'warning',
+      message: "This project's folder is gone.",
+      detail: `This chat's files are still in ${path}. To merge them, put the project back at ${state.projectGone}.`,
+      choices: [
+        { id: 'show', label: 'Show files', primary: true, opens: true },
+        { id: 'archive', label: 'Archive' },
+        { id: 'later', label: 'Not now' },
+      ],
+    }
+  }
   if (merged) {
     return {
       kind: 'merged',
@@ -71,19 +113,33 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       ],
     }
   }
-  if (state.uncommitted.length > 0 || state.merging) {
+  const pending = state.uncommitted.length > 0 || state.merging
+  if (state.changesHooks?.length && (pending || state.ahead > 0)) {
+    return {
+      kind: 'hooks',
+      tone: 'warning',
+      message: `This work changes the project's Git hooks (${someFiles(state.changesHooks)}), which run at the merge. Review it first.`,
+      detail: `Then ${pending ? 'commit it and ' : ''}merge ${state.branch} into ${base} yourself.`,
+      choices: [
+        { id: 'review', label: 'Review first', primary: true, opens: true, title: 'Open the Changes panel to read the hooks before Git runs them' },
+        state.merging ? { id: 'abort', label: 'Abort merge' } : { id: 'later', label: 'Not now' },
+      ],
+    }
+  }
+  if (pending) {
     // A merge whose conflicts are resolved but not yet committed is the same
     // question — commit, then merge — with a way back out of the merge.
+    const files = state.uncommitted, named = files.length <= FILES_NAMED, without = leftOut(state)
+    const count = `${files.length > 0 ? `${plural(files.length, 'file')} ` : ''}not committed`
     return {
       kind: 'uncommitted',
       tone: 'neutral',
       message: `This work is not in ${base} yet.`,
-      detail: state.merging
-        ? `Conflicts resolved, ${state.uncommitted.length > 0 ? `${plural(state.uncommitted.length, 'file')} ` : ''}not committed`
-        : `${plural(state.uncommitted.length, 'file')} not committed.`,
+      detail: `${state.merging ? `Conflicts resolved, ${count}` : count}${named ? '' : ', too many to name here'}.${named && without ? ` ${without}` : ''}`,
+      ...(named ? { files, commitMessage: state.mergeMessage?.split('\n')[0] || commitSubject(name, files) } : {}),
       choices: [
-        { id: 'commit', label: `Commit and merge to ${base}`, primary: true, title: `Ask the agent to write the commit, then merge into ${base} when its turn ends` },
-        { id: 'review', label: 'Review first', opens: true, title: 'Open the Changes panel to read every uncommitted file before anything is committed' },
+        ...(named ? [{ id: 'commit' as const, label: `Commit and merge to ${base}`, primary: true }] : []),
+        { id: 'review', label: 'Review first', opens: true, ...(named ? {} : { primary: true }), title: 'Open the Changes panel to read every uncommitted file before anything is committed' },
         state.merging ? { id: 'abort', label: 'Abort merge' } : { id: 'later', label: 'Not now' },
       ],
     }
@@ -125,7 +181,7 @@ export const mergeBackMergingView = (base: string): MergeBackView => ({
 
 /**
  * The one thing the notice says while an answer it handed the agent is under
- * way — the commit, or the conflicts — and the merge armed behind it. The read
+ * way — the conflicts — and the merge armed behind it. The read
  * from before that turn is out of date by then, so its offer is not shown
  * again beside a commit already made (M21).
  */
@@ -139,9 +195,9 @@ export const mergeBackPendingView = (base: string, outlasting = false): MergeBac
 
 /** The state a dismissal is held against: new work shows the notice again. */
 export const mergeBackMark = (state: WorktreeMergeState): string =>
-  [state.branch, state.ahead, state.uncommitted.join('\0'), state.merging, state.conflicts.join('\0')].join('|')
+  [state.branch, state.ahead, state.uncommitted.join('\0'), state.merging, state.conflicts.join('\0'), ...(state.projectGone ? [state.projectGone] : [])].join('|')
 
-/** What the agent is asked when the person hands it the commit. */
+/** What the agent was asked for the commit before the desk made it itself. Sent no more; conversations from then have it (`app-actions.ts`). */
 export const commitPrompt = (base: string): string =>
   `Commit the work in this worktree, with a message that says what changed and why. Do not push. It is merged into ${base} when this turn ends.`
 

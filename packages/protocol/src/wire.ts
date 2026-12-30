@@ -830,7 +830,7 @@ export interface WorktreeMergeState {
   readonly ahead: number
   /** Commits on `base` that the worktree's branch does not have. */
   readonly behind: number
-  /** Files git would report as changed or new in the worktree, conflicted ones included. */
+  /** Files git would report as changed or new in the worktree, conflicted ones included, a renamed one under both its names. */
   readonly uncommitted: readonly string[]
   /** A merge is underway in the worktree — `base` brought in — and a commit concludes it. */
   readonly merging: boolean
@@ -840,6 +840,23 @@ export interface WorktreeMergeState {
   readonly mergeAttempt?: string | null
   /** The files that merge left in conflict; empty once they are all resolved. */
   readonly conflicts: readonly string[]
+  /** What Git would say of the merge underway, for the commit that concludes it. Absent with none. */
+  readonly mergeMessage?: string
+  /**
+   * What the person's own `git commit` would do here and the desk's commit does not: run the project's commit
+   * hooks, sign. The desk runs nothing an agent could have written. Absent when that makes no difference.
+   */
+  readonly leavesOut?: readonly ('hooks' | 'signature')[]
+  /**
+   * The project's own Git hooks this work changes, where the project keeps them among its files: Git would run them,
+   * as they are in this work, at the merge. The merge is refused until a person merges it themselves. Absent with none.
+   */
+  readonly changesHooks?: readonly string[]
+  /**
+   * Where the worktree's project was, when it is not there any more: moved, deleted, on a disk that is away.
+   * Git can say nothing here then, so every other field is empty and nothing can be merged; the worktree's files are as they were.
+   */
+  readonly projectGone?: string
 }
 
 /**
@@ -3150,8 +3167,19 @@ export interface HostMethods {
    * conflicts there: the worktree is where the agent that made the work runs,
    * and where `git/mergeAbort` puts things back.
    */
-  /** `base` is the branch the person was offered; a main checkout on another branch now is refused. */
-  'worktree/mergeBack': { params: { readonly path: string; readonly base?: string }; result: WorktreeMergeBack }
+  /**
+   * `base` is the branch the person was offered; a main checkout on another branch now is refused.
+   *
+   * With `commit`, the desk first commits the worktree's changes itself, on the worktree's branch, since an agent
+   * held to its folder cannot: exactly `files`, which has to be every changed file there (`WorktreeMergeState.uncommitted`
+   * as it was shown), under `message`. It may conclude a merge underway. No hook and no filter runs. When it cannot
+   * commit, or what would refuse the merge is known before, nothing has changed; a merge refused after the commit says so,
+   * and the commit stays on the worktree's branch.
+   */
+  'worktree/mergeBack': {
+    params: { readonly path: string; readonly base?: string; readonly commit?: { readonly files: readonly string[]; readonly message: string } }
+    result: WorktreeMergeBack
+  }
   /**
    * The branches conversations' own worktrees were cut on that no worktree
    * has checked out, in a repository opened here. A branch counts only when

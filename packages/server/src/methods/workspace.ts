@@ -192,8 +192,9 @@ export const workspaceMethods = {
       throw new Error('Showing a folder in the file browser needs the desktop app.')
     }
     // Confined like every other path the renderer names: only an opened
-    // workspace, or something inside one, can be revealed.
-    await ctx.options.revealPath(await confine(params.path, await ctx.workspaces.openRoots(params.path), ctx.workspaces))
+    // workspace, or something inside one, can be revealed. A chat's worktree
+    // whose project is gone is in no open folder, and is all there is of its work.
+    await ctx.options.revealPath(ctx.sessionWorktrees.projectGone(params.path) ? params.path : await confine(params.path, await ctx.workspaces.openRoots(params.path), ctx.workspaces))
     return null
   },
 
