@@ -250,7 +250,7 @@ test('desktop sockets see the parent Quiet transition without an unregistered he
   assert.deepEqual(quietTransitions(client.notifications, parent.id), [1000])
 })
 
-test('retiring a handle that closes silently ends its tasks before reopening', async (t) => {
+test('retiring a handle that closes silently drops its tasks before reopening', async (t) => {
   const time = quietClock()
   const rig = await start({ quietRunClock: time })
   t.after(() => stop(rig))
@@ -265,9 +265,7 @@ test('retiring a handle that closes silently ends its tasks before reopening', a
   live.finish('Done')
   t.mock.method(live, 'close', async () => { runtime.sessions.delete(session.id) })
   await host.call('session/close', at)
-  // What was cut short stays listed as stopped, so that the person can see it ended with its agent.
-  assert.deepEqual(host.syncPayload().params.tasks.filter(entry => entry.sessionId === session.id)
-    .flatMap(entry => entry.tasks.map(task => [task.id, task.state])), [['retired-job', 'stopped']])
+  assert.equal(host.syncPayload().params.tasks.some(entry => entry.sessionId === session.id), false)
   await host.call('session/resume', at)
   await send()
   time.advance(5 * minute)
