@@ -1465,6 +1465,15 @@ const onNoBranch = async (): Promise<{ dir: string; at: string; other: string }>
   return { dir, at: await sha(dir, 'HEAD'), other: await sha(dir, 'other') }
 }
 
+/** What the refusal hands over for a yes. */
+const asksFor = async (switching: Promise<unknown>, count: number): Promise<string> => {
+  const error = await switching.then(() => assert.fail('it switched'), (refused: unknown) => refused as Error & { wireData: { count: number; at: string; leave: string } })
+  assert.equal(error.name, 'CommitsLeftError', String(error))
+  assert.equal(error.wireData.count, count)
+  // A host from before `leave` went by the newest commit alone.
+  return error.wireData.leave ?? error.wireData.at
+}
+
 const switches = {
   'a branch': (dir: string, _: string, leave?: string) => checkout(dir, 'other', leave ? { leave } : {}),
   'a commit': (dir: string, other: string, leave?: string) => checkoutCommit(dir, other, leave),
@@ -1474,27 +1483,40 @@ const switches = {
 for (const [to, go] of Object.entries(switches)) {
   test(`switching to ${to} says how many commits no branch has, and goes once they have one or the person leaves them`, async () => {
     const { dir, at, other } = await onNoBranch()
-    await assert.rejects(go(dir, other), (error: Error & { wireCode?: string; wireData?: unknown }) => {
+    await assert.rejects(go(dir, other), (error: Error & { wireCode?: string; wireData?: { count: number; at: string } }) => {
       assert.equal(error.message, '2 commits here are on no branch. Name a branch to keep them before switching.')
       assert.equal(error.wireCode, 'commitsLeft')
-      assert.deepEqual(error.wireData, { count: 2, at })
+      assert.deepEqual([error.wireData?.count, error.wireData?.at], [2, at])
       return true
     })
+    const both = await asksFor(go(dir, other), 2)
     assert.equal(await sha(dir, 'HEAD'), at, 'nothing moved')
     await assert.rejects(sha(dir, 'refs/heads/fresh'))
 
     // A yes is to the commits that were counted: one made since is asked about.
     await writeFile(join(dir, 'a.txt'), 'third\n')
     await git(dir, 'commit', '-qam', 'third')
-    await assert.rejects(go(dir, other, at), /^CommitsLeftError: 3 commits here/)
+    const three = await asksFor(go(dir, other, both), 3)
     const now = await sha(dir, 'HEAD')
-    await go(dir, other, now)
+    await go(dir, other, three)
     assert.equal(await sha(dir, 'HEAD'), other)
 
     await git(dir, 'checkout', '-q', '--detach', now)
     await git(dir, 'branch', 'kept')
     await git(dir, 'branch', '-q', '-D', 'fresh').catch(() => {})
     await go(dir, other)
+    assert.equal(await sha(dir, 'HEAD'), other)
+  })
+
+  test(`a yes to one commit before switching to ${to} covers no other that is on no branch any more`, async () => {
+    const { dir, at, other } = await onNoBranch()
+    await git(dir, 'tag', 'first', 'HEAD~1')
+    const one = await asksFor(go(dir, other), 1)
+    // Somebody deletes the tag that had the other one. HEAD is where it was.
+    await git(dir, 'tag', '-d', 'first')
+    const two = await asksFor(go(dir, other, one), 2)
+    assert.equal(await sha(dir, 'HEAD'), at)
+    await go(dir, other, two)
     assert.equal(await sha(dir, 'HEAD'), other)
   })
 }
@@ -1606,6 +1628,26 @@ for (const verb of ['drop', 'pop'] as const) {
     assert.deepEqual(await list(), [beside])
     assert.match(await git(dir, 'stash', 'list'), /On side: made beside it/)
     assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), verb === 'drop' ? 'one\ntwo\n' : 'one\ntwo\nshown\n')
+  })
+}
+
+for (const verb of ['drop', 'pop'] as const) {
+  test(`a stash another window makes in a second worktree during the ${verb} is never out of the list`, async () => {
+    const { dir, side, shown, list } = await shownStash()
+    await writeFile(join(side, 'a.txt'), 'one\ntwo\nbeside\n')
+    let beside: Promise<void> | undefined
+    setGitRunnerForTest(async (root, args) => {
+      if (args[0] === 'stash' && args[1] === 'drop' && !beside) {
+        beside = stashSave(side, 'made beside it')
+        // As long as it would need to get in between.
+        for (let tries = 40; tries && (await list()).length < 2; tries--) await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      // The desk quits before it can put back what it took by mistake.
+      if (args[0] === 'stash' && args[1] === 'store') throw new Error('The desk quit.')
+      return git(root, ...args)
+    })
+    try { await stashMethod(verb, dir, shown); await beside } finally { setGitRunnerForTest(null) }
+    assert.match(await git(dir, 'stash', 'list'), /^stash@\{0\}: On side: made beside it\n$/)
   })
 }
 

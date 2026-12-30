@@ -26,7 +26,7 @@ import { finishAside, WorktreeStaysAway } from './worktree-gone.js'
 import { cutOffContents, shownAt, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeContents, type WorktreeLook } from './worktree-contents.js'
 import { worstFirst } from './worktree-output.js'
 import { prepareRemoval, WorktreeAsideError } from './worktree-removal.js'
-import { looseCommit, noteWritten, partlyInGit, shortCommit, unnamedCommits, branchHistories, type RefAt } from './worktree-written.js'
+import { COMMITS_NAMED, looseCommit, noteWritten, partlyInGit, shortCommit, unnamedCommits, branchHistories, type RefAt } from './worktree-written.js'
 
 export { samePath } from './path-identity.js'
 
@@ -1072,10 +1072,13 @@ export const changes = async (path: string, held?: GitWorktreeInventory, options
   return { ...summarizeChanges(entries, ignored, held?.ignoredCount ?? ignored.length, unpushedCommits, await look), ...(partly ? { partlyInGit: partly } : {}) }
 }
 
+export const withCommits = (pending: WorktreeChanges, history: CommitsOnlyThere): WorktreeChanges =>
+  ({ ...pending, ...commitsSaid(history), ...(history.unread ? { commitsUnread: history.unread } : {}) })
+
 /** The same with the commits that go with the folder, for the questions before a removal. */
 export const changesWithCommits = async (path: string, held?: GitWorktreeInventory, options?: AskOptions): Promise<WorktreeChanges> => {
   const [pending, history] = await Promise.all([changes(path, held, options), commitsOnlyAt(await worktreeEntryOf(path))])
-  return { ...pending, ...(history.commits.length ? { commits: history.commits } : {}), ...(history.unread ? { commitsUnread: history.unread } : {}) }
+  return withCommits(pending, history)
 }
 
 /** `partlyInGit`, for one question. */
@@ -1086,16 +1089,22 @@ export const partlyInGitAt = (at: Checkout): Promise<PartlyInGit | null> =>
 export const looseCommitAt = (at: Checkout): Promise<WorktreeCommit | null> =>
   readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, git => looseCommit(git, read => read()))
 
-/** The commits only the worktree names, each with its first line; or why that cannot be told, as the end of "because …". */
-export const commitsOnlyAt = async (at: Checkout): Promise<{ readonly commits: readonly string[]; readonly unread?: string }> => {
+/** `commits` are the newest, each with its first line, and `ids` are all of them. */
+interface CommitsOnlyThere { readonly commits: readonly string[]; readonly ids: readonly string[]; readonly unread?: string }
+/** The way a question has them. */
+export const commitsSaid = ({ commits, ids }: CommitsOnlyThere): Pick<WorktreeChanges, 'commits' | 'commitCount'> =>
+  ({ ...(commits.length ? { commits } : {}), ...(ids.length > commits.length ? { commitCount: ids.length } : {}) })
+
+/** The commits only the worktree names; or why that cannot be told, as the end of "because …". */
+export const commitsOnlyAt = async (at: Checkout): Promise<CommitsOnlyThere> => {
   try {
     return await readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, async view => {
-      const commits = await unnamedCommits(view, read => read())
-      const said = commits.length ? (await view.run(['log', '--no-walk=unsorted', '--format=%H %s', ...commits])).split('\n').filter(Boolean) : []
-      return { commits: said.map(line => `${shortCommit(line)} ${line.slice(line.indexOf(' ') + 1)}`.trim()) }
+      const ids = await unnamedCommits(view, read => read())
+      const said = ids.length ? (await view.run(['log', '--no-walk=unsorted', '--format=%H %s', ...ids.slice(0, COMMITS_NAMED)])).split('\n').filter(Boolean) : []
+      return { ids, commits: said.map(line => `${shortCommit(line)} ${line.slice(line.indexOf(' ') + 1)}`.trim()) }
     })
   } catch (error) {
-    if (error instanceof HistoryUnread) return { commits: [], unread: error.reason }
+    if (error instanceof HistoryUnread) return { commits: [], ids: [], unread: error.reason }
     throw error
   }
 }

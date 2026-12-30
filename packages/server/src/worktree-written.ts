@@ -172,7 +172,8 @@ const withPrograms = async (git: CheckoutReader, paths: readonly string[]): Prom
   return found
 }
 
-const COMMITS_NAMED = 20
+/** So many a question names. It counts them all, and a yes is held to all of them. */
+export const COMMITS_NAMED = 20
 const textAt = (path: string, disk: Disk): Promise<string> => disk(() => readFile(path, 'utf8')).catch((error: NodeJS.ErrnoException) => {
   if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return ''
   throw error
@@ -195,7 +196,7 @@ const ownRefs = async (folder: string, disk: Disk): Promise<string[]> => {
 
 /** Of these commits, the ones no branch, tag or remote has, nor any of `kept`: the newest first. A branch that `goes` has nothing. */
 const unnamedOf = async (git: CheckoutReader, commits: readonly string[], kept: readonly string[], goes?: string): Promise<string[]> => commits.length
-  ? (await git.run(['rev-list', '--ignore-missing', `--max-count=${COMMITS_NAMED}`, '--not', ...(goes ? [`--exclude=${goes}`] : []), '--branches', '--tags', '--remotes', '--not', '--stdin'],
+  ? (await git.run(['rev-list', '--ignore-missing', '--not', ...(goes ? [`--exclude=${goes}`] : []), '--branches', '--tags', '--remotes', '--not', '--stdin'],
     [...commits, ...kept.map(id => `^${id}`)].map(id => `${id}\n`).join(''))).split('\n').filter(Boolean) : []
 
 /**
@@ -242,7 +243,7 @@ export const unpushedCommits = async (git: CheckoutReader, disk: Disk): Promise<
   const head = await loggedIn(join(git.gitDir, 'logs', 'HEAD'), 'a submodule of it', disk)
   const logs = await Promise.all((await ownRefs(join(git.gitDir, 'logs', 'refs'), disk)).map(log => textAt(log, disk)))
   const logged = new Set([...head, ...logs.flatMap(text => text.split('\n').flatMap(line => /^(\S+) (\S+) /.exec(line)?.slice(1) ?? [])).filter(isCommit)])
-  return (await git.run(['rev-list', '--ignore-missing', `--max-count=${COMMITS_NAMED}`, 'HEAD', '--branches', '--not', '--remotes', '--not', '--stdin'], [...logged].map(id => `${id}\n`).join(''))).split('\n').filter(Boolean)
+  return (await git.run(['rev-list', '--ignore-missing', 'HEAD', '--branches', '--not', '--remotes', '--not', '--stdin'], [...logged].map(id => `${id}\n`).join(''))).split('\n').filter(Boolean)
 }
 
 /**

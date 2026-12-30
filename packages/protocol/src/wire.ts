@@ -616,8 +616,10 @@ export interface GitWorktreeInventory {
   readonly ignored: readonly string[]
   readonly changeCount: number
   readonly ignoredCount: number
-  /** The commits only the worktree names, which go with it: each an id and its first line. Absent when there are none. */
+  /** The commits only the worktree names, which go with it: each an id and its first line, at most twenty. Absent when there are none. */
   readonly commits?: readonly string[]
+  /** How many those are, when `commits` does not name them all. */
+  readonly commitCount?: number
   /** Why those could not be looked for, as the end of "because …". */
   readonly commitsUnread?: string
   /** An initialized submodule or another repository was found inside, when discarding a kept worktree looked for one. */
@@ -775,6 +777,8 @@ export interface WorktreeChanges {
   readonly ownInsideCount?: number
   /** For the questions before a removal: the commits that go with the folder, because no branch, tag or remote has them. Each is its short id and first line, at most twenty. */
   readonly commits?: readonly string[]
+  /** How many those are, when `commits` does not name them all. */
+  readonly commitCount?: number
   /** Why it cannot be told whether such commits go, as the end of "because …". */
   readonly commitsUnread?: string
   /** For the questions before a removal: files Git calls clean though it does not have all that is in them. */
@@ -3878,9 +3882,10 @@ export interface HostMethods {
   }
   /**
    * Checks a branch out (creating it when `create`); refuses on a dirty tree.
-   * Also refuses, with the code `commitsLeft` and `{ count, at }`, when the
-   * checkout is on no branch and has commits no branch, tag or remote has:
-   * `leave` is that `at`, the person's yes to leaving them.
+   * Also refuses, with the code `commitsLeft` and `{ count, at, leave }`, when
+   * the checkout is on no branch and has commits no branch, tag or remote has.
+   * `at` is the newest. Sent back, `leave` is the person's yes to leaving
+   * exactly those: with others there, it is refused again.
    */
   'git/checkout': {
     params: { readonly root: string; readonly branch: string; readonly create?: boolean; readonly leave?: string }

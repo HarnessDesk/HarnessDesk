@@ -67,7 +67,7 @@ const assertKept = (kept: ReadonlySet<string>, leave: unknown): void => {
   if (kept.has(TIP) || leave === TIP) return
   const count = query().has('one') ? 1 : 2
   throw refused(count === 1 ? '1 commit here is on no branch. Name a branch to keep it before switching.'
-    : `${count} commits here are on no branch. Name a branch to keep them before switching.`, 'commitsLeft', { count, at: TIP })
+    : `${count} commits here are on no branch. Name a branch to keep them before switching.`, 'commitsLeft', { count, at: TIP, leave: TIP })
 }
 
 const held = () => {

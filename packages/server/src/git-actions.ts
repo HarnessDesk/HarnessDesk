@@ -22,8 +22,8 @@ import {
   submodulePlaces,
 } from './git-ignored.js'
 import { concluding, gitlinkPaths, mergeAttempt } from './git.js'
-import { withGitMutation } from './git-mutation.js'
-import { assertNoCommitLeft } from './git-ops.js'
+import { withGitMutation, withGitMutationAt } from './git-mutation.js'
+import { assertNoCommitLeft, commonDir } from './git-ops.js'
 import { gitReason } from './git-reason.js'
 import { isRevisionName, isSha } from './git-revision.js'
 import { lstat, readdir, realpath, stat } from './plain-fs.js'
@@ -1217,18 +1217,24 @@ export const deleteTag = async (root: string, name: string): Promise<void> => {
 
 // ------------------------------------------------------------------ stashes
 
+/**
+ * All worktrees share one list of stashes, and Git drops by place. So what the
+ * desk does to the list waits for its turn there too, inside the checkout's own.
+ */
+const withStashList = async <T>(root: string, operation: () => Promise<T>): Promise<T> => withGitMutationAt(`${await commonDir(root)} stashes`, operation)
+
 /** Sets the working tree aside, untracked files included. */
 export const stashSave = async (root: string, message?: string): Promise<void> => withGitMutation(root, async () => {
   const label = message?.trim()
   // A stash ends in a hard reset, which puts every tracked file back.
   if (await head(root)) await assertStashKeepsFiles(root)
   try {
-    const out = await personGit(root, [
+    const out = await withStashList(root, () => personGit(root, [
       'stash',
       'push',
       '--include-untracked',
       ...(label && label.length > 0 ? ['-m', label] : []),
-    ])
+    ]))
     if (/No local changes to save/i.test(out)) throw new Error('There is nothing to stash.')
   } catch (error) {
     fail('Could not stash', error)
@@ -1257,12 +1263,13 @@ const stashShown = async (root: string, ref: string, sha: string | undefined, do
 
 /**
  * Drops the stash that is `commit`. Git drops by place, and reads the place
- * itself a moment after the host did, so a stash made in between moves it. Git
- * says which commit it took: one that was not meant goes back on the list, and
+ * itself a moment after the host did, so a stash made in between moves it. The
+ * desk makes none meanwhile; an agent or a terminal can. Git says which commit
+ * it took: one that was not meant goes back on the list, and
  * the right one is looked for again. Where Git's words do not say it, the list
  * does, as far as it can.
  */
-const dropStash = async (root: string, ref: string, sha: string | undefined): Promise<void> => {
+const dropStash = (root: string, ref: string, sha: string | undefined): Promise<void> => withStashList(root, async () => {
   const doing = 'Could not drop the stash'
   let { ref: place, commit } = await stashShown(root, ref, sha, doing)
   for (let tries = 3; ; tries -= 1) {
@@ -1285,7 +1292,7 @@ const dropStash = async (root: string, ref: string, sha: string | undefined): Pr
     if (tries === 1) throw new Error('The stash list changed. Look again.')
     ;({ ref: place, commit } = await stashShown(root, ref, commit, doing))
   }
-}
+})
 
 /**
  * Applies a stash — dropping it too when `pop`. On conflict git itself

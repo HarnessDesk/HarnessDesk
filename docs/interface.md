@@ -222,7 +222,8 @@ action says that the list changed and the list is read again.
 A checkout on no branch can have commits that no branch, tag or remote has. A
 switch from there, to a branch, a commit or a new branch somewhere else, says how
 many there are before it moves. In History the question takes a name: **Keep and
-switch** makes that branch first, **Leave them** goes without them. In the branch
+switch** makes that branch first, **Leave them** goes without exactly those: with others
+there by then, it asks again. In the branch
 menu the sentence stands above **Create and checkout new branch…**, which takes
 them along. "Bring it back" is refused for such a main checkout.
 
@@ -1375,7 +1376,7 @@ batch goes on in any other page, and says at the end how many went. The keyboard
 stays on that one button from Discard to Stop and back. Archiving a
 conversation also closes the browser it worked in.
 **Review** opens the individual confirmation, which names what will be lost, commits
-that are on no branch included,
+that are on no branch included (twenty by name, all of them in the count),
 and asks again if that inventory changes, files inside submodules included. A kept worktree on no
 branch goes like the others, here and in the batch, while a branch or a tag of the
 project has its commit, and the question says which: "Its commit 0123456789 stays on
@@ -1772,7 +1773,8 @@ The worktree's folder is only set aside until the main checkout is on the branch
 switch still fails, the message says why and the worktree is as it was, with
 everything git ignores there. If the app is ended in the middle, the
 next start puts the folder back, or says where it stands when something else has
-taken its place. If something is saved in the folder during the switch, the
+taken its place. Where git was still at work in the main checkout just then, the
+worktree gets its branch when you next open the conversation or the app. If something is saved in the folder during the switch, the
 branch is in the main checkout, the worktree stays on no branch, and a warning
 names what was saved. A switch git
 reports as failed after making it (a failing post-checkout hook) completes, and

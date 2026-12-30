@@ -116,11 +116,11 @@ export const losesCommits = (changes: Pick<WorktreeChanges, 'commits' | 'commits
   (changes?.commits?.length ?? 0) > 0 || changes?.commitsUnread !== undefined
 
 /** The commits only the worktree's own history names, by what they say: the branch that stays does not have them. */
-export const LostCommits = ({ changes, className }: { changes: Pick<WorktreeChanges, 'commits' | 'commitsUnread'>; className?: string }) => {
-  const { commits = [], commitsUnread } = changes, one = commits.length === 1
+export const LostCommits = ({ changes, className }: { changes: Pick<WorktreeChanges, 'commits' | 'commitCount' | 'commitsUnread'>; className?: string }) => {
+  const { commits = [], commitsUnread } = changes, count = changes.commitCount ?? commits.length, one = count === 1
   if (!commits.length && commitsUnread === undefined) return null
   return commits.length
-    ? <Listed className={className} title={`This also deletes ${one ? '1 commit that is' : `${commits.length} commits that are`} on no branch`} entries={commits}>
+    ? <Listed className={className} title={`This also deletes ${one ? '1 commit that is' : `${count} commits that are`} on no branch`} entries={commits} beyond={count - commits.length}>
       Put a branch on {one ? 'it' : 'them'} first to keep {one ? 'it' : 'them'}.
     </Listed>
     : <Listed className={className} title="There may be commits here that are on no branch" entries={[]}>They could not be looked for, because {commitsUnread}.</Listed>
@@ -150,7 +150,7 @@ export const UncommittedFiles = ({
 }) => <Listed entries={changes.files} {...rest} />
 
 /** What would go, by name, and what the person can do about it. */
-const Listed = ({ entries, title, className, children }: { entries: readonly string[]; title: string; className?: string | undefined; children?: ReactNode }) => (
+const Listed = ({ entries, beyond = 0, title, className, children }: { entries: readonly string[]; beyond?: number; title: string; className?: string | undefined; children?: ReactNode }) => (
   <Alert tone="warning" className={className}>
     <AlertIcon />
     <AlertContent>
@@ -159,6 +159,7 @@ const Listed = ({ entries, title, className, children }: { entries: readonly str
         {entries.map((entry) => (
           <li key={entry}>{entry}</li>
         ))}
+        {beyond > 0 && <li className="list-none">and {beyond} more</li>}
       </NoteList>}
       {children && <AlertDescription>{children}</AlertDescription>}
     </AlertContent>

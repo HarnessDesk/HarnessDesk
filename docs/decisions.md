@@ -1377,6 +1377,12 @@ characters of Git's progress.
   is ever deleted, and only when its entry is gone. Every other gets its own
   name back, also when Git no longer knows it. Only names of ours, directly in
   our own worktrees folder, never a link.
+- **The note of a lent branch stays until it is settled whose the branch is.** A Git that outlived
+  the desk can still be switching the main checkout then, so the folder goes back without its
+  branch. The note was thrown away with that, and nothing gave the branch back once the lock was
+  gone. It is now asked again at every start and whenever the conversation is opened. A worktree
+  somebody has switched meanwhile keeps what they chose, and a branch that moved or is checked out
+  elsewhere stays where it is.
 - **Its entry is locked while it is looked at**, because `git worktree prune`,
   which Git also runs itself, drops every entry whose folder is missing.
 - **No Git command finds the renamed folder itself.** Some versions of Git write
@@ -2521,6 +2527,9 @@ them with the list Discard shows. The yes is sent as `force`. With nothing
 uncommitted it covers the commits alone, and a submodule still refuses. A worktree of
 the person's own is removed by Git, which got that `--force` as well and took the submodule
 with the commits only it had. It is now passed only for files the question counted.
+A question names twenty of those commits, counts all of them and is held to all of them.
+Until 2026-12-29 the reading stopped at twenty as well, so with twenty newer ones there an
+older one went uncounted, also when it had come after the question.
 
 **The rule:** bound the reading and refuse on a miss; hold a person's work to
 its contents and what a tool makes again to its names, sizes and modes.

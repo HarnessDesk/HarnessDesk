@@ -213,6 +213,39 @@ for (const route of ['History', 'conversation'] as const) {
   })
 }
 
+for (const route of ['History', 'conversation'] as const) {
+  test(`${route} removal counts every commit that goes, and a yes to more than it names covers no other one`, async () => {
+    const { repo, state } = await seedRepo()
+    const { path } = await new Worktrees(state).create(repo, { name: 'Task' })
+    const commit = async (what: string, date: string, ...parents: string[]) => (await run('git', ['-C', repo, 'commit-tree', ...parents.flatMap(parent => ['-p', parent]), '-m', what, 'HEAD^{tree}'],
+      { env: { ...env, GIT_COMMITTER_DATE: date } })).stdout.trim()
+    let last = 'HEAD'
+    for (let at = 0; at < 20; at++) last = await commit(`Set aside ${at}`, '2030-01-01T00:00:00Z', last)
+    await git(path, 'update-ref', 'refs/worktree/twenty', last)
+    const ctx = {
+      state: { directory: state }, workspaces: { confineGitRoot: async () => repo, openRoots: async () => [repo] }, worktrees: new Worktrees(state),
+      registry: { snapshot: () => [] }, sessionWorktrees: { removedByHand: async () => {} },
+      stillRunning: new StillRunning(() => [], { openedIn: () => [], activity: async () => ({ ids: [] }) }),
+    } as unknown as HostContext
+    const look = async () => route === 'History' ? gitMethods['git/worktreeInventory'](ctx, { root: repo, path }) : worktreeMethods['worktree/changes'](ctx, { path, forRemoval: true })
+    const go = async (expect: string | undefined) => route === 'History'
+      ? gitMethods['git/worktreeRemove'](ctx, { root: repo, path, force: true, ...(expect ? { expect } : {}) }) : worktreeMethods['worktree/remove'](ctx, { path, force: true, ...(expect ? { expect } : {}) })
+
+    const held = await look()
+    assert.deepEqual([held.commits?.length, held.commitCount], [20, undefined])
+    // An older one comes last, behind the twenty that are named.
+    await git(path, 'update-ref', 'refs/worktree/older', await commit('Older work', '2020-01-01T00:00:00Z'))
+    await assert.rejects(go(held.stateId), /changed/)
+    assert.equal(await gone(path), false)
+
+    const again = await look()
+    assert.deepEqual([again.commits?.length, again.commitCount], [20, 21])
+    assert.ok(!again.commits!.some(line => line.endsWith('Older work')), 'it is beyond the list, and counted')
+    await go(again.stateId)
+    assert.equal(await gone(path), true)
+  })
+}
+
 test('a worktree whose commits cannot be looked for says so, and goes only with a yes to that', async () => {
   const { repo, state } = await seedRepo()
   const { path } = await new Worktrees(state).create(repo, { name: 'Task' })

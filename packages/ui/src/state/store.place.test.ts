@@ -989,11 +989,11 @@ describe('bringing a worktree back', () => {
   })
 
   it('hands commits a switch would leave to whoever asked for it, and says it as a notice to anyone else', async () => {
-    const refusal = () => Object.assign(new Error('2 commits here are on no branch. Name a branch to keep them before switching.'), { code: 'commitsLeft', data: { count: 2, at: 'cccc333' } })
+    const refusal = () => Object.assign(new Error('2 commits here are on no branch. Name a branch to keep them before switching.'), { code: 'commitsLeft', data: { count: 2, at: 'cccc333', leave: 'both' } })
     const onLeft = vi.fn(), before = store.getSnapshot().notices.length
     vi.mocked(store.transport.request).mockRejectedValueOnce(refusal())
     expect(await store.checkoutBranch(REPO.path, 'other', { onLeft })).toBe(false)
-    expect(onLeft).toHaveBeenCalledWith({ count: 2, at: 'cccc333' }, refusal().message)
+    expect(onLeft).toHaveBeenCalledWith({ count: 2, at: 'cccc333', leave: 'both' }, refusal().message)
     expect(store.getSnapshot().notices).toHaveLength(before)
 
     vi.mocked(store.transport.request).mockRejectedValueOnce(refusal())
