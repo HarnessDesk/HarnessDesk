@@ -113,7 +113,7 @@ const hooksAmongFiles = async (main: string): Promise<((name: string) => boolean
   if (kept.size === 0) return null
   return (name) => {
     const file = sameSpelling(name)
-    return [...kept].some((path) => path === '' || file === path || file.startsWith(`${path}/`) || path.startsWith(`${file}/`))
+    return [...kept].some((hook) => hook === '' || file === hook || file.startsWith(`${hook}/`) || hook.startsWith(`${file}/`))
   }
 }
 
