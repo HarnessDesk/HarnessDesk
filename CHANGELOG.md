@@ -14,7 +14,7 @@ This beta keeps more of your work and says more plainly what is going on, on the
 - **Words you are typing no longer answer a request.** They stay in, or go back to, the message box. On every request 1 is no and 2 is yes, this once; answers that last have no number key. Escape no longer answers a request or ends the turn.
 - **A request on a phone or in a browser says all that Allow will do:** the file it reads, the address it opens, both names of a moved file, the folder a command runs in, and which folders an agent may read or write and for how long. When something is missing or can't be shown, the card says so and you allow it on the computer. **Decline** works from anywhere.
 - **A request to use a connected tool shows what the tool is given,** such as the title and text of an issue it is to save. What doesn't fit opens on the computer.
-- **Changes on a phone or in a browser show each line of code exactly as it is in the file.** Where a key or a folder of your computer is left out, the line says so, and an edit with a hidden part is allowed on the computer.
+- **Changes on a phone or in a browser show each line of code exactly as it is in the file.** Code that only looks up a token stays readable. Where a key or a folder of your computer is left out, the line says so, and an edit with a hidden part is allowed on the computer.
 - **An edit inside the project is no longer marked High risk** only because the agent asked for it as a permission. Files that run later, such as `package.json` or CI settings, keep the mark.
 - **What you answered stays in the conversation,** where it was asked. Codes, logins and card numbers you typed are not kept.
 
@@ -62,7 +62,7 @@ This beta keeps more of your work and says more plainly what is going on, on the
 - **Change a chat's model and effort from the phone or a paired browser.** A new model never leaves the agent asking less than before. On the iPhone this comes with a later version of the app.
 - **Picking another agent for a new session shows its models, effort and permissions,** or says why it cannot start.
 - **Long answers and your own long messages show whole,** up to 32,000 characters.
-- **Links and file names in an answer can be read there.** Keys, addresses that let somebody in and folders outside the project stay hidden, and each hidden part is marked. Short sign-in codes stay hidden too, and code that only looks up a token is readable.
+- **Links and file names in an answer can be read there.** Keys, addresses that let somebody in and folders outside the project stay hidden, and each hidden part is marked. Short sign-in codes stay hidden too.
 - **A phone's Sessions list no longer fills with chats whose folder is gone,** and a phone that drops off while you pair it can come back with the same code for two minutes.
 
 **The sidebar**
