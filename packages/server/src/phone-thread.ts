@@ -7,7 +7,7 @@ import type {
   PhoneQuestionCard, PhoneTeamAsk, PlanStep, Session, SessionQueue, SplitText, ToolCallItem, Turn, UserContent,
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
-import { codeLines, unseenByNumber, withoutUnseen } from './phone-code.js'
+import { codeLines, unseenByNumber, withoutLookups, withoutUnseen } from './phone-code.js'
 import { commandForApproval, commandTitle, endAtBlock, powerShellScript, projectPath, scrub, scrubOutput, scrubProjectText, scrubStrict, scrubText, scrubTextStrict, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
@@ -1113,7 +1113,7 @@ const notWhole = (changes: readonly FileChange[], secret: boolean, preview: { re
       : preview?.missing ? 'The desk has this change but can’t show it here. Review it on the desk.' : PART_HIDDEN
 /** Whether a card shows no line of these changes: one is of a file that holds credentials, or has a secret in it. */
 const keptFromCard = (changes: readonly FileChange[], hasSecret: (text: string) => boolean): boolean =>
-  changes.some(change => ofCredentials(change) || withoutSecrets(change, hasSecret) !== change.diff)
+  changes.some(change => ofCredentials(change) || withoutSecrets(change, inCode(change.path, hasSecret)) !== change.diff)
 
 /** Files a write approval names, and lines of each, at most: enough to see what is written, short enough for a card. */
 const PREVIEW_FILES = 3
@@ -1664,7 +1664,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   // A change still marked in flight once the turn was stopped never landed either (Stop declines its approval),
   // unless it carries a completion time: then it landed, whatever status the runtime left on it.
   const files = screenedChanges(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined'
-    && !(item.status === 'inProgress' && turn.status === 'inProgress') && !cutOffByStop(item, turn) ? item.changes : []), cwd, () => hasSecret, noteTruncated)
+    && !(item.status === 'inProgress' && turn.status === 'inProgress') && !cutOffByStop(item, turn) ? item.changes : []), cwd, path => inCode(path, hasSecret), noteTruncated)
   // A stopped turn's last fold says it stopped. With nothing counted it read "Worked for 18s · Worked" (blind test
   // round 17); the desk's own fold says "Stopped after 18s · nothing was written" for the same turn. "Nothing was
   // written" is a claim about the whole turn, not the last fold: the desk folds a turn once, but the phone starts a
@@ -1702,6 +1702,9 @@ export const withoutSecretHunks = (diff: string, hasSecret: (text: string) => bo
 /** Whether a change is of a file that holds credentials, was one before, or becomes one. */
 const ofCredentials = ({ path, kind, diff }: FileChange): boolean =>
   [path, kind.type === 'update' ? kind.movePath : undefined, movedFrom(diff)].some(name => !!name && holdsCredentials(name))
+/** The general screen for lines of a file: a program that looks a token up (`token = await getToken()`) has no secret in it. */
+const inCode = (path: string, hasSecret: (text: string) => boolean) => (text: string): boolean =>
+  hasSecret(text) && hasSecret(withoutLookups(path, text.split('\n')).join('\n'))
 /** What of a change has no secret in it. A file's whole text has no hunks, so it goes or stays as one. */
 const withoutSecrets = (change: FileChange, hasSecret: (text: string) => boolean): string =>
   !isWholeText(change) ? withoutSecretHunks(change.diff, hasSecret) : change.diff.length > SCREENED_HUNK || hasSecret(change.diff) ? '' : change.diff
@@ -1727,7 +1730,7 @@ const screenedChanges = (changes: readonly FileChange[], cwd: string, inFile: (p
 
 /** A session's change read from its checkout, drawn and bounded as a turn's own change is: this one has files no agent ever reported. */
 export const checkoutChanges = (files: readonly { readonly path: string; readonly diff: string }[], cwd: string, hasSecret: (text: string) => boolean, budget = THREAD_BYTES,
-  inFile: (path: string) => (text: string) => boolean = () => hasSecret): PhoneSessionChanges => {
+  inFile: (path: string) => (text: string) => boolean = path => inCode(path, hasSecret)): PhoneSessionChanges => {
   let truncated = false
   // A file Git lists twice (one that became a link) is one entry, so each entry is screened by its own path.
   const byPath = new Map<string, string>()

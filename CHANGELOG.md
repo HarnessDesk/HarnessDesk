@@ -8,6 +8,7 @@ move is real work and is not news to a person weighing an upgrade.
 ## Unreleased
 
 - **A request on your phone says all that Allow will do.** A moved file shows its old and new name, a command that runs in another folder names it, and a request for more permission says which folders it may read or write and for how long. When the agent left something out, or it can't all be shown, the card says so and you decide on the computer. **Decline** works from the phone as before.
+- **Code that looks up a token is readable on your phone again.** A change with a line such as `const token = await getToken()` was hidden as if it held a secret, and could only be allowed on the computer. You now read it and answer from the phone. A key or a password written in the code stays hidden.
 - **Dex answers your newest message first.** When it had stopped on an earlier request and you wrote something else, nothing told it which came first. It now answers the new message, then says in a sentence what became of the earlier one.
 - **Dex tells you how to archive or delete many chats at once.** It said it couldn't find out. It now says where to press, on the computer and on the iPhone. The press stays yours.
 - **Dex says why it was refused.** When something it tried wasn't allowed, such as writing into a chat you had taken over, it stopped with a sentence that gave no reason. It now says what didn't happen, why, and what you can do. What was refused stays refused.

@@ -243,6 +243,80 @@ const namedSpans = (line: string, program: boolean): Span[] => {
   return spans
 }
 
+// ------------------------------------------------------------------------ a program's own words, for the general screen
+
+/** Words a program puts between two others. Any other two side by side are a person's words, or a value of several. */
+const BETWEEN = /^(?:await|async|new|try|yield|return|typeof|void|not|and|or|if|else|unless|for|in|of|is|as|instanceof|satisfies|function|func|fn|lambda|const|let|var|val|mut)$/
+/** The most lines one statement is followed over, and the longest line that is read for it. */
+const STATEMENT_LINES = 40, READ_LINE = 2_000
+/** A line that goes on with the statement above it. */
+const GOES_ON = /^\s*(?:[?:.|&+]|\/(?![/*]))/
+const withoutNote = (line: string): string => { const note = notesIn(line).at(-1); return note?.to === line.length ? line.slice(0, note.from) : line }
+
+/** The words of the statement or argument at `from`, its strings left out, and whether it goes on after `text`. */
+const statement = (text: string, from: number): { readonly words: string; readonly open: boolean; readonly inString: boolean } => {
+  let words = '', depth = 0
+  for (let at = from; at < text.length; at++) {
+    const char = text[at]!
+    if (char === '"' || char === "'" || char === '`') {
+      const end = closes(text, at + 1, char)
+      if (end >= text.length) return { words, open: true, inString: true }
+      words += '""'
+      at = end
+      continue
+    }
+    if ('([{'.includes(char)) depth++
+    else if ((')]}'.includes(char) && --depth < 0) || ((char === ',' || char === ';') && depth === 0)) return { words, open: false, inString: false }
+    words += char
+  }
+  return { words, open: depth > 0 || /(?:^|[=(:?&|+.<]|\b(?:await|new))\s*$/.test(words), inString: false }
+}
+
+/**
+ * A file's lines for the general screen, which goes by a secret's name and an `=` alone. Where what follows is a
+ * program's own words (`token = await getToken()`), or stands for a value (`TOKEN=$TOKEN`), that sign is taken out.
+ * Nothing else is touched: a value written out, on a later line of the statement too, keeps its sign, and so does
+ * whatever this is not sure of.
+ */
+export const withoutLookups = (path: string, lines: readonly string[]): string[] => {
+  const program = PROGRAM.test(path)
+  const looksUp = (at: number, index: number, from: number): boolean => {
+    const line = lines[at]!, open = stringAt(line)(index)
+    let value = from
+    if (open) {
+      // In a string only what it is put together from says nothing: `?token=${token}`, or `'?token=' + token`.
+      const end = closes(line, from, open)
+      if (end >= line.length || /["'`]/.test(line[end + 1] ?? '')) return false
+      if (end > from) return line.startsWith('${', from) && !namedSpans(line, program).some(span => span.from >= from)
+      value = end + 1
+    } else if (notesIn(line).some(note => note.from <= index && index < note.to)) return false
+    let text = program ? withoutNote(line) : line, read = statement(text, value)
+    for (let next = at + 1; program && next < lines.length && (read.open || GOES_ON.test(lines[next]!)); next++) {
+      if (next - at > STATEMENT_LINES || lines[next]!.length > READ_LINE) return false
+      text += ` ${withoutNote(lines[next]!).trim()}`
+      read = statement(text, value)
+    }
+    // A settings file has no statement that goes on. One that seems to is not read.
+    if (!program && (read.open || GOES_ON.test(lines[at + 1] ?? ''))) return false
+    const words = read.words.trim()
+    return words !== '' && !read.inString && !/(?<!\.)#|\/[/*]|[@~^%\\]|\w-\w/.test(words) &&
+      ![...words.matchAll(/([\w$]+)[ \t]+(?=([\w$]+))/g)].some(([, one, two]) => !BETWEEN.test(one!) && !BETWEEN.test(two!)) &&
+      !namedSpans(text, program).some(span => span.from >= index)
+  }
+  return lines.map((line, at) => {
+    if (line.length > READ_LINE || !line.includes('=')) return line
+    let shown = line
+    for (const { index, prefix } of assignmentKeys(line)) {
+      const sign = /=[ \t]*$/.exec(prefix)
+      if (!sign || !phoneSecretName(prefix.replace(AFTER_NAME, ''))) continue
+      // `===` and `=>` are one sign.
+      const start = index + sign.index, to = start + /^[=>]+/.exec(line.slice(start))![0].length
+      if (looksUp(at, index, Math.max(to, index + prefix.length))) shown = `${shown.slice(0, start)}${' '.repeat(to - start)}${shown.slice(to)}`
+    }
+    return shown
+  })
+}
+
 // ------------------------------------------------------------------------ folders of this computer
 
 /** What parts a path, as it is or as a string, a pattern or a link writes it. */
