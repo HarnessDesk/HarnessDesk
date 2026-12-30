@@ -63,7 +63,7 @@ This beta keeps more of your work and says more plainly what is going on, on the
 - **Change a chat's model and effort from the phone or a paired browser.** A new model never leaves the agent asking less than before. On the iPhone this comes with a later version of the app.
 - **Picking another agent for a new session shows its models, effort and permissions,** or says why it cannot start.
 - **Long answers and your own long messages show whole,** up to 32,000 characters.
-- **Links and file names in an answer can be read there.** Keys, addresses that let somebody in and folders outside the project stay hidden, and each hidden part is marked. Short sign-in codes stay hidden too.
+- **Links and file names in an answer can be read there.** Keys, addresses that let somebody in and folders outside the project stay hidden, and each hidden part is marked. So does a value that is named as a sign-in code, however short; a code an agent tells you in a sentence is shown.
 - **A phone's Sessions list no longer fills with chats whose folder is gone,** and a phone that drops off while you pair it can come back with the same code for two minutes.
 - **When a macOS prompt or System Settings covers the app you use from your phone, the phone says so** instead of asking you to tap somewhere else. An app you had hidden with ⌘H opens again.
 
