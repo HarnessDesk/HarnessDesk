@@ -1734,7 +1734,9 @@ is the person's own. When the files changed meanwhile, or the commit or the merg
 cannot be made, the notice says why. A press takes the work the notice was read
 for: when the worktree is on another branch or has other commits by then, or main
 has moved under a notice that counted against it, nothing is committed or merged
-and the notice shows what is there now, with the reason. Work that changes the project's own Git
+and the notice shows what is there now, with the reason. Once the worktree is on
+another branch, the notice says which and names the commits that would go in, and
+offers **Look again** before it offers the merge. Work that changes the project's own Git
 hooks, where Git would run them at the merge, is not merged by a press, committed
 or not: the notice names them and offers **Review first**, and the merge is the
 person's own. When the project's folder was moved or

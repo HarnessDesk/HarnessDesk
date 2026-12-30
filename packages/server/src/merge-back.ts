@@ -89,6 +89,10 @@ const divergence = async (root: string, base: string, branch: string): Promise<{
   return { ahead: Number.isFinite(ahead) ? ahead! : 0, behind: Number.isFinite(behind) ? behind! : 0 }
 }
 
+/** The first lines of the newest commits `tip` has and `base` does not, for the card that counts them. */
+const newestSubjects = async (root: string, base: string, tip: string): Promise<readonly string[]> =>
+  (await git(root, ['log', '-5', '-z', '--format=%s', `${base}..${tip}`, '--'])).split('\0').filter(Boolean)
+
 /**
  * The branch the work merges into: the one the worktree was cut from, as its
  * draft said ("From main"), or, for a worktree with no recorded start, the
@@ -153,11 +157,12 @@ export const mergeState = async (path: string, options: { readonly stateDir: str
   const merging = (await concluding(target)) === 'merge'
   const conflicts = merging ? await conflictedFiles(target) : []
   const counts = base && branch && base !== branch ? await divergence(main, base, branch) : { ahead: 0, behind: 0 }
+  const commits = counts.ahead > 0 && tip && baseTip ? await newestSubjects(main, baseTip, tip) : []
   const leavesOut = uncommitted.length > 0 || merging ? await leftOutOfCommit(target) : []
   const hooks = base && branch && base !== branch && (counts.ahead > 0 || uncommitted.length > 0) ? await hooksChanged(main, target, base, branch, uncommitted) : []
   const message = merging ? await concludingMessage(target) : null
   return {
-    base, branch, tip, baseTip, ...counts, uncommitted, merging, mergeHead: underway?.mergeHead ?? null, mergeAttempt: underway?.attempt ?? null, conflicts,
+    base, branch, tip, baseTip, ...counts, ...(commits.length > 0 ? { commits } : {}), uncommitted, merging, mergeHead: underway?.mergeHead ?? null, mergeAttempt: underway?.attempt ?? null, conflicts,
     ...(message ? { mergeMessage: message } : {}), ...(leavesOut.length > 0 ? { leavesOut } : {}), ...(hooks.length > 0 ? { changesHooks: hooks } : {}),
   }
 }

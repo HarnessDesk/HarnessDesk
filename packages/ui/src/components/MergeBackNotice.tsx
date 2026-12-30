@@ -73,6 +73,13 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   const [removing, setRemoving] = useState(false)
   /** The commit's message as the person changed it; null while it is the one proposed. */
   const [written, setWritten] = useState<string | null>(null)
+  /** The branch the person looked at last, once it was another than the conversation's own. Nothing of a branch nobody looked at is offered. */
+  const [read, setRead] = useState<string | null>(remembered?.read ?? null)
+  // An older conversation has no branch on record: what the notice was first read for stands in for it.
+  const [first, setFirst] = useState<string | null>(remembered?.state.branch ?? null)
+  if (first === null && state?.branch) setFirst(state.branch)
+  const given = row?.worktree?.path === path ? row?.worktree?.branch ?? null : null
+  const branches = { own: given ?? first, read: read ?? given ?? first }
   const [dismissed, setDismissed] = useState(() => remembered ? store.mergeBackDismissed(key, mergeBackMark(remembered.state)) : false)
 
   // A memory that turns up after mount (the conversation loaded late) still
@@ -82,13 +89,14 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     setState(remembered.state)
     setMerged(remembered.merged)
     setError(remembered.error)
+    setRead(remembered.read)
     setDismissed(store.mergeBackDismissed(key, mergeBackMark(remembered.state)))
   }, [store, key, state, remembered])
   // Only a known state is remembered: a mount that has not read yet must not
   // wipe what the last one knew.
   useEffect(() => {
-    if (path && state) store.rememberMergeBack(key, { path, state, merged, error })
-  }, [store, key, path, state, merged, error])
+    if (path && state) store.rememberMergeBack(key, { path, state, merged, error, read })
+  }, [store, key, path, state, merged, error, read])
   const reads = useRef(0)
   const offered = useRef<MergeBackOffer | null>(null)
   useEffect(() => { offerMergeBack(key, offered.current) })
@@ -205,9 +213,9 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   if (mergingInto !== null && !merged) return <MergeBackCard view={mergeBackMergingView(mergingInto)} busy onChoose={() => {}} />
   if (busy) return null
   const name = session ? indexedSessionLabel(row ?? session, session, '') : ''
-  const view = mergeBackView(state, merged, name, path)
+  const view = mergeBackView(state, merged, name, path, branches)
   if (!view || (dismissed && !merged)) return null
-  if (running && (view.kind === 'uncommitted' || view.kind === 'ready' || view.kind === 'hooks')) return null
+  if (running && (view.kind === 'moved' || view.kind === 'uncommitted' || view.kind === 'ready' || view.kind === 'hooks')) return null
 
   const choose = (id: MergeBackChoiceId): void => {
     const base = state.base ?? ''
@@ -216,6 +224,9 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     // agent work arms a merge, and it arms it again below.
     store.takeMergeBack(key)
     switch (id) {
+      case 'look':
+        void act(async () => setRead((await reread(path)).branch))
+        return
       case 'commit':
         if (view.files && commitMessage) void act(() => merge(path, state, { files: view.files!, message: commitMessage }))
         return

@@ -839,6 +839,8 @@ export interface WorktreeMergeState {
   readonly baseTip: string | null
   /** Commits on the worktree's branch that `base` does not have. */
   readonly ahead: number
+  /** What the newest of those say in their first line, five at most. An agent can have written them. Absent with none. */
+  readonly commits?: readonly string[]
   /** Commits on `base` that the worktree's branch does not have. */
   readonly behind: number
   /** Files git would report as changed or new in the worktree, conflicted ones included, a renamed one under both its names. */
