@@ -112,21 +112,32 @@ export interface UnplacedPicks {
   /**
    * By option id: the permission the desk kept, which stays the one in its file while the hold stands. `gone`: the control itself is no longer there.
    * With a `category` it is no permission but the model or the effort, which the agent said yes to and is not on, and `from` is that control as it was then.
+   * `now` is what it stood on when it was last looked at (`settleRun`), and is left out for an effort that is right for now. Their `words` only open the sentence they share.
    */
-  readonly permissions: Map<string, { readonly words: string; readonly value: string; readonly label?: string; readonly gone: boolean; readonly category?: 'model' | 'thought_level'; readonly from?: ConfigOption }>
+  readonly permissions: Map<string, { readonly words: string; readonly value: string; readonly label?: string; readonly gone: boolean; readonly category?: 'model' | 'thought_level'; readonly from?: ConfigOption; readonly now?: string }>
   /** The person has been told: by a message of their own that was refused, or by the queue that stopped with the words. The next message they send themselves goes. */
   said?: boolean
   /** The words were put in the conversation, for a refused message that no person saw refused. */
   noticed?: boolean
 }
 
-/** Ends what a hold says of a model or an effort: one the agent is on after all, or one the person chose since. An effort is its model's. */
+/**
+ * Ends what a hold says of a model or an effort: one the agent is on after all, or one the person chose since. An effort is
+ * its model's, so it stays held until that one is in place.
+ */
 export const settleRun = (held: UnplacedPicks, options: readonly ConfigOption[], chose?: ConfigOption): void => {
   for (const [id, one] of held.permissions) {
-    const now = options.find(option => option.id === id)
-    if (one.category && (now && standsOn(now, one.value, one.from) || chose && (chose.id === id || chose.id === 'model' || chose.category === 'model'))) held.permissions.delete(id)
+    if (!one.category) continue
+    const now = options.find(option => option.id === id), right = now && standsOn(now, one.value, one.from)
+    if (chose && (chose.id === id || chose.id === 'model' || chose.category === 'model') ||
+      right && (one.category === 'model' || ![...held.permissions.values()].some(other => other.category === 'model'))) held.permissions.delete(id)
+    else held.permissions.set(id, { ...one, now: right ? undefined : now?.type === 'select' ? now.choices.find(choice => choice.value === now.currentValue)?.label ?? now.currentValue : '' })
   }
 }
 
-/** A hold in words, one sentence for each permission. */
-export const unplacedWords = (held: UnplacedPicks): string => [...held.permissions.values()].map(one => one.words).join(' ')
+/** A hold in words: one sentence for each permission, and the model and the effort together. */
+export const unplacedWords = (held: UnplacedPicks): string => {
+  const all = [...held.permissions.values()], run = all.filter(one => one.now !== undefined), now = run.flatMap(one => one.now || []).join(', ')
+  return [...all.filter(one => !one.category).map(one => one.words), ...run.slice(0, 1).map(one =>
+    `${one.words} ${[...new Set(run.map(each => each.category === 'model' ? 'model' : 'effort'))].join(' and the ')} this conversation was on (${run.map(each => each.label ?? each.value).join(', ')}).${now && ` It is on ${now} now.`}`)].join(' ')
+}
