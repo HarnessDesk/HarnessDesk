@@ -943,6 +943,12 @@ const factLine = (label: string, given: string, cwd: string | null | undefined, 
   return secret && (one.whole || /[\n\t\\]/.test(value)) ? { line: under(shownCommand({ text: '', whole: false })), whole: false } : one
 }
 
+/** What a tool is given, a line for each input as a phone reads it, for the Lead's card. Null where a part of it is cut, hidden or left out. */
+export const inputsWhole = (facts: NonNullable<Extract<Approval, { type: 'permission' }>['facts']>, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): string | null => {
+  const lines = facts.map(({ label, value, full }) => NOTHING.test(value) ? { line: `${label}: ${value}`, whole: true } : full === undefined && label !== 'Command' ? factLine(label, value, cwd, home, hasSecret) : null)
+  return lines.every(one => one?.whole) ? lines.map(one => one!.line).join('\n') : null
+}
+
 /** Whether a request is to read, look for or fetch one thing, and reaches no further than that. */
 const onlyReads = ({ summary, asks, filesystem, network, networkAccess, extraGrants, browser, gateway }: Extract<Approval, { type: 'permission' }>): boolean =>
   asks === undefined && !filesystem?.length && !network?.length && !networkAccess && !extraGrants?.length && !browser && !gateway &&
