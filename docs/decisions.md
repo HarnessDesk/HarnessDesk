@@ -865,7 +865,8 @@ of the person, wherever it runs.
 - It comes into view when the pointer leaves the list, by the rule above. Until
   then the folded row has the mark, beside its count.
 - A long project fills the list, and what came up would stand below its edge. The
-  long one gives back as many of the rows it was lent as that takes, once. Rows
+  long one gives back as many of the rows it was lent as that takes, once, for
+  the folded **Chats** heading too when something in it waits. Rows
   opened with **Show more** are the person's and stay.
 - A project the person folded, and **Chats**, stay folded and carry the mark. A
   fold made by hand is theirs.

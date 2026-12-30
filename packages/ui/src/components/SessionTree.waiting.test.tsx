@@ -208,6 +208,17 @@ it('makes room for one that comes up as another goes, though there are as many a
   expect(place('Other projects')).toBeLessThanOrEqual(20)
 })
 
+it('makes room for the folded Chats when the first chat without a folder asks', async () => {
+  measureColumn(); rowsHigh = 20
+  const history = Array.from({ length: 40 }, (_, index) => chat(`note ${index}`, '/notes', 100 - index)), chatsFolderRoots = ['/chats']
+  const publish = await draw(stateWith(history, { chatsFolderRoots }))
+  expect(container.querySelectorAll('[data-left-row]')).toHaveLength(20)
+  publish(stateWith([...history, chat('loose', '/chats/one')], { chatsFolderRoots, approvals: waitsIn('loose') }))
+  expect(mark('Chats')).toBe('Needs you')
+  expect(line('loose')).toBeNull()
+  expect(place('Chats')).toBeLessThanOrEqual(20)
+})
+
 const press = (element: Element, type: string) => act(async () => { element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true })) })
 
 it('leaves a project where it is while the person types in it or has the keyboard there', async () => {

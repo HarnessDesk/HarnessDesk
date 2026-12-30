@@ -1990,7 +1990,9 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<DropTarget | null>(null)
   const [announcement, setAnnouncement] = useState('')
-  const rowRoom = useRowRoom(treeRef, hold.held, near.filter(group => group !== currentGroup && (waits(group) || !nearSet.has(group))).map(group => group.root).join('\0'))
+  // Chats stays folded, so its heading is what has to be seen when something in it waits.
+  const cameUp = [...near.filter(group => group !== currentGroup && (waits(group) || !nearSet.has(group))), ...(waits(noFolderGroup) ? [noFolderGroup] : [])]
+  const rowRoom = useRowRoom(treeRef, hold.held, cameUp.map(group => group.root).join('\0'))
   const opening = useRevealOpened(treeRef, activeKey)
 
   // A worktree's work keeps its conversation in sight until it is known to be done: the one it was made for, else those that came later.
