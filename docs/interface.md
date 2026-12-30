@@ -1773,7 +1773,8 @@ The worktree's folder is only set aside until the main checkout is on the branch
 switch still fails, the message says why and the worktree is as it was, with
 everything git ignores there. If the app is ended in the middle, the
 next start puts the folder back, or says where it stands when something else has
-taken its place. If something is saved in the folder during the switch, the
+taken its place. Where git was still at work in the main checkout just then, the
+worktree gets its branch when you next open the conversation or the app. If something is saved in the folder during the switch, the
 branch is in the main checkout, the worktree stays on no branch, and a warning
 names what was saved. A switch git
 reports as failed after making it (a failing post-checkout hook) completes, and

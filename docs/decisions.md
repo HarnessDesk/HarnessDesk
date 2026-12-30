@@ -1360,6 +1360,12 @@ characters of Git's progress.
   is ever deleted, and only when its entry is gone. Every other gets its own
   name back, also when Git no longer knows it. Only names of ours, directly in
   our own worktrees folder, never a link.
+- **The note of a lent branch stays until it is settled whose the branch is.** A Git that outlived
+  the desk can still be switching the main checkout then, so the folder goes back without its
+  branch. The note was thrown away with that, and nothing gave the branch back once the lock was
+  gone. It is now asked again at every start and whenever the conversation is opened. A worktree
+  somebody has switched meanwhile keeps what they chose, and a branch that moved or is checked out
+  elsewhere stays where it is.
 - **Its entry is locked while it is looked at**, because `git worktree prune`,
   which Git also runs itself, drops every entry whose folder is missing.
 - **No Git command finds the renamed folder itself.** Some versions of Git write

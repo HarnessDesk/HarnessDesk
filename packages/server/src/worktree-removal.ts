@@ -88,7 +88,7 @@ const isWhole = async (entry: string): Promise<boolean> =>
  */
 export interface First { readonly branch: string; readonly work: (moved: Checkout) => Promise<void> }
 
-/** The branch a worktree gave up for that, in its entry until it is settled. */
+/** The branch a worktree gave up for that, in its entry until it is settled whose it is. */
 const LENT = 'harnessdesk-branch'
 const inEntry = async ({ folder, entry }: Checkout, ...args: string[]): Promise<string> =>
   (await run('git', ['-C', entry, `--git-dir=${entry}`, `--work-tree=${folder}`, ...HARDENED_GIT_CONFIG, ...args], { timeout: 30_000 })).stdout.trim()
@@ -98,19 +98,29 @@ const lendBranch = async (at: Checkout, branch: string): Promise<void> => {
   await inEntry(at, 'update-ref', '--no-deref', 'HEAD', await inEntry(at, 'rev-parse', 'HEAD'))
 }
 
-/** Never throws: without its branch the worktree is on the branch's commit, and nothing of it is lost. `cutOff`: the desk that lent it ended. */
+/**
+ * Never throws: without its branch the worktree is on the branch's commit, and nothing of it is lost. `cutOff`: the desk
+ * that lent it ended. While Git does not say who has the branch, the note stays, for the next time (`branchBack`).
+ */
 const takeBranchBack = async (at: Checkout, cutOff: boolean): Promise<void> => {
   const ref = (await readFile(join(at.entry, LENT), 'utf8').catch(() => '')).trim()
   if (!ref) return
   try {
     // The Git that switches the main checkout can outlive the desk that asked for it.
     if (cutOff && existsSync(join(dirname(dirname(at.entry)), 'index.lock'))) return
+    // Somebody may have switched it since.
+    const free = await inEntry(at, 'symbolic-ref', '-q', 'HEAD').then(() => false, () => true)
     const [tip, ...held] = (await inEntry(at, 'for-each-ref', '--format=%(objectname) %(worktreepath)', ref)).split(' ')
     // A branch that moved would make every file of the difference look like an edit.
-    if (!held.join(' ') && tip === await inEntry(at, 'rev-parse', 'HEAD')) await inEntry(at, 'symbolic-ref', 'HEAD', ref)
-  } catch { /* It stays on the commit. */ } finally {
-    await rm(join(at.entry, LENT), { force: true }).catch(() => {})
-  }
+    if (free && !held.join(' ') && tip === await inEntry(at, 'rev-parse', 'HEAD')) await inEntry(at, 'symbolic-ref', 'HEAD', ref)
+    await rm(join(at.entry, LENT), { force: true })
+  } catch { /* It stays on the commit. */ }
+}
+
+/** The branch of a worktree that is in its place again without it, because Git was still at work in the main checkout. */
+const branchBack = async (path: string): Promise<void> => {
+  const file = join(path, '.git'), entry = await readFile(file, 'utf8').then(text => gitLink(file, text)).catch(() => null)
+  if (entry) await takeBranchBack({ folder: path, entry }, true)
 }
 
 /** The look that decides, at a folder nobody can reach by its own path. It throws when anything of the person's is in it, or it cannot tell. */
@@ -251,10 +261,10 @@ export const setAsideOf = async (path: string): Promise<string | null> => {
   return null
 }
 
-/** Puts it back under its own path where that is free by now. Throws while it is not. */
+/** Puts it back under its own path where that is free by now. Throws while it is not. One that is there gets the branch it still misses. */
 export const putBackAside = async (path: string): Promise<void> => {
   const folder = await setAsideOf(path)
-  if (!folder) return
+  if (!folder) return branchBack(path)
   const why = await settle(folder, path, ASIDE.exec(basename(folder))![1] === 'removing').then(() => 'It is not the folder Git has there.', (error: unknown) => error)
   const still = await setAsideOf(path)
   if (still) throw new WorktreeAsideError(path, still, why)
@@ -392,7 +402,8 @@ export const finishRemovals = async (stateDir: string): Promise<{ readonly remov
     if (!home.isDirectory()) continue
     for (const found of await readdir(join(root, home.name), { withFileTypes: true }).catch(() => [])) {
       const [, stage, name] = ASIDE.exec(found.name) ?? []
-      if (!name || !found.isDirectory()) continue
+      if (!found.isDirectory()) continue
+      if (!name) { await branchBack(join(root, home.name, found.name)); continue }
       const aside = join(root, home.name, found.name), path = join(root, home.name, name)
       const state = await settle(aside, path, stage === 'removing').catch(() => null)
       // One put back since then, by Undo, stands at the old path again and is not what went.
