@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { WorktreeMergeState } from '@harnessdesk/protocol'
 
-import { commitSubject, mergeBackMark, mergeBackView, someFiles } from './merge-back'
+import { commitSubject, mergeBackMark, mergeBackShown, mergeBackView, someFiles } from './merge-back'
 
 const STATE: WorktreeMergeState = { base: 'main', branch: 'harnessdesk/parser', tip: 'b1b1b1b', baseTip: 'a0a0a0a', ahead: 2, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
 
@@ -21,10 +21,11 @@ describe('mergeBackView', () => {
   })
 
   it('asks for a commit before a merge, and for an abort while one is underway', () => {
-    expect(mergeBackView({ ...STATE, uncommitted: ['a.ts', 'b.ts'] })).toMatchObject({ kind: 'uncommitted', detail: '2 files not committed.' })
-    const resolved = mergeBackView({ ...STATE, merging: true })
+    const fresh = { ...STATE, ahead: 0 }
+    expect(mergeBackView({ ...fresh, uncommitted: ['a.ts', 'b.ts'] })).toMatchObject({ kind: 'uncommitted', detail: '2 files not committed.' })
+    const resolved = mergeBackView({ ...fresh, merging: true })
     expect(resolved?.detail).toBe('Conflicts resolved, not committed.')
-    expect(mergeBackView({ ...STATE, merging: true, uncommitted: ['x.ts'] })?.detail).toBe('Conflicts resolved, 1 file not committed.')
+    expect(mergeBackView({ ...fresh, merging: true, uncommitted: ['x.ts'] })?.detail).toBe('Conflicts resolved, 1 file not committed.')
     expect(resolved?.choices.map((choice) => choice.id)).toEqual(['commit', 'review', 'abort'])
   })
 
@@ -40,6 +41,22 @@ describe('mergeBackView', () => {
     expect(mergeBackView({ ...uncommitted, merging: true })?.choices.map((choice) => choice.id)).toEqual(['review', 'abort'])
     // A conflict is still first: it is resolved in the worktree, where no hook runs.
     expect(mergeBackView({ ...uncommitted, merging: true, conflicts: ['a.ts'] })?.kind).toBe('conflicts')
+  })
+
+  it('says how many commits already on the branch go in with the files', () => {
+    const detail = (more: Partial<WorktreeMergeState>) => mergeBackView({ ...STATE, uncommitted: ['a.ts'], ...more })?.detail
+    expect(detail({})).toBe('1 file not committed, and 2 commits go in with it.')
+    expect(detail({ ahead: 1, uncommitted: ['a.ts', 'b.ts'] })).toBe('2 files not committed, and 1 commit goes in with them.')
+    expect(detail({ merging: true })).toBe('Conflicts resolved, 1 file not committed, and 2 commits go in with it.')
+    expect(detail({ merging: true, uncommitted: [] })).toBe('Conflicts resolved, not committed, and 2 commits go in with it.')
+    expect(detail({ leavesOut: ['hooks'] })).toBe('1 file not committed, and 2 commits go in with it. Commit hooks do not run.')
+    // Nothing goes in from a card that cannot name its files.
+    expect(detail({ uncommitted: Array.from({ length: 101 }, (_, at) => `${at}.ts`) })).toBe('101 files not committed, too many to name here.')
+  })
+
+  it('goes with main’s commit whenever it counted commits against it', () => {
+    expect(mergeBackShown({ ...STATE, uncommitted: ['a.ts'] })).toEqual({ branch: 'harnessdesk/parser', tip: 'b1b1b1b', mergeHead: null, baseTip: 'a0a0a0a' })
+    expect(mergeBackShown({ ...STATE, ahead: 0, uncommitted: ['a.ts'] })).toEqual({ branch: 'harnessdesk/parser', tip: 'b1b1b1b', mergeHead: null })
   })
 
   it('puts a conflict first, as a warning', () => {
