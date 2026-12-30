@@ -1698,15 +1698,21 @@ test('a command permission carries the line as the agent sent it, line breaks an
   assert.equal(approval!.cwd, '/tmp/w')
 })
 
-test('a request to edit that names no file says that it does not', async () => {
-  const [bare, later, named, board, other] = await permissionsFor([
+test('a request to edit, delete or move that names no file says that it does not', async () => {
+  const [bare, later, named, board, other, gone, moved, goneLater, goneNamed, movedNamed, issue] = await permissionsFor([
     { toolCallId: 'tc-bare', title: 'Edit a file', kind: 'edit' },
     { notice: { toolCallId: 'tc-later', title: 'Edit', kind: 'edit' } }, { toolCallId: 'tc-later', title: 'Edit a file' },
     { toolCallId: 'tc-named', title: 'Edit a file', kind: 'edit', rawInput: { file_path: 'a.ts', old_string: 'a', new_string: 'b' } },
     { toolCallId: 'tc-board', title: 'notes__edit_page', kind: 'edit', rawInput: { page: 'Plan' } },
     { toolCallId: 'tc-other', title: 'Write outside the workspace', kind: 'other' },
+    { toolCallId: 'tc-gone', title: 'Delete a file', kind: 'delete' }, { toolCallId: 'tc-moved', title: 'Move a file', kind: 'move' },
+    { notice: { toolCallId: 'tc-gone-later', title: 'Delete', kind: 'delete' } }, { toolCallId: 'tc-gone-later', title: 'Delete a file' },
+    { toolCallId: 'tc-gone-named', title: 'Delete a file', kind: 'delete', locations: [{ path: 'old.ts' }] },
+    { toolCallId: 'tc-moved-named', title: 'Move a file', kind: 'move', locations: [{ path: 'old.ts' }, { path: 'new.ts' }] },
+    { toolCallId: 'tc-issue', title: 'tracker__delete_issue', kind: 'delete', rawInput: { issue: '12' } },
   ])
   assert.deepEqual([bare, later, named, board, other].map(one => one!.unsaid), [true, true, undefined, undefined, undefined])
+  assert.deepEqual([gone, moved, goneLater, goneNamed, movedNamed, issue].map(one => one!.unsaid), [true, true, true, undefined, undefined, undefined])
 })
 
 test('a permission that is not only a command carries no line', async () => {

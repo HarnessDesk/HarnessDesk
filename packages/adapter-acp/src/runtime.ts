@@ -172,7 +172,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { commandFolder, foldToolNotice, COMMAND_SHOWN_CHARS, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
+import { commandFolder, foldToolNotice, COMMAND_SHOWN_CHARS, EDIT_KIND, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -8712,7 +8712,7 @@ class AcpSession implements AgentSession {
     const inputFacts = !networkAccess && !command && !plan && !flowBoardTool && !skillShell && !files.length
       ? permissionInputFacts(request.toolCall.title ?? undefined, request.toolCall.rawInput ?? earlier?.rawInput)
       : []
-    const asksKind = request.toolCall.kind, edits = (asksKind && asksKind !== 'other' ? asksKind : pendingTool?.kind) === 'edit'
+    const asksKind = request.toolCall.kind, edits = EDIT_KIND.test((asksKind && asksKind !== 'other' ? asksKind : pendingTool?.kind) ?? '')
     const turn = this.#currentTurn
     const toolCallId = request.toolCall.toolCallId
     // Keep the command and its eventual output when the site shares its id.
@@ -8735,7 +8735,7 @@ class AcpSession implements AgentSession {
       ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
       ...(files.length ? { facts: [...files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })), ...permissionBeside(request.toolCall, pendingTool, earlier, files, this.#cwd)], changes: permissionChanges(request.toolCall, pendingTool, this.#cwd, files) } : {}),
       ...(inputFacts.length ? { facts: inputFacts } : {}),
-      // An edit of no file it names: there is nothing on the card to say yes to.
+      // An edit, a deletion or a move of no file it names: there is nothing on the card to say yes to.
       ...(edits && !files.length && !inputFacts.length && !command && !networkAccess && !flowBoardTool && !skillShell ? { unsaid: true as const } : {}),
       ...(command ? { asks: 'command' as const, ...(command.line.length <= COMMAND_SHOWN_CHARS ? { command: command.line } : {}) } : plan ? { asks: 'plan' as const } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
