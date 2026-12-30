@@ -521,6 +521,11 @@ export class LeadControls {
     void this.#notify(true)
     return this.#projection()
   }) }
+  /** The receipt of a message already sent under this key in these words, for a sender that never got it. */
+  sentBefore({ idempotencyKey, text }: LeadThreadSend): LeadSendReceipt | null {
+    const { sends, messages } = this.options.journal.state, sent = sends.find(send => send.key === idempotencyKey)
+    return sent && messages.some(message => message.id === sent.messageId && message.text === text) ? { messageId: sent.messageId, revision: sent.revision } : null
+  }
   /** `automaticTrigger` describes the event an automatic goal opened on; the journal keeps it with the model's text (#2183). */
   send(value: LeadThreadSend, automaticOrigin?: LeadOrigin, automaticProject?: string, automaticTrigger?: LeadMessageTrigger,
     /** Asked right before the message is written down, and before a goal is opened for it: throws when who sent it may no longer. */
