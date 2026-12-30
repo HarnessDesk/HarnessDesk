@@ -93,13 +93,16 @@ export const splitTurn = (turn: Turn): TurnView => {
   // would otherwise have all its prose pooled below the fold and all its
   // steps pooled inside it, the two halves of the same story torn apart.
   // Errors and empty reasoning may sit among the closing messages without
-  // ending the run.
+  // ending the run. Nor does a line under them, such as background work that
+  // stopped with the app: the answer stays in view, and the line below it.
   let boundary = turn.items.length
+  let lastAnswer = -1
   for (let index = turn.items.length - 1; index >= 0; index -= 1) {
     const item = turn.items[index] as AgentItem
-    if (item.type === 'error' || item.type === 'publication' || item.type === 'carryOn' || (item.type === 'notice' && item.kind) || isSilentReasoning(item)) continue
+    if (item.type === 'error' || item.type === 'publication' || item.type === 'carryOn' || (item.type === 'notice' && (item.kind || lastAnswer < 0)) || isSilentReasoning(item)) continue
     if (!isAnswer(item)) break
     boundary = index
+    if (lastAnswer < 0) lastAnswer = index
   }
   const limit = turn.status === 'failed' && turn.error && reportedUsageLimit(turn.error)
   const walkthrough = turn.items.some(isWalkthroughPrompt)
@@ -119,7 +122,7 @@ export const splitTurn = (turn: Turn): TurnView => {
       ;(closesTurn(item) ? closing : opening).push(item)
       return
     }
-    if (item.type === 'publication' || item.type === 'notice' && item.kind) {
+    if (item.type === 'publication' || item.type === 'notice' && (item.kind || lastAnswer >= 0 && index > lastAnswer)) {
       trailing.push(item)
       return
     }
