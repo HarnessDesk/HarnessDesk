@@ -368,6 +368,72 @@ test('a kept permission nobody can compare with the one the chat came back on is
   await assert.rejects(gone.careful.ready(gone.at)!, /it has no permission setting/)
 })
 
+test('a chat of the desk’s own is held to what an open put back until its first message has gone, and what will not go back is told once', async () => {
+  const { at, careful, choose, live, says, state, turn, values, written } = rig(), told: string[] = []
+  const open = () => careful.reopened(at, [asks('some')], (was, now) => told.push(`${String(was.currentValue)} ${String(now?.currentValue)}`))
+  open()
+  assert.deepEqual([careful.ready(at), written()], [undefined, 'as it stands'])
+  await says('never')
+  assert.deepEqual([values['approvals'], state.set, told], ['some', ['approvals=some'], []])
+  // One the agent will not give back is told, refuses nothing here, and is told once.
+  state.takes = false
+  values['approvals'] = 'never'
+  assert.equal(written(), 'approvals=some', 'the file keeps the careful one until it is told')
+  await careful.ready(at)
+  careful.assertReady(at)
+  await says('never')
+  assert.deepEqual(told, ['some never'])
+  // At the last look nothing is waited for: it is told, and whoever sends looks at that next.
+  open()
+  careful.assertReady(at)
+  assert.deepEqual(told, ['some never', 'some never'])
+  // Its first message has gone, the person chose another, the limits of the chat are set, or another open found nothing to put back.
+  state.takes = true
+  for (const over of [turn, () => choose('approvals', 'never'), () => careful.reopened(at, [])]) {
+    values['approvals'] = 'some'
+    open()
+    await over()
+    await says('never')
+    assert.deepEqual([values['approvals'], told.length], ['never', 2])
+  }
+  // A permission that goes away is told; one that only comes later took nothing back.
+  values['approvals'] = 'some'
+  open()
+  const shown = live.options.bind(live)
+  Object.assign(live, { options: () => [...shown(), mode('default')] })
+  assert.equal(careful.ready(at), undefined)
+  Object.assign(live, { options: () => [] })
+  await careful.ready(at)
+  assert.equal(told.at(-1), 'some undefined')
+})
+
+test('what an earlier open still has on its way says nothing once the chat is opened again', async () => {
+  const { at, careful, live, says } = rig(), told: string[] = []
+  let answer = (): void => {}
+  Object.assign(live, { setOption: () => new Promise<void>(resolve => { answer = resolve }) })
+  careful.reopened(at, [asks('some')], () => told.push('told'))
+  await says('never')
+  careful.reopened(at, [])
+  answer()
+  await pause(5)
+  assert.deepEqual(told, [])
+})
+
+test('a change from a phone takes the watch of an open over, and an open never loosens the phone’s', async () => {
+  const { at, careful, change, live, state, values } = rig()
+  careful.reopened(at, [asks('some')], () => assert.fail('it is the phone’s now'))
+  values['approvals'] = 'never'
+  const hold = await change()
+  assert.equal(await hold.keep(), null)
+  assert.equal(values['approvals'], 'some')
+  careful.reopened(at, [asks('never')], () => assert.fail('it is the phone’s'))
+  state.takes = false
+  values['approvals'] = 'never'
+  await assert.rejects(careful.ready(at)!, /Approvals is on “never”/)
+  assert.throws(() => careful.assertReady(at), /Approvals is on “never”/)
+  assert.equal(careful.opened(at, live, true).length, 0)
+})
+
 test('a change is not sent while the disk does not hold what the chat asked before it', async () => {
   const { at, careful, disk, says, state, values } = rig(), hold = careful.hold(at)!
   disk.holds = false

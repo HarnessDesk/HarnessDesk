@@ -27,6 +27,7 @@ import { folderPlace } from './folder-place.js'
 import type { LeadListedProject } from './lead/chats-desk.js'
 import type { AssistantProjects } from './assistant-device.js'
 import type { CarefulHold } from './careful-change.js'
+import { standsOn } from './kept-picks.js'
 import type { StateStore } from './state.js'
 import type { PhoneCallerDevice, PhoneFlowDoor } from './phone-flow-door.js'
 import { PhoneActUnsettled } from './phone-acts.js'
@@ -2289,16 +2290,19 @@ export class PhoneWork {
         const why = await hold.keep()
         if (why) refuse(`With ${scrub(choice?.label ?? '', 60) || 'this effort'} this agent may do more without asking: ${scrub(why, 160)}.`)
       }
+      /** Refuses where the agent is not on the model that was asked for: right after it was set, and again once its effort is. */
+      const onAsked = (withEffort: boolean): void => {
+        const stands = selectOf(hold.options(), 'model')
+        if (params.model === undefined || !stands || standsOn(stands, params.model)) return
+        const name = phoneSessionModel(hold.options()), asked = scrub(model?.choices.find(one => one.value === params.model)?.label ?? '', 60)
+        refuse(stands.currentValue !== from.model ? `This agent went to ${name ?? 'another model'}, not to ${asked || 'that one'}.`
+          : withEffort ? `This agent went back to ${name ?? 'its earlier model'} when its effort was set.` : `This agent stayed on ${name ?? 'its model'}. Choose another model.`)
+      }
       try {
         if (moves) {
           await put(model!, params.model)
           await askAsBefore()
-          const stands = selectOf(hold.options(), 'model'), on = stands?.choices.find(one => one.value === stands.currentValue)
-          // A name that stands for another model can be answered with that one, or the other way round.
-          if (stands?.currentValue !== params.model && choice!.aliasOf !== stands?.currentValue && on?.aliasOf !== params.model) {
-            const name = phoneSessionModel(hold.options())
-            return refuse(stands?.currentValue === from.model ? `This agent stayed on ${name ?? 'its model'}. Choose another model.` : `This agent went to ${name ?? 'another model'}, not to ${scrub(choice!.label, 60) || 'that one'}.`)
-          }
+          onAsked(false)
         }
         if (params.effort === undefined) return {}
         const effort = selectOf(hold.options(), 'thought_level'), value = effortId(levelsOf(hold.options()), params.effort)
@@ -2309,6 +2313,8 @@ export class PhoneWork {
         still()
         await put(effort, value)
         await askAsBefore()
+        // Both were asked for, and an agent can answer the effort with another model than the one it had just taken.
+        onAsked(true)
         const level = selectOf(hold.options(), 'thought_level')
         if (level?.currentValue !== value) return refuse('This agent did not take that effort.')
         return {}
