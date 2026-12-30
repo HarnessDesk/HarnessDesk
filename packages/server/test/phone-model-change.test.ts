@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
-import { approvalId, type Approval, type ApprovalDecision, runtimeId, sessionId, type AgentRuntime, type ConfigOption, type ModelInfo, type OptionValue, type SessionOptions, type UserContent } from '@harnessdesk/protocol'
+import { NO_LIMITS, approvalId, type Approval, type ApprovalDecision, runtimeId, sessionId, type AgentRuntime, type ConfigOption, type ModelInfo, type OptionValue, type SessionOptions, type UserContent } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
@@ -691,6 +691,73 @@ test('while the desk stays open, a chat whose model never had a permission goes 
   assert.deepEqual(agent.chats[1]!.asked, ['model=bare'])
   await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Go on' }] } as never)
   assert.equal(agent.chats[1]!.sentOn.length, 1)
+})
+
+/** A chat of the desk's own on a model that asks less a while after it is set, where the person put asking back, started again. */
+const lateChat = async (t: TestContext, model: 'late' | 'latestuck') => {
+  const first = await ownChat(t, model)
+  await until(() => first.chat.values['approvals'] === 'never')
+  first.chat.values['approvals'] = 'some'
+  await first.send('Go on')
+  return { first, ...await restarted(t, first, {}) }
+}
+
+test('a model of the desk’s own that asks less a while after it is set again is put back to asking before the first message', async t => {
+  const { chat, send, stands } = await lateChat(t, 'late')
+  await until(() => chat.asked.includes('approvals=some'))
+  assert.equal(stands(), 'late some')
+  // Loosened again, and nothing said of it: the desk looks before the message goes.
+  chat.values['approvals'] = 'never'
+  await send()
+  assert.deepEqual(chat.sentOn, ['late some'])
+  // That message has gone: what the agent changes from here is between it and the person.
+  chat.values['approvals'] = 'never'
+  chat.say()
+  await pause(50)
+  assert.equal(stands(), 'late never')
+})
+
+test('one that will not go back to asking stops the first message once, and says so', async t => {
+  const { at, chat, first, host, send } = await lateChat(t, 'latestuck')
+  await until(() => chat.asked.includes('approvals=some'))
+  await assert.rejects(send(), /^Error: This conversation was on Agent decides and is on Never ask now\. Choose another, or send again to go on as it is\.$/)
+  assert.deepEqual(chat.sentOn, [])
+  await host.call('session/options/set', { ...at, optionId: 'model', value: 'latestuck' } as never)
+  await until(() => kept(first.root)['approvals'] === 'some')
+  await send()
+  assert.deepEqual(chat.sentOn, ['latestuck never'])
+})
+
+test('what the person chooses after a restart, before the first message, is not taken back', async t => {
+  const { at, chat, host, send, stands } = await lateChat(t, 'late')
+  await until(() => chat.asked.includes('approvals=some'))
+  await host.call('session/options/set', { ...at, optionId: 'approvals', value: 'never' } as never)
+  await pause(50)
+  assert.equal(stands(), 'late never')
+  await send()
+  assert.deepEqual(chat.sentOn, ['late never'])
+})
+
+test('limits set after a restart, before the first message, are not taken back as the model’s doing', async t => {
+  const first = await ownChat(t, 'other', 'never', 'unranked')
+  await first.send('Go on')
+  const info = { ...first.agent.info, ceilings: { read: { settings: [{ option: 'approvals', value: 'some' }], how: 'It decides' } } }
+  const { at, chat, host, send, stands } = await restarted(t, first, { approvals: 'never' }, { info })
+  assert.deepEqual(chat.asked, ['model=other'])
+  await host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } } as never)
+  await pause(50)
+  assert.equal(stands(), 'other some')
+  await send()
+  assert.deepEqual(chat.sentOn, ['other some'])
+})
+
+test('a change from a phone after a restart is measured against what the chat asked, not against what a late model left', async t => {
+  const { chat, first, host, stands } = await lateChat(t, 'late')
+  await until(() => chat.asked.includes('approvals=some'))
+  // Loosened again, and not said yet.
+  chat.values['approvals'] = 'never'
+  assert.deepEqual(await host.call('workspace/session/model', { id: first.id, model: 'other' } as never), {})
+  assert.equal(stands(), 'other some')
 })
 
 /** The desk stays open; the chat's handle goes, and its agent brings the chat back on `back`. */
