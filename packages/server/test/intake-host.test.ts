@@ -253,6 +253,16 @@ test('a trigger Goal’s approval and question are named waits the moment they a
   }, 'the approval’s wait ended')
   assert.deepEqual(left.map((one) => one.kind), ['question'])
   assert.ok(d.pushed.filter((one) => one.method === 'trigger/attention').length > announced, 'the resolution is announced')
+  // Files that would only be deleted are said to be.
+  for (const [id, kinds] of [['fc-1', ['delete']], ['fc-2', ['delete', 'delete']], ['fc-3', ['delete', 'update']]] as const) d.runtime.emit({
+    type: 'approval/requested',
+    approval: { id: id as never, sessionId: session.id, requestedAt: Date.now(), type: 'fileChange', changes: kinds.map((type, at) => ({ path: `src/${at}.ts`, kind: { type }, diff: '' })), options: [] },
+  })
+  const asked = await until(async () => {
+    const found = ((await d.host.call('trigger/goal', { goal }) as TriggerGoalStatus).waits).filter((one) => one.kind === 'approval')
+    return found.length === 3 ? found : null
+  }, 'the three changes named')
+  assert.deepEqual(asked.map((one) => one.sentence.split(': ').at(-1)), ['delete one file', 'delete 2 files', 'change 2 files'])
 })
 
 /** A trigger Goal whose one Seat is inside its turn, asking a person to approve a command. */

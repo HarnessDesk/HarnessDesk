@@ -8834,7 +8834,7 @@ export class Host {
           continue
         }
         const what = approval.type === 'command' ? `run ${approval.command}` : approval.type === 'fileChange'
-          ? `change ${approval.changes.length === 1 ? 'one file' : `${approval.changes.length} files`}`
+          ? `${approval.changes.length > 0 && approval.changes.every((one) => one.kind.type === 'delete') ? 'delete' : 'change'} ${approval.changes.length === 1 ? 'one file' : `${approval.changes.length} files`}`
           : approval.summary ?? 'an action is waiting'
         approvals.push({ id: String(approval.id), seat: who, from, what: String(what), held: String(approval.id).startsWith('held-') })
       }
