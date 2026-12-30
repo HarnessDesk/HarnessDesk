@@ -1441,9 +1441,9 @@ characters of Git's progress.
 - **The note of a lent branch stays until it is settled whose the branch is.** A Git that outlived
   the desk can still be switching the main checkout then, so the folder goes back without its
   branch. The note was thrown away with that, and nothing gave the branch back once the lock was
-  gone. It is now asked again at every start and whenever the conversation is opened. A worktree
-  somebody has switched meanwhile keeps what they chose, and a branch that moved or is checked out
-  elsewhere stays where it is.
+  gone. It is now asked again after every start, which does not wait for it, and whenever the
+  conversation is opened. A worktree somebody has switched meanwhile keeps what they chose, and a
+  branch that moved or is checked out elsewhere stays where it is.
 - **Its entry is locked while it is looked at**, because `git worktree prune`,
   which Git also runs itself, drops every entry whose folder is missing.
 - **No Git command finds the renamed folder itself.** Some versions of Git write

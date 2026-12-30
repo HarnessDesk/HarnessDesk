@@ -700,7 +700,7 @@ for (const [when, on] of [['before', 'main'], ['after', 'the branch']] as const)
   })
 }
 
-for (const [again, by] of [['the next start', async (state: string) => { await finishRemovals(state) }], ['opening its chat', (_: string, path: string) => putBackAside(path)]] as const) {
+for (const [again, by] of [['the next start', async (state: string) => { await finishRemovals(state); await removalsSettled() }], ['opening its chat', (_: string, path: string) => putBackAside(path)]] as const) {
   test(`a worktree put back while Git still held the main checkout gets its branch at ${again}`, async t => {
     const { base, repo, state, worktrees, tree, whole } = await fixture(t), lock = join(repo, '.git', 'index.lock')
     assert.equal(killedAtSwitch(base, tree.path, state, 'before'), 'SIGKILL')
@@ -723,11 +723,11 @@ test('a worktree somebody switched meanwhile keeps the branch they chose', async
   await finishRemovals(state)
   git(tree.path, 'switch', '-q', '-c', 'theirs')
   rmSync(lock)
-  await finishRemovals(state)
+  await finishRemovals(state); await removalsSettled()
   assert.equal(git(tree.path, 'branch', '--show-current'), 'theirs')
   // And the old one is not taken back later either.
   git(tree.path, 'switch', '-q', '--detach')
-  await finishRemovals(state)
+  await finishRemovals(state); await removalsSettled()
   assert.equal(git(tree.path, 'branch', '--show-current'), '')
 })
 

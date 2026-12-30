@@ -120,7 +120,8 @@ const takeBranchBack = async (at: Checkout, cutOff: boolean): Promise<void> => {
 /** The branch of a worktree that is in its place again without it, because Git was still at work in the main checkout. */
 const branchBack = async (path: string): Promise<void> => {
   const file = join(path, '.git'), entry = await readFile(file, 'utf8').then(text => gitLink(file, text)).catch(() => null)
-  if (entry) await takeBranchBack({ folder: path, entry }, true)
+  // One that is just being brought home has lent it for that.
+  if (entry && !removalAt(path)) await takeBranchBack({ folder: path, entry }, true)
 }
 
 /** The look that decides, at a folder nobody can reach by its own path. It throws when anything of the person's is in it, or it cannot tell. */
@@ -332,7 +333,7 @@ const empty = async (folder: Found, aside: Found): Promise<void> => {
   await Promise.all(Array.from({ length: FILES_AT_ONCE }, next))
 }
 
-let deletions: Promise<void> = Promise.resolve()
+let deletions: Promise<void> = Promise.resolve(), notes: Promise<void> = Promise.resolve()
 let waiting = 0
 /** One folder at a time, so that a batch leaves the disk to the person. What fails is tried again at the next start. */
 const deleteLater = (path: string): void => {
@@ -354,7 +355,7 @@ const deleteLater = (path: string): void => {
 }
 /** Folders already removed whose files are still being deleted. */
 export const removalsWaiting = (): number => waiting
-export const removalsSettled = (): Promise<void> => deletions
+export const removalsSettled = async (): Promise<void> => { await notes; await deletions }
 
 /** What a folder set aside is: its removal is through, it is to be put back, or it cannot be told and stays. */
 const settle = async (aside: string, path: string, judged: boolean): Promise<'removed' | 'restored' | null> => {
@@ -392,10 +393,11 @@ const settleUnjudged = async (aside: string, path: string): Promise<'restored' |
 
 /**
  * Finishes at start what was cut off: only names of ours, directly in our own
- * worktrees folder, never a link. The deletions go on after it answers.
+ * worktrees folder, never a link. The deletions go on after it answers, and so
+ * does the look for a branch that is still lent, at every worktree there is.
  */
 export const finishRemovals = async (stateDir: string): Promise<{ readonly removed: readonly string[]; readonly restored: readonly string[] }> => {
-  const done = { removed: [] as string[], restored: [] as string[] }
+  const done = { removed: [] as string[], restored: [] as string[] }, there: string[] = []
   const root = await realpath(join(stateDir, 'worktrees')).catch(() => null)
   if (root === null) return done
   for (const home of await readdir(root, { withFileTypes: true })) {
@@ -403,7 +405,7 @@ export const finishRemovals = async (stateDir: string): Promise<{ readonly remov
     for (const found of await readdir(join(root, home.name), { withFileTypes: true }).catch(() => [])) {
       const [, stage, name] = ASIDE.exec(found.name) ?? []
       if (!found.isDirectory()) continue
-      if (!name) { await branchBack(join(root, home.name, found.name)); continue }
+      if (!name) { there.push(join(root, home.name, found.name)); continue }
       const aside = join(root, home.name, found.name), path = join(root, home.name, name)
       const state = await settle(aside, path, stage === 'removing').catch(() => null)
       // One put back since then, by Undo, stands at the old path again and is not what went.
@@ -411,5 +413,6 @@ export const finishRemovals = async (stateDir: string): Promise<{ readonly remov
       if (state === 'removed') deleteLater(aside)
     }
   }
+  notes = notes.then(async () => { for (const path of there) await branchBack(path) })
   return done
 }
