@@ -1632,6 +1632,26 @@ for (const verb of ['drop', 'pop'] as const) {
 }
 
 for (const verb of ['drop', 'pop'] as const) {
+  test(`a stash another window makes in a second worktree during the ${verb} is never out of the list`, async () => {
+    const { dir, side, shown, list } = await shownStash()
+    await writeFile(join(side, 'a.txt'), 'one\ntwo\nbeside\n')
+    let beside: Promise<void> | undefined
+    setGitRunnerForTest(async (root, args) => {
+      if (args[0] === 'stash' && args[1] === 'drop' && !beside) {
+        beside = stashSave(side, 'made beside it')
+        // As long as it would need to get in between.
+        for (let tries = 40; tries && (await list()).length < 2; tries--) await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      // The desk quits before it can put back what it took by mistake.
+      if (args[0] === 'stash' && args[1] === 'store') throw new Error('The desk quit.')
+      return git(root, ...args)
+    })
+    try { await stashMethod(verb, dir, shown); await beside } finally { setGitRunnerForTest(null) }
+    assert.match(await git(dir, 'stash', 'list'), /^stash@\{0\}: On side: made beside it\n$/)
+  })
+}
+
+for (const verb of ['drop', 'pop'] as const) {
   test(`${verb} does not rest on words of Git it cannot read`, async () => {
     const { dir, shown, stashBeside, list } = await shownStash()
     let beside = '', asked = 0
