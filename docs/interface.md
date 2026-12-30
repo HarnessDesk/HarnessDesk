@@ -1800,6 +1800,9 @@ If only the detached checkout holds its commits, Remove asks you to create a
 branch at its current commit first. History prunes other stale records and
 names any record it kept to preserve a commit. Search History for the commit
 ID it shows and choose **Create branch here…** before pruning that record.
+A worktree whose folder is gone can also have staged files, changes a stopped rebase set
+aside or commits of a submodule in that record alone. Prune keeps such a record and says what
+is in it; Remove names it and asks.
 
 The inventory includes paths inside submodules, including files saved in an
 uninitialized submodule directory. If the inventory changes

@@ -61,7 +61,7 @@ export const describeIgnored = (changes: WorktreeChanges): string => {
 }
 
 /** A few names for a sentence, rather than a second listing. */
-const named = (entries: readonly string[], count: number): string => {
+export const named = (entries: readonly string[], count: number): string => {
   const names = entries.slice(0, 3), more = count - names.length
   return `${names.join(', ')}${more > 0 ? `${names.length ? ' and ' : ''}${more} more` : ''}`
 }

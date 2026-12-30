@@ -15,6 +15,7 @@ import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@ha
 import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, commitsOnlyAt, mainEntryFolder, partlyInGitAt, readGitWorktreeList, readyToAdd, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
 
 import { gitReason } from './git-reason.js'
+import { onlyInRecord, ownInRecord } from './worktree-gone.js'
 import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
 import { assertNoOtherDisk } from './worktree-mounts.js'
 import { prepareRemoval, whileLooking, whileRemoving } from './worktree-removal.js'
@@ -683,6 +684,22 @@ const find = async (worktrees: readonly GitWorktree[], path: string): Promise<Gi
 }
 
 /**
+ * What goes with Git's record of a worktree whose folder is gone. The folder
+ * has nothing to lose any more, and the record can: what is staged in it, and
+ * commits nothing else names. Its files keep the names they had there.
+ */
+const recordInventory = async (root: string, path: string): Promise<GitWorktreeInventory> => {
+  const { entries, own, unread } = await ownInRecord(root, path), names = (kind: string) => own.filter(one => one.startsWith(kind)).map(one => one.slice(kind.length))
+  const changes = names('staged ').map(file => ({ path: file, status: 'M ' })), ids = names('commit ')
+  const said = ids.length ? (await Promise.all(entries.map(entry => commitsOnlyAt({ folder: root, entry })))).flatMap(({ commits }) => commits) : []
+  const commits = ids.map(id => said.find(line => line.startsWith(`${id} `)) ?? id)
+  return {
+    changes, ignored: [], changeCount: changes.length, ignoredCount: 0, ...(commits.length ? { commits } : {}), ...(unread === undefined ? {} : { commitsUnread: unread }),
+    stateId: own.length || unread !== undefined ? createHash('sha256').update(JSON.stringify([own, unread ?? null])).digest('hex') : 'gone',
+  }
+}
+
+/**
  * The inventory for one of this repository's worktrees, by path. The lookup
  * is the confinement: a path this repository does not claim is refused
  * before anything reads inside it.
@@ -697,7 +714,7 @@ export const inventoryOf = async (
   if (!entry) throw new Error(`${path} is not a worktree of this repository.`)
   const target = await canonical(entry.path)
   const held = entry.prunable
-    ? { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'gone' }
+    ? await recordInventory(root, target)
     : await inventory(target)
   const removalBlocked = entry.isMain ? undefined : await worktreeRemovalBlock(root, target, stateDir)
   const partly = entry.isMain || entry.bare || entry.prunable ? null : await partlyInGitAt(await worktreeEntryOf(target))
@@ -917,7 +934,7 @@ const removeInRepository = async (
   const target = await canonical(entry.path)
   /** Everything that would be lost, against what the person was shown. `at` is where the folder stands now. */
   const look = async (at: Checkout | null): Promise<GitWorktreeInventory> => {
-    const held = await inventory(at?.folder ?? target, at ? { ...inventoryOptions, entry: at.entry } : inventoryOptions)
+    const held = entry.prunable ? await recordInventory(root, target) : await inventory(at?.folder ?? target, at ? { ...inventoryOptions, entry: at.entry } : inventoryOptions)
     // Anything worth losing has to be confirmed against the inventory the
     // caller actually saw. `force` says "discard tracked work"; this says
     // "and here is exactly what I was shown" — without it, a boolean minted
@@ -976,7 +993,7 @@ const removeInRepository = async (
     if (partly && partly.id !== partlyInGit) throw new WorktreePartlyInGitError(partly.files)
     await look(null)
     await assertHead(entry, here)
-  }
+  } else if ((await look(null)).changeCount > 0 && !force) throw new Error(`Only Git’s record of ${target} has files that were staged there. Confirm the removal against them.`)
   assertUnused?.(target)
   assertWorktreeInPlace(path, target)
   try {
@@ -1017,6 +1034,12 @@ const pruneInRepository = async (root: string, stateDir: string): Promise<{ summ
       })
       if (folderExists) {
         kept.push(`Kept ${path} because its folder exists.`)
+        continue
+      }
+      // The same that Restore and Clear stop for. Nobody has said yes to it here, and Remove asks.
+      const { own, unread } = await ownInRecord(root, path)
+      if (own.length || unread !== undefined) {
+        kept.push(`Kept ${path}, because ${own.length ? onlyInRecord(own, 'it') : unread}. To drop it all the same, choose Remove… for it.`)
         continue
       }
       await personGit(root, ['worktree', 'remove', '--', path], SLOW)

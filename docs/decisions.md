@@ -2571,6 +2571,9 @@ mount folder stays, looks deleted. And the record alone can hold work.
   the next worktree is made.
 - **Where Git's record says that the folder is at another place, and it is there, it is
   not gone**, as after `git worktree move`. Neither Clear nor Restore does anything, and both say where.
+- **History looks at the same before it drops a record.** Prune asks nothing, so it keeps one that
+  has something of its own and says what that is. Remove is about one record, so its question
+  names it, and that yes, held to what was named, is the only thing that takes it.
 - `git worktree prune` is never used: it drops the record of every folder that is
   out of reach at that moment. A folder whose parent cannot be read, a locked record and one
   whose mark names another conversation are left alone as before.
