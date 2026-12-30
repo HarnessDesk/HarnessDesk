@@ -433,3 +433,46 @@ test('a Resume whose message the disk will not let go holds the queue, and Send 
   await until('the waiting message', async () => (await second.ran()).length === 2)
   assert.equal(second.record(chat.sessionId)?.queue.messages.length, 0)
 })
+
+for (const press of ['turn/queue/flush', 'turn/queue/now'] as const) for (const by of ['the disk', 'the agent'] as const) test(`a yes for one message is none for the next where ${by} refuses it (${press})`, async (t) => {
+  const { second, chat } = await heldAfterRestart(t)
+  const queue = () => second.record(chat.sessionId)!.queue
+  const later = async (text: string, ahead: number) => (await second.client.call('turn/queue', { ...chat, input: [{ type: 'text', text }], sendAt: Date.now() + ahead }) as { queuedId: string }).queuedId
+  const first = await later('first', 150)
+  await until('the queue to say why it waits', () => /send the waiting message to go on as it is/.test(queue().reason ?? ''))
+  const next = await later('next', 2_500)
+  const save = SessionIndex.prototype.saveReplies
+  t.after(() => { SessionIndex.prototype.saveReplies = save })
+  const live = second.record(chat.sessionId)!.live!, send = live.send
+  let asked = by === 'the disk'
+  if (by === 'the disk') SessionIndex.prototype.saveReplies = () => { throw new Error('disk full') }
+  else live.send = async () => { asked = true; throw Object.assign(new Error('Not now.'), { code: -32000 }) }
+  await second.client.call(press, press === 'turn/queue/now' ? { ...chat, id: first } : chat).catch(() => {})
+  await until('the refusal', () => asked && queue().status === 'paused' && queue().messages.every(one => one.state === 'queued'))
+  assert.deepEqual([(await second.ran()).length, queue().messages.map(one => one.id)], [1, [first, next]], 'it did not go')
+  SessionIndex.prototype.saveReplies = save
+  live.send = send
+  await second.client.call('turn/queue/cancel', { ...chat, id: first })
+  assert.equal(queue().status, 'waiting', 'nothing else holds the next one')
+  await until('its time', async () => queue().status === 'paused' || (await second.ran()).some(one => one.text === 'next'))
+  assert.ok(!(await second.ran()).some(one => one.text === 'next'), 'nothing ran under the wider permission unseen')
+  assert.match(queue().reason ?? '', /send the waiting message to go on as it is/)
+  // Their yes for this one is asked for once, and it goes.
+  await second.client.call('turn/queue/now', { ...chat, id: next })
+  await until('the next message', async () => (await second.ran()).some(one => one.text === 'next'))
+})
+
+test('a typed yes the agent refuses is none for a message whose time comes', async (t) => {
+  const { second, chat } = await heldAfterRestart(t), typed = { ...chat, input: [{ type: 'text' as const, text: 'two' }] }
+  await assert.rejects(second.client.call('turn/send', typed), (error: Error) => PERMISSION_HELD.test(error.message))
+  const live = second.record(chat.sessionId)!.live!, send = live.send
+  live.send = async () => { throw Object.assign(new Error('Not now.'), { code: -32000 }) }
+  await assert.rejects(second.client.call('turn/send', typed), /Not now\./)
+  live.send = send
+  await second.client.call('turn/queue', { ...chat, input: [{ type: 'text', text: 'later' }], sendAt: Date.now() + 150 })
+  await until('its time', async () => second.record(chat.sessionId)?.queue.status === 'paused' || (await second.ran()).length > 1)
+  assert.equal((await second.ran()).length, 1, 'nothing ran under the wider permission unseen')
+  // They were told already: typed again, it goes without another question.
+  await second.client.call('turn/send', typed)
+  await until('the typed message', async () => (await second.ran()).length === 2)
+})

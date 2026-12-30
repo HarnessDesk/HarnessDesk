@@ -14669,7 +14669,8 @@ export class Host {
     // one word, whichever way it goes. The Lead's, an assistant's or a message whose time came is refused with the words
     // and leaves the hold. The person is told by a message of their own that is refused, or by the queue, which stops and
     // says why.
-    if (own && held.said) { this.#unplacedPicks.delete(key); return }
+    // The hold goes as that message is handed over (`#passUnplacedPick`).
+    if (own && held.said) return
     if (own || waiting) held.said = true
     // A message nobody typed and no queue shows (a job's end waking the agent, the Lead's) is refused where no person
     // sees the refusal: the words go into the conversation, once for the hold.
@@ -14679,6 +14680,17 @@ export class Host {
     }
     // A message that waited is not typed again: it is sent from where it waits.
     throw Object.assign(new Error(`${unplacedWords(held)} Choose another, or ${waiting ? 'send the waiting message' : 'send again'} to go on as it is.`), { wireCode: 'pickUnplaced' })
+  }
+
+  /**
+   * The person's word let their message past the hold: it goes as the message is handed over. Where that message did not go,
+   * the word is spent and the hold stands again (the answer puts it back), so that no other message goes on it.
+   */
+  #passUnplacedPick(record: SessionRecord, own: boolean): () => void {
+    const key = recordKey(record), held = own ? this.#unplacedPicks.get(key) : undefined
+    if (!held) return () => {}
+    this.#unplacedPicks.delete(key)
+    return () => { if (!this.#unplacedPicks.has(key)) this.#unplacedPicks.set(key, held) }
   }
 
   /** `#asKept` for a phone, which also reads conversations no agent has listed the controls of since the app started. */
@@ -15772,6 +15784,7 @@ export class Host {
     const pending = this.#markSendPending(record, false)
     this.#nameByOpening(record, input)
     let sendStarted = false
+    let standAgain = (): void => {}
     try {
       const send = async (live: AgentSession) => {
         const scope = this.#sessionIndex.conversations.scope({ runtime: record.runtime, sessionId: record.session.id })
@@ -15789,6 +15802,7 @@ export class Host {
         admitLive?.assertDispatch?.()
         effectStarted?.stillAllowed?.()
         const handoff = this.#beginSegmentSend(record, live, scope, false, own)
+        standAgain = this.#passUnplacedPick(record, own)
         effectStarted?.()
         admitLive?.dispatchStarted?.()
         sendStarted = true
@@ -15809,6 +15823,7 @@ export class Host {
       pending.release()
       // Only a definite refusal: words that may have arrived can still start their turn.
       if (!sendStarted || agentRefused(error)) {
+        standAgain()
         if (sendStarted && record.queue.messages.length > 0) {
           this.registry.holdBehind(record, id => !older.has(id) && pending.behind(id), describeError(error))
           this.#pushQueue(record)
@@ -16179,6 +16194,7 @@ export class Host {
       let sendStarted = false
       let releaseSend: (() => void) | undefined
       let sendingAdmission: DispatchAdmission<AgentSession> | undefined
+      let standAgain = (): void => {}
       try {
         await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, async current => {
           const admit = this.registry.queuedAdmission(record, sending.id)
@@ -16215,6 +16231,7 @@ export class Host {
             const handoff = this.#beginSegmentSend(record, current, scope, true, resumed || explicit)
             this.#handOver(record, sending)
             taken = true
+            standAgain = this.#passUnplacedPick(record, resumed || explicit)
             return handoff
           }
           // The first message after a switch of agents carries the packet: that it goes is written with it, or neither is.
@@ -16288,6 +16305,7 @@ export class Host {
           this.#holdUnconfirmedReply(record, sending.id, error)
           return
         }
+        standAgain()
         this.#restoreWaitingReply(record, sending.id)
         if (explicit) explicitRefusal = describeError(error)
         if (error instanceof UnwrittenReplyError) this.#holdUnwritten(record)
