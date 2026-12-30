@@ -314,6 +314,8 @@ test('a secret under a name is hidden in a tool’s command, and in a value with
     ['a command beside a change', tool([{ label: 'File', value: `${CWD}/src/a.ts` }, { label: 'Command', value: JSON.stringify({ pwd: 'kite-blue' }) }], { changes: [edit(`${CWD}/src/a.ts`)] })],
     ['a value that says it goes on', tool([{ label: 'Data', value: JSON.stringify({ pwd: 'kite-blue', description: 'Wait...' }) }])],
     ['one with a space before it', tool([{ label: 'Data', value: ` ${JSON.stringify({ pwd: 'kite-blue' })}` }])],
+    ['a list written with spaces', tool([{ label: 'Env', value: '[{"name": "API_KEY", "value": "kite-blue"}]' }])],
+    ['a name with a space after it', tool([{ label: 'Data', value: '{"pwd" : "kite-blue"}' }])],
   ] as const) {
     atDesk(one, name)
     assert.doesNotMatch(one.turn.command, /kite|blue/, name)

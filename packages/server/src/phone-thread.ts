@@ -930,7 +930,7 @@ const isLeftOut = ({ label, value, full }: { readonly label: string; readonly va
 const INPUT_SECRET = /(?:^|[^a-z])(?:pwd|passcode|pin|jwt|cookies?)(?:[^a-z]|$)/i
 const givesName = (name: string): boolean => phoneSecretName(name) || INPUT_SECRET.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2'))
 /** The names an object or a list gives its parts: as keys, or as `{"name":"API_KEY","value":"…"}`. */
-const keysIn = (value: string): string[] => /^\s*[[{]/.test(value) ? [...value.matchAll(/"((?:[^"\\]|\\.)*)":(?!(?:null|true|false|"")[,}])/g), ...(/"value":/.test(value) ? value.matchAll(/"(?:name|key|header)":"((?:[^"\\]|\\.)*)"/g) : [])].map(part => part[1]!) : []
+const keysIn = (value: string): string[] => /^\s*[[{]/.test(value) ? [...value.matchAll(/"((?:[^"\\]|\\.)*)"\s*:(?!\s*(?:null|true|false|"")\s*[,}])/g), ...(/"value"\s*:/.test(value) ? value.matchAll(/"(?:name|key|header)"\s*:\s*"((?:[^"\\]|\\.)*)"/g) : [])].map(part => part[1]!) : []
 /** What a line gives a name to, on it or on the next: `PIN: 481516`, `- cookie=…`. */
 const LINE_NAME = /^[^\w\n]*(?:export )?([A-Za-z_][\w .-]{0,40}?)["'`*]*[^\S\n]*[:=](?![^\S\n]*(?:null|true|false|""|'')[^\S\n]*,?[^\S\n]*$)\s*\S/gm
 /** Whether an input, a part of one or a line of several is given under a secret's name. */
