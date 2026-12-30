@@ -1629,14 +1629,14 @@ test('a skill shell claim from a peer that is not a shipped bridge earns no fact
   }
 })
 
-for (const [label, toolCall, asks] of [
+for (const [label, toolCall, asks, more] of [
   ['a shell command', { toolCallId: 'tc-run', title: '`npm test`', kind: 'execute', rawInput: { command: 'npm test' } }, 'command'],
   ['a wider sandbox', { toolCallId: 'tc-wide', title: 'Write outside the workspace', kind: 'other' }, undefined],
   // A command that asks to escalate is a wider grant, whatever its kind says:
   // "Run this command?" would understate it.
   ['a command that escalates', { toolCallId: 'tc-escalate', title: 'Escalate to run `npm publish`', kind: 'execute', rawInput: { command: 'npm publish' } }, undefined],
-  ['a command outside the sandbox', { toolCallId: 'tc-unsandboxed', title: '`curl example.com`', kind: 'execute', rawInput: { command: ['curl', 'example.com'], sandbox_permissions: 'require_escalated', justification: 'needs the network' } }, undefined],
-  ['a command with full access', { toolCallId: 'tc-full', title: '`rm -rf build`', kind: 'execute', rawInput: { command: 'rm -rf build', reason: 'Needs full access to the disk' } }, undefined],
+  ['a command outside the sandbox', { toolCallId: 'tc-unsandboxed', title: '`curl example.com`', kind: 'execute', rawInput: { command: ['curl', 'example.com'], sandbox_permissions: 'require_escalated', justification: 'needs the network' } }, undefined, ['Sandbox permissions: require_escalated', 'Justification: needs the network']],
+  ['a command with full access', { toolCallId: 'tc-full', title: '`rm -rf build`', kind: 'execute', rawInput: { command: 'rm -rf build', reason: 'Needs full access to the disk' } }, undefined, ['Reason: Needs full access to the disk']],
   ['an execute call with no command', { toolCallId: 'tc-empty', title: 'Run something', kind: 'execute', rawInput: {} }, undefined],
   // Leaving plan mode is a review of the plan, titled as one (#2383).
   ['a plan to approve', { toolCallId: 'tc-plan', title: 'Approve Plan', kind: 'switch_mode', rawInput: { plan: '1. Add a cart page' } }, 'plan'],
@@ -1656,7 +1656,8 @@ for (const [label, toolCall, asks] of [
       // widens what the agent may do keeps "Grant additional access?".
       assert.equal(approval.asks, asks)
       assert.equal(approval.summary, toolCall.title)
-      assert.equal(approval.facts, undefined)
+      // One that asks for more says what it asks for, where its sentence does not.
+      assert.deepEqual(approval.facts?.map(({ label, value }) => `${label}: ${value}`), more)
       await session.respondToApproval(approval.id, { type: 'option', optionId: 'yes' })
       await tape.until((event) => event.type === 'turn/completed')
     } finally {
@@ -1738,6 +1739,26 @@ test('a request to run a command that does not carry it says that it does not', 
   assert.deepEqual([wider, widerSaid].map(one => [one!.unsaid, one!.asks, one!.facts]), [[undefined, undefined, [{ label: 'Command', value: 'npm publish' }]], [undefined, undefined, undefined]])
 })
 
+test('a command that asks for more says that it does and where it runs, or that it does not', async () => {
+  const run = { command: 'pnpm test', sandbox_permissions: 'require_escalated' }
+  const [bash, home, both, own, first, bare, notice] = await permissionsFor([
+    { toolCallId: 'tc-more', title: 'Bash', kind: 'execute', rawInput: { ...run, workdir: 'packages/web' } },
+    { toolCallId: 'tc-more-home', title: '`pnpm test`', kind: 'execute', rawInput: { ...run, workdir: '~/web' } },
+    { toolCallId: 'tc-more-both', title: 'Bash', kind: 'execute', rawInput: { ...run, workdir: '/tmp/a', cwd: '/tmp/b' } },
+    { toolCallId: 'tc-more-own', title: 'Bash', kind: 'execute', rawInput: run },
+    // Said only in the title of an earlier request, or of the call's own notice.
+    { toolCallId: 'tc-more-title', title: 'Escalate to run `pnpm test`', kind: 'execute', rawInput: { command: 'pnpm test' } }, { toolCallId: 'tc-more-title', title: '`pnpm test`' },
+    { notice: { toolCallId: 'tc-more-notice', title: 'Escalate to run it', kind: 'execute', rawInput: { command: 'pnpm test' } } }, { toolCallId: 'tc-more-notice', title: 'Bash' },
+  ])
+  const said = (one: typeof bash) => [one!.facts?.map(({ label, value }) => `${label}: ${value}`), one!.cwd, one!.unsaid]
+  assert.deepEqual(said(bash), [['Command: pnpm test', 'Sandbox permissions: require_escalated', 'Workdir: packages/web'], '/tmp/w/packages/web', undefined])
+  // A folder this desk cannot place is not said, as with any other command.
+  assert.deepEqual(said(home), [['Sandbox permissions: require_escalated', 'Workdir: ~/web'], undefined, 'input'])
+  assert.deepEqual(said(both), [['Command: pnpm test', 'Sandbox permissions: require_escalated', 'Workdir: /tmp/a', 'Cwd: /tmp/b'], undefined, 'input'])
+  assert.deepEqual(said(own), [['Command: pnpm test', 'Sandbox permissions: require_escalated'], '/tmp/w', undefined])
+  assert.deepEqual([first, bare, notice].map(said), [[undefined, '/tmp/w', undefined], [undefined, '/tmp/w', 'input'], [['Command: pnpm test'], '/tmp/w', 'input']])
+})
+
 test('a server’s tool shows everything it is given, and says what its card leaves out', async () => {
   const inputs = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, at) => [`step_${at + 1}`, `do ${at + 1}`]))
   const long = 'word '.repeat(300).trim()
@@ -1758,6 +1779,9 @@ test('a server’s tool shows everything it is given, and says what its card lea
   // A long value is cut on the card, and whole behind it.
   assert.deepEqual(cut!.facts, [{ label: 'Body', value: `${long.slice(0, 500)}…`, full: long }, { label: 'Rows', value: `${JSON.stringify([long]).slice(0, 500)}…`, full: JSON.stringify([long]) }])
   assert.deepEqual(listed!.facts, [{ label: 'Input', value: '["a","b"]' }])
+  // The spaces a value begins and ends with are a part of it.
+  const [spaced] = await permissionsFor([ask(9, { body: '    first\n    second\n' })])
+  assert.deepEqual(spaced!.facts, [{ label: 'Body', value: '    first\n    second\n' }])
   assert.deepEqual([plain, parts, seven, fifteen, cut, listed].map(one => one!.unsaid), Array(6).fill(undefined))
   // Titled as its server and its name, whatever kind it calls itself. A sentence with a colon in it is none.
   const titled = await permissionsFor(['tracker: save_issue', 'plugin_shop_tracker: save-issue', 'save_issue (tracker MCP Server)', 'mcp__tracker__save_issue', 'Fetch: the page', 'Save the issue'].map((title, at) => ask(20 + at, { title: 'Fix the cart' }, { title, kind: 'read' })))
@@ -1814,6 +1838,17 @@ test('an agent that writes that it left out a part of an input has not said it',
   ])
   assert.deepEqual([inText, inInput, deep, inTitle, words].map(one => one!.unsaid), ['input', 'input', 'input', 'input', undefined])
   assert.equal(inText!.reason, omitted)
+  // A command and a change say so as well. The words of a change itself can hold such a mark, and are on its card.
+  const edit = { toolCallId: 'tc-omitted-10', title: 'Edit a.ts', kind: 'edit' }
+  const more = await permissionsFor([
+    { toolCallId: 'tc-omitted-6', title: 'Bash', kind: 'execute', rawInput: { command: 'npm test', env: omitted } }, { toolCallId: 'tc-omitted-7', title: 'Bash', kind: 'execute', rawInput: { command: `npm test ${omitted}` } },
+    { toolCallId: 'tc-omitted-8', title: 'Escalate to run it', kind: 'execute', rawInput: { command: 'npm test', env: omitted } }, { toolCallId: 'tc-omitted-9', title: 'Bash', kind: 'execute', rawInput: { env: omitted } },
+    { ...edit, rawInput: { file_path: 'a.ts', old_string: 'a', new_string: 'b', note: omitted } }, { ...edit, toolCallId: 'tc-omitted-11', rawInput: { file_path: 'a.ts', content: omitted } }, { ...edit, toolCallId: 'tc-omitted-12', rawInput: { file_path: 'a.ts', edits: [{ old_string: 'a', new_string: omitted }] } },
+    { ...edit, toolCallId: 'tc-omitted-13', rawInput: { file_path: 'a.ts', old_string: 'a', new_string: "say('[output truncated]')" } }, { ...edit, toolCallId: 'tc-omitted-14', content: [{ type: 'content', content: { type: 'text', text: omitted } }], rawInput: { file_path: 'a.ts' } },
+    // The mark is all there is of the command, or stands in the reason.
+    { toolCallId: 'tc-omitted-15', title: 'Run a command', kind: 'execute', rawInput: { command: '[Payload omitted due to length]' } }, { toolCallId: 'tc-omitted-16', title: 'Bash', kind: 'execute', content: [{ type: 'content', content: { type: 'text', text: omitted } }], rawInput: { command: 'npm test' } },
+  ])
+  assert.deepEqual(more.map(one => one.unsaid), ['input', 'input', 'input', 'command', 'input', 'input', 'input', undefined, 'input', 'input', 'input'])
 })
 
 test('a permission that is not only a command carries no line', async () => {

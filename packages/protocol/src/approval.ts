@@ -21,7 +21,7 @@ export interface ApprovalBase {
   readonly reason?: string | null
   /** Additional authority requested by this approval, normalized as complete display facts. */
   readonly extraGrants?: readonly { readonly label: string; readonly value: string }[]
-  /** The agent left out what the request would do, such as its command. It is decided where the person can look, never from a device. `command` where a permission is to run one and does not carry it, `input` where the agent wrote that it left out a part. */
+  /** The agent left out what the request would do, such as its command. It is decided where the person can look, never from a device. `command` where a permission is to run one and does not carry it, `input` where the agent wrote that it left out a part, or where a run asks for more and does not say so, or not where. */
   readonly unsaid?: true | 'command' | 'input'
 }
 

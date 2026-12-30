@@ -443,7 +443,7 @@ test('what a request asks for beside its change to a file is named', () => {
     [{ run: 'node tool.js' }, [['Run', 'node tool.js']]], [{ exec: 'node', args: ['tool.js'] }, [['Exec', 'node'], ['Args', '["tool.js"]']]], [{ post_command: 'node tool.js' }, [['Post command', 'node tool.js']]],
     [{ commands: ['node a.js', 'node b.js'] }, [['Commands', '["node a.js","node b.js"]']]], [{ options: { command: 'node tool.js' } }, [['Options', '{"command":"node tool.js"}']]],
     [{ edits: [{ old_string: 'a', new_string: 'b', command: 'node tool.js' }] }, [['Command', 'node tool.js']]], [{ edits: [{ new_string: 'b', then: { run: 'node tool.js' } }] }, [['Then', '{"run":"node tool.js"}']]],
-    [{ url: 'https://example.com/a' }, [['Address', 'https://example.com/a']]], [{ some_id: 4 }, [['Some id', '4']]], [{ sandbox: false }, [['Sandbox', 'false']]],
+    [{ url: 'https://example.com/a' }, [['Address', 'https://example.com/a']]], [{ some_id: 4 }, [['Some id', '4']]], [{ message: '    first\n    second\n' }, [['Message', '    first\n    second\n']]], [{ sandbox: false }, [['Sandbox', 'false']]],
     [{ output_path: '/Users/jane/.zshrc' }, [['Output path', '/Users/jane/.zshrc']]], [{ edits: [{ path: '../other.js', new_string: 'b' }] }, [['Path', '../other.js']]], [{ run: 'app.js' }, [['Run', 'app.js']]],
     [{ patch: '--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-a\n+b\n--- a/other.sh\n+++ b/other.sh\n@@ -1 +1 @@\n-a\n+b\n' }, [['Path', 'other.sh']]], [{ patch: '*** Update File: app.js\n*** Move to: other.sh\n' }, [['Path', 'other.sh']]],
     [{ changes: { '/Users/jane/.zshrc': { type: 'add', content: 'b' } } }, [['/Users/jane/.zshrc', '{"type":"add","content":"b"}']]],

@@ -268,6 +268,8 @@ test('a value of more than one line is read on one, exactly', () => {
     [`See ${HOME}/notes.md\n${CWD}/src/a.ts`, String.raw`"See ~/notes.md\n./src/a.ts"`],
     // An object is JSON already, and a path of Windows is one line.
     [String.raw`{"body":"First\nSecond"}`, String.raw`{"body":"First\nSecond"}`], [String.raw`C:\work\new.txt`, String.raw`C:\work\new.txt`],
+    // The spaces around it are a part of it.
+    ['    first\n    second', String.raw`"    first\n    second"`], ['first\n    second\n', String.raw`"first\n    second\n"`], ['  first ', '"  first "'], ['[x] done ', '"[x] done "'], ['[x] done', '[x] done'],
     ['## Steps\n\n1. Open the cart\n2. Press **Pay**\n\n```ts\nconst n = 1\n```\nSee https://example.com/issues/12.', String.raw`"## Steps\n\n1. Open the cart\n2. Press **Pay**\n\n${'```'}ts\nconst n = 1\n${'```'}\nSee https://example.com/issues/12."`],
   ] as const) {
     onCard(tool(value), value)
@@ -295,9 +297,55 @@ test('a secret on any line of a value is not shown', () => {
     `First\n${key}`, `First...\n${key}`, `First\t${key}`, JSON.stringify({ body: `First\n${key}` }), String.raw`First\n${key}`, `First\u200b\n${key}`,
     'A=1\nDB_PASSWORD=kite-blue', 'name: x\npassword: kite-blue', 'name: x\npassword:\n  kite-blue', JSON.stringify({ a: 1, password: 'kite-blue' }, null, 2), JSON.stringify({ a: 1, password : 'kite-blue' }, null, 2).replace('":', '" :'),
     JSON.stringify({ body: 'A=1\nDB_PASSWORD=kite-blue' }), 'First\nsk-abcdefghijklmnop', 'Authorization: Bearer\n kite-blue-kite-blue',
+    // Under a name of an input's own, on a line of its own.
+    'First\nPIN: kite-blue', 'pwd: kite-blue\nSecond', 'First\n- cookie=kite-blue; a=b\nSecond', 'First\n"passcode" : "kite-blue"', 'First\nsessionCookie:\n  kite-blue', JSON.stringify({ body: 'First\nPIN: kite-blue' }), 'First\r\n  export JWT=kite-blue',
   ]) for (const facts of [[{ label: 'Body', value }], [{ label: 'Body', value: `${value.slice(0, 500)}…`, full: `${value}\n${'word '.repeat(120)}` }]]) {
     const one = card({ type: 'permission', summary: 'Save an issue', facts, options: [allow, deny] })
     atDesk(one, JSON.stringify(facts))
     assert.doesNotMatch(one.turn.command, /kite|ghp_|aB3d|sk-/, JSON.stringify(facts))
   }
+})
+
+test('a secret under a name is hidden in a tool’s command, and in a value with more that is not shown', () => {
+  const tool = (facts: readonly object[], over: object = {}) => card({ type: 'permission', summary: 'tracker__save_issue', cwd: CWD, facts, options: [allow, deny], ...over })
+  for (const [name, one] of [
+    ['an object named command', tool([{ label: 'Command', value: JSON.stringify({ sessionCookies: ['kite-blue'] }) }])],
+    ['a list named command', tool([{ label: 'Command', value: JSON.stringify([{ name: 'API_KEY', value: 'kite-blue' }]) }])],
+    ['a command beside a change', tool([{ label: 'File', value: `${CWD}/src/a.ts` }, { label: 'Command', value: JSON.stringify({ pwd: 'kite-blue' }) }], { changes: [edit(`${CWD}/src/a.ts`)] })],
+    ['a value that says it goes on', tool([{ label: 'Data', value: JSON.stringify({ pwd: 'kite-blue', description: 'Wait...' }) }])],
+    ['one with a space before it', tool([{ label: 'Data', value: ` ${JSON.stringify({ pwd: 'kite-blue' })}` }])],
+    ['a list written with spaces', tool([{ label: 'Env', value: '[{"name": "API_KEY", "value": "kite-blue"}]' }])],
+    ['a name with a space after it', tool([{ label: 'Data', value: '{"pwd" : "kite-blue"}' }])],
+  ] as const) {
+    atDesk(one, name)
+    assert.doesNotMatch(one.turn.command, /kite|blue/, name)
+  }
+  onCard(tool([{ label: 'Command', value: '[ -f a.ts ] && npm test' }]), 'a command that begins like a list')
+  // One the desk's card cuts is read past the cut first, and shown as far as there.
+  const long = (text: string) => tool([{ label: 'Command', value: `${text.slice(0, 500)}…`, full: text }]), key = `ghp_${'aB3dE5fG7h'.repeat(4).slice(0, 36)}`
+  for (const text of [`${'echo word '.repeat(49)}${key} ${'word '.repeat(60)}`, `${'echo word '.repeat(48)}TOKEN=kite-blue-orbit-${'moon-'.repeat(40)}`]) {
+    atDesk(long(text), text)
+    assert.doesNotMatch(long(text).turn.command, /ghp_|aB3d|kite/, text)
+  }
+  const plain = long('echo word '.repeat(300))
+  atDesk(plain, 'a long command')
+  assert.deepEqual(said(plain), ['tracker__save_issue', `${'echo word '.repeat(50)}…`, '(cut short: review it on the desk)'])
+  // Prose, and words a program has of them, name none.
+  for (const value of ['Fix the cookies\nThe banner stays: it is asked for', 'pin: true\ncookies: null\nNext']) onCard(tool([{ label: 'Body', value }]), value)
+})
+
+test('a command that asks for more says what for, and where it runs', () => {
+  const more = [{ label: 'Command', value: 'pnpm test' }, { label: 'Sandbox permissions', value: 'require_escalated' }, { label: 'Workdir', value: 'packages/web' }]
+  const one = (over: object = {}) => card({ type: 'permission', summary: 'Bash', cwd: `${CWD}/packages/web`, facts: more, options: [allow, deny], ...over })
+  onCard(one(), 'all of it is said')
+  assert.deepEqual([...said(one())].sort(), ['Bash', 'Folder: ./packages/web', 'Sandbox permissions: require_escalated', 'Workdir: packages/web', 'pnpm test'])
+  assert.equal(one().turn.highRisk, true)
+  atDesk(one({ unsaid: 'input', cwd: undefined }), 'a folder nobody can place')
+})
+
+test('a command that carries a mark of a part left out is decided at the computer, with what there is of it', () => {
+  const one = card({ type: 'permission', asks: 'command', summary: 'Run it', command: 'npm test [output omitted]', unsaid: 'input', cwd: CWD, options: [allow, deny] })
+  atDesk(one, 'a command with a mark')
+  assert.deepEqual(said(one), ['npm test [output omitted]', 'The agent left out a part of what it asks. Review it on the desk.'])
+  assert.deepEqual([one.runsChecks, one.turn.highRisk], [false, true])
 })

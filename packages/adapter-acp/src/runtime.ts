@@ -172,7 +172,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { commandFolder, foldToolNotice, COMMAND_SHOWN_CHARS, EDIT_KIND, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionInput, permissionInputFacts, permissionInputOmitted, permissionKind, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
+import { commandFolder, foldToolNotice, COMMAND_SHOWN_CHARS, EDIT_KIND, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionInput, permissionInputFacts, permissionInputOmitted, permissionKind, permissionSwitchesMode, permissionWider, projectToolItem, rememberPermissionInput, saysWider, type PermissionInput, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -8673,20 +8673,23 @@ class AcpSession implements AgentSession {
     const bare = !networkAccess && !flowBoardTool && !skillShell && !files.length
     const runs = bare ? permissionCommand(request.toolCall, pendingTool, earlier) : null, command = runs?.line && !runs.wider ? runs : null
     const rawCwd = (request.toolCall.rawInput as { cwd?: unknown } | undefined)?.cwd
-    const cwd = command ? commandFolder(command.input, this.#cwd) : typeof rawCwd === 'string' ? rawCwd : this.#cwd
+    const cwd = runs ? commandFolder(runs.input, this.#cwd) : typeof rawCwd === 'string' ? rawCwd : this.#cwd
     // Leaving plan mode with the plan the agent wrote is a review of that
     // plan, not a grant of access (#2383): the card is titled as such.
     const plan = bare && !command && permissionSwitchesMode(request.toolCall, pendingTool)
     const given = permissionInput(request.toolCall, pendingTool, earlier)
     const inputFacts = bare && !command && !plan ? permissionInputFacts(request.toolCall.title ?? undefined, given, permissionKind(request.toolCall, pendingTool, earlier)) : []
-    // A run that asks for more keeps its sentence. The command is named under it where the sentence does not say it.
+    // A run that asks for more keeps its sentence. The command is named under it where the sentence does not say it, and so is
+    // what it is given beside its command: what it asks for, and where it runs.
     const title = request.toolCall.title?.trim() ?? ''
     const beside = runs?.wider && !inputFacts.length
-      ? permissionBeside(request.toolCall, pendingTool, earlier, [], this.#cwd).filter(({ label, value }) => label === 'Command' && title !== value && !title.includes(`\`${value}\``))
+      ? [...permissionBeside(request.toolCall, pendingTool, earlier, [], this.#cwd).filter(({ label, value }) => label === 'Command' && title !== value && !title.includes(`\`${value}\``)), ...permissionWider(runs.input)]
       : inputFacts
     // A command it does not carry, or an edit, a deletion or a move of no file it names: there is nothing on the card to say yes to.
-    const unsaid = runs ? !runs.line && 'command' : bare && (EDIT_KIND.test(permissionKind(request.toolCall, pendingTool, earlier) ?? '') ||
-      permissionInputOmitted(title, permissionReason(request.toolCall), given) && 'input')
+    // Nor is there all of it where the agent wrote that it left a part out, or where a run asks for more and does not say so, or not where.
+    const reason = permissionReason(request.toolCall)
+    const unsaid = runs && !runs.line ? 'command' : bare && !runs && EDIT_KIND.test(permissionKind(request.toolCall, pendingTool, earlier) ?? '') ||
+      (bare || files.length > 0) && (permissionInputOmitted(title, reason, given, files.length > 0) || runs?.wider && (cwd === undefined || !saysWider([title, reason ?? '', ...beside.flatMap(({ label, value, full = value }) => [label, full])]))) && 'input'
     const turn = this.#currentTurn
     const toolCallId = request.toolCall.toolCallId
     // Keep the command and its eventual output when the site shares its id.

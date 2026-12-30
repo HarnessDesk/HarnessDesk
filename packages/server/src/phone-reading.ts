@@ -237,7 +237,7 @@ const STEPS = new Set('callback success complete done expired failed refresh int
 export const invitationsIn = (link: string): { readonly from: number; readonly to: number }[] => {
   const [, scheme = '', places = '', query = '', mark = ''] = /^([a-z][a-z0-9+.-]*:(?:\\*\/){2})([^?#]*)([^#]*)(.*)$/is.exec(link) ?? []
   if (!places || /^file:/i.test(scheme) || /^(?:www\.)?(?:github|gitlab)\.com\b/i.test(places) || plainLink(link, () => false)) return []
-  const letsIn = (value: string): boolean => !FILLED_IN.test(value) && !namesThing(value) && !opensDoor(value) && !STEPS.has(value.toLowerCase()) && !LINE_MARK.test(value)
+  const letsIn = (value: string): boolean => !FILLED_IN.test(value) && !namesThing(value) && !opensDoor(value) && !STEPS.has(value.toLowerCase())
   const named = query + mark, start = link.length - named.length
   const values = [...named.matchAll(/([?&#][\w.-]+=)([^&#]*)/g)].filter(({ 1: name, 2: value }) => opensDoor(name!.slice(1, -1)) && letsIn(value!))
     .map(({ 1: name, 2: value, index }) => ({ from: start + index + name!.length, to: start + index + name!.length + value!.length }))
@@ -245,7 +245,7 @@ export const invitationsIn = (link: string): { readonly from: number; readonly t
   for (const [text, from] of [[places, scheme.length], [/^#[\w.-]+=/.test(mark) ? '' : mark.split('?')[0]!, link.length - mark.length]] as const) {
     for (const { 0: part, index } of text.matchAll(/[^\\/#]+/g)) {
       const at = from + index, host = at === scheme.length
-      if (!host && ((opensDoor(before) && letsIn(part)) || (/^(?:invite|join)[-_]./i.test(part) && holdsDoor(part) && !/[{$]/.test(part)))) return [...values.filter(value => value.to <= at), { from: at, to: link.length }]
+      if (!host && ((opensDoor(before) && letsIn(part) && !(link[at - 1] === '#' && LINE_MARK.test(part))) || (/^(?:invite|join)[-_]./i.test(part) && holdsDoor(part) && !/[{$]/.test(part)))) return [...values.filter(value => value.to <= at), { from: at, to: link.length }]
       // A program's own link begins with what it is for: `app://invite/…`.
       before = !host || (!/^https?:/i.test(scheme) && !part.includes('.')) ? part : ''
     }
