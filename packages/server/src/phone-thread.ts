@@ -1,6 +1,6 @@
 import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionModel, type PhoneSessionPermission } from '@harnessdesk/protocol'
 import { changeUnsaid, placeUseSaid, QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
-import { basename, isAbsolute, relative, posix, win32 } from 'node:path'
+import { basename, isAbsolute, join, relative, posix, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
   AgentItem, Approval, ApprovalDecision, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
@@ -155,7 +155,7 @@ export interface Assessment {
    * the project's scripts rather than reading. The card offers it as before; a notification does not (`lowRiskCommandKind`).
    */
   readonly runsChecks: boolean
-  /** Whether a notification, which has room for one line, says as much of it as this card: not where a new name stands beside. */
+  /** Whether a notification, which has room for one line, says as much of it as this card: not where a folder or a new name stands beside. */
   readonly notice: boolean
 }
 
@@ -826,6 +826,17 @@ const changedFileLines = (changes: readonly FileChange[], cwd: string | null | u
   }
 }
 
+/** Where a command runs, where that is not the session's own folder: the same words do something else in another one. */
+const runsIn = (given: string | undefined, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): Said & { /** Whether going there is a plain step inside the project. */ readonly plain: boolean } => {
+  if (!given) return { line: 'The agent did not say in which folder. Review it on the desk.', whole: false, plain: false }
+  // An agent can say it from the session's folder.
+  const folder = cwd && !isAbsolute(given) && !win32.isAbsolute(given) && !given.startsWith('~') ? join(cwd, given) : given
+  // A Mac keeps `/tmp` and `/var` under a second name.
+  const at = (path: string): string => path.replace(/^\/private(?=\/(?:tmp|var)\/)/, '')
+  if (cwd && relative(at(cwd), at(folder)) === '') return { line: '', whole: true, plain: true }
+  return { ...namedLine(`Folder: ${folder}`, cwd, home, hasSecret), plain: lowRiskPlainKind(['cd', folder], cwd) === 'read' }
+}
+
 /** A command as a card shows it, or why it does not show all of it. */
 const shownCommand = (view: ReturnType<typeof commandForApproval>): string => {
   if (view.whole) return view.text
@@ -951,18 +962,23 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   const deny = options.find(option => option.intent === 'deny') ?? options.find(option => option.intent === 'cancel')
   let why = scrub(approval.reason ?? '', 200)
 
-  let title: string, command: string, highRisk: boolean, readable = true, runsChecks = false, plainEdit = false, notice = true
+  let title: string, command: string, highRisk: boolean, readable = true, runsChecks = false, plainEdit = false, elsewhere = false, notice = true
   let files: PhoneWorkFileChange[] | undefined
   const shell = ((approval.type === 'command' && approval.kind !== 'stdin') ||
     (approval.type === 'permission' && approval.asks === 'command')) ? approval : undefined
   if (shell) {
     title = 'Run a command'
+    const place = runsIn(shell.cwd, cwd, context.home, hasSecret)
     const view = shell.unsaid || !shell.command?.trim() ? null : commandToApprove(shell.command, shell.cwd, context.home, hasSecret)
-    readable = view?.whole === true
-    command = view ? shownCommand(view) : shell.command === undefined ? 'Review the command on the desk.' : 'The agent did not say which command. Review it on the desk.'
-    const kind = readable && shell.command !== undefined ? lowRiskCommandKind(shell.command, shell.cwd) : null
+    readable = view?.whole === true && place.whole
+    command = [view ? shownCommand(view) : shell.command === undefined ? 'Review the command on the desk.' : 'The agent did not say which command. Review it on the desk.',
+      place.whole || /[Rr]eview it on the desk/.test(place.line) ? place.line : `${place.line}\n${CUT_SHORT}`].filter(Boolean).join('\n')
+    // Read from where it runs, and only as far as the session's own project goes.
+    const kind = readable && place.plain && shell.command !== undefined ? lowRiskCommandKind(shell.command, shell.cwd) : null
     highRisk = kind === null
     runsChecks = kind === 'run'
+    elsewhere = place.line !== '' && !place.plain
+    notice = place.line === ''
   } else if (approval.type === 'command') {
     // Typing into a program that is already running: what is typed may be a password, and is never shown.
     title = 'Type into a running command'
@@ -1063,7 +1079,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   // input, a write outside the project or over a secret, a deletion, a change of what the agent may do). An edit asked
   // as a permission goes without it where the same edit asked as a file change does, and is read whole (`isPlainEdit`).
   // A command keeps it only for what `commandNeedsCaution` names.
-  const caution = highRisk && !(plainEdit && readable) && (!shell || shell.command === undefined || !readable || !!approval.extraGrants?.length || commandNeedsCaution(shell.command, shell.cwd))
+  const caution = highRisk && !(plainEdit && readable) && (!shell || shell.command === undefined || !readable || elsewhere || !!approval.extraGrants?.length || commandNeedsCaution(shell.command, shell.cwd))
 
   return {
     readable,

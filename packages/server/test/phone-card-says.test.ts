@@ -104,6 +104,41 @@ test('ordinary names of files are shown whole', () => {
   }
 })
 
+test('a command in another folder names that folder, and is read from the session’s own project', () => {
+  for (const [folder, named] of [['/tmp/other', '/tmp/other'], [`${HOME}/other`, '~/other'], [`${HOME}/acme-api-2`, '~/acme-api-2'], [HOME, '~']] as const) {
+    const one = run('pnpm test', folder)
+    assert.deepEqual(said(one), ['pnpm test', `Folder: ${named}`], folder)
+    assert.deepEqual([one.readable, one.turn.highRisk, one.turn.caution, one.turn.sessionGrant, one.notice], [true, true, true, undefined, false], folder)
+  }
+  // The same words, asked as a permission.
+  const permission = (cwd?: string) => card({ type: 'permission', asks: 'command', summary: 'pnpm test', command: 'pnpm test', ...(cwd ? { cwd } : {}) })
+  assert.deepEqual(said(permission('/tmp/other')), ['pnpm test', 'Folder: /tmp/other'])
+  assert.deepEqual([permission('/tmp/other').turn.highRisk, permission('/tmp/other').turn.caution], [true, true])
+  assert.deepEqual(said(permission(CWD)), ['pnpm test'])
+  // In the project's own folder nothing changes, however it is written.
+  for (const folder of [CWD, `${CWD}/`, `${CWD}/packages/..`, '.']) {
+    const one = run('pnpm test', folder)
+    assert.deepEqual([said(one), one.turn.highRisk, one.turn.caution, one.notice], [['pnpm test'], false, false, true], folder)
+  }
+  assert.deepEqual(said(card({ type: 'command', command: 'pnpm test', actions: [], cwd: '/private/tmp/acme' }, '/tmp/acme')), ['pnpm test'], 'one folder by its two names on a Mac')
+  // A folder of the project is named, and stays one tap on its card.
+  const below = run('pnpm test', `${CWD}/packages/web`)
+  assert.deepEqual([said(below), below.turn.highRisk, below.turn.caution, below.notice], [['pnpm test', 'Folder: ./packages/web'], false, false, false])
+  assert.deepEqual(said(run('pnpm test', 'packages/web')), said(below), 'said from the session’s folder')
+  assert.deepEqual(said(run('pnpm test', '../other')), ['pnpm test', 'Folder: ~/other'])
+  // What a folder is known for counts for what runs there.
+  assert.equal(run('cat config', `${CWD}/.aws`).turn.highRisk, true)
+  assert.equal(run('cat config', `${CWD}/.aws`).turn.caution, true)
+  // A path is said from the folder it runs in.
+  assert.deepEqual(said(run(`cat ${CWD}/a.ts`, `${CWD}/packages/web`)), ['cat ~/acme-api/a.ts', 'Folder: ./packages/web'])
+})
+
+test('a command that does not say where it runs, or in a folder that cannot be shown, is decided at the computer', () => {
+  atDesk(run('pnpm test', ''), 'no folder')
+  atDesk(run('pnpm test', '/srv/9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928'), 'a folder that may be a secret')
+  atDesk(card({ type: 'permission', asks: 'command', summary: 'pnpm test', command: 'pnpm test' }), 'none, asked as a permission')
+})
+
 test('a request for more permission says each place, read or write, and how long it holds', () => {
   const turn: ApprovalOption = { ...allow, lasts: 'turn' }
   const wider = (over: object) => card({ type: 'permission', summary: 'The tests write outside the project.', options: [turn, deny], ...over })

@@ -7,6 +7,20 @@ the rule is the last line of its section.
 
 ---
 
+## A card offers Allow when it says all that will be done — 2026-12-29
+
+A request named what it was about, but not always all of it: a file's new name, the folder a command runs in, whether a folder may be read or written, or that the agent had left something out.
+
+- **A move has two ends.** The card says `move src/foo.ts to other.ts`, or `edit … and move it to …` when lines change too, and names both by where they are.
+- **A command says its folder when it is not the session's own** (`Folder: ./packages/web`, `Folder: ~/other`), and is judged from the session's project. In a folder of the project it keeps its one tap. Anywhere else it carries the mark. A notification has one line and no folder, so there it only opens the card; the same goes for a move.
+- **More permission says each place, read or write, and for how long.** `Read: /opt/tools`, `Read and write: ~/notes`, `Until this turn ends`. The adapter reads both forms Codex asks in and grants back exactly what was asked. A part it cannot read is `extraGrants`, as it came, which every card but the desktop's leaves to the desk. The desktop's card says read or write beside each place, too.
+- **What the agent left out is said.** No command, no files, an edit without its lines: `unsaid` on the request, or `changeUnsaid` on a change. The card says so in a sentence and is decided on the desk, on the Lead's card for a worker as well. A deletion, a new empty file and a plain move need no lines, so they stay as they were.
+- **Twelve files are named.** With more, the card counts the rest and is decided on the desk.
+- **An ordinary name is shown whole.** Since a name that is cut now takes Allow away, a long file name made of words and numbers (`20261229_add_customer_reference`, `icon@2x.png`) is no longer taken for a key.
+- **Decline is always there.** Nothing in the messages to a phone or a browser is new: `command` has more lines, and `allowAtDesk` is set more often.
+
+**The rule:** where the desk does not know a part of a request, or cannot show it, the card says so, Allow is on the desk, and Decline stays.
+
 ## A message to a busy Lead waits, as in a conversation — 2026-12-29
 
 A second message to the Lead while it worked did nothing on Enter and said nothing. The host refused it (`lead-request-in-flight`), and the window did not even ask.
