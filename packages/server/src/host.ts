@@ -176,6 +176,7 @@ import {
   asSignInRefusal,
   OptionRefusedError,
   refuseOptionValue,
+  recordGoneAtAgent,
   reopenRefusedByAgent,
   SessionGoneError,
   SessionContinuationAvailableError,
@@ -14521,6 +14522,8 @@ export class Host {
        this conversation: …". Passed through whole instead, which is also what
        lets a pane print the refusal in the adapter's own words. */
     if (isFolderGone(error)) return describeError(error)
+    // All the agent sends with this one is the id. What a person needs is that asking again won't help, and what will.
+    if (recordGoneAtAgent(error)) return `${runtime.info.presentation.name} could not reopen this conversation: it no longer has its record. To go on, start a new session.`
     // JSON-RPC's `message` is often a code word — "Invalid params", "Internal
     // error" — and the sentence a person can act on is the one the agent put
     // in `error.data`, which `AcpError` carries as `details`.

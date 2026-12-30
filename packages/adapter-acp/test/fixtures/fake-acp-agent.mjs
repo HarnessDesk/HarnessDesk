@@ -2172,6 +2172,8 @@ const handlers = {
     if (process.env.FAKE_ACP_LOAD_DELAY_MS) await new Promise((resolve) => setTimeout(resolve, Number(process.env.FAKE_ACP_LOAD_DELAY_MS)))
     const store = readStore()
     const entry = store[params.sessionId]
+    // FAKE_ACP_LOAD_GONE=spec refuses an unknown session as ACP names it and Claude Code does: the code, and the id alone.
+    if (!entry && process.env.FAKE_ACP_LOAD_GONE === 'spec') return send({ jsonrpc: '2.0', id, error: { code: -32002, message: 'Resource not found', data: { sessionId: params.sessionId } } })
     if (!entry) return fail(id, `no stored session ${params.sessionId}`, { details: 'the store has no such id' })
     if (process.env.FAKE_ACP_UNLOADABLE === params.sessionId) {
       return fail(id, 'Internal error', { details: 'the transcript could not be read' })
