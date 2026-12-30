@@ -120,6 +120,14 @@ it('the project page of a folder that is gone says so, asks Git nothing, and off
   expect(open).toHaveBeenCalledExactlyOnceWith(NEW, { chosen: true })
 })
 
+it('a project the person added stays one they added when they take it up at the folder found', async () => {
+  const { store, open } = storeWith(NEW, { workspaces: [{ ...OLD_ENTRY, added: true }, NEW_ENTRY] })
+  mount(store, <WorkspacesSection focus={OLD} />)
+  await settle()
+  await act(async () => button('Use ~/work/storefront').click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(NEW, expect.objectContaining({ added: true }))
+})
+
 it('with nothing found, the project page offers the folder picker', async () => {
   const { store, picker, open } = storeWith(null)
   mount(store, <WorkspacesSection focus={OLD} />)

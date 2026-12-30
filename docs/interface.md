@@ -738,7 +738,8 @@ conversation history all remain in the same sidebar column.
 **State belongs to the row.** A running conversation names its activity on hover — Planning, Editing, Testing,
 Running or Thinking — and shows a spinner. Needs you and
 an error take priority over the spinner; branch, worktree and pin facts stay on hover. A conversation waiting for an approval,
-a held queue or an answer says **Needs you** beside its own title. Neither state
+a held queue or an answer carries the **Needs you** mark beside its own title;
+on hover it says whether your approval or your answer is waited for. Neither state
 moves it into a separate band. A running conversation that has been quiet
 shows a still clock. Its hover says how long it has had no activity and that
 it may still be working. A request waiting for you comes first, followed by
@@ -821,7 +822,17 @@ Clones with the same remote and linked worktrees share one project. A checkout
 you opened leads; among several, the one worked in first keeps the name.
 Each conversation's branch still says where it ran. Runtimes that report no git
 join the project another session placed their folder in. The current project
-stays open; the rest fold under **Other projects**.
+stays open; the rest fold under **Other projects**, except one where a
+conversation or a Team waits for you: it stands with the current one, and so
+does the one you came from, until you change project again. While the pointer is
+over the list, or the keyboard in that project, it does not come up, and
+**Other projects** carries the **Needs you** mark instead. A project you folded,
+and **Chats** while folded, carry that mark too.
+A project you added with **Open Folder** stays in the list with or without
+conversations until **Remove project…**. One that is known only by its
+conversations, or by a chat or a Team opened in it, leaves with the last of them. The number on **Other projects** is
+how many projects are in it. An added one without conversations does not count
+toward the two that are always shown while others have work in them.
 A project held only by chats that changed agents, with no saved folder naming it
 and no Team row, is under **Other projects** however few projects there are, and
 does not count toward the two that are always shown. That is where **Remove
@@ -1470,7 +1481,8 @@ working; the question says how many, and Remove project waits for them.
 A chat that changed agents cannot be archived yet. **Remove project…** goes past
 it: the question says how many such chats stay and where (**Other projects**,
 **Pinned** for a pinned one, search for one whose folder is gone). Remove forgets
-every saved folder that names the project and takes its pin off. The files and
+every saved folder that names the project, its Approvals choice (the question says
+so where there is one) and its pin. The files and
 those chats stay as they are.
 
 A worktree removed by hand (History › Worktrees › Remove, or git itself)
@@ -3647,8 +3659,10 @@ shells use 8px padding and a 12px left inset. Labelled actions keep enough
 width for their text. The Notice board shows all three hosts; the existing composer,
 sidebar, strip and Inbox hosts retain their presentation until their migration.
 
-Runtime information belongs quietly in the Inbox. The bell shows an unread
-dot. One row per kind and content keeps a count and the latest time; reading
+The bell shows how many things need you, the number the desk counts. With none, a
+dot says that something is unread.
+
+Runtime information belongs quietly in the Inbox. One row per kind and content keeps a count and the latest time; reading
 or clearing unchanged content prevents another unread notification, including
 after a restart. The host retains startup information before a window connects.
 Configuration warnings keep the runtime's summary, settings and file as separate

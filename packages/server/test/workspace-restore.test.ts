@@ -11,14 +11,14 @@ import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
-async function desk(t: TestContext) {
+async function desk(t: TestContext, picked?: () => string) {
   const dir = await realpath(tempDir('hd-workspace-restore-'))
   const state = new StateStore(join(dir, 'state.json'))
   const kernel = new ExtensionKernel()
   const scopes: Parameters<ExtensionKernel['setWorkspace']>[0][] = []
   const setWorkspace = kernel.setWorkspace.bind(kernel)
   kernel.setWorkspace = scope => { scopes.push(scope); setWorkspace(scope) }
-  const host = new Host({ state, logger: silent, extensions: kernel, catalogRefreshMs: 0 })
+  const host = new Host({ state, logger: silent, extensions: kernel, catalogRefreshMs: 0, ...(picked ? { pickDirectory: async () => picked() } : {}) })
   const runtime = new FakeRuntime()
   host.register(runtime)
   t.after(async () => { await host.dispose(); await kernel.dispose() })
@@ -64,6 +64,24 @@ test('restoring the window leaves a removed project out of recents until it is o
   await d.restore(folder)
   assert.deepEqual(await d.recent(), [project, other])
   assert.equal(d.scope()?.real, project)
+})
+
+test('only a folder the person added says so, until they remove it', async t => {
+  let choice = ''
+  const d = await desk(t, () => choice)
+  const [site, notes, chat] = [await d.makeFolder('site'), await d.makeFolder('notes'), await d.makeFolder('chat')]
+  const added = async () => (await d.host.call('workspace/recent', {})).filter(entry => entry.added).map(entry => entry.path).sort()
+  const add = { path: site, added: true as const }
+  await d.host.call('workspace/open', parseClientMessage({ id: 1, method: 'workspace/open', params: add }).params as typeof add)
+  choice = notes
+  await d.host.call('workspace/pick', {})
+  // As the window opens a chat's folder, and comes back to a project it has.
+  await d.open(chat)
+  await d.open(site)
+  assert.deepEqual(await added(), [notes, site])
+  await d.host.call('workspace/forget', { path: site })
+  await d.open(site)
+  assert.deepEqual(await added(), [notes])
 })
 
 test('restoring a removed project is silent even if its directory is gone', async t => {

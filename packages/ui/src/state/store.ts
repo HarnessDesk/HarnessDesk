@@ -22,7 +22,7 @@ import { draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApproval
 import { isGitNotInstalled } from '../lib/git-view'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
-import { browserProfileSession, sameWorkspaceFolderIdentity, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, leftToChoose, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
+import { asksQuestion, browserProfileSession, sameWorkspaceFolderIdentity, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, leftToChoose, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
 import { createAssistantsState } from './assistants'
 import { createPhoneState } from './phone'
@@ -259,7 +259,7 @@ import {
 } from '../editor'
 import { readColumnWidths } from '../lib/git-columns'
 import { readSystemNotifications } from '../lib/system-notifications'
-import { indexedSessionLabel, indexedSessionMatches, sessionLabel, shortLabel } from '../lib/sessions'
+import { indexedSessionLabel, indexedSessionMatches, labelInWindow, sessionLabel, shortLabel } from '../lib/sessions'
 import { laterSaid, runsCounted } from '../lib/runs-unseen'
 import { asSentence, countOf, namesOfArchived, wentWithPackages, type Archived } from '../lib/archived'
 import { seatLabelsOf } from '../lib/seat-names'
@@ -516,7 +516,7 @@ interface EarlyTerminalOutput {
 
 /**
  * What opening a folder is held to: only the folder a person was shown, and, with `listed`, only one that is still a
- * project. With `atWork` its work comes up, and not a page left open over it.
+ * project. With `atWork` its work comes up, and not a page left open over it. `added` is the person adding a project.
  */
 interface ProjectOpening {
   readonly expectedFolder?: WorkspaceFolderBinding | undefined
@@ -524,6 +524,7 @@ interface ProjectOpening {
   readonly atWork?: true
   /** A person's own choice of this folder, which the host takes as their word that it is the project. */
   readonly chosen?: true
+  readonly added?: true
 }
 
 interface WorkspaceDraft {
@@ -3674,7 +3675,7 @@ export class AppStore {
 
   /** Adds the folder a person was asked about, and goes there: an assistant opened HarnessDesk on it. */
   goToAddedProject(folder: WorkspaceFolderBinding): Promise<boolean> {
-    return this.openWorkspace(folder.path, { atWork: true, expectedFolder: folder })
+    return this.openWorkspace(folder.path, { atWork: true, expectedFolder: folder, added: true })
   }
 
   /**
@@ -13485,13 +13486,13 @@ export class AppStore {
   }
 
   /** Apply the folder and requested conversation together, before restoring anything else. */
-  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, chosen, atWork, contextPicker, keepPage }: ProjectOpening & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
+  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, chosen, atWork, added, contextPicker, keepPage }: ProjectOpening & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
     // Overlapping host mutations can finish in either order, even when their
     // renderer replies are discarded. Reassert the final choice once quiet.
     if (this.#workspaceOpensPending > 0) this.#workspaceReconcileNeeded = true
     this.#workspaceOpensPending += 1
     try {
-      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}), ...(chosen ? { chosen } : {}) })
+      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}), ...(chosen ? { chosen } : {}), ...(added ? { added } : {}) })
       if (!current()) {
         this.#workspaceReconcileNeeded = true
         return null
@@ -14998,9 +14999,8 @@ export class AppStore {
         if (event.resolution.outcome === 'expired' && !event.resolution.besideDecline) {
           const pending = this.#snapshot.approvals.find(entry => entry.key === key && entry.approval.id === event.approvalId)?.approval
           const title = pending?.type === 'permission' && pending.networkAccess
-            ? `Expired · Access ${networkDestination(pending.networkAccess)}` : 'Approval expired'
-          const from = this.#snapshot.sessions.get(key)
-          const name = sessionLabel(from?.title, from?.preview, 'Conversation')
+            ? `Expired · Access ${networkDestination(pending.networkAccess)}` : pending && asksQuestion(pending) ? 'Question expired' : 'Approval expired'
+          const name = labelInWindow(this.#snapshot, runtime, event.sessionId) ?? 'Conversation'
           const at = Date.now()
           this.#whenInboxReady(() => this.keep({
             id: `expired:${token}`, title, body: APPROVAL_EXPIRED, at, tone: 'warning',

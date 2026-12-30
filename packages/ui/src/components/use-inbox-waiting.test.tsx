@@ -23,6 +23,14 @@ describe('inboxWaiting', () => {
     expect(open.chat).toHaveBeenCalledWith('codex', 's1')
   })
 
+  it('calls a chat what this window calls it, not what the desk sends to every device', () => {
+    const at = 1, rows = inboxWaiting({ version: 1, needsYou: 2, items: [
+      { id: 'chat:codex:s', kind: 'chat', title: 'PATCH … route', at, needsYou: true, target: 'codex:s' },
+      { id: 'chat:codex:far', kind: 'chat', title: 'Read … again', at, needsYou: true, target: 'codex:far' },
+    ] }, { lead: vi.fn(), team: vi.fn(), chat: vi.fn() }, (runtime, session) => runtime === 'codex' && session === 's' ? 'PATCH /notes/:id route' : undefined)
+    expect(rows.map(row => row.title)).toEqual(['PATCH /notes/:id route', 'Read … again'])
+  })
+
   it('shows the words the host says a chat or a Team waits for', () => {
     const at = 1, rows = inboxWaiting({ version: 1, needsYou: 2, items: [
       { id: 'chat:codex:s', kind: 'chat', title: 'Read the README', detail: 'Waits for your approval', at, needsYou: true, target: 'codex:s' },
@@ -101,6 +109,36 @@ describe('useLeadInbox after an answer', () => {
       act(() => root.unmount())
       vi.useRealTimers()
     }
+  })
+
+  it('reads again when queued work or a failed turn changes, not half a minute later', async () => {
+    const { act } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { StoreProvider } = await import('../state/context')
+    const { emptySnapshot } = await import('../state/store')
+    const { useLeadInbox } = await import('./use-inbox-waiting')
+    vi.useFakeTimers()
+    const key = sessionKey('codex', 's'), session = (status: string) => ({ id: 's', runtime: 'codex', status: { type: 'idle' }, turns: [{ id: 't', status, items: [] }] })
+    let snapshot = { ...emptySnapshot(), status: 'open', sessions: new Map([[key, session('completed')]]) } as unknown as AppSnapshot, reads = 0
+    const listeners = new Set<() => void>()
+    const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }, getSnapshot: () => snapshot,
+      transport: { request: async () => { reads += 1; return { version: 1, needsYou: 0, items: [] } } } } as never
+    const Probe = () => { useLeadInbox(); return null }
+    const root = createRoot(document.createElement('div'))
+    const after = async (next: object): Promise<number> => {
+      const before = reads
+      act(() => { snapshot = { ...snapshot, ...next }; for (const listener of listeners) listener() })
+      await act(async () => { vi.advanceTimersByTime(500) })
+      return reads - before
+    }
+    act(() => root.render(<StoreProvider store={store}><Probe /></StoreProvider>))
+    await act(async () => { vi.advanceTimersByTime(500) })
+    expect(await after({ queues: new Map([[key, { status: 'paused', messages: [] }]]) })).toBe(1)
+    expect(await after({ sessions: new Map([[key, session('failed')]]) })).toBe(1)
+    // The same failure again, as while another chat writes, asks nothing.
+    expect(await after({ sessions: new Map([[key, session('failed')]]) })).toBe(0)
+    act(() => root.unmount())
+    vi.useRealTimers()
   })
 
   it('#2105: reads the inbox again when what became of a question changes, so an answered question leaves the bell at once', async () => {

@@ -833,7 +833,7 @@ when the conversation is so new that its worktree is not on record yet.
 Only one conversation speaks for a worktree while the one it was made for is
 listed, or every reviewer would be kept too.
 
-A project leaves the list with its last conversation. **Undo** brings the
+A project the person did not add leaves the list with its last conversation. **Undo** brings the
 conversation back, and the project with it, and it could return folded or under a
 closed **Other projects**: a third project folds the far ones away again. Undo
 promises the person what they had on screen, so it opens what holds the
@@ -841,6 +841,67 @@ conversation, once; folding it afterwards holds.
 
 **The rule:** nothing is hidden while there is room for it, and work in a
 worktree only when it is known to be done.
+
+---
+
+## A fold never hides what waits for the person — 2026-12-29
+
+**Other projects** folds every project but the open one, so that the list is
+about the work in front of the person. It folded the ones with a question or an
+approval in them as well, and said nothing: three agents waited, one was in the
+list, and the row read "Other projects 2". An agent that waits is work in front
+of the person, wherever it runs.
+
+- A project where a conversation or a Team waits stands beside the open one, as
+  a pinned one does. What waits is
+  what the rows already mark **Needs you**; a failed turn or an unread reply
+  folds as before.
+- It stays until the person changes project again, and so does the one they came
+  from. Folding it with the answer took it from under their eyes, made it come
+  and go with every request, and stepping into it folded away the project they
+  had been in.
+- It does not come up while the keyboard is in it: a name being typed there would
+  be lost.
+- It comes into view when the pointer leaves the list, by the rule above. Until
+  then the folded row has the mark, beside its count.
+- A long project fills the list, and what came up would stand below its edge. The
+  long one gives back as many of the rows it was lent as that takes, once. Rows
+  opened with **Show more** are the person's and stay.
+- A project the person folded, and **Chats**, stay folded and carry the mark. A
+  fold made by hand is theirs.
+- A conversation in Pinned is in sight there and brings no project with it.
+
+Rejected: showing only the waiting rows under a closed **Other projects**. They
+would stand there without their project, under a fold that says it is closed.
+
+With one project, or nothing waiting, the list is what it was.
+
+---
+
+## A project stays until it is removed — 2026-12-29
+
+A project's row came from its conversations, and the open folder had one besides.
+Ten folders opened one after the other left one row, the last, and the number on
+**Other projects** counted only projects with conversations. A person who uses
+**Open Folder** has added a project, and **Remove project…** is how it goes.
+
+- A folder the person added has a row until it is removed, under **Other
+  projects** like the rest. The desk remembers the fifty opened last. This
+  changes *A project leaves the list with its last conversation* above: that is
+  now so only where the person did not add it.
+- The desk saves a folder for other reasons too: a chat opened in it, a Team
+  started in it. Those are not added, so the saved list alone would show
+  projects nobody chose. The host keeps the difference (`added`), from the
+  folder dialog, the folder list and an assistant's request the person agreed to.
+  A folder added before this has the mark once it is opened that way again.
+- An added project without conversations or a Team folds no other away. It is
+  shown beside the open one only while there are two projects in all.
+- Two added folders of one repository are one project, as they are once it has
+  conversations.
+- The disk is asked which added folders are still there. One that is gone is no
+  project: it is counted in "3 folders are gone", where it can be forgotten.
+- Not listed for this: a worktree, which is a checkout of a project; and a folder saved before the desk measured what it opens, which
+  can be another name of a project that is there. Opening it once lists it.
 
 ---
 
@@ -8210,6 +8271,8 @@ The desktop's bell listed the notices it kept in preferences, and the phone buil
 
 - **The host counts, the surfaces draw.** The count includes the work past the desk summary's cap (`needsYouMore`), so a surface never recounts the list. Rejected: each surface counting the same rows (that is how the two drifted).
 - **Needs-you is read from stages the host already sets.** The Lead's window `stage` and the desk summary's needs-you work, never re-derived from cards or prose; a stopped or failed state reaches the inbox only through the stage the host gives it.
+- **A question is not an approval (2026-12-29).** A chat waits for the same reason with either (`worker-approval`), and its row said "Waits for your approval" over a question. The host says "Waits for your answer" when everything the chat waits with is a question; with a request beside it, it is an approval.
+- **A window calls a chat by its own name (2026-12-29).** The titles in this read go to a phone and a browser too, so anything that looks like a path is taken out: "PATCH /notes/:id route" came to the desktop's Inbox as "PATCH … route". The window that has the chat uses the name its sidebar shows. What leaves the computer is unchanged.
 - **A notice is kept to read, not counted.** It never adds to `needsYou`, and a notice about work already listed is not listed twice.
 - **The Lead's row counts what it waits on.** Three approvals are three, by the same rule as the Lead's header word (`leadPersonNeeds`), so the header and the bell show one number. When the desk waits on more than the Lead does, a waiting Team say, the header shows the desk's number. Rejected: the bell counting rows (one row for three approvals read "1 needs you" beside a header that said 3).
 - **An open question holds the Lead's chats.** While the newest question waits for an answer, ordinary `lead/chat/start` and `lead/chat/send` hold work if the person has said nothing new, including when they repeat the request the question was asked about. The question itself remains open if the person writes about something else, even though that new request releases the chat-start hold. Automatic, scheduled and reminder messages do not release it. `leadRepeatsRequest` compares bounded, whole tokens and clauses; recognized identifier, numeric, flag and path forms, timing words, action words and clause-local negation are retained. A negative directive and a separate affirmative clause can reorder when neither carries sequence words; two affirmative actions retain their order. It recognizes the configured Lead name as an address and a small set of request wrappers and tested Chinese formulations, but does not use substring containment, arbitrary word insertion or removal, unrestricted word movement, or character edit distance. These conservative rules can classify some reworded repeats as new, releasing the work hold; they do not prove intent. Typed words answer an option only when the whole message folds to its label and does not repeat the request. A tap naming its question remains an explicit answer; answer receipts, expiry and replacement keep their existing rules.

@@ -477,9 +477,9 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
             return
           }
         }
-        // Only the window's own press is the person's word that a folder is the project.
+        // Only the window's own press is the person's word that a folder is the project, or that they add it as one.
         if (parsed.method === 'workspace/open') {
-          const { chosen: _mark, ...plain } = request as HostParams<'workspace/open'>
+          const { chosen: _mark, added: _added, ...plain } = request as HostParams<'workspace/open'>
           request = plain
         }
         try {

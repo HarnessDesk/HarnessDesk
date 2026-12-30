@@ -2645,8 +2645,9 @@ last time; actions name their destination.
 
 `packages/ui/src/design/patterns/Notices.tsx`
 
-The bell and the inbox behind it. The bell carries the unread count in its
-own tint; the wide menu keeps complete message facts and their actions.
+The bell and the inbox behind it. The bell draws how many things need the
+person, in the colour every waiting row has, and a dot for what is only
+unread; the wide menu keeps complete message facts and their actions.
 
 ### `FAILURE_TOAST_MS`
 

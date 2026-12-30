@@ -1,4 +1,4 @@
-import { labelMatches, sessionLabel, sessionOpening, type Session } from '@harnessdesk/protocol'
+import { labelMatches, sessionKey, sessionLabel, sessionOpening, type ConversationLineage, type Session, type SessionKey, type SessionSummary } from '@harnessdesk/protocol'
 
 export { firstAsk, repeatedLabelNumbers, sessionLabel, sessionOpening } from '@harnessdesk/protocol'
 
@@ -25,6 +25,27 @@ export const indexedSessionMatches = (
   live: Pick<Session, 'title' | 'preview'> | undefined,
   needle: string,
 ): boolean => labelMatches(indexed.title ?? live?.title, live?.preview ?? indexed.preview, needle)
+
+/**
+ * What this window calls a conversation, open in it or not; undefined for one it does not know, or that has no words
+ * yet. One that changed agents has a part per agent, and goes by its row's name in the list: its first part's.
+ */
+export const labelInWindow = (
+  { history, historyIdentity, sessions, conversationLineages }: {
+    readonly history: readonly SessionSummary[]
+    readonly historyIdentity: readonly SessionSummary[]
+    readonly sessions: ReadonlyMap<SessionKey, Session>
+    readonly conversationLineages: ReadonlyMap<SessionKey, ConversationLineage>
+  },
+  runtime: string,
+  id: string,
+): string | undefined => {
+  const first = conversationLineages.get(sessionKey(runtime, id))?.segments[0] ?? { runtime, sessionId: id }
+  const live = sessions.get(sessionKey(first.runtime, first.sessionId))
+  const matches = (row: SessionSummary): boolean => row.runtime === first.runtime && row.id === first.sessionId
+  const row = history.find(matches) ?? historyIdentity.find(matches) ?? live
+  return row && (indexedSessionLabel(row, live, '') || undefined)
+}
 
 /** Where the agents and the host cut a conversation's first ask for its preview. */
 export const OPENING_CAP = 120

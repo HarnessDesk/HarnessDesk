@@ -195,13 +195,14 @@ const door = async (t: TestContext, chat: Chat, policy?: Parameters<typeof openC
   return peer
 }
 
-test('from the command line the mark does nothing, and the picker is not reachable', async t => {
+test('from the command line the marks do nothing, and the picker is not reachable', async t => {
   const chat = await replacedChat(t)
   const peer = await door(t, chat)
   await peer.hello()
   await chat.replace()
-  const answer = await peer.call('workspace/open', { path: chat.path, chosen: true })
+  const answer = await peer.call('workspace/open', { path: chat.path, chosen: true, added: true })
   assert.equal(answer.ok, true, JSON.stringify(answer.error))
+  assert.deepEqual((await chat.host.call('workspace/recent', {})).filter(entry => entry.added), [], 'only the person adds a project')
   assert.equal((await peer.call('workspace/pick', {})).error.code, 'notOnClientSurface')
   await assert.rejects(chat.say('after'), CHANGED)
 })

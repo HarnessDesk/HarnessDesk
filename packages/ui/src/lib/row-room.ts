@@ -34,15 +34,19 @@ export const shareRows = (lists: readonly FoldedList[], spare: number): Readonly
  * full before anything is hidden.
  *
  * Rows are given while there is room and taken back only when the column itself
- * gets shorter: opening one list must not shuffle another. While the pointer
+ * gets shorter, or when another list comes up on its own (`came`, the names of
+ * those that have, told apart by NUL: one can come as another goes): opening one
+ * list must not shuffle another. While the pointer
  * holds the list nothing is given or taken, for the same reason its order
  * stands still. Where nothing can be measured, every list keeps its own few.
  */
-export const useRowRoom = (tree: RefObject<HTMLElement | null>, held: boolean) => {
+export const useRowRoom = (tree: RefObject<HTMLElement | null>, held: boolean, came: string) => {
   const [extra, setExtra] = useState<ReadonlyMap<string, number>>(() => new Map())
   const lists = useRef<readonly FoldedList[]>([])
   /** The height the rows given so far were given for. */
   const fitted = useRef(0)
+  /** The lists that had come up when the column was last measured. */
+  const seen = useRef('')
   const measure = useCallback(() => {
     if (!lists.current.some((list) => list.hidden > 1 || list.extra > 0)) return
     const body = tree.current?.closest<HTMLElement>('[data-region="sidebar-content"]')
@@ -52,10 +56,15 @@ export const useRowRoom = (tree: RefObject<HTMLElement | null>, held: boolean) =
     const used = last.getBoundingClientRect().bottom - body.getBoundingClientRect().top + body.scrollTop
     const free = height - used - (Number.parseFloat(getComputedStyle(body).paddingBottom) || 0)
     const pitch = FRAME.rail.rowPitch
+    const before = seen.current.split('\0'), joined = came !== '' && came.split('\0').some((name) => !before.includes(name))
+    seen.current = came
     let rows = 0
     if (free >= 0) {
       fitted.current = height
       rows = Math.floor(free / pitch)
+    } else if (joined) {
+      // What came up has to be seen, so the rows given go back to it, once.
+      rows = -Math.ceil(-free / pitch)
     } else if (height < fitted.current) {
       const lost = fitted.current - height
       // Only what the shorter column lost: rows below that were already out of sight were opened by the person.
@@ -65,7 +74,7 @@ export const useRowRoom = (tree: RefObject<HTMLElement | null>, held: boolean) =
     if (rows === 0) return
     const next = shareRows(lists.current, rows)
     setExtra((current) => lists.current.every(({ id }) => (current.get(id) ?? 0) === next.get(id)) ? current : new Map([...current, ...next]))
-  }, [tree])
+  }, [came, tree])
   useLayoutEffect(() => { if (!held) measure() })
   useEffect(() => {
     const body = tree.current?.closest<HTMLElement>('[data-region="sidebar-content"]')

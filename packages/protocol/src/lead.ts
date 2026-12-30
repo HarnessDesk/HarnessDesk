@@ -1262,7 +1262,7 @@ export interface LeadDeskItem {
   /** For a Team: when its work last changed, its own edits or any card's. */
   readonly updatedAt: number
   readonly kind: 'chat' | 'team'
-  /** Why a Team that needs its person waits, in one scrubbed sentence; untrusted, drawn as plain text. */
+  /** Why it waits, where the reason alone would not say it: a Team's one scrubbed sentence, or that a chat waits with a question. Untrusted, drawn as plain text. */
   readonly detail?: string
 }
 export interface LeadDeskSummary {

@@ -604,6 +604,23 @@ button.inboxTitle:focus-visible {
   background: var(--hd-primary);
 }
 
+/* How many need the person: on the bell's shoulder, so the button keeps its size. More digits grow over the bell, not over its neighbour. */
+.bellNeeds {
+  position: absolute;
+  right: calc(-1 * var(--hd-space-2));
+  bottom: 50%;
+  min-width: var(--hd-space-4);
+  padding-inline: var(--hd-space-1);
+  border-radius: var(--hd-radius-full);
+  background: var(--hd-warning);
+  color: var(--hd-warning-foreground);
+  font-size: var(--hd-text-xs);
+  line-height: var(--hd-space-4);
+  font-weight: var(--hd-weight-medium);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
 .inboxActions {
   position: relative;
   z-index: 1;

@@ -508,8 +508,15 @@ it('says what removing a project does with its files, and nothing of worktrees w
   await act(async () => row('Remove project').click())
   expect(document.querySelector('[aria-label="Remove project"]')?.textContent).toContain('The folder leaves this list. Its files stay.')
   expect(document.body.textContent).not.toContain('worktrees')
+  expect(document.body.textContent).not.toContain('Approvals')
 })
 
+it('says that removing a project forgets its Approvals choice, where it has one', async () => {
+  const saved = { path: '/projects/alpha', name: 'alpha', lastOpenedAt: 1 } as AppSnapshot['workspaces'][number]
+  mount([], group('/projects/alpha', 'alpha'), { workspaces: [saved], approvalsAllowFolders: new Set(['/projects/alpha']) })
+  await act(async () => row('Remove project').click())
+  expect(document.querySelector('[aria-label="Remove project"]')?.textContent).toContain('The folder leaves this list. Its files stay. Its Approvals choice goes too.')
+})
 
 it.each([
   { action: 'Archive', partial: false },

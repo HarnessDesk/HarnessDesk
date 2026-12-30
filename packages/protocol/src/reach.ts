@@ -14,7 +14,7 @@
  * things it never named. The folder it runs in, a file change and a file tool are still placed.
  */
 
-import type { Approval } from './approval.js'
+import { asksQuestion, type Approval } from './approval.js'
 import type { AgentItem } from './items.js'
 
 export interface ReachGround {
@@ -464,7 +464,7 @@ const FILE_KEYS = ['file_path', 'filePath', 'notebook_path', 'target_file', 'pat
  * where a file or fetch tool's own arguments are.
  */
 export const approvalReach = (approval: Approval, ground: ReachGround, item?: AgentItem | null): Reach => {
-  if (approval.type === 'userInput' || approval.type === 'elicitation') return NOTHING
+  if (asksQuestion(approval)) return NOTHING
   // The desk's own questions name what they are about in their own words. A tool server's arguments are its own: a
   // command in them runs wherever the server does, and a link is only something it was handed.
   if (approval.type === 'permission' && (approval.gateway || approval.browser || approval.networkAccess ||
