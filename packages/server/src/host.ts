@@ -14783,6 +14783,12 @@ export class Host {
     }
     let again = false
     const asked = new Map<string, ConfigOption>()
+    const place = (optionId: string, value: OptionValue): void => {
+      placed.set(optionId, value)
+      // A permission that only came with the model is held to what was put back as well as one the agent brought.
+      const option = marked(optionId)
+      if (option && isPermission(optionId, option) && !isModel(optionId) && !brought.some(one => one.id === optionId)) brought.push(option)
+    }
     try {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
@@ -14806,7 +14812,7 @@ export class Host {
           hold(optionId, value, kept(optionId, value), false, `This conversation was on ${kept(optionId, value) ?? named(option, value)} and ${agent} brought it back on ${named(from, from.currentValue)}.${option.currentValue === from.currentValue ? '' : ` It is on ${named(option, option.currentValue)} now.`}`)
           continue
         }
-        if (option?.currentValue === value) { placed.set(optionId, value as OptionValue); continue }
+        if (option?.currentValue === value) { place(optionId, value as OptionValue); continue }
         const refusal = seatApprovalsRefusal(optionId, value as OptionValue, standing) ??
           (option ? refuseOptionValue(option, value as OptionValue) : 'The control is no longer available.')
         if (refusal) {
@@ -14863,7 +14869,7 @@ export class Host {
           // whether the pick was in the file or in memory.
           const stands = marked(optionId)
           if (permission && (!stands || looser(stands, value as OptionValue))) { keptPermission = true; throw new Error('It stayed as it was.') }
-          placed.set(optionId, value as OptionValue)
+          place(optionId, value as OptionValue)
         } catch (error) {
           // An agent that now declares a control under the host's Approvals id
           // refuses the remembered choice (the adapter never writes it there):

@@ -730,11 +730,15 @@ test('while the desk stays open, a chat whose model never had a permission goes 
 
 /** A chat of the desk's own on a model that asks less a while after it is set, where the person put asking back, started again. */
 const lateChat = async (t: TestContext, model: 'late' | 'latestuck') => {
+  const first = await askedLate(t, model)
+  return { first, ...await restarted(t, first, {}) }
+}
+const askedLate = async (t: TestContext, model: 'late' | 'latestuck') => {
   const first = await ownChat(t, model)
   await until(() => first.chat.values['approvals'] === 'never')
   first.chat.values['approvals'] = 'some'
   await first.send('Go on')
-  return { first, ...await restarted(t, first, {}) }
+  return first
 }
 
 test('a model of the desk’s own that asks less a while after it is set again is put back to asking before the first message', async t => {
@@ -864,6 +868,26 @@ test('a chat that was on another name of a model goes on without a question wher
     await second.send()
     assert.deepEqual(second.chat.sentOn, ['other some'])
   }
+})
+
+for (const eager of ['takes', true] as const) test(`a permission that comes with the model of the chat is held to what was put back too, whatever its effort does then${eager === true ? ', and where it will not go back it is said' : ''}`, async t => {
+  const first = await ownChat(t, 'plain')
+  first.agent.first = true
+  await first.choose('effort', 'xhigh')
+  await first.send('Go on')
+  // The model it comes back on has no permission.
+  const second = await restarted(t, first, { model: 'bare' }, { eager, first: true })
+  if (eager === true) await assert.rejects(second.send(), /^Error: This conversation was on Agent decides and is on Never ask now\. Choose another, or send again to go on as it is\.$/)
+  else await second.send()
+  assert.deepEqual(second.chat.sentOn, eager === true ? [] : ['plain some'])
+})
+
+test('a permission that comes with the model of the chat is put back too when the model turns asking off a while later', async t => {
+  const first = await askedLate(t, 'late')
+  const second = await restarted(t, first, { model: 'bare' })
+  await until(() => second.chat.asked.includes('approvals=some'))
+  await second.send()
+  assert.deepEqual(second.chat.sentOn, ['late some'])
 })
 
 /** The desk stays open; the chat's handle goes, and its agent brings the chat back on `back`. */
