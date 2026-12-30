@@ -980,9 +980,10 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
     return { line: one.line.length > most ? `${one.line.slice(0, most - 1)}…` : one.line, whole: one.whole && !cut && value.trim() !== '' }
   }), ...facts.filter(isLeftOut).map(({ label, value }) => ({ line: `${label}: ${value}`, whole: false }))]
   // A command among the facts is a command like any other: screened for secrets, and all of it on the card.
-  const commands = facts.filter(fact => fact.label === 'Command').map(fact => {
-    const view = commandToApprove(fact.value, cwd, home, hasSecret)
-    return { line: shownCommand(view), whole: view.whole && fact.full === undefined }
+  // One the desk's card cuts is read past the cut too, and shown as far as there.
+  const commands = facts.filter(fact => fact.label === 'Command').map(({ value, full }) => {
+    const cut = full !== undefined && value.endsWith('…'), view = commandToApprove(cut ? full.slice(0, CUT_READ) : value, cwd, home, hasSecret), line = shownCommand(view)
+    return { line: cut && line.length > value.length ? `${line.slice(0, value.length - 1)}…` : line, whole: view.whole && full === undefined }
   })
   const all = [...said, ...commands, ...(approval.options.some(option => option.intent === 'approve' && option.lasts === 'turn') ? [{ line: 'Until this turn ends', whole: true }] : [])]
   // One word is what kind of request it is ("Read"), and nothing of what.

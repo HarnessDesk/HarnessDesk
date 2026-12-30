@@ -319,6 +319,15 @@ test('a secret under a name is hidden in a tool’s command, and in a value with
     assert.doesNotMatch(one.turn.command, /kite|blue/, name)
   }
   onCard(tool([{ label: 'Command', value: '[ -f a.ts ] && npm test' }]), 'a command that begins like a list')
+  // One the desk's card cuts is read past the cut first, and shown as far as there.
+  const long = (text: string) => tool([{ label: 'Command', value: `${text.slice(0, 500)}…`, full: text }]), key = `ghp_${'aB3dE5fG7h'.repeat(4).slice(0, 36)}`
+  for (const text of [`${'echo word '.repeat(49)}${key} ${'word '.repeat(60)}`, `${'echo word '.repeat(48)}TOKEN=kite-blue-orbit-${'moon-'.repeat(40)}`]) {
+    atDesk(long(text), text)
+    assert.doesNotMatch(long(text).turn.command, /ghp_|aB3d|kite/, text)
+  }
+  const plain = long('echo word '.repeat(300))
+  atDesk(plain, 'a long command')
+  assert.deepEqual(said(plain), ['tracker__save_issue', `${'echo word '.repeat(50)}…`, '(cut short: review it on the desk)'])
   // Prose, and words a program has of them, name none.
   for (const value of ['Fix the cookies\nThe banner stays: it is asked for', 'pin: true\ncookies: null\nNext']) onCard(tool([{ label: 'Body', value }]), value)
 })

@@ -1845,8 +1845,10 @@ test('an agent that writes that it left out a part of an input has not said it',
     { toolCallId: 'tc-omitted-8', title: 'Escalate to run it', kind: 'execute', rawInput: { command: 'npm test', env: omitted } }, { toolCallId: 'tc-omitted-9', title: 'Bash', kind: 'execute', rawInput: { env: omitted } },
     { ...edit, rawInput: { file_path: 'a.ts', old_string: 'a', new_string: 'b', note: omitted } }, { ...edit, toolCallId: 'tc-omitted-11', rawInput: { file_path: 'a.ts', content: omitted } }, { ...edit, toolCallId: 'tc-omitted-12', rawInput: { file_path: 'a.ts', edits: [{ old_string: 'a', new_string: omitted }] } },
     { ...edit, toolCallId: 'tc-omitted-13', rawInput: { file_path: 'a.ts', old_string: 'a', new_string: "say('[output truncated]')" } }, { ...edit, toolCallId: 'tc-omitted-14', content: [{ type: 'content', content: { type: 'text', text: omitted } }], rawInput: { file_path: 'a.ts' } },
+    // The mark is all there is of the command, or stands in the reason.
+    { toolCallId: 'tc-omitted-15', title: 'Run a command', kind: 'execute', rawInput: { command: '[Payload omitted due to length]' } }, { toolCallId: 'tc-omitted-16', title: 'Bash', kind: 'execute', content: [{ type: 'content', content: { type: 'text', text: omitted } }], rawInput: { command: 'npm test' } },
   ])
-  assert.deepEqual(more.map(one => one.unsaid), ['input', 'input', 'input', 'command', 'input', 'input', 'input', undefined, 'input'])
+  assert.deepEqual(more.map(one => one.unsaid), ['input', 'input', 'input', 'command', 'input', 'input', 'input', undefined, 'input', 'input', 'input'])
 })
 
 test('a permission that is not only a command carries no line', async () => {
