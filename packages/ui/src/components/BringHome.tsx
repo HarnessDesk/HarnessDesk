@@ -159,7 +159,7 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
 
       {partly && changes && <PartlyInGitFiles className={RHYTHM} changes={changes} />}
 
-      {changes && <IgnoredEntries className={RHYTHM} changes={changes} />}
+      {changes && <IgnoredEntries className={RHYTHM} changes={changes} unread={changes.ignoredUnread} />}
 
       {mainChanges && carried > 0 && (
         <p>

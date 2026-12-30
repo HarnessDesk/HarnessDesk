@@ -82,9 +82,11 @@ export const named = (entries: readonly string[], count: number): string => {
  */
 export const IgnoredEntries = ({
   changes,
+  unread = false,
   className,
 }: {
   changes: WorktreeChanges
+  unread?: boolean | undefined
   className?: string
 }) => {
   if (changes.ignoredCount === 0) return null
@@ -105,6 +107,7 @@ export const IgnoredEntries = ({
             ? <>{named(gone, goneCount)} {one ? 'is' : 'are'} not in git, so nothing can put {one ? 'it' : 'them'} back — copy {one ? 'it' : 'them'} out first if you need {one ? 'it' : 'them'}.{' '}</>
             : <>{named(gone, goneCount)} {one ? 'is' : 'are'} not in git. HarnessDesk could not tell what in {one ? 'it' : 'them'} is only here — copy out first what you need.</>)}
           {rebuildableCount > 0 && <>{named(rebuildable, rebuildableCount)} can be built again, except for files you put there yourself.</>}
+          {unread && <> HarnessDesk could not look through all of these folders, so there may be settings, keys or databases that are not named here.</>}
         </AlertDescription>
       </AlertContent>
     </Alert>

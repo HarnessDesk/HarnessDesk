@@ -3118,7 +3118,8 @@ export interface HostMethods {
   }
   'worktree/changes': {
     params: { readonly path: string; readonly forRemoval?: boolean }
-    result: WorktreeChanges & { readonly stateId?: string; readonly removalBlocked?: string; readonly branch?: string | null }
+    /** `ignoredUnread`: not every folder Git ignores could be looked through for settings, keys and databases. Without `forRemoval` only. */
+    result: WorktreeChanges & { readonly stateId?: string; readonly removalBlocked?: string; readonly branch?: string | null; readonly ignoredUnread?: true }
   }
   /**
    * Send the removal preview's stateId as `expect`. Any changed inventory

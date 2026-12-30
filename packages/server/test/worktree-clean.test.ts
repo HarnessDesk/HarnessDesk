@@ -143,6 +143,35 @@ for (const [what, since] of Object.entries(SINCE)) test(`Bring it back, with ${w
   assert.equal(existsSync(path), false)
 })
 
+test('Bring it back counts every database in an ignored folder, not only the first twenty', async t => {
+  const { path, look, go } = await asked(t)
+  put(path, Object.fromEntries(Array.from({ length: 20 }, (_, at) => [`data/a${at}.sqlite`, 'rows\n'])))
+  const held = await look() as Held & { readonly ignoredUnread?: true }
+  assert.equal(held.ignoredUnread, undefined)
+  put(path, { 'data/z.sqlite': 'mine\n' })
+  await assert.rejects(go(held.stateId), /changed, so nothing moved/)
+  await go((await look() as Held).stateId)
+  assert.equal(existsSync(path), false)
+})
+
+test('Bring it back says that an ignored folder was not looked through, and asks again once it can be', { skip: process.platform === 'win32' }, async t => {
+  const { path, look, go } = await asked(t), shut = join(path, 'data', 'shut'), looked = async () => await look() as Held & { readonly ignoredUnread?: true }
+  put(path, { 'data/shut/app.sqlite': 'rows\n' }); chmodSync(shut, 0)
+  const held = await looked()
+  chmodSync(shut, 0o755)
+  assert.equal(held.ignoredUnread, true)
+  await assert.rejects(go(held.stateId), /changed, so nothing moved/)
+  const again = await looked()
+  assert.equal(again.ignoredUnread, undefined)
+  // More files than it looks through.
+  put(path, Object.fromEntries(Array.from({ length: 5_001 }, (_, at) => [`local/first/${at}`, ''])))
+  put(path, { 'local/second/notes.txt': '' })
+  const many = await looked()
+  assert.equal(many.ignoredUnread, true)
+  await go(many.stateId)
+  assert.equal(existsSync(path), false)
+})
+
 test('Bring it back moves nothing for a press that does not say what was shown', async t => {
   const { repo, path, tree, go } = await asked(t)
   for (const expect of [undefined, '']) {

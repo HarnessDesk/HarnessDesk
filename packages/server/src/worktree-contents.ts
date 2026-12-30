@@ -158,20 +158,22 @@ const keyOf = async (git: CheckoutReader, contents: WorktreeContents, inside: re
  * What the question before a worktree is brought back tells of: its branch and
  * commit, and by name what Git ignores there, with the settings, keys and
  * databases in those folders. What is in a file does not count, since it was
- * said that the file goes. `id` stands for all of it.
+ * said that the file goes. `whole` is false where a folder was not looked
+ * into: too many files, or it cannot be read. `id` stands for all of it.
  */
-export interface Shown { readonly branch: string | null; readonly ignored: readonly string[]; readonly id: string }
+export interface Shown { readonly branch: string | null; readonly ignored: readonly string[]; readonly whole: boolean; readonly id: string }
 export const shownAt = (at: Checkout): Promise<Shown> => readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, async git => {
   // The listing compares no file, so no filter has a word in it, and it is quick.
   const [head, commit, listed] = await Promise.all([readFile(join(git.gitDir, 'HEAD'), 'utf8'), git.run(['rev-parse', '--revs-only', 'HEAD']),
     git.run(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'])])
   const entries = listed.split('\0').filter(Boolean)
-  const inside = await worstWithin(git.root, entries.filter(path => path.endsWith('/') && basename(path) !== 'node_modules'), read => read()).catch(() => [])
+  let whole = true
+  const inside = await worstWithin(git.root, entries.filter(path => path.endsWith('/') && basename(path) !== 'node_modules'), read => read(), () => { whole = false })
   // A database in use makes files beside it and takes them away again.
   const ignored = [...new Set([...entries, ...inside].map(path => path.replace(/-(?:wal|shm|journal)$/i, '')))].sort()
     .filter((path, at, all) => !(path.endsWith('/') && all[at + 1]?.startsWith(path)))
   const branch = /^ref: refs\/heads\/(.+)$/m.exec(head)?.[1] ?? null
-  return { branch, ignored, id: createHash('sha256').update(JSON.stringify([branch, commit.trim(), ignored])).digest('hex').slice(0, 32) }
+  return { branch, ignored, whole, id: createHash('sha256').update(JSON.stringify([branch, commit.trim(), ignored, whole])).digest('hex').slice(0, 32) }
 })
 
 /** What Git leaves in an entry whose checkout it did not finish. Anything else came from work in it. */
@@ -360,18 +362,26 @@ const unreported = async (git: CheckoutReader, disk: Disk): Promise<Found & { re
 }
 
 const LOOKED_THROUGH = 5_000, WORST_NAMED = 20
-/** The settings, keys and databases in folders that stay whole anyway. It only names them, so it ends after so many files. */
-const worstWithin = async (root: string, folders: readonly string[], disk: Disk): Promise<readonly string[]> => {
-  const found: string[] = [], left = folders.map(folder => folder.replace(/\/$/, ''))
-  for (let seen = 0; left.length && seen < LOOKED_THROUGH && found.length < WORST_NAMED;) {
-    const folder = left.shift()!, entries = await disk(() => readdir(join(root, folder), { withFileTypes: true }))
+/**
+ * The settings, keys and databases in folders that stay whole anyway. To name them a few are enough, so it ends after
+ * so many. With `missed` it finds all, and says there that a folder was not looked into: one it cannot read, or one after so many files.
+ */
+const worstWithin = async (root: string, folders: readonly string[], disk: Disk, missed?: () => void): Promise<readonly string[]> => {
+  const found: string[] = [], left = folders.map(folder => folder.replace(/\/$/, '')), most = missed ? Infinity : WORST_NAMED
+  for (let seen = 0; left.length && seen < LOOKED_THROUGH && found.length < most;) {
+    const folder = left.shift()!, entries = await disk(() => readdir(join(root, folder), { withFileTypes: true })).catch((error: NodeJS.ErrnoException) => {
+      if (!missed) throw error
+      if (error.code !== 'ENOENT') missed()
+      return []
+    })
     seen += entries.length
     for (const entry of entries) {
       if (entry.isDirectory()) { if (entry.name !== 'node_modules' && entry.name !== '.git') left.push(`${folder}/${entry.name}`) }
       else if (isWorst(entry.name)) found.push(`${folder}/${entry.name}`)
     }
   }
-  return found.sort().slice(0, WORST_NAMED)
+  if (left.length) missed?.()
+  return found.sort().slice(0, most)
 }
 
 /** An entry Git ignores: null when it is the person's own, otherwise what of theirs is inside. */

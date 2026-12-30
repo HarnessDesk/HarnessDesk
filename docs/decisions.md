@@ -2622,7 +2622,9 @@ switched it. Its press now also carries what the dialog said (`shownAt` in
 `worktree-contents.ts`): the branch, its commit, and what Git ignores there, by name.
 Names and not contents, because a file that was named goes whatever is in it by then, and a
 program still at work in the folder would make it ask for ever. In folders Git ignores whole,
-only settings, keys and databases count, except in `node_modules`. After the switch it is
+only settings, keys and databases count, except in `node_modules`: every one of them, though
+the dialog names a few. It looks through 5,000 files, and says so when there are more or a
+folder cannot be read. After the switch it is
 looked at once more, and something new keeps the worktree. A press that carries none of
 this moves nothing, from an older window as well: the desk does not guess what was seen.
 

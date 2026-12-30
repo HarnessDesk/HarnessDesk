@@ -284,6 +284,12 @@ it('names what git ignores there, rather than alluding to the category (#209)', 
   expect(button('Bring it back')).toBeDefined()
 })
 
+it('says that not every ignored folder could be looked through', async () => {
+  await rig({ changes: { ...CLEAN, ignored: ['data/'], ignoredCount: 1, ignoredUnread: true } })
+  expect(document.body.textContent).toContain('could not look through all of these folders')
+  expect(button('Bring it back')?.disabled).toBe(false)
+})
+
 it('names a file Git has only in part, and asks again when another one has come since', async () => {
   const { store, onClose } = await rig({ changes: { ...CLEAN, partlyInGit: { files: ['run.ipynb'], id: 'one' } } })
   expect(document.body.textContent).toContain('Git has run.ipynb, but not all that is in it')

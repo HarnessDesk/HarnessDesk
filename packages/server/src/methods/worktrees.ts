@@ -93,7 +93,7 @@ export const worktreeMethods = {
     }
     // Read first: what comes in between is then in the answer and not in the id, and the press asks again.
     const shown = await worktreeEntryOf(params.path).then(shownAt).catch(() => null)
-    return { ...await ctx.worktrees.changes(params.path, undefined, { toAsk: true }), ...(shown ? { branch: shown.branch, stateId: shown.id } : {}) }
+    return { ...await ctx.worktrees.changes(params.path, undefined, { toAsk: true }), ...(shown ? { branch: shown.branch, stateId: shown.id, ...(shown.whole ? {} : { ignoredUnread: true as const }) } : {}) }
   },
 
   'worktree/remove': async (ctx, params) => {
