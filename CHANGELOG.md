@@ -13,6 +13,7 @@ This beta keeps more of your work and says more plainly what is going on, on the
 
 - **Words you are typing no longer answer a request.** They stay in, or go back to, the message box. On every request 1 is no and 2 is yes, this once; answers that last have no number key. Escape no longer answers a request or ends the turn.
 - **A request on a phone or in a browser says all that Allow will do:** the file it reads, the address it opens, both names of a moved file, the folder a command runs in, and which folders an agent may read or write and for how long. When something is missing or can't be shown, the card says so and you allow it on the computer. **Decline** works from anywhere.
+- **A change you declined no longer counts as made.** The chat's list of changed files leaves it out, and its step says that it was declined.
 - **A request to use a connected tool shows what the tool is given,** such as the title and text of an issue it is to save. What doesn't fit opens on the computer.
 - **Changes on a phone or in a browser show each line of code exactly as it is in the file.** Code that only looks up a token stays readable. Where a key or a folder of your computer is left out, the line says so, and an edit with a hidden part is allowed on the computer.
 - **An edit inside the project is no longer marked High risk** only because the agent asked for it as a permission. Files that run later, such as `package.json` or CI settings, keep the mark.
@@ -36,7 +37,7 @@ This beta keeps more of your work and says more plainly what is going on, on the
 - **Drop, Apply and "Apply and drop" act on the stash you see,** even when an agent has stashed something since.
 - **"Commit and merge" does both from the notice.** It names the files and the branch, and stops when either has changed since.
 - **"Bring it back" says what is in the way,** with the files, before the worktree goes, and takes only what you were shown. Switching away from commits that are on no branch asks for a branch name first.
-- **A project whose folder is another one now says so.** After a disk was replaced or a folder was copied back, it reads **Folder changed**, and **Open again** puts it right.
+- **A project whose folder is another one now says so.** After a disk was replaced or a folder was copied back, it reads **Folder changed**, and **Open again** puts it right. The first message after it can wait up to a minute while the agent ends its earlier session, and says so.
 - **Removing a worktree says what goes with it.** It counts every commit that is on no branch, names staged files and a submodule's own commits, and asks again when something is added. **Prune** keeps a record that still holds such work.
 - **A copy of a chat starts in the project's main folder,** never in another chat's worktree.
 - **A conversation comes back even when its worktree's folder is gone.** The worktree is made again from its branch. When that can't be done, the conversation opens in the main checkout and says why.
