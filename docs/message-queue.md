@@ -48,6 +48,7 @@ real keystrokes and mouse clicks.
 | A message sent **straight out** is refused | Replies queued behind it are held with the agent's reason until you let them go. Replies that were already waiting before it still go, each at its usual time. |
 | A queued send begins but its confirmation is lost | A Lead follow-up leaves the queue. The conversation keeps its words and attachment names so you can check before sending it again. The chat waits for you, and any other queued messages stay held. Your own message goes back into the held queue. |
 | The agent goes down | Held, not dropped. A queue that was held before keeps its own reason |
+| The agent only wakes, in a conversation that rested | Nothing is held: a message whose time came goes once it is up, and so does one let go with **Continue** or **Send now**. If it cannot start, the queue is held with the reason |
 | You **deny** a request **with a reason** | Where the agent can steer, the reason joins the running turn at once. Otherwise it goes next, even if the refusal ended the turn. It goes past a hold while the other replies stay held. A Stop you press before delivery holds the reason too. |
 
 ### While it waits

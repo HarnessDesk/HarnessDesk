@@ -1092,9 +1092,9 @@ export class SessionRegistry {
 
   /**
    * Drops live handles without discarding transcripts, e.g. on runtime
-   * restart. Returns the conversations whose queue was held, which the host
-   * has to tell its clients about — a queue that quietly stopped looks to the
-   * user like a message that vanished.
+   * restart. Returns the conversations that lost one and whose queue is held,
+   * which the host has to tell its clients about — a queue that quietly stopped
+   * looks to the user like a message that vanished.
    */
   detachAll(runtime: RuntimeId, session?: SessionId, preserveAdmissions: ReadonlySet<object> = new Set(), told?: AgentEvent): SessionRecord[] {
     for (const [key, binding] of this.#coordinatedOwners) {
@@ -1105,6 +1105,7 @@ export class SessionRegistry {
       if (record.runtime !== runtime || (session !== undefined && record.session.id !== session)) continue
       // Only a handle that was there can be lost to a restart. A conversation
       // already closed by the user stays closed.
+      const lost = record.live !== null || record.running.size > 0
       record.detached = record.live !== null || record.detached
       record.reopenRefusals = 0
       record.live = null
@@ -1116,6 +1117,9 @@ export class SessionRegistry {
       // An agent that says it ended by itself has its own word for how the turn did; else it was stopped.
       record.session = this.#settle(record, told ? reduceSession(record.session, told) : record.session)
       this.#detached?.(record, previous)
+      // An agent says that it is starting on every start, also on the one a waiting message asked for in a conversation
+      // that rested. Nothing stopped there: whoever opens it goes on with its queue, or holds it if the start fails.
+      if (!lost) continue
       // A detached session has no turn to wait for, so nothing would ever
       // drain the queue. Hold it rather than dropping it: the agent came back
       // once already, and the user's words are the thing worth keeping. One
