@@ -5,7 +5,7 @@ import type { CodexProtocol, ServerRequestResponder } from '@harnessdesk/codex'
 import { sessionId, TYPED_ANSWERS_MAX, type AgentEvent } from '@harnessdesk/protocol'
 
 import { ApprovalRouter } from '../src/approvals.js'
-import { mapCommandApproval, mapPermissionApproval, mapUserInputApproval, stdinInputOf } from '../src/mapping/approvals.js'
+import { mapCommandApproval, mapFileChangeApproval, mapPermissionApproval, mapUserInputApproval, stdinInputOf } from '../src/mapping/approvals.js'
 
 const params = (
   extra: Partial<CodexProtocol.v2.CommandExecutionRequestApprovalParams>,
@@ -579,4 +579,13 @@ test('a restarted agent numbers its requests from the start again, and its appro
   router.settledByServer(5001)
   assert.equal(router.has(second), false)
   assert.deepEqual(events.filter(e => e.type === 'approval/resolved').map(e => e.type === 'approval/resolved' && e.approvalId), [first, second])
+})
+
+test('a request that leaves out its command or a file’s text says that it does', () => {
+  const params = { threadId: 't', turnId: 'u', itemId: 'i', startedAtMs: 1, cwd: '/w' }
+  const command = (command: string | null) => mapCommandApproval('ask', { ...params, command } as unknown as CodexProtocol.v2.CommandExecutionRequestApprovalParams).approval
+  assert.deepEqual([command(null).unsaid, command(' ').unsaid, command('ls').unsaid], [true, true, undefined])
+  const change = (...changes: unknown[]) => mapFileChangeApproval('ask', params as unknown as CodexProtocol.v2.FileChangeRequestApprovalParams, changes as never).approval
+  const add = { path: '/w/a.ts', kind: { type: 'add' } }
+  assert.deepEqual([change({ ...add, diff: '' }).unsaid, change({ ...add, diff: '' }, add).unsaid, change(null).unsaid], [undefined, true, true])
 })

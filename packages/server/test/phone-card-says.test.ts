@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { approvalId, sessionId, type Approval, type ApprovalOption, type FileChange } from '@harnessdesk/protocol'
+
+import { assessApproval } from '../src/phone-thread.js'
+
+/** A card offers Allow only when it says all that will be done. What it does not say is decided at the computer, and Decline stays. */
+
+const HOME = '/home/dev', CWD = '/home/dev/acme-api'
+const allow: ApprovalOption = { id: 'allow', label: 'Yes', intent: 'approve' }
+const forTool: ApprovalOption = { id: 'always', label: 'Yes, and stop asking this session', intent: 'approveAlways', grant: 'session-tool' }
+const deny: ApprovalOption = { id: 'deny', label: 'No', intent: 'deny' }
+const base = { id: approvalId('ask'), sessionId: sessionId('s'), requestedAt: 1, options: [allow, forTool, deny] }
+const context = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
+const card = (over: object, cwd: string | null = CWD) => assessApproval({ ...base, ...over } as unknown as Approval, cwd, context)!
+type Card = ReturnType<typeof card>
+
+const LINES = '@@ -1 +1 @@\n-const n = 1\n+const n = 2\n'
+const edit = (path: string, over: Partial<FileChange> = {}): FileChange => ({ path, kind: { type: 'update' }, diff: LINES, ...over })
+const write = (...changes: FileChange[]) => card({ type: 'fileChange', changes })
+const asked = (...changes: FileChange[]) => card({ type: 'permission', summary: 'Edit', cwd: CWD, changes, options: [allow, deny] })
+const run = (command: string, cwd?: string) => card({ type: 'command', command, actions: [], ...(cwd === undefined ? {} : { cwd }) })
+const said = (one: Card): string[] => one.turn.command.split('\n')
+
+const atDesk = (one: Card, name: string): void => {
+  assert.deepEqual([one.readable, one.turn.allowAtDesk, one.turn.sessionGrant], [false, true, undefined], name)
+  assert.equal(one.options.deny?.id, 'deny', `${name}: Decline stays`)
+  assert.match(`${one.turn.command}\n${one.turn.why}`, /[Rr]eview (?:.{0,20} )?on the desk/, name)
+}
+const onCard = (one: Card, name: string): void => {
+  assert.deepEqual([one.readable, one.turn.allowAtDesk], [true, undefined], name)
+}
+
+test('a request that leaves out its command, its files or its lines is decided at the computer', () => {
+  atDesk(run('', CWD), 'no command')
+  atDesk(run('  ', CWD), 'a blank command')
+  atDesk(card({ type: 'command', command: '(unknown command)', unsaid: true, cwd: CWD, actions: [] }), 'a command the agent did not send')
+  assert.doesNotMatch(run('', CWD).turn.command, /^\n/)
+  atDesk(write(), 'no files')
+  atDesk(write(edit('')), 'a file with no name')
+  atDesk(card({ type: 'fileChange', changes: [edit('src/new.ts', { kind: { type: 'add' }, diff: '' })], unsaid: true }), 'a new file whose text did not come')
+  assert.doesNotMatch(write().turn.title, /0 files/)
+  for (const [name, one] of [
+    ['an edit with no lines', edit('src/a.ts', { diff: '' })],
+    ['a file that is no text', edit('logo.png', { diff: 'Binary files a/logo.png and b/logo.png differ\n' })],
+    ['lines with no place in the file', edit('src/a.ts', { diff: '-const n = 1\n+const n = 2\n' })],
+    ['more lines than its heading says', edit('src/a.ts', { diff: `${LINES}+run()\n` })],
+  ] as const) {
+    atDesk(write(one), name)
+    atDesk(asked(one), `${name}, asked as a permission`)
+    atDesk(asked(edit('src/b.ts'), one), `${name}, beside one that is whole`)
+  }
+})
+
+test('a change that says all it does without lines may be allowed as before', () => {
+  onCard(write(edit('src/empty.ts', { kind: { type: 'add' }, diff: '' })), 'a new empty file')
+  onCard(asked(edit(`${CWD}/src/old.ts`, { kind: { type: 'delete' }, diff: '' })), 'a deletion')
+  assert.deepEqual(said(asked(edit(`${CWD}/src/old.ts`, { kind: { type: 'delete' }, diff: '' }))).slice(1), ['delete src/old.ts'])
+  onCard(write(edit('src/a.ts')), 'an edit')
+  onCard(write(edit('src/a.ts', { diff: '@@ -1,2 +1,2 @@\n--- note\n+-- note 2\n x\n\\ No newline at end of file\n' })), 'lines that begin as a heading does')
+  onCard(write(edit('src/new.ts', { kind: { type: 'add' }, diff: 'one\ntwo' })), 'a new file')
+})
+
+test('a move says both its ends', () => {
+  const move = (to: string, over: Partial<FileChange> = {}, from = 'src/foo.ts') => edit(from, { kind: { type: 'update', movePath: to }, ...over })
+  assert.deepEqual(said(write(move('other.ts'))), ['edit src/foo.ts and move it to other.ts'])
+  assert.deepEqual(said(write(move('other.ts', { diff: '' }))), ['move src/foo.ts to other.ts'])
+  assert.deepEqual(said(write(move(`${CWD}/lib/foo.ts`, { diff: '' }, `${CWD}/src/foo.ts`))), ['move src/foo.ts to lib/foo.ts'])
+  assert.deepEqual(said(write(move('/etc/foo.ts', { diff: '' }))), ['move src/foo.ts to /etc/foo.ts'])
+  // An agent can say the new name once more where the lines go.
+  onCard(write(move('other.ts', { diff: '\n\nMoved to: other.ts' })), 'a move with its new name under it')
+  onCard(write(move('other.ts', { diff: `${LINES}\n\nMoved to: other.ts` })), 'an edit with its new name under it')
+  atDesk(write(move('other.ts', { diff: 'Binary files a/x and b/x differ\nMoved to: other.ts' })), 'a move of a file that is no text')
+  assert.deepEqual(said(asked(move(`${HOME}/other/foo.ts`))).slice(1), ['edit src/foo.ts and move it to ~/other/foo.ts'])
+  for (const one of [write(move('other.ts')), write(move('other.ts', { diff: '' })), write(move('/etc/foo.ts')), asked(move(`${HOME}/other/foo.ts`))]) onCard(one, one.turn.command)
+  assert.equal(write(move('/etc/foo.ts')).turn.highRisk, true)
+  // A notification says the first name alone, so it opens the card.
+  assert.equal(write(edit('src/foo.ts')).notice, true)
+  assert.equal(write(move('other.ts')).notice, false)
+})
+
+test('a path that cannot be shown whole takes Allow away, whichever end it is', () => {
+  const key = '9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928'
+  for (const path of [`src/${key}.ts`, `${CWD}/${key}/a.ts`, `/srv/${key}/a.ts`, `/Volumes/dev/a.ts`, 'src/a\u202Ets.ts', 'src/a\nb.ts', `${'a/'.repeat(150)}b.ts`]) {
+    atDesk(write(edit(path)), JSON.stringify(path.slice(0, 40)))
+    atDesk(write(edit('src/a.ts', { kind: { type: 'update', movePath: path } })), `to ${JSON.stringify(path.slice(0, 40))}`)
+    atDesk(asked(edit(path)), `asked: ${JSON.stringify(path.slice(0, 40))}`)
+    assert.doesNotMatch(write(edit(path)).turn.command, new RegExp(`${key}|/Volumes/dev`))
+  }
+  // Every file is named, or the request is decided where they are.
+  const many = (count: number) => write(...Array.from({ length: count }, (_, at) => edit(`src/${at}.ts`)))
+  onCard(many(12), 'as many as a card names')
+  assert.equal(said(many(12)).at(-1), 'edit src/11.ts')
+  atDesk(many(13), 'more than a card names')
+  assert.ok(said(many(13)).includes('and 1 more'))
+})
+
+test('ordinary names of files are shown whole', () => {
+  for (const path of ['app/[id]/page.tsx', 'app/(shop)/cart/page.tsx', 'icon@2x.png', 'docs/2026-12-29-orders.md', 'packages/@acme/ui/index.ts', 'src/a b.ts', 'src/été.ts', 'test/__snapshots__/orders.test.ts.snap', '.github/workflows/ci.yml',
+    'src/components/VeryLongComponentNameForOrders/VeryLongComponentNameForOrders.module.css', 'migrations/20261229101112_add_orders.sql', 'src/$lib/index.ts', "src/it's.ts", 'src/token.ts', 'src/a+b=c.ts']) {
+    const one = write(edit(path))
+    assert.deepEqual([said(one)[0], one.readable], [`edit ${path}`, true], path)
+  }
+})
+
+test('a file change that also opens a folder for writing says so', () => {
+  const one = card({ type: 'fileChange', changes: [edit('src/a.ts')], grantRoot: `${HOME}/other` })
+  assert.deepEqual(said(one), ['edit src/a.ts', 'and write anywhere in ~/other for this session'])
+  assert.deepEqual([one.readable, one.turn.highRisk], [true, true])
+  atDesk(card({ type: 'fileChange', changes: [edit('src/a.ts')], grantRoot: '/Volumes/dev' }), 'a folder that cannot be shown')
+})

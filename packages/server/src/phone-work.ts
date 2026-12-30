@@ -420,11 +420,12 @@ export const NOTICE_REFUSAL = 'Open HarnessDesk to answer this request.'
 
 /**
  * Whether a request may be answered from a notification: not high risk, no warning mark, read whole, and with an
- * Allow once to press. A run of the project's own checks (`runsChecks`, `pnpm test`) qualifies, as on the card. The
+ * Allow once to press, and no more on its card than a notification's one line says (`notice`). A run of the project's
+ * own checks (`runsChecks`, `pnpm test`) qualifies, as on the card. The
  * one reading a push's `risk` and an answer given on a notification are both held to.
  */
 const answerableAsLowRisk = (assessed: Assessment): boolean =>
-  !assessed.turn.highRisk && !assessed.turn.caution && assessed.readable && !!assessed.options.once
+  !assessed.turn.highRisk && !assessed.turn.caution && assessed.readable && assessed.notice && !!assessed.options.once
 
 /** What a start for a phone or a browser is held to, and who hears how far it got. */
 interface PhoneStartFrom {

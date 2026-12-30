@@ -12,7 +12,7 @@ import { answerKeys, approvalChoiceOrder } from '../lib/approval-order'
 import { boardToolLabel, boardToolNamedBy, boardToolNote, boardToolPlacement, offersPermanentGrant, permissionSummary } from '../lib/board-tool-note'
 import { folderShown } from '../lib/projects'
 import { relativeTo } from '../lib/paths'
-import { OUTSIDE, requestReach, type RequestReach } from '../lib/request-reach'
+import { ALSO_WRITES, changedFileSaid, OUTSIDE, requestReach, type RequestReach } from '../lib/request-reach'
 import { useProjectCheckouts } from '../state/project-checkouts'
 import { AlertIcon, CheckAllIcon, CheckIcon, CrossIcon, FileIcon, PaperclipIcon } from './Icons'
 import {
@@ -174,12 +174,13 @@ const FileChangeBody = ({ approval, reach }: { approval: Extract<Approval, { typ
     {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
     {/* Above the diffs, where a long one cannot push it out of view. */}
     <ReachRows reach={reach} />
+    <ReachList label={ALSO_WRITES} entries={approval.grantRoot ? [escapeControls(approval.grantRoot, { keepLayout: false })] : []} />
     {approval.changes.length === 0 && (
       <ApprovalReason className={styles.reason}>The runtime wants to write changes to disk.</ApprovalReason>
     )}
     {approval.changes.map((change) => (
       <div key={change.path} className={styles.fileBlock}>
-        <ApprovalFilePath className={styles.filePath}>{change.path}</ApprovalFilePath>
+        <ApprovalFilePath className={styles.filePath}>{changedFileSaid(change)}</ApprovalFilePath>
         <DiffView diff={change.diff} wholeFile={wholeFileOf(change.kind.type)} />
       </div>
     ))}

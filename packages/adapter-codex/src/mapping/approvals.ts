@@ -241,7 +241,8 @@ export const mapCommandApproval = (
       ...(extraGrants.length ? { extraGrants } : {}),
       type: 'command',
       // On Windows, as a person would type it: each backslash once (#2699).
-      command: params.command == null ? '(unknown command)' : typedCommand(params.command, params.cwd),
+      command: params.command?.trim() ? typedCommand(params.command, params.cwd) : '(unknown command)',
+      ...(params.command?.trim() ? {} : { unsaid: true as const }),
       cwd: params.cwd ?? '',
       actions: mapCommandActions(params.commandActions ?? [], params.cwd),
       options,
@@ -269,6 +270,8 @@ export const mapFileChangeApproval = (
       ...base(params, requestId),
       type: 'fileChange',
       changes: changes.map(mapFileChange),
+      // One without its text reads as an empty file.
+      ...(changes.every(change => typeof (change as { diff?: unknown } | null)?.diff === 'string') ? {} : { unsaid: true as const }),
       grantRoot: params.grantRoot ?? null,
       options,
     },

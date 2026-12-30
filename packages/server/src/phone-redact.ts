@@ -991,8 +991,23 @@ export const money = (value: number | null | undefined): number | null =>
 /** Dollars as the phone's own money: whole micro-dollars. */
 export const micros = (dollars: number): { micros: number } => ({ micros: Math.round(dollars * 1_000_000) })
 
+/** How many of a screen's points a picture is for, which tells `icon@2x.png` from an address. */
+const SCALE = /@[1-9]x(?=\.[a-z]+$)/
+/**
+ * Whether a name is words and numbers joined together, however long: `20261229101112_add_orders_by_day`. In a key they
+ * are no words, more than a quarter of the letters are capitals, or letters and numbers stand mixed.
+ */
+const isNameOfWords = (name: string): boolean => {
+  const pieces = name.split(/[ ._-]+/).filter(Boolean), letters = name.replace(/[^A-Za-z]/g, '')
+  return withoutKnownKeys(name) === name && letters.replace(/[^A-Z]/g, '').length * 4 <= letters.length &&
+    pieces.filter(piece => /\d/.test(piece) && !/^\d{1,14}$/.test(piece)).length <= 3 &&
+    pieces.every(piece => /\d/.test(piece) ? /^(?:\d{1,14}|[A-Za-z\d]{1,8})$/.test(piece) : piece.split(/(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).every(word => word.length <= 24 && COMMAND_NAME_WORD.test(word)))
+}
 /** Name by name: a long path is not a key because its folders run together. */
-const scrubPath = (path: string): string => shorten(path.split('/').map(part => scrub(part, 200)).join('/'), 200)
+const scrubPath = (path: string): string => shorten(path.split('/').map(part => {
+  const plain = part.replace(SCALE, '')
+  return isNameOfWords(plain) || plain !== part && scrub(plain, 200) === plain ? part : scrub(part, 200)
+}).join('/'), 200)
 
 /**
  * Where a file is, said inside its project and never on this machine: the path from the project's folder when it is

@@ -84,6 +84,24 @@ test('undisplayed permission scope and oversized file content cannot receive an 
   }
 })
 
+test('a worker’s request that leaves out what it does offers only No, and a move says both its ends', async () => {
+  const change = (over: object = {}) => ({ path: 'demo.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b', ...over })
+  const read = async (details: object) => {
+    const s = rig(); Object.assign(s.approval, details)
+    const [action] = await s.actions.read()
+    assert.ok(action?.kind === 'worker-approval')
+    return action
+  }
+  for (const details of [{ type: 'command', command: '(unknown command)', unsaid: true, cwd: '/workspace/demo', actions: [] }, { type: 'fileChange', changes: [] }, { type: 'fileChange', changes: [change({ diff: '' })] }]) {
+    const action = await read(details)
+    assert.deepEqual(action.choices, ['no'])
+    assert.match(action.request, /full request is on the desk/)
+  }
+  const moved = await read({ type: 'fileChange', changes: [change({ kind: { type: 'update', movePath: 'other.ts' } })] })
+  assert.deepEqual([moved.request, moved.choices], ['change demo.ts and move it to other.ts', ['yes-once', 'no']])
+  assert.equal((await read({ type: 'fileChange', changes: [change()], grantRoot: '/workspace/other' })).request, 'change demo.ts, and write anywhere in /workspace/other for this session')
+})
+
 test('credential-bearing check commands never reach the person action projection', async () => {
   const repo = await makeRepo('lead-check-screen-')
   await mkdir(join(repo.dir, '.harnessdesk'))

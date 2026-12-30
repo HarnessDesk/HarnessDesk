@@ -185,10 +185,11 @@ export interface BoardToolWords {
 }
 
 const detailOf = (approval: Exclude<Approval, { type: 'userInput' | 'elicitation' }>, reach: RequestReach | null): ApprovalDetail => {
-  const sent = approval.type === 'fileChange' ? [{ label: 'Files', items: approval.changes.map((change) => change.path) }]
+  const sent = approval.type === 'fileChange' ? [{ label: 'Files', items: approval.changes.map(changedFileSaid) }, { label: ALSO_WRITES, items: approval.grantRoot ? [approval.grantRoot] : [] }]
     : approval.type === 'permission' ? [{ label: 'Folders', items: reach?.filesystem ?? approval.filesystem ?? [] }]
       : []
   const lists = [
+    ...(approval.extraGrants ?? []).map(({ label, value }) => ({ label, items: [value] })),
     ...sent,
     { label: OUTSIDE, items: reach?.outside ?? [] },
     { label: 'Network', items: reach?.network ?? (approval.type === 'permission' ? approval.network ?? [] : []) },
@@ -254,4 +255,4 @@ export const approvalDoor = (approval: Approval, boardTool?: BoardToolWords | nu
   }
 }
 import { terminalInputShown } from './escape-controls'
-import { OUTSIDE, type RequestReach } from './request-reach'
+import { ALSO_WRITES, changedFileSaid, OUTSIDE, type RequestReach } from './request-reach'

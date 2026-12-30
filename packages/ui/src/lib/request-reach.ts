@@ -3,7 +3,7 @@
  * laid beside what the agent sent so nothing is said twice. The reading itself is `approvalReach` in the protocol;
  * this says what the desk knows the project to be. Marks only: nothing here answers a request.
  */
-import { approvalReach, hostOf, outsideProject, sessionKey, type AgentItem, type Approval, type ReachGround, type SessionKey } from '@harnessdesk/protocol'
+import { approvalReach, hostOf, outsideProject, sessionKey, type AgentItem, type Approval, type FileChange, type ReachGround, type SessionKey } from '@harnessdesk/protocol'
 
 import type { AppSnapshot } from '../state/snapshot'
 import { escapeControls } from './escape-controls'
@@ -12,6 +12,8 @@ import { sanitizeText } from './sanitize'
 
 /** The one phrase for a path the project does not hold. */
 export const OUTSIDE = 'Outside the project'
+/** Over the folder a file change also opens, for the rest of the session. */
+export const ALSO_WRITES = 'Write anywhere in, for this session'
 
 export interface RequestReach {
   /** The agent's own filesystem entries, without the ones known to be outside. */
@@ -65,6 +67,10 @@ const itemOf = (snapshot: Facts, key: SessionKey, approval: Approval): AgentItem
   }
   return null
 }
+
+/** A changed file by its name, and by its new one where it gets one. */
+export const changedFileSaid = ({ path, kind }: FileChange): string =>
+  kind.type === 'update' && kind.movePath ? `${path} → ${kind.movePath}` : path
 
 /** Agent words on the card: invisible characters made visible, then the card's sanitizer. */
 const clean = (entry: string): string => sanitizeText(escapeControls(entry, { keepLayout: false }))

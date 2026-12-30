@@ -249,6 +249,14 @@ describe('an approval that reaches past the project', () => {
     expect(listed('Network')).toEqual(['example.com:8443', 'Network access'])
   })
 
+  it('names both ends of a move, and a folder a change also opens', async () => {
+    const text = await mount(ask({ type: 'fileChange', grantRoot: '/opt/shared', changes: [
+      { path: 'src/foo.ts', kind: { type: 'update', movePath: 'other.ts' }, diff: '@@ -1 +1 @@\n-a\n+b\n' }, { path: 'src/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b\n' },
+    ] } as never))
+    expect(text).toContain('src/foo.ts → other.ts')
+    expect(listed('Write anywhere in, for this session')).toEqual(['/opt/shared'])
+  })
+
   it('does not repeat a host the agent sent when the line names it too', async () => {
     await mount(ask({ type: 'permission', asks: 'command', summary: 'Run', command: 'curl https://example.com', cwd: TREE, network: ['example.com'] } as never))
     expect(listed('Network')).toEqual(['example.com'])
