@@ -65,6 +65,8 @@ const UNREACHED = {
     'the daily allowance for reading mentions with an API key; Settings › Lead shows no money, and it keeps its default until that path goes',
   'lead/mentionBudget/configure':
     'likewise: whether mentions are read at all is the person’s, under What it does on its own',
+  'session/search':
+    'asks one agent for chats it keeps for itself; the filter and the palette find the desk’s own only, and a window older than its host still asks',
   'git/record/attribute':
     'the raw attribution lookup is the pull half of the attribution already carried by git/record/list; the window reads those complete rows',
   'phone/sessions/list':
