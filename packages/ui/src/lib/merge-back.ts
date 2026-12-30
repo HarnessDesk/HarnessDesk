@@ -1,4 +1,4 @@
-import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protocol'
+import type { WorktreeMergeBack, WorktreeMergeSeen, WorktreeMergeState } from '@harnessdesk/protocol'
 
 /**
  * What the merge-back notice over a worktree conversation says, read from
@@ -191,6 +191,14 @@ export const mergeBackPendingView = (base: string, outlasting = false): MergeBac
   // The turn may be over with something it started still running; the merge waits for that too.
   message: outlasting ? `Merging into ${base} when the running work ends.` : `Merging into ${base} when this turn ends.`,
   choices: [],
+})
+
+/**
+ * What a press on the notice goes with: the work it was read for, so nothing that came since goes in unseen. `counted`
+ * is for a notice that says how the work stands against the base, and asks again when that has moved.
+ */
+export const mergeBackShown = (state: WorktreeMergeState, counted: boolean): WorktreeMergeSeen => ({
+  branch: state.branch ?? '', tip: state.tip ?? '', mergeHead: state.mergeHead, ...(counted && state.baseTip ? { baseTip: state.baseTip } : {}),
 })
 
 /** The state a dismissal is held against: new work shows the notice again. */

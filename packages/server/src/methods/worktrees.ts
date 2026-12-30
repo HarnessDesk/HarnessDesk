@@ -144,7 +144,7 @@ export const worktreeMethods = {
 
   'worktree/mergeState': async (ctx, params) => {
     const gone = await openOrGone(ctx, params.path)
-    if (gone) return { base: null, branch: null, ahead: 0, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [], projectGone: gone }
+    if (gone) return { base: null, branch: null, tip: null, baseTip: null, ahead: 0, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [], projectGone: gone }
     return ctx.worktrees.mergeState(params.path)
   },
 
@@ -169,7 +169,7 @@ export const worktreeMethods = {
         throw new Error(`A conversation in ${home} is still working, and the merge writes there. Merge it back once its turn ends.`)
       }
     }
-    return ctx.worktrees.mergeBack(params.path, params.base, params.commit)
+    return ctx.worktrees.mergeBack(params.path, params.base, params.commit, params.seen)
   },
 
   // Branches a conversation's own worktree was cut on and no worktree has

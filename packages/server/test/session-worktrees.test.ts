@@ -633,6 +633,20 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     assert.equal(recordOf(home, pointer.sessionId)['state'], 'removed')
   })
 
+  test('the desk commits the files a press names and merges them, and takes no work the press was not made for', async t => {
+    const { host, tree, repo } = await fixture(t)
+    await host.call('workspace/open', { path: repo })
+    git(repo, 'config', 'user.name', 'Jane Doe')
+    git(repo, 'config', 'user.email', 'dev@example.com')
+    await writeFile(join(tree.path, 'notes.md'), 'an afternoon of work')
+    const { branch, tip, mergeHead, uncommitted } = await host.call('worktree/mergeState', { path: tree.path })
+    const press = { path: tree.path, base: 'main', commit: { files: uncommitted, message: 'Notes' } }
+    await assert.rejects(host.call('worktree/mergeBack', press), /^Error: Nothing was committed or merged: this window did not say/)
+    await assert.rejects(host.call('worktree/mergeBack', { ...press, seen: { branch: branch!, tip: 'f'.repeat(40), mergeHead } }), /has changed since this was shown/)
+    assert.equal((await host.call('worktree/mergeBack', { ...press, seen: { branch: branch!, tip: tip!, mergeHead } })).kind, 'merged')
+    assert.equal(await readFile(join(repo, 'notes.md'), 'utf8'), 'an afternoon of work')
+  })
+
   test('the project folder moved or went from under a chat in a worktree: it says so, offers no merge, and keeps every file', async t => {
     for (const how of ['moved', 'its Git folder deleted'] as const) await t.test(how, async t => {
       const { host, pointer, tree, repo, root } = await fixture(t)

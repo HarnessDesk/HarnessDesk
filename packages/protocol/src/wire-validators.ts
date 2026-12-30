@@ -2153,7 +2153,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'worktree/remove': shape({ path: isString, force: optional(isBoolean), expect: optional(isString), partlyInGit: optional(isString) }),
   'worktree/bringHome': shape({ path: isString, expect: optional(isString), partlyInGit: optional(isString) }),
   'worktree/mergeState': shape({ path: isString }),
-  'worktree/mergeBack': shape({ path: isString, base: optional(isString), commit: optional(shape({ files: arrayOf(isString), message: isString })) }),
+  'worktree/mergeBack': shape({ path: isString, base: optional(isString), commit: optional(shape({ files: arrayOf(isString), message: isString })), seen: optional(shape({ branch: isString, tip: isString, mergeHead: nullableString, baseTip: optional(isString) })) }),
   'worktree/sessionBranches': shape({ root: isString }),
   'worktree/deleteSessionBranches': shape({ root: isString, branches: arrayOf(shape({ name: isString, tip: isString })), force: optional(isBoolean) }),
 

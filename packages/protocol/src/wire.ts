@@ -830,6 +830,9 @@ export interface WorktreeMergeState {
   readonly base: string | null
   /** The worktree's own branch; null when it is detached. */
   readonly branch: string | null
+  /** The commit `branch` is at, and `base`'s: what all of this was read for (`WorktreeMergeSeen`). Null without one. */
+  readonly tip: string | null
+  readonly baseTip: string | null
   /** Commits on the worktree's branch that `base` does not have. */
   readonly ahead: number
   /** Commits on `base` that the worktree's branch does not have. */
@@ -861,6 +864,19 @@ export interface WorktreeMergeState {
    * Git can say nothing here then, so every other field is empty and nothing can be merged; the worktree's files are as they were.
    */
   readonly projectGone?: string
+}
+
+/**
+ * What a merge-back notice was read for, sent with its press. Work that came from anywhere else since was shown to
+ * nobody, so a worktree that is not at this any more is neither committed nor merged.
+ */
+export interface WorktreeMergeSeen {
+  readonly branch: string
+  readonly tip: string
+  /** The merge underway that the commit would conclude; null with none. */
+  readonly mergeHead: string | null
+  /** Sent when the notice counted commits against `base`. */
+  readonly baseTip?: string
 }
 
 /**
@@ -3186,9 +3202,12 @@ export interface HostMethods {
    * as it was shown), under `message`. It may conclude a merge underway. No hook and no filter runs. When it cannot
    * commit, or what would refuse the merge is known before, nothing has changed; a merge refused after the commit says so,
    * and the commit stays on the worktree's branch.
+   *
+   * `seen` is what the notice was read for. Without it, or with the worktree somewhere else now, nothing is committed or
+   * merged. The merge takes the commit it names, or the one this press made right on top of it.
    */
   'worktree/mergeBack': {
-    params: { readonly path: string; readonly base?: string; readonly commit?: { readonly files: readonly string[]; readonly message: string } }
+    params: { readonly path: string; readonly base?: string; readonly commit?: { readonly files: readonly string[]; readonly message: string }; readonly seen?: WorktreeMergeSeen }
     result: WorktreeMergeBack
   }
   /**

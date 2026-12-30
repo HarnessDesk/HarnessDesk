@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
-import { mergeAbort } from '../src/git-actions.js'
+import type { WorktreeMergeSeen, WorktreeMergeState } from '@harnessdesk/protocol'
+
+import { mergeAbort, setGitRunnerForTest } from '../src/git-actions.js'
 import { trialMerge } from '../src/merge-back.js'
 import { WorktreeDirtyError, Worktrees } from '../src/worktree.js'
 
@@ -24,6 +26,17 @@ for (const name of ['GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL']) process.env[name
 const run = promisify(execFile)
 const git = async (cwd: string, ...args: string[]): Promise<string> => (await run('git', ['-C', cwd, ...args])).stdout
 
+/** What a notice that shows `state` sends with its press: `counted` when it counts commits against the base. */
+const seenIn = ({ branch, tip, mergeHead, baseTip }: WorktreeMergeState, counted: boolean): WorktreeMergeSeen =>
+  ({ branch: branch!, tip: tip!, mergeHead, ...(counted ? { baseTip: baseTip! } : {}) })
+
+/** Every press here is made for what is there right then, but where a test says what it was made for. */
+class Pressed extends Worktrees {
+  override async mergeBack(...[path, base, commit, seen]: Parameters<Worktrees['mergeBack']>) {
+    return super.mergeBack(path, base, commit, seen ?? await this.mergeState(path).then((state) => state.tip ? seenIn(state, !commit) : undefined, () => undefined))
+  }
+}
+
 const fixture = async (t: { after(fn: () => Promise<void>): void }) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'harnessdesk-merge-back-')))
   t.after(() => rm(base, { recursive: true, force: true }))
@@ -32,7 +45,7 @@ const fixture = async (t: { after(fn: () => Promise<void>): void }) => {
   await writeFile(join(repo, 'shared.txt'), 'one\ntwo\nthree\n')
   await git(repo, 'add', '-A')
   await git(repo, 'commit', '-q', '-m', 'init')
-  const worktrees = new Worktrees(join(base, 'state'))
+  const worktrees = new Pressed(join(base, 'state'))
   const tree = await worktrees.create(repo, { name: 'retry the call' })
   return { repo, worktrees, tree: tree.path }
 }
@@ -667,4 +680,101 @@ test('hooks that came from main with a merge underway are not this work’s', as
   assert.deepEqual((await worktrees.mergeState(tree)).changesHooks, ['.hooks/post-merge'])
   await chmod(join(tree, '.hooks', 'post-merge'), 0o644)
   assert.equal((await worktrees.mergeBack(tree, 'main', { files: state.uncommitted, message: 'Merge main' })).kind, 'merged')
+})
+
+test('a press takes the work it was made for: anything else there by then is neither committed nor merged', async (t) => {
+  /** Both sides as a refused press must leave them. */
+  const standing = async (repo: string, tree: string) =>
+    [await git(repo, 'rev-parse', '--branches'), await git(repo, 'status', '--porcelain'), await git(tree, 'status', '--porcelain'), await git(tree, 'branch', '--show-current')]
+  type At = { readonly repo: string; readonly tree: string }
+  const cases: readonly (readonly [string, RegExp, (at: At) => Promise<void>])[] = [
+    ['another branch, with the same edit', /: this worktree is on other now, not harnessdesk\/retry-the-call\.$/, async ({ tree }) => {
+      await git(tree, 'switch', '-q', '-c', 'other')
+      await git(tree, 'commit', '-q', '--allow-empty', '-m', 'shown to nobody')
+    }],
+    ['more commits on the same branch', /: harnessdesk\/retry-the-call has changed since this was shown\.$/, async ({ tree }) => {
+      await git(tree, 'commit', '-q', '--allow-empty', '-m', 'shown to nobody')
+    }],
+  ]
+  for (const committed of [false, true]) for (const [what, why, since] of cases) await t.test(`${committed ? 'committed work' : 'work to commit'}: ${what}`, async (t) => {
+    const { repo, worktrees, tree } = await fixture(t)
+    await person(repo)
+    await writeFile(join(tree, 'shared.txt'), 'changed\n')
+    if (committed) await git(tree, 'commit', '-qam', 'the work')
+    const state = await worktrees.mergeState(tree)
+    await since({ repo, tree })
+    const before = await standing(repo, tree)
+
+    const pressed = await worktrees.mergeBack(tree, 'main', committed ? undefined : { files: state.uncommitted, message: 'Work' }, seenIn(state, committed)).catch((error: Error) => error)
+
+    assert.deepEqual(await standing(repo, tree), before)
+    assert.ok(pressed instanceof Error, JSON.stringify(pressed))
+    assert.match(pressed.message, why)
+    assert.match(pressed.message, committed ? /^Nothing was merged: / : /^Nothing was committed or merged: /)
+  })
+})
+
+test('a merge begun since is not concluded by a press that was not shown it', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await git(tree, 'switch', '-q', '-c', 'other')
+  await commit(tree, 'shared.txt', 'other\n', 'shown to nobody')
+  await git(tree, 'switch', '-q', 'harnessdesk/retry-the-call')
+  await writeFile(join(tree, 'shared.txt'), 'other\n')
+  const state = await worktrees.mergeState(tree), main = await git(repo, 'rev-parse', 'main')
+  await git(tree, 'checkout', '-q', '--', 'shared.txt')
+  await git(tree, 'merge', '-q', '--no-ff', '--no-commit', 'other')
+  assert.deepEqual((await worktrees.mergeState(tree)).uncommitted, state.uncommitted)
+
+  await assert.rejects(worktrees.mergeBack(tree, 'main', { files: state.uncommitted, message: 'Work' }, seenIn(state, false)), {
+    message: 'Nothing was committed or merged: a merge began or ended in this worktree since this was shown.',
+  })
+  assert.equal(await git(repo, 'rev-parse', 'main'), main)
+  assert.equal((await worktrees.mergeState(tree)).merging, true)
+})
+
+test('a press for commits counted against main asks again once main has others, and one that counted none does not', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await commit(tree, 'work.txt', 'work\n', 'work')
+  const state = await worktrees.mergeState(tree)
+  await commit(repo, 'other.txt', 'other\n', 'main moves')
+  await assert.rejects(worktrees.mergeBack(tree, 'main', undefined, seenIn(state, true)), { message: 'Nothing was merged: main has changed since this was shown.' })
+  assert.equal((await git(repo, 'log', '-1', '--format=%s')).trim(), 'main moves')
+
+  await writeFile(join(tree, 'more.txt'), 'more\n')
+  const more = await worktrees.mergeState(tree)
+  await commit(repo, 'other.txt', 'again\n', 'main moves again')
+  const done = await worktrees.mergeBack(tree, 'main', { files: more.uncommitted, message: 'More' }, seenIn(more, false))
+  assert.equal(done.kind, 'merged')
+  assert.equal((await git(repo, 'log', '-1', '--format=%s', 'main^2')).trim(), 'More')
+})
+
+test('work that slips in under the press itself is not merged with it', async (t) => {
+  // Main moved on while its checkout is on another branch, so main is merged into the worktree first.
+  const { repo, worktrees, tree } = await startedFromMain(t)
+  await commit(tree, 'tally.txt', 'tally\n', 'add tally')
+  await git(repo, 'checkout', '-q', 'main')
+  await commit(repo, 'other.txt', 'other\n', 'main moves')
+  await git(repo, 'checkout', '-q', 'feature')
+  const main = await git(repo, 'rev-parse', 'main')
+  t.after(async () => setGitRunnerForTest(null))
+  setGitRunnerForTest(async (root, args) => {
+    if (args.includes('merge')) await git(tree, 'commit', '-q', '--allow-empty', '-m', 'shown to nobody')
+    return git(root, ...args)
+  })
+  await assert.rejects(worktrees.mergeBack(tree, 'main'), { message: 'Nothing was merged: harnessdesk/line-tally has changed since this was shown.' })
+  assert.equal(await git(repo, 'rev-parse', 'main'), main)
+})
+
+test('a press that does not say what it was made for changes nothing', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await commit(tree, 'work.txt', 'work\n', 'work')
+  const main = await git(repo, 'rev-parse', 'main'), bare = (commit?: { files: string[]; message: string }) => Worktrees.prototype.mergeBack.call(worktrees, tree, 'main', commit)
+  await assert.rejects(bare(), { message: 'Nothing was merged: this window did not say which work it showed. Reload it, then look again.' })
+  await writeFile(join(tree, 'more.txt'), 'more\n')
+  await assert.rejects(bare({ files: ['more.txt'], message: 'More' }), /^Error: Nothing was committed or merged: this window did not say/)
+  assert.equal(await git(repo, 'rev-parse', 'main'), main)
+  assert.equal(await git(tree, 'status', '--porcelain'), '?? more.txt\n')
 })

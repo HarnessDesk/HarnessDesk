@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
-import { repoKey, type GitWorktreeInventory, type HostParams, type HostResult, type PartlyInGit, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeCommit, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
+import { repoKey, type GitWorktreeInventory, type HostParams, type HostResult, type PartlyInGit, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeCommit, type WorktreeMergeBack, type WorktreeMergeSeen, type WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { defaultStateDir } from './state.js'
 import { assertAbsolute } from './workspace.js'
@@ -480,8 +480,8 @@ export class Worktrees {
     return mergeState(path, { stateDir: this.stateDir })
   }
 
-  mergeBack(path: string, base?: string, commit?: ShownCommit): Promise<WorktreeMergeBack> {
-    return mergeBack(path, { stateDir: this.stateDir, ...(base === undefined ? {} : { base }), ...(commit ? { commit } : {}) })
+  mergeBack(path: string, base?: string, commit?: ShownCommit, seen?: WorktreeMergeSeen): Promise<WorktreeMergeBack> {
+    return mergeBack(path, { stateDir: this.stateDir, ...(base === undefined ? {} : { base }), ...(commit ? { commit } : {}), ...(seen ? { seen } : {}) })
   }
 }
 

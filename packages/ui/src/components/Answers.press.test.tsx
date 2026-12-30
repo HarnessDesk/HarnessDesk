@@ -175,7 +175,7 @@ it('leaves choosing another folder for a removed worktree free', () => {
   expect(choose).toHaveBeenCalledWith('copy')
 })
 
-const STATE: WorktreeMergeState = { base: 'main', branch: 'topic', ahead: 1, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
+const STATE: WorktreeMergeState = { base: 'main', branch: 'topic', tip: 'b1b1b1b', baseTip: 'a0a0a0a', ahead: 1, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
 const MERGED: WorktreeMergeBack = { kind: 'merged', base: 'main', commit: 'c0ffee1234', root: '/work', upToDate: false, summary: 'Merged.' }
 
 it.each([['Merge into main', mergeBackView(STATE)!], ['Push main', mergeBackView(STATE, MERGED)!]] as const)('holds merge-back’s %s as it comes up', (label, view) => {

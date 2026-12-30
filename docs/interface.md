@@ -1730,7 +1730,10 @@ files and merges them in one press. The desk makes that commit, so it works with
 an agent that may not write the project's Git data; it runs no commit hook and
 says so when the project has one. **Review first** opens Changes, where a commit
 is the person's own. When the files changed meanwhile, or the commit or the merge
-cannot be made, the notice says why. Work that changes the project's own Git
+cannot be made, the notice says why. A press takes the work the notice was read
+for: when the worktree is on another branch or has other commits by then, or main
+has moved under a notice that counted against it, nothing is committed or merged
+and the notice shows what is there now, with the reason. Work that changes the project's own Git
 hooks, where Git would run them at the merge, is not merged by a press, committed
 or not: the notice names them and offers **Review first**, and the merge is the
 person's own. When the project's folder was moved or
