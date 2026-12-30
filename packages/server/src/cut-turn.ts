@@ -23,6 +23,21 @@ export const endedUnfinished = (turn: Pick<Turn, 'status' | 'error'> | undefined
 /** A turn the host recorded as cut off, rather than one that finished or failed. */
 export const isCutOff = (turn: Turn): boolean => turn.status === 'failed' && turn.error?.code === 'interrupted'
 
+/** A turn that is only the line an agent's own record has where a turn was stopped. */
+const onlySaysStopped = (turn: Turn): boolean =>
+  turn.items.length > 0 && turn.items.every((item) => item.type === 'notice' && !item.kind && item.text === 'Interrupted')
+
+/**
+ * The turns without a stop told twice. An agent can write a line of its own where it was stopped, and its replay gives
+ * that line a turn. Under a turn that says itself that it was stopped it adds nothing, and as the last turn it takes
+ * that turn's Continue. Where the turn before says nothing of a stop, the line is all there is of it and stays.
+ */
+export const stopsOnce = (turns: readonly Turn[]): readonly Turn[] => {
+  const kept: Turn[] = []
+  for (const turn of turns) if (!(onlySaysStopped(turn) && kept.length > 0 && turnWasStopped(kept.at(-1)!))) kept.push(turn)
+  return kept.length === turns.length ? turns : kept
+}
+
 /** Why a message set for later is held when the app opens again after its time. */
 export const LATE_HELD = 'The time to send passed while HarnessDesk was closed.'
 

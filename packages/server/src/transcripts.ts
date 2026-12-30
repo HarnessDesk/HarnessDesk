@@ -22,7 +22,7 @@ import { DurableReadback, decodeBody, durableStateIdentity, InvalidTranscriptBod
 import { DailySessionSnapshots } from './session-snapshots.js'
 import { publicationsIn, withPublications } from './publications.js'
 import { mergeReplayItem } from './replay-item.js'
-import { CLOSED_CUT_MESSAGE, cutTurn, isCutOff } from './cut-turn.js'
+import { CLOSED_CUT_MESSAGE, cutTurn, isCutOff, stopsOnce } from './cut-turn.js'
 import { isReplayOfNotice, reconcileProseReplay } from './reconcile-prose.js'
 
 const SEARCH_TIME = 3000
@@ -1393,8 +1393,9 @@ export class TranscriptStore {
       changed = true
     }
     const usage = prose.advanced ? null : restorableUsage(session, stored, pairs)
-    if (!changed && !usage) return session
-    return { ...session, turns, ...(usage ? { usage } : {}) }
+    const told = stopsOnce(turns)
+    if (!changed && !usage && told === turns) return session
+    return { ...session, turns: told, ...(usage ? { usage } : {}) }
   }
 
   /**
