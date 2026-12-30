@@ -705,7 +705,8 @@ and the helper draws only the apps that changed. One phone may ask 30 times a
 minute; past that the call is refused with `badInput`.
 An `open` target: `url` without `bundleId` opens in the desk's default browser;
 `bundleId` without `url` launches the app, or reuses it if it is running, and
-never brings it in front by the open (step 0); both open the link in that app. No window within ten seconds is `noWindow`; an app that is not
+never brings it in front by the open (step 0); both open the link in that app. An app hidden with ⌘H is shown again,
+unless something that must not be covered is in front. No window within ten seconds is `noWindow`; an app that is not
 installed is `appNotFound`; a never-allowed app — named, or the browser a link
 would open in — is `appNotAllowed`. `ScreenStarted.window` is the window that
 was opened.

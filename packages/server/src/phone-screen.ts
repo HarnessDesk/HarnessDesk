@@ -532,13 +532,20 @@ export class PhoneScreen {
 
   /**
    * A refusal because of what is in front, in the host's words, when the helper named the app: a security prompt and
-   * an app the phone may not use are described, never named; another app is named only when the phone can already
-   * see it. Else null.
+   * an app the phone may not use are described, never named; System Settings is on every Mac and is named, so the
+   * person knows what to close; another app is named only when the phone can already see it. Else null.
+   *
+   * For a tap, a scroll or a key (`touch`), the phone says what covers the window only when the sentence has the
+   * form "Blocked by … . Switch apps or move it on the Mac."; any other sentence becomes "Couldn't verify the window
+   * under your tap" there (builds up to 21), so a prompt is told in that form. An explicit raise is shown as given.
    */
-  #coveredBy(error: unknown): Error | null {
+  #coveredBy(error: unknown, touch = false): Error | null {
     if (!(error instanceof ScreenHelperError) || error.code !== 'covered' || !error.message.startsWith('coveredApp:')) return null
     const bundle = error.message.slice('coveredApp:'.length)
-    if (SECURITY_SURFACES.has(bundle)) return screenError('covered', 'A password or security prompt is open on this computer. Answer it there first.')
+    if (SECURITY_SURFACES.has(bundle)) return screenError('covered', touch
+      ? 'Blocked by macOS\'s own prompt. Switch apps or move it on the Mac.'
+      : 'A password or security prompt is open on this computer. Answer it there first.')
+    if (bundle === 'com.apple.systempreferences') return screenError('covered', 'Blocked by System Settings. Switch apps or move it on the Mac.')
     if (computerNeverAllowed(bundle) !== null) return screenError('covered', 'Blocked by an app this phone cannot show. Switch apps or move it on the Mac.')
     const name = bundle === 'com.apple.dock' ? 'Dock' : bundle === 'com.apple.screencaptureui' ? 'Screenshot' : this.#visibleApps.get(bundle)
     return name ? screenError('covered', `Blocked by ${name}. Switch apps or move it on the Mac.`) : null
@@ -568,7 +575,7 @@ export class PhoneScreen {
       // A refusal lets go of whatever the call held, in the helper.
       if (error instanceof ScreenHelperError && live.helper.running) live.held = null
       else live.held = heldAfter(live.held, params.events)
-      throw this.#coveredBy(error) ?? this.#raiseRefused(live, error) ?? fromHelper(error)
+      throw this.#coveredBy(error, true) ?? this.#raiseRefused(live, error) ?? fromHelper(error)
     }
     live.held = heldAfter(live.held, params.events)
     return {}

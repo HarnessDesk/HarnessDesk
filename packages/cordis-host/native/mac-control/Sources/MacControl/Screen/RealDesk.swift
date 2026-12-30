@@ -435,7 +435,8 @@ import MacControlCore
         // What a raise of this app would be refused for, read before anything is launched: the front app, or a window
         // over one the app already has. The open goes ahead either way; it is the same refusal `raiseRefusal` reads
         // once the window exists, and the window is raised after it only if that allows.
-        if refusalBeforeOpening(appURL) != nil {
+        let refused = refusalBeforeOpening(appURL) != nil
+        if refused {
             streamLog("open: a window that must not be covered or left is in front; the app is opened without being brought forward")
         }
         // Opened, never brought in front by the open itself: `activates` put the app over a password manager or a
@@ -453,6 +454,10 @@ import MacControlCore
         }
         if let openedId = opened.bundleIdentifier, policy.neverAllowed(openedId) { throw ControlFailure(ScreenCode.appNotAllowed, "This app cannot be used from a phone.") }
         let pid = opened.processIdentifier
+        // An app hidden with Command-H stays hidden when it is opened without being activated: it has no window on
+        // screen, and the wait below ended as "opened no window". It is shown again, unless something that must not be
+        // covered is in front: then its windows would come up over it, and the start says there is none.
+        if !refused, opened.isHidden { opened.unhide() }
         // The app's first normal window, within ten seconds. A link may open a
         // new window in a running browser, so a window that was already there
         // is taken only once the app has had a moment to bring its own forward.

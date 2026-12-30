@@ -6,6 +6,7 @@ import { createPhoneState } from '../state/phone'
 import { ALERTS_WHILE_CLOSED, alertsWhileClosed, BROWSER_ALLOW_WORDS, BROWSER_ANSWER_WORDS, BROWSER_LINK_DESC, BROWSER_LINK_NEEDS, BROWSER_LINK_STOPPED, BROWSER_START_DESC, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
 import { PHONE_APP_URL } from './PhoneApp'
 import { StoreProvider } from '../state/context'
+import { ACCESSIBILITY_ELSEWHERE } from '../lib/mac-permissions'
 import { previewStore } from '../preview/harness'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -499,6 +500,13 @@ it('on with a grant missing: each grant says where it stands, and only the missi
   expect([...box.querySelectorAll('button')].some(button => button.textContent === 'Allow Accessibility')).toBe(false)
   press('Allow Screen Recording', box)
   expect(onAllowPermission).toHaveBeenCalledWith('screenRecording')
+  expect(box.textContent).not.toContain(ACCESSIBILITY_ELSEWHERE)
+})
+
+it('Accessibility missing: the row gives the name newer versions of macOS list it under', () => {
+  const { box } = mountScreen({ ...ready, available: false, reason: 'permissions', permissions: { screenRecording: true, accessibility: false } })
+  expect(box.textContent).toContain('Allow Accessibility')
+  expect(box.textContent).toContain(ACCESSIBILITY_ELSEWHERE)
 })
 
 it('on below macOS 14: the reason, with nothing to press', () => {

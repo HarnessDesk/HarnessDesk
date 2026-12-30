@@ -7,6 +7,7 @@ import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type BrowserDeviceChange,
 import { Banner, Button, Chip, CodeText, ConfirmDialog, CopyButton, DialogBoundary, InlineParts, QrCode, Row, Rows, Section, SectionHead, Spinner, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
+import { ACCESSIBILITY_ELSEWHERE } from '../lib/mac-permissions'
 import { sanitizeText } from '../lib/sanitize'
 import { useDestinationActive } from '../panels/destination-page'
 import { shortWhen } from '../lib/when'
@@ -279,7 +280,7 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
       <SectionHead name="macOS permissions" level="label" />
       <Rows>{(['screenRecording', 'accessibility'] as const).map(permission => {
         const granted = screen.permissions[permission]
-        return <Row key={permission} title={PERMISSION_NAMES[permission]} titleChip={<Chip tone="neutral">{granted ? 'Granted' : 'Not granted'}</Chip>}
+        return <Row key={permission} title={PERMISSION_NAMES[permission]} desc={!granted && permission === 'accessibility' ? ACCESSIBILITY_ELSEWHERE : undefined} titleChip={<Chip tone="neutral">{granted ? 'Granted' : 'Not granted'}</Chip>}
           control={granted ? undefined : <Button variant="outline" disabled={busy} title="Asks macOS, or opens System Settings if macOS has asked before"
             onClick={() => actions.onAllowPermission(permission)}>Allow {PERMISSION_NAMES[permission]}</Button>} />
       })}</Rows>
