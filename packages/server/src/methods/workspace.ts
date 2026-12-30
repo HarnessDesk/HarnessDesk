@@ -6,7 +6,7 @@ import {
 
 import { homedir } from 'node:os'
 
-import { locateFolders } from '../folder-whereabouts.js'
+import { knownFolders, locateFolders } from '../folder-whereabouts.js'
 import { detectMissingInstall, detectSetupCommand, detectRunCommand, readProjectCommands, saveProjectCommands } from '../project-commands.js'
 import { readProjectRepositories, saveProjectRepositories } from '../project-repositories.js'
 import { within, type Within } from '../seat-reads.js'
@@ -28,7 +28,7 @@ import {
   sameWorkspaceFolder,
   sha256,
 } from '../workspace.js'
-import type { MethodsUnder } from './context.js'
+import type { HostContext, MethodsUnder } from './context.js'
 
 /**
  * Folders and files. Every path the renderer names is confined to an open
@@ -60,18 +60,21 @@ const withinKillable = <T>(read: (signal: AbortSignal) => Promise<T>, ms: number
   })
 }
 
-const recordedGitRoots = (entry: WorkspaceRecord) => {
+/** What was measured when the folder was opened. Git is not asked again: which remote it has is read from the index, where the opening left it. */
+const recordedGitRoots = (ctx: Pick<HostContext, 'sessionIndex'>, entry: WorkspaceRecord) => {
   const identity = entry.shellIdentity
   if (!isShellProjectIdentity(identity)) return {}
   if (identity.gitCommonDir === null) return { checkoutRoot: null, repo: null }
+  const known = entry.realPath ? ctx.sessionIndex.repo(entry.realPath)?.repo : null
   return {
     checkoutRoot: identity.checkoutRoot,
-    repo: { root: identity.project, worktree: !samePath(identity.project, identity.checkoutRoot) },
+    repo: { root: identity.project, worktree: !samePath(identity.project, identity.checkoutRoot),
+      ...(known?.origin && samePath(known.root, identity.project) ? { origin: known.origin } : {}) },
   }
 }
 
-const rememberedWorkspace = (entry: WorkspaceRecord) => savedWorkspaceBinding(entry)
-  ? { ...entry, ...recordedGitRoots(entry), git: null }
+const rememberedWorkspace = (ctx: Pick<HostContext, 'sessionIndex'>, entry: WorkspaceRecord) => savedWorkspaceBinding(entry)
+  ? { ...entry, ...recordedGitRoots(ctx, entry), git: null }
   : { ...entry, realPath: undefined, requiresOpen: true as const, git: null }
 
 export const workspaceMethods = {
@@ -80,7 +83,7 @@ export const workspaceMethods = {
     // when it directly names the measured directory, without following an alias.
     const latest = ctx.state.state.workspaces[0]
     if (!latest) return []
-    const remembered = () => ctx.state.state.workspaces.map(rememberedWorkspace)
+    const remembered = () => ctx.state.state.workspaces.map(entry => rememberedWorkspace(ctx, entry))
     const path = savedWorkspaceFolder(latest) ?? latest.path
     const checked = await measureWorkspaceFolder(path, ctx.workspaces.readFolder)
     if (ctx.state.state.workspaces[0] !== latest) return remembered()
@@ -109,7 +112,7 @@ export const workspaceMethods = {
     const after = await measureWorkspaceFolder(path, ctx.workspaces.readFolder)
     if (ctx.state.state.workspaces[0] !== current || after.settled !== 'value' || !sameWorkspaceFolder(after.value, observed)) return remembered()
     const latestGit = git.settled === 'value' ? git.value : null
-    const recorded = recordedGitRoots(current)
+    const recorded = recordedGitRoots(ctx, current)
     return [
       {
         ...current,
@@ -117,7 +120,7 @@ export const workspaceMethods = {
         repo: (repo.settled === 'value' ? repo.value : null) ?? recorded.repo ?? null,
         checkoutRoot: (checkoutRoot.settled === 'value' ? checkoutRoot.value : null) ?? recorded.checkoutRoot ?? null,
       },
-      ...ctx.state.state.workspaces.slice(1).map(rememberedWorkspace),
+      ...ctx.state.state.workspaces.slice(1).map(entry => rememberedWorkspace(ctx, entry)),
     ]
   },
 
@@ -173,16 +176,11 @@ export const workspaceMethods = {
     const checked = await measureWorkspaceFolder(folder.path, ctx.workspaces.readFolder)
     return checked.settled === 'late' ? null : checked.settled === 'value' && sameWorkspaceFolder(checked.value, expected)
   },
-  'workspace/open': (ctx, params) => ctx.workspaces.open(params.path, params.expectedFolder, params.listed, params.restore),
+  'workspace/open': (ctx, params) => ctx.workspaces.open(params.path, params.expectedFolder, params.listed, params.restore, params.chosen, params.added),
   // The home is read here, as `host/hello` reads it: the one the renderer shortens paths against.
   'workspace/locate': (ctx, { paths }) => locateFolders(paths, {
     home: homedir(),
-    known: ctx.state.state.workspaces.map(entry => ({
-      path: entry.path,
-      ...(savedWorkspaceFolder(entry) ? { realPath: savedWorkspaceFolder(entry) } : {}),
-      name: entry.name,
-      ...(entry.folderIdentity ? { identity: entry.folderIdentity } : {}),
-    })),
+    known: knownFolders(ctx.state.state.workspaces),
     reader: ctx.workspaces.readFolder,
   }),
 
@@ -197,8 +195,9 @@ export const workspaceMethods = {
       throw new Error('Showing a folder in the file browser needs the desktop app.')
     }
     // Confined like every other path the renderer names: only an opened
-    // workspace, or something inside one, can be revealed.
-    await ctx.options.revealPath(await confine(params.path, await ctx.workspaces.openRoots(params.path), ctx.workspaces))
+    // workspace, or something inside one, can be revealed. A chat's worktree
+    // whose project is gone is in no open folder, and is all there is of its work.
+    await ctx.options.revealPath(ctx.sessionWorktrees.projectGone(params.path) ? params.path : await confine(params.path, await ctx.workspaces.openRoots(params.path), ctx.workspaces))
     return null
   },
 
@@ -207,7 +206,8 @@ export const workspaceMethods = {
       throw Object.assign(new Error('A native directory picker is not available in this build.'), { wireCode: 'noFolderDialog' })
     }
     const picked = await ctx.options.pickDirectory()
-    return picked ? ctx.workspaces.open(picked) : null
+    // Choosing a folder in the picker is the person's press, and adds it as a project.
+    return picked ? ctx.workspaces.open(picked, undefined, undefined, undefined, true, true) : null
   },
 
   'workspace/files': async (ctx, params) => {
@@ -349,4 +349,4 @@ export const workspaceMethods = {
   },
 // `workspace/read`, `workspace/thread/*`, `workspace/approval/*` and `workspace/team/*` are the phone's, answered in `phone-workspace.ts`; the
 // window's own `workspace/…` verbs are the folders and files above. `workspace/read` is named whole so it takes nothing else.
-} satisfies Omit<MethodsUnder<'workspace/' | 'preview/' | 'file/' | 'editor/', 'workspace/thread/' | 'workspace/question/' | 'workspace/approval/' | 'workspace/team/' | 'workspace/session/' | 'workspace/sessions/'>, 'workspace/read' | 'workspace/stop'>
+} satisfies Omit<MethodsUnder<'workspace/' | 'preview/' | 'file/' | 'editor/', 'workspace/thread/' | 'workspace/agent/' | 'workspace/question/' | 'workspace/approval/' | 'workspace/team/' | 'workspace/session/' | 'workspace/sessions/'>, 'workspace/read' | 'workspace/stop'>

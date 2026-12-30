@@ -104,26 +104,28 @@ test('phone response filtering does not remove coincident fields from other doma
   assert.deepEqual(phoneResult('workspace/read', value), value)
 })
 
-test('phone receives the old Lead reply state without the desktop-only recorded-step field', async () => {
+test('phone receives the old Lead reply state without the desktop-only fields', async () => {
   const s = await rig()
   try {
     await s.journal.stop(); await s.journal.runStopEffects(async () => {}); await s.controls.idle()
     const host = s.host as { call: (method: string, params: unknown) => Promise<unknown> }
-    const call = host.call
+    const call = host.call, waiting = { messages: [{ id: 'next', text: 'Typed on the computer', at: 1, rev: 0 }] }
     host.call = async (method, params) => {
       const result = await call(method, params)
-      return method === 'lead/thread/read' ? { ...result as object, recordedStepInFlight: true } : result
+      return method === 'lead/thread/read' ? { ...result as object, recordedStepInFlight: true, waiting } : result
     }
     const phone = await s.pair()
     const read = await phone.request('lead/thread/read', {})
     assert.equal(read.ok, true)
     assert.equal(read.result.requestInFlight, false)
     assert.equal('recordedStepInFlight' in read.result, false)
+    assert.equal('waiting' in read.result, false)
     const view = await s.controls.readThread()
-    s.broadcast({ method: 'lead/changed', params: { ...view, recordedStepInFlight: true } } as never)
+    s.broadcast({ method: 'lead/changed', params: { ...view, recordedStepInFlight: true, waiting } } as never)
     const event = await phone.next(m => m.t === 'evt' && m.topic === 'lead')
     assert.equal(event.data.requestInFlight, false)
     assert.equal('recordedStepInFlight' in event.data, false)
+    assert.equal('waiting' in event.data, false)
     phone.close()
   } finally { await s.done() }
 })
@@ -140,6 +142,19 @@ test('a paired phone reads and writes the Lead thread and gets its changes live'
     const changed = await phone.next(m => m.t === 'evt' && m.topic === 'lead')
     assert.equal(changed.data.version, 1)
     assert.ok(changed.seq >= 1)
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('a phone that asks for its message to wait is refused as before: it cannot show what waits', async () => {
+  const s = await rig()
+  try {
+    const host = s.host as { call: (method: string, params: unknown) => Promise<unknown> }, call = host.call, sent: unknown[] = []
+    host.call = async (method, params) => { if (method === 'lead/thread/send') sent.push(params); return call(method, params) }
+    const phone = await s.pair()
+    assert.equal((await phone.request('lead/thread/send', { idempotencyKey: 'phone-1', text: 'Inspect the check', queue: true })).ok, true)
+    await s.controls.idle()
+    assert.equal(sent.length, 1); assert.equal('queue' in (sent[0] as object), false)
     phone.close()
   } finally { await s.done() }
 })
@@ -164,7 +179,7 @@ test('a phone cannot reach settings, the window, or anything the table leaves ou
   const s = await rig()
   try {
     const phone = await s.pair()
-    for (const method of ['lead/settings/update', 'phone/state', 'phone/allow', 'phone/revoke', 'phone/pairing', 'flow/start-goal', 'session/start', 'host/hello', 'host/clock', 'approval/respond', 'evidence/check/run', 'simulator/frame', 'simulator/tap']) {
+    for (const method of ['lead/settings/update', 'phone/state', 'phone/allow', 'phone/revoke', 'phone/pairing', 'flow/start-goal', 'session/start', 'host/hello', 'host/clock', 'approval/respond', 'evidence/check/run', 'simulator/frame', 'simulator/tap', 'app/unsent/get', 'app/unsent/keep']) {
       const reply = await phone.request(method, {})
       assert.equal(reply.error.code, 'notOnPhoneSurface', method)
     }
@@ -285,6 +300,24 @@ test('the window learns a code was used when a phone shows it, before it is aske
     assert.notEqual(next.id, code.id)
     assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).usedCodes, [code.id])
     phone.close()
+  } finally { await s.done() }
+})
+
+test('the window hears that a waiting phone left, and an Allow then answers with the phone still waiting and not paired', async () => {
+  const s = await rig()
+  try {
+    const code = await dispatch(s.ctx, 'phone/pairing', {})
+    const phone = await PhoneSim.fromCode(code.url)
+    await phone.open(s.running.service.port, phone.offer!.deskPub)
+    await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+    const pending = () => s.running.control.state().pending
+    for (let i = 0; i < 200 && pending().length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal('left' in pending()[0]!, false)
+    phone.close()
+    for (let i = 0; i < 200 && !pending()[0]?.left; i++) await new Promise(r => setTimeout(r, 10))
+    const after = await dispatch(s.ctx, 'phone/allow', { id: pending()[0]!.id })
+    assert.deepEqual([after.devices.length, after.pending.map(one => one.left)], [0, ['away']])
+    assert.equal('codeExpiresAt' in after.pending[0]!, false)
   } finally { await s.done() }
 })
 

@@ -54,6 +54,7 @@ import { overviewTeamStore } from './team-overview-fixture'
 import { teamsPageStore } from './teams-page-fixture'
 import { usagePreviewStore } from './usage-fixture'
 import { libraryAuditFixtureStore } from './library-audit-fixture'
+import { installNamesFixture } from './names-fixture'
 
 /**
  * The frame wall: the real workbench and sidebar, with one destination in
@@ -328,6 +329,10 @@ export const FrameWall = () => {
         next.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices: [], pending: [], usedCodes: [], replacedCodes: [], refusals: [], refusalsMore: 0 } })
       }
     }
+    // A phone that showed its code: `ask`, it waits; `away`, its link dropped and it may come back; `full`, there is no room for it by now; `gone`, it may not.
+    const phoneScene = query.get('frame-phone')
+    if (phoneScene === 'ask' || phoneScene === 'away' || phoneScene === 'full' || phoneScene === 'gone') next.phone.changed({ method: 'phone/changed', params: { ...next.phone.state, enabled: true, usedCodes: ['preview-code'],
+      pending: [{ id: 'preview-ask', name: 'Jane Doe’s phone', deviceId: 'A1B2C3D4E5F6', requestedAt: Date.now(), code: 'preview-code', ...(phoneScene === 'ask' ? {} : { left: phoneScene }) }] } })
     const assistantScene = query.get('frame-assistants')
     if (assistantScene) next.assistants.changed({ method: 'assistants/changed', params: assistantScene === 'list' || assistantScene === 'connect' ? assistantsFixture(Date.now()) : assistantScene === 'account' ? assistantAccountAskFixture(Date.now()) : assistantScene === 'project' ? assistantProjectFixture(Date.now()) : assistantAskFixture(Date.now(), assistantScene === 'more') })
     // A code for one elsewhere needs an account that makes one, and its connection, which this desk then has.
@@ -927,6 +932,12 @@ export const FrameWall = () => {
           items: [{ id: itemId('long-code'), type: 'assistantMessage', text: code, phase: 'final' }] }],
       }) })
     }
+    // A chat that came back from its agent without part of what this window had shown.
+    if (destination === 'conversation' && session && query.has('frame-missing-copy')) {
+      Object.assign(snapshot, { missingFromCopy: new Map([[PREVIEW_SESSION_KEY, {
+        words: 'The retry now checks the order status before charging.', after: session.turns[session.turns.length - 1]!.id,
+      }]]) })
+    }
     if (destination === 'conversation' && session && query.has('frame-chat-review')) {
       const team = teamStartStore()
       const base = 'a83d210f'.repeat(5)
@@ -1237,6 +1248,9 @@ export const FrameWall = () => {
       next.showViewIn('right', { kind: 'plugin', contribution: contribution.id, label: contribution.label, mounts: contribution.mounts! })
     }
     if (query.get('frame-terminal') === '1') void next.openTerminal()
+    // Many chats, most in worktrees named by an id (frame-names=draft|chat|list).
+    const names = query.get('frame-names')
+    if (names) installNamesFixture(next, names)
     // The page's App reads its theme from this store, not the outer one: a
     // `?theme=` that only reached the outer store left a destination on
     // "system", which a capture's emulated scheme answered and an embedded

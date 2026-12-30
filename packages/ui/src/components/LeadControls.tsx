@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react'
-import type { LeadCard, LeadName, LeadWakeRecord } from '@harnessdesk/protocol'
+import { leadHasGoal, type LeadCard, type LeadName, type LeadWakeRecord } from '@harnessdesk/protocol'
 import { ConfirmDialog, LeadAvatar, LeadIdentity, MenuItem, MenuLabel, MenuNote, Submenu, MenuSeparator, Text } from '../design'
 import { leadPresence, leadReadingWords, leadWakeLine, withDeskNeeds } from '../lib/lead-presence'
 import { useLeadInbox } from './use-inbox-waiting'
@@ -9,6 +9,7 @@ import { folderName } from '../lib/projects'
 import { leadResultEvidence } from '../lib/lead-result-evidence'
 import { leadRefusalText } from './lead-refusals'
 import { CompactIcon, DiffIcon, RetryIcon, SettingsIcon, StopIcon, SwapIcon } from './Icons'
+import { leadRunningChats, leadStopConsequence } from './LeadStillRunning'
 import { useLeadName } from './use-lead-name'
 
 const WAKE_DECISION = { silent: 'stayed silent', spoke: 'spoke', asked: 'asked', failed: 'request failed' }
@@ -52,7 +53,7 @@ export const useLeadControls = () => {
   </>
   const dialog = confirmPause ? <ConfirmDialog title={`Pause ${label}?`} confirmLabel={`Pause ${label}`} cancelLabel="Keep working" busy={busy}
     onConfirm={() => void run(() => store.lead.stop()).then(done => { if (done) setConfirmPause(false) })} onCancel={() => setConfirmPause(false)}>
-    <Text role="prose">Stops this goal and its running work. Files and worktrees are left as they are. You can send a new goal afterward.</Text>
+    <Text role="prose">{leadStopConsequence(leadRunningChats(state.work), label, !!state.thread && leadHasGoal(state.thread))}</Text>
     {error && <Text role="prose" tone="warning">{error}</Text>}
   </ConfirmDialog> : null
   return { state, name, face, label, presence, items, dialog, error, openSettings }

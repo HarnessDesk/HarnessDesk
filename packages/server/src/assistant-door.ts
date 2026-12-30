@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, parse } from 'node:path'
 
@@ -59,7 +59,10 @@ const notOpen = (): Error => refusal('folderNotOpen',
 const notWork = (): Error => refusal('refused',
   'That conversation is the person’s own. An assistant reads only the conversations of tasks and Teams.')
 
-export const realFolder = async (path: string): Promise<string | null> => isAbsolute(path) ? await realpath(path).catch(() => null) : null
+export const realFolder = async (path: string): Promise<string | null> => {
+  const real = isAbsolute(path) ? await realpath(path).catch(() => null) : null
+  return real !== null && await stat(real).then(found => found.isDirectory(), () => false) ? real : null
+}
 
 /** The home folder, by whichever path the computer reaches it, and the whole disk. The folder is a real path. */
 export const cannotBeProject = async (folder: string): Promise<boolean> => folder === parse(folder).root || folder === await realpath(homedir())
@@ -103,7 +106,7 @@ const inFolder = async <P extends { readonly cwd?: string }>(ground: AssistantGr
  */
 const REACH: Reach = {
   'client/hello': 'desk', 'client/subscribe': 'desk',
-  'client/agents': 'desk', 'client/agent': 'desk', 'client/agent/set': 'desk', 'client/agent/signIn': 'desk',
+  'client/agents': 'desk', 'client/agent': inFolder, 'client/agent/set': 'desk', 'client/agent/signIn': 'desk',
   'client/projects': 'desk', 'client/plugins': 'desk', 'client/plugin': 'desk', 'client/plugin/set': 'desk', 'client/plugin/install': 'desk',
   'client/plugin/use': async (ground, params) =>
     params.project === undefined ? params : { ...params, project: (await held(ground, params.project)).project },

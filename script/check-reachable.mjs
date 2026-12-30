@@ -50,6 +50,8 @@ const CALLERS = ['packages/ui/src', 'packages/desktop/electron', 'packages/clien
 // (`packages/lead/src/tools.ts` imports it; Settings › Lead offers its methods as rules).
 // It is an actual caller surface, not the host mapping methods back to itself.
 const LEAD_CALLER = 'packages/protocol/src/lead-tools.ts'
+// How the window sends a backup to restore, whole or in pieces. It counts only while a caller above sends one with it.
+const BACKUP_CALLER = { file: 'packages/protocol/src/backup-transfer.ts', sends: /\bsendBackupImport\s*\(/ }
 
 /**
  * The methods no surface calls, and why each is allowed to stay that way.
@@ -63,6 +65,8 @@ const UNREACHED = {
     'the daily allowance for reading mentions with an API key; Settings › Lead shows no money, and it keeps its default until that path goes',
   'lead/mentionBudget/configure':
     'likewise: whether mentions are read at all is the person’s, under What it does on its own',
+  'session/search':
+    'asks one agent for chats it keeps for itself; the filter and the palette find the desk’s own only, and a window older than its host still asks',
   'git/record/attribute':
     'the raw attribution lookup is the pull half of the attribution already carried by git/record/list; the window reads those complete rows',
   'phone/sessions/list':
@@ -83,12 +87,16 @@ const UNREACHED = {
     'likewise — the native phone pages active and archived sessions here; its Swift caller is outside the directories searched',
   'workspace/session/start':
     'likewise — the native phone starts an ordinary session here; the window uses session/create and turn/send',
+  'workspace/agent/models':
+    'likewise — a paired phone or browser asks here what the agent it is picking offers; the window uses runtime/warm and runtime/sessionDefaults directly',
   'workspace/session/opened':
     'likewise — the native phone marks a visible session opened here; its Swift caller is outside the directories searched, and the window uses session/opened',
   'workspace/session/send':
     'likewise — the native phone replies here; the window uses turn/send directly',
   'workspace/session/option':
     'likewise — a paired phone changes a session’s permission control here; the window uses session/options/set directly',
+  'workspace/session/model':
+    'likewise — a paired phone changes a session’s model and effort here; the window uses session/options/set directly',
   'workspace/session/rename':
     'likewise — a paired phone renames here; the desktop uses session/setTitle',
   'workspace/session/archive':
@@ -322,6 +330,8 @@ if (isMain) {
     .map((file) => ({ file, text: readFileSync(file, 'utf8') }))
 
   sources.push({ file: join(root, LEAD_CALLER), text: readFileSync(join(root, LEAD_CALLER), 'utf8') })
+  if (sources.some(({ file, text }) => BACKUP_CALLER.sends.test(withoutComments(text, file, { strict: true }))))
+    sources.push({ file: join(root, BACKUP_CALLER.file), text: readFileSync(join(root, BACKUP_CALLER.file), 'utf8') })
   const reached = reachedBy(methods, sources)
   const unreached = methods.filter((method) => !reached.has(method))
 

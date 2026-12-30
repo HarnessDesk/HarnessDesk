@@ -1,5 +1,5 @@
 import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey, transcriptToolTitle } from '@harnessdesk/protocol'
+import { NOT_RUN_BESIDE_DECLINE, QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
 import { deskToolOf } from '../lib/plugin-panels'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ReactNode,
 } from 'react'
 
@@ -61,6 +62,7 @@ import {
   CopyButton,
   DisclosureChevron,
   Dot,
+  FaultBoundary,
   KeyValue,
   KeyValueRow,
   MiddleTruncate,
@@ -81,7 +83,7 @@ import {
 } from '../design'
 import { instant } from '../lib/clock'
 import { sanitizeText } from '../lib/sanitize'
-import { formatReset } from '../lib/limits'
+import { clockFormat, formatReset } from '../lib/limits'
 import { openExternal } from '../lib/desktop'
 import { formatTokensWithFloor } from '../lib/context-usage'
 import { countFileChange, wholeFileOf, DiffView } from '../editor'
@@ -139,7 +141,7 @@ import { surfaceFor } from '../lib/notice-policy'
 import { useActiveSession, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { LEAD_MESSAGE_PREFIX, isLeadMessageSource, leadMessageKey, leadMessageWords, isAgentMessageSource, splitContextContent, wrapContext } from '../lib/context-envelope'
 import { drawsAsImage, isRenderableImageUrl, unshownImage } from '../lib/images'
-import { Markdown } from './Markdown'
+import { Markdown, MarkdownFolder } from './Markdown'
 import { Publication } from './Publication'
 import styles from './Items.module.css'
 
@@ -270,9 +272,7 @@ const formatDuration = (ms: number | undefined): string | null => {
  */
 const StoppedSteps = createContext<ReadonlySet<string>>(new Set())
 export const StoppedStepsScope = ({ turn, children }: { turn: Turn; children: ReactNode }) => {
-  const stopped = turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted')
-  const ids = turn.interruptedItems
-  const value = useMemo(() => new Set(stopped ? ids ?? [] : []), [stopped, ids])
+  const value = useMemo(() => new Set<string>(turn.items.filter(item => stepWasStopped(item, turn)).map(item => item.id)), [turn])
   return <StoppedSteps.Provider value={value}>{children}</StoppedSteps.Provider>
 }
 const useStopped = (id: string): boolean => useContext(StoppedSteps).has(id)
@@ -288,10 +288,10 @@ const StripNamed = createContext<((item: AgentItem) => boolean) | undefined>(und
 export const StripNamedScope = ({ named, children }: { named: ((item: AgentItem) => boolean) | undefined; children: ReactNode }) =>
   <StripNamed.Provider value={named}>{children}</StripNamed.Provider>
 
-const StatusMark = ({ status, stopped = false }: { status: ItemStatus; stopped?: boolean }) => {
-  if (stopped && status !== 'completed') return <Chip tone="neutral" size="sm">Stopped</Chip>
+const StatusMark = ({ status, stopped }: { status?: ItemStatus; stopped: boolean }) => {
+  if (stopped) return <Chip tone="neutral" size="sm">Stopped</Chip>
   if (status === 'inProgress') return <Spinner size="sm" tone="brand" />
-  if (status === 'completed') return null
+  if (!status || status === 'completed') return null
   if (status === 'failed') return <Text role="meta" tone="danger">failed</Text>
   return <Chip tone="neutral" size="sm">Declined</Chip>
 }
@@ -360,7 +360,7 @@ const Row = ({
         <Text role="prose" className={styles.rowTitle}>{title}</Text>
         <Text as="span" role="meta" numeric className={styles.rowMeta}>
           {meta}
-          {status && <StatusMark status={status} stopped={stopped} />}
+          <StatusMark status={status} stopped={stopped} />
         </Text>
         {collapsible && <DisclosureChevron open={open} size="lg" />}
       </Button>
@@ -406,13 +406,13 @@ const sentAt = (at: number | undefined): string | null => {
   const stamp = instant(at)
   if (stamp === null) return null
   const date = new Date(stamp)
-  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const time = clockFormat('time', date)
   const today = new Date()
   const sameDay =
     date.getFullYear() === today.getFullYear() &&
     date.getMonth() === today.getMonth() &&
     date.getDate() === today.getDate()
-  return sameDay ? time : `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`
+  return sameDay ? time : `${clockFormat('day', date)}, ${time}`
 }
 
 /**
@@ -917,16 +917,20 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
   const stripNamed = useContext(StripNamed)
   const stripped = !waiting && (stripNamed?.(item) ?? false)
   // A command the person declined never ran, so it never reads "Ran …" (#2440).
-  const noMatches = searchFoundNothing(item)
-  const sentence = waiting ? `Waiting for approval · ${listing ? `List files in ${folder}` : shellCommandOf(item.command)}`
+  const stopped = useStopped(item.id)
+  const noMatches = !stopped && searchFoundNothing(item)
+  const status = effectiveItemStatus(item)
+  const sentence = stopped ? shellCommandOf(item.command)
+    : waiting ? `Waiting for approval · ${listing ? `List files in ${folder}` : shellCommandOf(item.command)}`
+    : item.status === 'declined' && item.output?.trim() === NOT_RUN_BESIDE_DECLINE ? `Not run: ${shellCommandOf(item.command)}`
     : item.status === 'declined' ? `Declined ${listing ? `to list files in ${folder}` : shellCommandOf(item.command)}`
-    : listing ? `${item.status === 'completed' ? 'Listed' : item.status === 'failed' ? 'Could not list' : 'Listing'} files in ${folder}`
+    : listing ? `${status === 'completed' ? 'Listed' : status === 'failed' ? 'Could not list' : 'Listing'} files in ${folder}`
       : stripped ? 'Running a command'
       : item.status === 'inProgress' ? activityLabel(item) : described.sentence
   const output = item.output ? stripAnsi(item.output) : item.status === 'inProgress' ? '' : item.status === 'declined' ? '(not run)' : '(no output)'
   // The test runner prints its assertion details after the counts. Put that
   // section first on an open failure card and retain the whole report.
-  const failureHeading = !noMatches && item.status === 'failed' ? /^[✖ℹi]\uFE0F? failing tests:[ \t]*$/m.exec(output) : null
+  const failureHeading = !stopped && !noMatches && status === 'failed' ? /^[✖ℹi]\uFE0F? failing tests:[ \t]*$/m.exec(output) : null
   const report = failureHeading && output.slice(failureHeading.index + failureHeading[0].length).trim()
     ? `${output.slice(failureHeading.index).trimEnd()}\n\n${output.slice(0, failureHeading.index).trimEnd()}`.trimEnd()
     : null
@@ -943,16 +947,16 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
           {formatDuration(item.durationMs)}
         </>
       }
-      status={waiting || noMatches || item.status === 'declined' ? undefined : effectiveItemStatus(item)}
-      stopped={useStopped(item.id)}
-      preview={item.status === 'inProgress' && !waiting ? commandPreview(command, output) : undefined}
+      status={waiting || noMatches || item.status === 'declined' ? undefined : status}
+      stopped={stopped}
+      preview={!stopped && item.status === 'inProgress' && !waiting ? commandPreview(command, output) : undefined}
       bareBody
     >
       <CodeBlock
         command={command}
         output={noMatches && !item.output ? 'No matches' : report ?? output}
         unfolded={report !== null}
-        exitCode={noMatches ? undefined : item.exitCode}
+        exitCode={stopped || noMatches ? undefined : item.exitCode}
         onCopyError={copyFailed}
       />
     </Row>
@@ -1317,7 +1321,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
       : item.status === 'declined' ? `Access to ${site} denied` : `Access ${site}`
     return <Row icon={<GlobeIcon size={14} />} title={title} status={waiting || item.status === 'declined' ? undefined : item.status} stopped={stopped} />
   }
-  const noMatches = searchFoundNothing(item)
+  const noMatches = !stopped && searchFoundNothing(item)
   const described = describedTitle(item)
   const verb = toolCallVerb(item)
   // Null when the adapter's "tool name" was already the sentence above.
@@ -1382,8 +1386,9 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
     }
   })()
   // A command still going, or still asking, has not run: the same words a command step uses.
-  const said = detail?.kind === 'command' && item.status === 'inProgress'
-    ? waiting ? detail.command : `Running ${detail.command}` : toolSentence(item.tool, sentences, detail)
+  const said = detail?.kind === 'command' && (stopped || item.status === 'inProgress')
+    ? stopped || waiting ? detail.command : `Running ${detail.command}`
+    : toolSentence(item.tool, sentences, detail)
   // An identifier that only repeats the sentence's own verb — an agent's
   // bare `read` under "Read README.md", its `bash` under the command, its
   // plan tool under "Updated the plan" — is dropped. Any other name stays,
@@ -1398,7 +1403,9 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
   // An MCP tool's server is the one word that says whose tool ran.
   const recordedLabel = transcriptToolTitle(item, described ?? said)
   const declinedCommand = detail?.kind === 'command' && item.status === 'declined'
-  const label = declinedCommand ? `Declined ${detail.command}`
+  const notRun = item.status === 'declined' && item.result?.length === 1 && item.result[0]?.type === 'text' && item.result[0].text === NOT_RUN_BESIDE_DECLINE
+  const label = notRun ? `Not run: ${detail?.kind === 'command' ? detail.command : recordedLabel}`
+    : declinedCommand ? `Declined ${detail.command}`
     : waiting ? `Waiting for approval · ${recordedLabel}` : recordedLabel
   // A call the lookup has no grammar for carries no object in its sentence,
   // so its one telling argument — the page, the query — stands beside it.
@@ -1441,11 +1448,11 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
           formatDuration(item.durationMs)
         )
       }
-      status={waiting || declinedCommand || noMatches ? undefined : effectiveItemStatus(item)}
+      status={waiting || declinedCommand || notRun || noMatches ? undefined : effectiveItemStatus(item)}
       stopped={stopped}
       // Plugin details and file inspection stay behind the row, including during a turn.
       defaultOpen={!pluginCall && (change ? change.kind.type !== 'add' : item.status === 'inProgress' && verb !== 'command' && !command && !commandRecord && !isInspectionVerb(verb))}
-      preview={item.status === 'inProgress' && !waiting && !item.error && (command || commandRecord)
+      preview={!stopped && item.status === 'inProgress' && !waiting && !item.error && (command || commandRecord)
         ? commandPreview(command ? shellCommandOf(command) : commandRecord?.command,
           commandOutput ?? (commandRecord?.output === undefined ? undefined : stripAnsi(commandRecord.output)))
         : undefined}
@@ -1733,7 +1740,12 @@ const ImageRow = ({ item }: { item: ImageItem }) => (
   />
 )
 
-export const ItemView = ({
+/** One message or step of a transcript. One that cannot be drawn says so in its own place, and the rest stay. */
+export const ItemView = (props: ComponentProps<typeof ItemBody>) => (
+  <FaultBoundary part="message" subject={props.item.id} content={props.item}><ItemBody {...props} /></FaultBoundary>
+)
+
+const ItemBody = ({
   item,
   root,
   streaming = false,
@@ -1796,7 +1808,9 @@ export const ItemView = ({
   return (
     <ItemRegister.Provider value={register}>
       <FindRevealContext.Provider value={reveal}>
-        <TurnItem register={register} className={styles.item}>{body}</TurnItem>
+        <MarkdownFolder.Provider value={root}>
+          <TurnItem register={register} className={styles.item}>{body}</TurnItem>
+        </MarkdownFolder.Provider>
       </FindRevealContext.Provider>
     </ItemRegister.Provider>
   )

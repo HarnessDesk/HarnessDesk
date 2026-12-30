@@ -333,7 +333,7 @@ describe('a conversation that could not be read (#800)', () => {
       runtime: RUNTIME, options: { cwd: '/w' },
     })
     expect(calls.filter(([method]) => method === 'turn/queue').map(([, params]) => params)).toEqual([
-      { runtime: RUNTIME, sessionId: fresh.id, input: [{ type: 'text', text: 'Start here.' }] },
+      { runtime: RUNTIME, sessionId: fresh.id, input: [{ type: 'text', text: 'Start here.' }], start: expect.any(String) },
     ])
   })
 
@@ -641,7 +641,7 @@ describe('what a new session starts with', () => {
     await store.setNewSessionDefault(RUNTIME, 'model', 'gemini')
 
     expect(store.getSnapshot().notices.map((notice) => notice.message)).toContain(
-      'Gemini has no thinking mode.',
+      'Gemini has no thinking mode. Opus keeps Thinking on.',
     )
     // And the pick is gone, so the next question does not raise it again.
     await store.setNewSessionDefault(RUNTIME, 'model', 'gemini')

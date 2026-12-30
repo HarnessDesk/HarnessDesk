@@ -50,6 +50,7 @@ const render = (store: AppStore): void => {
 }
 
 const renderGeneral = (store: AppStore): void => {
+  Object.assign(store, { loadNameChats: () => new Promise<boolean>(() => {}) })
   act(() => {
     root.render(
       <StoreProvider store={store}>
@@ -149,12 +150,33 @@ it('counts saved runtime configurations separately from Agents and seats', async
     await Promise.resolve()
     await Promise.resolve()
   })
+  expect(request).toHaveBeenCalledTimes(1)
   expect(request).toHaveBeenCalledWith('backup/import', { backup: {} })
   const text = container.textContent ?? ''
   expect(text).toContain(
     'Restored 1 runtime configuration, 3 Agents, 1 seat choice, 2 preferences, 4 conversations and 5 records of seats and work evidence. 3 already here or newer, left alone.',
   )
   expect(text).not.toMatch(/\b1 agent\b/)
+})
+
+it('restores a large backup after one file selection', async () => {
+  const request = vi.fn(async (method: string, params: { offset: number; text: string; length: number }) => {
+    expect(method).toBe('backup/importChunk')
+    return params.offset + params.text.length === params.length ? REPORT : null
+  })
+  const store = { subscribe: () => () => {}, getSnapshot: () => emptySnapshot(), transport: { request } } as unknown as AppStore
+  render(store)
+  const input = container.querySelector('input[type="file"]')
+  if (!(input instanceof HTMLInputElement)) throw new Error('no file input')
+  const file = new File([], 'backup.json', { type: 'application/json' })
+  Object.defineProperty(file, 'text', { value: async () => JSON.stringify({
+    ...BACKUP, transcripts: [{ runtime: 'fixture', id: 'last', data: 'x'.repeat(32 * 1024 * 1024) }],
+  }) })
+  Object.defineProperty(input, 'files', { value: [file], configurable: true })
+  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(request.mock.calls.length).toBeGreaterThan(1)
+  expect(container.textContent).toContain('4 conversations')
+  expect(button('Restore…')).toBeDefined()
 })
 
 it('reads projects and names again after a restore adds them (#2403)', async () => {

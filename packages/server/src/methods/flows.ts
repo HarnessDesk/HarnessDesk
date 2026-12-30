@@ -7,17 +7,22 @@ import { sourceDigest } from '../flow-execution.js'
 import { dryRun, parseFlow, validateFlow } from '../flow.js'
 import type { HostContext, MethodsUnder } from './context.js'
 
+const staleCheckPreview = () => Object.assign(
+  new Error('The check preview expired or the check changed. Review the command again before running it.'),
+  { wireCode: 'checkPreviewStale' },
+)
+
 /** Runs a looked-at check again. `stillAllowed` is asked in the Run's own turn, right before the check is opened, and throws to stop it. */
 export const retryFlowCheck = async (ctx: HostContext, params: HostParams<'flow/check/retry'>, stillAllowed?: () => void): Promise<HostResult<'flow/check/retry'>> => {
   const approved = ctx.flowPreviews.retryCheck(params.token)
   const bound = ctx.flowPreviews.retryTarget(params.token)
-  if (!bound || bound.run !== params.run || bound.card !== params.card) throw new Error(CHANGED_PREVIEW)
+  if (!bound || bound.run !== params.run || bound.card !== params.card) throw staleCheckPreview()
   const stored = ctx.flows.storedRun(params.run)
   const execution = ctx.flows.executionOf(params.run)
-  if (!stored || !execution) throw new Error(CHANGED_PREVIEW)
+  if (!stored || !execution) throw staleCheckPreview()
   const goal = await ctx.goals.view(execution.goal)
   const redeemed = await ctx.flowPreviews.redeem(params.token, goal.goal.root, stored.source, stored.vars)
-  if (!redeemed) throw new Error(CHANGED_PREVIEW)
+  if (!redeemed) throw staleCheckPreview()
   return ctx.flows.retryCheck(params.run, params.card, approved, stillAllowed)
 }
 
@@ -337,6 +342,7 @@ export async function startGoal(
     ...(redeemed.lead ? { lead: redeemed.lead } : {}),
     attended: redeemed.attended,
     overrides: redeemed.overrides,
+    ...(redeemed.starts ? { starts: redeemed.starts } : {}),
     ...(redeemed.independent.length ? { independent: redeemed.independent } : {}),
     ...(redeemed.independentRuntimes ? { independentRuntimes: redeemed.independentRuntimes } : {}),
     ...(params.vars ? { vars: params.vars } : {}),

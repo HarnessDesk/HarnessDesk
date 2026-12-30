@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type MouseEvent } from 'react'
-import { LEAD_WORK_GROUPS, LEAD_WORK_GROUP_LABELS, leadTeamKey, leadWorkWaiting, runtimeId, sessionId, sessionKey, type LeadReminder, type LeadWorkBoard, type LeadWorkCard, type LeadWorkGroup, type LeadWorkOutcome, type LeadWorkWaiting } from '@harnessdesk/protocol'
+import { LEAD_WORK_GROUPS, LEAD_WORK_GROUP_LABELS, leadDisplayName, leadTeamKey, leadWorkWaiting, runtimeId, sessionId, sessionKey, type LeadReminder, type LeadWorkBoard, type LeadWorkCard, type LeadWorkGroup, type LeadWorkOutcome, type LeadWorkWaiting } from '@harnessdesk/protocol'
 import { Button, Chip, Dot, LeadWorkMark, ListRow, ListRows, Menu, MenuItem, MenuNote, MenuSeparator, LeadSlot, Popover, Text, ToolProse, ToolSection } from '../design'
 import { leadWorkLook, leadWorkShown } from '../lib/lead-proof'
 import { formatLeadRunTime } from '../lib/lead-time'
@@ -21,7 +21,7 @@ export const leadWorkGroups = (board: LeadWorkBoard, waiting: readonly LeadWorkW
     .filter(entry => entry.goal || entry.items.length + entry.waiting.length > 0)
 
 const PULL_REQUEST = /^([\w.-]+\/[\w.-]+)#(\d+)$/
-const chatKey = (id: string) => { const at = id.indexOf(':'); return at > 0 ? { runtime: runtimeId(id.slice(0, at)), session: sessionId(id.slice(at + 1)) } : null }
+export const chatKey = (id: string) => { const at = id.indexOf(':'); return at > 0 ? { runtime: runtimeId(id.slice(0, at)), session: sessionId(id.slice(at + 1)) } : null }
 
 /** The chat that did an item's work last, or null when none did. */
 export const leadWorkChat = (card: LeadWorkCard) => { const chat = card.links.chats.at(-1); return chat ? chatKey(chat) : null }
@@ -63,9 +63,12 @@ const stopsTitle = (card: LeadWorkCard): string | undefined => {
   return `Stopped ${stops.length} times${mine === stops.length ? ', by you each time' : mine ? `, ${mine} by you` : ''}`
 }
 
+/** A check-back a stop keeps back has no time to give: its own has passed, and it goes when the person is back. */
+export const LEAD_HELD = 'Waits for you'
 /** A reminder's line: when it is due, or what became of it. A fired reminder for the person is Said once the Lead's
  * message was written, Missed when it never was, and not said yet while the Lead is still writing it. */
 const reminderLine = (entry: LeadReminder): string => {
+  if (entry.held) return LEAD_HELD
   if (entry.state !== 'fired') return `Due ${formatLeadRunTime(new Date(entry.dueAt))}`
   if (entry.delivery === 'said') return `Said ${formatLeadRunTime(new Date(entry.deliveredAt ?? entry.firedAt ?? entry.dueAt))}`
   if (entry.delivery === 'missed') return `Missed ${formatLeadRunTime(new Date(entry.deliveredAt ?? entry.firedAt ?? entry.dueAt))}`
@@ -104,7 +107,7 @@ export const LeadWork = ({ goal }: { readonly goal?: LeadWorkGoal | null }) => {
   const store = useStore(), state = useSyncExternalStore(store.lead.subscribe, () => store.lead.state)
   const [error, setError] = useState<string | null>(null), leave = useRailLeave()
   useEffect(() => { void store.lead.readWork().catch(() => {}) }, [store, state.revision])
-  const { board, reminders, waiting, any } = useLeadHand(goal)
+  const { board, reminders, waiting, any } = useLeadHand(goal), label = leadDisplayName(state.settings?.name ?? 'dex')
   if (!any) return null
   const groups = leadWorkGroups(board ?? { version: 1, items: [], more: 0 }, waiting, goal)
   // Opening what a row stands for takes the person there, so a floating rail goes with them (#2175).
@@ -164,7 +167,7 @@ export const LeadWork = ({ goal }: { readonly goal?: LeadWorkGoal | null }) => {
         subtitle={reminderLine(entry)}
         // The Lead's own check-back is a kind, so it is a word on the label's line: quiet hours and autonomy hold it.
         // A set one is cancelled; one that fired is cleared, which takes it off this card and out of what the Lead is told.
-        trail={entry.state === 'set' ? <>{entry.for === 'lead' && <Chip tone="neutral" title="The Lead's own check-back: quiet hours and your autonomy settings hold it">Check-back</Chip>}
+        trail={entry.state === 'set' ? <>{entry.for === 'lead' && <Chip tone="neutral" title={entry.held ? `${label} was stopped, so this check-back waits until you write` : "The Lead's own check-back: quiet hours and your autonomy settings hold it"}>Check-back</Chip>}
           <Button variant="muted" size="icon-xs" aria-label={`Cancel reminder: ${sanitizeText(entry.text)}`} title="Cancel reminder" onClick={() => { void cancel(entry) }}><CrossIcon /></Button></>
           : <Button variant="muted" size="icon-xs" aria-label={`Clear reminder: ${sanitizeText(entry.text)}`} title="Clear reminder" onClick={() => { void clear(entry) }}><CrossIcon /></Button>} />)}</ListRows>
     </ToolSection>}

@@ -26,7 +26,7 @@ export function cacheFailedStart(id: string, start: FailedStart | null): boolean
     localStorage.setItem(PREFIX + id, JSON.stringify(start))
     return true
   } catch {
-    clearCachedFailedStart(id)
+    // Full or unavailable. An older copy of the same message is still better than none.
     return false
   }
 }

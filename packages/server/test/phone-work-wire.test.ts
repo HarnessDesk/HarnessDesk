@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import {
-  approvalId, HOST_APPROVALS_CEILING_REFUSAL, itemId, runtimeId, sessionId, turnId, type Approval, type ConfigOption, type ApprovalOption, type PhoneTier, type PhoneWorkItem, type Session, type WireNotification,
+  approvalId, HOST_APPROVALS_CEILING_REFUSAL, itemId, runtimeId, sessionId, turnId, type AgentSession, type Approval, type ConfigOption, type ApprovalOption, type PhoneTier, type PhoneWorkItem, type Session, type WireNotification,
 } from '@harnessdesk/protocol'
+import { CarefulChanges } from '../src/careful-change.js'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { phoneLinkOff, PHONE_POLICY, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
@@ -57,7 +58,7 @@ const sessionOptions = (values: Record<string, string> = {}): ConfigOption[] => 
     carefulOrder: ['user', 'auto_review', 'guardian_subagent'], choices: [
     { value: 'user', label: 'You' }, { value: 'guardian_subagent', label: 'Guardian sub-agent', risk: 'elevated' },
   ] },
-  { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'one', choices: [{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }] },
+  { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: values['model'] ?? 'one', choices: [{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }] },
 ]
 
 /** Everything a phone must never read in any response. */
@@ -75,6 +76,8 @@ const door = async (chooseModel = false, canDelete = false, session = conversati
   const state = { title: 'Fix the importer', pending: [asked()], builds: 0, freshReads: 0, running: false, responded: [] as any[], actions: [] as any[],
     values: {} as Record<string, string>, own: true, seat: false, setRefusal: null as string | null, leadHolds: false, visibleAsked: 0 }
   const items = (): PhoneWorkItem[] => [{ id: KEY, kind: 'session', title: state.title, stage: 'working', stageReason: 'running', phase: 'running', line: 'Working', updatedAt: 1 }]
+  const live = { options: () => sessionOptions(state.values), setOption: async (id: string, value: string) => { state.values[id] = value } }
+  const careful = new CarefulChanges(() => live as unknown as AgentSession)
   const work = new PhoneWork({
     workspace: { workItems: async () => { state.builds++; return items() }, workUsage: async fresh => { if (fresh) state.freshReads++; return undefined }, workSessions: () => ({ items: items(), nextCursor: null }) },
     deskName: () => 'Studio Mac',
@@ -100,6 +103,7 @@ const door = async (chooseModel = false, canDelete = false, session = conversati
     options: () => sessionOptions(state.values),
     liveOptions: async () => sessionOptions(state.values),
     leadHolds: () => state.leadHolds,
+    holdCareful: (runtime, id) => careful.hold({ runtime, sessionId: id }),
     // As the desk's own option change: its refusals (a Team seat's ceiling) come back as they are.
     setOption: async params => {
       if (state.setRefusal) throw new Error(state.setRefusal)
@@ -113,6 +117,8 @@ const door = async (chooseModel = false, canDelete = false, session = conversati
   const ctx = {
     phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
       deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d) },
+    goals: { withListSnapshot: <T>(build: () => Promise<T>) => build() },
+    evidence: { withOneRead: <T>(build: () => Promise<T>) => build() },
     phoneWork: work,
     sessionIndex: { opened: (runtime: unknown, id: unknown) => { state.actions.push(['opened', runtime, id]) } },
     // The phone's stop is the person's: the host records it for the work ledger right before the stop is sent.
@@ -301,8 +307,9 @@ test('the phone surface carries workspace controls at the tiers a phone needs, a
   assert.equal(PHONE_POLICY.methods['workspace/team/start'], 'run')
   assert.equal(PHONE_POLICY.methods['workspace/team/wrap'], 'run')
   assert.equal(PHONE_POLICY.methods['workspace/session/queue'], 'run')
+  assert.equal(PHONE_POLICY.methods['workspace/session/model'], 'run')
   assert.equal(PHONE_POLICY.topics.workspace, 'read')
-  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/question/answer', 'workspace/read', 'workspace/session/archive', 'workspace/session/changes', 'workspace/session/continueInCopy', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/queue', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/session/steer', 'workspace/session/task/stop', 'workspace/session/tasks', 'workspace/session/unread', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/changes', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings', 'workspace/team/findings/decide', 'workspace/team/flows', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/run/read', 'workspace/team/start', 'workspace/team/stop', 'workspace/team/wrap', 'workspace/thread/photos', 'workspace/thread/read'])
+  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/agent/models', 'workspace/approval/decide', 'workspace/question/answer', 'workspace/read', 'workspace/session/archive', 'workspace/session/changes', 'workspace/session/continueInCopy', 'workspace/session/delete', 'workspace/session/model', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/queue', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/session/steer', 'workspace/session/task/stop', 'workspace/session/tasks', 'workspace/session/unread', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/changes', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings', 'workspace/team/findings/decide', 'workspace/team/flows', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/run/read', 'workspace/team/start', 'workspace/team/stop', 'workspace/team/wrap', 'workspace/thread/photos', 'workspace/thread/read'])
 })
 
 test('sent photos require a readable session and a visible message, never a URL or a file', async () => {
@@ -341,7 +348,7 @@ test('a phone that may read gets the snapshot and a conversation, and both scrub
     assert.equal((await phone.request('workspace/read', { refreshUsage: true })).ok, true)
     assert.equal(d.state.freshReads, 1)
     assert.deepEqual(snapshot.result.items.map((item: any) => item.id), [KEY])
-    assert.deepEqual(snapshot.result.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: true, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true,
+    assert.deepEqual(snapshot.result.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: true, changeModel: true, attach: false, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true,
       // A desk that keeps no keys and reads no Team's Run says so: only the two that need neither are offered.
       steer: false, queueNow: false, tasks: true, markUnread: true, findings: false, checkRetry: false, leadSteer: false })
     const thread = await phone.request('workspace/thread/read', { id: KEY })
@@ -756,6 +763,52 @@ test('a Team’s session is not the phone’s to change, and the desk’s own re
     d.state.own = false
     const team = await phone.request('workspace/session/option', { id: KEY, optionId: 'approvals', value: 'untrusted' })
     assert.equal(team.error.message, 'That is not a session this desk can show.')
+    assert.deepEqual(d.state.actions, [])
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a phone changes a session’s model where its thread offers one, through the desk’s own option change', async () => {
+  const d = await door()
+  try {
+    for (const tiers of [['read'], ['answer'], ['read', 'answer']] as const) {
+      const phone = await d.pair(tiers)
+      assert.equal((await phone.request('workspace/session/model', { id: KEY, model: 'two' })).error.code, 'tierNotGranted', tiers.join('+'))
+      phone.close()
+    }
+    const phone = await d.pair(['read', 'run'])
+    for (const params of [{ id: KEY }, { id: KEY, model: '' }, { id: KEY, effort: 'most' }, { id: KEY, model: 7 }, { model: 'two' }, { id: KEY, model: 'two', permissions: {} }]) {
+      assert.equal((await phone.request('workspace/session/model', params)).error.code, 'badRequest', JSON.stringify(params))
+    }
+    const thread = async () => (await phone.request('workspace/thread/read', { id: KEY })).result
+    assert.deepEqual((await thread()).model, { value: 'one', models: [{ id: 'one', name: 'One', hint: '', efforts: [], fast: false }, { id: 'two', name: 'Two', hint: '', efforts: [], fast: false }] })
+    assert.deepEqual((await phone.request('workspace/session/model', { id: KEY, model: 'two' })).result, {})
+    assert.deepEqual((await phone.request('workspace/session/model', { id: KEY, model: 'two' })).result, {}, 'pressed twice')
+    assert.deepEqual(d.state.actions, [['option', { runtime: RT, sessionId: SID, optionId: 'model', value: 'two' }]])
+    assert.deepEqual([(await thread()).model.value, (await thread()).agent.model], ['two', 'Two'])
+    // What the desk says of the session is what the phone hears.
+    d.state.setRefusal = 'This conversation is being switched. Wait for it.'
+    assert.equal((await phone.request('workspace/session/model', { id: KEY, model: 'one' })).error.message, 'This conversation is being switched. Wait for it.')
+    d.state.setRefusal = null
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a session the Lead holds and a Team’s seat offer no model, and refuse one', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['read', 'run'])
+    const model = async () => (await phone.request('workspace/thread/read', { id: KEY })).result.model
+    const refused = async () => (await phone.request('workspace/session/model', { id: KEY, model: 'two' })).error.message
+    d.state.leadHolds = true
+    assert.equal(await model(), undefined)
+    assert.match(await refused(), /The Lead is managing this conversation/)
+    d.state.leadHolds = false
+    d.state.seat = true
+    assert.equal(await model(), undefined)
+    assert.match(await refused(), /on the desk/)
+    d.state.own = false
+    assert.equal(await refused(), 'That is not a session this desk can show.')
     assert.deepEqual(d.state.actions, [])
     phone.close()
   } finally { await d.done() }

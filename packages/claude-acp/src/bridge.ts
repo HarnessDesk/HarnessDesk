@@ -1,11 +1,11 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { connect } from 'node:net'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, renameSync, rmSync } from 'node:fs'
 import {
   ndJsonStream,
   RequestError,
@@ -27,9 +27,9 @@ import {
   type SetSessionConfigOptionResponse,
 } from '@agentclientprotocol/sdk/unstable'
 import { resolveSettings } from '@anthropic-ai/claude-agent-sdk'
-import type { CanUseTool, ResolvedSettings, ResolveSettingsOptions } from '@anthropic-ai/claude-agent-sdk'
+import type { CanUseTool, ResolvedSettings, ResolveSettingsOptions, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { ClaudeAcpAgent, nodeToWebReadable, nodeToWebWritable, v1AgentApp } from '@agentclientprotocol/claude-agent-acp'
-import { parseGitCommand, gitCommandDirectories, gitAliasResolver, testRunTool, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, withoutCompaction } from '@harnessdesk/protocol'
+import { parseGitCommand, gitCommandDirectories, gitAliasResolver, testRunTool, COMPACTION_NOTICE, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, withoutCompaction } from '@harnessdesk/protocol'
 
 import { sessionFiles, sourceOf, trash } from './store.js'
 import { DELEGATION_CAPABILITY, DELEGATION_LIST, DELEGATION_NOTIFICATION } from './delegation-wire.js'
@@ -39,6 +39,7 @@ import { readTaskOutput } from './task-output.js'
 import { childEnvironment, environmentAck, environmentIn } from './lane-environment.js'
 import { readOnlyShellCommand } from './shell-allowlist.js'
 import { closeAmbientConfig, guardWrites, sameWriteRoots, writeRootsAck, writeRootsApplied } from './write-roots.js'
+import { FIRST_TOOL, FIRST_TOOL_CAPABILITY, FirstToolWatch } from './first-tool.js'
 import { TaskRegistry } from './tasks.js'
 import { backgroundReport, oneLine, tagContents, userTexts } from './background-report.js'
 import { OwnTurns, storedOwnTurns, type StoredOwnTurn } from './own-turns.js'
@@ -105,6 +106,11 @@ export const PERMISSION_MODE_LINES: Readonly<Record<string, string>> = {
 }
 /** Claude Code's permission modes, most careful first. */
 export const PERMISSION_MODE_ORDER: readonly string[] = ['default', 'acceptEdits', 'auto', 'bypassPermissions']
+/** Whether a mode is known to let Claude Code do no more than another. Plan is the most careful; a mode with no place in the order cannot be told. */
+const asksAtLeast = (mode: string | undefined, other: string): boolean => {
+  const place = (one: string | undefined): number => one === 'plan' ? -1 : one !== undefined && PERMISSION_MODE_ORDER.includes(one) ? PERMISSION_MODE_ORDER.indexOf(one) : NaN
+  return mode === other || place(mode) <= place(other)
+}
 const EFFORT_OPTION_ID = 'effort'
 const AUTOCOMPACT_OPTION_ID = 'autocompact'
 const OUTPUT_STYLE_OPTION_ID = 'output_style'
@@ -146,6 +152,22 @@ const isInterruption = (text: string): boolean => INTERRUPTIONS.some((marker) =>
 export type Replayed = { readonly kind: 'prompt'; readonly text: string } | { readonly kind: 'notice'; readonly text: string; readonly echo?: true } | null
 export type StoredKind = 'meta' | 'compact'
 
+/** Joins the words on both sides of something taken out, with one gap where there were two. The first line keeps its indent. */
+const closeGap = (before: string, after: string): string => {
+  const left = before.trimEnd(), right = after.trimStart()
+  if (!left) return /^\s*\n/.test(after) ? after.replace(/^\s*\n/, '') : right
+  if (!right) return left
+  const gap = `${before.slice(left.length)}${after.slice(0, after.length - right.length)}`.split('\n')
+  return `${left}${gap.length === 1 ? ' ' : `${gap.length === 2 ? '\n' : '\n\n'}${gap.at(-1)}`}${right}`
+}
+/**
+ * The person's words without what Claude Code wrote around them. The words
+ * keep their own spacing: indented code, a table or blank lines are part of
+ * what was typed, and a replay that changes them is no longer the message the
+ * desk saved. A tag that is never closed is a word of theirs.
+ */
+const withoutPlumbing = (text: string): string =>
+  PLUMBING_TAGS.reduce((said, tag) => said.split(new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*?</${tag}>`)).reduce(closeGap), text)
 export const classifyReplayed = (raw: string, stored?: StoredKind): Replayed => {
   const text = raw.trim()
   if (text.length === 0) return null
@@ -157,38 +179,41 @@ export const classifyReplayed = (raw: string, stored?: StoredKind): Replayed => 
     const said = oneLine(tagContents(text, tag) ?? '')
     return said.length > 0 ? { kind: 'notice', text: said, echo: true } : null
   }
-  let stripped = text
-  for (const tag of PLUMBING_TAGS) stripped = stripped.replace(new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*?(?:</${tag}>|$)`, 'g'), ' ')
-  const spoken = stripped.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
-  if (spoken.length === 0) return null
+  const spoken = withoutPlumbing(raw)
+  if (spoken.trim().length === 0) return null
   if (stored === undefined) return { kind: 'prompt', text: spoken }
-  if (stored === 'compact') return { kind: 'notice', text: 'Continued from a previous conversation' }
+  if (stored === 'compact') return { kind: 'notice', text: COMPACTION_NOTICE }
   const worth = spoken.replace(IMAGE_NOTES, ' ').replace(/[ \t]+/g, ' ').trim()
   return worth.length > 0 ? { kind: 'notice', text: `Claude Code added: ${oneLine(worth)}` } : null
 }
 
-export const storedTitle = (path: string): string | null => {
+/** The end of a stored conversation, at most `most` bytes of it. */
+const endOf = (path: string, most: number): string | null => {
   let handle: number
   try { handle = openSync(path, 'r') } catch { return null }
   try {
     const size = fstatSync(handle).size
-    const length = Math.min(size, TITLE_WINDOW)
+    const length = Math.min(size, most)
     const buffer = Buffer.alloc(length)
     readSync(handle, buffer, 0, length, size - length)
-    let ai: string | null = null
-    for (const line of buffer.toString('utf8').split('\n').reverse()) {
-      if (!line.includes('-title"')) continue
-      try {
-        const entry = JSON.parse(line) as { type?: string; customTitle?: string; aiTitle?: string }
-        if (entry.type === 'custom-title') {
-          const named = unwrap(entry.customTitle)
-          if (named) return named
-        }
-        if (entry.type === 'ai-title' && ai === null) ai = unwrap(entry.aiTitle)
-      } catch { continue }
-    }
-    return ai
+    return buffer.toString('utf8')
   } finally { closeSync(handle) }
+}
+
+export const storedTitle = (path: string): string | null => {
+  let ai: string | null = null
+  for (const line of (endOf(path, TITLE_WINDOW) ?? '').split('\n').reverse()) {
+    if (!line.includes('-title"')) continue
+    try {
+      const entry = JSON.parse(line) as { type?: string; customTitle?: string; aiTitle?: string }
+      if (entry.type === 'custom-title') {
+        const named = unwrap(entry.customTitle)
+        if (named) return named
+      }
+      if (entry.type === 'ai-title' && ai === null) ai = unwrap(entry.aiTitle)
+    } catch { continue }
+  }
+  return ai
 }
 
 /** How much of a first prompt names a conversation: the same width the sidebar's other names are cut at. */
@@ -233,6 +258,32 @@ export const firstPromptOf = (path: string): string | null => {
     }
     return null
   } finally { closeSync(handle) }
+}
+
+/** Where the last prompt is looked for: Claude Code writes it again at the end of the file, and its own library looks no further. */
+const LAST_PROMPT_WINDOW = 64 * 1024
+
+/**
+ * The name of a stored conversation, given what the agent calls it.
+ *
+ * Claude Code keeps the last thing a person asked beside the messages, and its
+ * library calls a conversation that has no name yet by that: a chat about a
+ * failing build was "Continue" once somebody had pressed Continue in it. Such
+ * a name says nothing of the conversation, changes with every message, and is
+ * not the opening the desk takes for "no name yet". So it is called by the
+ * first thing a person asked; any other name is left as the agent said it.
+ */
+export const nameOfStored = (title: string, path: string): string => {
+  for (const line of (endOf(path, LAST_PROMPT_WINDOW) ?? '').split('\n').reverse()) {
+    if (!line.includes('"last-prompt"')) continue
+    let entry: { type?: string; lastPrompt?: unknown }
+    try { entry = JSON.parse(line) } catch { continue }
+    if (entry.type !== 'last-prompt' || typeof entry.lastPrompt !== 'string') continue
+    const last = entry.lastPrompt.replace(/\s+/g, ' ').trim(), said = title.trim()
+    const same = last !== '' && (said === last || said.endsWith('…') && last.startsWith(said.slice(0, -1)))
+    return same && storedTitle(path) === null ? firstPromptOf(path) ?? title : title
+  }
+  return title
 }
 
 /**
@@ -591,7 +642,7 @@ export const withSkillShellHook = (options: Record<string, unknown>, skillShell:
   }
 }
 
-export const withOptions = (meta: Meta, values: Record<string, string>, abort: AbortController, cwd?: string, skillShell?: SkillShellHook): Record<string, unknown> => {
+export const withOptions = (meta: Meta, values: Record<string, string>, abort: AbortController, cwd?: string, skillShell?: SkillShellHook, watch?: FirstToolWatch): Record<string, unknown> => {
   const claudeCode = withSessionGuards(meta, cwd)
   const { options } = claudeCode
   const settings = options.settings ?? { env: { ...SESSION_ENV } }
@@ -641,9 +692,19 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
   const steering = (options['env'] as NodeJS.ProcessEnv | undefined)?.['HD_GIT_STEER'] ?? process.env['HD_GIT_STEER']
   if (steering === 'ask' || steering === 'redirect') {
     const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
-    options['hooks'] = { ...hooks, PreToolUse: [...((hooks['PreToolUse'] as unknown[] | undefined) ?? []), { hooks: [(input: Parameters<typeof gitSteeringHook>[0]) => gitSteeringHook(input, options['env'] as NodeJS.ProcessEnv | undefined)] }] }
+    const added = (event: string, hook: unknown) => [...((hooks[event] as unknown[] | undefined) ?? []), { hooks: [hook] }]
+    // Marked inside the call the CLI already waits for before a tool, so watching adds no call there.
+    const guard = (input: Parameters<typeof gitSteeringHook>[0]) => {
+      watch?.toolAboutToRun()
+      return gitSteeringHook(input, options['env'] as NodeJS.ProcessEnv | undefined)
+    }
+    // Installed is not running (an administrator can switch hooks off), so one that runs before any tool says so.
+    const heard = async () => { watch?.heard(); return {} }
+    options['hooks'] = { ...hooks, PreToolUse: added('PreToolUse', guard),
+      ...(watch ? { SessionStart: added('SessionStart', heard), UserPromptSubmit: added('UserPromptSubmit', heard) } : {}) }
   }
-  if (skillShell) withSkillShellHook(options, skillShell)
+  // A skill's shell lines run without the tool hook, so they are marked here.
+  if (skillShell) withSkillShellHook(options, watch ? (...asked) => { watch.toolAboutToRun(); return skillShell(...asked) } : skillShell)
   const next: Record<string, unknown> = { ...(meta ?? {}), claudeCode: { ...claudeCode, emitRawSDKMessages: true } }
   if (values['ceiling'] === 'read') {
     const harnessdesk = (next['harnessdesk'] ?? {}) as Record<string, unknown>
@@ -742,14 +803,17 @@ export const gitSteeringHook = async (input: { readonly tool_name: string; reado
     const cwd = typeof command === 'string' ? gitCommandDirectories(command).reduce((base, path) => resolve(base, path), process.cwd()) : process.cwd()
     try { return execFileSync(environment['HD_GIT_REAL_GIT'] || 'git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return undefined }
   })
-  if (typeof command !== 'string' || !parseGitCommand(command, 0, alias)) return {}
+  const write = typeof command === 'string' ? parseGitCommand(command, 0, alias) : null
+  if (!write) return {}
+  // Named for the desk's audit record: the hook denies it here, so the desk hears of it no other way.
+  const credential = write.kind === 'unmappable' ? write.credential : undefined
   if (environment['HD_TOOLS_SOCKET'] && environment['HD_GIT_CALLER']) {
     const off = await new Promise<boolean>(resolve => {
       const socket = connect(environment['HD_TOOLS_SOCKET']!), finish = (value: boolean) => { socket.destroy(); resolve(value) }
       let buffer = ''
       socket.setTimeout(2000, () => finish(false))
       socket.on('error', () => finish(false))
-      socket.on('connect', () => socket.write(JSON.stringify({ id: 1, method: 'git/steer', params: { caller: environment['HD_GIT_CALLER'], modeOnly: true } }) + '\n'))
+      socket.on('connect', () => socket.write(JSON.stringify({ id: 1, method: 'git/steer', params: { caller: environment['HD_GIT_CALLER'], modeOnly: true, ...(credential ? { credential } : {}) } }) + '\n'))
       socket.on('data', chunk => { buffer += chunk.toString(); if (!buffer.includes('\n')) return; try { finish(JSON.parse(buffer).result?.action === 'own') } catch { finish(false) } })
     })
     if (off) return {}
@@ -983,7 +1047,7 @@ type StoredControls = { values: Record<string, string>; meta?: Meta; cwd: string
 type ModelInfo = { value: string; supportedEffortLevels?: readonly string[]; resolvedModel?: string | null }
 
 /** What the `default` row says on hover once it carries its model's name. */
-export const DEFAULT_MODEL_ROW_NOTE = "Claude Code's default model. A chat on it follows the default when it changes."
+export const DEFAULT_MODEL_ROW_NOTE = "Claude Code's recommended model. A chat on it follows the recommendation when it changes."
 
 /**
  * One model, one name. Claude Code lists its default as a row of its own —
@@ -1017,14 +1081,27 @@ type StoredControlsWithRuntime = StoredControls & {
   styles: readonly string[]
   spawned: Record<string, string>
   prompted: boolean
+  /** What Claude Code would not take, by control: said beside the value it kept until the control is changed again. */
+  refused?: Record<string, string>
+  /** The mode that was chosen, which a new process would not take: it is on a wider one, and no message goes until it is on this. */
+  mode?: string
   /** A created fork whose live query was released after mode enforcement failed. */
   resumeBeforePrompt?: ResumeSessionRequest
 }
 type RawToolResult = { name: string; content: unknown }
-const customOptions = (stored: Pick<StoredControlsWithRuntime, 'values' | 'styles'>): SessionConfigOption[] => [
-  { type: 'select', id: AUTOCOMPACT_OPTION_ID, name: 'Auto-compact', description: 'When Claude Code compacts its context window.', category: 'model_config', currentValue: stored.values[AUTOCOMPACT_OPTION_ID] ?? DEFAULT, options: AUTOCOMPACT_CHOICES.map((choice) => ({ ...choice })) },
+/** Said of a setting that was changed while its conversation worked. */
+export const HOLDS_NEXT = 'Holds from your next message once no turn is running.'
+export const HOLDS_WHEN_QUIET = 'Holds from your next message once nothing is running.'
+/** Whether the process still runs with another value than the one chosen. Before the first prompt every choice waits, and none says so. */
+const waits = (controls: OptionControls | undefined, id: string): boolean =>
+  controls?.prompted === true && controls.spawned !== undefined && (controls.values[id] ?? DEFAULT) !== (controls.spawned[id] ?? DEFAULT)
+/** What a control says of itself: when a waiting value holds, or that the one chosen was not taken. */
+const said = (controls: OptionControls | undefined, id: string, waiting: string): string | undefined =>
+  waits(controls, id) ? waiting : controls?.refused?.[id] !== undefined ? `Claude Code did not take “${controls.refused[id]}”.` : undefined
+const customOptions = (stored: OptionControls): SessionConfigOption[] => [
+  { type: 'select', id: AUTOCOMPACT_OPTION_ID, name: 'Auto-compact', description: said(stored, AUTOCOMPACT_OPTION_ID, HOLDS_NEXT) ?? 'When Claude Code compacts its context window.', category: 'model_config', currentValue: stored.values[AUTOCOMPACT_OPTION_ID] ?? DEFAULT, options: AUTOCOMPACT_CHOICES.map((choice) => ({ ...choice })) },
   ...(stored.styles.length > 0
-    ? [{ type: 'select' as const, id: OUTPUT_STYLE_OPTION_ID, name: 'Output style', description: 'How Claude Code writes its replies.', category: 'model_config' as const, currentValue: stored.values[OUTPUT_STYLE_OPTION_ID] ?? DEFAULT, options: [{ value: DEFAULT, name: 'Default', description: "Claude Code's own setting for this project." }, ...stored.styles.filter((style) => style !== DEFAULT).map((style) => ({ value: style, name: style }))] }]
+    ? [{ type: 'select' as const, id: OUTPUT_STYLE_OPTION_ID, name: 'Output style', description: said(stored, OUTPUT_STYLE_OPTION_ID, HOLDS_WHEN_QUIET) ?? 'How Claude Code writes its replies.', category: 'model_config' as const, currentValue: stored.values[OUTPUT_STYLE_OPTION_ID] ?? DEFAULT, options: [{ value: DEFAULT, name: 'Default', description: "Claude Code's own setting for this project." }, ...stored.styles.filter((style) => style !== DEFAULT).map((style) => ({ value: style, name: style }))] }]
     : []),
 ]
 
@@ -1040,7 +1117,7 @@ const optionStyles = async (agent: ClaudeAcpAgent, sessionId: string): Promise<r
   }
 }
 
-type OptionControls = Pick<StoredControlsWithRuntime, 'values' | 'styles' | 'prompted'>
+type OptionControls = Pick<StoredControlsWithRuntime, 'values' | 'styles' | 'prompted' | 'refused' | 'mode'> & { readonly spawned?: Record<string, string> }
 const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[] | null }>(response: T, modelInfos: readonly ModelInfo[], controls?: OptionControls): T => {
   const levelsFor = (value: string): readonly { id: string; label: string }[] => {
     const model = modelInfos.find((entry) => entry.value === value)
@@ -1049,18 +1126,22 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
   const effort = controls?.values[EFFORT_OPTION_ID]
   const configOptions = response.configOptions?.map((option) => {
     // A fresh CLI resolves its own effort setting when we release the flag.
-    // Preserve that Default selection and any choice queued for the first turn.
+    // Preserve that Default selection and any choice queued for the next turn.
+    const queued = waits(controls, EFFORT_OPTION_ID), note = said(controls, EFFORT_OPTION_ID, HOLDS_NEXT)
     if (option.id === EFFORT_OPTION_ID && option.type === 'select' && effort &&
-      (effort === DEFAULT || controls?.prompted === false) && option.options.some(choice => 'value' in choice && choice.value === effort)) {
-      return { ...option, currentValue: effort }
+      (effort === DEFAULT || controls?.prompted === false || queued) && option.options.some(choice => 'value' in choice && choice.value === effort)) {
+      return { ...option, currentValue: effort, ...(note ? { description: note } : {}) }
     }
+    if (option.id === EFFORT_OPTION_ID && note) return { ...option, description: note }
     if (option.id === 'mode' && option.type === 'select') {
       const manual = option.options.some((choice) => 'value' in choice && choice.value === DEFAULT)
       const options = option.options.map((choice) => 'value' in choice && PERMISSION_MODE_LINES[choice.value]
         ? { ...choice, description: PERMISSION_MODE_LINES[choice.value] } : choice) as typeof option.options
-      return { ...option, options, category: '_permissions', _meta: { ...option._meta,
+      // One chosen and not taken yet is the one the next message goes on, or it does not go.
+      const mode = controls?.mode ?? option.currentValue
+      return { ...option, options, currentValue: mode, category: '_permissions', _meta: { ...option._meta,
         harnessdesk: { ...option._meta?.['harnessdesk'] as Record<string, unknown>,
-          collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue },
+          collaboration: { planValue: 'plan', actValue: mode === 'plan' ? 'default' : mode },
           // Claude Code's levels from the most careful to the widest (`SelectOption.carefulOrder`). Plan stands apart
           // as the collaboration mode, and a level this list does not name (Don't ask) has no rank.
           carefulOrder: PERMISSION_MODE_ORDER.filter(value => option.options.some(choice => 'value' in choice && choice.value === value)),
@@ -1097,16 +1178,20 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
   return configOptions || controls ? { ...response, configOptions: [...(configOptions ?? []), ...(controls ? customOptions(controls) : [])] } : response
 }
 
+type StoredTexts = Map<string, { readonly text: string; readonly kind: StoredKind | undefined }[]>
+
 /** What a load knows while the adapter underneath replays a stored conversation. */
 type LoadReplay = {
   /**
-   * The stored kind of each user text the person did not type, by its trimmed
-   * text, with how many times it is stored. A match is used up, so the same
-   * words the person typed later stay theirs.
+   * The stored user texts with the words of one the person did not type, by
+   * `kindKey`, in the order of the file, the person's own among them. A match
+   * is used up, so the same words the person typed stay theirs.
    */
-  readonly kinds: Map<string, { readonly kind: StoredKind; left: number }>
+  readonly kinds: StoredTexts
   /** Echoed command output already shown once. */
   readonly noticed: Set<string>
+  /** How many of Claude Code's own fillers (`FILLER`) are still to be replayed. */
+  fillers: number
   /** The turns Claude Code started itself that are still to be replayed, in order. */
   readonly own: StoredOwnTurn[]
   /** The replay sent any part of the history: the history is its, and the bridge sends none. */
@@ -1116,39 +1201,56 @@ type LoadReplay = {
 const storedKindOf = (entry: Record<string, unknown>): StoredKind | undefined =>
   entry.isCompactSummary === true ? 'compact' : entry.isMeta === true ? 'meta' : undefined
 
+/**
+ * What Claude Code writes in the agent's place where a conversation is taken up after a stop, so that its record always
+ * has an answer between two messages of the person. No model said it and it was never shown while the chat was live.
+ */
+const FILLER = 'No response requested.'
+const isFiller = (entry: Record<string, unknown>): boolean => {
+  const { model, content } = (entry['message'] ?? {}) as { model?: unknown; content?: unknown }
+  return entry['type'] === 'assistant' && model === '<synthetic>' && Array.isArray(content) && content.length === 1 && String((content[0] as { text?: unknown } | null)?.text).trim() === FILLER
+}
+
 /** The stored transcript's entries, or none: only the `.jsonl` file is read, never a sidecar folder of the same id. */
 const storedEntries = (sessionId: string): readonly Record<string, unknown>[] => {
-  const path = sessionFiles(sessionId).find((candidate) => candidate.endsWith('.jsonl'))
-  if (!path) return []
   try {
+    const path = sessionFiles(sessionId, undefined, true)[0]
+    if (!path) return []
     return readFileSync(path, 'utf8').split('\n').filter(Boolean).flatMap((line) => {
       try { const value = JSON.parse(line) as Record<string, unknown>; return value.type ? [value] : [] } catch { return [] }
     })
   } catch { return [] }
 }
 
-const storedKinds = (entries: readonly Record<string, unknown>[]): Map<string, { readonly kind: StoredKind; left: number }> => {
-  const kinds = new Map<string, { readonly kind: StoredKind; left: number }>()
+/**
+ * What a stored text and its replay are both known by. The adapter underneath
+ * takes the reminders out before it sends one, so the two are compared
+ * without them: a summary that lists the tools used so far in a reminder was
+ * otherwise not recognised, and was shown as something the person had typed.
+ */
+const kindKey = (text: string): string => withoutPlumbing(text).replace(/\s+/g, ' ').trim()
+
+const storedKinds = (entries: readonly Record<string, unknown>[]): StoredTexts => {
+  const kinds: StoredTexts = new Map()
   for (const entry of entries) {
-    const kind = entry.type === 'user' ? storedKindOf(entry) : undefined
-    if (!kind) continue
+    if (entry.type !== 'user' || entry.isSidechain === true) continue
+    const kind = storedKindOf(entry)
     for (const text of userTexts(entry)) {
-      const key = text.trim()
-      const known = kinds.get(key)
-      if (known) known.left++
-      else kinds.set(key, { kind, left: 1 })
+      const key = kindKey(text)
+      if (!key) continue
+      const stored = { text: withoutPlumbing(text).trimEnd(), kind }, known = kinds.get(key)
+      if (known) known.push(stored)
+      else kinds.set(key, [stored])
     }
   }
+  for (const [key, stored] of kinds) if (stored.every((one) => one.kind === undefined)) kinds.delete(key)
   return kinds
 }
 
-/** The stored kind of a replayed user text, used up once it is matched. */
+/** The stored kind of a replayed user text, used up once it is matched: the one spaced the same before one that only says the same. */
 const takeKind = (loading: LoadReplay, text: string): StoredKind | undefined => {
-  const key = text.trim()
-  const known = loading.kinds.get(key)
-  if (!known) return undefined
-  if (--known.left === 0) loading.kinds.delete(key)
-  return known.kind
+  const known = loading.kinds.get(kindKey(text)), said = withoutPlumbing(text).trimEnd()
+  return known?.splice(Math.max(0, known.findIndex((one) => one.text === said)), 1)[0]?.kind
 }
 
 /** What a replay of stored history is made of: hearing any of it means the replay is the history. */
@@ -1204,12 +1306,16 @@ interface ForegroundWork {
   endAutonomousCycle(sessionId: string): void
   startForeground(sessionId: string, owner: unknown): void
   runsAutonomousCycle(sessionId: string): boolean
+  /** Called once for a process that is gone, whether it ended by itself or was closed (`tornDown`). */
+  closeQueryStream(session: unknown): void
 }
 
 export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #usageReader = new UsageReader()
   readonly #controls = new Map<string, StoredControlsWithRuntime>()
   readonly #optionChanges = new Map<string, Promise<unknown>>()
+  /** Prompts Claude Code has not answered yet, by conversation: one sent into a running turn counts beside the turn's own. */
+  readonly #prompting = new Map<string, number>()
   readonly #rawToolResults = new Map<string, Map<string, RawToolResult>>()
   readonly #tasks = new Map<string, TaskRegistry>()
   readonly #creation = new Map<string, NonNullable<ClaudeAcpAgent['sessions'][string]['creationParams']>>()
@@ -1223,6 +1329,9 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #saysOwnTurns: boolean
   readonly #outputPollers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #deletedSessions = new Set<string>()
+  readonly #deletingSessions = new Set<string>()
+  readonly #writersByController = new WeakMap<AbortController, { id?: string; active: Set<Promise<void>> }>()
+  readonly #sessionWriters = new Map<string, Set<Promise<void>>>()
   // Sessions whose stored history the adapter underneath is replaying inside a
   // load. Its replay is the history (thoughts, tool kinds, diffs and locations
   // are its own); the bridge only re-reads the person's side of it, and
@@ -1234,6 +1343,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   /** The exact input a session was prepared with, and what actually got staged for it — set once at create/load, reapplied unchanged by `#recreate`. */
   readonly #attachments = new Map<string, { input: AttachmentInput; staged: StagedAttachments }>()
   readonly #stateDir: string
+  /** Whether the model in this process has asked for anything yet; the desk asks when it refuses a credential read. */
+  readonly #firstTool = new FirstToolWatch()
   readonly #log: (line: string) => void
   /** The client's own permission ask, before the tool-call provenance wrapper; the skill-shell hook adds its own claim. */
   readonly #askPermission: AcpClient['requestPermission']
@@ -1253,6 +1364,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.sessions = new Proxy(this.sessions, {
       set: (target, key, value) => {
         this.#watchInput(value)
+        const writers = this.#writersByController.get(value.abortController)
+        if (writers && typeof key === 'string') {
+          writers.id = key
+          for (const done of writers.active) this.#rememberWriter(key, done)
+        }
         return Reflect.set(target, key, value)
       },
     })
@@ -1328,6 +1444,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         if (reread === null) return
         next = reread
       } else if (loading) {
+        const said = params.update.sessionUpdate === 'agent_message_chunk' && params.update.content.type === 'text' ? params.update.content.text : ''
+        if (loading.fillers > 0 && said.trim() === FILLER) {
+          loading.fillers -= 1
+          return
+        }
         for (const text of reportsBefore(params.update, loading)) {
           await notify({ sessionId: params.sessionId, update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text }, _meta: OWN_TURN_NOTICE } })
         }
@@ -1338,6 +1459,10 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         if (raw?.name === 'Read') next = { ...params, update: withRawReadResult(update, raw.content) } as SessionNotification
         this.#rawToolResults.get(params.sessionId)?.delete(update.toolCallId)
       }
+      if (next.update.sessionUpdate === 'session_info_update' && next.update.title) {
+        const cwd = (this.sessions[next.sessionId] as { cwd?: string } | undefined)?.cwd
+        if (cwd) next = { ...next, update: { ...next.update, title: nameOfStored(next.update.title, transcriptPath(cwd, next.sessionId)) } }
+      }
       if (next.update.sessionUpdate === 'config_option_update') {
         const stored = this.#controls.get(next.sessionId)
         return notify({ ...next, update: decorateSessionOptions(next.update, this.sessions[next.sessionId]?.modelInfos ?? [], stored) })
@@ -1346,12 +1471,36 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     this.#stateDir = options.stateDir ?? process.env['CLAUDE_ACP_STATE_DIR'] ?? join(homedir(), '.harnessdesk', 'claude-acp')
     this.#log = options.log ?? ((line) => process.stderr.write(`${line}\n`))
+    this.#followProcessEnd()
     this.#saysOwnTurns = extNotify !== undefined && this.#followOwnTurns(extNotify)
     const claudeCode = claudeCodeVersionFor()
     this.#skillShellGuarded = claudeCodeAtLeast(claudeCode, SKILL_SHELL_MIN_CLAUDE_CODE)
     if (!this.#skillShellGuarded) {
       this.#log(`claude-acp: Claude Code ${claudeCode ?? '(version unknown)'} predates ${SKILL_SHELL_MIN_CLAUDE_CODE}; skill shell lines run without being asked about.`)
     }
+  }
+  /** A process can die with no turn open to say so, and what it ran in the background went with it. */
+  #followProcessEnd(): void {
+    const work = this as unknown as Partial<ForegroundWork>
+    const close = work.closeQueryStream?.bind(this)
+    if (!close) {
+      this.#log('claude-acp: the end of a Claude Code process cannot be followed; background work of one that dies between turns goes on reading as running.')
+      return
+    }
+    work.closeQueryStream = (session) => {
+      const [sessionId, held] = Object.entries(this.sessions).find(([, one]) => one === session) ?? []
+      close(session)
+      if (sessionId && (held as { tornDown?: boolean } | undefined)?.tornDown !== true) void this.#stopBackground(sessionId).catch(() => {})
+    }
+  }
+  /** Ends what still ran in a process that is gone: listed as stopped, never as running and never as if it had not been. */
+  async #stopBackground(sessionId: string): Promise<void> {
+    const tasks = this.#tasks.get(sessionId), delegations = this.#delegations.get(sessionId)
+    const [stopped, ended] = [tasks?.stopRunning() === true, delegations?.stopRunning() === true]
+    if (delegations && ended) {
+      await this.client.extNotification?.(DELEGATION_NOTIFICATION, { sessionId, delegations: delegations.list(), delegated: delegations.totals() })
+    }
+    if (tasks && stopped) await this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: tasks.list() })
   }
   /**
    * Tells the client when a turn Claude Code starts itself begins and ends.
@@ -1465,6 +1614,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
           // It can hold a conversation to the tools it is handed. False for a Claude Code older than what that rests on.
           [MANAGER_CAPABILITY]: claudeCodeAtLeast(claudeCodeVersionFor(), MANAGER_MIN_CLAUDE_CODE),
           [TASKS_CAPABILITY]: true,
+          // Only where a skill's shell lines are seen too: otherwise one could run, asked for by the model, unmarked.
+          [FIRST_TOOL_CAPABILITY]: this.#skillShellGuarded,
           [USAGE_CAPABILITY]: true,
           [SESSION_DELETE_CAPABILITY]: 'trash',
           readableHistory: true,
@@ -1499,31 +1650,84 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   }
 
   override async closeSession(params: Parameters<ClaudeAcpAgent['closeSession']>[0]): ReturnType<ClaudeAcpAgent['closeSession']> {
+    let response: Awaited<ReturnType<ClaudeAcpAgent['closeSession']>>
     try {
-      return await super.closeSession(params)
+      response = await super.closeSession(params)
     } finally {
       const stored = this.#controls.get(params.sessionId)
       if (stored) delete stored.resumeBeforePrompt
       this.#rawToolResults.delete(params.sessionId)
       this.#suppliedMcpServers.delete(params.sessionId)
+      // What the person allowed for good was for this session, as the agent's own answers are.
+      this.#skillShellAllowed.delete(params.sessionId)
       this.#releaseAttachments(params.sessionId)
-      // A closed session's process is gone, so its running logs stop growing;
-      // a poller left behind would read them every second for good.
+      // Release this pane's poller even if its writer takes longer to exit.
       const poller = this.#outputPollers.get(params.sessionId)
       if (poller) clearTimeout(poller)
       this.#outputPollers.delete(params.sessionId)
     }
+    if (params._meta?.['harnessdesk/writerStopped'] === true) {
+      await Promise.all(this.#sessionWriters.get(params.sessionId) ?? [])
+      return { ...response, _meta: { 'harnessdesk/writerStopped': true } }
+    }
+    return response
   }
 
-  /** `withOptions` with this conversation's own abort controller, and the skill-shell guard bound to it. */
-  #withOptions(meta: Meta, values: Record<string, string>, cwd?: string): Record<string, unknown> {
-    const abort = new AbortController()
-    return withOptions(meta, values, abort, cwd, this.#skillShellGuarded ? this.#skillShellGuard(abort, values) : undefined)
+  /** The SDK closes its query before the child has necessarily exited. */
+  #trackWriters(options: Record<string, unknown>, abort: AbortController, id?: string): void {
+    const writers = { ...(id === undefined ? {} : { id }), active: new Set<Promise<void>>() }
+    this.#writersByController.set(abort, writers)
+    options['spawnClaudeCodeProcess'] = ({ command, args, cwd, env, signal }: SpawnOptions) => {
+      if (writers.id && this.#deletingSessions.has(writers.id)) {
+        throw new Error('The conversation is being moved to the Trash.')
+      }
+      const child = spawn(command, args, { cwd, env, signal, stdio: 'pipe', windowsHide: true })
+      const stderr = options['stderr']
+      child.stderr.on('data', (bytes: Buffer) => {
+        if (typeof stderr === 'function') stderr(bytes.toString())
+        else if (env['DEBUG_CLAUDE_AGENT_SDK']) this.#log(bytes.toString())
+      })
+      const done = new Promise<void>(resolve => {
+        child.once('exit', () => resolve())
+        child.on('error', () => { if (child.pid === undefined) resolve() })
+      })
+      writers.active.add(done)
+      if (writers.id) this.#rememberWriter(writers.id, done)
+      void done.then(() => writers.active.delete(done))
+      return child
+    }
+  }
+
+  #rememberWriter(id: string, done: Promise<void>): void {
+    const active = this.#sessionWriters.get(id) ?? new Set<Promise<void>>()
+    if (active.has(done)) return
+    active.add(done)
+    this.#sessionWriters.set(id, active)
+    void done.then(() => {
+      active.delete(done)
+      if (!active.size && this.#sessionWriters.get(id) === active) this.#sessionWriters.delete(id)
+    })
+  }
+
+  /** Close a live query and confirm child exit even if an earlier close already detached it. */
+  async #stopWritersForDelete(sessionId: string): Promise<void> {
+    const stopped = async () => {
+      if (this.sessions[sessionId]) await this.closeSession({ sessionId })
+      await Promise.all(this.#sessionWriters.get(sessionId) ?? [])
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('The conversation is still stopping. Try deleting it again.')), 7_000)
+    })
+    try { await Promise.race([stopped(), deadline]) } finally { clearTimeout(timer) }
   }
 
   /** Everything a spawn carries: the controls and the skill-shell guard, then the thinking display. */
-  #spawnOptions(meta: Meta, values: Record<string, string>, cwd?: string): Promise<Record<string, unknown>> {
-    return withThinkingDisplay(this.#withOptions(meta, values, cwd), cwd)
+  #spawnOptions(meta: Meta, values: Record<string, string>, cwd?: string, id?: string): Promise<Record<string, unknown>> {
+    const abort = new AbortController()
+    const prepared = withOptions(meta, values, abort, cwd, this.#skillShellGuarded ? this.#skillShellGuard(abort, values) : undefined, this.#firstTool)
+    this.#trackWriters((prepared['claudeCode'] as { options: Record<string, unknown> }).options, abort, id)
+    return withThinkingDisplay(prepared, cwd)
   }
 
   /**
@@ -1590,7 +1794,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const params = withInstructions(request)
     const response = await super.sessionOptions({ ...params, _meta: await this.#spawnOptions(params._meta, values, params.cwd) })
     const models = request.sessionId ? this.sessions[request.sessionId]?.modelInfos : undefined
-    return decorateSessionOptions(response, models ?? [], { values, styles: stored?.styles ?? [], prompted: stored?.prompted ?? true })
+    return decorateSessionOptions(response, models ?? [], { values, styles: stored?.styles ?? [], prompted: stored?.prompted ?? true, ...(stored ? { spawned: stored.spawned, ...(stored.refused ? { refused: stored.refused } : {}), ...(stored.mode ? { mode: stored.mode } : {}) } : {}) })
   }
 
   /**
@@ -1655,11 +1859,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     // once (#2090).
     const entries = storedEntries(request.sessionId)
     const own = storedOwnTurns(entries, isInterruption)
-    const loading: LoadReplay = { kinds: storedKinds(entries), noticed: new Set(), own: leftOut(own), heard: false }
+    const loading: LoadReplay = { kinds: storedKinds(entries), noticed: new Set(), fillers: entries.filter(isFiller).length, own: leftOut(own), heard: false }
     this.#loading.set(request.sessionId, loading)
     let response: LoadSessionResponse
     try {
-      response = await super.loadSession({ ...params, _meta: await this.#spawnOptions(params._meta, remembered, params.cwd) })
+      response = await super.loadSession({ ...params, _meta: await this.#spawnOptions(params._meta, remembered, params.cwd, request.sessionId) })
     } finally {
       this.#loading.delete(request.sessionId)
     }
@@ -1688,17 +1892,16 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       // too — bound, like every other, to this conversation's own abort
       // controller, which is how the hook finds the conversation.
       const claudeCode = withSessionGuards(request._meta, request.cwd)
-      if (this.#skillShellGuarded) {
-        const abort = new AbortController()
-        claudeCode.options['abortController'] = abort
-        withSkillShellHook(claudeCode.options, this.#skillShellGuard(abort, remembered))
-      }
+      const abort = new AbortController()
+      claudeCode.options['abortController'] = abort
+      this.#trackWriters(claudeCode.options, abort, request.sessionId)
+      if (this.#skillShellGuarded) withSkillShellHook(claudeCode.options, this.#skillShellGuard(abort, remembered))
       // The list is not one of the stored controls, so a resume with none of those still carries it, and is guarded by it like any
       // other path: it is echoed below, and an echo is what the host takes as held.
       if (wanted && request.cwd) guardWrites(claudeCode.options, wanted, typeof claudeCode.options.settings === 'object' && claudeCode.options.settings !== null ? claudeCode.options.settings : { env: { ...SESSION_ENV } })
       meta = await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd)
     } else {
-      meta = await this.#spawnOptions(request._meta, remembered, request.cwd)
+      meta = await this.#spawnOptions(request._meta, remembered, request.cwd, request.sessionId)
     }
     const response = await super.resumeSession({ ...request, _meta: meta })
     try {
@@ -1727,6 +1930,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       throw RequestError.invalidParams('The read ceiling allows only the default and plan permission modes.')
     }
     const response = await super.setSessionMode(params)
+    if (stored) delete stored.mode
     this.#picks(params.sessionId)
     return response
   }
@@ -1770,10 +1974,34 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     // model, even after the replacement query is visible to upstream.
     return this.#serializeOptions(params.sessionId, () => this.#setOption(params))
   }
+  /**
+   * Gives the adapter underneath the effort this conversation was given, where
+   * its own list shows another one.
+   *
+   * It keeps a chosen effort only when the process was started with it on a
+   * model that has it, or when it was set through its own control. A
+   * conversation started on a model without levels, or whose effort waited for
+   * the first message, ran at the chosen effort while every later list named
+   * the one in the person's settings file: a chat started on High said "Extra
+   * high". Null when there is nothing to put right.
+   */
+  async #holdEffort(sessionId: string): Promise<SetSessionConfigOptionResponse | null> {
+    const effort = this.#controls.get(sessionId)?.values[EFFORT_OPTION_ID]
+    if (!effort || effort === DEFAULT) return null
+    const shown = this.sessions[sessionId]?.configOptions.find(option => option.id === EFFORT_OPTION_ID)
+    if (shown?.type !== 'select' || shown.currentValue === effort || !shown.options.some(choice => 'value' in choice && choice.value === effort)) return null
+    try { return await super.setSessionConfigOption({ sessionId, configId: EFFORT_OPTION_ID, value: effort }) }
+    catch (error) {
+      this.#log(`claude-acp: could not hold effort for ${sessionId}: ${String(error)}`)
+      return null
+    }
+  }
   async #setOption(params: SetSessionConfigOptionRequest): Promise<SetSessionConfigOptionResponse> {
     if (!CONTROL_IDS.includes(params.configId as typeof CONTROL_IDS[number])) {
-      const response = await super.setSessionConfigOption(params)
+      let response = await super.setSessionConfigOption(params)
       const stored = this.#controls.get(params.sessionId)
+      if (stored && params.configId === 'mode') delete stored.mode
+      if (params.configId === 'model') response = await this.#holdEffort(params.sessionId) ?? response
       if (params.configId === 'model') await this.client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: response.configOptions } })
       return decorateSessionOptions(response, this.sessions[params.sessionId]?.modelInfos ?? [], stored)
     }
@@ -1789,19 +2017,98 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       throw RequestError.invalidParams(`${JSON.stringify(value)} is not an effort level Claude Code takes.`)
     }
     if (stored.values[params.configId] !== value || (effort && stored.prompted && value !== DEFAULT && effort.currentValue !== value)) {
+      // The one held is chosen again because the process shows another: it waits like any other choice.
+      if (stored.values[params.configId] === value) delete stored.spawned[params.configId]
       stored.values[params.configId] = value
+      delete stored.refused?.[params.configId]
       this.#writeControls(params.sessionId, stored.values)
-      if (stored.prompted) {
+      if (!stored.prompted) {
+        this.#log(`claude-acp: ${params.configId}=${value} queued for ${params.sessionId} until its first prompt`)
+      } else if ((this.#prompting.get(params.sessionId) ?? 0) > 0 || this.#ownTurnRuns(params.sessionId) || this.#runsInBackground(params.sessionId)) {
+        this.#log(`claude-acp: ${params.configId}=${value} waits for the next prompt of ${params.sessionId}: it is at work`)
+      } else {
         await this.#recreate(params.sessionId, stored)
         stored.spawned = { ...stored.values }
-      } else {
-        this.#log(`claude-acp: ${params.configId}=${value} queued for ${params.sessionId} until its first prompt`)
       }
     }
     const session = this.sessions[params.sessionId]
     return decorateSessionOptions({ configOptions: session?.configOptions ?? [] }, session?.modelInfos ?? [], stored)
   }
+  /** A command or a sub-agent goes on in this conversation's process, whether or not a turn runs. */
+  #runsInBackground(sessionId: string): boolean {
+    return this.#tasks.get(sessionId)?.list().some(task => task.state === 'running') === true ||
+      this.#delegations.get(sessionId)?.list().some(child => child.state === 'running') === true
+  }
+  #ownTurnRuns(sessionId: string): boolean {
+    return (this as unknown as Partial<ForegroundWork>).runsAutonomousCycle?.(sessionId) === true
+  }
+  /**
+   * Gives the process what was chosen while it worked, in front of a prompt that begins a turn.
+   *
+   * A new process ends whatever the old one still runs, so it is only for a
+   * conversation with nothing in the background. Beside running work the
+   * effort and the auto-compact window go in as Claude Code's own commands, as
+   * before a first prompt; an output style has no command, and waits.
+   *
+   * It waits for a prompt, and not for the last task to end: what Claude Code
+   * does then is answer that task's report, in a turn it starts itself.
+   */
+  async #takeUpChoices(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
+    if (![EFFORT_OPTION_ID, AUTOCOMPACT_OPTION_ID, OUTPUT_STYLE_OPTION_ID].some(id => waits(stored, id))) return
+    if (this.#prompting.get(sessionId) !== 1 || this.#ownTurnRuns(sessionId)) return
+    if (this.#runsInBackground(sessionId)) await this.#commandChoices(sessionId, stored)
+    else {
+      await this.#serializeOptions(sessionId, async () => {
+        await this.#recreate(sessionId, stored)
+        stored.spawned = { ...stored.values }
+      })
+    }
+    await this.#sayOptions(sessionId)
+  }
+  /** The controls again, as they stand now that a choice was taken up or has begun to wait. */
+  async #sayOptions(sessionId: string): Promise<void> {
+    const configOptions = this.sessions[sessionId]?.configOptions
+    if (configOptions) await this.client.sessionUpdate({ sessionId, update: { sessionUpdate: 'config_option_update', configOptions } })
+  }
+  async #commandChoices(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
+    // As they are now: one chosen while the commands go in waits for the next prompt.
+    const values = { ...stored.values }
+    for (const id of [EFFORT_OPTION_ID, AUTOCOMPACT_OPTION_ID]) {
+      const [command] = commandsFor({ [id]: values[id] ?? DEFAULT }, { [id]: stored.spawned[id] ?? DEFAULT })
+      if (!command) continue
+      try {
+        await super.prompt({ sessionId, prompt: [{ type: 'text', text: command }] })
+      } catch (error) {
+        // The person sent a message, not this: it goes on with the setting as it was.
+        this.#log(`claude-acp: ${command} was not taken in ${sessionId}: ${String(error)}`)
+        const chosen = values[id] ?? DEFAULT, kept = stored.spawned[id] ?? DEFAULT
+        values[id] = kept
+        if ((stored.values[id] ?? DEFAULT) !== chosen) continue
+        stored.values[id] = kept
+        stored.refused = { ...stored.refused, [id]: chosen }
+        this.#writeControls(sessionId, stored.values)
+      }
+    }
+    // A style has no command: what the process was started with is still what it writes in.
+    stored.spawned = { ...values, [OUTPUT_STYLE_OPTION_ID]: stored.spawned[OUTPUT_STYLE_OPTION_ID] ?? DEFAULT }
+    stored.prompted = true
+    await this.#serializeOptions(sessionId, () => this.#holdEffort(sessionId))
+  }
   override async prompt(params: Parameters<ClaudeAcpAgent['prompt']>[0]): ReturnType<ClaudeAcpAgent['prompt']> {
+    const { sessionId } = params
+    this.#prompting.set(sessionId, (this.#prompting.get(sessionId) ?? 0) + 1)
+    try {
+      // A change that is starting the process anew is waited for, or this would find no process and start another.
+      const changing = this.#optionChanges.get(sessionId)
+      if (changing) await changing.catch(() => {})
+      return await this.#prompt(params)
+    } finally {
+      const left = (this.#prompting.get(sessionId) ?? 1) - 1
+      if (left > 0) this.#prompting.set(sessionId, left)
+      else this.#prompting.delete(sessionId)
+    }
+  }
+  async #prompt(params: Parameters<ClaudeAcpAgent['prompt']>[0]): ReturnType<ClaudeAcpAgent['prompt']> {
     let stored = this.#controls.get(params.sessionId)
     // Upstream prompt requires a live session. A fork released after a mode
     // failure must pass our read-enforcing resume before any input is queued.
@@ -1821,25 +2128,17 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     } else {
       this.#picks(params.sessionId)
     }
-    if (stored && !stored.prompted) {
-      for (const command of commandsFor(stored.values, stored.spawned)) {
-        await super.prompt({ sessionId: params.sessionId, prompt: [{ type: 'text', text: command }] })
-      }
-      stored.spawned = { ...stored.values }
-      stored.prompted = true
+    if (stored?.prompted) await this.#takeUpChoices(params.sessionId, stored)
+    else if (stored) {
+      await this.#commandChoices(params.sessionId, stored)
+      if (waits(stored, OUTPUT_STYLE_OPTION_ID) || stored.refused) await this.#sayOptions(params.sessionId)
     }
+    if (stored?.mode) await this.#askAsChosen(params.sessionId, stored, stored.mode)
     let response: Awaited<ReturnType<ClaudeAcpAgent['prompt']>>
     try {
       response = await super.prompt(params)
     } catch (error) {
       throw await this.#explainProcessDeath(params.sessionId, error)
-    }
-    if (stored && stored.values[OUTPUT_STYLE_OPTION_ID] !== stored.spawned[OUTPUT_STYLE_OPTION_ID] && stored.prompted) {
-      await this.#serializeOptions(params.sessionId, async () => {
-        if (stored.values[OUTPUT_STYLE_OPTION_ID] === stored.spawned[OUTPUT_STYLE_OPTION_ID]) return
-        await this.#recreate(params.sessionId, stored)
-        stored.spawned = { ...stored.values }
-      })
     }
     if (!response.usage) return response
     return {
@@ -1854,6 +2153,12 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
   }
   async extMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (method === FIRST_TOOL) {
+      // Only for the caller this process was handed. A program left from an earlier one keeps that one's,
+      // and what this process has or has not asked for says nothing about who started it.
+      const own = typeof params['caller'] === 'string' && params['caller'] !== '' && params['caller'] === process.env['HD_GIT_CALLER']
+      return { beforeFirstTool: own && this.#firstTool.beforeFirstTool }
+    }
     if (method === USAGE_READ) {
       const live = Object.values(this.sessions).flatMap(session => session.query && !session.queryClosed ? [session.query] : [])
       return { limits: await this.#usageReader.read(live, params['refresh'] === true) }
@@ -1882,6 +2187,20 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     if (method === SESSION_DELETE) {
       const sessionId = typeof params['sessionId'] === 'string' ? params['sessionId'] : ''
       if (!sessionId) throw RequestError.invalidParams('A session id is required.')
+      if (this.#deletingSessions.has(sessionId)) throw new RequestError(-32603, 'This conversation is already being moved to the Trash.')
+      this.#deletingSessions.add(sessionId)
+      let removed: readonly string[]
+      try {
+        await this.#stopWritersForDelete(sessionId)
+        removed = trash(sessionFiles(sessionId))
+      } catch (error) {
+        const detail = (error as NodeJS.ErrnoException).code === 'EXDEV'
+          ? 'Its files are on another disk. HarnessDesk kept its copy. Archive hides the conversation.'
+          : error instanceof Error ? error.message : String(error)
+        throw new RequestError(-32603, `Could not move the conversation to the Trash. ${detail}`)
+      } finally {
+        this.#deletingSessions.delete(sessionId)
+      }
       this.#deletedSessions.add(sessionId)
       this.#controls.delete(sessionId)
       this.#rawToolResults.delete(sessionId)
@@ -1893,7 +2212,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       if (poller) clearTimeout(poller)
       this.#outputPollers.delete(sessionId)
       this.#writeControls(sessionId, {})
-      return { removed: trash(sessionFiles(sessionId)), disposition: 'trash' }
+      return { removed, disposition: 'trash' }
     }
     if (method === TASKS_LIST) return { tasks: this.#tasks.get(String(params['sessionId']))?.list() ?? [] }
     if (method === DELEGATION_LIST) {
@@ -1991,21 +2310,14 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
    * A turn that ended because the CLI process was killed or crashed says so
    * in one line, and what happens next, instead of the underlying agent's
    * "Internal error ... start a new session". The turn's background work died
-   * with its process, so the list that still read "running" is cleared.
+   * with its process, so what still read "running" reads as stopped.
    */
   async #explainProcessDeath(sessionId: string, error: unknown): Promise<unknown> {
     const text = `${error instanceof Error ? error.message : String(error)} ${JSON.stringify((error as { data?: unknown } | null)?.data ?? '')}`
     if (!/process (?:exited|died)|session (?:has )?ended|not found/i.test(text) || !this.#controls.has(sessionId)) return error
     const live = this.sessions[sessionId]
     if (live && !live.queryClosed) return error
-    const delegations = this.#delegations.get(sessionId)
-    if (delegations?.stopRunning()) {
-      await this.client.extNotification?.(DELEGATION_NOTIFICATION, {
-        sessionId, delegations: delegations.list(), delegated: delegations.totals(),
-      })
-    }
-    this.#tasks.set(sessionId, new TaskRegistry())
-    await this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
+    await this.#stopBackground(sessionId)
     return new RequestError(-32603, 'Claude Code stopped unexpectedly, so this turn did not finish. Send a message to continue in this conversation.')
   }
 
@@ -2016,7 +2328,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const model = live.configOptions.find(option => option.id === 'model')
     const picks = {
       ...(model?.type === 'select' ? { model: model.currentValue } : {}),
-      ...(live.modes?.currentModeId ? { mode: live.modes.currentModeId } : {}),
+      ...(live.modes?.currentModeId ? { mode: this.#controls.get(sessionId)?.mode ?? live.modes.currentModeId } : {}),
     }
     this.#lastPicks.set(sessionId, picks)
     return picks
@@ -2047,18 +2359,40 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     // what the query is in, not with that record.
     const inMode = stored.values['ceiling'] === 'read' ? 'default' : resumed.modes?.currentModeId
     if (picks.mode && inMode !== picks.mode && readCeilingAllowsMode(stored.values['ceiling'], picks.mode)) {
-      try { await super.setSessionMode({ sessionId, modeId: picks.mode }) }
-      catch (error) { this.#log(`claude-acp: could not restore permission mode for ${sessionId}: ${String(error)}`) }
-    }
+      if (await this.#putMode(sessionId, picks.mode, inMode)) delete stored.mode
+      else stored.mode = picks.mode
+    } else delete stored.mode
     const resumedModel = resumed.configOptions.find(option => option.id === 'model')
     if (picks.model && resumedModel?.type === 'select' && picks.model !== resumedModel.currentValue) {
       if (resumedModel.options.some(choice => 'value' in choice && choice.value === picks.model)) {
         try { await super.setSessionConfigOption({ sessionId, configId: 'model', value: picks.model }) }
         catch (error) { this.#log(`claude-acp: could not restore model for ${sessionId}: ${String(error)}`) }
+        await this.#holdEffort(sessionId)
       }
       await this.client.sessionUpdate({ sessionId, update: { sessionUpdate: 'config_option_update', configOptions: resumed.configOptions } })
     }
     this.#picks(sessionId)
+  }
+
+  /**
+   * The mode a new process would not take, once more before a message. The message does not go out on a wider one: it is
+   * refused, and the process stays, so that the next message tries again or another mode can be chosen.
+   */
+  async #askAsChosen(sessionId: string, stored: StoredControlsWithRuntime, mode: string): Promise<void> {
+    if (await this.#putMode(sessionId, mode)) { delete stored.mode; return }
+    const shown = this.sessions[sessionId]?.configOptions.find(option => option.id === 'mode')
+    const name = shown?.type === 'select' ? shown.options.flatMap(choice => 'value' in choice && choice.value === mode ? [choice.name] : [])[0] : undefined
+    throw new RequestError(-32603, `Claude Code did not go back to ${name ?? 'the mode you chose'}, so your message was not sent. Send it again, or choose another mode.`)
+  }
+
+  /** Puts the process on a mode, and says whether it now asks at least as much. `inMode` is where it stood, when that is known. */
+  async #putMode(sessionId: string, mode: string, inMode?: string): Promise<boolean> {
+    try { await super.setSessionMode({ sessionId, modeId: mode }) }
+    catch (error) {
+      this.#log(`claude-acp: could not restore permission mode for ${sessionId}: ${String(error)}`)
+      return asksAtLeast(inMode, mode)
+    }
+    return asksAtLeast(this.sessions[sessionId]?.modes?.currentModeId, mode)
   }
 
   /** One resume for however many sends find the process gone. */
@@ -2075,19 +2409,18 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const creation = this.#creation.get(sessionId)
     const picks = this.#picks(sessionId)
     if (this.sessions[sessionId]) await super.closeSession({ sessionId })
-    this.#tasks.set(sessionId, new TaskRegistry())
+    await this.#stopBackground(sessionId)
     const frozenClaudeCode = (stored.meta?.['claudeCode'] as Record<string, unknown> | undefined) ?? {}
     const frozenOptions = (frozenClaudeCode['options'] as Record<string, unknown> | undefined) ?? {}
     await super.resumeSession({
       sessionId,
       cwd: stored.cwd ?? creation?.cwd,
       ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
-      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
+      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd, sessionId),
     })
     await this.#restorePicks(sessionId, stored, picks)
     stored.spawned = { ...stored.values }
     stored.styles = await optionStyles(this, sessionId)
-    void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
   }
 
   async #recreate(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
@@ -2108,7 +2441,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       sessionId,
       cwd: stored.cwd,
       ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
-      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
+      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd, sessionId),
     })
     await this.#restorePicks(sessionId, stored, picks)
     const current = this.#controls.get(sessionId)
@@ -2125,15 +2458,13 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   }
 
   /**
-   * The stored sessions, without a summary the agent wrote of its own history
-   * for a name. See `withRealTitles`.
+   * The stored sessions, without a summary the agent wrote of its own history,
+   * or the last thing asked, for a name. See `withRealTitles`, `nameOfStored`.
    */
   override async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
     const response = await super.listSessions(params)
-    return {
-      ...response,
-      sessions: withRealTitles(response.sessions, (row) => firstPromptOf(transcriptPath(row.cwd, row.sessionId))),
-    }
+    const named = response.sessions.map((row) => row.title ? { ...row, title: nameOfStored(row.title, transcriptPath(row.cwd, row.sessionId)) } : row)
+    return { ...response, sessions: withRealTitles(named, (row) => firstPromptOf(transcriptPath(row.cwd, row.sessionId))) }
   }
 
   async #replayStored(sessionId: string, entries: readonly Record<string, unknown>[], noticed: Set<string>, own: readonly StoredOwnTurn[]): Promise<void> {
@@ -2159,7 +2490,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
             await send({ sessionUpdate: 'tool_call_update', toolCallId: toolResult.tool_use_id, status: 'completed', content: result.map((item) => ({ type: 'content', content: item })) as never })
           }
         }
-      } else if (entry.type === 'assistant' && Array.isArray(content)) {
+      } else if (entry.type === 'assistant' && Array.isArray(content) && !isFiller(entry)) {
         for (const block of content) {
           const value = block as { type?: string; id?: string; name?: string; input?: unknown; text?: string }
           if (value.type === 'tool_use' && value.id) {
@@ -2186,6 +2517,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       .onRequest(SESSION_DELETE, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(SESSION_DELETE, ctx.params))
       .onRequest(TASKS_LIST, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(TASKS_LIST, ctx.params))
       .onRequest(USAGE_READ, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(USAGE_READ, ctx.params))
+      .onRequest(FIRST_TOOL, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(FIRST_TOOL, ctx.params))
       .onRequest(TASKS_STOP, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(TASKS_STOP, ctx.params))
       .onRequest(TASKS_CLEAR, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(TASKS_CLEAR, ctx.params))
       .onRequest(DELEGATION_LIST, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(DELEGATION_LIST, ctx.params))
@@ -2220,7 +2552,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       else all[sessionId] = values
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
       chmodSync(dirname(path), 0o700)
-      writeFileSync(path, JSON.stringify(all, null, 2))
+      // Every bridge on this computer shares the file. One that read it half
+      // written took it for empty, and wrote that back over every other chat's.
+      const next = `${path}.${process.pid}.tmp`
+      writeFileSync(next, JSON.stringify(all, null, 2))
+      renameSync(next, path)
       if (values.effort) writeFileSync(join(this.#stateDir, 'efforts.json'), JSON.stringify({ [sessionId]: { effort: values.effort } }, null, 2))
     } catch (error) { this.#log(`claude-acp: could not persist options: ${error instanceof Error ? error.message : String(error)}`) }
   }

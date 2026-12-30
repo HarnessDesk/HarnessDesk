@@ -167,6 +167,47 @@ describe('runTimeline', () => {
     assert.equal(runTimeline({ ...input, execution: { ...execution, operations: [{ key: 'check', kind: 'check', state: 'started', seat: null, card: 1 }] } }).rows.find(row => row.kind === 'check')?.status, 'Working')
     assert.equal(runTimeline({ ...input, execution: { ...execution, operations: [{ key: 'check', kind: 'check', state: 'uncertain', seat: null, card: 1 }] } }).rows.find(row => row.kind === 'check')?.status, 'Needs you')
   })
+  ;([
+    ['stopped', false], ['stopped', true], ['settled', false], ['settled', true],
+  ] as const).forEach(([state, continued]) => it('reads an interrupted check in an ended Run as Stopped and asks nothing' + JSON.stringify([state, continued]), () => {
+    // A check card is never claimed: Stop leaves it open, with its operation uncertain.
+    const execution = run({ state, endedAt: 400, currentEndedAt: 400, rounds: [{ ...run().rounds[0]!, role: 'verify', state: 'closed' }],
+      operations: [{ key: 'check', kind: 'check', state: 'uncertain', seat: null, card: 1 }] })
+    const cards = [card({ state: 'open', claim: null })]
+    // With nothing recorded, and with an earlier attempt's result left from before it was run again.
+    for (const facts of [null, evidence]) {
+      const model = runTimeline({ execution, continued, cards, evidence: facts })
+      assert.partialDeepStrictEqual(model.rows.find(row => row.kind === 'check'), { status: 'Stopped', attention: false, working: false })
+      assert.equal(model.header.needsYou, false)
+      assert.equal(model.header.interruptedCheck, null)
+      assert.equal(model.rows.some(row => row.attention || row.status === 'Needs you'), false)
+    }
+  }))
+  ;([['done', 'Done'], ['abandoned', 'Stopped']] as const).forEach(([finished, status]) => it('words an interrupted check the person finished after its Run ended' + JSON.stringify(finished), () => {
+    // The person can mark the card done, or abandon it, after Stop: the operation stays uncertain.
+    for (const state of ['stopped', 'settled'] as const) for (const continued of [false, true]) {
+      const execution = run({ state, endedAt: 400, currentEndedAt: 400, rounds: [{ ...run().rounds[0]!, role: 'verify', state: 'closed' }],
+        operations: [{ key: 'check', kind: 'check', state: 'uncertain', seat: null, card: 1 }] })
+      const cards = [card({ state: finished, claim: null })]
+      // An earlier attempt's result is not the latest.
+      for (const facts of [null, evidence]) {
+        const model = runTimeline({ execution, continued, cards, evidence: facts })
+        assert.partialDeepStrictEqual(model.rows.find(row => row.kind === 'check'), { status, attention: false, working: false })
+        assert.equal(model.header.needsYou, false)
+      }
+    }
+  }))
+  it('reads a check abandoned in a stopped Run as Stopped even when Stop cut no command off', () => {
+    const execution = run({ state: 'stopped', endedAt: 400, currentEndedAt: 400, rounds: [{ ...run().rounds[0]!, role: 'verify', state: 'closed' }] })
+    const model = runTimeline({ execution, cards: [card({ state: 'abandoned', claim: null })] })
+    assert.partialDeepStrictEqual(model.rows.find(row => row.kind === 'check'), { status: 'Stopped', attention: false })
+  })
+  ;(['running', 'stalled'] as const).forEach((state) => it('still needs the person for an interrupted check while the Run has not ended' + JSON.stringify(state), () => {
+    const execution = run({ state, rounds: [{ ...run().rounds[0]!, role: 'verify' }],
+      operations: [{ key: 'check', kind: 'check', state: 'uncertain', seat: null, card: 1 }] })
+    const model = runTimeline({ execution, cards: [card({ state: 'open', claim: null })] })
+    assert.partialDeepStrictEqual(model.rows.find(row => row.kind === 'check'), { status: 'Needs you', attention: true })
+  }))
   it('does not substitute another check command or invent output while evidence is unavailable', () => {
     const execution = run({ rounds: [{ ...run().rounds[0]!, role: 'verify' }] })
     const changed = { ...evidence, cards: evidence.cards.map(one => ({ ...one, facts: one.facts.map(view => ({ ...view, record: { ...view.record, fact: { ...view.record.fact, run: 'another command' } } })) })) } as BoardEvidence

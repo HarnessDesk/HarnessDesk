@@ -1,11 +1,12 @@
 import { formatDuration } from '../lib/duration'
 import { useMemo, useState } from 'react'
 
-import { continueStoppedTurnContent, sessionKey, stoppedTurnLine, type Session, type Turn } from '@harnessdesk/protocol'
+import { continueStoppedTurnContent, isDueQueued, sessionKey, stoppedTurnLine, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { cacheHealthOf } from '../lib/cache-health'
 import { instant } from '../lib/clock'
 import { formatTokens } from '../lib/context-usage'
+import { clockFormat } from '../lib/limits'
 import { delegatedIn } from '../lib/turn-summary'
 import { isUsageWindowRefusal, promptOf, reportedUsageLimit, turnErrorAction, turnErrorResetLine } from '../lib/turn-error'
 import { homeRelativeText } from '../lib/paths'
@@ -100,11 +101,12 @@ export const TurnTail = ({
   const reportedFailure = turn.status === 'failed' ? turn.error : undefined
   const limit = reportedFailure && reportedUsageLimit(reportedFailure)
   const runtime = snapshot.runtimes.find(entry => entry.id === session.runtime)
-  const wrapsLimit = limit && reportedFailure && (reportedFailure.code !== limit ||
-    isUsageWindowRefusal(reportedFailure.message.replace(/^internal error:\s*/i, '')))
-  const failure = useMemo(() => wrapsLimit
-    ? { ...reportedFailure, code: limit, message: `${runtime?.presentation.name ?? 'The agent'} reached ${limit === 'credits' ? 'its usage limit' : 'a rate limit'}.` }
-    : reportedFailure, [limit, reportedFailure, runtime, wrapsLimit])
+  const failure = useMemo(() => reportedFailure && limit && reportedFailure.code !== limit
+    ? { ...reportedFailure, code: limit }
+    : reportedFailure, [limit, reportedFailure])
+  const providerMessage = reportedFailure?.message.trim()
+  const genericLimit = limit && (!providerMessage || providerMessage === limit ||
+    isUsageWindowRefusal(providerMessage.replace(/^internal error:\s*/i, '')))
   // A turn that was stopped, not one that went wrong: the person's Stop, a
   // quit or a dead process ended it. It says so in a neutral tone and offers
   // no retry — the Continue beside it, or the next message, is the way on.
@@ -160,12 +162,19 @@ export const TurnTail = ({
   // reply was cut off and quotes where it ended — a bare "Continue" read as a
   // new request, and an agent that had lost the cut-off reply started over.
   // That request rides in a context block, so the bubble reads "Continue".
+  // With messages held, they are the way on: Continue lets them go, in order.
+  // One of its own would only wait behind them, and nothing would start.
   const carryOn = useMemo(() => {
     if (!stopped) return null
     const key = sessionKey(session.runtime, session.id)
     const last = session.turns[session.turns.length - 1]?.id === turn.id
     if (!last || isRecordConversation(snapshot.goals.values(), key) || sessionUnavailable(snapshot, session) !== null) return null
-    return () => void store.queue(continueStoppedTurnContent(answer), key)
+    const queue = snapshot.queues.get(key)
+    return () => {
+      const now = Date.now()
+      const held = queue?.messages.some((message) => (queue.status === 'paused' || Boolean(message.held)) && isDueQueued(message, now))
+      void (held ? store.flushQueue(key) : store.queue(continueStoppedTurnContent(answer), key))
+    }
   }, [stopped, turn, session, snapshot, store, answer])
 
   const incident = latest && limit ? snapshot.carryOnIncidents.get(sessionKey(session.runtime, session.id)) : undefined
@@ -178,7 +187,7 @@ export const TurnTail = ({
   const stamp = instant(turn.completedAt ?? turn.startedAt)
   const when = stamp === null
     ? null
-    : new Date(stamp).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    : clockFormat('time', new Date(stamp))
   const figures = parts.map((part) => part.text).join(' · ')
   const details = parts.flatMap((part) => part.title ? [part.title] : [])
   if (!silent && !actions && when === null && !failure && !stopped) return null
@@ -208,7 +217,8 @@ export const TurnTail = ({
           {...(failure.code === 'modelUnavailable' && failure.providerReason ? {
             details: { label: 'Provider details', content: sanitizeText(homeRelativeText(failure.providerReason, snapshot.home)) },
           } : {})}>
-          {failure.code === 'modelUnavailable' ? 'This model is not available to your account.' : homeRelativeText(failure.message, snapshot.home)}
+          {genericLimit ? `${runtime?.presentation.name ?? 'The agent'} reached ${limit === 'credits' ? 'its usage limit' : 'a rate limit'}.`
+            : failure.code === 'modelUnavailable' ? 'This model is not available to your account.' : homeRelativeText(failure.message, snapshot.home)}
           {continuation ? (continuation.to ? ` Continued with ${sanitizeText(continuation.to.name)}.` : ' Continued in another conversation.') : sameAsBefore ? ' The same failure as the try before.' : ''}
           {resetLine ? ` ${resetLine}` : ''}
           {failure.retrying && !continuation ? ' Retrying…' : ''}

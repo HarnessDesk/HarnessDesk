@@ -38,6 +38,8 @@ const iconOf = (row: AuditRow) => {
       return <ShieldIcon size={12} />
     case 'approval/autoDecided':
       return <ZapIcon size={12} />
+    case 'git/refused':
+      return <ShieldIcon size={12} />
     case 'library/write':
       return row.status === 'failed' ? <AlertIcon size={12} /> : <CheckIcon size={12} />
     default:
@@ -72,6 +74,8 @@ const describe = (row: AuditRow): string => {
       return `Approval answered: ${row.decision ?? 'decided'}`
     case 'approval/autoDecided':
       return `${row.decision === 'approve' ? 'Approved' : 'Denied'} by policy rule “${row.rule}”`
+    case 'git/refused':
+      return `Refused ${row.name ?? 'a credential read'}${row.detail ? ` — ${row.detail}` : ''}`
     case 'person/notice':
       return row.decision?.startsWith('sent') ? 'Messaged you' : `A message to you was refused (${row.decision?.replace('refused-', '') ?? 'refused'})`
     case 'library/write': {

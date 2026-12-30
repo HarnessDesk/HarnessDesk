@@ -12,14 +12,15 @@ import {
   webDeskLinkProofMessage, webDeskProofMessage, type SigningIdentity,
 } from '@harnessdesk/crypto'
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
-import { accountUserActor, type HarnessDeskAccountStatus } from '@harnessdesk/protocol'
+import { ACCOUNT_SIGN_IN_LOST, accountUserActor, type HarnessDeskAccountStatus, type HostParams } from '@harnessdesk/protocol'
 import { accountCloudUrl, accountRecordFile, accountSecretsFile } from './cloud-origin.js'
-import type { CredentialCipher } from './credentials.js'
+import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
+import { openSealed, type CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
 
 /**
- * `relayUrl` and `relayToken` are absent from sessions saved before the relay was used; such a session is renewed when
- * the relay needs it. `relayToken` is the only credential the relay sees: `token` works on the account API.
+ * `relayUrl` and `relayToken` are absent from sessions saved before the relay was used; such a session, like one whose
+ * relay token cannot be used (`reachesRelay`), is renewed when the relay needs it. `relayToken` is the only credential the relay sees: `token` works on the account API.
  */
 interface Session { token: string; expiresAt: number; relayUrl?: string; relayToken?: string }
 
@@ -87,6 +88,13 @@ interface Options {
 }
 /** What a relay token may be: visible ASCII, so it fits an Authorization header as it is. */
 const RELAY_TOKEN = /^[\x21-\x7e]{1,4096}$/
+/**
+ * Whether a session can reach the relay: it names one, with a token that is plain header text (any other could never be
+ * sent) and is not the account token (which must never be). One test both asks the account again and refuses its
+ * answer, so a saved session is never kept for a relay it would be turned down for.
+ */
+const reachesRelay = (session: Session): session is Session & { relayUrl: string; relayToken: string } =>
+  !!session.relayUrl && !!session.relayToken && RELAY_TOKEN.test(session.relayToken) && session.relayToken !== session.token
 /** The wait before a failed background read of the account is tried again; each failure in a row doubles it, up to the cap. */
 const RETRY_SECONDS = 30
 const RETRY_MAX_SECONDS = 15 * 60
@@ -99,6 +107,10 @@ class CloudUnreachableError extends Error {
    * offline, which it tries again soon, from an account that is not answering, which it leaves alone for longer.
    */
   constructor(message = 'HarnessDesk could not reach your account. Try again.', readonly neverReached = false) { super(message) }
+}
+class AccountConfirmationStaleError extends Error {
+  readonly wireCode = 'accountConfirmationStale'
+  constructor() { super('The signed-in account changed, so open Delete account again.') }
 }
 /** What a request fails with before any of it can have reached a server: no name, no route, nobody listening, no connection in time. */
 const BEFORE_ANY_SERVER = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'ENETDOWN', 'EHOSTUNREACH', 'EHOSTDOWN', 'ECONNREFUSED', 'EADDRNOTAVAIL', 'UND_ERR_CONNECT_TIMEOUT'])
@@ -145,11 +157,11 @@ export class HarnessDeskAccount {
   #file: string
   /** This computer's record on the account, kept beside the sealed file and outside the keystore (`#readRecord`). */
   #recordFile: string
-  /** What `#recordFile` holds, once read; every change goes through `#updateRecord`, one at a time. */
-  #record: DeskRecordFile | undefined
   #recordWrites: Promise<unknown> = Promise.resolve()
   #storageBlocked = false
   #unreadableFile: string | undefined
+  /** The sealed bytes the open keystore was found to have lost. They answer only for a store too slow to be asked again. */
+  #lostBytes: Buffer | undefined
   #loaded: Promise<void> | undefined
   #identity: SigningIdentity | undefined
   #secrets: Secrets | undefined
@@ -225,15 +237,12 @@ export class HarnessDeskAccount {
     if (this.#storageBlocked) throw new Error(this.#blocked())
     const blob = this.#encrypted().encrypt(JSON.stringify(data))
     const file = this.#file
-    const writing = this.#writes.catch(() => {}).then(async () => {
-      await mkdir(this.#options.state.directory, { recursive: true })
-      await writeFile(`${file}.tmp`, blob, { mode: 0o600 })
-      await rename(`${file}.tmp`, file)
-    })
+    const writing = this.#writes.catch(() => {}).then(() => writeHomeFile(file, blob, 0o600))
     this.#writes = writing
     await writing
   }
-  #load(remote = true) {
+  /** `pressed`: the person asked for this and waits, so a slow keystore is asked all it takes (`openSealed`). */
+  #load(remote = true, pressed = false) {
     return this.#loaded ??= (async () => {
       await this.#options.state.load()
       this.#snapshot = this.#signedOut()
@@ -259,14 +268,19 @@ export class HarnessDeskAccount {
         try { bytes = await readFile(join(this.#options.state.directory, 'account.sealed')); legacy = true }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.#blockStorage(); return }
       }
-      let validated = false
+      // Lost: the store is open and this file is not a sign-in it can read. Only then may the person set the file aside.
+      let lost = false
       try {
-        const data = JSON.parse(this.#encrypted().decrypt(bytes)) as Secrets
+        const opened = openSealed(this.#encrypted(), bytes, pressed)
+        if (!('problem' in opened) || opened.problem !== 'slow') this.#lostBytes = 'problem' in opened && opened.problem === 'lost' ? bytes : undefined
+        lost = !('problem' in opened) || !!this.#lostBytes?.equals(bytes)
+        if ('problem' in opened) throw new Error('sealed identity did not open')
+        const data = JSON.parse(opened.value) as Secrets
         // A readable legacy identity belonging to another origin is left for that origin to migrate.
         if (legacy && typeof data?.origin === 'string' && data.origin !== this.#base.origin) return
         if (data.version !== 1 || data.origin !== this.#base.origin || typeof data.key !== 'string') throw new Error('invalid sealed identity')
         this.#identity = await signingIdentityFromPkcs8(fromB64u(data.key))
-        validated = true
+        lost = false
         this.#secrets = { version: 1, origin: data.origin, key: data.key,
           ...(DeskId.safeParse(data.deskId).success ? { deskId: data.deskId } : {}),
           ...(data.session && typeof data.session.token === 'string' && Number.isSafeInteger(data.session.expiresAt)
@@ -286,20 +300,20 @@ export class HarnessDeskAccount {
         }
         if (legacy) {
           // Only a validated, decryptable blob moves. Never replace an existing origin's file.
-          await writeFile(this.#file, bytes, { flag: 'wx', mode: 0o600 })
+          await writeFile(this.#file, bytes, { flag: 'wx', mode: 0o600, flush: true })
           await unlink(join(this.#options.state.directory, 'account.sealed')).catch(() => {})
         }
       } catch {
         this.#identity = undefined; this.#secrets = undefined
-        if (!validated && this.#storageAnswers()) this.#unreadableFile = legacy ? join(this.#options.state.directory, 'account.sealed') : this.#file
+        if (lost) this.#unreadableFile = legacy ? join(this.#options.state.directory, 'account.sealed') : this.#file
         this.#blockStorage(); return
       }
       if (!legacy) await this.#removeLegacyDuplicate()
       if (this.#secrets?.session) {
         // A desk signed in before its record was kept outside the keystore keeps it now, while its key still opens.
-        if (this.#identity) await this.#recordDeskId(this.#secrets.deskId ?? await idFromPub(this.#identity.pub))
+        const recordError = this.#identity ? await this.#recordDeskId(this.#secrets.deskId ?? await idFromPub(this.#identity.pub)) : undefined
         const cached = this.#secrets.cached
-        if (cached) this.#emit(this.#signedIn(cached))
+        if (cached) this.#emit({ ...this.#signedIn(cached), ...(recordError ? { error: recordError } : {}) })
         if (!remote) return
         const generation = this.#generation
         try { await this.#refresh(generation) }
@@ -345,18 +359,29 @@ export class HarnessDeskAccount {
    * be opened still has them. Signing in again names that record (`StartDeskLinkRequest.replaces`) and shows the
    * secret, and the account reuses the record rather than add a second one of the same computer. The service keeps
    * only the secret's hash and decides; a record of another account is never reused.
+   *
+   * A damaged one is put aside and the computer signs in as a new one, except where `certain` asks for the record as it
+   * was: then nothing is moved, and the action is refused.
    */
-  async #readRecord(): Promise<DeskRecordFile> {
-    if (this.#record) return this.#record
-    const record: DeskRecordFile = {}
-    try {
-      const data = JSON.parse(await readFile(this.#recordFile, 'utf8')) as { version?: unknown; origin?: unknown; deskId?: unknown; secret?: unknown }
-      if (data?.version === 1 && data.origin === this.#base.origin) {
-        if (DeskId.safeParse(data.deskId).success) record.deskId = data.deskId as string
-        if (Secret32.safeParse(data.secret).success) record.secret = data.secret as string
+  async #readRecord(file = this.#recordFile, origin = this.#base.origin, certain = false): Promise<DeskRecordFile> {
+    return await readSavedFile(file, raw => {
+      try { return parseRecord(raw) }
+      catch (error) {
+        if (!certain || error instanceof HomeFileReadError) throw error
+        throw new HomeFileReadError(file, undefined, 'is damaged, so it is not certain whose account this is. Sign out, sign in again, then try again.')
       }
-    } catch { /* No record yet, or one that cannot be read: this computer signs in as it did before. */ }
-    return this.#record ??= record
+    }) ?? {}
+    function parseRecord(raw: string): DeskRecordFile {
+      const data = JSON.parse(raw) as (DeskRecordFile & { version?: unknown; origin?: unknown }) | null
+      refuseNewerFile(file, data?.version, 1)
+      if (data?.version !== 1 || data.origin !== origin ||
+          (data.deskId !== undefined && !DeskId.safeParse(data.deskId).success) ||
+          (data.secret !== undefined && !Secret32.safeParse(data.secret).success)) {
+        throw new TypeError('Invalid saved desk record')
+      }
+      const { deskId, secret } = data
+      return { ...(deskId !== undefined ? { deskId } : {}), ...(secret !== undefined ? { secret } : {}) }
+    }
   }
   /** Changes the record file one change at a time, best effort: a desk that cannot write it signs in as it did before. */
   #updateRecord(change: (record: DeskRecordFile) => DeskRecordFile | undefined): Promise<DeskRecordFile> {
@@ -364,30 +389,34 @@ export class HarnessDeskAccount {
     const run = this.#recordWrites.catch(() => {}).then(async () => {
       // A change queued for a service this desk has since left is not made in the file of the one it is on now.
       if (file !== this.#recordFile) return {}
-      const current = await this.#readRecord()
+      const current = await this.#readRecord(file, origin)
+      if (file !== this.#recordFile) return {}
       const next = change(current)
       if (next === undefined) {
         await unlink(file).catch(() => {})
-        return this.#record = {}
+        return {}
       }
       if (next.deskId === current.deskId && next.secret === current.secret) return current
       try {
-        await mkdir(this.#options.state.directory, { recursive: true })
-        await writeFile(`${file}.tmp`, JSON.stringify({ version: 1, origin, ...next }), { mode: 0o600 })
-        await rename(`${file}.tmp`, file)
-        return this.#record = next
+        await writeHomeFile(file, JSON.stringify({ version: 1, origin, ...next }), 0o600)
+        return next
       } catch { return current }
     })
     this.#recordWrites = run
     return run
   }
-  /** The secret this computer shows for its record, made the first time it is needed; none when it cannot be kept. */
-  async #recordSecret(): Promise<string | undefined> {
-    return (await this.#updateRecord(record => record.secret ? record : { ...record, secret: b64u(randomBytes(32)) })).secret
+  /** The record this computer shows for sign-in, with a secret if it can be kept. */
+  #ensureRecordSecret(): Promise<DeskRecordFile> {
+    return this.#updateRecord(record => record.secret ? record : { ...record, secret: b64u(randomBytes(32)) })
   }
-  /** Keeps `deskId` as this computer's record. */
-  async #recordDeskId(deskId: string) {
-    await this.#updateRecord(record => ({ ...record, deskId, secret: record.secret ?? b64u(randomBytes(32)) }))
+  /** Keeps the desk id, or reports why the record was left alone while the signed-in desk stays usable. */
+  async #recordDeskId(deskId: string): Promise<string | undefined> {
+    try {
+      await this.#updateRecord(record => ({ ...record, deskId, secret: record.secret ?? b64u(randomBytes(32)) }))
+    } catch (error) {
+      if (!(error instanceof HomeFileReadError)) throw error
+      return error.message
+    }
   }
   /** An account deleted takes its records with it, so there is nothing left to reuse. */
   async #forgetRecord() { await this.#updateRecord(() => undefined) }
@@ -400,36 +429,18 @@ export class HarnessDeskAccount {
     this.#storageBlocked = true
     this.#emit(this.#signedOut(this.#blocked()))
   }
-  #storageAnswers(): boolean {
-    try {
-      const cipher = this.#encrypted()
-      const probe = randomUUID()
-      return cipher.decrypt(cipher.encrypt(probe)) === probe
-    } catch { return false }
-  }
-  async #retryStorage() {
+  async #retryStorage(pressed: boolean) {
     if (!this.#storageBlocked) return
     this.#storageBlocked = false; this.#unreadableFile = undefined; this.#loaded = undefined
-    await this.#load()
+    await this.#load(true, pressed)
   }
-  /** Recheck both the keystore and the file before preserving it under a unique name. */
+  /** One read for the press asks both the file and the keystore again; only a file it finds lost is kept under a unique name. */
   recoverStorage(): Promise<HarnessDeskAccountStatus> {
     return this.#serialize(async () => {
-      await this.#retryStorage()
+      await this.#retryStorage(true)
       const file = this.#unreadableFile
       if (!this.#storageBlocked) return this.#snapshot
-      if (!file || !this.#storageAnswers()) {
-        this.#unreadableFile = undefined
-        this.#blockStorage()
-        throw new Error('Secure storage is not ready. Try again when it is available.')
-      }
-      // A previously locked keystore may now open this file. Reload it before moving anything.
-      this.#storageBlocked = false; this.#unreadableFile = undefined; this.#loaded = undefined
-      await this.#load()
-      if (this.#unreadableFile !== file || !this.#storageAnswers()) {
-        if (this.#storageBlocked) throw new Error('Secure storage is not ready. Try again when it is available.')
-        return this.#snapshot
-      }
+      if (!file) throw new Error('Secure storage is not ready. Try again when it is available.')
       try { await rename(file, `${file}.preserved-${randomUUID()}`) }
       catch { throw new Error('The saved account file could not be set aside. It was kept.') }
       this.#unreadableFile = undefined; this.#storageBlocked = false; this.#loaded = undefined
@@ -441,13 +452,13 @@ export class HarnessDeskAccount {
   /** Why the saved account cannot be opened, read when it is said: a keystore's reason can change while the app runs. */
   #blocked(): string | undefined {
     if (!this.#storageBlocked) return undefined
-    if (this.#unreadableFile) return 'The saved account file cannot be read on this computer. It was kept.'
+    if (this.#unreadableFile) return ACCOUNT_SIGN_IN_LOST
     const unavailable = this.#options.cipher?.unavailable
     return unavailable
       ? `Your encrypted account could not be opened, and the saved file was kept. ${unavailable}`
       : 'Your encrypted account could not be opened. The saved file was kept; restore access to secure storage before signing in again.'
   }
-  async status(): Promise<HarnessDeskAccountStatus> { await this.#load(); if (this.#storageBlocked) return this.#serialize(async () => { await this.#retryStorage(); return this.#snapshot }, false); return this.#snapshot }
+  async status(): Promise<HarnessDeskAccountStatus> { await this.#load(); if (this.#storageBlocked) return this.#serialize(async () => { await this.#retryStorage(false); return this.#snapshot }, false); return this.#snapshot }
   /**
    * Mobile on reads the account once, within a second, so the phone list starts current, and lets a failed read try
    * again. Nothing reads it on a timer after that: each read wakes the account's database, so the phone link asks for
@@ -537,17 +548,20 @@ export class HarnessDeskAccount {
   signIn(): Promise<HarnessDeskAccountStatus> {
     const requestedGeneration = this.#generation
     return this.#serialize(async () => {
-      await this.#retryStorage()
+      await this.#retryStorage(true)
       if (requestedGeneration !== this.#generation) return this.#snapshot
       if (this.#snapshot.status === 'signedIn' || this.#pending || this.#secrets?.session) return this.#snapshot
       if (!this.#options.openExternal) throw new Error('Sign in is available in the desktop app.')
       const generation = ++this.#generation
+      if (this.#storageBlocked) throw new Error(this.#blocked())
+      this.#encrypted()
+      const record = await this.#ensureRecordSecret()
       const key = await this.#key()
       const deskId = await idFromPub(key.pub)
       // The record this computer had before this key, if it had one, and the secret that shows it is this computer: the
       // account reuses that record when the account that owns it approves.
-      const recordSecret = await this.#recordSecret()
-      const recorded = this.#secrets?.deskId ?? (await this.#readRecord()).deskId
+      const recordSecret = record.secret
+      const recorded = this.#secrets?.deskId ?? record.deskId
       const replaces = recorded !== undefined && recorded !== deskId && recordSecret ? recorded : undefined
       if (!this.#current(generation)) return this.#snapshot
       const { challenge } = this.#parse(DeskChallengeResponse, await this.#request('/desk/challenge', {}))
@@ -599,7 +613,11 @@ export class HarnessDeskAccount {
     if (!fresh && this.#secrets?.session && this.#secrets.session.expiresAt > this.#now() + 60) return this.#secrets.session
     const key = await this.#key(); const own = await idFromPub(key.pub); const deskId = this.#secrets?.deskId ?? own
     // A record approved before this computer kept a secret for it is given one by the key that holds it.
-    const recordSecret = await this.#recordSecret()
+    const record = await this.#ensureRecordSecret().catch(error => {
+      if (!(error instanceof HomeFileReadError)) throw error
+      return undefined
+    })
+    const recordSecret = record?.secret
     const { challenge } = this.#parse(DeskChallengeResponse, await this.#request('/desk/challenge', {}))
     if (!this.#current(generation)) return
     // A reused record is named, since the key no longer names it; a desk on its own record sends what it always sent.
@@ -614,7 +632,9 @@ export class HarnessDeskAccount {
   }
   /** The status this desk shows for what the account answered, now or when it was last read. */
   #signedIn({ account, phones, assistants }: NonNullable<Secrets['cached']>): HarnessDeskAccountStatus {
-    return { status: 'signedIn', account: this.#withPicture(account), desk: this.#desk(), phones, ...(assistants ? { assistants } : {}) }
+    // Keep the confirmation current while this sign-in is displayed, including after a failed local cleanup.
+    const signInGeneration = this.#snapshot.signInGeneration ?? randomUUID()
+    return { status: 'signedIn', account: this.#withPicture(account), signInGeneration, desk: this.#desk(), phones, ...(assistants ? { assistants } : {}) }
   }
   async #refresh(generation: number) {
     try {
@@ -637,8 +657,8 @@ export class HarnessDeskAccount {
       if (this.#pictureSource !== response.account.pictureUrl) this.#pictureSource = undefined
       await this.#persist()
       if (!this.#current(generation)) return
-      await this.#recordDeskId(response.desk.deskId)
-      this.#emit(this.#signedIn(response))
+      const recordError = await this.#recordDeskId(response.desk.deskId)
+      this.#emit({ ...this.#signedIn(response), ...(recordError ? { error: recordError } : {}) })
       if (response.account.pictureUrl) void this.#loadPicture(response.account.pictureUrl, generation)
       // Nothing schedules the next read: the session is renewed when something uses it, and the phone list is read
       // again when something says it may have moved (docs/decisions.md, "The desk reads its account when something happened").
@@ -926,14 +946,11 @@ export class HarnessDeskAccount {
   async #relaySession(generation: number, fresh: boolean): Promise<Session & { relayUrl: string; relayToken: string }> {
     if (!this.#secrets?.session || this.#snapshot.status !== 'signedIn') throw new Error('Sign in to HarnessDesk first.')
     const saved = this.#secrets.session
-    const session = await this.#renew(generation, fresh || !saved.relayUrl || !saved.relayToken)
+    const session = await this.#renew(generation, fresh || !reachesRelay(saved))
     if (!session || !this.#current(generation)) throw new Error('This desk signed out.')
-    // A token that is not plain header text could never be sent, and one equal to the account token must never be.
-    if (!session.relayUrl || !session.relayToken || !RELAY_TOKEN.test(session.relayToken) || session.relayToken === session.token) {
-      throw new RelayUnavailableError('The account did not name a relay this desk can use.')
-    }
+    if (!reachesRelay(session)) throw new RelayUnavailableError('The account did not name a relay this desk can use.')
     if (session !== this.#secrets.session && this.#secrets) { this.#secrets = { ...this.#secrets, session }; await this.#persist() }
-    return session as Session & { relayUrl: string; relayToken: string }
+    return session
   }
 
   /**
@@ -996,24 +1013,36 @@ export class HarnessDeskAccount {
     this.#base = base
     this.#file = accountSecretsFile(this.#options.state.directory, base.origin)
     this.#recordFile = accountRecordFile(this.#options.state.directory, base.origin)
-    this.#record = undefined
   }
   /** Remove this desk's identity after deletion or a cloud rejection of its revoked credentials. */
-  deleteAccount() { return this.#serialize(async () => {
+  deleteAccount({ accountId, signInGeneration }: HostParams<'account/delete'>) { return this.#serialize(async () => {
+    const generation = this.#generation
+    const assertConfirmed = () => {
+      if (!this.#current(generation) || this.#snapshot.status !== 'signedIn' || !this.#secrets?.session ||
+          signInGeneration !== this.#snapshot.signInGeneration || (accountId !== undefined && accountId !== this.#snapshot.account?.id)) {
+        throw new AccountConfirmationStaleError()
+      }
+    }
+    assertConfirmed()
     try {
-      const { token } = await this.#authorized()
-      this.#parse(Ok, await this.#request('/account/delete', {}, token))
+      // Before the session is renewed, which may put a damaged record aside and start another.
+      await this.#readRecord(this.#recordFile, this.#base.origin, true)
+      const session = await this.#session(generation)
+      if (!session) throw new Error('Sign in to HarnessDesk first.')
+      assertConfirmed()
+      this.#parse(Ok, await this.#request('/account/delete', {}, session.token))
     } catch (error) {
+      assertConfirmed()
       // The first delete may have committed even when its response never reached this desk.
-      if (error instanceof CloudError && error.status === 401) { await this.#forgetRecord(); return this.#clearLocal() }
       if (error instanceof CloudError && error.status === 429) throw new Error('Too many attempts. Try again in a few minutes.')
       if (error instanceof CloudUnreachableError || (error instanceof CloudError && error.status >= 500)) {
         throw new CloudUnreachableError("Can't reach HarnessDesk. Try again when you're online.")
       }
-      throw error
+      if (!(error instanceof CloudError && error.status === 401)) throw error
     }
-    await this.#forgetRecord()
-    return this.#clearLocal()
+    try { await this.#forgetRecord() }
+    finally { await this.#clearLocal() }
+    return this.#snapshot
   }, false) }
   signOut(localOnly = false) { return this.#serialize(async () => {
     if (!localOnly && this.#identity) {

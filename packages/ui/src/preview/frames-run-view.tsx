@@ -31,7 +31,7 @@ export const RunExample = ({ scene, input }: { scene: RunScene; input?: RunTimel
   return <StoreProvider store={exampleStore}><CatalogueRunWorkspace inspector={{input:source,seats:[],flowFile:<RunFlowFile root="/repo" name={execution.document.flow.name} compact />}} execution={execution} model={input ? runTimeline(input) : runModel(scene)} number={1} selectedRow={selected} onSelect={setSelected}
     doing={new Map([['seat-0', 'Editing src/checkout/retry.ts']])}
     pending={scene === 'pending'} problem={scene === 'failed' ? 'Check evidence is unavailable.' : null}
-    onRunAgain={() => setAgain(true)} onWrap={() => setSelected('end')} onBoard={() => setSelected('end')} onReviewCheck={() => setRetry(true)}
+    onRunAgain={() => setAgain(true)} {...(scene.startsWith('budget-') ? { onDecideRun: () => setSelected('end') } : {})} onWrap={() => setSelected('end')} onBoard={() => setSelected('end')} onReviewCheck={() => setRetry(true)}
     flow={<RunFlow execution={execution} root="/repo" seats={[]} />} />
     {again && <RunAgain execution={execution} root="/repo" sentence="Retry the checkout call" onClose={() => setAgain(false)} onStarted={() => setAgain(false)} />}
     {retry && <RetryCheck run={execution.id} card={execution.operations.find(one => one.kind === 'check' && one.state === 'uncertain')?.card ?? 1} onClose={() => setRetry(false)} />}

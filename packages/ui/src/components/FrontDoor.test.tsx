@@ -7,6 +7,8 @@ import type { AgentEntry, FlowEntry, FlowExecution, FlowPreview, FrontDoorPrevie
 
 import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
+import { draftsOf, newSessionDraftKey } from '../state/drafts'
+import { focusedPane } from '../state/layout'
 import { askedPair, FrontDoor } from './FrontDoor'
 import { CONTEST_START_POLICY } from '../lib/contest-start-fixture'
 import { canvasDOM } from '../test/flow-canvas-dom'
@@ -24,6 +26,7 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(async () => {
+  sessionStorage.clear()
   canvasDOM()
   await import('../design/patterns/FlowCanvas/Engine')
   container = document.createElement('div')
@@ -105,7 +108,7 @@ const requestSpy = (store: AppStore, handlers: Partial<Record<HostMethodName, (p
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: unknown) => {
     const handler = handlers[method]
     if (handler) return handler(params)
-    return null
+    return method === 'worktree/list' ? [] : null
   }) as never)
 
 const pointer = (target: EventTarget, type: string, pointerId = 3) => act(() => {
@@ -513,17 +516,22 @@ it('keeps optional completion and dry-run controls folded without adding another
 })
 
 it.each([
-  ['with other agents to choose', ['alpha', 'delta'], 'Choose another agent for Reviews.'],
-  ['with only one agent added', ['delta'], 'This Flow needs another agent for Reviews. Add one in Settings › Runtimes, or change the Flow.'],
+  // Alpha has not started, so whether it can be held is not known yet.
+  ['with an agent to choose', ['alpha', 'delta'], 'Choose another agent for Reviews.'],
+  ['with only one agent added', ['delta'], 'No agent you have can take Reviews yet. Add one that can in Settings › Runtimes.'],
+  ['with one that only has to be installed', ['epsilon', 'gamma'], 'No agent you have can take Reviews yet. Install Epsilon in Settings › Runtimes.'],
+  ['with several, none of which can be held to it', ['delta', 'gamma'], 'No agent you have can take Reviews yet. Add one that can in Settings › Runtimes.'],
 ])('says a seat no agent can take once, at that seat: not again above the roles, and the footer names the seat, %s', async (_name, added, footer) => {
   const store = new AppStore('ws://localhost:0/')
-  Object.assign(store.getSnapshot(), { runtimes: added.map(id => ({ id, presentation: { name: id === 'delta' ? 'Delta' : 'Alpha' }, capabilities: {} })) })
-  const refusal = 'No seat could be opened for “reviewer”.\nDelta: Delta cannot enforce local-only editing and commits. Choose another agent that supports this access.'
+  Object.assign(store.getSnapshot(), { runtimes: added.map(id => ({ id, presentation: { name: id.replace(/^./, first => first.toUpperCase()) }, capabilities: {}, ...(id === 'gamma' ? { ceilings: { read: { settings: [], how: 'A fixture.' } } } : {}) })) })
+  const refusal = 'No seat could be opened for “reviewer”.\nDelta: Delta cannot write here, because HarnessDesk cannot keep its changes inside this project. Choose another agent, or add one.'
   const base = emptyFlow('token')
   const document = { ...base.compiled.document, flow: { ...base.compiled.document.flow, roles: [{ id: 'reviewer', kind: 'agent', uses: [], seats: [], isolate: false, grant: 'edit', independentOf: [] }] } } as FlowPreview['compiled']['document']
   const flow: FlowPreview = { ...base, compiled: { ...base.compiled, document },
     seats: [{ role: 'reviewer', index: 0, agent: 'reviewer', isolate: false, reviews: true, plan: { id: 'reviewer', from: 'prefer', winner: null, blocked: null, ceiling: null,
-      candidates: [{ seat: { runtime: 'delta' }, label: 'Delta', runtimeName: 'Delta', state: 'passed', reason: { kind: 'unheld', level: 'edit', detail: null, required: true }, fix: null }] } as never }],
+      candidates: added.includes('epsilon')
+        ? [{ seat: { runtime: 'epsilon' }, label: 'Epsilon', runtimeName: 'Epsilon', state: 'passed', reason: { kind: 'notInstalled', added: true }, fix: { kind: 'install', runtime: 'epsilon' } }]
+        : [{ seat: { runtime: 'delta' }, label: 'Delta', runtimeName: 'Delta', state: 'passed', reason: { kind: 'unheld', level: 'edit', detail: null, required: true }, fix: null }] } as never }],
     problems: [{ level: 'error', at: 'roles.reviewer.seat[0]', text: refusal, availability: true }] }
   requestSpy(store, {
     'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [],
@@ -537,7 +545,7 @@ it.each([
   expect([...globalThis.document.querySelectorAll('[data-slot="alert"]')].some(el => el.textContent?.includes('This will not run yet'))).toBe(false)
   expect(globalThis.document.getElementById('team-start-reason')?.textContent).toBe(footer)
   // The seat's own row says why.
-  expect(globalThis.document.querySelector('[data-slot="fieldset"]')?.textContent).toContain('Delta cannot enforce local-only editing and commits.')
+  expect(globalThis.document.querySelector('[data-slot="fieldset"]')?.textContent).toContain(added.includes('epsilon') ? 'Epsilon is not installed on this Mac' : 'Delta can’t write here, because HarnessDesk can’t keep its changes inside this project.')
   expect(button('Start Team').disabled).toBe(true)
 })
 
@@ -1263,7 +1271,7 @@ it('retires Start during a policy edit and ignores an older refused render', asy
 
 it('Just a Team starts through selected-project admission instead of generic Goal creation', async () => {
   const store = new AppStore('ws://localhost:0/')
-  const team = { goal: { id: 'team-1', revision: 0 }, board: { id: 'team-1', members: [], intents: [] } } as unknown as import('@harnessdesk/protocol').GoalView
+  const team = { goal: { id: 'team-1', revision: 0 }, members: [], board: { id: 'team-1', members: [], intents: [] } } as unknown as import('@harnessdesk/protocol').GoalView
   const spy = requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [], 'goal/create': () => team, 'goal/start': () => team })
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
   vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
@@ -1293,7 +1301,7 @@ const plainSeats = async (entries: AgentEntry[], root = '/repo') => {
   })
   await store.openWorkspace(workspace.path)
   await store.loadAgents()
-  const start = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team' } } as import('@harnessdesk/protocol').GoalView)
+  const start = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team' }, members: [] } as unknown as import('@harnessdesk/protocol').GoalView)
   const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   const seat = vi.spyOn(store, 'seatGoal').mockResolvedValue({} as never)
   vi.spyOn(store, 'openGoal').mockImplementation(() => {})
@@ -1332,6 +1340,25 @@ it('Just a Team uses the runtime and model chosen for a checked role', async () 
     seats: [{ runtime: 'alternate', model: 'small' }] })
 })
 
+it('Just a Team names no model for an agent picked without one, and offers none (#2979)', async () => {
+  const reviewer = teamAgent('reviewer', 'Reviewer', 'one')
+  const { store, seat } = await plainSeats([reviewer])
+  Object.assign(store.getSnapshot(), { runtimes: [{ id: 'alternate', presentation: { name: 'Alternate runtime' }, capabilities: {} }] })
+  vi.spyOn(store, 'modelsFor').mockResolvedValue([])
+  vi.spyOn(store, 'startModelFor').mockResolvedValue(null)
+  // The window could say what a new conversation would start on; the host has no way here to say it would use it.
+  vi.spyOn(store, 'startsFor').mockResolvedValue({ alternate: { model: 'spent' } })
+  await act(async () => teamChoice('Reviewer')!.click())
+  const click = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click())
+  await click('button[aria-label="Configure Reviewer"]')
+  await click('button[aria-label="Runtime for Reviewer"]')
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent === 'Alternate runtime')!.click())
+  // The agent cannot say what it starts with and lists no model, so none is named.
+  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Alternate runtime')
+  await act(async () => button('Start Team').click())
+  expect(seat).toHaveBeenCalledWith({ goal: 'team', agent: 'reviewer', expected: expectedAgent(reviewer), seats: [{ runtime: 'alternate' }] })
+})
+
 it.each(['replacement', 'removal'] as const)('Just a Team requires an explicit choice after a checked Agent’s %s', async change => {
   const first = teamAgent('reviewer', 'Original reviewer', 'first')
   const second = teamAgent('reviewer', 'Second reviewer', 'second')
@@ -1354,6 +1381,29 @@ it.each(['replacement', 'removal'] as const)('Just a Team requires an explicit c
   await act(async () => button('Start Team').click())
   if (change === 'replacement') expect(rig.seat).toHaveBeenCalledExactlyOnceWith({ goal: 'team', agent: second.id, expected: expectedAgent(second) })
   else expect(rig.seat).not.toHaveBeenCalled()
+})
+
+it('Just a Team says by name why an agent was not added, and brings that into view again once the list is back', async () => {
+  const writer = teamAgent('writer', 'Writer', 'writer')
+  const rig = await plainSeats([writer])
+  rig.seat.mockRejectedValue(Object.assign(new Error('No seat could be opened for this Agent:\n  gamma — gamma is not installed'), { code: 'seatRefused', data: { candidates: [
+    { seat: { runtime: 'gamma' }, label: 'Gamma', runtimeName: 'Gamma', state: 'passed', reason: { kind: 'notInstalled', added: true }, fix: { kind: 'install', runtime: 'gamma' } },
+  ] } }))
+  let answerRoster!: (entries: readonly AgentEntry[]) => void
+  const roster = new Promise<readonly AgentEntry[]>(resolve => { answerRoster = resolve })
+  requestSpy(rig.store, { 'agent/list': () => roster, 'agent/seat/dry': () => [] })
+  // Whether the list stood over the refusal, each time the refusal was brought into view.
+  const listed: boolean[] = []
+  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) { if (this.textContent?.includes('was not added')) listed.push(teamChoice('Writer') !== null) })
+  await act(async () => teamChoice('Writer')!.click())
+  await act(async () => button('Start Team').click())
+  expect(document.body.textContent).toContain('Writer was not added: Gamma is not installed on this Mac. Install Gamma in Settings › Runtimes.')
+  expect(document.body.textContent).not.toContain('gamma — gamma')
+  expect(teamChoice('Writer')).toBeNull()
+  await act(async () => answerRoster([writer]))
+  await vi.waitFor(() => expect(teamChoice('Writer')).not.toBeNull())
+  expect(listed.at(-1)).toBe(true)
+  scroll.mockRestore()
 })
 
 it('Just a Team sends the checked definition without a refresh and retries only the unfinished seat after an identity refusal', async () => {
@@ -1432,7 +1482,7 @@ it('Just a Team can retry a refused seat as soon as the fresh roster arrives whi
       if (++attempts === 1) throw new Error('Seat is busy.')
       return { id: 'accepted', board: 'team' }
     },
-    'goal/read': () => ({ goal: { id: 'team', revision: 1 }, board: { id: 'team' } }),
+    'goal/read': () => ({ goal: { id: 'team', revision: 1 }, members: [], board: { id: 'team', intents: [] } }),
   })
   try {
     await act(async () => teamChoice('Reviewer')!.click())
@@ -1461,7 +1511,7 @@ it('Just a Team creates a flow-less Team with the typed completion sentence', as
   const store = new AppStore('ws://localhost:0/')
   const spy = requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [] })
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
-  const create = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView)
+  const create = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team-1' }, members: [] } as unknown as import('@harnessdesk/protocol').GoalView)
   const open = vi.spyOn(store, 'openGoal').mockImplementation(() => {})
   const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   const { onClose } = render(store)
@@ -1709,13 +1759,189 @@ it('keeps Change reachable and Every time with the Flow details', async () => {
 
 it('the picker footer opens a solo session directly', async () => {
   const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { workspace: { path: '/repo', name: 'repo', lastOpenedAt: 1 } })
   requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [] })
   const draft = vi.spyOn(store, 'newDraft').mockImplementation(() => {})
   const { onClose } = render(store)
   await settle()
   act(() => button('New session ⌘N').click())
+  await settle()
   expect(draft).toHaveBeenCalledOnce()
   expect(onClose).toHaveBeenCalledOnce()
+})
+
+/* A window left in the worktree of another conversation, as opening that chat leaves it. */
+const PROJECT = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 2 }
+const WORKTREE = { path: '/worktrees/storefront/fix', name: 'fix', lastOpenedAt: 3, repo: { root: PROJECT.path, origin: 'example.com/acme/storefront', worktree: true } }
+const OTHER = { path: '/work/docs', name: 'docs', lastOpenedAt: 1 }
+
+const fromWorktree = async (dialogRoot: string) => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { workspace: WORKTREE, workspaces: [WORKTREE, PROJECT, OTHER] })
+  requestSpy(store, {
+    'flow/catalog': () => [], 'agent/list': () => [],
+    'workspace/open': params => [PROJECT, WORKTREE, OTHER].find(one => one.path === (params as { path: string }).path),
+  })
+  const doors = render(store, { kind: 'project', root: dialogRoot })
+  await settle()
+  const write = async (words: string) => {
+    const field = document.querySelector<HTMLTextAreaElement>('[aria-label="What should they do?"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, words)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const newSession = async () => { act(() => button('New session ⌘N').click()); await settle() }
+  const messageBox = () => draftsOf(store).live(newSessionDraftKey(store.getSnapshot()))
+  return { store, write, newSession, messageBox, ...doors }
+}
+
+it.each([
+  ['the project', PROJECT.path, PROJECT.path],
+  ['the project, when the dialog was opened from the worktree itself', WORKTREE.path, PROJECT.path],
+  ['another project the dialog names', OTHER.path, OTHER.path],
+])('New session starts in %s with the written task in its message box', async (_, dialogRoot, expected) => {
+  const { store, write, newSession, messageBox, onClose } = await fromWorktree(dialogRoot)
+  await write('Fix the cart')
+  await newSession()
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(store.getSnapshot().workspace?.path).toBe(expected)
+  expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
+  expect(messageBox()?.text).toBe('Fix the cart')
+})
+
+it('New session adds the task after a draft already waiting in that message box', async () => {
+  const { store, write, newSession, messageBox } = await fromWorktree(PROJECT.path)
+  const note = { id: 'note-1', name: 'notes.md', path: '/work/storefront/notes.md', kind: 'file' as const }
+  draftsOf(store).setLive(newSessionDraftKey({ workspace: PROJECT, chatsFolderRoots: [] }), { text: 'Half a thought', attachments: [note] })
+  await write('Fix the cart')
+  await newSession()
+  expect(messageBox()).toMatchObject({ text: 'Half a thought\n\nFix the cart', attachments: [note] })
+})
+
+it('New session leaves the message box alone when no task was written', async () => {
+  const { store, newSession, messageBox } = await fromWorktree(PROJECT.path)
+  await newSession()
+  expect(store.getSnapshot().workspace?.path).toBe(PROJECT.path)
+  expect(messageBox()).toBeNull()
+})
+
+it('New session does not put a Flow’s own default task in the message box as if it were written', async () => {
+  const { store, newSession, messageBox } = await fromWorktree(PROJECT.path)
+  const base = emptyFlow('token')
+  const flow: FlowPreview = { ...base, compiled: { ...base.compiled, document: { format: 'agents', flow: {
+    ...(base.compiled.document.format === 'agents' ? base.compiled.document.flow : neverFlow()),
+    inputs: [{ id: 'task', label: 'Task', default: 'Review the change' }],
+  } } } }
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [], 'flow/source': () => 'source',
+    'authoring/start/preview': params => previewOf(flow, { vars: (params as { vars: Record<string, string> }).vars }),
+    'workspace/open': () => PROJECT,
+  })
+  act(() => root.render(<></>))
+  render(store, { kind: 'project', root: PROJECT.path })
+  await settle()
+  act(() => rowFor('Review').click())
+  await settle()
+  expect(document.querySelector<HTMLTextAreaElement>('[aria-label="What should they do?"]')!.value).toBe('Review the change')
+  await newSession()
+  expect(store.getSnapshot().workspace?.path).toBe(PROJECT.path)
+  expect(messageBox()).toBeNull()
+})
+
+const reopen = async (store: AppStore) => {
+  act(() => root.render(<></>))
+  render(store, { kind: 'project', root: PROJECT.path })
+  await settle()
+}
+const field = (label: string) => document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[aria-label="${label}"]`)!
+const fill = (label: string, words: string) => act(async () => {
+  const target = field(label)
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target) as object, 'value')!.set!.call(target, words)
+  target.dispatchEvent(new Event('input', { bubbles: true }))
+})
+
+/* Done when sits under a chosen Flow. This one has a task of its own to fill in where none is written. */
+const offerReview = (store: AppStore) => {
+  const base = emptyFlow('token')
+  const flow: FlowPreview = { ...base, compiled: { ...base.compiled, document: { format: 'agents', flow: {
+    ...(base.compiled.document.format === 'agents' ? base.compiled.document.flow : neverFlow()),
+    inputs: [{ id: 'task', label: 'Task', default: 'Review the change' }],
+  } } } }
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [], 'flow/source': () => 'source',
+    'authoring/start/preview': params => previewOf(flow, { vars: (params as { vars: Record<string, string> }).vars }),
+    'workspace/open': () => PROJECT,
+  })
+  return async () => { act(() => rowFor('Review').click()); await settle() }
+}
+
+it('New session lets New Team forget the task it carried, and keep Done when', async () => {
+  const { store, write, newSession, messageBox } = await fromWorktree(PROJECT.path)
+  const choose = offerReview(store)
+  await reopen(store)
+  await choose()
+  await write('Fix the cart')
+  await fill('Done when · optional', 'Cart tests pass')
+  await newSession()
+  await reopen(store)
+  expect(field('What should they do?').value).toBe('')
+  await choose()
+  expect(field('Done when · optional').value).toBe('Cart tests pass')
+  await write('Then the tax')
+  await newSession()
+  expect(messageBox()?.text).toBe('Fix the cart\n\nThen the tax')
+})
+
+it.each([
+  ['a branch’s', { kind: 'branch' as const, root: OTHER.path, branch: 'feature' }],
+  ['a pull request’s', { kind: 'pull-request' as const, root: OTHER.path, number: 1 }],
+])('New session keeps %s form open, words and all, when the project cannot be opened', async (_, context) => {
+  const { store, write } = await fromWorktree(PROJECT.path)
+  requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [], 'workspace/open': () => { throw new Error('This folder is gone.') } })
+  act(() => root.render(<></>))
+  const { onClose } = render(store, context)
+  await settle()
+  await write('Look at the tax rounding')
+  act(() => button('New session ⌘N').click())
+  await settle()
+  expect(onClose).not.toHaveBeenCalled()
+  expect(field('What should they do?').value).toBe('Look at the tax rounding')
+  expect(store.getSnapshot().workspace?.path).toBe(WORKTREE.path)
+})
+
+it('New session does not count a Flow’s default task as written after only Done when was', async () => {
+  const { store, newSession, messageBox } = await fromWorktree(PROJECT.path)
+  const choose = offerReview(store)
+  await reopen(store)
+  await choose()
+  await fill('Done when · optional', 'Nothing is left open')
+  await reopen(store)
+  await choose()
+  expect(field('What should they do?').value).toBe('Review the change')
+  await newSession()
+  expect(messageBox()).toBeNull()
+})
+
+it('locks the form while the folder opens after New session, and gives it back if the folder cannot be opened', async () => {
+  const { store, write } = await fromWorktree(PROJECT.path)
+  let refuse!: (error: Error) => void
+  requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [], 'workspace/open': () => new Promise((_, reject) => { refuse = reject }) })
+  act(() => root.render(<></>))
+  const { onClose } = render(store, { kind: 'project', root: OTHER.path })
+  await settle()
+  act(() => rowFor('Just a Team').click())
+  await write('Fix the cart')
+  const controls = () => [field('What should they do?'), button('Cancel'), button('Start Team'), button('New session ⌘N')]
+  expect(controls().map(one => one.disabled)).toEqual([false, false, false, false])
+  act(() => button('New session ⌘N').click())
+  // Still named for what it does: nothing here is starting a Team.
+  expect(controls().map(one => one.disabled)).toEqual([true, true, true, true])
+  await act(async () => refuse(new Error('This folder is gone.')))
+  await settle()
+  expect(onClose).not.toHaveBeenCalled()
+  expect(controls().map(one => one.disabled)).toEqual([false, false, false, false])
+  expect(field('What should they do?').value).toBe('Fix the cart')
 })
 
 it('names no internal path or layout key in its copy', async () => {
@@ -1993,7 +2219,7 @@ it('a form over another page reopens a folder that became a Git project without 
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
   const start = vi.spyOn(store, 'startTeam').mockImplementation(async () => {
     if (!opened) throw new Error(refusal)
-    return { goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView
+    return { goal: { id: 'team-1' }, members: [] } as unknown as import('@harnessdesk/protocol').GoalView
   })
   const navigate = vi.spyOn(store, 'openWorkspace')
   vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
@@ -2042,7 +2268,7 @@ it.each(['try', 'preview', 'folder'])('Just a Team reopens a changed checkout af
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
   const start = vi.spyOn(store, 'startTeam').mockImplementation(async () => {
     if (!opened) throw new Error(refusal)
-    return { goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView
+    return { goal: { id: 'team-1' }, members: [] } as unknown as import('@harnessdesk/protocol').GoalView
   })
   const openWorkspace = vi.spyOn(store, 'openWorkspace')
   const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
@@ -2058,7 +2284,7 @@ it.each(['try', 'preview', 'folder'])('Just a Team reopens a changed checkout af
   expect(document.body.textContent).toContain(refusal)
   expect(start).toHaveBeenCalledOnce()
   await act(async () => button('Open storefront').click())
-  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('/work/storefront')
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('/work/storefront', { chosen: true })
   expect(button('Start Team').disabled).toBe(true)
   await act(async () => finishOpen())
   expect(store.getSnapshot().workspace?.path).toBe('/work/storefront')
@@ -2103,7 +2329,7 @@ it.each(['catalogue', 'create'])('Just a Team recovers a %s refusal and keeps th
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
   const create = vi.spyOn(store, 'startTeam').mockImplementation(async () => {
     if (!opened) throw new Error(refusal)
-    return { goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView
+    return { goal: { id: 'team-1' }, members: [] } as unknown as import('@harnessdesk/protocol').GoalView
   })
   const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   vi.spyOn(store, 'openGoal').mockImplementation(() => {})

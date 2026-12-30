@@ -1,11 +1,11 @@
-import { leadStage, quoteLeadWorkText, type LeadStage, type LeadStartCause } from '@harnessdesk/protocol'
+import { LEAD_WORK_LIMITS, leadStage, quoteLeadWorkText, type LeadStage, type LeadStartCause } from '@harnessdesk/protocol'
 import type { DispatchAdmission } from '../dispatch-admission.js'
-import { LEAD_LIMITS, deskContextContent, leadDisplayName, leadMessageAsk, leadMessageEnvelope, leadMessageKey } from '@harnessdesk/protocol'
+import { LEAD_CONTINUE_WORDS, LEAD_LIMITS, deskContextContent, leadDisplayName, leadMessageAsk, leadMessageEnvelope, leadMessageKey } from '@harnessdesk/protocol'
 import { LeadChatHeldError, type LeadChatControlStore } from './chat-control.js'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { decideLeadPermission, leadBudgetProjection, leadBudgetWorkHeld, leadRequestFenced, summarizeLeadArguments, type LeadPermissionCall, type LeadPermissionContext, type LeadState } from '@harnessdesk/lead'
-import { runtimeId, sessionId, sessionIndexCursorOf, type HostParams, type HostResult, type LeadProject, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionIndexCursorOf, sessionLabel, sessionOpening, type HostParams, type HostResult, type LeadProject, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 import type { SessionIndex } from '../session-index.js'
 import type { PhoneWork } from '../phone-work.js'
 import { folderName, scrub } from '../phone-redact.js'
@@ -20,6 +20,11 @@ import type { LeadChatChoice } from './chat-choice.js'
 import type { LeadWorkStart } from './work-version.js'
 import type { CarryOnAccount } from '../carry-on/incidents.js'
 import type { AskWho } from '../carry-on/same-account.js'
+
+/** A chat as the Lead reads it: its name, or the whole line it opened with where it has none. Several open alike, and
+ * the short name lists show for one leaves out what tells it from the next. */
+const chatWords = (chat: { readonly title?: string | null; readonly preview?: string | null }, chars: number): string =>
+  scrub(sessionOpening(chat.title, chat.preview) ?? sessionLabel(chat.title, chat.preview, ''), chars)
 
 export class LeadChatBusyError extends Error { constructor() { super('That chat is busy; defer the recovery retry.') } }
 
@@ -37,12 +42,14 @@ export interface LeadChatsPorts {
   readonly queuedSends?: () => boolean
   readonly context: (call: LeadPermissionCall) => Promise<LeadPermissionContext>
   readonly member: () => Promise<boolean>
+  /** Whether this is the project the Lead itself is on and it is closed, by the check that stops its model requests. */
+  readonly closed?: () => Promise<boolean>
   readonly testFolder?: (runtime: RuntimeId, id: SessionId, project: string, cwd: string) => Promise<boolean>
   readonly now: () => number
   readonly index: Pick<SessionIndex, 'list' | 'get' | 'isOwn'>
   /** Actual live/transcript cwd, without restoring archived or removed sessions. */
   readonly cwd: (runtime: RuntimeId, id: SessionId) => Promise<string | null>
-  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly waiting: boolean; readonly approvalWaiting?: boolean; readonly queued?: boolean; readonly failed?: boolean; readonly queuePaused?: boolean; readonly unconfirmedSend?: boolean; readonly stopped?: boolean; readonly turn?: string }
+  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; /** Its own turn is over and its sub-agents still work. */ readonly subagents?: boolean; readonly waiting: boolean; readonly approvalWaiting?: boolean; readonly queued?: boolean; readonly failed?: boolean; readonly queuePaused?: boolean; readonly unconfirmedSend?: boolean; readonly stopped?: boolean; readonly turn?: string }
   /** Only the host holds this receipt; it is never exposed to the child. */
   readonly noteDispatchNotStarted: (id: string) => void
   readonly work: Pick<PhoneWork, 'threadRead' | 'startInProject' | 'sessionSend' | 'stop'>
@@ -92,7 +99,8 @@ export interface LeadChatsPorts {
    * hears that the Lead is stopping a chat, so the stop is said to be the Lead's and not the person's. */
   readonly ledger?: Pick<LeadWorkLedger, 'claim' | 'started' | 'release'> & Partial<Pick<LeadWorkLedger, 'stopping' | 'assertRetry' | 'current' | 'releaseRetry'>>
 }
-const refuse = (message: string): never => { throw new Error(message) }
+/** A refusal with a code is one the person decided: the Lead hears which (`TOOL_ERROR` in `@harnessdesk/lead`), so it can tell them. */
+const refuse = (message: string, wireCode?: 'leadChatDeclined' | 'leadAnswerNeeded' | 'leadPlanNotApproved'): never => { throw Object.assign(new Error(message), wireCode ? { wireCode } : {}) }
 const MUTATIONS = new Set(['lead/chat/start', 'lead/chat/send', 'lead/chat/stop'])
 /** The longest move text, in characters; carry-on caps its handoff packet at the same size. */
 export const MOVE_TEXT_CHARS = 48 * 1024
@@ -158,12 +166,12 @@ export class LeadChats {
       ...(ports.recovery.schedule ? { schedule: ports.recovery.schedule } : {}),
       goalStartedSeq: () => ports.state().goalStartedSeq, signedInAs: ports.recovery.signedInAs, turns: ports.recovery.turns,
       personRevision: () => Math.max(0, ...ports.state().messages.filter(message => message.role === 'user' && message.source === 'person').map(message => message.revision)),
-      problem: ports.recovery.problem, ...(ports.mayContinue ? { mayContinue: ports.mayContinue } : {}), busy: id => { const at = id.indexOf(':'); return ports.recovery!.busy?.(id) || ports.live(runtimeId(id.slice(0, at)), sessionId(id.slice(at + 1))).running },
+      problem: ports.recovery.problem, held: () => { const { held, phase } = ports.state(); return held || phase === 'stopped' }, ...(ports.mayContinue ? { mayContinue: ports.mayContinue } : {}), busy: id => { const at = id.indexOf(':'); return ports.recovery!.busy?.(id) || ports.live(runtimeId(id.slice(0, at)), sessionId(id.slice(at + 1))).running },
       admit: id => this.#incidentAllowed(id, true), allowed: id => this.#incidentAllowed(id), retry: ports.recovery.retry,
       publish: async incident => {
-        if (!await this.#incidentAllowed(incident.chatId)) return
+        if (ports.state().held || !await this.#incidentAllowed(incident.chatId)) return
         const candidates = (await ports.recovery!.candidates(incident.chatId)).map(({ key, name }) => ({ key, name }))
-        if (!await this.#incidentAllowed(incident.chatId)) return
+        if (ports.state().held || !await this.#incidentAllowed(incident.chatId)) return
         this.ports.control?.assertDispatch?.(ports.project.path, incident.chatId)
         // Timers and transcript content stay host-owned; this bounded observation is the only wake.
         this.#states.set(incident.chatId, 'you-blocked')
@@ -174,7 +182,10 @@ export class LeadChats {
   async close(): Promise<void> { this.incidents?.close(); await this.#changes; await this.incidents?.idle() }
   async #incidentAllowed(id: string, retry = false): Promise<boolean> {
     try {
-      if (this.ports.managementAvailable?.() === false || ['stopped', 'accepted', 'declined'].includes(this.ports.state().phase)) return false
+      // Somebody's stop holds until they are back, also in a thread a reminder or a schedule has opened since: until then
+      // the desk goes on with nothing in the Lead's name. What fails meanwhile is still recorded, for their return.
+      const { held, phase } = this.ports.state()
+      if (this.ports.managementAvailable?.() === false || held && retry || phase === 'stopped' && !held || phase === 'accepted' || phase === 'declined') return false
       const tracked = this.ports.watches ? await this.ports.watches.read(this.ports.project.path) : [...this.#watched]
       if (!tracked.includes(id) || await this.ports.control?.holder(this.ports.project.path, id) !== 'lead') return false
       await this.#target(id, false); await this.#gate(retry ? { method: 'lead/chat/send', params: { id, text: 'Continue from where you stopped.' } } : { method: 'lead/chat/read', params: { id } })
@@ -308,10 +319,14 @@ export class LeadChats {
   }
 
   async #project(): Promise<void> {
-    try {
-      if (!await this.ports.member() || await realpath(this.ports.project.path) !== this.ports.project.path) refuse('Lead project is outside the selected scope.')
-    } catch { refuse('Lead project is outside the selected scope.') }
+    try { if (await this.ports.member() && await realpath(this.ports.project.path) === this.ports.project.path) return } catch { /* Not there, or not read: not in scope. */ }
+    // The Lead's own project has a code of its own while it is closed: the person can open it again, and nobody else can.
+    // One opened through a link is open and still refused here: what is kept of chats is kept by a path with no link in it.
+    throw Object.assign(new Error('Lead project is outside the selected scope.'), await this.ports.closed?.() ? { wireCode: 'leadProjectClosed' } : {})
   }
+
+  /** Whether this project is a folder open here now, at the path it is known by: what every call is asked before all else. */
+  async inScope(): Promise<boolean> { return this.#project().then(() => true, () => false) }
 
   async #checkFolder(id: string, cwd: string, project: string): Promise<void> {
     const at = id.indexOf(':')
@@ -353,7 +368,7 @@ export class LeadChats {
         refuse('Lead management is stopped pending recovery or user action.')
       // Checked again here, at dispatch: a request from an issue or pull request starts and sends nothing unapproved,
       // nor once that approval has run out. Stops are not in this branch, so they still go through.
-      if (leadRequestFenced(state, now)) refuse('This request waits for the person to approve its plan.')
+      if (leadRequestFenced(state, now)) refuse('This request waits for the person to approve its plan.', 'leadPlanNotApproved')
     }
     const approved = state.contract && state.consent ? { contract: state.contract, consent: state.consent,
       runIds: state.runs.map(run => run.runId), teamIds: state.teams } : null
@@ -429,7 +444,7 @@ export class LeadChats {
       const id = `${summary.runtime}:${summary.id}`
       try { await this.#target(id, false) } catch { continue }
       const live = this.ports.live(summary.runtime, summary.id)
-      const item: typeof items[number] = { id, title: scrub(summary.title ?? summary.preview ?? '', 160) || 'Conversation',
+      const item: typeof items[number] = { id, title: chatWords(summary, 160) || 'Conversation',
         state: live.waiting ? 'waiting' : this.incidents?.waiting(id) || live.running ? 'running' : 'idle', stage: this.#stageOf(id), updatedAt: summary.updatedAt }
       // Counts alone do not bound UTF-8 or escaped JSON. Leave room for the
       // opaque continuation token and each row's handle, and stop before consuming the omitted row.
@@ -494,7 +509,7 @@ export class LeadChats {
   /** Nothing goes on with a chat the person said no to, on its own agent or on another. */
   #notDeclined(id: string): void {
     const no = this.#saidNo(id)
-    if (no) refuse(`The person answered your question ${quoteLeadWorkText(no.question, 200)} with ${quoteLeadWorkText(no.label, 60)}, so this chat does not go on. Stop it if they asked for that. If they want it to go on after all, ask them again.`)
+    if (no) refuse(`The person answered your question ${quoteLeadWorkText(no.question, 200)} with ${quoteLeadWorkText(no.label, 60)}, so this chat does not go on. Stop it if they asked for that. If they want it to go on after all, ask them again.`, 'leadChatDeclined')
   }
   /** The person's newest message before `end`, with the Lead's question just before it and the option of it that they picked, if any. */
   #personsLast(end = Infinity) {
@@ -508,11 +523,13 @@ export class LeadChats {
     return { at, message, ask, option: ask ? leadAskOption(ask.options, message.text) : undefined }
   }
   /**
-   * The person wrote to the Lead. For each chat stuck on a limit that they wrote about, who is signed in is read now. They
+   * The thread moved on, and the person may have written to the Lead. What failed while their stop held is taken up once
+   * it has let go. For each chat stuck on a limit that they wrote about, who is signed in is read now. They
    * wrote about a chat when the message names it, or picks an answer that starts a chat to a question that names it. A
    * message about anything else is no word on it, nor is "Stop", and the desk does not guess.
    */
   personWrote(): void {
+    void this.incidents?.release().catch(() => this.ports.recovery?.problem?.('What failed while the Lead was stopped could not be taken up.'))
     const { message, ask, option } = this.#personsLast() ?? {}
     if (!message || message.revision <= this.#heard) return
     this.#heard = message.revision
@@ -530,7 +547,8 @@ export class LeadChats {
     for (let index = messages.length - 1; index >= 0; index--) {
       const person = messages[index]!
       // A desk wake (a reminder) is a user turn the person never wrote: it is never quoted as theirs.
-      if (person.role !== 'user' || person.wake || person.source === 'automatic') continue
+      // Nor are the Continue button's words: what they said before it is.
+      if (person.role !== 'user' || person.wake || person.source === 'automatic' || person.text === LEAD_CONTINUE_WORDS) continue
       const previous = messages[index - 1]
       const options = previous?.role === 'assistant' ? previous.ask?.options ?? previous.proactive?.options : undefined
       if (options?.some(option => option.label === person.text)) continue
@@ -545,7 +563,7 @@ export class LeadChats {
     const ids = this.#quoteIds(params)
     if (ids.some(id => !people.some(message => message.id === id)))
       return { problem: 'Quote only a person message in the current conversation window.' }
-    const quoted = people.filter(message => ids.includes(message.id))
+    const quoted = people.filter(message => ids.includes(message.id) && message.text !== LEAD_CONTINUE_WORDS)
     if (quoted.length && /person.?s\s+words,?\s*verbatim/i.test(params.text.normalize('NFKC')))
       return { problem: "Remove the verbatim marker from the brief. Pass the person's message ids in quote; the host appends their words." }
     const text = quoted.length ? `${params.text}\n\n---\nThe person's words, verbatim:\n\n${quoted.map(message => '> ' + message.text.replace(/(\r\n|\r|\n)/g, '$1> ')).join('\n\n')}` : params.text
@@ -564,7 +582,7 @@ export class LeadChats {
     await this.#target(id, false); await this.#notHeld(id)
     if (await this.ports.control?.holder(this.ports.project.path, id) !== 'lead' || this.incidents?.get(id)?.state !== 'asked')
       refuse('That incident is no longer waiting for a move, or was already moved.')
-    if (!this.incidents?.hasPersonAnswer(id)) refuse('Wait for the person’s answer before moving this chat.')
+    if (!this.incidents?.hasPersonAnswer(id)) refuse('Wait for the person’s answer before moving this chat.', 'leadAnswerNeeded')
     this.#notDeclined(id)
     if (!params.agent) refuse('Choose an available agent for the move.')
     const brief = this.#startText(params)
@@ -681,7 +699,7 @@ export class LeadChats {
           await admit(id)
           if (params.moveFrom) {
             await this.#target(params.moveFrom, false); await this.#notHeld(params.moveFrom)
-            if (!this.incidents?.hasPersonAnswer(params.moveFrom)) refuse('Wait for the person’s answer before moving this chat.')
+            if (!this.incidents?.hasPersonAnswer(params.moveFrom)) refuse('Wait for the person’s answer before moving this chat.', 'leadAnswerNeeded')
             this.#notDeclined(params.moveFrom)
             if (this.incidents?.get(params.moveFrom)?.state !== (moveClaimed ? 'moved' : 'asked')) refuse('That incident was already moved or stopped.')
           }
@@ -733,6 +751,17 @@ export class LeadChats {
       failed: recovering ? false : live.failed ?? false, queuePaused: live.queuePaused ?? false, unconfirmedSend: live.unconfirmedSend === true, queued: live.queued ?? false, stopped: live.stopped ?? false })
     return live.turn ? { ...state, turn: live.turn } : state
   }
+  /** The name of a chat that works now: in a turn, one that waits for an approval too, or with sub-agents still at it
+   * after its turn. Null when it does not. */
+  workingTitle(id: string): string | null {
+    const at = id.indexOf(':')
+    if (at <= 0) return null
+    const runtime = runtimeId(id.slice(0, at)), session = sessionId(id.slice(at + 1)), summary = this.ports.index.get(runtime, session)
+    if (!summary) return null
+    const live = this.ports.live(runtime, session)
+    if (!live.running && !live.subagents) return null
+    return chatWords(summary, LEAD_WORK_LIMITS.titleChars) || 'Conversation'
+  }
   send(input: HostParams<'lead/chat/send'>, currentRetry?: () => boolean, retryStarted?: () => void, retryBusy?: () => void): Promise<HostResult<'lead/chat/send'>> {
     const { effectId, cause = 'automatic', ...params } = input
     const call = { method: 'lead/chat/send', params } as const
@@ -759,7 +788,7 @@ export class LeadChats {
       if (params.retryAt === 'reset') {
         await admit(); await this.#notHeld(params.id); this.#notDeclined(params.id)
         if (!this.incidents) refuse('Chat recovery is unavailable.')
-        if (!await this.incidents!.beginRetry(params.id, true)) refuse('A reset retry needs the person’s answer first.')
+        if (!await this.incidents!.beginRetry(params.id, true)) refuse('A reset retry needs the person’s answer first.', 'leadAnswerNeeded')
         effectStarted(); return { queued: true }
       }
       let beganRetry = false, started = false, dispatched = false
@@ -805,14 +834,16 @@ export class LeadChats {
     return this.#mutate(call, effectId, async (admit, effectStarted, attemptId) => {
       // Stop may return early for an idle chat, before PhoneWork calls admission.
       await this.#notHeld(params.id)
-      await this.incidents?.stop(params.id)
+      const waited = await this.incidents?.stop(params.id)
       // The ledger hears the stop is the Lead's as the effect starts, right before the interrupt is sent; never on the path
       // that only cancels a recovery, and it never holds the stop up.
       // A failed interrupt takes the record back, so a later stop the desk did not send is not put on the Lead.
       let undo: (() => void) | undefined
       const started = () => { effectStarted(); try { undo = this.ports.ledger?.stopping?.(params.id, 'lead') } catch { /* As above. */ } }
       try {
-        return await this.ports.work.stop(params, async () => { await admit(); await this.#notHeld(params.id) }, started, this.#liveScope(call, attemptId, () => params.id))
+        const { nothingStopped, ...done } = await this.ports.work.stop(params, async () => { await admit(); await this.#notHeld(params.id) }, started, this.#liveScope(call, attemptId, () => params.id))
+        // A retry it waited for, ended above, was something to stop.
+        return nothingStopped && !waited ? { ...done, nothingStopped } : done
       } catch (error) { try { undo?.() } catch { /* Never in the way of the error. */ } throw error }
     })
   }
@@ -846,7 +877,7 @@ export class LeadChats {
       const away = automatic ? await this.ports.away?.(id!.slice(0, Math.max(0, id!.indexOf(':')))) ?? null : null
       if (away) refuse(away)
       const source = (call.params as { moveFrom?: string }).moveFrom
-      if (source) { await this.#target(source, false); await this.#notHeld(source); if (!this.incidents?.hasPersonAnswer(source)) refuse('Wait for the person’s answer before moving this chat.') }
+      if (source) { await this.#target(source, false); await this.#notHeld(source); if (!this.incidents?.hasPersonAnswer(source)) refuse('Wait for the person’s answer before moving this chat.', 'leadAnswerNeeded') }
       assertCurrentRequest()
     }, { assertDispatch: () => {
       assertCurrentRequest()

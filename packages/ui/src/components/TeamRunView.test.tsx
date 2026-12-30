@@ -771,3 +771,73 @@ it('requests uncached board evidence on opening a standalone comparison and sett
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Check evidence unavailable')
   } finally { view.close() }
 })
+
+/** A person's step that was sent back for another review, and the step asked again once that review is in. */
+const sentBackForReview = (again = false) => {
+  const fixture = runFixture('person')
+  const rounds = fixture.execution.rounds.map(round => round.n === 4 ? { ...round, state: 'closed' as const, personRequested: 4 } : round)
+  const reviewer = { n: 5, role: 'reviewer', cards: [5], seats: ['seat-1'], evidence: [], cause: 'after:4: review-again', state: again ? 'closed' as const : 'running' as const, personRequested: 4 }
+  const asked = { n: 6, role: 'person', cards: [6], seats: [], evidence: [], cause: 'after:5:approved', state: 'running' as const, personRequested: 4 }
+  const execution = { ...fixture.execution, rounds: [...rounds, reviewer, ...(again ? [asked] : [])] }
+  const cards = [...fixture.cards.map(card => card.id === 4 ? { ...card, state: 'abandoned' as const, note: 'Sent back for another review' } : card),
+    { ...fixture.cards[2]!, id: 5, state: again ? 'done' as const : 'claimed' as const, outcome: again ? 'approve' : null },
+    ...(again ? [{ ...fixture.cards[3]!, id: 6, state: 'open' as const }] : [])]
+  return { ...fixture, execution, cards }
+}
+const following = () => {
+  const storeOf = (source: ReturnType<typeof runFixture>) => storeWith(snapshot => ({
+    teams: new Map([...snapshot.teams].map(([id, team]) => [id, { ...team, intents: source.cards }])),
+  }))
+  const before = runFixture('person'), waiting = sentBackForReview(), asked = sentBackForReview(true)
+  // One window: the same store object, whose snapshot moves on as the Run does.
+  let now = storeOf(before)
+  const store = new Proxy({} as AppStore, { get: (_target, key) => Reflect.get(now, key) })
+  const onSelect = vi.fn()
+  const to = (source: typeof before, selectedRow: string) => {
+    now = storeOf(source)
+    return { execution: source.execution, model: runTimeline(source), selectedRow, onSelect }
+  }
+  return { before, waiting, asked, store, to, onSelect }
+}
+
+it('Details, standing on a step that sent its work back, goes on to the new one when it opens', async () => {
+  const run = following()
+  const view = await mount(run.store, run.to(run.before, 'person-4-4'))
+  try {
+    await view.show(run.to(run.waiting, 'person-4-4'))
+    expect(run.onSelect).not.toHaveBeenCalled()
+    await view.show(run.to(run.asked, 'person-4-4'))
+    expect(run.onSelect).toHaveBeenCalledExactlyOnceWith('person-6-6')
+  } finally { view.close() }
+})
+
+it('Details stays where the person put it, and on an old step they go back to', async () => {
+  const run = following()
+  const view = await mount(run.store, run.to(run.before, 'person-4-4'))
+  try {
+    await view.show(run.to(run.waiting, 'card-3-3'))
+    await view.show(run.to(run.asked, 'card-3-3'))
+    expect(run.onSelect).not.toHaveBeenCalled()
+    // Chosen again once the new step is there: it is the record they want.
+    await view.show(run.to(run.asked, 'person-4-4'))
+    expect(run.onSelect).not.toHaveBeenCalled()
+  } finally { view.close() }
+})
+
+it('a sent-back step reads in Details as the Flow reads it, and never Abandoned', async () => {
+  const details = async (source: ReturnType<typeof sentBackForReview>) => {
+    const store = storeWith(snapshot => ({ teams: new Map([...snapshot.teams].map(([id, team]) => [id, { ...team, intents: source.cards }])) }))
+    const view = await mount(store, { execution: source.execution, model: runTimeline(source), selectedRow: 'person-4-4' })
+    const text = view.container.querySelector('[data-slot="run-inspector"]')!.textContent!
+    view.close()
+    return text
+  }
+  const waiting = await details(sentBackForReview())
+  expect(waiting).toContain('Not started')
+  expect(waiting).toContain('Sent back for another review')
+  expect(waiting).not.toMatch(/Abandoned|0 of 1 answered/)
+  // Once the step has been asked again, the old card is history and says what was done with it.
+  const asked = await details(sentBackForReview(true))
+  expect(asked).not.toMatch(/Not started|Abandoned|0 of 1 answered/)
+  expect(asked).toContain('Sent back for another review')
+})

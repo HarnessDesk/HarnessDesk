@@ -2,7 +2,7 @@ import type { AcpAgentConfig } from '@harnessdesk/adapter-acp'
 
 import { usageRecordFor } from '../usage/antigravity-store.js'
 import { identityReaderFor, identityStatusReaderFor } from './identity.js'
-import { providerReaderFor } from './provider.js'
+import { providerReaderFor, signInReaderFor } from './provider.js'
 import { currentNameOf, knownAgentByCommand, type KnownAgent } from './known-agents.js'
 import { commandName } from './service.js'
 
@@ -30,7 +30,7 @@ export const knowledgeOverlay = (
     /** Where a changed vendor format is reported; see `AntigravityStoreOptions.warn`. */
     readonly warn?: (message: string, details?: unknown) => void
   } = {},
-): Pick<AcpAgentConfig, 'name' | 'coAuthor' | 'resolveIdentity' | 'resolveIdentityStatus' | 'identityIsStatus' | 'resolveProvider' | 'usageRecord' | 'account' | 'accountDependsOnLaunch' | 'sharedSessionProcess' | 'secrets' | 'authMethodNotes' | 'authMethodDescriptions'> => {
+): Pick<AcpAgentConfig, 'name' | 'coAuthor' | 'resolveIdentity' | 'resolveIdentityStatus' | 'identityIsStatus' | 'resolveProvider' | 'signInOnly' | 'usageRecord' | 'account' | 'accountDependsOnLaunch' | 'sharedSessionProcess' | 'secrets' | 'authMethodNotes' | 'authMethodDescriptions'> => {
   const env = options.env ?? { ...process.env, ...agent.env }
   const measuredKeys = agent.secrets ? [] : (known?.auth?.secrets ?? []).filter((secret) => secret.acpMethod !== undefined)
   const resolveIdentity = identityReaderFor(known, {
@@ -47,6 +47,7 @@ export const knowledgeOverlay = (
   // `installs/provider.ts`. The row's own args go along too — DSH's reader
   // needs them to see a launch flag its files would never mention.
   const resolveProvider = providerReaderFor(known, { env, ...(agent.args ? { args: agent.args } : {}) })
+  const signInOnly = signInReaderFor(known, { env })
   const usageRecord = usageRecordFor(known, { env, ...(options.warn ? { warn: options.warn } : {}) })
   const account = known?.auth && (known.auth.status || known.auth.login || known.auth.logout)
     ? {
@@ -63,6 +64,7 @@ export const knowledgeOverlay = (
     ...(resolveIdentityStatus ? { resolveIdentityStatus } : {}),
     ...(known?.id === 'opencode' ? { identityIsStatus: true } : {}),
     ...(resolveProvider ? { resolveProvider } : {}),
+    ...(signInOnly ? { signInOnly } : {}),
     ...(usageRecord ? { usageRecord } : {}),
     ...(account ? { account } : {}),
     ...(known?.id === 'cursor' || known?.id === 'grok-build' ? { accountDependsOnLaunch: true } : {}),

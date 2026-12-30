@@ -135,7 +135,8 @@ for (const theme of ['light', 'dark'] as const) {
     await page.evaluate(() => document.fonts.ready)
     for (const name of ['Recorded readings', 'No records yet']) {
       const head = board.getByRole('heading', { name, exact: true })
-      await expect(head).toHaveCSS('font-size', '16px')
+      // The gallery draws the app's compact sizes, where a section title is 14px.
+      await expect(head).toHaveCSS('font-size', '14px')
       await expect(head).toHaveCSS('font-weight', await head.evaluate(node => getComputedStyle(node).getPropertyValue('--hd-weight-semibold').trim()))
     }
     await mkdir('output/frames/s2', { recursive: true })

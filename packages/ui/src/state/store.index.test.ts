@@ -80,15 +80,15 @@ it('restores loaded identity and its cursor locally when search is cleared', asy
   await store.loadHistory({ reset: true })
   await store.selectRuntime(runtime)
   request.mockClear()
-  const searching = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  request.mockImplementation(((method: HostMethodName) => method === 'session/search' ? searching.promise : Promise.resolve(null)) as never)
+  const searching = deferred<{ named: readonly SessionSummary[] }>()
+  request.mockImplementation(((method: HostMethodName) => method === 'transcripts/searchPage' ? searching.promise : Promise.resolve(null)) as never)
   handlers().onNotification({ method: 'runtime/added', params: { info: {
     id: runtime, name: 'Agent', capabilities: { searchHistory: true }, presentation: { name: 'Agent' },
   } } } as unknown as WireNotification)
   const pending = store.searchHistory('needle')
   change([row('later')])
   await store.searchHistory('')
-  searching.resolve({ data: [row('stale-search')], nextCursor: null })
+  searching.resolve({ named: [row('stale needle')] })
   await pending
   expect(ids()).toEqual(['desk', 'later'])
   expect(store.getSnapshot().historyCursor).toBe('next')
@@ -166,6 +166,23 @@ it('says how many of a project could not be archived, and undoes only those that
   expect(store.getSnapshot().notices.map(notice => notice.message).slice(-1)).toEqual(['Archived 5 sessions. 1 could not be archived. 1 worktree stayed for review.'])
 })
 
+it.each([false, true])('names the unreadable archive in the project archive notice (partial success: %s)', async (partial) => {
+  const rows = [row('one'), row('two')]
+  change(rows)
+  const message = 'HarnessDesk could not read archive.json.'
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string }) => {
+    if (method === 'session/archive' && (!partial || params.sessionId === 'two')) {
+      throw Object.assign(new Error(message), { code: 'homeFileUnreadable' })
+    }
+    return null
+  }) as never)
+  await store.archiveSessions(rows)
+  expect(ids()).toEqual(partial ? ['two'] : ['one', 'two'])
+  const notice = store.getSnapshot().notices.at(-1)
+  expect(notice?.message).toContain(message)
+  expect(notice?.action?.label).toBe(partial ? 'Undo' : undefined)
+})
+
 it('archives, unarchives, renames and deletes with only their action request', async () => {
   change([row('one')])
   await store.renameSession('New title', sessionKey(runtime, sessionId('one')))
@@ -236,6 +253,198 @@ it('says where an archived conversation went, with Undo and a link there (round 
   const open = vi.spyOn(store, 'openDestination').mockImplementation(() => {})
   notice.place!.run()
   expect(open).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } })
+})
+
+it('says where a worktree stands that could not be put back, and opens it there', async () => {
+  const folder = '/desk/worktrees/repo/.hd-checking-0123456789abcdef-one', opens = () => {
+    const { action } = store.getSnapshot().notices.at(-1)!
+    expect(action?.label).toBe('Open folder')
+    request.mockClear(); action!.run()
+    expect(request).toHaveBeenCalledWith('session/revealWorktree', { runtime, sessionId: 'one' })
+  }
+  const said = `The folder could not be put back at /desk/worktrees/repo/one: Something else stands there now. All its files are in ${folder}.`
+  let known: unknown[] = []
+  request.mockImplementation((async (method: HostMethodName) => {
+    if (method === 'session/worktreesAside') return known
+    return method === 'session/archive' ? { warning: said, aside: folder } : null
+  }) as never)
+  change([row('one'), row('two')])
+  await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+  expect(store.getSnapshot().notices.at(-1)!.message).toContain(folder)
+  opens()
+  // Restore brings the chat back without it, and says so.
+  expect(await store.unarchiveSession(sessionId('one'), runtime)).toBe(true)
+  expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'info', message: expect.stringContaining(folder) })
+  opens()
+  await store.archiveSessions([row('one')])
+  expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'warning', message: said })
+  // And a window that connects after the start is told once.
+  known = [{ runtime, sessionId: 'one', title: 'Greeting test', path: '/desk/worktrees/repo/one', folder }]
+  handlers().onStatus('open')
+  await vi.waitFor(() => expect(store.getSnapshot().notices.at(-1)!.message).toBe(`The worktree of “Greeting test” could not be put back at /desk/worktrees/repo/one, because something else stands there. All its files are in ${folder}.`))
+  opens()
+  const count = store.getSnapshot().notices.length
+  handlers().onStatus('reconnecting'); handlers().onStatus('open')
+  await vi.waitFor(() => expect(request.mock.calls.some(([method]: readonly unknown[]) => method === 'session/worktreesAside')).toBe(true))
+  await Promise.resolve()
+  expect(store.getSnapshot().notices.filter(notice => notice.message.startsWith('The worktree of')).length).toBe(1)
+  expect(count).toBeGreaterThan(0)
+})
+
+it('says what still runs for an archived conversation, with Stop beside Undo, and what became of its worktree', async () => {
+  change([row('one')])
+  request.mockImplementation((async (method: HostMethodName, params: { stop?: boolean }) => method !== 'session/archive' ? null
+    : params.stop ? { went: 'Its worktree was removed with its packages and build output; the branch stays.' }
+    : { running: 'Its terminal still runs python3.', warning: 'Its worktree stays.' }) as never)
+  await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+  const said = store.getSnapshot().notices.at(-1)!
+  expect(said.message).toBe('Archived "Greeting test". Its terminal still runs python3. Its worktree stays.')
+  expect([said.stop?.label, said.action?.label]).toEqual(['Stop', 'Undo'])
+  said.stop!.run()
+  await vi.waitFor(() => expect(store.getSnapshot().notices.at(-1)!.message).toBe('Stopped "Greeting test". Its worktree was removed with its packages and build output; the branch stays.'))
+  expect(request).toHaveBeenCalledWith('session/archive', { runtime, sessionId: 'one', archived: true, stop: true })
+  const ended = store.getSnapshot().notices.at(-1)!
+  expect([ended.stop, ended.action?.label]).toEqual([undefined, 'Restore'])
+})
+
+const stops = () => request.mock.calls.filter(([method, params]: readonly unknown[]) => method === 'session/archive' && (params as { stop?: boolean }).stop)
+  .map(([, params]: readonly unknown[]) => (params as { sessionId: string }).sessionId)
+const last = () => store.getSnapshot().notices.at(-1)!
+
+it('stops several with one notice: at once that Stop was taken, then what stopped, and Stop again for the rest', async () => {
+  const rows = ['one', 'two', 'three', 'four'].map(id => row(id, { title: `Task ${id}` })), answer = deferred<void>()
+  change(rows)
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; archived?: boolean; stop?: boolean }) => {
+    if (method !== 'session/archive' || !params.archived) return null
+    if (params.stop) { await answer.promise; return params.sessionId === 'four' ? { running: 'Its terminal still runs python3.', warning: 'Its worktree stays.' } : { went: 'Its worktree was removed with its packages and build output; the branch stays.' } }
+    return params.sessionId === 'two' ? { went: 'Its worktree was removed with its packages and build output; the branch stays.' } : { running: 'It is still working.', warning: 'Its worktree stays.' }
+  }) as never)
+  await store.archiveSessions(rows)
+  expect(last().message).toBe('Archived 4 sessions. 3 are still running. 3 worktrees stayed for review. 1 worktree was removed with its packages and build output.')
+  const before = store.getSnapshot().notices.length
+  last().stop!.run()
+  expect([last().message, last().working, last().action]).toEqual(['Stopping 3 sessions…', true, undefined])
+  expect(stops().sort()).toEqual(['four', 'one', 'three'])
+  answer.resolve()
+  await vi.waitFor(() => expect(last().message).toBe('Stopped "Task one" and "Task three". "Task four" did not stop yet. 2 worktrees were removed with their packages and build output. 1 worktree stayed for review.'))
+  expect(new Set(store.getSnapshot().notices.slice(before).map(one => one.subject)).size).toBe(1)
+  expect([last().action?.label, last().stop?.label, last().place?.label]).toEqual(['Restore', 'Stop again', 'Settings › Archive'])
+  request.mockClear()
+  last().stop!.run()
+  expect(stops()).toEqual(['four'])
+})
+
+it('Restore after a Stop of several brings back all of the batch, also the ones that did not run', async () => {
+  const rows = ['one', 'two', 'three'].map(id => row(id, { title: `Task ${id}` }))
+  change(rows)
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; archived?: boolean; stop?: boolean }) => {
+    if (method !== 'session/archive' || !params.archived) return null
+    if (params.stop && params.sessionId === 'two') throw new Error('the agent is not responding')
+    return params.stop || params.sessionId === 'three' ? null : { running: 'It is still working.', runs: { kind: 'working' } }
+  }) as never)
+  await store.archiveSessions(rows)
+  last().stop!.run()
+  await vi.waitFor(() => expect(last().message).toBe('Stopped "Task one". "Task two" could not be stopped. The agent is not responding.'))
+  expect([last().action?.label, last().stop?.label, last().place?.label]).toEqual(['Restore', 'Stop again', 'Settings › Archive'])
+  request.mockClear()
+  last().action!.run()
+  const restored = () => request.mock.calls.filter(([method, params]: readonly unknown[]) => method === 'session/archive' && (params as { archived?: boolean }).archived === false)
+    .map(([, params]: readonly unknown[]) => (params as { sessionId: string }).sessionId)
+  await vi.waitFor(() => expect(restored().sort()).toEqual(['one', 'three', 'two']))
+  expect(stops()).toEqual([])
+})
+
+it('says of each archived conversation what it is, and does not offer Stop again for a question that stays', async () => {
+  const at = new Date(); at.setDate(at.getDate() + 1); at.setHours(9, 0, 0, 0)
+  const runs: Record<string, object> = { one: { running: 'It is still working.', runs: { kind: 'working' } }, two: { running: 'It waits for your answer.', runs: { kind: 'waits' } }, three: { running: 'It has a message set for later.', runs: { kind: 'later', at: at.getTime() } } }
+  const rows = ['one', 'two', 'three'].map(id => row(id, { title: `Task ${id}` }))
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; archived?: boolean }) => method === 'session/archive' && params.archived ? runs[params.sessionId] : null) as never)
+  change(rows)
+  await store.archiveSessions(rows)
+  expect(last().message).toBe('Archived 3 sessions. 1 is still running. 1 waits for your answer. 1 has a message set for later.')
+  change([row('three')])
+  await store.archiveSession(sessionId('three'), runtime, 'Task three')
+  expect(last().message).toMatch(/^Archived "Task three"\. It has a message set for later\. Sends tomorrow, 9:00.AM\.$/)
+  change([row('two')])
+  await store.archiveSession(sessionId('two'), runtime, 'Task two')
+  expect(last().message).toBe('Archived "Task two". It waits for your answer.')
+  last().stop!.run()
+  await vi.waitFor(() => expect(last().message).toBe('"Task two" did not stop yet. It waits for your answer.'))
+  expect([last().action?.label, last().stop, last().place?.label]).toEqual(['Restore', undefined, 'Settings › Archive'])
+})
+
+it('stops only what is still in the archive when Stop on the notice of several is pressed', async () => {
+  const rows = ['one', 'two'].map(id => row(id, { title: `Task ${id}` }))
+  change(rows)
+  request.mockImplementation((async (method: HostMethodName, params: { archived?: boolean; stop?: boolean }) =>
+    method === 'session/archive' && params.archived && !params.stop ? { running: 'It is still working.' } : null) as never)
+  await store.archiveSessions(rows)
+  const { stop } = last()
+  change([row('two', { title: 'Task two', archived: false })])
+  stop!.run()
+  expect(stops()).toEqual(['one'])
+})
+
+it('says in two sentences that a Stop failed, with Restore, the way to the archive and Stop again', async () => {
+  let refuse = true
+  request.mockImplementation((async (method: HostMethodName, params: { stop?: boolean }) => {
+    if (method !== 'session/archive') return null
+    if (params.stop && refuse) throw new Error('the agent is not responding')
+    return params.stop ? null : { running: 'It is still working.' }
+  }) as never)
+  await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+  last().stop!.run()
+  await vi.waitFor(() => expect(last().message).toBe('"Greeting test" could not be stopped. The agent is not responding.'))
+  expect([last().level, last().action?.label, last().stop, last().place]).toEqual(['error', 'Restore', expect.objectContaining({ label: 'Stop again' }), expect.objectContaining({ label: 'Settings › Archive' })])
+  refuse = false
+  last().stop!.run()
+  await vi.waitFor(() => expect(last().message).toBe('Stopped "Greeting test".'))
+  expect(last().action?.label).toBe('Restore')
+})
+
+it('takes the notice away once its conversation is back in the list, from here or from another window', async () => {
+  const gone: string[] = []
+  store.onNoticeWithdrawn(subject => { gone.push(subject) })
+  request.mockImplementation((async (method: HostMethodName, params: { archived?: boolean }) => method === 'session/archive' && params.archived ? { running: 'It is still working.' } : null) as never)
+  for (const from of ['here', 'another window'] as const) {
+    change([row('one')])
+    await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+    const { subject } = last()
+    gone.length = 0
+    if (from === 'here') await store.unarchiveSession(sessionId('one'), runtime)
+    else change([row('one', { archived: false })])
+    expect(gone).toContain(subject)
+    expect(store.getSnapshot().notices.some(notice => notice.subject === subject)).toBe(false)
+  }
+})
+
+it('keeps what runs for archived conversations at hand until it ends, and shows at once that Stop was taken', async () => {
+  vi.useFakeTimers()
+  try {
+    let running = [{ runtime, sessionId: 'one', title: 'Greeting test', running: 'It is still working.', runs: { kind: 'working' } }]
+    const answer = deferred<void>()
+    request.mockImplementation((async (method: HostMethodName, params: { stop?: boolean }) => {
+      if (method === 'session/archivedRunning') return running
+      if (method === 'session/archive' && params.stop) { await answer.promise; running = []; return null }
+      return method === 'session/archive' ? { running: 'It is still working.' } : null
+    }) as never)
+    handlers().onStatus('open')
+    await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+    await vi.advanceTimersByTimeAsync(60_000)
+    const [one] = store.getSnapshot().archivedRunning
+    expect([one?.title, one?.running, one?.stopping]).toEqual(['Greeting test', 'It is still working.', false])
+    void store.stopArchived(one!)
+    expect(store.getSnapshot().archivedRunning[0]?.stopping).toBe(true)
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(store.getSnapshot().archivedRunning[0]?.stopping).toBe(true)
+    answer.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.getSnapshot().archivedRunning).toEqual([])
+    expect(last().message).toBe('Stopped "Greeting test".')
+    request.mockClear()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(request.mock.calls.filter(([method]: readonly unknown[]) => method === 'session/archivedRunning')).toEqual([])
+  } finally { vi.useRealTimers() }
 })
 
 it('does not schedule list reloads from title or turn events', async () => {
@@ -319,6 +528,21 @@ it('mirrors archive state to a held conversation so it cannot become a loose liv
   expect(store.getSnapshot().sessions.get(sessionKey(runtime, held.id))?.archived).toBe(true)
   change([row('one', { archived: false })])
   expect(store.getSnapshot().sessions.get(sessionKey(runtime, held.id))?.archived).toBe(false)
+})
+
+it('follows the archive of a held conversation the index does not list', () => {
+  const held = session('member'), key = sessionKey(runtime, held.id)
+  const said = (archived?: boolean) => handlers().onNotification({ method: 'session/indexChanged', params: {
+    upserted: [], removed: [{ runtime, id: held.id, ...(archived === undefined ? {} : { archived }) }] } } as WireNotification)
+  handlers().onEvent(runtime, { type: 'session/started', session: { ...held, archived: true } })
+  // A change that says nothing about it changes nothing.
+  said()
+  expect(store.getSnapshot().sessions.get(key)?.archived).toBe(true)
+  said(false)
+  expect(store.getSnapshot().sessions.get(key)?.archived).toBe(false)
+  said(true)
+  expect(store.getSnapshot().sessions.get(key)?.archived).toBe(true)
+  expect(ids()).toEqual([])
 })
 
 it('does not revive an excluded Team row from an action response', async () => {
@@ -440,7 +664,8 @@ it.each(['success', 'failure'] as const)('keeps a settled search settled during 
     id: runtime, capabilities: { searchHistory: true }, presentation: { name: 'Demo agent' },
   } } } as unknown as WireNotification)
   await store.selectRuntime(runtime)
-  request.mockResolvedValueOnce({ data: [row('match')], nextCursor: null })
+  request.mockImplementation((async (method: HostMethodName) =>
+    method === 'transcripts/searchPage' ? { named: [row('needle')] } : null) as never)
   await store.searchHistory('needle')
   expect(store.getSnapshot().historyLoading).toBe(false)
   const page = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
@@ -450,7 +675,7 @@ it.each(['success', 'failure'] as const)('keeps a settled search settled during 
   page.resolve({ data: [row('indexed')], nextCursor: null })
   await loading
   expect(store.getSnapshot().historyLoading).toBe(false)
-  expect(ids()).toEqual(['match'])
+  expect(ids()).toEqual(['needle'])
 })
 
 it('keeps a pending search loading when index reconciliation completes', async () => {
@@ -458,16 +683,16 @@ it('keeps a pending search loading when index reconciliation completes', async (
     id: runtime, capabilities: { searchHistory: true }, presentation: { name: 'Demo agent' },
   } } } as unknown as WireNotification)
   await store.selectRuntime(runtime)
-  const search = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  request.mockImplementation(((method: HostMethodName) => method === 'session/search'
+  const search = deferred<{ named: readonly SessionSummary[] }>()
+  request.mockImplementation(((method: HostMethodName) => method === 'transcripts/searchPage'
     ? search.promise : Promise.resolve({ data: [row('indexed')], nextCursor: null })) as never)
   const searching = store.searchHistory('needle')
   await store.loadHistory({ reset: true, reconcile: true })
   expect(store.getSnapshot().historyLoading).toBe(true)
-  search.resolve({ data: [row('match')], nextCursor: null })
+  search.resolve({ named: [row('needle')] })
   await searching
   expect(store.getSnapshot().historyLoading).toBe(false)
-  expect(ids()).toEqual(['match'])
+  expect(ids()).toEqual(['needle'])
 })
 
 it('settles a pending search when its runtime is removed during index reconciliation', async () => {
@@ -475,9 +700,9 @@ it('settles a pending search when its runtime is removed during index reconcilia
     id: runtime, capabilities: { searchHistory: true }, presentation: { name: 'Demo agent' },
   } } } as unknown as WireNotification)
   await store.selectRuntime(runtime)
-  const search = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
+  const search = deferred<{ named: readonly SessionSummary[] }>()
   const page = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  request.mockImplementation(((method: HostMethodName) => method === 'session/search'
+  request.mockImplementation(((method: HostMethodName) => method === 'transcripts/searchPage'
     ? search.promise : method === 'session/index' ? page.promise : Promise.resolve(null)) as never)
 
   const searching = store.searchHistory('needle')
@@ -485,14 +710,14 @@ it('settles a pending search when its runtime is removed during index reconcilia
   handlers().onNotification({ method: 'runtime/removed', params: { runtime } })
   page.resolve({ data: [], nextCursor: null })
   await reconciling
-  search.resolve({ data: [row('removed-match')], nextCursor: null })
+  search.resolve({ named: [row('removed needle')] })
   await searching
 
-  expect(store.getSnapshot().historyLoading).toBe(false)
+  await vi.waitFor(() => expect(store.getSnapshot().historyLoading).toBe(false))
   expect(ids()).toEqual([])
 })
 
-it('retries a pending multi-runtime search against the runtimes that remain', async () => {
+it('asks again when an agent is removed during a search, and lists only the agents that remain', async () => {
   const survivor = runtimeId('survivor')
   handlers().onNotification({ method: 'runtime/added', params: { info: {
     id: runtime, capabilities: { searchHistory: true }, presentation: { name: 'Demo agent' },
@@ -502,33 +727,30 @@ it('retries a pending multi-runtime search against the runtimes that remain', as
   } } } as unknown as WireNotification)
   await store.selectRuntime(runtime)
 
-  const removedSearch = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  const firstSurvivorSearch = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  const retriedSurvivorSearch = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  let survivorSearches = 0
-  request.mockImplementation(((method: HostMethodName, params: { runtime?: string }) => {
-    if (method !== 'session/search') return Promise.resolve(null)
-    if (params.runtime === runtime) return removedSearch.promise
-    survivorSearches += 1
-    return (survivorSearches === 1 ? firstSurvivorSearch : retriedSurvivorSearch).promise
+  const first = deferred<{ named: readonly SessionSummary[] }>()
+  const again = deferred<{ named: readonly SessionSummary[] }>()
+  let searches = 0
+  request.mockImplementation(((method: HostMethodName) => {
+    if (method !== 'transcripts/searchPage') return Promise.resolve(null)
+    searches += 1
+    return (searches === 1 ? first : again).promise
   }) as never)
 
   const searching = store.searchHistory('needle')
-  expect(survivorSearches).toBe(1)
+  expect(searches).toBe(1)
   handlers().onNotification({ method: 'runtime/removed', params: { runtime } })
-  expect(survivorSearches).toBe(2)
+  expect(searches).toBe(2)
   expect(store.getSnapshot().historyLoading).toBe(true)
 
-  removedSearch.resolve({ data: [row('removed-match')], nextCursor: null })
-  firstSurvivorSearch.resolve({ data: [row('stale-survivor-match', { runtime: survivor })], nextCursor: null })
+  first.resolve({ named: [row('removed needle'), row('stale needle', { runtime: survivor })] })
   await searching
   expect(store.getSnapshot().historyLoading).toBe(true)
   expect(ids()).toEqual([])
 
-  retriedSurvivorSearch.resolve({ data: [row('surviving-match', { runtime: survivor })], nextCursor: null })
+  again.resolve({ named: [row('removed needle'), row('surviving needle', { runtime: survivor })] })
   await vi.waitFor(() => {
     expect(store.getSnapshot().historyLoading).toBe(false)
-    expect(ids()).toEqual(['surviving-match'])
+    expect(ids()).toEqual(['surviving needle'])
   })
 })
 

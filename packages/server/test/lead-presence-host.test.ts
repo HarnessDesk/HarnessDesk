@@ -77,6 +77,38 @@ test('#2105: the question an automatic report asks is in the inbox, a phone tap 
     (error: Error & { wireCode?: string }) => error.wireCode === 'lead-ask-answered')
 })
 
+test('an answer sent again under the same key gets the receipt of the first; another answer is still refused', async t => {
+  const r = await rig(t)
+  await r.journal.appendReply('Start it?', undefined, { question: 'Start it?', options: [{ id: 'start', label: 'Start it' }, { id: 'later', label: 'Not now' }], recommended: 'start' })
+  const id = r.journal.state.messages.at(-1)!.id, phone = { id: 'phone:p1', label: 'Jane’s iPhone' }
+  t.mock.method(r.host.credentials, 'leadStatus', async () => ({ configured: true, protection: 'synthetic cipher' }))
+  t.mock.method(r.host.credentials, 'resolveLead', async () => 'fixture-key')
+  const tap = (over: object = {}) => r.host.call('lead/thread/send', { idempotencyKey: 'tap-1', text: 'Not now', ask: id, device: phone, ...over })
+  const answered = (error: Error & { wireCode?: string }) => error.wireCode === 'lead-ask-answered'
+  // The connection dropped: the phone asks again while the first is on its way, and once more when it has long arrived.
+  const [first, meanwhile] = await Promise.all([tap(), tap()])
+  assert.deepEqual(meanwhile, first)
+  assert.deepEqual(await tap(), first)
+  assert.deepEqual(r.journal.state.messages.filter(message => message.role === 'user').map(message => [message.id, message.text]), [[first.messageId, 'Not now']])
+  await assert.rejects(tap({ text: 'Start it' }), answered, 'the same key does not carry another answer')
+  await assert.rejects(tap({ idempotencyKey: 'tap-2' }), answered, 'nor is a second tap the first one')
+  assert.equal((await r.host.call('lead/presence/read', { device: window })).asks.find(one => one.id === id)?.answer?.option, 'Not now')
+})
+
+test('an answer that could not be sent can be sent again under the same key', async t => {
+  const r = await rig(t)
+  await r.journal.appendReply('Start it?', undefined, { question: 'Start it?', options: [{ id: 'start', label: 'Start it' }, { id: 'later', label: 'Not now' }], recommended: 'start' })
+  const id = r.journal.state.messages.at(-1)!.id
+  let configured = false
+  t.mock.method(r.host.credentials, 'leadStatus', async () => ({ configured, protection: 'synthetic cipher' }))
+  t.mock.method(r.host.credentials, 'resolveLead', async () => 'fixture-key')
+  const tap = () => r.host.call('lead/thread/send', { idempotencyKey: 'tap-1', text: 'Not now', ask: id, device: window })
+  const missing = (error: Error & { wireCode?: string }) => error.wireCode === 'lead-key-missing'
+  await assert.rejects(tap(), missing)
+  configured = true
+  assert.equal((await tap()).messageId, r.journal.state.messages.at(-1)!.id)
+})
+
 // #2173: one rule says whether a question is open — the desk's ask states. The Inbox, the window's card, the phone (which
 // reads the same `asks`) and the Lead's own work context all follow it; the person talking about something else does not
 // close it, and only a newer question of the Lead's replaces it.

@@ -4,6 +4,8 @@ import { expect, it, vi } from 'vitest'
 import { mergeReviewFixture, runFixture } from '../preview/run-view-fixture'
 import { shapeFixture } from '../preview/run-shapes-fixture'
 import { RunInspector, type RunInspectorProps } from './RunInspector'
+import { RunSteps } from './RunSteps'
+import { runTimeline } from '../lib/run-timeline'
 import type { Evidence, FindingRunState, FlowCheckAttempt, Freshness } from '@harnessdesk/protocol'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -305,6 +307,14 @@ it('reads a person’s sentence and declared outcomes as inert text', () => {
   const view = render({ input: fixture, selectedRow: 'person-4-4' })
   try { expect(view.container.textContent).toContain('Answer the review'); expect(view.container.textContent).toContain('Approved'); expect(view.container.querySelector('button:not([data-slot="tool-section-fold"])')).toBeNull() } finally { view.close() }
 })
+it('says beside a merged answer where the person’s own edits are', () => {
+  const fixture = runFixture('person')
+  const note = 'Your own uncommitted changes conflicted on coming back. They are kept in stash@{0}.'
+  const cards = fixture.cards.map(card => card.id === 4 ? { ...card, state: 'done' as const, outcome: 'merged',
+    handoff: JSON.stringify({ comparisonMerge: { version: 1, run: fixture.execution.id, card: 1, revision: 'a'.repeat(40), commit: 'a'.repeat(40), branch: 'main', at: 1, note } }) } : card)
+  const view = render({ input: { ...fixture, cards }, selectedRow: 'person-4-4' })
+  try { expect(view.container.textContent).toContain(note); expect(view.container.textContent).not.toContain('comparisonMerge') } finally { view.close() }
+})
 it('says approved where the person’s answer merged nothing, and merged where it did', () => {
   const drawn = runFixture('person')
   const flow = drawn.execution.document.flow
@@ -492,6 +502,43 @@ it.each([
     const shown = [...view.container.querySelectorAll('*')].filter(one => one.children.length === 0 && one.textContent === reason)
     expect(shown.some(one => !one.closest('.sr-only'))).toBe(true)
   } finally { view.close() }
+})
+
+it.each([
+  { state: 'stopped' as const, shown: 'Stopped' },
+  { state: 'stalled' as const, shown: 'Needs you' },
+])('reads an interrupted check’s latest result as $shown in a $state Run, as the timeline does', ({ state, shown }) => {
+  const fixture = gate({ state, operation: 'uncertain' })
+  // Stop leaves a check card open and unanswered, with nothing recorded for the command it cut short.
+  const input = { ...fixture, evidence: null,
+    cards: fixture.cards.map(card => card.id === 2 ? { ...card, state: 'open' as const, claim: null, outcome: null } : card) }
+  expect(runTimeline(input).rows.find(row => row.id === 'check-2-2')?.status).toBe(shown)
+  const view = render({ input, selectedRow: 'check-2-2' })
+  try {
+    expect(sectionText(view.container, 'Latest result')).toBe(`Latest result${shown}`)
+    if (state === 'stopped') expect(view.container.textContent).not.toContain('Needs you')
+  } finally { view.close() }
+})
+
+it.each([
+  { finished: 'done' as const, word: 'Done' },
+  { finished: 'abandoned' as const, word: 'Stopped' },
+])('says $word of a stopped Run’s interrupted check once it is $finished, in its row and its inspector', ({ finished, word }) => {
+  const fixture = gate({ state: 'stopped', operation: 'uncertain' })
+  const input = { ...fixture, evidence: null,
+    execution: { ...fixture.execution, rounds: fixture.execution.rounds.map(round => ({ ...round, state: 'closed' as const })) },
+    cards: fixture.cards.map(card => card.id === 2 ? { ...card, state: finished, claim: null, outcome: null } : card) }
+  const steps = document.createElement('div')
+  const root = createRoot(steps)
+  act(() => root.render(<RunSteps input={input} selectedRow={null} onSelect={() => {}} timeline />))
+  const view = render({ input, selectedRow: 'check-2-2' })
+  try {
+    const row = steps.querySelector('[data-row="check-2-2"]')!
+    expect(row.textContent).toContain(word)
+    expect(row.textContent).not.toContain(finished === 'done' ? 'Stopped' : 'Done')
+    expect(sectionText(view.container, 'Latest result')).toBe(`Latest result${word}`)
+    expect(view.container.textContent).not.toContain('Needs you')
+  } finally { view.close(); act(() => root.unmount()) }
 })
 
 /** The controls the connected view hands the inspector; none are present unless a caller gives them. */

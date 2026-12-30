@@ -299,7 +299,8 @@ test('the Access fold preview says whether a limit is held or only asked, leaves
   const held = frame.getByRole('button', { name: 'Access · Can change files in one folder · Held', exact: true })
   const asked = frame.getByRole('button', { name: 'Access · Can change files in one folder · Asked, not held', exact: true })
   const seat = frame.getByRole('button', { name: 'Access · Can change files in one folder', exact: true })
-  const none = frame.getByRole('button', { name: 'Access · No extra limits', exact: true })
+  // The preview chat's own permission word, as its message box says it.
+  const none = frame.getByRole('button', { name: 'Access · When it asks', exact: true })
   await expect(held).toBeVisible()
   await expect(asked).toBeVisible()
   await expect(seat).toBeVisible()
@@ -402,8 +403,8 @@ test.describe('preview coverage', () => {
     await expect(session).toContainText("Gemini CLI wants to use HarnessDesk's board to list the board's work items.")
     await expect(session).toContainText("HarnessDesk can't confirm which server is asking.")
     await expect(session).not.toContainText('list_intents')
-    // Gemini's own order decides the numbers; the card draws the refusal first and the plain yes last.
-    await expect(session.locator('button')).toHaveText(['Reject4', 'Allow all server tools for this session1', 'Allow for this session2', 'Allow once3'])
+    // The card draws the refusal first and the plain yes last, and only those two answer to a number: a grant takes a press of its own.
+    await expect(session.locator('button')).toHaveText(['Reject1', 'Deny with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow once2'])
     await expect(session.getByRole('button', { name: 'Allow all server tools for this session' })).toHaveAttribute('data-variant', 'secondary')
     await expect(session.getByRole('button', { name: 'Allow for this session' })).toHaveAttribute('data-variant', 'secondary')
     await expect(session.getByRole('button', { name: 'Allow once' })).toHaveAttribute('data-variant', 'default')
@@ -411,7 +412,7 @@ test.describe('preview coverage', () => {
     // Every grant on offer ends with the session, so the card says how to turn on a lasting one.
     await expect(session).toContainText(guidance)
 
-    await expect(permanent.locator('button')).toHaveText(['Reject5', 'Allow all server tools for this session1', 'Allow for this session2', 'Allow tool for all future sessions3', 'Allow once4'])
+    await expect(permanent.locator('button')).toHaveText(['Reject1', 'Deny with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow tool for all future sessions', 'Allow once2'])
     await expect(permanent.getByRole('button', { name: 'Allow tool for all future sessions' })).toHaveAttribute('data-variant', 'secondary')
     await expect(permanent.getByRole('button', { name: 'Allow once' })).toHaveAttribute('data-variant', 'default')
     await expect(permanent).not.toContainText('To always allow')
@@ -420,7 +421,7 @@ test.describe('preview coverage', () => {
     await expect(none).not.toContainText('security.enablePermanentToolApproval')
     await expect(none.locator('[data-slot="approval-reason"]')).toHaveAttribute('title', 'security.enablePermanentToolApproval')
     await expect(none.getByRole('button', { name: 'Allow for this session' })).toHaveCount(0)
-    await expect(none.locator('button')).toHaveText(['Reject2', 'Allow once1'])
+    await expect(none.locator('button')).toHaveText(['Reject1', 'Deny with a reason…', 'Allow once2'])
 
     await page.goto('/design.html')
     await page.getByRole('button', { name: 'Dialog · ConfirmDialog', exact: true }).click()

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ComputerSettings, ComputerState } from '@harnessdesk/protocol'
 import { ActionError, Banner, Button, Chip, FormStack, InlineParts, Input, Note, Row, RowAction, Rows, Section, SectionHead, Switch } from '../design'
 import { useStore } from '../state/context'
+import { ACCESSIBILITY_ELSEWHERE } from '../lib/mac-permissions'
 
 /** Native app access belongs to this desk, independently of any runtime. */
 export const ComputerSettingsSection = () => {
@@ -43,7 +44,7 @@ export const ComputerSettingsSection = () => {
         onClick={() => void run(async () => { setState(await store.requestComputerPermissions()) })}>Request permissions</Button>} />
       <Rows>{(['accessibility', 'screenRecording'] as const).map(permission => {
         const name = permission === 'accessibility' ? 'Accessibility' : 'Screen Recording'
-        return <Row key={permission} title={name} titleChip={<Chip tone="neutral">{state ? state.permissions[permission] ? 'Granted' : 'Not granted' : 'Unknown'}</Chip>}
+        return <Row key={permission} title={name} desc={permission === 'accessibility' && state && !state.permissions.accessibility ? ACCESSIBILITY_ELSEWHERE : undefined} titleChip={<Chip tone="neutral">{state ? state.permissions[permission] ? 'Granted' : 'Not granted' : 'Unknown'}</Chip>}
           control={<Button variant="outline" disabled={busy || !state?.available} onClick={() => void run(() => store.openComputerPermissionSettings(permission))}>Open {name} settings</Button>} />
       })}
         <Row title="Permission status" control={<RowAction disabled={busy} onClick={() => void refresh()}>Refresh</RowAction>} />

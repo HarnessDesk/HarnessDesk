@@ -1,3 +1,4 @@
+import { tellingLine } from './chat-name.js'
 import { sha256Hex } from './digest.js'
 import type { UserContent } from './items.js'
 
@@ -213,10 +214,14 @@ export const withoutCompaction = (text: string): string => {
  */
 export const isCompactionSummary = (text: string): boolean => text.trim() !== '' && withoutCompaction(text).trim() === ''
 
+/** The line a replay has where an agent compacted its history, in place of the summary it wrote. */
+export const COMPACTION_NOTICE = 'Continued from a previous conversation'
+
 /**
  * What a conversation's first message is called, before it's cut to a row's
- * width. That is the first line of the person's own words, after any context
- * blocks. For a message that's only blocks, it is the block that says what
+ * width. That is the line of the person's own words that says something
+ * (`tellingLine`: the first, but for a bare greeting or a pasted log), after
+ * any context blocks. For a message that's only blocks, it is the block that says what
  * the conversation is, a hand-off or a message from another agent, wherever
  * it sits; otherwise the first block the caller doesn't pass over.
  *
@@ -237,8 +242,9 @@ export const isCompactionSummary = (text: string): boolean => text.trim() !== ''
  */
 export const openingOf = (raw: string, options: { readonly skip?: (label: string) => boolean; readonly deskContext?: DeskContextRecord } = {}): string => {
   const { text, injections } = splitContext(raw, options.deskContext)
-  const lineOf = (value: string): string => value.split('\n').find((line) => line.trim() !== '')?.trim() ?? ''
-  const said = lineOf(withoutCompaction(text))
+  const typed = withoutCompaction(text)
+  // An envelope that never closed is kept as it was typed; what stands under its tag was not said by the person.
+  const said = typed.trimStart().startsWith(CONTEXT_OPEN) ? firstLine(typed) : tellingLine(typed)
   if (said) return options.deskContext === undefined && opensEnvelope(said) ? '' : said
   const blocks = injections.filter((block) => !options.skip?.(block.label))
   const named = blocks.find((block) => isHandoffSource(block.label) || isAgentMessageSource(block.label) || isLeadMessageSource(block.label)) ?? blocks[0]

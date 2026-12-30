@@ -21,7 +21,12 @@ export interface ApprovalBase {
   readonly reason?: string | null
   /** Additional authority requested by this approval, normalized as complete display facts. */
   readonly extraGrants?: readonly { readonly label: string; readonly value: string }[]
+  /** The agent left out what the request would do, such as its command. It is decided where the person can look, never from a device. `command` where a permission is to run one and does not carry it, `input` where the agent wrote that it left out a part, or where a run asks for more and does not say so, or not where. */
+  readonly unsaid?: true | 'command' | 'input'
 }
+
+/** What a request for more room may do with a place it names: `none` takes away what a wider one gives. */
+export type PlaceUse = 'read' | 'write' | 'none'
 
 /** Extra scope an approval may grant beyond the single action. */
 export interface ApprovalGrant {
@@ -91,6 +96,8 @@ export interface PermissionApproval extends ApprovalBase {
    */
   readonly changes?: readonly FileChange[]
   readonly filesystem?: readonly string[]
+  /** What may be done with each place in `filesystem`. One that is not here has no word of it (`placeUseSaid`). */
+  readonly access?: readonly { readonly path: string; readonly may: PlaceUse }[]
   /** A trusted request to let the current command reach one site. */
   readonly networkAccess?: NetworkAccess
   readonly network?: readonly string[]
@@ -116,6 +123,21 @@ export interface PermissionApproval extends ApprovalBase {
    */
   readonly command?: string
   readonly options: readonly ApprovalOption[]
+}
+
+/** What a request may do with a place it names, in the words every card uses; empty where the agent did not say. */
+export const placeUseSaid = (approval: Pick<PermissionApproval, 'access'>, path: string): string =>
+  (['read', 'write', 'none'] as const).filter(use => approval.access?.some(one => one.path === path && one.may === use))
+    .map(use => use === 'none' ? 'no access' : use).join(' and ')
+
+/**
+ * Whether a change says nothing of what it does: an edit with no line that comes or goes, and no new name. A new empty
+ * file, a deletion and a plain move are whole without a line. One that says it changes something else, as a file that is
+ * no text or one whose mode changes does, has said it.
+ */
+export const changeUnsaid = ({ kind, diff }: FileChange): boolean => {
+  const at = diff.search(/^@@ /m)
+  return kind.type === 'update' && (at < 0 ? !kind.movePath && diff.trim() === '' : !/^[+-]/m.test(diff.slice(at)))
 }
 
 /** A plugin's step waiting for the person: whose it is, whether it can be undone, and when the wait ends. */
@@ -200,6 +222,9 @@ export type Approval =
   | UserInputApproval
   | ElicitationApproval
 
+/** It asks for an answer: there is nothing in it to approve. */
+export const asksQuestion = (approval: Approval): approval is UserInputApproval | ElicitationApproval => approval.type === 'userInput' || approval.type === 'elicitation'
+
 export type ApprovalType = Approval['type']
 
 /**
@@ -219,6 +244,8 @@ export interface ApprovalOption {
    */
   readonly once?: boolean
   readonly grant?: 'session-tool' | 'session-server' | 'permanent'
+  /** For an `approve` that goes on holding: until the turn ends, not for the one step alone. */
+  readonly lasts?: 'turn'
   /**
    * For a `deny` whose own words promise the person a say ("No, and tell me what to do differently"): a card asks for
    * those words before it answers. The agent takes none with the choice, so they follow as the person's next message.
@@ -239,11 +266,15 @@ export type ApprovalDecision =
   | { readonly type: 'cancel' }
 
 export const APPROVAL_EXPIRED = 'Expired — the agent stopped waiting for an answer.'
+/** What a step says that the agent dropped, unanswered, because the person declined the request that stood beside it. */
+export const NOT_RUN_BESIDE_DECLINE = 'Not run, because you declined the request beside it.'
 
 /** Why an approval left the queue, for auditing and for UI messaging. */
 export type ApprovalResolution =
   | { readonly outcome: 'decided'; readonly decision: ApprovalDecision }
   /** The agent finished the operation or turn without waiting for a decision. */
-  | { readonly outcome: 'expired' }
+  | { readonly outcome: 'expired'
+      /** The agent dropped it as the person declined the request beside it: its step says so, and nothing ran out. */
+      readonly besideDecline?: true }
   | { readonly outcome: 'timedOut' }
   | { readonly outcome: 'abandoned'; readonly reason: string }

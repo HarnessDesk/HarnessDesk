@@ -520,6 +520,9 @@
   color: var(--hd-muted-foreground);
 }
 
+/* A field that follows a section stands as far from it as the next section does. */
+[data-slot='section'] + .search { margin-top: var(--hd-space-8); }
+
 .search > svg {
   position: absolute;
   left: var(--hd-space-2-5);
@@ -1714,6 +1717,17 @@ pre.mono:not([data-block])[data-wrap] {
 }
 
 .rowTitleName {
+  min-width: 0;
+}
+
+/* A record's name comes first. Chips that no longer fit beside it wrap below. */
+.rowRecord .rowTitleWithChip {
+  flex-wrap: wrap;
+  row-gap: var(--hd-space-1);
+}
+
+.rowRecord .rowTitleChip {
+  flex: 0 1 auto;
   min-width: 0;
 }
 

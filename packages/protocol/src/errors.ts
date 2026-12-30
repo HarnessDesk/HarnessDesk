@@ -152,13 +152,18 @@ export const folderGoneOf = (error: unknown): string | null => {
  * kept: `code` on an ACP error, `rpcCode` on a Codex one. Deliberately not
  * "any error code": `-32603` and the `-32000` range are what an agent says
  * when *it* could not, right now — Codex's "server overloaded; retry later"
- * is `-32001` — and those may pass.
+ * is `-32001` — and those may pass. The one of that range that does not is
+ * ACP's own word for an id it does not know ({@link recordGoneAtAgent}).
  */
 export const reopenRefusedByAgent = (error: unknown): boolean => {
   if (!(error instanceof Error)) return false
   const { code, rpcCode } = error as { code?: unknown; rpcCode?: unknown }
-  return code === -32602 || rpcCode === -32602
+  return code === -32602 || rpcCode === -32602 || recordGoneAtAgent(error)
 }
+
+/** ACP's `-32002`, "Resource not found": the agent looked, and its record of this conversation is no longer there. */
+export const recordGoneAtAgent = (error: unknown): boolean =>
+  error instanceof Error && (error as { code?: unknown }).code === -32002
 
 /** What a failure carries for the interface beyond its sentence, read structurally; null when nothing. */
 export const wireDataOf = (error: unknown): unknown => {

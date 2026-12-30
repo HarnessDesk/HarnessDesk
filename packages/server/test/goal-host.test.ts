@@ -842,6 +842,84 @@ test('the real Host previews, durably wraps, recovers the receipt, and refuses l
   }
 })
 
+test('reading the Chat roster of a wrapped Team leaves its save status clear', async t => {
+  const work = tempDir('hd-wrapped-chat-')
+  const rig = await start()
+  const client = await Client.connect(rig.server)
+  t.after(async () => { client.close(); await stop(rig) })
+  await client.call('workspace/open', { path: work })
+  const { goal: { id: room } } = await client.call('goal/create', { root: work, sentence: 'Review the changes' }) as GoalView
+  const choices = { summary: 'Reviewed and complete.', cards: [] }
+  const preview = await client.call('goal/preview', { goal: room, choices }) as WrapPreview
+  await client.call('goal/wrap', { goal: room, stamp: preview.stamp, choices })
+  await rig.host.teamPlane.flush()
+  assert.equal((await client.call('team/state', { room }) as TeamState).problem, null)
+
+  await client.call('team/peers', { room })
+  await rig.host.teamPlane.flush()
+
+  assert.equal((await client.call('team/state', { room }) as TeamState).problem, null)
+  await assert.rejects(client.call('goal/update', { goal: room, revision: 1, sentence: 'Still reviewing' }),
+    /This Team is read-only/)
+})
+
+test('a receipt under review survives a read of who is in the Team, also after a restart', async t => {
+  const work = tempDir('hd-wrap-roster-')
+  const first = await start()
+  const before = await Client.connect(first.server)
+  await before.call('workspace/open', { path: work })
+  const { goal: { id: room } } = await before.call('goal/create', { root: work, sentence: 'Review the changes' }) as GoalView
+  const session = await before.call('session/create', { runtime: 'fake', options: { cwd: work } }) as Session
+  await before.call('team/add', { room, title: 'Read the change' })
+  await before.call('goal/assign', { goal: room, card: 1, session: { runtime: 'fake', sessionId: session.id } })
+  await before.call('team/intent', { room, id: 1, action: 'done' })
+  await first.host.teamPlane.flush()
+  before.close()
+  await halt(first)
+
+  const rig = await start({}, first.stateDir)
+  const client = await Client.connect(rig.server)
+  t.after(async () => { client.close(); await stop(rig) })
+  await rig.host.teamPlane.flush()
+  const saved = (await client.call('goal/read', { goal: room }) as GoalView).goal
+  const choices = { summary: 'Reviewed and complete.', cards: [{ id: 1, resolution: 'finished' as const, reason: null }] }
+  const preview = await client.call('goal/preview', { goal: room, choices }) as WrapPreview
+
+  // The page beside the receipt draws who is here, which remembers their names.
+  assert.equal((await client.call('team/peers', { room }) as readonly unknown[]).length, 1)
+  await rig.host.teamPlane.flush()
+
+  assert.deepEqual((await client.call('goal/read', { goal: room }) as GoalView).goal, saved)
+  const receipt = await client.call('goal/wrap', { goal: room, stamp: preview.stamp, choices }) as GoalReceipt
+  assert.equal(receipt.summary, choices.summary)
+})
+
+test('a failed roster save on an open Team still reports its problem', async t => {
+  const work = tempDir('hd-open-chat-')
+  const rig = await start()
+  const client = await Client.connect(rig.server)
+  t.after(async () => { client.close(); await stop(rig) })
+  await client.call('workspace/open', { path: work })
+  const { goal: { id: room } } = await client.call('goal/create', { root: work, sentence: 'Review the changes' }) as GoalView
+  await rig.host.teamPlane.flush()
+  // Only a Team kept since before Goals holds a roster of its own; on any other there is nothing to save.
+  const read = GoalStore.prototype.read
+  t.mock.method(GoalStore.prototype, 'read', function (this: GoalStore, ...args: Parameters<typeof read>) {
+    const document = read.apply(this, args)
+    return document.goal.id !== room ? document : { ...document, legacy: { source: 'live-room', plans: [], nicknames: { gone: 'Ada' }, roster: {}, sourceSha256: '', seatLocations: {} } }
+  })
+  const save = GoalStore.prototype.save
+  t.mock.method(GoalStore.prototype, 'save', function (this: GoalStore, ...args: Parameters<typeof save>) {
+    if (args[0].goal.id === room) return Promise.reject(new Error('Test disk write failed'))
+    return save.apply(this, args)
+  })
+
+  await client.call('team/peers', { room })
+  await rig.host.teamPlane.flush()
+
+  assert.equal((await client.call('team/state', { room }) as TeamState).problem, 'Test disk write failed')
+})
+
 /*
  * A card added while a wrap is in progress either lands before the wrap reads
  * the board — and the wrap is refused as stale — or is refused itself. Never

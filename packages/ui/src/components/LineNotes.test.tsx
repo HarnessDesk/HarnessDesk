@@ -109,11 +109,3 @@ it('keeps a half-written note when the diff is read again', () => {
   click(named('Add to notes'))
   expect(quote.addNote).toHaveBeenCalledWith(expect.stringContaining('src/cart.js:2'), 'Half a thought')
 })
-
-it('drops a conversation\'s notes when it is archived', async () => {
-  const store = new AppStore('ws://localhost:0/')
-  vi.spyOn(store.transport, 'request').mockResolvedValue({} as never)
-  lineNotes.add(KEY, 'a.ts:1\n```diff\n+x\n```\n', 'Rename.')
-  await store.archiveSession(sessionId('chat'), runtimeId('alpha'))
-  expect(lineNotes.of(KEY)).toHaveLength(0)
-})

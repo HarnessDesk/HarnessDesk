@@ -434,7 +434,13 @@ export const groupByProject = (
   })
 }
 
-const currentIsWorktree = (workspace: WorkspaceEntry): boolean =>
+/** What makes an open or saved folder the same project as another, by the rule the conversations are grouped by: its remote, else its repository, else itself. */
+export const repositoryOf = (workspace: WorkspaceEntry, own: string): string => {
+  const origin = normalizedRepoKey(workspace.repo?.origin)
+  return origin !== null ? `${ORIGIN}${origin}` : `${ROOT}${workspace.repo?.root ?? own}`
+}
+
+export const currentIsWorktree = (workspace: WorkspaceEntry): boolean =>
   workspace.repo ? workspace.repo.worktree : isWorktreePath(workspace.path)
 
 /**
@@ -580,6 +586,19 @@ export const groupHolding = (
   if (own === null) return undefined
   return groups.find((group) => group.root === own) ?? groups.find((group) => group.folders.includes(own))
 }
+
+/**
+ * Whether only chats that changed agents still hold this project: every
+ * conversation listed under it is one, which cannot be archived or removed,
+ * and no saved folder names it. Remove leaves a project like this, and it
+ * reads the same after a restart: the history and the saved folders say it.
+ */
+export const onlyChangedAgentsHold = (
+  group: ProjectGroup,
+  saved: readonly (WorkspaceEntry | null | undefined)[],
+): boolean =>
+  group.sessions.length > 0 && group.sessions.every((row) => row.conversation !== undefined) &&
+  !saved.some((workspace) => groupHolding([group], workspace) !== undefined)
 
 /**
  * `listPrefs.pinned`/`.collapsed`, corrected for the spellings a project's

@@ -71,7 +71,7 @@ it.each([false, true])('a successful branch switch closes only its canonical men
   const branch = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent?.startsWith('feature/retry'))!
   expect(branch).not.toBeUndefined()
   await act(async () => branch.click())
-  expect(checkoutBranch).toHaveBeenCalledWith(ROOT, 'feature/retry', { create: false })
+  expect(checkoutBranch).toHaveBeenCalledWith(ROOT, 'feature/retry', expect.objectContaining({ create: false }))
   expect(closeWindow).not.toHaveBeenCalled()
   expect(document.querySelector('[role="menu"]')).toBeNull()
 })

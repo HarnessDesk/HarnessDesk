@@ -2,13 +2,16 @@
 export type GitSteerMode = 'ask' | 'redirect' | 'off'
 export type GitWriteProjectMode = 'inherit' | GitSteerMode
 export interface GitWritePreferences { readonly steer: GitSteerMode; readonly recordOutside: boolean; readonly projects?: Readonly<Record<string, GitWriteProjectMode>> }
+/** Commands refused as a read of a credential, each by the words that name it. */
+export const CREDENTIAL_READS = ['gh auth token', 'gh auth git-credential', 'gh auth status --show-token', 'git credential fill'] as const
+export type CredentialRead = (typeof CREDENTIAL_READS)[number]
 export type GitWrite =
   | { readonly kind: 'push'; readonly remote?: string; readonly source?: string; readonly branch?: string; readonly upstream: boolean; readonly force: boolean }
   | { readonly kind: 'forge'; readonly tool: string; readonly args: Readonly<Record<string, string | number | boolean>>; readonly bodyFile?: string; readonly fill?: boolean }
-  | { readonly kind: 'unmappable'; readonly reason: string; readonly tool?: string; readonly credential?: true; readonly forge?: true }
+  | { readonly kind: 'unmappable'; readonly reason: string; readonly tool?: string; readonly credential?: CredentialRead; readonly forge?: true }
 /** The refusal of a command that would read a forge credential. It is neither a push nor a forge write, so the caller words it as its own kind. */
 export const CREDENTIAL_REFUSAL = 'HarnessDesk does not hand out forge credentials; use the pr_* tools for forge work.'
-const refuseCredential = (): GitWrite => ({ kind: 'unmappable', reason: CREDENTIAL_REFUSAL, credential: true })
+const refuseCredential = (read: CredentialRead): GitWrite => ({ kind: 'unmappable', reason: CREDENTIAL_REFUSAL, credential: read })
 const refuse = (reason: string, tool?: string): GitWrite => ({ kind: 'unmappable', reason: `${reason} Use git_push or the pr_* tools instead.`, ...(tool ? { tool } : {}) })
 export function gitWritePreferences(value: unknown): GitWritePreferences {
   const raw = value && typeof value === 'object' ? value as Record<string, unknown> : {}
@@ -28,9 +31,49 @@ export function gitAliasResolver(read: (args: readonly string[]) => string | und
 }
 const globalValues = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source'])
 const globalFlags = new Set(['-p', '-P', '--paginate', '--no-pager', '--bare', '--no-replace-objects', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs', '--no-optional-locks', '--no-lazy-fetch', '--no-advice', '--no-refresh', '--no-auto-gc'])
+/** The global options of a git command that say which repository it acts on, in the order given. */
+export const gitRepositoryOptions = (argv: readonly string[]): readonly string[] => {
+  const found: string[] = []
+  for (let index = 0; index < argv.length && argv[index]!.startsWith('-'); index++) {
+    const option = argv[index]!, value = globalValues.has(option) ? argv[++index] ?? '' : ''
+    if (option === '-C' || option === '--git-dir' || option === '--work-tree') found.push(option, value)
+    else if (option.startsWith('--git-dir=') || option.startsWith('--work-tree=')) found.push(option)
+  }
+  return found
+}
+const isTrue = (value: string): boolean => ['1', 't', 'T', 'true', 'TRUE', 'True'].includes(value)
+/**
+ * Whether these words are `gh auth status` asked to print the token, with `-t`
+ * or `--show-token`, alone or in a group of short flags. In that command `-h`
+ * is `--hostname` and takes a value; only `--help` asks for help.
+ */
+function showsToken(argv: readonly string[]): boolean {
+  const words: string[] = []
+  let shows = false
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!
+    if (arg === '--') break
+    if (arg.startsWith('--')) {
+      const equals = arg.indexOf('='), flag = equals < 0 ? arg : arg.slice(0, equals), value = equals < 0 ? undefined : arg.slice(equals + 1)
+      if (flag === '--help' && (value === undefined || isTrue(value))) return false
+      if (flag === '--show-token') shows = value === undefined || isTrue(value)
+      if (flag === '--hostname' && value === undefined) i++
+    } else if (arg.length > 1 && arg.startsWith('-')) {
+      for (let at = 1; at < arg.length; at++) {
+        if (arg[at + 1] === '=') { if (arg[at] === 't') shows = isTrue(arg.slice(at + 2)); break }
+        if (arg[at] === 't') shows = true
+        else if (arg[at] === 'h') { if (at === arg.length - 1) i++; break }
+      }
+    } else words.push(arg)
+  }
+  return shows && words[0] === 'auth' && words[1] === 'status'
+}
 /** Consume values before looking for a verb or a help word. Unknown options
- * cannot be native reads: git would reject them before running any verb. */
-export function parseGitWrite(binary: string, argv: readonly string[], alias?: GitAliasResolver, depth = 0): GitWrite | null {
+ * cannot be native reads: git would reject them before running any verb.
+ * `own` counts the words that belong to this command, where the caller read it
+ * out of a longer line: the checks for `gh auth status` and `git credential fill`
+ * look no further than those. */
+export function parseGitWrite(binary: string, argv: readonly string[], alias?: GitAliasResolver, depth = 0, own = argv.length): GitWrite | null {
   const name = binary.split(/[\\/]/).at(-1)
   if (name === 'git') {
     let index = 0, overrides = false
@@ -48,6 +91,10 @@ export function parseGitWrite(binary: string, argv: readonly string[], alias?: G
     }
     const verb = argv[index]
     if (!verb) return null
+    // `fill` prints what the credential helpers hold. `approve` and `reject` print nothing, and Git's own
+    // requests to a helper are not this command. A help flag prints usage only.
+    if (verb === 'credential' && argv[index + 1] === 'fill' && index + 1 < own && !argv.slice(index + 2, own).some(arg => arg === '--help' || arg === '-h'))
+      return refuseCredential('git credential fill')
     if (verb !== 'push') {
       if (['send-pack', 'http-push'].includes(verb) || ['subtree', 'lfs'].includes(verb) && argv[index + 1] === 'push') return refuse('This Git transport cannot be translated safely.')
       const inline = globals.flatMap((arg, i) => arg === '-c' ? [globals[i + 1] ?? ''] : arg.startsWith('-c') ? [arg.slice(2)] : [])
@@ -58,7 +105,9 @@ export function parseGitWrite(binary: string, argv: readonly string[], alias?: G
       if (expansion.trimStart().startsWith('!') || depth >= 8) return refuse('A shell Git alias cannot be translated safely.')
       const words = shellWords(expansion)
       if (!words || words.complex) return refuse('The Git alias cannot be translated safely.')
-      const expanded = parseGitWrite('git', [...words.tokens, ...argv.slice(index + 1)], alias, depth + 1)
+      const expanded = parseGitWrite('git', [...words.tokens, ...argv.slice(index + 1)], alias, depth + 1, words.tokens.length + Math.max(0, own - (index + 1)))
+      // A credential read is refused for its own reason, global options or not.
+      if (expanded?.kind === 'unmappable' && expanded.credential) return expanded
       return expanded && overrides ? refuse('Git global options cannot be translated safely.') : expanded
     }
     const positional: string[] = []; let upstream = false, force = false, unsupported: string | undefined, options = true
@@ -88,6 +137,8 @@ export function parseGitWrite(binary: string, argv: readonly string[], alias?: G
   }
   if (name !== 'gh') return null
   const refuseGh = (reason: string): GitWrite => ({ kind: 'unmappable', reason: `${reason} Use git_push or the pr_* tools instead.`, forge: true })
+  // Before the help words below, which read any `-h` as help.
+  if (showsToken(argv.slice(0, own))) return refuseCredential('gh auth status --show-token')
   const valueFlags = new Set(['--subject', '-t', '--title', '-b', '--body', '-F', '--body-file', '-R', '--repo', '-B', '--base', '--match-head-commit', '-X', '--method', '-p', '--preview', '-f', '--raw-field', '--field', '--input', '-H', '--header', '--hostname', '--jq', '-q', '--template', '--author', '--assignee', '--reviewer', '--label', '--milestone', '--project'])
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
@@ -95,7 +146,7 @@ export function parseGitWrite(binary: string, argv: readonly string[], alias?: G
     if (valueFlags.has(arg)) { i++; continue }
     if (arg === '-h' || arg === '--help') return null
   }
-  if (argv[0] === 'auth' && (argv[1] === 'token' || argv[1] === 'git-credential')) return refuseCredential()
+  if (argv[0] === 'auth' && (argv[1] === 'token' || argv[1] === 'git-credential')) return refuseCredential(`gh auth ${argv[1]}`)
   if (argv[0] === 'api') return argv.some(arg => arg.startsWith('-f') || arg.startsWith('-F') || /^(?:--field|--raw-field|--input)(?:=|$)/.test(arg)) || argv.some((arg, i) => (arg === '-X' || arg === '--method') && argv[i + 1]?.toUpperCase() !== 'GET' || /^(?:-X|--method=)(?!GET$).+/.test(arg)) ? refuseGh('Forge API writes cannot be translated safely.') : null
   if (!['pr', 'issue', 'release', 'repo', 'search', 'auth', 'version', 'help', 'status', 'browse', 'run', 'workflow', 'extension', 'label', 'project', 'cache', 'codespace', 'gist', 'gpg-key', 'ssh-key', 'ruleset'].includes(argv[0] ?? '')) return refuseGh('An unresolved forge alias cannot be translated safely.')
   const groupIndex = argv.findIndex(arg => arg === 'pr' || arg === 'issue')
@@ -162,20 +213,39 @@ function shellScript(tokens: readonly string[]): string | undefined {
 }
 /** The executable inside shell wrappers, rather than the shell's own path. */
 export function gitCommandUsesAbsoluteBinary(command: string): boolean { return /^(?:\/|[A-Za-z]:[\\/])/.test(commandWrite(command, 0).binary ?? '') }
-function shellWords(command: string): { tokens: string[]; complex: boolean } | null {
+function shellWords(command: string): { tokens: string[]; complex: boolean; own: (index: number) => number } | null {
   const tokens: string[] = []; let word = '', quote = '', escaped = false, complex = false, started = false
+  // Where a command ends, as a count of the words before it, and the runs of words that are a comment.
+  const ends: number[] = [], comments: (readonly [number, number])[] = []
+  let comment: number | null = null
   const flush = () => { if (started) tokens.push(word); word = ''; started = false }
-  for (const char of command) {
+  const chars = [...command]
+  for (let at = 0; at < chars.length; at++) {
+    const char = chars[at]!
     if (escaped) { word += char; started = true; escaped = false; continue }
     if (char === '\\' && quote !== "'") { escaped = true; started = true; continue }
     if (quote) { if (char === quote) quote = ''; else { word += char; if (quote === '"' && /[$`]/.test(char)) complex = true } continue }
     if (char === "'" || char === '"') { quote = char; started = true; continue }
-    if (/\s/.test(char)) { flush(); continue }
-    if (/[;&|<>$`()]/.test(char)) { complex = true; flush(); continue }
+    if (char === '#' && !started && comment === null) { comment = tokens.length; ends.push(comment) }
+    if (/\s/.test(char)) {
+      flush()
+      if (char === '\n') { if (comment !== null) comments.push([comment, tokens.length]); comment = null; ends.push(tokens.length) }
+      continue
+    }
+    if (/[;&|<>$`()]/.test(char)) {
+      complex = true; flush()
+      // `2>&1`, `&>` and `>|` redirect; they do not end a command.
+      if (/[;`()]/.test(char) || char === '|' && chars[at - 1] !== '>' || char === '&' && !/[<>]/.test(chars[at - 1] ?? '') && chars[at + 1] !== '>') ends.push(tokens.length)
+      continue
+    }
     word += char; started = true
   }
   flush()
-  return quote || escaped ? null : { tokens, complex }
+  if (comment !== null) comments.push([comment, tokens.length])
+  /** How many of the words after `index` belong to the command it is in; none for a word in a comment. */
+  const own = (index: number): number => comments.some(([from, to]) => index >= from && index < to) ? 0
+    : (ends.find(end => end > index) ?? tokens.length) - index - 1
+  return quote || escaped ? null : { tokens, complex, own }
 }
 function commandWrite(command: string, depth: number, alias?: GitAliasResolver): { write: GitWrite | null; binary?: string } {
   if (depth > 8) return { write: refuse('Too many shell wrappers.') }
@@ -190,7 +260,7 @@ function commandWrite(command: string, depth: number, alias?: GitAliasResolver):
   // compound invocations are refused, rather than silently passed through.
   if (['echo', 'printf', 'man'].includes(tokens[0] ?? '')) return { write: null }
   for (let i = 0; i < tokens.length; i++) {
-    const parsed = parseGitWrite(tokens[i]!, tokens.slice(i + 1), alias)
+    const parsed = parseGitWrite(tokens[i]!, tokens.slice(i + 1), alias, 0, words.own(i))
     if (!parsed) continue
     if (!complex && i === 0) return { write: parsed, binary: tokens[i] }
     // A compound is refused whole, but it keeps what its command was, so it is worded as that kind.

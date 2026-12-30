@@ -1,5 +1,6 @@
 import {
   contributionId,
+  DESK_TOOL_INSPECTION,
   scopeApplies,
   type CapabilityContribution,
   type ContextImage,
@@ -28,6 +29,8 @@ import { canonicalScopeQuery, canonicalWorkspaceScope } from './workspace-scope.
  */
 
 export type ToolExecutor = (args: unknown, scope: ScopeQuery) => Promise<ToolResult> | ToolResult
+
+export type DeskHookInvocation = HookInvocation & { readonly [DESK_TOOL_INSPECTION]?: boolean }
 
 export type HookHandler = (
   invocation: HookInvocation,

@@ -7,6 +7,7 @@ import { sessionKey, type Approval, type ApprovalOption, type RuntimeId, type Ru
 import { PaneProvider, StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { BOARD_TOOL_FRAME_OPTIONS } from '../preview/approval-fixture'
+import { settled } from '../test/press-layout'
 import { Approvals } from './Approvals'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -112,15 +113,15 @@ it("says what the agent wants to do with the board in plain words, with Allow on
   expect(container.textContent).toContain("Gemini CLI wants to use HarnessDesk's board to list the board's work items. HarnessDesk can't confirm which server is asking.")
   expect(container.textContent).not.toContain('list_intents')
   expect(container.textContent).not.toContain('you can choose')
-  // The agent's own order decides the shortcut numbers; the card draws refusal first and the plain yes last.
-  expect(labelsOf()).toEqual(['Reject', 'Allow all server tools for this session', 'Allow for this session', 'Allow once'])
-  expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual(['secondary', 'secondary', 'secondary', 'default'])
+  // The card draws refusal first and the plain yes last.
+  expect(labelsOf()).toEqual(['Reject', 'Deny with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow once'])
+  expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual(['secondary', 'secondary', 'secondary', 'secondary', 'default'])
   const tool = buttonsOf().find((button) => button.textContent?.includes('Allow for this session'))
   expect(tool?.title).toBe('Allows this tool for the rest of this session.')
   expect(buttonsOf().filter((button) => button === document.activeElement)).toHaveLength(0)
 })
 
-it('gives only the plain Allow action primary weight and numbers its shortcuts in the order drawn (#2388)', () => {
+it('gives only the plain Allow action primary weight and numbers the answers for this once in the order drawn (#2388)', () => {
   const request = {
     id: 'command-approval',
     sessionId: SESSION,
@@ -140,9 +141,9 @@ it('gives only the plain Allow action primary weight and numbers its shortcuts i
   expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual([
     'secondary', 'secondary', 'secondary', 'default',
   ])
-  // The reason action has no number key; the choices keep theirs.
+  // Neither the reason action nor the answer that lasts has a number key.
   expect(buttonsOf().map((button) => button.querySelector('[data-slot="keycap"]')?.textContent)).toEqual([
-    '1', undefined, '2', '3',
+    '1', undefined, undefined, '2',
   ])
   expect(buttonsOf().every((button) => (button.querySelector('[data-slot="keycap"]')?.getAttribute('aria-hidden') ?? 'true') === 'true')).toBe(true)
 })
@@ -157,6 +158,16 @@ it('shows complete permission details for every file and keeps the command verba
   expect(rows.map(row => row.getAttribute('title'))).toEqual(files)
   expect(rows.map(row => row.lastElementChild?.textContent)).toEqual(files)
   expect(container.querySelector('[data-slot="approval-code"]')?.textContent).toBe('git status')
+})
+
+it('opens a command too long to show at once', () => {
+  mount({ ...boardApproval('Edit src/a.ts', SESSION_SET), facts: [
+    { label: 'File', value: '/sample/work/src/a.ts' },
+    { label: 'Command', value: 'node tool.js \u2026', full: 'node tool.js --to the-end' },
+  ] })
+  const toggle = [...container.querySelectorAll('button')].find(button => button.textContent === 'Show the full value')!
+  act(() => toggle.click())
+  expect(container.querySelector('[data-slot="approval-code"]')?.textContent).toBe('node tool.js --to the-end')
 })
 
 it('keeps a server-wide grant under its own explicit label, so it never reads like the one-tool grant', () => {
@@ -177,14 +188,14 @@ it('says how to turn on a lasting grant when every grant on offer ends with the 
 it('does not say that when the agent offers a grant that outlives the session, and keeps that grant grey and labelled as the agent has it', () => {
   mount(boardApproval(BOARD_TITLE, PERMANENT_SET), geminiInfo)
   expect(container.textContent).not.toContain('To always allow')
-  expect(labelsOf()).toEqual(['Reject', 'Allow all server tools for this session', 'Allow for this session', 'Allow tool for all future sessions', 'Allow once'])
-  expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual(['secondary', 'secondary', 'secondary', 'secondary', 'default'])
+  expect(labelsOf()).toEqual(['Reject', 'Deny with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow tool for all future sessions', 'Allow once'])
+  expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual(['secondary', 'secondary', 'secondary', 'secondary', 'secondary', 'default'])
   expect(buttonsOf().find((button) => button.textContent?.includes('future sessions'))?.title).toBe('Saves approval for this tool in future sessions.')
 })
 
-it('with no grant on offer, shows only Allow once and Reject and says how to turn one on', () => {
+it('with no grant on offer, shows only Allow once and the two ways to refuse, and says how to turn one on', () => {
   mount(boardApproval(BOARD_TITLE, NO_GRANT_SET), geminiInfo)
-  expect(labelsOf()).toEqual(['Reject', 'Allow once'])
+  expect(labelsOf()).toEqual(['Reject', 'Deny with a reason…', 'Allow once'])
   expect(noteOf()?.textContent).toContain(GUIDANCE)
 })
 
@@ -429,7 +440,7 @@ it('leaves out a blank typed answer, so Send without typing is what it always wa
   expect(store.respondToApproval.mock.calls[0]![2]).not.toHaveProperty('text')
 })
 
-it('a digit, or Enter on a card of several questions, typed into the field is part of the answer, never a shortcut', () => {
+it('a digit, or Enter on a card of several questions, typed into the field is part of the answer, never a shortcut', async () => {
   const store = mount(typedQuestion(false))
   const field = fields()[1]!
   act(() => field.focus())
@@ -441,11 +452,13 @@ it('a digit, or Enter on a card of several questions, typed into the field is pa
     expect(press.defaultPrevented).toBe(false)
   }
   expect(store.respondToApproval).not.toHaveBeenCalled()
-  // Outside the field, the number still answers.
+  // Nor outside it: Send and Cancel are not a yes and a no.
+  act(() => field.blur())
+  await settled(1_100)
   act(() => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
   })
-  expect(store.respondToApproval).toHaveBeenCalledOnce()
+  expect(store.respondToApproval).not.toHaveBeenCalled()
 })
 
 const oneTyped = (): Approval => {
@@ -471,45 +484,17 @@ it('Enter in the field sends a card of one question, once something is typed', (
   })
 })
 
-it('Escape in a field with words in it only leaves the field; the next Escape dismisses', () => {
-  const store = mount(oneTyped())
+it.each([['overlay', 'jane/typed'], ['overlay', ''], ['docked', 'jane/typed'], ['docked', '']] as const)('Escape in the field leaves it for the card and answers nothing (%s, "%s")', async (placement, words) => {
+  const store = mount(oneTyped(), info, placement)
+  await settled()
   const field = fields()[0]!
   act(() => field.focus())
-  typeInto(field, 'jane/typed')
+  if (words) typeInto(field, words)
   expect(press(field, 'Escape').defaultPrevented).toBe(true)
-  expect(store.respondToApproval).not.toHaveBeenCalled()
-  expect(document.activeElement).not.toBe(field)
-  expect(field.value).toBe('jane/typed')
-  press(document.activeElement ?? document.body, 'Escape')
-  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
-})
-
-it('Escape in an empty field dismisses at once', () => {
-  const store = mount(oneTyped())
-  const field = fields()[0]!
-  act(() => field.focus())
-  press(field, 'Escape')
-  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
-})
-
-it('docked: Escape in a field with words in it leaves the field for the card; the next Escape dismisses', () => {
-  const store = mount(oneTyped(), info, 'docked')
-  const field = fields()[0]!
-  act(() => field.focus())
-  typeInto(field, 'jane/typed')
-  expect(press(field, 'Escape').defaultPrevented).toBe(true)
-  expect(store.respondToApproval).not.toHaveBeenCalled()
-  const card = document.querySelector<HTMLElement>('[data-slot="approval-card"]')!
+  const card = document.querySelector<HTMLElement>('[role="dialog"], [data-slot="approval-card"]')!
   expect(document.activeElement).toBe(card)
-  expect(field.value).toBe('jane/typed')
+  expect(field.value).toBe(words)
+  await settled()
   press(card, 'Escape')
-  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
-})
-
-it('docked: Escape in an empty field dismisses at once', () => {
-  const store = mount(oneTyped(), info, 'docked')
-  const field = fields()[0]!
-  act(() => field.focus())
-  press(field, 'Escape')
-  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
+  expect(store.respondToApproval).not.toHaveBeenCalled()
 })

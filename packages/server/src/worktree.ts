@@ -1,23 +1,34 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { lstat, mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { appendFile, copyFile, mkdir, mkdtemp } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
-import { repoKey, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
+import { repoKey, type GitWorktreeInventory, type HostParams, type HostResult, type PartlyInGit, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeCommit, type WorktreeMergeBack, type WorktreeMergeSeen, type WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { defaultStateDir } from './state.js'
 import { assertAbsolute } from './workspace.js'
 
 import { parsePorcelain } from './porcelain.js'
-import { HARDENED_GIT_CONFIG } from './git-hardening.js'
-import { automaticCheckout, readGit } from './git-read.js'
-import { commonDir } from './git-ops.js'
+import { branchHolds, dropBranch, heldWords, type BranchGrounds } from './branch-removal.js'
+import { gitCommandsOff, HARDENED_GIT_CONFIG } from './git-hardening.js'
+import { assertEditsLeaveRoom, assertIgnoredFilesPreserved } from './git-ignored.js'
+import { automaticCheckout, GitWarning, readCheckout, readGit, type CheckoutReader } from './git-read.js'
+import { commitsLeft, commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
-import { gitReason } from './git-reason.js'
-import { mergeBack, mergeState } from './merge-back.js'
-import { pathWithin, worktreePathKey } from './path-identity.js'
+import { gitReason, gitSaid } from './git-reason.js'
+import { mergeBack, mergeState, type ShownCommit } from './merge-back.js'
+import { pathWithin, samePath, worktreePathKey } from './path-identity.js'
+import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, realpath, realpathNativeSync, rm, rmdir, stat } from './plain-fs.js'
+import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, MARK, markIn, worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { finishAside, WorktreeStaysAway } from './worktree-gone.js'
+import { cutOffContents, shownAt, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeContents, type WorktreeLook } from './worktree-contents.js'
+import { worstFirst } from './worktree-output.js'
+import { prepareRemoval, WorktreeAsideError } from './worktree-removal.js'
+import { looseCommit, noteWritten, partlyInGit, saidCommits, shortCommit, unnamedCommits, branchHistories, type RefAt } from './worktree-written.js'
+
+export { samePath } from './path-identity.js'
 
 /**
  * Git worktrees, one per conversation that asks for one.
@@ -85,6 +96,25 @@ export class WorktreeDirtyError extends Error {
 }
 
 /**
+ * Git has these files, but not all that is in them, and calls them clean, so
+ * there is nothing to commit or stash. The code makes the window look again and
+ * ask with their names.
+ */
+export class WorktreePartlyInGitError extends Error {
+  readonly wireCode = 'worktreeChanged'
+  constructor(readonly files: readonly string[]) {
+    super(`Git has ${named(files)}, but not all that is in ${files.length === 1 ? 'it' : 'them'}, so nothing was deleted.`)
+    this.name = 'WorktreePartlyInGitError'
+  }
+}
+
+/** Asked again and not refused: nothing moved, and the question is read anew. */
+class NotAsShownError extends Error {
+  readonly wireCode = 'worktreeChanged'
+  constructor(message = 'The worktree changed, so nothing moved. Review it again before bringing it back.') { super(message) }
+}
+
+/**
  * How many ignored entries travel on the wire. The count beside them is the
  * whole truth; this is what a dialog can read without becoming a listing.
  */
@@ -108,9 +138,9 @@ const describeChanges = (changes: WorktreeChanges): string => {
  * that checkout can edit, so running hooks on an operation nobody asked for
  * would run agent-written code as the host.
  */
-const git = async (cwd: string, args: readonly string[]): Promise<string> => {
+const git = async (cwd: string, args: readonly string[], timeout = 30_000): Promise<string> => {
   const { stdout } = await readGit(cwd, args, {
-    timeout: 30_000,
+    timeout,
     maxBuffer: 8 * 1024 * 1024,
   })
   return stdout
@@ -122,9 +152,9 @@ const git = async (cwd: string, args: readonly string[]): Promise<string> => {
  * is how a repository sets itself up after a switch, and the person chose
  * this switch. Only the filesystem monitor is off, as it is for every read.
  */
-const personGit = async (cwd: string, args: readonly string[]): Promise<string> => {
+const personGit = async (cwd: string, args: readonly string[], timeout = 30_000): Promise<string> => {
   const { stdout } = await run('git', ['-C', cwd, '-c', 'core.fsmonitor=false', ...args], {
-    timeout: 30_000,
+    timeout,
     maxBuffer: 8 * 1024 * 1024,
   })
   return stdout
@@ -145,6 +175,94 @@ const canonical = async (path: string): Promise<string> => {
 
 /** Resolve aliases in a checkout's parent while keeping the worktree entry itself distinct. */
 export const worktreeEntryPath = async (path: string): Promise<string> => join(await canonical(dirname(path)), basename(path))
+
+/**
+ * Refuses a removal whose saved path is now a link. Following it would remove
+ * whichever checkout it leads to, which another conversation may be using.
+ * Only the last component counts: a link higher up (`/tmp` on macOS, a data
+ * folder that was moved) still leads to the same checkout. Synchronous, so it
+ * can run again with nothing between it and the removal; `target` is then the
+ * folder the path resolved to when the removal was checked.
+ */
+export const assertWorktreeInPlace = (path: string, target?: string): void => {
+  // `resolve` drops a trailing separator, which would make lstat follow the link.
+  const entry = resolve(path)
+  const found = lstatSync(entry, { throwIfNoEntry: false })
+  if (found?.isSymbolicLink() || (found && target !== undefined && !samePath(realpathNativeSync(entry), target))) {
+    throw new Error('This path no longer leads to the worktree’s own folder, so nothing was deleted. If a link stands there, delete the link and use Remove again in History’s worktree list.')
+  }
+  if (found) assertProjectInPlace(path)
+}
+
+/** Where the worktree at `path` says its project's Git folder is. Null without a worktree's `.git` file. */
+const projectGitOf = (path: string): string | null => {
+  const file = join(path, '.git')
+  try {
+    const entry = gitLink(file, readFileSync(file, 'utf8'))
+    return basename(dirname(entry)) === 'worktrees' ? dirname(dirname(entry)) : null
+  } catch { return null }
+}
+
+/**
+ * What is not there any more of the project the worktree at `path` belongs to: its folder `root`, or only the Git
+ * folder. Null while it is there, and while nobody can tell. No Git is run: it has nothing to say without its folder.
+ */
+export const goneProjectOf = (path: string, root: string): string | null => {
+  const gone = (at: string): boolean => {
+    try { return lstatSync(at, { throwIfNoEntry: false }) === undefined } catch { return false }
+  }
+  const git = projectGitOf(path)
+  return git && gone(git) ? gone(root) ? root : git : null
+}
+
+/** A worktree whose project's Git folder is gone from where it was: Git cannot read or remove it until the two are joined again. */
+const assertProjectInPlace = (path: string): void => {
+  const git = projectGitOf(path)
+  if (!git || existsSync(git)) return
+  throw new Error(`Nothing was deleted, because the project folder was moved or is gone; if it was moved, running git worktree repair ${JSON.stringify(path)} in it joins them again.`)
+}
+
+/** The conversations a worktree's mark names, or null when it has no mark. A mark that cannot be read throws. */
+export const worktreeMark = async (path: string): Promise<readonly string[] | null> => markIn((await worktreeEntryOf(path)).entry)
+
+/** Adds conversations to a worktree's mark. */
+export const markWorktree = async (path: string, names: readonly string[]): Promise<void> =>
+  appendFile(join((await worktreeEntryOf(path)).entry, MARK), names.map(name => `${name}\n`).join(''))
+
+/** Who asks for a worktree, for `assertOwnWorktree`. */
+export interface WorktreeClaim {
+  readonly root: string
+  /** The conversation, as a mark names it. Bring back asks by path, so for whichever are recorded there. */
+  readonly names: readonly string[]
+  /** Another conversation is recorded at the same path: without a mark, nothing says whose the worktree is. */
+  readonly contested?: boolean
+  /** The project's Git folder, when it was asked for already. */
+  readonly common?: string | null
+}
+
+/**
+ * Refuses unless the folder at `path` is the worktree of the conversation that
+ * asks. The folder and the repository's entry have to lead to each other, and
+ * the entry's mark has to name the conversation. A worktree with no mark (made
+ * before there were marks, or by the person) has to be the one Git named after
+ * this folder, with no other conversation recorded there. Asked for nobody, an
+ * empty mark counts by the same rule. `at` is where a removal has moved the
+ * folder: its path leads nowhere then, and its entry is already known.
+ */
+export const assertOwnWorktree = async (path: string, { root, names, contested, common }: WorktreeClaim, at?: Checkout): Promise<void> => {
+  const found = lstatSync(resolve(path), { throwIfNoEntry: false })
+  if (!found && !at) return // Nothing there to mistake for it. The caller says what it finds.
+  if (found && !found.isSymbolicLink()) assertProjectInPlace(path)
+  const own = async (): Promise<boolean> => {
+    const { folder, entry } = at ? { folder: resolve(path), entry: at.entry } : await worktreeEntryOf(path), mark = await markIn(entry)
+    if (!samePath(dirname(entry), join((common ?? await commonDir(root))!, 'worktrees'))) return false
+    if (mark?.length) return names.some(name => mark.includes(name))
+    if (mark && names.length) return false // Made for a conversation that has not signed it: not known to be this one.
+    return !contested && samePath(basename(entry), basename(folder))
+  }
+  if (await own().catch(() => false)) return
+  throw new Error('HarnessDesk cannot confirm that this folder is this conversation’s worktree, so nothing was deleted. To remove a worktree, use Remove in History’s worktree list.')
+}
 
 /** Where a repository's worktrees go: outside it, under HarnessDesk's own directory. */
 export const worktreeHome = async (repoRoot: string, stateDir: string): Promise<string> => {
@@ -297,7 +415,8 @@ export const slugify = (name: string): string => {
 
 /** The service, bound to the directory HarnessDesk keeps its worktrees under. */
 export class Worktrees {
-  constructor(private readonly stateDir: string = defaultStateDir()) {}
+  /** `made` hears of a new worktree before anything can start in it. */
+  constructor(private readonly stateDir: string = defaultStateDir(), private readonly made: (tree: Worktree) => void = () => {}) {}
 
   list(repoRoot: string): Promise<Worktree[]> {
     return list(repoRoot, this.stateDir)
@@ -338,31 +457,31 @@ export class Worktrees {
   }
 
   create(repoRoot: string, options: { readonly name: string; readonly base?: string; readonly fromDefault?: boolean; readonly beforeAdd?: () => void }): Promise<Worktree> {
-    return create(repoRoot, { ...options, stateDir: this.stateDir })
+    return create(repoRoot, { ...options, stateDir: this.stateDir }).then(tree => { this.made(tree); return tree })
   }
 
-  changes(path: string): Promise<WorktreeChanges> {
-    return changes(path)
+  changes(path: string, held?: GitWorktreeInventory, options?: AskOptions): Promise<WorktreeChanges> {
+    return changes(path, held, options)
   }
 
   startingPoint(repoRoot: string, options: { readonly base?: string; readonly fromDefault?: boolean }): Promise<{ readonly name: string; readonly sha: string } | null> {
     return startingPoint(repoRoot, options)
   }
 
-  remove(path: string, options: { readonly force?: boolean; readonly assertUnused?: (target: string) => void } = {}): Promise<{ readonly branch: string | null }> {
-    return remove(path, { ...options, stateDir: this.stateDir })
+  remove(path: string, options: { readonly force?: boolean; readonly assertUnused?: (target: string) => void; readonly reviewedInventory?: (at: Checkout) => Promise<GitWorktreeInventory>; readonly partlyInGit?: string } = {}): Promise<{ readonly branch: string | null }> {
+    return remove(path, { ...options, manual: true, stateDir: this.stateDir }).then(({ branch }) => ({ branch }))
   }
 
-  bringHome(path: string): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> {
-    return bringHome(path, { stateDir: this.stateDir })
+  bringHome(path: string, names: readonly string[] = [], assertUnused?: (target: string) => void, { partlyInGit, expect }: Pick<BringHomeOptions, 'partlyInGit' | 'expect'> = {}): Promise<HostResult<'worktree/bringHome'>> {
+    return bringHome(path, { stateDir: this.stateDir, names, ...(assertUnused ? { assertUnused } : {}), ...(partlyInGit === undefined ? {} : { partlyInGit }), ...(expect === undefined ? {} : { expect }) })
   }
 
   mergeState(path: string): Promise<WorktreeMergeState> {
     return mergeState(path, { stateDir: this.stateDir })
   }
 
-  mergeBack(path: string, base?: string): Promise<WorktreeMergeBack> {
-    return mergeBack(path, { stateDir: this.stateDir, ...(base === undefined ? {} : { base }) })
+  mergeBack(path: string, base?: string, commit?: ShownCommit, seen?: WorktreeMergeSeen): Promise<WorktreeMergeBack> {
+    return mergeBack(path, { stateDir: this.stateDir, ...(base === undefined ? {} : { base }), ...(commit ? { commit } : {}), ...(seen ? { seen } : {}) })
   }
 }
 
@@ -384,38 +503,113 @@ export const isManagedWorktree = (worktreePath: string, home: string): boolean =
     : normPath.startsWith(prefix)
 }
 
-/** Canonical POSIX paths are exact; only Windows folds separators and casing. */
-export const samePath = (a: string, b: string): boolean => worktreePathKey(a) === worktreePathKey(b)
+/** One `worktree list --porcelain -z` record, before it is enriched. */
+interface ListedWorktree {
+  path: string
+  head: string | null
+  branch: string | null
+  bare: boolean
+  detached: boolean
+  locked: { reason: string } | null
+  prunable: { reason: string } | null
+}
 
-export const parseWorktreeList = (porcelain: string, home: string, nul = false): Worktree[] => {
-  const worktrees: Worktree[] = []
-  let current: { path?: string; head?: string; branch?: string | null; detached?: boolean } = {}
-  const flush = (): void => {
-    if (!current.path) return
-    worktrees.push({
-      path: current.path,
-      branch: current.branch ?? null,
-      head: current.head ?? null,
-      // The first entry, which is git's own definition of the main worktree —
-      // not a path comparison against `main`. For a submodule the listing
-      // names that submodule's git directory while `main` is the folder it is
-      // checked out at, and the two would never meet.
-      isMain: worktrees.length === 0,
-      managed: isManagedWorktree(current.path, home),
-    })
-    current = {}
+/**
+ * Parses `worktree list --porcelain -z`. NUL-separated because a checkout's
+ * path may contain a newline, and an empty field is the record boundary.
+ */
+const parseGitWorktreeList = (out: string, nul: boolean): ListedWorktree[] => {
+  const records: ListedWorktree[] = []
+  let current: ListedWorktree | null = null
+  for (const raw of out.split(nul ? '\0' : '\n')) {
+    const field = nul ? raw : raw.replace(/\r$/, '')
+    if (field.length === 0) {
+      if (current) records.push(current)
+      current = null
+      continue
+    }
+    if (field.startsWith('worktree ')) {
+      if (current) records.push(current)
+      current = {
+        path: field.slice('worktree '.length),
+        head: null,
+        branch: null,
+        bare: false,
+        detached: false,
+        locked: null,
+        prunable: null,
+      }
+      continue
+    }
+    if (!current) continue
+    if (field.startsWith('HEAD ')) current.head = field.slice('HEAD '.length)
+    else if (field.startsWith('branch ')) current.branch = field.slice('branch '.length).replace(/^refs\/heads\//, '')
+    else if (field === 'detached') current.detached = true
+    else if (field === 'bare') current.bare = true
+    // `locked` and `prunable` carry a reason when git has one, and stand
+    // alone when it does not — a hand-locked worktree usually has none.
+    else if (field === 'locked') current.locked = { reason: '' }
+    else if (field.startsWith('locked ')) current.locked = { reason: field.slice('locked '.length) }
+    else if (field === 'prunable') current.prunable = { reason: '' }
+    else if (field.startsWith('prunable ')) current.prunable = { reason: field.slice('prunable '.length) }
   }
-  for (const rawLine of porcelain.split(nul ? '\0' : '\n')) {
-    const line = nul ? rawLine : rawLine.replace(/\r$/, '')
-    if (line.startsWith('worktree ')) {
-      flush()
-      current = { path: line.slice('worktree '.length) }
-    } else if (line.startsWith('HEAD ')) current.head = line.slice('HEAD '.length)
-    else if (line.startsWith('branch ')) current.branch = line.slice('branch '.length).replace(/^refs\/heads\//, '')
-    else if (line === 'detached') current.branch = null
-  }
-  flush()
-  return worktrees
+  if (current) records.push(current)
+  return records
+}
+
+export const readGitWorktreeList = async (root: string): Promise<ListedWorktree[]> =>
+  parseGitWorktreeList(await git(root, ['worktree', 'list', '--porcelain', '-z']), true)
+
+export const parseWorktreeList = (porcelain: string, home: string, nul = false): Worktree[] =>
+  parseGitWorktreeList(porcelain, nul).map(({ path, branch, head }, index) => ({
+    path, branch, head,
+    // Git lists the main checkout first, even when it names a submodule's git directory.
+    isMain: index === 0,
+    managed: isManagedWorktree(path, home),
+  }))
+
+const detachedHead = (entry: Pick<Worktree, 'branch' | 'head'>): string[] =>
+  entry.branch === null && entry.head && !/^0+$/.test(entry.head) ? [entry.head] : []
+
+/** Test and Flow checkout paths are generated with a commit prefix and a random suffix. */
+const TEMPORARY_CHECKOUT = /^(?:test|check|flow-check)-[0-9a-f]{12}-[0-9a-f]{8}$/
+
+/** One revision walk for every detached HEAD under consideration. */
+export const unretainedWorktreeHeads = async (
+  root: string,
+  candidates: readonly ListedWorktree[],
+  remaining: readonly ListedWorktree[],
+  stateDir: string,
+): Promise<Set<string>> => {
+  const candidatesByHead = new Set(candidates.flatMap(detachedHead))
+  if (candidatesByHead.size === 0) return new Set()
+
+  const managedRoot = await canonical(join(stateDir, 'worktrees'))
+  const heads = (await Promise.all(remaining.map(async entry => {
+    const [head] = detachedHead(entry)
+    if (!head || entry.prunable) return undefined
+    if (samePath(dirname(dirname(entry.path)), managedRoot) && TEMPORARY_CHECKOUT.test(basename(entry.path))) {
+      return undefined
+    }
+    // A locked record can be absent without Git showing it as prunable.
+    return await stat(entry.path).then(info => info.isDirectory(), () => false) ? head : undefined
+  }))).filter((head): head is string => head !== undefined)
+  const lost = await git(root, [
+    '--no-replace-objects', 'rev-list', ...(candidatesByHead.size === 1 ? ['--max-count=1'] : []),
+    ...candidatesByHead, '--not', '--branches', '--tags', '--remotes', ...new Set(heads), '--',
+  ])
+  return new Set(lost.split('\n').filter(head => candidatesByHead.has(head)))
+}
+
+export const worktreeRemovalBlock = async (root: string, target: string, stateDir: string): Promise<string | undefined> => {
+  const entries = await readGitWorktreeList(root)
+  const paths = entries.some(entry => samePath(entry.path, target))
+    ? entries.map(entry => entry.path)
+    : await Promise.all(entries.map(entry => canonical(entry.path)))
+  const entry = entries[paths.findIndex(path => samePath(path, target))]
+  if (!entry) throw new Error('The checkout changed. Review it again before removing it.')
+  const lost = await unretainedWorktreeHeads(root, [entry], entries.filter(other => other !== entry), stateDir)
+  return lost.size > 0 ? `Create a branch at ${entry.head!.slice(0, 12)} to keep this worktree’s commits before removing it.` : undefined
 }
 
 export const list = async (repoRoot: string, stateDir: string): Promise<Worktree[]> => {
@@ -509,10 +703,10 @@ const namingInTurn = <T>(main: string, work: () => Promise<T>): Promise<T> => {
 }
 
 /** git's own reason a worktree could not be made, without the command around it. A refusal of ours is said as it is. */
-const notMade = (error: unknown): unknown => {
+export const notMade = (error: unknown): unknown => {
   if (!(error instanceof Error) || !error.message.startsWith('Command failed')) return error
   const { killed, code } = error as { killed?: boolean; code?: unknown }
-  const why = killed && code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'git took too long.' : gitReason(error)
+  const why = killed && code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'git took too long. Try again when the disk is less busy.' : gitReason(error)
   return new Error(`Could not make the worktree: ${why.startsWith('Command failed') ? 'git did not say why.' : why}`, { cause: error })
 }
 
@@ -531,7 +725,18 @@ export const create = async (
   await mkdir(home, { recursive: true })
 
   const base = await chooseBase(main, options)
-  const target = await automaticCheckout(main, base ?? 'HEAD').catch((error: unknown) => { throw notMade(error) })
+  const target = await automaticCheckout(main, base, { commands: true }).catch(async (error: unknown) => {
+    const branchLike = options.base && base !== 'HEAD' && !/^[0-9a-f]{4,64}$/i.test(base)
+    if (branchLike && gitReason(error) === 'Needed a single revision') {
+      const validName = await git(main, ['check-ref-format', `refs/heads/${base}`]).then(() => true, () => false)
+      const missing = validName && await git(main, ['rev-parse', '--verify', '--quiet', '--end-of-options', base])
+        .then(() => false, (failure: unknown) => (failure as { code?: number }).code === 1)
+      if (missing) {
+        throw new Error(`Could not make the worktree: The branch "${base}" no longer exists.`, { cause: error })
+      }
+    }
+    throw notMade(error)
+  })
   const upstream = await remoteTrackingBase(main, base ?? 'HEAD')
   const { path, branch } = await namingInTurn(main, async () => {
     // Taken names are every local branch, not just the ones a worktree has
@@ -557,6 +762,7 @@ export const create = async (
     }
     const path = join(home, slug)
     const branch = `${SESSION_BRANCH_PREFIX}${slug}`
+    await readyToAdd(main)
     options.beforeAdd?.()
     // The branch first, by a write that refuses an existing one: what this start may take away again is only
     // the branch it made, never one another program made under the same name a moment before.
@@ -582,10 +788,14 @@ export const create = async (
   if (from) await git(main, ['config', `branch.${branch}.${START_BRANCH_KEY}`, from]).catch(() => undefined)
   const admin = await createdWorktreeAdmin(main, path)
   try {
+    await markWorktree(path, [])
     // Conditional includes can select different attributes in the new worktree.
-    await automaticCheckout(path, target.at, { materialize: true, timeout: CHECKOUT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 })
+    await automaticCheckout(path, target.at, { materialize: true, commands: true, timeout: CHECKOUT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 })
+    await noteWritten(path)
   } catch (error) {
-    await discardCreatedWorktree(main, path, admin).catch(() => undefined)
+    const gone = await discardHalfMade(main, path, { admin }).then(() => true, () => false)
+    // With something else in it the folder stays, and its branch with it.
+    if (!gone) throw notMade(error)
     // Only the branch made above, and only while it still names our starting
     // commit. A cleanup failure must not replace the refusal that caused it.
     await git(main, ['update-ref', '-d', `refs/heads/${branch}`, target.at]).catch(() => undefined)
@@ -597,6 +807,12 @@ export const create = async (
     throw notMade(error)
   }
   return { path, branch, head: (await git(path, ['rev-parse', 'HEAD'])).trim(), isMain: false, managed: true }
+}
+
+/** To be asked before Git names the record of a new worktree: the names that stay taken are. */
+export const readyToAdd = async (main: string): Promise<void> => {
+  const common = await commonDir(main).catch(() => null)
+  if (common) await finishAside(common)
 }
 
 /** Where a managed worktree's branch records the branch it was cut from, beside its upstream. */
@@ -662,26 +878,34 @@ const createdWorktreeAdmin = async (main: string, path: string): Promise<string 
 }
 
 /**
- * Undoes the worktree this call made, and only it. `worktree prune --expire
- * now` would also drop the registration and metadata — the staged index — of
- * every unrelated worktree whose folder is missing at that moment, such as a
- * checkout on a volume that is not mounted. `worktree remove --force` names
- * this one; where git will not remove it, deleting the entry's own
- * administrative folder is what prune would have done to it alone.
+ * Takes away what a checkout of ours that was cut off left at `target`, and
+ * only it: `worktree prune` would also drop every worktree whose folder is
+ * missing at that moment, such as one on a volume that is not mounted. It goes
+ * the way every worktree goes, and only when it is proved to hold nothing but
+ * what the checkout wrote. Anything else stays: a program that knew the path
+ * may have made the folder again. `admin` is the entry this call made, for when
+ * the folder is gone already; `detachedAt` its commit, when it has no branch.
  */
-const discardCreatedWorktree = async (main: string, path: string, admin: string | null): Promise<void> => {
-  await git(main, ['worktree', 'remove', '--force', path]).catch(() => undefined)
-  await rm(path, { recursive: true, force: true })
-  if (admin) await rm(admin, { recursive: true, force: true })
+const discardHalfMade = async (main: string, target: string, made: { readonly admin?: string | null; readonly detachedAt?: string } = {}): Promise<void> => {
+  if (!await lstat(target).then(() => true, () => false)) {
+    if (made.admin) await rm(made.admin, { recursive: true, force: true })
+    return
+  }
+  if (!await worktreeEntryOf(target).then(() => true, () => false)) {
+    // No worktree of this repository. Only an empty folder can be what Git left.
+    await rmdir(target)
+    return
+  }
+  await (await prepareRemoval(main, target, true))(async at => {
+    const contents = await cutOffContents(at, made.detachedAt)
+    if (contents.holds !== 'output') throw new WorktreeHeldError(contents)
+  })
 }
 
 type CheckoutGitRunner = (
   command: string, args: readonly string[],
   options: { readonly timeout: number; readonly maxBuffer: number; readonly signal?: AbortSignal },
 ) => Promise<{ readonly stdout: string }>
-
-/** A tree write has its own bound; ordinary Git reads keep their 30 s limit. */
-const CHECKOUT_TIMEOUT_MS = 3 * 60_000
 
 /** Resolve in the selected folder, which may itself be a linked checkout. */
 export const testCommitOf = async (cwd: string, ref = 'HEAD') => {
@@ -701,16 +925,16 @@ const checkoutGit: CheckoutGitRunner = async (command, args, options) => {
   try { return await pending } finally { await closed }
 }
 
+const runCheckLock = (path: string, at: string): string => `HarnessDesk run_check ${at} ${JSON.stringify(worktreePathKey(path))}`
+
 /**
  * A detached checkout of the repository at commit `at`, under HarnessDesk's
- * own worktree folder, cut with the hardened floor — no hook the repository
- * configures runs — for one run of a declared check a Seat asked for
- * (`run_check`, #1082). No branch is made; `remove` with `force` takes it
- * away after.
+ * own worktree folder, cut with the hardened floor. Disposable `run_check`
+ * checkouts are identified in Git's registration as part of `worktree add`.
  */
 export const createDetached = async (
   repoPath: string,
-  options: { readonly name: string; readonly at: string; readonly stateDir: string; readonly restorePath?: string; readonly timeoutMs?: number; readonly signal?: AbortSignal },
+  options: { readonly name: string; readonly at: string; readonly stateDir: string; readonly restorePath?: string; readonly timeoutMs?: number; readonly signal?: AbortSignal; readonly runCheck?: boolean },
   execute: CheckoutGitRunner = checkoutGit,
 ): Promise<string> => {
   if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(options.at)) throw new Error(`${options.at} is not a full commit id.`)
@@ -729,18 +953,24 @@ export const createDetached = async (
     const target = await automaticCheckout(main, options.at, { signal: options.signal })
     existed = await stat(path).then(() => true, () => false)
     if (existed) throw new Error('The worktree path is occupied.')
-    await execute('git', ['-C', main, ...target.config, 'worktree', 'add', '--quiet', '--no-checkout', '--detach', path, target.at], {
+    await readyToAdd(main)
+    const lock = options.runCheck ? ['--lock', '--reason', runCheckLock(path, target.at)] : []
+    await execute('git', ['-C', main, ...target.config, ...await gitCommandsOff(main), 'worktree', 'add', '--quiet', '--no-checkout', '--detach', ...lock, path, target.at], {
       timeout, maxBuffer: 8 * 1024 * 1024, ...(options.signal ? { signal: options.signal } : {}),
     })
     added = true
     admin = await createdWorktreeAdmin(main, path)
+    await markWorktree(path, [])
     await automaticCheckout(path, target.at, {
       materialize: true, timeout, maxBuffer: 8 * 1024 * 1024, ...(options.signal ? { signal: options.signal } : {}),
     })
+    await noteWritten(path)
   } catch (error) {
     // The child has exited. Cleanup must run even when the caller's signal
     // is aborted, and even when add left too little metadata for remove.
-    if (added || !existed) await discardCreatedWorktree(main, path, admin).catch(() => undefined)
+    if (options.runCheck) {
+      if (!existed) await removeRunCheckCheckout(path, options.stateDir).catch(() => undefined)
+    } else if (added || !existed) await discardHalfMade(main, path, { admin, detachedAt: options.at }).catch(() => undefined)
     if (options.signal?.aborted) throw new Error('Cutting the checkout was stopped.', { cause: error })
     const failure = error as { killed?: boolean; code?: string }
     if (failure?.killed && failure.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
@@ -752,61 +982,65 @@ export const createDetached = async (
   return path
 }
 
-/** A `run_check` checkout's folder name: `createDetached`'s, for `check-<sha12>`. */
+/** Remove a disposable checkout while both sides of its Git registration still agree. */
+export const removeRunCheckCheckout = async (path: string, stateDir: string): Promise<boolean> => {
+  if (!await lstat(path).then(info => info.isDirectory(), () => false)) return false
+  const checkout = await shellCheckoutIdentity(path)
+  if (!checkout || !samePath(checkout.checkoutRoot, path) ||
+      !samePath(dirname(checkout.gitDir), join(checkout.gitCommonDir, 'worktrees'))) return false
+  const backlink = (await readFile(join(checkout.gitDir, 'gitdir'), 'utf8').catch(() => '')).replace(/\n$/, '')
+  if (!backlink || !samePath(resolve(checkout.gitDir, backlink), join(path, '.git'))) return false
+
+  const main = await mainCheckoutOf(path, checkout.gitCommonDir)
+  if (!main || !samePath(await worktreeHomePath(main, stateDir), dirname(path))) return false
+  const repositoryGit = (args: readonly string[]) => readGit(main, ['--git-dir', checkout.gitCommonDir, ...args], {
+    env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
+  })
+  const { stdout } = await repositoryGit(['worktree', 'list', '--porcelain', '-z'])
+  const fields = stdout.split('\0\0').slice(1).map(record => record.split('\0')).find(([first]) =>
+    first?.startsWith('worktree ') && samePath(first.slice('worktree '.length), path))
+  const head = fields?.find(field => field.startsWith('HEAD '))?.slice('HEAD '.length)
+  if (!head || !fields?.includes('detached') || !fields.includes(`locked ${runCheckLock(path, head)}`)) return false
+
+  // Made for one check, and signed so in Git's entry: what the check left in it is nobody's work.
+  await (await prepareRemoval(main, path, true))(async () => {})
+  return true
+}
+
+/** A `run_check` checkout's folder name narrows the startup scan. */
 const CHECK_FOLDER = /^check-[0-9a-f]{12}-[0-9a-f]{8}$/
 
 /**
- * The `run_check` checkouts a crash left behind (#1082): every `check-…`
- * folder in HarnessDesk's own worktree folder, removed with hardened git —
- * `worktree remove --force`, then `prune` — and the folder itself taken away
- * if git would not. Nothing else there is touched. Answers what it removed.
+ * Recover disposable `run_check` checkouts left behind by a crash (#1082).
+ * Older checkouts share this directory with conversations and have no
+ * ownership record. Leave them for the person to identify.
  */
 export const removeCheckoutsLeftBehind = async (stateDir: string): Promise<string[]> => {
-  const root = join(stateDir, 'worktrees')
+  const root = await canonical(join(stateDir, 'worktrees'))
   const removed: string[] = []
-  let homes: string[]
-  try {
-    homes = await readdir(root)
-  } catch {
-    return removed
-  }
+  const homes = await readdir(root, { withFileTypes: true }).catch(() => [])
   for (const home of homes) {
-    let entries: string[]
-    try {
-      entries = await readdir(join(root, home))
-    } catch {
-      continue
-    }
-    for (const entry of entries.filter((name) => CHECK_FOLDER.test(name))) {
-      const path = join(root, home, entry)
-      let common: string | null = null
-      try {
-        common = (await git(path, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim() || null
-      } catch {
-        common = null
-      }
-      if (common) {
-        await run('git', ['--git-dir', common, ...HARDENED_GIT_CONFIG, 'worktree', 'remove', '--force', path], { timeout: 30_000 }).catch(() => undefined)
-      }
-      await rm(path, { recursive: true, force: true })
-      if (common) await run('git', ['--git-dir', common, ...HARDENED_GIT_CONFIG, 'worktree', 'prune'], { timeout: 30_000 }).catch(() => undefined)
-      removed.push(path)
+    if (!home.isDirectory()) continue
+    const folder = join(root, home.name)
+    const entries = await readdir(folder).catch(() => [])
+    for (const entry of entries.filter(name => CHECK_FOLDER.test(name))) {
+      const path = join(folder, entry)
+      if (await removeRunCheckCheckout(path, stateDir).catch(() => false)) removed.push(path)
     }
   }
   return removed
 }
 
+/** `toAsk`: a person is asked before the folder goes, so what can be made again is told from what is only there. */
+export interface AskOptions { readonly toAsk?: boolean; readonly deadlineMs?: number }
+/** So long such a question waits to hear it. */
+const ASK_DEADLINE_MS = 2_000
+
 /** What would be lost if this worktree were removed right now. */
-export const changes = async (path: string): Promise<WorktreeChanges> => {
-  const porcelain = await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-  const files: string[] = []
-  let modified = 0
-  let untracked = 0
-  for (const entry of parsePorcelain(porcelain)) {
-    files.push(entry.path)
-    if (entry.index === '?' && entry.worktree === '?') untracked += 1
-    else modified += 1
-  }
+export const changes = async (path: string, held?: GitWorktreeInventory, options: AskOptions = {}): Promise<WorktreeChanges> => {
+  const look = options.toAsk ? worktreeContents(path, { toShow: true, glance: true, deadlineMs: options.deadlineMs ?? ASK_DEADLINE_MS }).catch(() => undefined) : undefined
+  const entries = held?.changes ?? parsePorcelain(await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all']))
+    .map(entry => ({ path: entry.path, status: `${entry.index}${entry.worktree}` }))
   // Commits on this branch that no other ref contains would vanish with the
   // branch — and the branch is kept, so they are reported, not counted as a
   // reason to refuse. Upstream is the usual other ref; main is the fallback.
@@ -832,14 +1066,66 @@ export const changes = async (path: string): Promise<WorktreeChanges> => {
      emptied silently. That `.env` was never in git, so nothing can put it
      back — which makes naming it the whole fix (#209). Read with directories
      collapsed, so `node_modules/` is one entry rather than thirty thousand. */
-  const ignored = await ignoredIn(path)
+  const ignored = held?.ignored ?? await ignoredIn(path)
+  // By the check that a removal refuses by. The main checkout has no entry of its own, and never goes.
+  const at = options.toAsk ? await worktreeEntryOf(path).catch(() => null) : null, partly = at && await partlyInGitAt(at)
+  return { ...summarizeChanges(entries, ignored, held?.ignoredCount ?? ignored.length, unpushedCommits, await look), ...(partly ? { partlyInGit: partly } : {}) }
+}
+
+export const withCommits = (pending: WorktreeChanges, history: CommitsOnlyThere): WorktreeChanges =>
+  ({ ...pending, ...commitsSaid(history), ...(history.unread ? { commitsUnread: history.unread } : {}) })
+
+/** The same with the commits that go with the folder, for the questions before a removal. */
+export const changesWithCommits = async (path: string, held?: GitWorktreeInventory, options?: AskOptions): Promise<WorktreeChanges> => {
+  const [pending, history] = await Promise.all([changes(path, held, options), commitsOnlyAt(await worktreeEntryOf(path))])
+  return withCommits(pending, history)
+}
+
+/** `partlyInGit`, for one question. */
+export const partlyInGitAt = (at: Checkout): Promise<PartlyInGit | null> =>
+  readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, git => partlyInGit(git, read => read()))
+
+/** `looseCommit`, for one question. */
+export const looseCommitAt = (at: Checkout): Promise<WorktreeCommit | null> =>
+  readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, git => looseCommit(git, read => read()))
+
+/** `commits` are the newest, each with its first line, and `ids` are all of them. */
+interface CommitsOnlyThere { readonly commits: readonly string[]; readonly ids: readonly string[]; readonly unread?: string }
+/** The way a question has them. */
+export const commitsSaid = ({ commits, ids }: CommitsOnlyThere): Pick<WorktreeChanges, 'commits' | 'commitCount'> =>
+  ({ ...(commits.length ? { commits } : {}), ...(ids.length > commits.length ? { commitCount: ids.length } : {}) })
+
+/** The commits only the worktree names; or why that cannot be told, as the end of "because …". */
+export const commitsOnlyAt = async (at: Checkout): Promise<CommitsOnlyThere> => {
+  try {
+    return await readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, async view => {
+      const ids = await unnamedCommits(view, read => read())
+      return { ids, commits: (await saidCommits(view, ids)).map(({ id, says }) => `${id} ${says}`.trim()) }
+    })
+  } catch (error) {
+    if (error instanceof HistoryUnread) return { commits: [], ids: [], unread: error.reason }
+    throw error
+  }
+}
+
+const summarizeChanges = (
+  entries: GitWorktreeInventory['changes'], ignored: readonly string[], ignoredCount: number, unpushedCommits = 0, contents?: WorktreeContents,
+): WorktreeChanges => {
+  const untracked = entries.filter(entry => entry.status === '??').length
+  const known = contents && contents.holds !== 'unknown' ? contents : null, output = new Set(known?.output)
+  // The list is cut below, so what is only there comes before what is made again.
+  const only = known ? worstFirst([], ignored.filter(entry => !output.has(entry))) : ignored, rebuildable = known ? ignored.filter(entry => output.has(entry)) : []
+  const shown = [...only, ...rebuildable].slice(0, SHOWN_IGNORED), folders = ignored.filter(entry => entry.endsWith('/'))
+  const inside = known?.own.filter(path => folders.some(folder => path !== folder && path.startsWith(folder))) ?? []
   return {
-    modified,
+    modified: entries.length - untracked,
     untracked,
     unpushedCommits,
-    files,
-    ignored: ignored.slice(0, SHOWN_IGNORED),
-    ignoredCount: ignored.length,
+    files: entries.map(entry => entry.path),
+    ignored: shown,
+    ignoredCount,
+    ...(known ? { rebuildable: shown.filter(entry => output.has(entry)), rebuildableCount: rebuildable.length } : {}),
+    ...(inside.length ? { ownInside: worstFirst([], inside).slice(0, SHOWN_IGNORED), ownInsideCount: inside.length } : {}),
   }
 }
 
@@ -931,46 +1217,173 @@ export const confineToOpenRepository = async (path: string, roots: readonly stri
   if ((await openRepositoryRoot(path, roots)) === null) throw new Error(`${path} is not a git worktree.`)
 }
 
-/**
- * Removes a worktree. Refuses, with the list of what would be lost, unless
- * `force` is set. The branch stays. Only worktrees HarnessDesk created are
- * removable from here: the person's own checkouts are not this app's to
- * delete, force or no force.
- */
-export const remove = async (
-  path: string,
-  options: { readonly force?: boolean; readonly keepIgnored?: boolean; readonly keepDetached?: boolean; readonly testHash?: string;
-    readonly expectedInventory?: string; readonly assertUnused?: (target: string) => void; readonly stateDir: string },
-): Promise<{ readonly branch: string | null }> => {
-  const main = await repositoryRoot(path)
+interface RemoveOptions {
+  readonly force?: boolean
+  /** With `manual`: the `id` of the files Git has only in part that the person said may go. `force` does not cover them. */
+  readonly partlyInGit?: string
+  /** For a removal nobody confirms: refuses unless the folder holds only packages and build output, looked at last. */
+  readonly onlyOutput?: boolean
+  readonly keepDetached?: boolean
+  /**
+   * With `keepDetached`: one on no branch may go all the same while a branch or
+   * a tag has its commit. Hears which, at the start and at the end of the last
+   * look, and refuses by throwing when the person was told of another.
+   */
+  readonly assertCommit?: (commit: WorktreeCommit) => void
+  /** The branch is deleted next, if it is merged. Then its history of commits goes as well, and counts with what the folder holds. */
+  readonly dropsMerged?: boolean
+  /** The branch is deleted next, merged or not: a commit no other branch has counts, the one it is at included. */
+  readonly dropsBranch?: boolean
+  /** Hears which branch and commit it is on, and refuses by throwing. The last look holds it to these. */
+  readonly assertEntry?: (entry: Worktree) => void
+  readonly testHash?: string
+  readonly manual?: boolean
+  /** Whose worktree it has to be, checked first and again at the end of the last look. */
+  readonly ownedBy?: WorktreeClaim
+  readonly assertUnused?: (target: string) => void
+  /** Reads what the folder holds and refuses unless it is what the person was shown. */
+  readonly reviewedInventory?: (at: Checkout) => Promise<GitWorktreeInventory>
+  /**
+   * The same for a kept worktree, whose review holds its branch and commit as
+   * well. Somebody has looked at what goes, so it is asked once, as the last
+   * look, and not before the folder is moved aside too. With `onlyOutput` it
+   * is handed what that look read.
+   */
+  readonly verifyRemoval?: (entry: Worktree, at: Checkout, look?: WorktreeLook) => Promise<void>
+  readonly stateDir: string
+}
+
+export interface RemovedWorktree {
+  readonly branch: string | null
+  /** With `onlyOutput`: packages or build output went with it, which bringing it back does not make again. */
+  readonly packages: boolean
+}
+
+/** Removes a managed worktree, keeping its branch and requiring force to discard uncommitted work. */
+export const remove = async (path: string, asked: RemoveOptions): Promise<RemovedWorktree> => {
+  // The project's own Git folder is the same at every question about whose this is.
+  const options = asked.ownedBy ? { ...asked, ownedBy: { ...asked.ownedBy, common: await commonDir(asked.ownedBy.root) } } : asked
+  if (options.ownedBy) await assertOwnWorktree(path, options.ownedBy)
+  // Git's entry for a folder just proved to be a conversation's own is the project's, so which project it belongs to is known.
+  const main = options.ownedBy?.common && existsSync(path) ? options.ownedBy.root : await repositoryRoot(path)
   if (!main) throw new Error(`${path} is not a git worktree.`)
+  // Manual removals share the main checkout's queue: two removals must not
+  // each rely on the other checkout to keep the same detached commit.
+  return options.manual
+    ? withGitMutation(main, () => removeInRepository(main, path, options))
+    : removeInRepository(main, path, options)
+}
+
+const removeInRepository = async (main: string, path: string, options: RemoveOptions): Promise<RemovedWorktree> => {
   const target = await canonical(path)
-  const entry = (await list(main, options.stateDir)).find((candidate) => samePath(candidate.path, target))
+  const trees = await list(main, options.stateDir), entry = trees.find((candidate) => samePath(candidate.path, target))
   if (!entry) throw new Error(`${path} is not a worktree of ${main}.`)
   if (entry.isMain) throw new Error(`${path} is the main checkout and cannot be removed.`)
   if (!entry.managed) {
     throw new Error(`${path} was not created by HarnessDesk; remove it with git worktree remove yourself.`)
   }
+  options.assertEntry?.(entry)
   // With no branch retaining HEAD, even a clean checkout may be the only
   // reference to committed work. Cleanup and confirmed Discard both keep it.
   if (options.testHash && (entry.branch !== null || entry.head !== options.testHash)) throw new Error('The tested checkout changed.')
-  if (options.keepDetached && !options.testHash && !entry.branch) throw new Error('The detached worktree has no branch retaining its commits. Create or check out a branch at its current commit before discarding it.')
-
-  const pending = await changes(target)
-  if (options.expectedInventory !== undefined && await worktreeInventoryKey(target) !== options.expectedInventory) throw new Error('The worktree changed. Review it again before discarding.')
-  if (!options.force && (pending.modified > 0 || pending.untracked > 0 || options.keepIgnored && pending.ignoredCount > 0)) {
-    throw new WorktreeDirtyError(target, pending)
+  const loose = options.keepDetached === true && !options.testHash && !entry.branch
+  if (loose && !options.assertCommit) throw new Error('The detached worktree has no branch retaining its commits. Create or check out a branch at its current commit before discarding it.')
+  const assertCommitStays = async (at: Checkout): Promise<void> => {
+    const commit = await looseCommitAt(at)
+    if (!commit) throw new Error('The worktree changed branches or commits. Review it again.')
+    if (!commit.on) throw new Error(`The detached worktree was kept, because no branch or tag has its commit ${commit.id}. Put a branch on it first.`)
+    options.assertCommit?.(commit)
   }
-  // Admission can change during the asynchronous Git reads above. Check the
-  // live owner at the mutation boundary, with no await before spawning Git.
-  options.assertUnused?.(target)
-  await git(main, ['worktree', 'remove', ...(options.force ? ['--force'] : []), target]).catch((error: unknown) => {
-    throw new Error(`Git would not remove the worktree at ${target}. ${gitSaid(error)}`)
+  if (loose) await assertCommitStays(await worktreeEntryOf(target))
+
+  const base = options.dropsMerged && entry.branch && entry.head ? await currentBranchOf(trees.find(tree => tree.isMain)?.path ?? main) : null
+  const branchGoes = options.dropsBranch === true || base !== null && await containedIn(main, entry.head!, base)
+  const removeFolder = await prepareRemoval(main, target)
+  let packages = false
+  /** All that decides. It is asked in the renamed folder, where nothing can be added by the old path any more. */
+  const look = async (at: Checkout, last = true): Promise<void> => {
+    const held = await options.reviewedInventory?.(at)
+    if (!options.force && held && held.changeCount > 0) throw new WorktreeDirtyError(target, summarizeChanges(held.changes, held.ignored, held.ignoredCount))
+    if (options.onlyOutput) {
+      const found: WorktreeLook = options.verifyRemoval ? await worktreeLook(at, { branchGoes }) : { contents: await worktreeContents(at, { toShow: !last, branchGoes }), key: '' }
+      if (found.contents.holds !== 'output') throw new WorktreeHeldError(found.contents)
+      packages = found.contents.output.length > 0
+      await options.verifyRemoval?.(entry, at, found)
+    } else await options.verifyRemoval?.(entry, at)
+    if (options.onlyOutput) { /* Looked at above, for more than Git asks. */ } else if (!options.force || options.manual) await assertGitWouldRemove(target, at, options.force && held ? { ...options, force: held.changeCount > 0, commits: true } : options)
+    if (options.manual) {
+      const blocked = await worktreeRemovalBlock(main, target, options.stateDir)
+      if (blocked) throw new Error(blocked)
+    }
+    // Before the rename, the listing HEAD would be compared with was read a moment ago.
+    if (!last) return
+    // HEAD can move while the files are read, and none of the readings above holds it.
+    await assertHead(entry, at)
+    if (loose) await assertCommitStays(at)
+    if (options.ownedBy) await assertOwnWorktree(path, options.ownedBy, at)
+  }
+  if (!options.verifyRemoval) {
+    // What would be refused is refused where it stands, and its folder never moves. Nothing goes on the strength of this one.
+    const pending = options.reviewedInventory || options.onlyOutput ? null : await changes(target)
+    if (!options.force && pending && (pending.modified > 0 || pending.untracked > 0)) throw new WorktreeDirtyError(target, pending)
+    await look(await worktreeEntryOf(target), false)
+  }
+  await removeFolder(at => look(at), () => {
+    // The live owner is asked with nothing between this and the rename.
+    options.assertUnused?.(target)
+    assertWorktreeInPlace(path, target)
   })
-  // Some Git versions leave an empty directory. If the path has already
-  // been reused, leave it alone: Git only removed the worktree it checked.
-  await rmdir(target).catch(() => {})
-  return { branch: entry.branch }
+  return { branch: entry.branch, packages }
+}
+
+/** Refuses when a worktree has left the branch and commit it was listed with. One with no commit yet has none to lose. */
+export const assertHead = async (listed: { readonly head: string | null; readonly branch: string | null }, { folder, entry }: Checkout): Promise<void> => {
+  if (!listed.head || /^0+$/.test(listed.head)) return
+  // One program: naming a commit reads no setting that could run another, so it needs no private view of the repository.
+  const { stdout } = await run('git', ['-C', entry, `--git-dir=${entry}`, `--work-tree=${folder}`, ...HARDENED_GIT_CONFIG, 'rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD'], { timeout: 30_000 })
+    .catch(() => ({ stdout: '' }))
+  if (stdout.trim().replace(/\r\n/g, '\n') !== `${listed.head}\n${listed.branch ? `refs/heads/${listed.branch}` : 'HEAD'}`) {
+    throw new Error('The worktree changed branches or commits. Review it again.')
+  }
+}
+
+/** Initialized or not, as Git asks it before it removes a worktree without `--force`. What only a submodule has is in no inventory. */
+const submodulesIn = async (git: CheckoutReader, entry: string): Promise<boolean> => {
+  let found = (await readdir(join(entry, 'modules')).catch(() => [])).length > 0
+  await git.fields(['ls-files', '--stage', '-z'], line => { found ||= line.startsWith('160000 ') })
+  return found
+}
+export const holdsSubmodules = (at: Checkout): Promise<boolean> => readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, git => submodulesIn(git, at.entry))
+
+/**
+ * What `git worktree remove` checks itself without `--force`, and two things it
+ * does not: a file that a checkout would write another way, and a commit only
+ * the worktree's own history names. It is asked to forget a folder that has
+ * already been moved aside, so it no longer looks. A file whose filter alone
+ * could tell goes as Git lets it: this is a removal the person asked for.
+ * `force` leaves out all but the files Git has only in part, which need their
+ * own yes (`partlyInGit`), because Git's own words for the rest never name them.
+ * `commits` leaves out the commits alone. Whoever sends either holds what goes
+ * to what the person was shown (`inventory`).
+ * `target` is the path the person knows, and `at` where the folder stands now.
+ */
+export const assertGitWouldRemove = async (target: string, at: Checkout, yes: { readonly force?: boolean; readonly commits?: boolean; readonly partlyInGit?: string } = {}): Promise<void> => {
+  await readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, async git => {
+    const assertPartsMayGo = async (): Promise<void> => {
+      const partly = await partlyInGit(git, read => read())
+      if (partly && partly.id !== yes.partlyInGit) throw new WorktreePartlyInGitError(partly.files)
+    }
+    if (yes.force) return assertPartsMayGo()
+    const submodules = await submodulesIn(git, at.entry)
+    const entries = parsePorcelain(await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'])).map(entry => ({ path: entry.path, status: `${entry.index}${entry.worktree}` }))
+    if (entries.length) throw new WorktreeDirtyError(target, summarizeChanges(entries, [], 0))
+    await assertPartsMayGo()
+    const commits = yes.commits ? [] : await unnamedCommits(git, read => read())
+    if (commits.length) throw new Error(`The worktree at ${target} has ${plural(commits.length, 'commit')} that no branch has (${named(commits.map(shortCommit))}), so nothing was deleted. Make a branch or a tag for ${commits.length === 1 ? 'it' : 'them'} first.`)
+    if (submodules) throw new Error(`The worktree at ${target} contains submodules, so nothing was deleted. To delete it, archive its conversation and choose Discard worktree there.`)
+  }).catch((error: unknown) => {
+    throw error instanceof GitWarning ? new Error(`Git could not read all of the worktree at ${target}, so nothing was deleted. ${gitSaid(error)}`, { cause: error }) : error
+  })
 }
 
 /**
@@ -983,18 +1396,16 @@ export const remove = async (
  * created that a person did not ask for. Folding one branch into another is a
  * different verb and the history pane already has it.
  *
- * The order is forced: git will not check out a branch a second worktree
- * holds, so the worktree has to go first — and a removal is only safe on a
- * clean tree, which is why uncommitted work is refused here with the same
- * error `remove` raises. That leaves one window where the checkout could
- * fail (the main tree has its own edits to a file the two branches disagree
- * about) with the worktree already gone, so the failure **puts it back**:
- * `worktree add <path> <branch>` restores everything git tracks, which is all
- * of the work, because what was taken was clean. What git ignores there does
- * not come back, and the refusal names it; when git will not put it back at
- * all, the refusal says the folder is gone rather than that it was put back.
+ * A removal is only safe on a clean tree, which is why uncommitted work is
+ * refused here with the same error `remove` raises. What Git would refuse the
+ * switch for is asked before anything moves (`assertWouldSwitch`). A checkout
+ * can still fail, for something nobody could know (a filter that fails, a full
+ * disk), and what Git ignores in the worktree, an `.env` or a database, exists
+ * nowhere else. So the folder is only set aside, and gives up its branch, until
+ * the main checkout has it (`First`); where that fails it goes back as it was.
  * A switch git reports as failed after making it — a failing post-checkout
- * hook — completes, with git's words as `warning`.
+ * hook — completes, with git's words as `warning`; so does one whose worktree
+ * cannot go after it, because somebody saved something there.
  *
  * Only worktrees HarnessDesk created, as with `remove`: the person's own
  * checkouts are theirs to move. The method handler also confines the
@@ -1003,20 +1414,85 @@ export const remove = async (
  */
 export const bringHome = async (
   path: string,
-  options: { readonly stateDir: string },
-): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> => {
+  options: BringHomeOptions,
+): Promise<HostResult<'worktree/bringHome'>> => {
   const main = await repositoryRoot(path)
   if (!main) throw new Error(`${path} is not a git worktree.`)
   return withGitMutation(main, () => bringHomeInCheckout(path, main, options))
 }
 
+interface BringHomeOptions {
+  readonly stateDir: string
+  readonly names?: readonly string[]
+  /** The `id` of the files Git has only in part that the person said may go. */
+  readonly partlyInGit?: string
+  /** The `id` of what the person was shown (`shownAt`): its branch, its commit, and what Git ignores there. Null when nobody was, which moves nothing. */
+  readonly expect?: string | null
+  /** Throws while a conversation works in the folder: asked when its turn in the queue comes, and again with nothing between it and the removal. */
+  readonly assertUnused?: (target: string) => void
+}
+
+/** The main checkout would not take the branch. Said as it is: nothing has moved. */
+class SwitchRefusedError extends Error {}
+
+/** What Git stops half way in, by the file it leaves for it. A rebase has files of the others too. A switch would drop the last three without a word. */
+const HALF_WAY = [['rebase-merge', 'a rebase'], ['rebase-apply/applying', 'applying patches'], ['rebase-apply', 'a rebase'],
+  ['MERGE_HEAD', 'a merge'], ['CHERRY_PICK_HEAD', 'a cherry-pick'], ['REVERT_HEAD', 'a revert']] as const
+/** Where files of Git's own are in a checkout, `.git` being a folder there or not. */
+const gitPaths = async (main: string, files: readonly string[]): Promise<string[]> =>
+  (await git(main, ['rev-parse', ...files.flatMap(file => ['--git-path', file])])).split(/\r?\n/).filter(Boolean).map(path => resolve(main, path))
+
+/** How long another Git command may take that is only passing, as `git status` in an agent's hands is. */
+const LOCK_TRIES = 6, LOCK_PAUSE_MS = 250
+const lockPause = (): Promise<void> => new Promise(done => setTimeout(done, LOCK_PAUSE_MS))
+const lockedWords = (name: string, lock: string): string =>
+  `Another Git command is at work in ${name}, so nothing moved. If no Git is running there, delete ${lock}.`
+
+/**
+ * Throws when the main checkout would not take `branch`, or would lose
+ * something by it. Git can be asked in earnest only once the worktree is set
+ * aside, so everything it refuses for is asked now: an edit to a file the
+ * branch changed too, commits the switch would leave on no branch, a merge or
+ * the like that it would forget, a Git command still at work there, and then
+ * Git itself, which tries the switch on a copy of its index and writes no file.
+ */
+const assertWouldSwitch = async (main: string, branch: string): Promise<void> => {
+  const name = basename(main), revision = `refs/heads/${branch}`
+  const refuse = (error: unknown): never => { throw new SwitchRefusedError(error instanceof Error ? error.message : String(error), { cause: error }) }
+  // First, because a conflict in the middle of it reads as an edit too, and this is what to do about both.
+  const [index = '', ...halfWay] = await gitPaths(main, ['index', ...HALF_WAY.map(([file]) => file)])
+  const doing = HALF_WAY.find((_, at) => existsSync(halfWay[at]!))
+  if (doing) refuse(`${name} is in the middle of ${doing[1]}. Finish or abort it there first.`)
+  await assertEditsLeaveRoom(main, revision, branch).catch(refuse)
+  const left = await commitsLeft(main, revision).catch(refuse)
+  if (left) refuse(`${name} is on no branch and has ${plural(left.count, 'commit')} no branch has, so nothing moved. Name a branch there first.`)
+  const lock = `${index}.lock`
+  for (let tries = LOCK_TRIES; existsSync(lock); tries--) tries ? await lockPause() : refuse(lockedWords(name, lock))
+  // With no commit or no index yet there is nothing the branch could write over, and new files were asked about before this.
+  if (!existsSync(index) || !await git(main, ['rev-parse', '-q', '--verify', 'HEAD']).catch(() => '')) return
+  const scratch = await mkdtemp(join(tmpdir(), 'hd-switch-'))
+  try {
+    const env = { ...process.env, GIT_INDEX_FILE: join(scratch, 'index') }
+    await copyFile(index, env.GIT_INDEX_FILE)
+    const tried = (...args: string[]) => run('git', ['-C', main, '-c', 'core.fsmonitor=false', ...args], { env, timeout: CHECKOUT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 })
+    // A file that was only touched is not an edit. Git answers 1 where there are edits, which is no reason yet.
+    await tried('update-index', '-q', '--refresh').catch(() => {})
+    await tried('read-tree', '--dry-run', '-m', '-u', 'HEAD', revision)
+      .catch((error: unknown) => refuse(`${name} could not switch to ${branch}, so nothing moved. ${gitSaid(error)}`))
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
+
 const bringHomeInCheckout = async (
   path: string,
   main: string,
-  options: { readonly stateDir: string },
-): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> => {
+  options: BringHomeOptions,
+): Promise<HostResult<'worktree/bringHome'>> => {
   const target = await canonical(path)
-  const entry = (await list(main, options.stateDir)).find((candidate) => samePath(candidate.path, target))
+  options.assertUnused?.(target)
+  const trees = await list(main, options.stateDir)
+  const entry = trees.find((candidate) => samePath(candidate.path, target))
   if (!entry) throw new Error(`${path} is not a worktree of ${main}.`)
   if (entry.isMain) throw new Error(`${path} is the main checkout; it is already home.`)
   // The header offers this only on HarnessDesk's own worktrees, but this is
@@ -1030,6 +1506,21 @@ const bringHomeInCheckout = async (
     )
   }
 
+  const claim = { root: main, names: options.names ?? [] }
+  await assertOwnWorktree(path, claim)
+  const nothingMoved = (error: unknown): never => {
+    // Said the same way as at every other removal, and with the code that makes the window ask again.
+    if (error instanceof WorktreePartlyInGitError || error instanceof NotAsShownError || error instanceof SwitchRefusedError || error instanceof WorktreeAsideError) throw error
+    throw new Error(`${basename(main)} could not remove the worktree at ${target}, so nothing moved. ${error instanceof Error ? error.message : String(error)}`)
+  }
+  let ignored: readonly string[] = []
+  const assertAsShown = async (at: Checkout): Promise<void> => {
+    if (options.expect === null) throw new NotAsShownError('Look again before you bring it back.')
+    const now = await shownAt(at)
+    if (options.expect !== undefined && options.expect !== now.id) throw new NotAsShownError()
+    ignored = now.ignored
+  }
+  await worktreeEntryOf(target).then(assertAsShown).catch(nothingMoved)
   // Uncommitted work would be destroyed by the removal below, and the
   // removal is not optional. Same refusal as `remove`, so both surfaces word
   // the loss identically — and there is no `force` here at all: discarding
@@ -1038,31 +1529,61 @@ const bringHomeInCheckout = async (
   if (pending.modified > 0 || pending.untracked > 0) throw new WorktreeDirtyError(target, pending)
 
   const from = await currentBranchOf(main)
-  // What git ignores there — an .env, node_modules — is not work git refuses
-  // to lose: `git status` never counts it, and `worktree remove` takes it with
-  // the folder. Named now, while the folder is still there, so a refusal can
-  // say what putting the worktree back did not bring back.
-  const ignored = await ignoredIn(target)
-  await personGit(main, ['worktree', 'remove', target]).catch((error: unknown) => {
-    // The first thing this changes, and git can refuse it — a locked worktree,
-    // a submodule, a file written in between — before anything has moved.
-    throw new Error(`${basename(main)} could not remove the worktree at ${target}, so nothing moved. ${gitSaid(error)}`)
-  })
-  let warning: string | undefined
-  try {
-    await personGit(main, ['checkout', entry.branch])
-  } catch (error) {
-    // A post-checkout hook runs after the switch, and git returns its exit
-    // status as checkout's own: a failing hook reads as a refusal that did
-    // not happen. Where the main checkout is now is the answer — and what git
-    // said is still the person's to read.
-    if ((await currentBranchOf(main)) !== entry.branch) {
-      await putBack(main, target, entry.branch, error, options.stateDir, ignored)
-    }
-    warning = `${basename(main)} is on ${entry.branch}, but git reported a failure after switching: ${gitSaid(error)}`
+  // Refuse before removal, while both checkouts still have their local files.
+  await assertIgnoredFilesPreserved(main, [`refs/heads/${entry.branch}`])
+  const { branch } = entry, twin = trees.find((other) => other !== entry && other.branch === branch)
+  if (twin) throw new Error(`${branch} is checked out at ${twin.path} too, so ${basename(main)} could not switch to it and nothing moved.`)
+  await assertWouldSwitch(main, branch)
+  const removeFolder = await prepareRemoval(main, target).catch(nothingMoved)
+  const look = async (at: Checkout): Promise<void> => {
+    await assertGitWouldRemove(target, at, options)
+    await assertHead(entry, at)
+    await assertOwnWorktree(path, claim, at)
   }
-  await rm(target, { recursive: true, force: true })
-  return { branch: entry.branch, from, root: main, ...(warning ? { warning } : {}) }
+  await worktreeEntryOf(target).then(look).catch(nothingMoved)
+  const warnings: string[] = []
+  let switched = false, stays = false
+  const work = async (at: Checkout): Promise<void> => {
+    for (let tries = LOCK_TRIES; !switched; tries--) {
+      try {
+        await personGit(main, ['checkout', '--no-overwrite-ignore', branch], CHECKOUT_TIMEOUT_MS)
+        switched = true
+      } catch (error) {
+        const said = gitSaid(error), locked = /index\.lock/.test(said)
+        // A post-checkout hook runs after the switch, and git returns its exit
+        // status as checkout's own: a failing hook reads as a refusal that did
+        // not happen. Where the main checkout is now is the answer — and what git
+        // said is still the person's to read.
+        if ((await currentBranchOf(main)) === branch) {
+          switched = true
+          warnings.push(`${basename(main)} is on ${branch}, but git reported a failure after switching: ${said}`)
+        } else if (locked && tries) await lockPause() // Git takes the lock before it writes anything.
+        else throw new SwitchRefusedError(locked ? lockedWords(basename(main), (await gitPaths(main, ['index.lock']))[0]!) : `${basename(main)} could not switch to ${branch}, so the worktree stays as it was. ${said}`, { cause: error })
+      }
+    }
+    // A program that still works in the folder had all this time to save something there.
+    await assertGitWouldRemove(target, at, options)
+    await assertHead({ head: entry.head, branch: null }, at)
+    const more = (await shownAt(at)).ignored.filter(path => !ignored.includes(path))
+    if (more.length) throw new Error(`Something was saved there meanwhile: ${named(more)}.`)
+  }
+  // The first thing this changes, and it can be refused — a locked worktree,
+  // a submodule, a file written in between — before anything has moved.
+  await removeFolder(async at => {
+    await look(at)
+    await assertAsShown(at)
+    // Again, last of all: the main checkout is worked in while the worktree is read.
+    await assertWouldSwitch(main, branch)
+  }, () => {
+    options.assertUnused?.(target)
+    assertWorktreeInPlace(path, target)
+  }, { branch, work }).catch((error: unknown) => {
+    if (!switched) nothingMoved(error)
+    stays = true
+    const why = error instanceof WorktreeDirtyError ? `Something was saved there meanwhile: ${named(error.changes.files)}.` : error instanceof Error ? error.message : String(error)
+    warnings.push(`${basename(main)} is on ${branch}, but its worktree stays${error instanceof WorktreeAsideError ? '' : ` at ${target}`}, on no branch. ${why}`)
+  })
+  return { branch, from, root: main, ...(warnings.length ? { warning: warnings.join(' ') } : {}), ...(stays ? { stays: true as const } : {}) }
 }
 
 export const branchExists = async (root: string, branch: string): Promise<boolean> =>
@@ -1085,9 +1606,9 @@ const branchTips = async (main: string): Promise<Map<string, string>> => {
   return tips
 }
 
-/** Whether the branch `base` already has the commit `tip`, as `git branch -d` asks before deleting. */
-const containedIn = async (main: string, tip: string, base: string): Promise<boolean> =>
-  git(main, ['merge-base', '--is-ancestor', tip, `refs/heads/${base}`]).then(() => true, (error: unknown) => {
+/** Whether `base`, a branch or the commit it was at, already has the commit `tip`, as `git branch -d` asks before deleting. */
+const containedIn = async (main: string, tip: string, base: string | RefAt): Promise<boolean> =>
+  git(main, ['merge-base', '--is-ancestor', tip, typeof base === 'string' ? `refs/heads/${base}` : base.at]).then(() => true, (error: unknown) => {
     if ((error as { code?: number }).code === 1) return false
     throw error
   })
@@ -1107,6 +1628,7 @@ export const sessionBranchFacts = async (root: string, names: readonly string[],
   const listed = await list(main, stateDir)
   const base = await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
   const checkedOut = new Set(listed.map((entry) => entry.branch).filter((branch): branch is string => branch !== null))
+  for (const held of (await branchHolds((await commonDir(main))!)).keys()) checkedOut.add(held)
   const tips = await branchTips(main)
   const branches: { name: string; tip: string; merged: boolean }[] = []
   for (const name of [...new Set(names)].sort()) {
@@ -1120,19 +1642,23 @@ export const sessionBranchFacts = async (root: string, names: readonly string[],
 /**
  * Deletes one session branch, with `git branch -d`'s care and none of its
  * reach: only a branch under `SESSION_BRANCH_PREFIX` that `isSession` vouches
- * for, never one a worktree has checked out (a folder deleted by hand still
- * counts until git prunes it), only while it still points at `tip` (the
+ * for, never one a worktree has checked out or has to come back to after a
+ * rebase or a bisect (a folder deleted by hand still counts until git prunes
+ * it), never an alias, only while it still points at `tip` (the
  * commit the person was shown; omitted, whatever it points at now), and
  * without `force` only when the main checkout's branch already has that
  * commit. `-d` measures against the branch's upstream when it has one; a
  * session branch pushed for review has one, and "merged" here means merged
- * where the work goes, so the check is this one. The ref goes in one
- * compare-and-delete (`update-ref -d <ref> <old>`), then its configuration.
+ * where the work goes, so the check is this one. The ref goes in one change
+ * that holds all this was decided on, then its configuration (`dropBranch`).
+ * Where that is no longer so, it is decided anew, once.
  */
 export const deleteSessionBranch = async (
   root: string,
   branch: { readonly name: string; readonly tip?: string },
-  options: { readonly force?: boolean; readonly stateDir: string; readonly isSession: (name: string) => boolean },
+  options: { readonly force?: boolean; readonly stateDir: string; readonly isSession: (name: string) => boolean
+    /** Nobody was asked: it stays as well while only its own history names a commit, or that cannot be read. */
+    readonly keepsCommits?: boolean },
 ): Promise<void> => {
   const main = await repositoryRoot(root)
   if (!main) throw new Error(`${root} is not a git repository.`)
@@ -1140,81 +1666,110 @@ export const deleteSessionBranch = async (
   if (!name.startsWith(SESSION_BRANCH_PREFIX) || !options.isSession(name)) {
     throw new Error(`${name} is not a branch a conversation's worktree was cut on, so it is not deleted from here.`)
   }
-  await withGitMutation(main, async () => {
+  const decided = async (): Promise<BranchGrounds & { readonly common: string }> => {
     const listed = await list(main, options.stateDir)
     const holder = listed.find((entry) => entry.branch === name)
     if (holder) throw new Error(`${name} is checked out in ${holder.path}, so it stays.`)
-    const tip = (await branchTips(main)).get(name)
+    const common = await commonDir(main)
+    if (common === null) throw new Error(`Git’s own folder for ${main} could not be read, so ${name} stays.`)
+    const hold = (await branchHolds(common)).get(name)
+    if (hold) throw new Error(`${name} ${heldWords(hold)}, so it stays.`)
+    const tips = await branchTips(main), tip = tips.get(name)
+    let on: readonly RefAt[] = [], history: ReadonlySet<string> | null = null
     if (tip === undefined) throw new Error(`${name} is already gone.`)
     if (branch.tip !== undefined && tip !== branch.tip) throw new Error(`${name} has moved since the list was read. Look again before deleting it.`)
     if (!options.force) {
       const base = await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
       if (base === null) throw new Error(`The main checkout is not on a branch, so whether ${name} is merged cannot be told. It stays.`)
-      if (!await containedIn(main, tip, base)) throw new Error(`${name} has commits ${base} does not have, so it stays unless you delete it anyway.`)
+      on = [{ ref: `refs/heads/${base}`, at: tips.get(base) ?? '' }]
+      if (!await containedIn(main, tip, on[0]!)) throw new Error(`${name} has commits ${base} does not have, so it stays unless you delete it anyway.`)
     }
-    await git(main, ['update-ref', '-d', `refs/heads/${name}`, tip]).catch((error: unknown) => {
-      throw new Error(`Git would not delete ${name}. ${gitSaid(error)}`)
-    })
-    // What `git branch -d` also drops: the branch's upstream and merge settings.
-    await git(main, ['config', '--remove-section', `branch.${name}`]).catch(() => {})
+    if (options.keepsCommits) {
+      const own = (await readCheckout({ folder: main, entry: common }, { timeout: 30_000 }, view => branchHistories(view, common, [name], on))).get(name)
+      if (!own) throw new Error(`Git has no record of the commits ${name} was at, so it stays.`)
+      if (own.alone.length) throw new Error(`Only ${name} still has ${named(own.alone.map(shortCommit))}, so it stays.`)
+      on = own.on
+      history = own.names
+    }
+    return { name, tip, on, history, common }
+  }
+  await withGitMutation(main, async () => {
+    const drop = async (): Promise<unknown> => {
+      const { common, ...grounds } = await decided()
+      return dropBranch(main, common, grounds, await gitCommandsOff(main)).then(() => null, (error: unknown) => error)
+    }
+    const refused = await drop() && await drop()
+    if (refused) throw refused
   })
 }
 
-/** Recreate the same managed path from its retained branch; no new branch. */
-export const restore = async (root: string, path: string, branch: string, stateDir: string): Promise<void> => {
+/**
+ * Recreate the same managed path from its retained branch; no new branch. One
+ * that is cut off leaves nothing, so that it can be tried again. Returns what
+ * the project's own hook said when that failed after Git had made the worktree:
+ * it is there and whole all the same.
+ */
+export const restore = async (root: string, path: string, branch: string, stateDir: string, timeoutMs = CHECKOUT_TIMEOUT_MS): Promise<string | null> => {
   const home = await worktreeHomePath(root, stateDir)
   // The checkout is absent, but a saved alias can still resolve through its parent.
   const target = await worktreeEntryPath(path)
   if (!isManagedWorktree(target, home)) throw new Error('That path is not a managed worktree.')
   await mkdir(home, { recursive: true })
-  await personGit(root, ['worktree', 'add', target, branch])
+  const free = await isFree(target)
+  const hook = await personGit(root, ['worktree', 'add', target, branch], timeoutMs).then(() => null, async (error: unknown) => {
+    const whole = free && await isComplete(target)
+    if (whole) return gitSaid(error)
+    const left = free ? await leftAfter(root, target) : ''
+    throw new WorktreeStaysAway(`${left ? `a folder with some of its files stands at ${target}, and ` : ''}Git could not make its worktree again: ${gitSaid(error).replace(/\.$/, '')}`,
+      `The worktree could not be put back: ${gitSaid(error)}${left}`, { cause: error })
+  })
+  await noteWritten(target)
+  return hook
 }
 
-/** Full inventory, including entries beyond the display cap. */
-export const worktreeInventoryKey = async (path: string): Promise<string> => {
-  const status = await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching'])
-  // Status may collapse a directory ignored as a whole. Include every ignored
-  // file too, so adding one there invalidates a confirmation just like adding
-  // an untracked file. NUL boundaries preserve whitespace in Git paths.
-  const ignored = await git(path, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'])
-  return createHash('sha256').update(status).update('\0').update(ignored).digest('hex')
+/** Nothing stands there. An empty folder is as good as none; Git makes the worktree in it. */
+const isFree = (target: string): Promise<boolean> =>
+  readdir(target).then(names => names.length === 0, error => (error as NodeJS.ErrnoException).code === 'ENOENT')
+
+/** Clears what a failed put-back left, or says why it stays, as the end of a message. */
+const leftAfter = (root: string, target: string): Promise<string> => discardHalfMade(root, target).then(() => '', (error: unknown) =>
+  ` A folder stands at ${target} and was left as it is${error instanceof WorktreeHeldError ? `, because ${whyKept(error.contents)}` : ''}.`)
+
+/** Git keeps an entry locked with this word until its files are all there. */
+const isUnfinished = async (entry: string): Promise<boolean> =>
+  (await readFile(join(entry, 'locked'), 'utf8').catch(() => '')).trim() === 'initializing'
+
+/** Whether `worktree add` got to the end before it reported a failure: a hook that fails after it does the same. */
+const isComplete = async (target: string): Promise<boolean> => {
+  try {
+    const { entry } = await worktreeEntryOf(target)
+    return !await isUnfinished(entry) && !(await git(target, ['ls-files', '--deleted', '-z'])).length
+  } catch { return false }
 }
 
 /**
- * Puts a worktree back after the main checkout refused its branch, and throws
- * what happened. The tree was clean, so `worktree add` on the same path and
- * branch restores everything git tracks — when git lets it. What git ignores
- * there (an `.env`, `node_modules`) went with the removal and does not come
- * back, so the error names it. When git will not re-add it (a second worktree
- * forced onto the branch holds it, the disk is full), the folder is gone, and
- * the error says that rather than that it was put back. The listing decides,
- * not the exit status: `worktree add` reports a failing hook too, after it has
- * done its work.
+ * A put-back that a quit or a crash cut off left a folder with some of its
+ * files, which Git still calls unfinished. True once that is out of the way.
+ * Git writes the index when all the files are there, so with one the checkout
+ * is whole, or the person has finished it: then it is a worktree like any
+ * other, and is used as it stands.
  */
-export const putBack = async (
-  main: string,
-  target: string,
-  branch: string,
-  refused: unknown,
-  stateDir: string,
-  ignored: readonly string[],
-  listFn: (main: string, stateDir: string) => Promise<Worktree[]> = list,
-): Promise<never> => {
-  const failed = await personGit(main, ['worktree', 'add', target, branch]).then(
-    () => null,
-    (error: unknown) => error,
-  )
-  const back = failed === null || (await listFn(main, stateDir).catch(() => [])).some((entry) => samePath(entry.path, target))
-  if (back) {
-    const without = ignored.length > 0 ? `, without what git ignores there: ${named(ignored)}` : ''
-    throw new Error(
-      `${basename(main)} could not switch to ${branch}, so the worktree was put back from its branch${without}. ${gitSaid(refused)}`,
-    )
+export const clearHalfRestored = async (main: string, path: string): Promise<boolean> => {
+  const target = await worktreeEntryPath(path)
+  const found = await worktreeEntryOf(target).catch(() => null)
+  if (!found || !await isUnfinished(found.entry)) return false
+  // The Git that writes it can outlive the desk that asked for it.
+  if (Date.now() - (await stat(join(found.entry, 'locked'))).mtimeMs < CHECKOUT_TIMEOUT_MS) throw new WorktreeStaysAway('its worktree is still being put back', 'The worktree is still being put back. Try again in a few minutes.')
+  if (await lstat(join(found.entry, 'index')).then(() => true, () => false)) {
+    await rm(join(found.entry, 'locked'), { force: true })
+    return false
   }
-  throw new Error(
-    `${basename(main)} could not switch to ${branch}, and the worktree could not be put back at ${target}, so that ` +
-      `folder is gone; the branch keeps every commit. Switching: ${gitSaid(refused)} Putting it back: ${gitSaid(failed)}`,
-  )
+  await discardHalfMade(main, target).catch((error: unknown) => {
+    if (!(error instanceof WorktreeHeldError)) throw error
+    throw new WorktreeStaysAway(`its worktree at ${path} was put back only in part, and stays as it is because ${whyKept(error.contents)}`,
+      `The worktree at ${path} was put back only in part, and it stays as it is, because ${whyKept(error.contents)}.`, { cause: error })
+  })
+  return true
 }
 
 /**
@@ -1247,20 +1802,4 @@ const currentBranchOf = async (root: string): Promise<string | null> => {
   } catch {
     return null
   }
-}
-
-/**
- * What git actually said, rather than "Command failed: git -C /long/path …".
- *
- * A verb that draws progress overwrites its own line, so the reason arrives
- * after a carriage return; splitting on both terminators is the only way to
- * reach it. See the same trap in `git-actions.ts`.
- */
-const gitSaid = (error: unknown): string => {
-  const streams = error as { stderr?: string; stdout?: string } | null
-  const said = `${streams?.stderr ?? ''}\n${streams?.stdout ?? ''}`
-    .split(/[\n\r]+/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !/^hint:/i.test(line))
-  return said.length > 0 ? said.join(' ') : error instanceof Error ? error.message : String(error)
 }

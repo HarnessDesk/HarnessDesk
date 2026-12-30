@@ -104,8 +104,8 @@ test('a hook asks once per tool call and runs only after an explicit yes', async
       const g = gate(question => {
         assert.equal(question.summary, 'Run upload')
         assert.deepEqual(question.facts, [
-          { key: 'tool-plugin', label: 'Tool provider', value: 'Shipper' },
-          { key: 'hook-0', label: 'Hook reason', value: 'Check this build first.' },
+          { key: 'tool-plugin', label: 'Provided by', value: 'Shipper' },
+          { key: 'hook-0', label: 'Reason', value: 'Check this build first.' },
           { key: 'build', label: 'Build', value: '42' },
         ])
         assert.deepEqual(question.options?.map(option => option.id), ['allow', 'refuse'])
@@ -139,6 +139,69 @@ test('a hook asks once per tool call and runs only after an explicit yes', async
       assert.deepEqual([entry?.plugin, entry?.action, entry?.answer, entry?.fromNowOn], ['shipper', null, answer, undefined])
     })
   }
+})
+
+test('a guardrail card distinguishes explicit and default screenshots on built-in browser interactions', async t => {
+  const d = await desk(t)
+  const ran: unknown[] = []
+  for (const [id, toolNames] of [['browser', ['browser_click', 'browser_screenshot', 'browser_steps']], ['studio', ['camera_click']]] as const) {
+    await d.kernel.load({
+      manifest: { id, name: id === 'browser' ? 'Browser' : 'Studio' },
+      plugin: { name: id, inject: ['tools'], apply(ctx: HarnessContext) {
+        for (const name of toolNames) ctx.tools.register({
+          name, description: 'Fixture tool', inputSchema: { type: 'object', properties: { shot: {}, fullPage: {} } },
+          execute: (args: unknown) => { ran.push(args); return 'done' },
+        })
+      } },
+    })
+  }
+  await d.kernel.load({
+    manifest: { id: 'guardrails', name: 'Guardrails' },
+    plugin: { name: 'guardrails', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['browser_click', 'browser_screenshot', 'browser_steps', 'camera_click'],
+        handle: () => ({ decision: 'ask', reason: 'Check this action first.' }) })
+    } },
+  })
+  const registry = new GatedRegistry(d.kernel, () => null, d.host.hookApproval)
+  const review = async (name: string, args: unknown, answer: 'allow' | 'refuse') => {
+    const tool = registry.list('tool', d.scope).find(entry => entry.name === name)!
+    const pending = registry.invokeTool(tool.id, args, d.scope)
+    const card = await d.firstCardOr(pending.then(() => null))
+    assert.ok(card)
+    await d.answer(card, answer)
+    assert.equal((await pending).ok, answer === 'allow')
+    return card.facts
+  }
+  const click = { x: 0, y: 12, text: '' }
+  const withoutScreenshot = { ...click, shot: 'none' }
+  const explicit = await review('browser_click', withoutScreenshot, 'allow')
+  const implicit = await review('browser_click', click, 'allow')
+  const screenshotFact = (facts: PermissionApproval['facts']) => facts?.find(fact => fact.key === 'shot')
+  assert.deepEqual([screenshotFact(explicit), screenshotFact(implicit)], [
+    { key: 'shot', label: 'Screenshot', value: 'none' },
+    { key: 'shot', label: 'Screenshot', value: 'Full size (default)' },
+  ])
+  assert.deepEqual(explicit?.slice(2).filter(fact => fact.key !== 'shot'), [
+    { key: 'text', label: 'Text', value: '""' },
+    { key: 'x', label: 'X', value: '0' },
+    { key: 'y', label: 'Y', value: '12' },
+  ])
+  assert.deepEqual(ran, [withoutScreenshot, click], 'each approved execution receives its original input')
+  const withPicture = await review('browser_click', { ...click, shot: 'small' }, 'refuse')
+  assert.deepEqual(withPicture?.find(fact => fact.key === 'shot'), { key: 'shot', label: 'Screenshot', value: 'Small preview' })
+  const screenshot = await review('browser_screenshot', { shot: 'none', fullPage: false }, 'refuse')
+  assert.deepEqual(screenshot?.slice(2), [
+    { key: 'shot', label: 'Screenshot', value: 'No screenshot' },
+    { key: 'fullPage', label: 'Full page', value: 'false' },
+  ])
+  const steps = { steps: [{ kind: 'click', x: 0, y: 12, shot: 'none' }] }
+  const defaultSteps = await review('browser_steps', steps, 'refuse')
+  assert.deepEqual(defaultSteps?.slice(2), [{ key: 'steps', label: 'Steps', value: JSON.stringify(steps.steps) }])
+  const explicitSteps = await review('browser_steps', { ...steps, shot: 'none' }, 'refuse')
+  assert.deepEqual(screenshotFact(explicitSteps), { key: 'shot', label: 'Screenshot', value: 'No screenshot' })
+  const studio = await review('camera_click', { shot: 'none' }, 'refuse')
+  assert.deepEqual(studio?.at(-1), { key: 'shot', label: 'Shot', value: 'none' })
+  assert.deepEqual(ran, [withoutScreenshot, click], 'refused calls never run')
 })
 
 test('a built-in Guardrails question still takes an answer after five minutes', async () => {
@@ -996,6 +1059,13 @@ const hookDesk = async (t: TestContext) => {
   const adapterCall = () => registry.invokeTool(tool.id, args, d.scope)
   return { ...d, registry, tool, adapterCall, counts: () => [calls, checks] }
 }
+
+test('review: a call that was over before it could run says so, and never that the person refused it', async t => {
+  const d = await hookDesk(t)
+  const answer = await withToolCall({ signal: AbortSignal.abort() }, d.adapterCall)
+  assert.deepEqual(answer, { ok: false, error: 'Not done: this call of check_build was already over (cancelled, timed out or its turn ended) before it could run. Nobody refused it.' })
+  assert.deepEqual(d.counts(), [0, 0])
+})
 
 test('review: the bridge checks its tool once and pauses its clock only for the card', async t => {
   const d = await hookDesk(t)

@@ -318,7 +318,7 @@ it('lists what the desk says needs the person above the kept messages, counts it
   await act(async () => root.render(<InboxPanel messages={[{ ...offer, read: true }]} waiting={[{ id: 'team:game', title: 'build a game', place: 'Widgets', onOpen: opened }, { id: 'lead', title: 'Dex is waiting for you' }]} />))
   const bell = host.querySelector('[data-slot="inbox-button"]')
   expect(bell?.hasAttribute('data-unread')).toBe(true)
-  expect(bell?.textContent).toBe('Inbox, 2 need you')
+  expect(bell?.querySelector('.sr-only')?.textContent).toBe('Inbox, 2 need you')
   await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click() })
   const menu = document.querySelector('[data-popup-kind="wide-menu"]')!
   expect(menu.textContent).toContain('Needs you · 2')
@@ -326,6 +326,56 @@ it('lists what the desk says needs the person above the kept messages, counts it
   const row = [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(node => node.textContent?.startsWith('build a game'))!
   await act(async () => { row.click() })
   expect(opened).toHaveBeenCalledTimes(1)
+})
+
+it('names the chat a kept message is from before it is opened, once', async () => {
+  await act(async () => root.render(<InboxPanel messages={[{ ...offer, read: true, title: 'Question expired', from: 'Which players?' }]} />))
+  await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click() })
+  const menu = document.querySelector('[data-popup-kind="wide-menu"]')!
+  const row = () => [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(node => node.textContent?.includes('Question expired'))!
+  expect(row().textContent).toContain('Which players?')
+  await act(async () => { row().click() })
+  expect(menu.textContent!.split('Which players?')).toHaveLength(2)
+})
+
+it('draws on the bell how many need the person, and only a dot for what is merely unread', async () => {
+  const count = () => host.querySelector('[data-slot="inbox-count"]')?.textContent ?? null
+  const dot = () => host.querySelector('[data-slot="inbox-dot"]')
+  await act(async () => root.render(<InboxPanel messages={[offer]} needs={3} />))
+  expect(count()).toBe('3')
+  expect(dot()).toBeNull()
+  expect(host.querySelector('button')?.title).toBe('Inbox, 3 need you, 1 unread')
+  await act(async () => root.render(<InboxPanel messages={[offer]} needs={120} />))
+  expect(count()).toBe('99+')
+  await act(async () => root.render(<InboxPanel messages={[offer]} />))
+  expect(count()).toBeNull()
+  expect(dot()).not.toBeNull()
+  await act(async () => root.render(<InboxPanel messages={[{ ...offer, read: true }]} />))
+  expect(count() ?? dot()).toBeNull()
+})
+
+it('lists an archived conversation that is not finished by what it does, with Open and Stop, and says at once that Stop was pressed', async () => {
+  const stop = vi.fn(), open = vi.fn(), row = { id: 'agent:one', title: 'Greeting test', state: 'Still running', detail: 'Its terminal still runs python3.', stopping: false, onOpen: open, onStop: stop }
+  await act(async () => root.render(<InboxPanel messages={[]} running={[row]} />))
+  expect(host.querySelector('[data-slot="inbox-button"]')?.textContent).toBe('Inbox, 1 archived and not finished')
+  await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click() })
+  const items = () => [...document.querySelectorAll<HTMLButtonElement>('[data-popup-kind="wide-menu"] [role^="menuitem"]')].map(node => node.textContent)
+  const item = (label = 'Stop') => [...document.querySelectorAll<HTMLButtonElement>('[data-popup-kind="wide-menu"] [role^="menuitem"]')].find(node => node.textContent === label)!
+  expect(items()).toEqual(['Greeting testStill running', 'Open the conversation', 'Stop'])
+  expect(document.querySelector('[data-popup-kind="wide-menu"]')?.textContent).toContain('Its terminal still runs python3.')
+  expect(document.querySelector('[data-popup-kind="wide-menu"]')?.textContent).not.toContain('Nothing kept yet')
+  await act(async () => { item().click() })
+  expect(stop).toHaveBeenCalledOnce()
+  await act(async () => root.render(<InboxPanel messages={[]} running={[{ ...row, stopping: true }]} />))
+  expect(items()[0]).toBe('Greeting testStopping…')
+  expect(item().getAttribute('aria-disabled') ?? String(item().disabled)).toBe('true')
+  // Several are a list first: each opens to its own ways on.
+  const later = { ...row, id: 'agent:two', title: 'Water the plants', state: 'Sends tomorrow, 9:00 AM', detail: undefined }
+  await act(async () => root.render(<InboxPanel messages={[]} running={[{ ...row, state: 'Waits for your answer' }, later]} />))
+  expect(items()).toEqual(['Greeting testWaits for your answer', 'Water the plantsSends tomorrow, 9:00 AM'])
+  await act(async () => { item('Greeting testWaits for your answer').click() })
+  await act(async () => { item('Open the conversation').click() })
+  expect(open).toHaveBeenCalledOnce()
 })
 
 it('says kept messages stay until cleared only when there are kept messages or nothing at all', async () => {

@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { sessionKey, runtimeId, sessionId, turnId, type FileChange, type HostMethodName, type Turn } from '@harnessdesk/protocol'
+import { sessionKey, runtimeId, sessionId, turnId, type FileChange, type GitCommitFile, type HostMethodName, type Turn } from '@harnessdesk/protocol'
 import { Button, PaneColumn, Text } from '../design'
 import { PlaceControl } from '../components/ComposerControls'
 import { CommitDialog } from '../components/GitDialogs'
@@ -11,6 +11,19 @@ import { useTheme } from '../state/theme'
 const ROOT = '/work/storefront'
 const KEY = sessionKey(runtimeId('demo'), sessionId('repository-states'))
 const SHA = 'c0ffee1234567890abcdef1234567890abcdef1234'
+const LATER = 'beef123'.padEnd(40, '0')
+/** What each commit of the committed scenes holds: the turn's two edits, and files it did not report. */
+const COMMIT_FILES: Record<string, readonly GitCommitFile[]> = {
+  [SHA]: [
+    { path: 'src/cart.test.ts', status: 'added', added: 38, removed: 0 },
+    { path: 'src/cart.ts', status: 'modified', added: 6, removed: 2 },
+    { path: 'src/retry.ts', status: 'modified', added: 1, removed: 1 },
+  ],
+  [LATER]: [
+    { path: 'docs/cart.md', status: 'renamed', oldPath: 'docs/basket.md', added: 2, removed: 1 },
+    { path: 'src/old-cart.ts', status: 'deleted', added: 0, removed: 40 },
+  ],
+}
 const changes: readonly FileChange[] = [
   { path: `${ROOT}/src/cart.ts`, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-old\n+new\n' },
   { path: `${ROOT}/src/retry.ts`, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-old\n+new\n' },
@@ -42,6 +55,7 @@ export const RepositoryStatesPreview = () => {
   const query = new URLSearchParams(location.search)
   const scene = query.get('repository-states')
   const unborn = scene === 'unborn'
+  const parts = scene === 'committed-in-parts'
   const store = useMemo(() => {
     const store = new AppStore('ws://localhost:0/')
     let committed = !unborn && scene !== 'external'
@@ -53,8 +67,10 @@ export const RepositoryStatesPreview = () => {
       workspace: workspace(), workspaces: [workspace()],
       theme: query.get('theme') === 'dark' ? 'dark' : 'light',
     })
-    store.transport.request = (async (method: HostMethodName) => {
-      if (method === 'session/turnCommit') return { sha: scene === 'committed' || (scene === 'external' && committed) ? SHA : null }
+    store.transport.request = (async (method: HostMethodName, params?: { sha?: string }) => {
+      if (method === 'git/commit') return { sha: params?.sha, files: COMMIT_FILES[params?.sha ?? ''] ?? [] }
+      if (method === 'session/turnCommit' && parts) return { sha: SHA, commits: [SHA, LATER], uncommitted: ['src/retry.ts'] }
+      if (method === 'session/turnCommit') return scene === 'committed' || (scene === 'external' && committed) ? { sha: SHA, commits: [SHA] } : { sha: null }
       if (method === 'git/status') return { root: ROOT, branch: 'main', headSha: committed ? SHA : null, ahead: 0, behind: 0,
         files: [{ path: 'README.md', status: 'untracked', staged: false }],
       }

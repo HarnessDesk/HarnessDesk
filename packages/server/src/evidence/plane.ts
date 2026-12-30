@@ -1,16 +1,18 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
-import { isAbsolute, normalize, join } from 'node:path'
+import { basename, isAbsolute, normalize, join } from 'node:path'
 
 import { CheckUnseenError, factsOfGoal, parseGrant, UNREADABLE_GRANT, type BackupFile, type BoardEvidence, type EvidenceRecord, type EvidenceView, type GoalReceiptEvidenceSeat, type Intent, type NamedCheck, type ProjectChecks, type TeamState, type TriggerFact, type WireNotification } from '@harnessdesk/protocol'
 
 import { repositoryRoot, testCommitOf } from '../worktree.js'
 import type { FlowSubject, ReviewAppendOutcome } from '../flow-evidence.js'
 import type { CredentialCipher } from '../credentials.js'
+import { HomeFileReadError, type Missing } from '../home-file.js'
 import type { SeatedAs } from '../registry.js'
 import { boardEvidence, freshnessReader, RunningChecks } from './board.js'
 import { assertCheckCleanup, recoverCheckProcesses } from './check-processes.js'
 import { CheckRuns } from './check-runs.js'
-import { readChecks, readChecksAt } from './checks-file.js'
+import { readChecks, readChecksAt, type ChecksFile } from './checks-file.js'
 import { readPullRequest, type GhInCheckout, type PullRequestRead } from './forge.js'
 import { boundPullRequest, repositoryOf } from '../findings/publication.js'
 import { Observer, type Look } from './observe.js'
@@ -85,7 +87,31 @@ export const cardStart = (
   seatOpened: string | null | undefined,
 ): string | null => claimed ?? lastDiffFrom ?? seatOpened ?? null
 
+interface RoomRecords {
+  readonly records: EvidenceRecord[]
+  readonly lastCheckout: Map<number, EvidenceRecord>
+  readonly lastDiff: Map<number, EvidenceRecord>
+}
+
+interface BoardProjectRead {
+  readonly rooms: ReadonlyMap<string, RoomRecords>
+  readonly checks: ChecksFile
+}
+
+/** A read of a project's records, and how many writes the store had been asked for when it began. */
+interface HeldRead<T> {
+  readonly written: number
+  readonly value: Promise<T>
+}
+
+/** The records one refresh has read, by project. */
+interface RefreshReads {
+  readonly projects: Map<string, HeldRead<readonly EvidenceRecord[]>>
+  open: boolean
+}
+
 export class EvidencePlane {
+  readonly #refresh = new AsyncLocalStorage<RefreshReads>()
   readonly #gh: GhInCheckout | undefined
   readonly #settling = new Map<string, Set<Promise<void>>>()
   readonly #flowChecking = new Map<string, Set<Promise<unknown>>>()
@@ -237,15 +263,75 @@ export class EvidencePlane {
    * A room's evidence, read now: its project's facts for the room's cards, each
    * against its branch as it stands. Refuses a room the desk does not have.
    */
-  async board(room: string): Promise<BoardEvidence> {
+  board(room: string): Promise<BoardEvidence> {
+    return this.#board(room, project => this.#readBoardProject(project))
+  }
+
+  /** A Team list holds one project read, including for rooms reached through different worktrees. */
+  boardReader(): (room: string) => Promise<BoardEvidence> {
+    const projects = new Map<string, HeldRead<BoardProjectRead>>()
+    return room => this.#board(room, project => this.#kept(projects, project, () => this.#readBoardProject(project)))
+  }
+
+  /**
+   * One refresh of a list reads each project's records once, whoever in it asks: the Team rows, and what is said of
+   * each Team's Run. A refresh can wait a while on an agent, so a read is used again only while nothing has been
+   * written since it began, and nothing is held past `build`.
+   */
+  async withOneRead<T>(build: () => Promise<T>): Promise<T> {
+    const scope: RefreshReads = { projects: new Map(), open: true }
+    try {
+      return await this.#refresh.run(scope, build)
+    } finally {
+      scope.open = false
+      scope.projects.clear()
+    }
+  }
+
+  #records(project: string): Promise<readonly EvidenceRecord[]> {
+    const read = async () => (await this.store.read(project, 'evidence')).lines.flatMap((line) => (line.type === 'evidence' ? [line.record] : []))
+    const scope = this.#refresh.getStore()
+    // Work a refresh left running behind it reads for itself.
+    return scope?.open ? this.#kept(scope.projects, project, read) : read()
+  }
+
+  /** The read held for a project, unless anything has been written since that read began. */
+  #kept<T>(held: Map<string, HeldRead<T>>, project: string, read: () => Promise<T>): Promise<T> {
+    const written = this.store.generation
+    const one = held.get(project)
+    if (one?.written === written) return one.value
+    const value = read()
+    held.set(project, { written, value })
+    return value
+  }
+
+  async #readBoardProject(project: string): Promise<BoardProjectRead> {
+    const rooms = new Map<string, RoomRecords>()
+    for (const record of await this.#records(project)) {
+      const card = record.card
+      if (!card) continue
+      let room = rooms.get(card.board)
+      if (!room) {
+        room = { records: [], lastCheckout: new Map(), lastDiff: new Map() }
+        rooms.set(card.board, room)
+      }
+      room.records.push(record)
+      // For the next look, use the last local fact in ledger order.
+      if (record.restored) continue
+      if (record.checkout) room.lastCheckout.set(card.id, record)
+      if (record.fact.kind === 'diff') room.lastDiff.set(card.id, record)
+    }
+    return { rooms, checks: await readChecks(project) }
+  }
+
+  async #board(room: string, readProject: (project: string) => Promise<BoardProjectRead>): Promise<BoardEvidence> {
     // Taken first, so a read that began later always carries the later stamp.
     const stamp = this.#nextStamp()
     const board = this.#port.board(room)
     if (!board) throw new Error(`There is no room ${room} on this desk.`)
     const project = await projectOf(board.cwd ?? board.root, board.root)
-    const { lines } = await this.store.read(project, 'evidence')
-    const checks = await readChecks(project)
-    const records = lines.flatMap((line) => (line.type === 'evidence' ? [line.record] : []))
+    const { rooms, checks } = await readProject(project)
+    const records = rooms.get(room)
     this.#lookAround(room, board, project, records)
     // One reason per check the file refuses — its first — and the file's own, when nothing in it can be read.
     const refused = new Map<string, string>()
@@ -256,7 +342,7 @@ export class EvidencePlane {
       room,
       stamp,
       project,
-      records,
+      records: records?.records ?? [],
       checks: checks.checks.map((check) => check.name),
       refused: [...refused].map(([name, why]) => ({ name, why })),
       unreadable: checks.problems.find((problem) => problem.check === undefined)?.text ?? null,
@@ -322,8 +408,7 @@ export class EvidencePlane {
     const board = this.#port.board(goal)
     if (!board) throw new Error(`There is no room ${goal} on this desk.`)
     const project = await projectOf(board.cwd ?? board.root, board.root)
-    const { lines } = await this.store.read(project, 'evidence')
-    return factsOfGoal(goal, this.seats.all(), lines.flatMap((line) => (line.type === 'evidence' ? [line.record] : [])))
+    return factsOfGoal(goal, this.seats.all(), await this.#records(project))
   }
 
   /**
@@ -606,24 +691,21 @@ export class EvidencePlane {
    * settled card's diff is bounded to where it stopped (`until`, below); a
    * claimed one is measured all the way to its checkout's HEAD.
    */
-  #lookAround(room: string, board: TeamState, project: string, records: readonly EvidenceRecord[]): void {
+  #lookAround(room: string, board: TeamState, project: string, records: RoomRecords | undefined): void {
     if (this.#closed) return
     const looks: Look[] = []
     for (const intent of board.intents) {
       const holder =
         intent.state === 'claimed' && intent.claim ? this.#port.cwdOf(intent.claim.runtime, intent.claim.sessionId) : null
       // Where this desk last observed it: a fact a backup brought never says where to look.
-      const last = [...records]
-        .reverse()
-        .find((one) => !one.restored && one.card?.board === room && one.card.id === intent.id && one.checkout)
+      const last = records?.lastCheckout.get(intent.id)
       const cwd = holder ?? last?.checkout?.cwd ?? null
       if (!cwd || !this.observer.take(room, intent.id)) continue
       const seat = holder && intent.claim ? (this.seats.latestKeptOf(intent.claim.runtime, intent.claim.sessionId)?.id ?? null) : null
       /* Where the card's work began: its claim's own start while it is held;
          once it is not, the start its last diff was measured from — else the
          Seat this desk last saw on it. */
-      const lastDiff = [...records].reverse()
-        .find((one) => !one.restored && one.card?.board === room && one.card.id === intent.id && one.fact.kind === 'diff')
+      const lastDiff = records?.lastDiff.get(intent.id)
       const began = seat ?? (last?.seat ?? null)
       const since = cardStart(holder ? intent.claim?.head : null, lastDiff?.fact.kind === 'diff' ? lastDiff.fact.from : null,
         began ? this.seats.byId(began)?.checkout.head : null)
@@ -899,19 +981,29 @@ export class EvidencePlane {
    * Every project's store, for a backup: each line this build can read, as it
    * is written, and how many it could not — left out, and counted, so an
    * export says it is not whole. Never the commands this machine approved
-   * (`seen.ts`), nor its key.
+   * (`seen.ts`), nor its key. A file that cannot be read is told to `missing`
+   * and left out: one project never costs the others their backup.
    */
-  async backup(): Promise<NonNullable<BackupFile['evidence']>> {
+  async backup(missing: Missing = () => {}): Promise<NonNullable<BackupFile['evidence']>> {
     const out: { project: string; seats: unknown[]; facts: unknown[]; unreadable: number }[] = []
-    for (const project of await this.store.projects()) {
+    const said = (file: string, error: unknown): string =>
+      error === undefined ? `${file} is damaged.` : new HomeFileReadError(file, error).shortMessage
+    const projects = await this.store.projects((label, error) =>
+      missing(`Records of seats and work evidence for ${label}`, said('project.json', error)))
+    for (const project of projects) {
       const written = (line: StoredLine): unknown => ({ v: LINE_VERSION, ...line })
-      const seats = await this.store.read(project, 'seats')
-      const facts = await this.store.read(project, 'evidence')
+      const read = async (file: 'seats' | 'evidence', what: string) => this.store.read(project, file).catch((error: unknown) => {
+        missing(`${what} for ${basename(project)}`, said(`${file}.ndjson`, error))
+        return null
+      })
+      const seats = await read('seats', 'Records of seats')
+      const facts = await read('evidence', 'Work evidence')
+      if (!seats && !facts) continue
       out.push({
         project,
-        seats: seats.lines.map(written),
-        facts: facts.lines.map(written),
-        unreadable: seats.skipped + facts.skipped,
+        seats: (seats?.lines ?? []).map(written),
+        facts: (facts?.lines ?? []).map(written),
+        unreadable: (seats?.skipped ?? 0) + (facts?.skipped ?? 0),
       })
     }
     return out

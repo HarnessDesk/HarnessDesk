@@ -145,7 +145,7 @@ test('a file a newer build wrote is never written over, and nothing it holds is 
   const newer = JSON.stringify({ version: 2, approvals: [{ project: '/work/repo', name: 'verify', run: 'pnpm verify', at: 1 }] })
   await writeFile(file, newer)
   assert.equal(await seen.approved(scope('d1'), VERIFY), false)
-  await assert.rejects(seen.approve(scope('d1'), VERIFY), /newer HarnessDesk .*could not be recorded, and it was not run\./)
+  await assert.rejects(seen.approve(scope('d1'), VERIFY), /was not run, because it could not be recorded\. .*newer HarnessDesk/)
   await seen.reconcile(scope('d2'), [])
   assert.equal(await readFile(file, 'utf8'), newer)
 })

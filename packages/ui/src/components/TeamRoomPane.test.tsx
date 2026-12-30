@@ -30,6 +30,7 @@ import '../panels/builtins'
 import { toStored, type SideBySideState, type StoredSideBySide } from '../lib/side-by-side'
 import { StoreProvider, PaneProvider, usePane } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { settled } from '../test/press-layout'
 import { TeamRoomPane } from './TeamRoomPane'
 import { RunDetailsView, RunDockProvider } from '../panels/run-dock'
 import { TopBarProvider, TopBarOutlet, useTopBarMore, WorkDetailsOutlet, useTopBar } from '../panels/top-bar'
@@ -61,8 +62,10 @@ import { emptyFindingsState } from '../lib/findings'
 
 /* The real conversation is the app's largest component and needs a live host;
    what this surface owes it is a scope, so the double reports the scope. */
+const undrawable = vi.hoisted(() => ({ parts: new Set<string>() }))
 vi.mock('./Conversation', () => ({
   Conversation: ({ header = true, teamMenuOwner }: { header?: boolean; teamMenuOwner?: string }) => {
+    if (undrawable.parts.has('conversation')) throw new TypeError('no')
     const pane = usePane()
     useTopBar(pane?.paneId ?? '', { place: `Member ${String(pane?.sessionKey)}`, more: () => <span>Member actions</span> }, header && pane !== null)
     useTopBarMore(teamMenuOwner ?? '', () => <span>Member actions</span>, Boolean(teamMenuOwner))
@@ -88,6 +91,8 @@ let root: Root
 // by TopBar's measurement tests and frame-contract, not the body rig's viewport.
 let restoreBarGeometry = () => {}
 beforeEach(() => {
+  // Words one test left in the box are not the next one's.
+  sessionStorage.clear()
   const bounds = HTMLElement.prototype.getBoundingClientRect
   const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.matches('[data-topbar-title]')) return new DOMRect(0, 0, FRAME.bar.titleMin, FRAME.bar.height)
@@ -437,6 +442,115 @@ const type = (box: HTMLTextAreaElement, text: string): void => {
   box.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+it('gives back the message being written after the window reloads', async () => {
+  sessionStorage.clear()
+  await render(rig().store)
+  await act(async () => row('Chat').click())
+  act(() => type(container.querySelector('textarea')!, 'Half a sentence'))
+  window.dispatchEvent(new Event('pagehide'))
+  act(() => root.unmount())
+  root = createRoot(container)
+  await render(rig().store)
+  await act(async () => row('Chat').click())
+  expect(container.querySelector('textarea')!.value).toBe('Half a sentence')
+  act(() => type(container.querySelector('textarea')!, ''))
+  window.dispatchEvent(new Event('pagehide'))
+})
+
+const TWO_SEATS = ['alpha', 'beta'].map((id, index) => ({ id, session: index ? { runtime: 'claude', sessionId: 'k1' } : { runtime: 'codex', sessionId: 'c1' },
+  agent: { name: index ? 'Beta' : 'Alpha' }, openedAt: index + 1, closed: null })) as unknown as GoalView['members']
+
+for (const reloaded of [false, true]) it(`keeps a message for one member from the others when that Seat closes ${reloaded ? 'during a reload' : 'while the person looks elsewhere'}`, async () => {
+  sessionStorage.clear()
+  const first = rig([], undefined, { members: [] }, { ...GOAL, members: TWO_SEATS }).store
+  await render(first)
+  await act(async () => row('Chat').click())
+  act(() => audience().click())
+  act(() => menuRow('Alpha').click())
+  act(() => type(container.querySelector('textarea')!, 'Delete the old ledger'))
+  if (reloaded) window.dispatchEvent(new Event('pagehide'))
+  act(() => root.unmount())
+  root = createRoot(container)
+  const closed = [{ ...TWO_SEATS[0]!, closed: { at: 9, why: 'released' } }, TWO_SEATS[1]!] as unknown as GoalView['members']
+  const later = reloaded ? rig([], undefined, { members: [] }, { ...GOAL, members: closed }).store : first
+  if (!reloaded) {
+    const now = { ...first.getSnapshot(), goals: new Map([[ROOM, { ...GOAL, members: closed }]]) } as AppSnapshot
+    Object.assign(first, { getSnapshot: () => now })
+  }
+  await render(later)
+  await act(async () => row('Chat').click())
+  const field = container.querySelector('textarea')!
+  expect(field.value).toBe('Delete the old ledger')
+  expect(audience().textContent).toContain('Alpha')
+  expect(container.textContent).toContain('Alpha has left this Team. Choose who this message is for.')
+  expect(container.querySelector<HTMLButtonElement>('[data-slot="composer-send"]')!.disabled).toBe(true)
+  await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+  expect(later.teamPost).not.toHaveBeenCalled()
+  expect(later.teamHandout).not.toHaveBeenCalled()
+  sessionStorage.clear()
+})
+
+it('says who asks when a request cannot be drawn, opens that conversation, and shows the next request too', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const options = [{ id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'no', label: 'Reject', intent: 'deny' }]
+  const { store } = rig()
+  const now = { ...store.getSnapshot(), approvals: [
+    { key: sessionKey('codex', 'c1'), approval: { id: 'a1', type: 'fileChange', changes: null, options } },
+    { key: sessionKey('claude', 'k1'), approval: { id: 'a2', type: 'command', kind: 'shell', command: 'make test', cwd: '/repo', options } },
+  ] as never }
+  Object.assign(store, { getSnapshot: () => now })
+  await render(store)
+  await act(async () => row('Chat').click())
+  const cards = [...container.querySelectorAll<HTMLElement>('[data-slot="approval-card"]')]
+  expect(cards).toHaveLength(2)
+  expect(cards[0]!.textContent).toContain('This request couldn’t be shown.')
+  expect(cards[0]!.textContent).toContain('Codex')
+  expect([...cards[0]!.querySelectorAll('button')].map(one => one.textContent)).toEqual(['Open conversation', 'Try again'])
+  expect(cards[1]!.textContent).toContain('make test')
+  expect([...cards[1]!.querySelectorAll('button')].some(one => one.textContent!.startsWith('Allow'))).toBe(true)
+  await act(async () => cards[0]!.querySelector('button')!.click())
+  expect(container.querySelector('[data-testid="conversation"]')?.textContent).toContain(String(sessionKey('codex', 'c1')))
+})
+
+for (const reading of [false, true]) it(`${reading ? 'offers a way down to' : 'scrolls to'} the next request, which comes under the one that cannot be drawn`, async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const options = [{ id: 'yes', label: 'Allow', intent: 'approve' }]
+  const good = { key: sessionKey('claude', 'k1'), approval: { id: 'a2', type: 'command', kind: 'shell', command: 'make test', cwd: '/repo', options } }
+  const { store } = rig()
+  let now = store.getSnapshot()
+  Object.assign(store, { getSnapshot: () => now })
+  const ask = async (...approvals: unknown[]) => { now = { ...now, approvals: approvals as never }; await render(store) }
+  await render(store)
+  await act(async () => row('Chat').click())
+  const stream = container.querySelector<HTMLDivElement>('[data-slot="room-stream"]')!
+  Object.defineProperty(stream, 'clientHeight', { value: 400, configurable: true })
+  Object.defineProperty(stream, 'scrollHeight', { get: () => 1000 + 100 * stream.querySelectorAll('[data-slot="approval-card"]').length, configurable: true })
+  await ask({ key: sessionKey('codex', 'c1'), approval: { id: 'a1', type: 'fileChange', changes: null, options } })
+  expect(stream.scrollTop).toBe(1100)
+  if (reading) {
+    stream.scrollTop = 120
+    act(() => stream.dispatchEvent(new Event('scroll', { bubbles: true })))
+  }
+  await ask(...now.approvals, good)
+  expect(stream.querySelectorAll('[data-slot="approval-card"]')).toHaveLength(2)
+  expect(stream.scrollTop).toBe(reading ? 120 : 1200)
+  expect([...container.querySelectorAll('button')].some(one => one.textContent === 'Approval waiting')).toBe(reading)
+})
+
+it('keeps one member’s request when that member’s conversation cannot be drawn', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { store } = rig()
+  const now = { ...store.getSnapshot(), approvals: [{ key: sessionKey('codex', 'c1'), approval: { id: 'a1', type: 'command', kind: 'shell', command: 'make test', cwd: '/repo', options: [{ id: 'yes', label: 'Allow', intent: 'approve' }] } }] as never }
+  Object.assign(store, { getSnapshot: () => now })
+  undrawable.parts.add('conversation')
+  try {
+    await render(store)
+    await act(async () => row('Codex').click())
+    expect(container.querySelector('[data-slot="fault"]')?.textContent).toBe('This part couldn’t be shown.Try again')
+    expect(container.querySelector('[data-slot="approval-dialog-scope"] [role="dialog"]')?.textContent).toContain('make test')
+  } finally { undrawable.parts.clear() }
+})
+
 /* The audience anchor, and the menu it opens. The menu is portalled to the
    body — a fixed panel inside an overflowing pane is a panel with a scrollbar
    — so it is looked for there rather than in the pane. */
@@ -722,6 +836,40 @@ it('answers the waiting finding directly from the Team’s Work page', async () 
     action: { kind: 'decide-findings', back: [], dismiss: [finding.id] }, reason: '' })
 })
 
+it.each([
+  ['its round limit', 'This run reached its limit of 10 rounds.', true],
+  ['rounds with nothing new', '2 rounds ended without new evidence.', false],
+])('offers the next round where a Run says that it stopped at %s', async (_name, reason, ceiling) => {
+  const stopped = { round: 10, reason, ceiling, budget: { which: ceiling ? 'rounds' as const : 'without-progress' as const, used: ceiling ? 10 : 2 } }
+  const execution: FlowExecution = { version: 2, id: 'limit-stop', goal: ROOM, document: FLOW_DOCUMENT,
+    state: 'stalled', end: { kind: 'budget', ...stopped.budget }, rounds: [], operations: [], legacyRun: null, reason,
+    findings: { version: 1, budget: { rounds: 10, withoutProgress: 2 }, closedRounds: [], idleRounds: 0, progress: [], series: [], stopped, extraRound: null, overrides: [], lastDecision: null } }
+  const { store } = rig(undefined, undefined, {}, GOAL, new Map([[execution.id, execution]]))
+  const view: FindingRunView = { run: execution.id, goal: ROOM, round: 10, finished: 1, total: 1, embargoed: false, open: 2, blocking: 2, reason,
+    ceilingStop: ceiling, stamp: 'read', publication: 'local', rounds: [], reviewersFinished: 1, reviewersTotal: 1,
+    pendingExceptions: [], repair: null, boundPr: null, unbound: null, undecidable: null }
+  let snapshot = { ...store.getSnapshot(), findingRuns: new Map([[execution.id, view]]) }
+  const decideFindingRun = vi.fn(async () => view)
+  Object.assign(store, { getSnapshot: () => snapshot, decideFindingRun })
+  await render(store)
+  const need = () => [...container.querySelectorAll('[data-slot="run-need"] button')] as HTMLButtonElement[]
+  expect(need().map(one => one.textContent)).toEqual(['Decide this run…', 'Run again…'])
+  await act(async () => need()[0]!.click())
+  const dialog = document.querySelector('[role="dialog"]')!
+  const words = dialog.querySelector('textarea')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(words, 'One more look.')
+    words.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => [...dialog.querySelectorAll('button')].find(one => one.textContent === 'Authorise another round')!.click())
+  expect(decideFindingRun).toHaveBeenCalledWith({ goal: ROOM, run: execution.id, round: 10, stamp: 'read', action: { kind: 'another-round' }, reason: 'One more look.' })
+
+  // Nothing is offered where nothing more is decided.
+  snapshot = { ...snapshot, findingRuns: new Map([[execution.id, { ...view, undecidable: 'This run already stopped.' }]]) }
+  await render(store)
+  expect(need().map(one => one.textContent)).toEqual(['Run again…'])
+})
+
 it('shows a stalled Run as history after a newer Run continues it', async () => {
   const definition: FlowExecution['document'] = { ...FLOW_DOCUMENT, flow: { ...FLOW_DOCUMENT.flow,
     roles: [{ id: 'reviewer', kind: 'agent', uses: ['reviewer'], seats: [], isolate: false, grant: 'read', independentOf: [] }],
@@ -830,6 +978,26 @@ it.each(['Overview', 'Run'])('stops the %s Run with only its open Seats, from ca
     act(() => (row('Overview') as HTMLButtonElement).click())
     expect(container.textContent).toContain('Stop run…')
   }
+})
+
+it.each([
+  ['no note', 'You stopped this Run. No further step starts.', 'Stopped by you'],
+  ['a note', 'The brief changed.', 'The brief changed. · By you'],
+])('says a stop once on the Run’s page, on the card beside Run again…, with %s', async (_kind, reason, said) => {
+  const execution: FlowExecution = { version: 2, id: 'stopped-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stopped',
+    reason, end: { kind: 'stopped', by: 'person' }, operations: [], legacyRun: null, rounds: [] }
+  const { store } = rig(undefined, undefined, {}, GOAL, new Map([[execution.id, execution]]))
+  await render(store)
+  act(() => row('Run').click())
+  await act(async () => {})
+  const ending = container.querySelector('[data-slot="run-ending"]')!
+  expect(ending.textContent).toContain(said)
+  expect([...ending.querySelectorAll('button')].map(one => one.textContent)).toContain('Run again…')
+  // Nothing above the Flow says it a second time.
+  const page = container.querySelector('[data-slot="run-scroll"]')!
+  expect(page.querySelector('[data-slot="room-live-line"]')).toBeNull()
+  expect(page.textContent).not.toContain('No further step starts.')
+  if (said.includes(reason)) expect(page.textContent!.split(reason)).toHaveLength(2)
 })
 
 it.each(['Close', 'Escape'])('keeps cleanup retry after a stopped push, late rejection and %s dismissal, even after reopening the pane', async dismissal => {
@@ -1058,7 +1226,7 @@ it('a post goes to the conversation the audience names', async () => {
   expect(store.teamHandout).not.toHaveBeenCalled()
 })
 
-it('an agent that leaves the board leaves the rail and the audience', async () => {
+it('an agent that leaves the board leaves the rail, and a message for it waits for another choice', async () => {
   const { store, leaves } = rig()
   await render(store)
   await act(async () => row('Chat').click())
@@ -1068,20 +1236,17 @@ it('an agent that leaves the board leaves the rail and the audience', async () =
   act(() => menuRow('Codex').click())
   expect(audience().textContent).toContain('Codex')
 
-  // Codex ends its session. Both places that named it must stop naming it —
-  // a rail still listing an agent that has gone is a room you cannot trust,
-  // and an audience holding it is a message with nowhere to land.
+  // Codex ends its session. A rail still listing an agent that has gone is a
+  // room you cannot trust; the audience says it has gone, and does not widen.
   leaves(CODEX)
   await render(store)
 
   expect(memberList().querySelectorAll('[data-slot="list-row"]')).toHaveLength(1)
   expect(container.textContent).not.toContain('API migration — Codex')
   expect(() => row('API migration')).toThrow()
-  /* Back to everyone rather than to a name that has gone. The chip goes with
-     it: an audience the reader can still see but the host cannot reach is the
-     one state this guard exists to prevent. */
-  expect(audience().textContent).toContain('Everyone')
-  expect(container.querySelector('[data-slot="composer-chip"]')).toBeNull()
+  expect(audience().textContent).toContain('Codex')
+  expect(container.querySelector('[data-slot="composer-chip"]')?.textContent).toBe('Codex · left')
+  expect(container.querySelector<HTMLButtonElement>('[data-slot="composer-send"]')!.disabled).toBe(true)
 })
 
 /* ---------------------------------------------------------------------------
@@ -1120,6 +1285,33 @@ it('a failed post keeps the words in the box and says so', async () => {
   // would not know it failed until they looked.
   expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('the words')
   expect(container.textContent).toContain('still here')
+})
+
+it('keeps a refused send and its draft visible when the Team wraps in another window', async () => {
+  const { store } = rig([CODEX], undefined, {}, GOAL)
+  vi.mocked(store.teamPost).mockRejectedValueOnce(new Error('This Team is closing or wrapped.'))
+  await render(store)
+  await act(async () => row('Chat').click())
+
+  const box = container.querySelector<HTMLTextAreaElement>('textarea')!
+  const send = container.querySelector<HTMLButtonElement>('[data-slot="composer-send"]')!
+  act(() => type(box, 'Please review the notes.'))
+  await act(async () => send.click())
+  const refusal = 'The host did not take that. Your words are still here.'
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(refusal)
+  expect(box.value).toBe('Please review the notes.')
+
+  const snapshot = { ...store.getSnapshot(), goals: new Map([[ROOM, receiptGoal(['kept'], KEPT)]]) }
+  Object.assign(store, { getSnapshot: () => snapshot })
+  await render(store)
+
+  expect(box.value).toBe('Please review the notes.')
+  expect(box.disabled).toBe(true)
+  expect(send.disabled).toBe(true)
+  expect.soft(container.querySelector('[role="alert"]')?.textContent ?? '').toContain(refusal)
+  expect.soft(container.textContent).toContain('This Team is wrapped')
+  const reason = document.getElementById(box.getAttribute('aria-describedby') ?? '')
+  expect.soft(reason?.textContent).toBe('This Team is wrapped')
 })
 
 it('re-reads the roster when the room’s membership moves', async () => {
@@ -1186,6 +1378,14 @@ it('the host’s own problem with the board is said on the surface', async () =>
   const alert = [...container.querySelectorAll('[role="alert"]')].find((one) => one.textContent?.includes('could not be saved'))
   expect(alert?.getAttribute('data-slot')).toBe('alert')
   expect(alert?.getAttribute('data-tone')).toBe('danger')
+})
+
+it('keeps a desk-wide board save error out of a wrapped Team’s Chat', async () => {
+  const { store } = rig([], undefined, { problem: 'The board could not be saved.' }, receiptGoal([], []))
+  await render(store)
+  await act(async () => row('Chat').click())
+  expect(container.querySelector('textarea')?.placeholder).toBe('This Team is wrapped')
+  expect(container.textContent).not.toContain('The board could not be saved.')
 })
 
 it('says a press that did not land as a spoken failure, in the danger tone', async () => {
@@ -2788,9 +2988,9 @@ it('draws a pending approval in flow, in the composer’s slot — not a dialog,
   const stream = container.querySelector<HTMLElement>('[data-slot="room-stream"]')!
   expect(stream.closest('[inert]')).toBeNull()
   expect(stream.closest('[aria-hidden="true"]')).toBeNull()
-  // Its answers are numbered, denying with a reason is offered beside the deny, and exactly one is the filled act.
+  // Its answers for this once are numbered, denying with a reason is offered beside the deny, and exactly one is the filled act.
   const choices = [...card!.querySelectorAll<HTMLElement>('[data-slot="approval-choices"] button')]
-  expect(choices.map((one) => one.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['No, tell it instead1', 'Deny with a reason…', 'Yes, always2', 'Yes3'])
+  expect(choices.map((one) => one.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['No, tell it instead1', 'Deny with a reason…', 'Yes, always', 'Yes2'])
   expect(choices.filter((one) => one.hasAttribute('data-filled'))).toHaveLength(1)
   // The folder is named like any other folder: the project's short name,
   // the full path on hover.
@@ -2802,8 +3002,7 @@ it('draws a pending approval in flow, in the composer’s slot — not a dialog,
 it.each([
   // Numbered in the order drawn (#2388): the refusal leftmost, the plain yes last.
   ['1', 'no'],
-  ['2', 'always'],
-  ['3', 'yes'],
+  ['2', 'yes'],
 ])('key %s pressed in the docked card answers it with its numbered choice', async (key, optionId) => {
   const { store, respondToApproval } = triggerRig(PENDING)
   await render(store)
@@ -2811,7 +3010,10 @@ it.each([
 
   const card = container.querySelector<HTMLElement>('[data-slot="approval-card"]')!
   act(() => card.focus())
+  await settled()
   press(card, key)
+  // Nobody pressed the card itself, so the digit may begin a message.
+  await settled(450)
   expect(respondToApproval).toHaveBeenCalledWith(sessionKey('codex', 'c1'), 'a1', { type: 'option', optionId })
   await act(async () => {})
   expect(container.querySelector('[data-slot="approval-card"]')).toBeNull()
@@ -2877,7 +3079,8 @@ it('an approval arriving mid-sentence keeps the draft, caret and scroll position
   expect(respondToApproval, 'composer keys remain text editing, not answers').not.toHaveBeenCalled()
 
   act(() => card.focus())
-  press(card, '3')
+  await settled(1_100)
+  press(card, '2')
   expect(respondToApproval).toHaveBeenCalledWith(sessionKey('codex', 'c1'), 'a1', { type: 'option', optionId: 'yes' })
   await act(async () => {})
 
@@ -2891,9 +3094,7 @@ it('an approval arriving mid-sentence keeps the draft, caret and scroll position
 
 /**
  * Inside the card too, a field's number keys are the field's: a typed "1" in a
- * free-text answer must never approve a command. Escape is not one of them: in
- * an empty field it dismisses, as the overlay does, and Approvals.userInput.test
- * pins that.
+ * free-text answer must never approve a command.
  */
 it.each(['input', 'textarea', 'contenteditable'])('a key typed in a %s inside the docked card never answers it', async (kind) => {
   const { store, respondToApproval } = triggerRig(PENDING)
@@ -2908,8 +3109,9 @@ it.each(['input', 'textarea', 'contenteditable'])('a key typed in a %s inside th
   for (const key of ['1', '2']) press(field, key)
   expect(respondToApproval).not.toHaveBeenCalled()
   // The control: the same key on the card itself answers.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 650)) })
+  await settled(1_100)
   press(card, '1')
+  await settled(450)
   expect(respondToApproval).toHaveBeenCalledOnce()
 })
 
@@ -2929,7 +3131,7 @@ it('keeps focus in another field when an inline approval clears', async () => {
   expect(document.activeElement, 'the composer keeps its caret on arrival').toBe(box)
 
   const input = elsewhere()
-  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.textContent?.startsWith('Yes3'))!
+  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.textContent?.startsWith('Yes2'))!
   act(() => allow.click())
   await act(async () => {})
   expect(container.querySelector('[data-slot="approval-card"]')).toBeNull()
@@ -2948,7 +3150,7 @@ it('an approval arriving while the person works elsewhere takes no focus, and gi
   await act(async () => {})
   expect(document.activeElement, 'the card does not steal focus').toBe(input)
 
-  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.textContent?.startsWith('Yes3'))!
+  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.textContent?.startsWith('Yes2'))!
   act(() => allow.click())
   await act(async () => {})
   expect(document.activeElement, 'nor hand it to the composer on the way out').toBe(input)
@@ -3392,6 +3594,36 @@ it('keeps a stopped Seat’s agent on its row, and does not offer to stop it aga
   seatMenu(row('Reviewer'))
   expect(menuRow('Open conversation').disabled).toBe(false)
   expect(menuRows().some(one => one.textContent?.includes('Stop this seat'))).toBe(false)
+})
+
+it('says Done of a Seat that had finished its card when the Run was stopped, and Stopped of the one at work', async () => {
+  const card = state.intents[0]!
+  const execution: FlowExecution = { version: 2, id: 'stopped-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stopped', end: { kind: 'stopped', by: 'person' },
+    reason: 'You stopped this Run.', operations: [], legacyRun: null, rounds: [
+      { n: 1, role: 'writer', cards: [81], seats: ['seat-1'], state: 'closed', cause: 'seed', evidence: [] },
+      { n: 2, role: 'reviewer', cards: [82], seats: ['seat-2'], state: 'running', cause: 'rule', evidence: [] },
+    ] }
+  const { store } = rig(undefined, undefined, { intents: [{ ...card, id: 81, state: 'done' }, { ...card, id: 82, state: 'claimed' }] },
+    { ...stoppedGoal(), members: stoppedGoal().members.map(one => ({ ...one, closed: { at: 3 } })) } as unknown as GoalView, new Map([[execution.id, execution]]))
+  await render(store)
+  const said = (name: string) => row(name).closest('[data-slot="list-row"]')?.getAttribute('aria-label')
+  expect(said('Writer')).toMatch(/· Done$/)
+  expect(said('Reviewer')).toMatch(/· Stopped$/)
+})
+
+it('says Done of the Seat that took a card over from one out of quota, and not of the one that left it', async () => {
+  const card = state.intents[0]!
+  const execution: FlowExecution = { version: 2, id: 'stopped-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stopped', end: { kind: 'stopped', by: 'person' },
+    reason: 'You stopped this Run.', operations: [{ key: 'seat:1', kind: 'seat', state: 'finished', card: 81, seat: 'seat-2' }], legacyRun: null, rounds: [
+      // The Seat that takes over is added behind the one it takes over from.
+      { n: 1, role: 'writer', cards: [81], seats: ['seat-1', 'seat-2'], state: 'closed', cause: 'seed', evidence: [] },
+    ] }
+  const { store } = rig(undefined, undefined, { intents: [{ ...card, id: 81, state: 'done' }] },
+    { ...stoppedGoal(), members: stoppedGoal().members.map(one => ({ ...one, closed: { at: 3 } })) } as unknown as GoalView, new Map([[execution.id, execution]]))
+  await render(store)
+  const said = (name: string) => row(name).closest('[data-slot="list-row"]')?.getAttribute('aria-label')
+  expect(said('Writer')).toMatch(/· Stopped$/)
+  expect(said('Reviewer')).toMatch(/· Done$/)
 })
 
 it('keeps the question open and says why when a Seat could not be stopped', async () => {
@@ -4754,6 +4986,18 @@ it('a receipt that kept no Seat at all shows its zero count', async () => {
 const showing = (): string | null => container.querySelector('[data-team-page][aria-selected="true"]')?.getAttribute('data-team-page') ?? null
 const KEPT = [{ seat: 'kept', agent: 'Writer', seatLabel: 'Alpha', session: { runtime: 'codex', sessionId: 'c1' } }]
 
+it.each([true, false])('an empty wrapped Chat makes no delivery promise to a kept Seat (messaging: %s)', async messaging => {
+  const { store } = rig([], undefined, { members: [], channel: [], messaging }, receiptGoal(['kept'], KEPT))
+  await render(store)
+  await act(async () => row('Chat').click())
+
+  expect(memberList().textContent).toContain('Writer')
+  expect.soft(container.textContent).not.toContain('Talk to')
+  expect.soft(container.textContent).not.toContain('reads what you write here')
+  expect.soft(container.textContent).not.toContain('Turn messaging back on')
+  expect.soft(container.textContent).toContain('No messages')
+})
+
 it('a wrapped Team without a Run opens Work and retains secondary Receipt access', async () => {
  const { store } = rig([], undefined, { members: [] }, receiptGoal(['kept'], KEPT))
  await render(store)
@@ -5370,7 +5614,7 @@ it('shows where the finished work stays and merges only after confirmation', asy
   let merged = false
   const merge = vi.fn().mockRejectedValueOnce(new Error('The destination moved.')).mockImplementationOnce(async () => {
     merged = true
-    return { branch: 'main', commit: work.revision }
+    return { branch: 'main', commit: work.revision, note: 'Your own changes are in stash@{0}.' }
   })
   const request = vi.fn(async (method: string, params: unknown) => {
     if (method === 'flow/branch-work') return merged ? null : work
@@ -5395,7 +5639,7 @@ it('shows where the finished work stays and merges only after confirmation', asy
   expect(container.textContent).not.toContain('The Team’s revision is on main.')
   await click('Merge')
   expect(merge).toHaveBeenLastCalledWith({ run: execution.id, ...work })
-  expect(container.textContent).toContain('The Team’s revision is on main.')
+  expect(container.textContent).toContain('The Team’s revision is on main. Your own changes are in stash@{0}.')
   expect(container.textContent).not.toContain('Merge into main…')
 })
 

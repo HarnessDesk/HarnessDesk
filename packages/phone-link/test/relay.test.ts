@@ -150,6 +150,30 @@ describe('the relay link', () => {
     assert.equal(service.devices().length, 0)
   })
 
+  test('a phone away from home whose link drops while the desk asks comes back to the same question', async () => {
+    startLink()
+    await until(() => link!.state === 'connected', 'connected')
+    const code = service.createPairingCode()
+    const first = await PhoneSim.fromCode(code.url)
+    const show = async (phone: PhoneSim) => {
+      await phone.connect(`${relay.url}/v1/phone/${DESK}`, service.deskPub, { authorization: `Bearer ${await relay.ticketFor(phone)}` })
+      await phone.enroll(code.offer.enroll, 'Jane’s phone')
+    }
+    await show(first)
+    await until(() => service.pending().length > 0, 'the phone to wait for the person')
+    const ask = service.pending()[0]!.id
+    first.close()
+    await until(() => service.pending()[0]?.left === 'away', 'the phone to leave')
+    assert.equal(service.allow(ask), false)
+    const back = await PhoneSim.create(first.key)
+    await show(back)
+    await until(() => service.pending()[0]?.left === undefined, 'the phone to be back')
+    assert.ok(service.allow(ask))
+    await back.next(m => m.t === 'enroll.ok')
+    assert.equal(service.routeOf(first.id), 'account')
+    back.close()
+  })
+
   test('a phone this desk still holds from an earlier Allow signs in again under a new account link without being asked', async () => {
     startLink()
     await until(() => link!.state === 'connected', 'connected')
@@ -678,14 +702,19 @@ describe('the relay link', () => {
     assert.equal(states.includes('off'), false)
   })
 
-  test('an account that names no relay leaves the link off instead of asking again and again', async () => {
+  test('an account that names no relay is said to be unavailable, not off, and is not asked again and again', async () => {
     let calls = 0
     startLink({ credentials: async () => { calls++; throw new RelayUnavailableError('no relay') }, maxBackoffMs: 20 })
-    await until(() => link!.state === 'off', 'off')
+    await until(() => states.length === 2, 'the link to stop trying')
     await new Promise(r => setTimeout(r, 100))
     assert.equal(calls, 1)
-    assert.deepEqual(states, ['connecting', 'off'])
+    assert.deepEqual(states, ['connecting', 'unavailable'])
     assert.equal(relay.desks.length, 0)
+    // Switched off reads as off again, and switched on asks the account again.
+    link!.stop()
+    link!.start()
+    await until(() => calls === 2 && link!.state === 'unavailable', 'the account to be asked again')
+    assert.deepEqual(states, ['connecting', 'unavailable', 'off', 'connecting', 'unavailable'])
   })
 
   test('a phone the relay names with something other than a device id is never attached', async () => {

@@ -23,9 +23,11 @@ const setup = async () => {
   } as unknown as AgentRuntime
   const ctx = {
     state,
+    stillRunning: { starting: (_folder: string, _chat: unknown, work: () => Promise<unknown>) => work() },
     runtimes: { resolve: () => runtime, ensureStarted: async () => {} },
     laneEnvironment: { forCheckout: () => undefined },
     grants: { view: () => null },
+    registry: { get: () => undefined },
     sessions: { attach: async (_runtime: unknown, id: string) => ({ id, runtime: runtime.info.id, cwd: created[Number(id) - 1] }) },
   } as unknown as HostContext
   Object.assign(ctx, { workspaces: {

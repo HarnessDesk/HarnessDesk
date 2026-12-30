@@ -513,15 +513,15 @@ describe('opening a copy of a conversation whose folder is gone', () => {
 
   it('refuses rather than starting in the open folder when that is the gone one', async () => {
     // The folder deleted was the project the window has open, so "the open
-    // folder" is the same wall. Nothing is created; the person is asked for a
-    // folder instead, which is the one thing that can actually help.
+    // folder" is the same wall. Nothing is created; the person is asked for
+    // another place instead, which is the one thing that can actually help.
     await openGone(GONE)
     await store.openCopyElsewhere()
 
     await store.send([{ type: 'text', text: 'Pick this up here.' }])
 
     expect(created()).toHaveLength(0)
-    expect(store.getSnapshot().notices.at(-1)?.message).toContain('Choose a project folder')
+    expect(store.getSnapshot().notices.at(-1)?.message).toContain('Choose another place for it')
   })
 
   it('refuses a draft pointed at the gone folder by a place of its own', async () => {
@@ -547,7 +547,92 @@ describe('opening a copy of a conversation whose folder is gone', () => {
     await store.send([{ type: 'text', text: 'Carry on over there.' }])
 
     expect(created()).toHaveLength(0)
-    expect(store.getSnapshot().notices.at(-1)?.message).toContain('Choose a project folder')
+    expect(store.getSnapshot().notices.at(-1)?.message).toContain('Choose another place for it')
+  })
+})
+
+/* The open folder is whatever was looked at last, and that can be the worktree
+   another conversation works in: a copy started there makes two conversations
+   write in one checkout. */
+describe('where a copy starts, beside other conversations’ worktrees', () => {
+  const MAIN = '/w/main'
+  const THEIRS = '/w/worktrees/theirs'
+
+  const row = (id: string, cwd: string, ownWorktree: boolean) => ({
+    ...session(id, cwd),
+    repo: { root: MAIN, worktree: cwd !== MAIN },
+    ...(ownWorktree ? { worktree: { path: cwd, branch: `harnessdesk/${id}`, state: 'present' } } : {}),
+  })
+
+  const openGone = async (open: string, { own, others = true }: { own: boolean; others?: boolean }): Promise<void> => {
+    answers['session/read'] = session('s-1')
+    refusals['session/resume'] = folderGone()
+    answers['session/index'] = { data: [row('s-1', GONE, own), ...(others ? [row('other', THEIRS, true)] : [])] }
+    answers['workspace/recent'] = [{ path: open, name: 'open', lastOpenedAt: 1, repo: { root: MAIN, worktree: open !== MAIN } }]
+    answers['worktree/list'] = []
+    await store.selectRuntime(RUNTIME)
+    await store.loadHistory({ reset: true })
+    await store.loadWorkspaces()
+    await store.openSession(ID, { runtime: RUNTIME })
+  }
+
+  const startedIn = async (): Promise<unknown> => {
+    answers['session/create'] = session('s-2', MAIN)
+    await store.send([{ type: 'text', text: 'Pick this up here.' }])
+    const calls = vi.mocked(store.transport.request).mock.calls.filter(([method]) => method === 'session/create')
+    expect(calls).toHaveLength(1)
+    return (calls[0]![1] as { options: { cwd?: string } }).options.cwd
+  }
+
+  it('starts a conversation that had a worktree of its own in the project’s main folder', async () => {
+    await openGone(THEIRS, { own: true })
+    await store.openCopyElsewhere()
+    expect(await startedIn()).toBe(MAIN)
+  })
+
+  it('does not point the copy at a main folder that is gone as well', async () => {
+    await openGone('/w/another-project', { own: true, others: false })
+    Object.assign(store.getSnapshot(), { foldersGone: new Map([...store.getSnapshot().foldersGone, [MAIN, 'gone']]) })
+    await store.openCopyElsewhere()
+    expect(await startedIn()).toBe('/w/another-project')
+  })
+
+  it('does so from another project’s folder too', async () => {
+    await openGone('/w/another-project', { own: true, others: false })
+    await store.openCopyElsewhere()
+    expect(await startedIn()).toBe(MAIN)
+  })
+
+  it('takes the main folder when the open one is another conversation’s worktree', async () => {
+    await openGone(THEIRS, { own: false })
+    await store.openCopyElsewhere()
+    expect(await startedIn()).toBe(MAIN)
+  })
+
+  it('knows another conversation’s worktree from the list of checkouts as well', async () => {
+    await openGone(THEIRS, { own: false, others: false })
+    answers['worktree/list'] = [
+      { path: MAIN, branch: 'main', head: null, isMain: true, managed: false },
+      { path: THEIRS, branch: 'harnessdesk/theirs', head: null, isMain: false, managed: true,
+        chat: { runtime: RUNTIME, sessionId: 'other', title: null, preview: null, createdAt: 1 } },
+    ]
+    await store.loadWorktrees()
+    await store.openCopyElsewhere()
+    expect(await startedIn()).toBe(MAIN)
+  })
+
+  it('does not leave a draft that already pointed at another conversation’s worktree there', async () => {
+    await openGone(MAIN, { own: false })
+    store.newDraft()
+    store.startDraftIn({ kind: 'existing', path: THEIRS, branch: null }, { remember: false })
+    await store.openCopyElsewhere(KEY)
+    expect(await startedIn()).toBe(MAIN)
+  })
+
+  it('keeps the open folder when that is a worktree no conversation works in', async () => {
+    await openGone('/w/worktrees/mine', { own: false, others: false })
+    await store.openCopyElsewhere()
+    expect(await startedIn()).toBe('/w/worktrees/mine')
   })
 })
 
@@ -575,7 +660,7 @@ describe('worktree pane cleanup on Windows-style paths (#638)', () => {
     await store.openSession(ID, { runtime: RUNTIME })
     expect(store.getSnapshot().layout.root.kind).toBe('pane')
 
-    const success = await store.removeWorktree(worktreePath, true)
+    const success = await store.removeWorktree(worktreePath, true, 'reviewed')
     expect(success).toBe(true)
 
     // The pane whose session lived in childCwd should be closed

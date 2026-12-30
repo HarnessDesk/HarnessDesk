@@ -153,6 +153,10 @@ export interface ApprovalDetail {
   readonly reason?: string
   /** The working folder for any command approval. */
   readonly folder?: string
+  /** What a person calls that folder, where only an id names it: the chat or the Team its worktree is for. */
+  readonly folderCalled?: string
+  /** That folder is outside the conversation's project. */
+  readonly folderOutside?: true
   /** For stdin requests, what receives the input. */
   readonly inputTo?: { readonly command: string }
   readonly lists?: readonly { readonly label: string; readonly items: readonly string[] }[]
@@ -180,15 +184,24 @@ export interface BoardToolWords {
   readonly onceOptionLabel?: string | undefined
 }
 
-const detailOf = (approval: Exclude<Approval, { type: 'userInput' | 'elicitation' }>): ApprovalDetail => {
-  const lists = approval.type === 'fileChange' ? [{ label: 'Files', items: approval.changes.map((change) => change.path) }]
-    : approval.type === 'permission' ? [{ label: 'Folders', items: approval.filesystem ?? [] }, { label: 'Network', items: approval.network ?? [] }]
+const detailOf = (approval: Exclude<Approval, { type: 'userInput' | 'elicitation' }>, reach: RequestReach | null): ApprovalDetail => {
+  const sent = approval.type === 'fileChange' ? [{ label: 'Files', items: approval.changes.map(changedFileSaid) }, { label: ALSO_WRITES, items: approval.grantRoot ? [approval.grantRoot] : [] }]
+    : approval.type === 'permission' ? [{ label: 'Folders', items: reach?.filesystem ?? approval.filesystem ?? [] }]
       : []
+  const lists = [
+    ...(approval.extraGrants ?? []).map(({ label, value }) => ({ label, items: [value] })),
+    ...sent,
+    { label: OUTSIDE, items: reach?.outside ?? [] },
+    { label: 'Network', items: reach?.network ?? (approval.type === 'permission' ? approval.network ?? [] : []) },
+  ]
   return {
     // What a running command is asked to take is the input, and what is approved is that.
     ...(approval.type === 'command' ? { code: approval.kind === 'stdin' ? terminalInputShown(approval.input ?? '') : approval.command } : {}),
     ...(approval.type === 'permission' && approval.asks === 'tool' ? { code: approval.facts?.map(fact => `${fact.label}: ${fact.value}`).join('\n') } : {}),
     ...(approval.type === 'command' ? { folder: approval.cwd } : {}),
+    // A permission request for a command says where it runs when that is outside, as its card does.
+    ...(approval.type === 'permission' && approval.cwd && reach?.runsOutside ? { folder: approval.cwd } : {}),
+    ...(reach?.runsOutside ? { folderOutside: true as const } : {}),
     ...(approval.type === 'command' && approval.kind === 'stdin' ? { inputTo: { command: approval.command } } : {}),
     ...(approval.reason ? { reason: approval.reason } : {}),
     ...(lists.some((one) => one.items.length > 0) ? { lists: lists.filter((one) => one.items.length > 0) } : {}),
@@ -204,7 +217,7 @@ const CANCEL: ApprovalChoice = { id: 'cancel', label: 'Cancel', primary: false, 
  * A question that needs a form is left to its conversation, and only the
  * cancel is offered here.
  */
-export const approvalDoor = (approval: Approval, boardTool?: BoardToolWords | null): ApprovalDoor => {
+export const approvalDoor = (approval: Approval, boardTool?: BoardToolWords | null, reach: RequestReach | null = null): ApprovalDoor => {
   if (approval.type === 'userInput') {
     const [only] = approval.questions
     const simple = approval.questions.length === 1 && only !== undefined && !only.multiSelect && only.options.length > 0
@@ -229,7 +242,7 @@ export const approvalDoor = (approval: Approval, boardTool?: BoardToolWords | nu
   const ordered = approvalChoiceOrder(options)
   const primary = ordered.filter((option) => placement(option) === 'proceed').at(-1)?.id
   return {
-    detail: detailOf(approval),
+    detail: detailOf(approval, reach),
     // An approval that offers no choice here still has one in its conversation.
     elsewhere: ordered.length === 0,
     choices: ordered.map((option): ApprovalChoice => ({
@@ -242,3 +255,4 @@ export const approvalDoor = (approval: Approval, boardTool?: BoardToolWords | nu
   }
 }
 import { terminalInputShown } from './escape-controls'
+import { ALSO_WRITES, changedFileSaid, OUTSIDE, type RequestReach } from './request-reach'

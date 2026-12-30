@@ -59,6 +59,7 @@ import {
   BannerAction,
   Bar,
   ActionError,
+  FaultBoundary,
   Bubble,
   BubbleContent,
   Button,
@@ -1000,7 +1001,7 @@ const LegacyNoticeHosts = () => {
         <div style={{ width: 'min(var(--hd-column), 100%)' }}>
           <ComposerTail>
             <TurnWorkLive settled>Alpha is waiting for your approval</TurnWorkLive>
-            <TurnWorkLive settled>Board-only is on: agents cannot message each other. You still can.</TurnWorkLive>
+            <TurnWorkLive settled>Beta is not open; sending opens it too.</TurnWorkLive>
           </ComposerTail>
         </div>
       </Case>
@@ -1098,9 +1099,12 @@ const LegacyNoticeHosts = () => {
   )
 }
 
+/** A part that fails each time it is drawn, for the notice `FaultBoundary` puts in its place. */
+const Undrawable = (): never => { throw new Error('A specimen that cannot be drawn') }
+
 const AlertAndBannerExamples = () => (
   <>
-    <Specimen measure="page" caption="Alert tones and variants, ActionError, a patch card, and every Banner">
+    <Specimen measure="page" caption="Alert tones and variants, ActionError, FaultBoundary, a patch card, and every Banner">
     <div
       className={styles.stack}
       data-legacy-banner-examples=""
@@ -1126,6 +1130,7 @@ const AlertAndBannerExamples = () => (
       ))}
       <ActionError>Could not switch branches. The working tree has uncommitted changes.</ActionError>
       <ActionError action={{ label: 'Try again', onSelect: () => {} }}>Could not reach the agent’s server.</ActionError>
+      <FaultBoundary part="specimen"><Undrawable /></FaultBoundary>
       <Card variant="flush">
         <PatchHeader>packages/ui/src/components/GitPane.tsx</PatchHeader>
         <section className="flex items-center gap-2 px-3 py-2">

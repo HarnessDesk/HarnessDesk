@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 
-import { isBusy, type Worktree, type WorktreeChanges } from '@harnessdesk/protocol'
+import { isBusy, type HostResult, type Worktree, type WorktreeChanges } from '@harnessdesk/protocol'
 
 import { ConfirmDialog } from '../design'
 import { isPathInside } from '../lib/paths'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
 import { HomeIcon } from './Icons'
-import { IgnoredEntries, UncommittedFiles, WorktreeProblem, describeUncommitted } from './WorktreeAlerts'
+import { IgnoredEntries, LOSES_THAT_PART, PartlyInGitFiles, UncommittedFiles, WorktreeProblem, describeUncommitted } from './WorktreeAlerts'
 
 /**
  * Bringing a worktree's work back to the main checkout.
@@ -24,7 +24,9 @@ import { IgnoredEntries, UncommittedFiles, WorktreeProblem, describeUncommitted 
  * tree is read first, and while there is work in it the move is not offered
  * at all: the dialog names the files and offers the one step that unblocks
  * it — asking the agent that made them to commit them, in this conversation,
- * where the message can be read before it goes.
+ * where the message can be read before it goes. A file Git calls clean without
+ * having all that is in it cannot be committed, so it is named, and the verb is
+ * the yes to losing that part; the host holds it to the files named here.
  *
  * It draws with nothing of its own. The dialog body already sets and spaces
  * its sentences; the three things here that are not sentences — the files git
@@ -50,14 +52,17 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
   const store = useStore()
   const snapshot = useSnapshot()
   const runtime = useRuntime()
-  const [changes, setChanges] = useState<WorktreeChanges | null>(null)
+  const [changes, setChanges] = useState<HostResult<'worktree/changes'> | null>(null)
   const [unread, setUnread] = useState<string | null>(null)
   const [mainChanges, setMainChanges] = useState<WorktreeChanges | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [review, setReview] = useState(0)
   const main = snapshot.worktrees.find((entry) => entry.isMain)
   const folder = main?.path.split('/').filter(Boolean).at(-1) ?? 'the main checkout'
   const mainPath = main?.path ?? null
+  // As it was just read: the list may be older, and the press carries this one.
+  const branch = changes?.branch ?? worktree.branch
 
   useEffect(() => {
     let cancelled = false
@@ -72,7 +77,7 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
     return () => {
       cancelled = true
     }
-  }, [store, worktree.path])
+  }, [store, worktree.path, review])
 
   // The main checkout's own uncommitted work comes along: `git checkout`
   // carries edits the two branches do not disagree about. Read so the dialog
@@ -92,6 +97,9 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
   }, [store, mainPath])
 
   const dirty = changes !== null && changes.modified + changes.untracked > 0
+  // Without the id nobody can hold the press to what is said here, so there is nothing to press but another look.
+  const again = unread !== null || (changes !== null && !dirty && !changes.stateId)
+  const partly = dirty || again ? undefined : changes?.partlyInGit
   const carried = mainChanges === null ? 0 : mainChanges.modified + mainChanges.untracked
   // A conversation mid-turn in the worktree would lose whatever it writes after
   // the folder goes, so the move waits for the turn to end.
@@ -99,7 +107,14 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
     (session) => isPathInside(session.cwd, worktree.path) && isBusy(session),
   )
 
+  const look = (): void => {
+    setChanges(null)
+    setUnread(null)
+    setReview((value) => value + 1)
+  }
+
   const confirm = async (): Promise<void> => {
+    if (again) return look()
     if (dirty) {
       // Into this conversation's composer, not sent: the person reads what
       // the agent is being asked to do before it does it.
@@ -109,9 +124,10 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
     }
     setBusy(true)
     setRefused(null)
-    const problem = await store.bringWorktreeHome(worktree.path)
+    const problem = await store.bringWorktreeHome(worktree.path, partly?.id, changes?.stateId)
     setBusy(false)
-    if (problem) setRefused(problem)
+    if (problem === 'changed') look()
+    else if (problem) setRefused(problem)
     else onClose()
   }
 
@@ -119,12 +135,13 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
     <ConfirmDialog
       title="Bring it back to the main checkout"
       icon={<HomeIcon size={16} />}
-      tone="default"
-      confirmLabel={dirty ? `Ask ${runtime.presentation.name} to commit them` : 'Bring it back'}
+      tone={partly ? 'destructive' : 'default'}
+      confirmLabel={again ? 'Look again' : dirty ? `Ask ${runtime.presentation.name} to commit them` : partly ? `Bring it back ${LOSES_THAT_PART}` : 'Bring it back'}
       cancelLabel="Keep it there"
       busyLabel="Bringing it back…"
       busy={busy}
-      pending={changes === null || working}
+      pending={(changes === null && !again) || working}
+      focusCancel={review > 0}
       onConfirm={() => void confirm()}
       onCancel={onClose}
     >
@@ -136,16 +153,18 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
             from {main.branch}
           </>
         )}{' '}
-        to {worktree.branch}, with every commit made here. The
+        to {branch}, with every commit made here. The
         worktree's folder is removed, and with it anything git ignores there; the branch is not.
       </p>
 
-      {changes && <IgnoredEntries className={RHYTHM} changes={changes} />}
+      {partly && changes && <PartlyInGitFiles className={RHYTHM} changes={changes} />}
+
+      {changes && <IgnoredEntries className={RHYTHM} changes={changes} unread={changes.ignoredUnread} />}
 
       {mainChanges && carried > 0 && (
         <p>
           {folder} has {describeUncommitted(mainChanges)} not committed. Git carries{' '}
-          {carried === 1 ? 'it' : 'them'} onto {worktree.branch}, or refuses the
+          {carried === 1 ? 'it' : 'them'} onto {branch}, or refuses the
           switch if {carried === 1 ? 'it clashes' : 'they clash'} with it.
         </p>
       )}
@@ -157,10 +176,10 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
         </p>
       )}
 
-      {unread && <WorktreeProblem className={RHYTHM}>{unread}</WorktreeProblem>}
+      {again && <WorktreeProblem className={RHYTHM}>{unread ?? 'HarnessDesk could not read all that goes with this worktree, so it stays where it is.'}</WorktreeProblem>}
       {changes === null && !unread && <p>Checking for uncommitted work…</p>}
 
-      {changes !== null && !dirty && (
+      {changes !== null && !dirty && !again && (
         <p>
           This conversation cannot move with its folder, so a new one opens in {folder} carrying
           what happened here.

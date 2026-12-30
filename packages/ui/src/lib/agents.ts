@@ -262,9 +262,10 @@ export const reasonWords = (reason: SeatReason, runtime: string, modelLabel?: Mo
       return `${runtime} opened it ${reason.differences.map((one) => differenceWords(one, modelLabel)).join(', and ')}`
     case 'unheld': {
       if (reason.required && reason.level === 'read') return `${runtime} can be asked to stay read-only here but cannot be held to it.${reason.detail ? ` ${reason.detail.replace(/[.!?]$/, '')}.` : ''} Choose another runtime, or start from /race.`
-      const access = heldAccessWords(reason.level)
       const detail = reason.detail ? `: ${reason.detail.replace(/[.!?]$/, '')}` : ''
-      return `${runtime} cannot enforce ${access}${detail}. Choose another runtime that supports this access.`
+      // The step a person meets first: what is missing, and that it is the agent and not their setup.
+      if (reason.level === 'edit') return `${runtime} can’t write here, because HarnessDesk can’t keep its changes inside this project${detail}. Choose another agent, or add one.`
+      return `${runtime} cannot enforce ${heldAccessWords(reason.level)}${detail}. Choose another runtime that supports this access.`
     }
     case 'sameProvider':
       return 'Same provider as the writer'
@@ -273,9 +274,9 @@ export const reasonWords = (reason: SeatReason, runtime: string, modelLabel?: Mo
   }
 }
 
-/** The access a seat must be held to, as a refusal says it. */
-export const heldAccessWords = (level: CeilingLevel): string =>
-  ({ read: 'read-only access', edit: 'local-only editing and commits', publish: 'publishing changes', merge: 'merging changes' }[level] ?? level)
+/** The access a seat must be held to, as a refusal says it. Writing has a sentence of its own. */
+const heldAccessWords = (level: Exclude<CeilingLevel, 'edit'>): string =>
+  ({ read: 'read-only access', publish: 'publishing changes', merge: 'merging changes' }[level] ?? level)
 
 /**
  * Why a runtime cannot take a seat that must be held to `level`, as its row in an agent menu says it before it is
@@ -284,7 +285,8 @@ export const heldAccessWords = (level: CeilingLevel): string =>
  * `attachments`, arrive once it has started — so it is left for the host's own check rather than marked.
  */
 export const unheldChoice = (runtime: Pick<RuntimeInfo, 'ceilings' | 'attachments'>, level: CeilingLevel | null | undefined): string | null => {
-  return level && !ceilingUnknown(runtime) && !Object.hasOwn(runtime.ceilings ?? {}, level) ? `Cannot enforce ${heldAccessWords(level)}` : null
+  if (!level || ceilingUnknown(runtime) || Object.hasOwn(runtime.ceilings ?? {}, level)) return null
+  return level === 'edit' ? 'Can’t write here: HarnessDesk can’t keep its changes inside this project' : `Cannot enforce ${heldAccessWords(level)}`
 }
 
 /** Whether a runtime has yet to say what access it can hold: it has not started, so it declares nothing at all. */
@@ -294,6 +296,32 @@ export const ceilingUnknown = (runtime: Pick<RuntimeInfo, 'ceilings' | 'attachme
 /** The access a front-door seat must be held to: its plan's ceiling, or the level its refusal named. */
 export const seatNeeds = (plan: SeatPlan): CeilingLevel | null =>
   plan.ceiling?.level ?? plan.candidates.flatMap(one => one.reason?.kind === 'unheld' ? [one.reason.level] : [])[0] ?? null
+
+/** Reasons that keep a runtime from a seat whatever model or effort the seat asks for. */
+const WHOLE_RUNTIME: ReadonlySet<SeatReason['kind']> = new Set(['notInstalled', 'unknownRuntime', 'unavailable', 'noAnswer', 'signedOut', 'spent', 'unheld'])
+
+/**
+ * The runtimes the desk's own check passed over whole for a seat, each with why. What it learned while checking the
+ * other seats counts too, except for what a runtime can be held to: that is each seat's own.
+ */
+export const passedOver = (plan: SeatPlan, others: readonly SeatPlan[] = []): ReadonlyMap<string, SeatCandidate> => {
+  const passed = new Map<string, SeatCandidate>()
+  for (const one of [...plan.candidates, ...others.flatMap(other => other.candidates.filter(candidate => candidate.reason?.kind !== 'unheld'))])
+    if (one.reason && WHOLE_RUNTIME.has(one.reason.kind) && !passed.has(one.seat.runtime)) passed.set(one.seat.runtime, one)
+  return passed
+}
+
+/**
+ * What a seat waits for where none of the desk's agents can take it, so that choosing among them leads nowhere:
+ * the one that only has to be installed or signed in to, or none, when one has to be added. Null while there is one to choose.
+ */
+export const seatGap = (passed: ReadonlyMap<string, SeatCandidate>, needs: CeilingLevel | null, runtimes: readonly RuntimeInfo[]): { readonly mend: SeatCandidate | null } | null => {
+  if (!runtimes.length || !runtimes.every(one => unheldChoice(one, needs) !== null || passed.has(one.id))) return null
+  return { mend: runtimes.flatMap(one => {
+    const candidate = unheldChoice(one, needs) === null ? passed.get(one.id) : undefined
+    return candidate?.fix?.kind === 'install' || candidate?.fix?.kind === 'signIn' ? [candidate] : []
+  })[0] ?? null }
+}
 
 /** The one thing that removes a reason, as the button that does it is labelled. */
 export const fixWords = (fix: SeatFix, runtime: string): string => {

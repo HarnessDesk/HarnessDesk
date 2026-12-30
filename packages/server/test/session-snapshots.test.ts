@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -52,4 +52,40 @@ test('a snapshot never overlaps itself or holds a turn write while its worker is
   assert.equal(calls, 1)
   release()
   assert.equal(await running, true)
+})
+
+const copies = async (home: string): Promise<string[]> => (await readdir(home)).filter(name => /^sessions-.*\.sqlite$/.test(name)).sort()
+
+test('a database with no conversation in it takes no place from the daily copies there are', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-snapshots-'))
+  const file = join(home, 'sessions.sqlite')
+  new SessionIndex(file).close()
+  const good = ['sessions-2026-10-05.sqlite', 'sessions-2026-10-06.sqlite', 'sessions-2026-10-07.sqlite']
+  for (const name of good) await writeFile(join(home, name), name)
+  let now = Date.UTC(2026, 9, 8), holds = false
+  const snapshots = new DailySessionSnapshots(file, { now: () => now, holds: () => holds })
+  t.after(async () => { await snapshots.close(); await rm(home, { recursive: true, force: true }) })
+  for (let day = 0; day < 4; day++) { assert.equal(await snapshots.runIfDue(), false); now += 86_400_000 }
+  assert.deepEqual(await copies(home), good)
+  for (const name of good) assert.equal(await readFile(join(home, name), 'utf8'), name)
+  holds = true
+  assert.equal(await snapshots.runIfDue(), true, 'and goes on once there is a conversation to keep')
+})
+
+test('the daily copies from before a damaged database stay as long as it does', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-snapshots-'))
+  const file = join(home, 'sessions.sqlite')
+  new SessionIndex(file).close()
+  const good = ['sessions-2026-10-05.sqlite', 'sessions-2026-10-06.sqlite', 'sessions-2026-10-07.sqlite']
+  for (const name of good) await writeFile(join(home, name), name)
+  const damaged = join(home, 'sessions.sqlite.damaged-2026-10-07-120000')
+  await writeFile(damaged, '')
+  let now = Date.UTC(2026, 9, 9)
+  const snapshots = new DailySessionSnapshots(file, { now: () => now, holds: () => true })
+  t.after(async () => { await snapshots.close(); await rm(home, { recursive: true, force: true }) })
+  for (let day = 0; day < 4; day++) { assert.equal(await snapshots.runIfDue(), true); now += 86_400_000 }
+  assert.deepEqual(await copies(home), [...good, 'sessions-2026-10-10.sqlite', 'sessions-2026-10-11.sqlite', 'sessions-2026-10-12.sqlite'])
+  await rm(damaged)
+  assert.equal(await snapshots.runIfDue(), true)
+  assert.deepEqual(await copies(home), ['sessions-2026-10-11.sqlite', 'sessions-2026-10-12.sqlite', 'sessions-2026-10-13.sqlite'])
 })

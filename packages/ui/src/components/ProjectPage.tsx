@@ -77,13 +77,13 @@ export const ProjectPage = ({ root, onBack }: { readonly root: string; readonly 
   return (
     <>
       <DestinationBar place={name} more={close => <>
-        {!current && !needsOpen && !absent && <MenuItem icon={<FolderOpenIcon size={16} />} label="Open" onSelect={() => { void store.openWorkspace(root); close() }} />}
+        {!current && !needsOpen && !absent && <MenuItem icon={<FolderOpenIcon size={16} />} label="Open" onSelect={() => { void store.openWorkspace(root, { chosen: true }); close() }} />}
         {!current && listed && <MenuItem icon={<TrashIcon size={16} />} label="Forget" title="Drop it from the list. The folder is untouched."
           onSelect={() => { void store.forgetWorkspace(root); onBack(); close() }} />}
       </>} />
       <Toolbar>
         <Button variant="ghost" size="sm" onClick={onBack}>Back to Workspaces</Button>
-        {needsOpen && <Button size="sm" onClick={() => { void store.openWorkspace(root) }}>Open folder</Button>}
+        {needsOpen && <Button size="sm" onClick={() => { void store.openWorkspace(root, { chosen: true }) }}>Open folder</Button>}
         {wayBack && <Button size="sm" title={wayBack.kind === 'use' ? wayBack.path : undefined}
           onClick={() => takeFolderWayBack(store, wayBack)}>{wayBack.label}</Button>}
         {current && available && !absent && <Chip state="ready" label="Current" />}

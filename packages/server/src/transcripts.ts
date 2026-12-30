@@ -16,14 +16,14 @@ import type {
   AgentItem,
   TurnInsightContext,
 } from '@harnessdesk/protocol'
-import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, namingOpeningOf, preserveDeskContext, preserveNoticeItems, reduceSession, typedUserText } from '@harnessdesk/protocol'
+import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, namingOpeningOf, preserveDeskContext, preserveNoticeItems, reduceSession, stepWasStopped, typedUserText } from '@harnessdesk/protocol'
 
-import { decodeBody, durableStateIdentity, InvalidTranscriptBodyError, NewerTranscriptFormatError, readTranscriptFacts, TranscriptDatabase, TOOL_INDEX_CAP } from './transcript-database.js'
+import { DurableReadback, decodeBody, durableStateIdentity, InvalidTranscriptBodyError, NewerTranscriptFormatError, readTranscriptFacts, TranscriptDatabase, TOOL_INDEX_CAP } from './transcript-database.js'
 import { DailySessionSnapshots } from './session-snapshots.js'
 import { publicationsIn, withPublications } from './publications.js'
 import { mergeReplayItem } from './replay-item.js'
-import { cutTurn, isCutOff } from './cut-turn.js'
-import { reconcileProseReplay } from './reconcile-prose.js'
+import { CLOSED_CUT_MESSAGE, cutTurn, isCutOff, stopsOnce } from './cut-turn.js'
+import { isReplayOfNotice, reconcileProseReplay } from './reconcile-prose.js'
 
 const SEARCH_TIME = 3000
 const SEARCH_SLICE = 10
@@ -112,7 +112,7 @@ const FORMAT = 1
  * the last moment the host could have known it was alive; a stopped one
  * stays stopped. Null when the host has nothing to correct.
  */
-const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean): Partial<Turn> | null => {
+export const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean): Partial<Turn> | null => {
   if (isCutOff(kept)) {
     return { status: 'failed', ...(kept.error ? { error: kept.error } : {}), interruptedItems: kept.interruptedItems ?? [],
       ...(kept.unstartedItems?.length ? { unstartedItems: kept.unstartedItems } : {}),
@@ -120,7 +120,7 @@ const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean): Parti
   }
   if (kept.status === 'inProgress') {
     if (running) return null
-    const cut = cutTurn(kept, savedAt ?? Number.NaN)
+    const cut = cutTurn(kept, savedAt ?? Number.NaN, CLOSED_CUT_MESSAGE)
     return { status: cut.status, error: cut.error, interruptedItems: cut.interruptedItems,
       ...(savedAt !== null ? { completedAt: cut.completedAt } : {}), ...(cut.durationMs != null ? { durationMs: cut.durationMs } : {}) }
   }
@@ -131,6 +131,13 @@ const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean): Parti
   return null
 }
 const SETTLE_MS = 800
+/**
+ * An answer being written has no such pause, so it is saved this long after its first unsaved word at the latest: a
+ * desk that is killed has what was on screen until then. A save holds up everything else the host does, so a slow one
+ * waits ten times what its last save took, and never longer than the second number.
+ */
+const RUNNING_MS = 2_000, RUNNING_MAX_MS = 30_000
+export const saveWait = (took = 0): number => Math.min(RUNNING_MAX_MS, Math.max(RUNNING_MS, 10 * took))
 
 /** A backup is incomplete if the conversation database could not be read. */
 const unexported = (error: unknown): Error =>
@@ -272,6 +279,11 @@ export class TranscriptStore {
    */
   hasRunningTurn: (runtime: RuntimeId, id: SessionId) => boolean = () => false
   readonly #pending = new Map<string, PendingWrite>()
+  /** By when a conversation that never pauses is saved, and how long its last save took. */
+  readonly #saveBy = new Map<string, number>()
+  readonly #saveTook = new Map<string, number>()
+  /** One conversation's save at a time, so that several answers at once do not hold the host up for all of theirs together. */
+  #saving: Promise<void> = Promise.resolve()
   readonly #generationConflicts = new Map<string, { owner: object; capture: PendingTranscript }>()
   readonly #writes = new Map<string, Promise<boolean>>()
   readonly #settling = new Map<string, Promise<void>>()
@@ -301,6 +313,7 @@ export class TranscriptStore {
   ) {
     this.#database = new TranscriptDatabase(join(dirname(directory), 'sessions.sqlite'))
     this.#snapshots = new DailySessionSnapshots(this.#database.file, {
+      holds: () => this.#database.db.prepare('SELECT 1 FROM bodies LIMIT 1').get() !== undefined,
       onError: error => this.log('conversation snapshot not saved', { error: String(error) }),
     })
     this.#snapshots.schedule()
@@ -322,6 +335,8 @@ export class TranscriptStore {
       const pending = this.#pending.get(key)
       if (pending) clearTimeout(pending.timer)
       this.#pending.delete(key)
+      this.#saveBy.delete(key)
+      this.#saveTook.delete(key)
       this.#insight.delete(key)
       this.#failedWrites.delete(key)
     }
@@ -371,8 +386,7 @@ export class TranscriptStore {
         const matches = held[0]!.items.filter(candidate => candidate.id === item.id)
         if (matches.length !== 1) return item
         const previous = matches[0]!
-        const notice = previous.type === 'notice' && item.type === 'userMessage' && item.content.length === 1 &&
-          item.content[0]?.type === 'text' && item.content[0].text === previous.text
+        const notice = isReplayOfNotice(previous, item)
           ? preserveNoticeItems([item], [previous], true)[0] ?? item : item
         const classified = preserveDeskContext([notice], [previous])[0] ?? notice
         return classified.startedAt === undefined && previous.startedAt !== undefined
@@ -567,10 +581,18 @@ export class TranscriptStore {
     }
     const pending = this.#pending.get(key)
     if (pending) clearTimeout(pending.timer)
+    const now = Date.now(), saveBy = this.#saveBy.get(key) ?? now + saveWait(this.#saveTook.get(key))
+    this.#saveBy.set(key, saveBy)
     const timer = setTimeout(() => {
-      if (this.#protectedWrites.has(key)) return
-      void this.#settle(session.runtime, session.id).catch(() => {})
-    }, options.now ? 0 : SETTLE_MS)
+      this.#saveBy.delete(key)
+      this.#saving = this.#saving.then(async () => {
+        if (this.#protectedWrites.has(key)) return
+        const began = Date.now()
+        await this.#settle(session.runtime, session.id).catch(() => {})
+        this.#saveTook.set(key, Date.now() - began)
+        await new Promise(resolve => setImmediate(resolve))
+      })
+    }, options.now ? 0 : Math.min(SETTLE_MS, Math.max(0, saveBy - now)))
     this.#pending.set(key, { timer, session, insight: this.#insight.get(key) ?? [], generation: options.generation, revision: options.revision, authorityEpoch: options.authorityEpoch })
   }
 
@@ -663,7 +685,7 @@ export class TranscriptStore {
     return identity && this.#matchesStoredRow(session, identity) ? { kind: 'body', identity } : undefined
   }
 
-  async #write(session: Session, insight: readonly TurnInsightContext[] = [], refresh?: { source?: SessionSource | null; preserveSource?: boolean; preserveExactBody?: string; preserveStored?: Stored; expectedBase?: DurableTranscriptBase; current?: () => boolean; prepared?: (identity: string) => void; committed?: (identity: string) => void }): Promise<boolean> {
+  async #write(session: Session, insight: readonly TurnInsightContext[] = [], refresh?: { source?: SessionSource | null; preserveSource?: boolean; preserveExactBody?: string; preserveStored?: Stored; expectedBase?: DurableTranscriptBase; current?: () => boolean; prepared?: (identity: string, turns: readonly Turn[]) => void; committed?: (identity: string) => void }): Promise<boolean> {
     const key = keyOf(session.runtime, session.id)
     if (this.#protectedWrites.has(key) && !refresh?.expectedBase) return false
     const previous = this.#writes.get(key) ?? Promise.resolve()
@@ -703,7 +725,7 @@ export class TranscriptStore {
         // queued write, after any older event write has invalidated it.
         const source = preserveSource ? this.#storedSource(session.runtime, session.id) : refresh?.source ?? null
         const writtenIdentity = durableStateIdentity(stored, source)
-        refresh?.prepared?.(writtenIdentity)
+        refresh?.prepared?.(writtenIdentity, stored.turns)
         this.#database.write(stored, session.runtime, session.id, { reconcile: reconcile || !!refresh, source, preserveExactBody: refresh?.preserveExactBody, expectedBase: refresh?.expectedBase })
         refresh?.committed?.(writtenIdentity)
         // Exact verification of the same semantic row is not a cache change.
@@ -846,14 +868,23 @@ export class TranscriptStore {
   }
 
   #matchesStoredRow(session: Session, identity: string): boolean {
-    const verifier = new TranscriptDatabase(this.#database.file)
+    const readback = new DurableReadback(new TranscriptDatabase(this.#database.file))
+    try { return this.#readsBack(readback, session, identity) }
+    finally { readback.close() }
+  }
+
+  /**
+   * `identity` is compared with a hash made here from the body just read, never with one kept beside it. When that
+   * identity was made from these very turns, an equal hash has already compared the turns.
+   */
+  #readsBack(readback: DurableReadback, session: Session, identity: string, written?: readonly Turn[]): boolean {
     try {
-      const observed = verifier.observe(session.runtime, session.id)
+      const observed = readback.observe(session.runtime, session.id)
       const stored = observed.stored
       return !observed.removed && !!stored && observed.identity === identity &&
-        canonicalTranscriptBody(stored.turns).canonical === canonicalTranscriptBody(session.turns).canonical
+        ((!!written && isDeepStrictEqual(written, session.turns)) ||
+          canonicalTranscriptBody(stored.turns).canonical === canonicalTranscriptBody(session.turns).canonical)
     } catch { return false }
-    finally { verifier.close() }
   }
 
   /** Persist before a closed handle lets go of its body; a failed save keeps it in memory. */
@@ -926,6 +957,12 @@ export class TranscriptStore {
   }
 
   async #settleGeneration(key: string, pending: PendingWrite): Promise<void> {
+    const readback = new DurableReadback(new TranscriptDatabase(this.#database.file))
+    try { await this.#settleVerified(key, pending, readback) }
+    finally { readback.close() }
+  }
+
+  async #settleVerified(key: string, pending: PendingWrite, readback: DurableReadback): Promise<void> {
     const generation = pending.generation!, session = structuredClone(pending.session), authority = this.#authorities.get(key)
     if (!authority) { clearTimeout(pending.timer); this.#unboundWrites.add(key); return }
     const hostNotices = authority.hostNotices
@@ -936,11 +973,11 @@ export class TranscriptStore {
     }
     clearTimeout(pending.timer); this.#pending.delete(key); this.#retryHeld.set(key, pending); this.#protectedWrites.add(key)
     const current = () => this.#authorities.get(key) === authority && this.generationCurrent(session.runtime, session.id, generation, session, pending.revision, pending.authorityEpoch, allowPartial)
-    let prepared: string | undefined, committed: string | undefined
+    let prepared: string | undefined, written: readonly Turn[] | undefined, committed: string | undefined
     const saved = await this.#write(session, pending.insight, { expectedBase: authority.base, current, ...(partial ? { preserveStored: partial } : {}),
-      prepared: identity => { prepared = identity }, committed: identity => {
+      prepared: (identity, turns) => { prepared = identity; written = turns }, committed: identity => {
         if (current() && this.#retryHeld.get(key) === pending && !this.#protectedNotified.has(key) &&
-            !this.#generationConflicts.has(key) && this.#matchesStoredRow(session, identity)) {
+            !this.#generationConflicts.has(key) && this.#readsBack(readback, session, identity, written)) {
           committed = identity
           if (hostNotices) authority.hostNotices = authority.hostNotices?.filter(notice => !hostNotices.includes(notice))
           if (partial) {
@@ -962,7 +999,10 @@ export class TranscriptStore {
       this.generationCurrent(session.runtime, session.id, generation, next.session, next.revision, next.authorityEpoch,
         !!this.#partialAppend(next.session, { ...authority, base: { kind: 'body', identity: committed! } }, next.insight))
     if (saved && this.#retryHeld.get(key) === pending && !this.#protectedNotified.has(key) && !this.#generationConflicts.has(key) &&
-        (current() || followed) && prepared && this.#matchesStoredRow(session, prepared)) {
+        (current() || followed) && prepared &&
+        // The commit was read back in full. Only a file nobody has written since can do without a second read,
+        // which opens the path again: the first connection would follow a file that was moved away.
+        ((committed === prepared && readback.untouched()) || this.#matchesStoredRow(session, prepared))) {
       const base: DurableTranscriptBase = { kind: 'body', identity: prepared }
       authority.base = base
       this.baseAdvanced(session.runtime, session.id, generation, base)
@@ -1098,10 +1138,15 @@ export class TranscriptStore {
    * no settings, no options. Null when the host never watched this session.
    */
   async recover(runtime: RuntimeId, id: SessionId): Promise<Session | null> {
+    return (await this.recoverSaved(runtime, id))?.session ?? null
+  }
+
+  /** The same, with when it was saved: the last moment a turn it holds as still running is known to have run. */
+  async recoverSaved(runtime: RuntimeId, id: SessionId): Promise<{ session: Session; savedAt: number } | null> {
     const stored = await this.#read(runtime, id)
     if (!stored || stored.turns.length === 0) return null
     const at = stored.updatedAt ?? stored.savedAt
-    return {
+    return { savedAt: stored.savedAt, session: {
       id,
       runtime,
       cwd: stored.cwd ?? '',
@@ -1113,7 +1158,7 @@ export class TranscriptStore {
       ...(stored.title !== undefined ? { title: stored.title } : {}),
       ...(stored.preview !== undefined ? { preview: stored.preview } : {}),
       ...(stored.usage != null ? { usage: stored.usage } : {}),
-    }
+    } }
   }
 
   /**
@@ -1322,7 +1367,7 @@ export class TranscriptStore {
             // A call is kept as a tool call (`result`) or, once projected, as
             // a command (`output`): either way the recorded output stands.
             const field = item.type === 'toolCall' ? 'result' : item.type === 'command' ? 'output' : null
-            if (!field || !stopped.has(String(item.id))) return item
+            if (!field || !stopped.has(String(item.id)) || !stepWasStopped(item, kept)) return item
             const saved = recordedResult(String(item.id)) as Record<string, unknown> | undefined
             const recorded = saved?.['type'] === item.type ? saved[field] : undefined
             const replayed = (item as unknown as Record<string, unknown>)[field]
@@ -1348,8 +1393,9 @@ export class TranscriptStore {
       changed = true
     }
     const usage = prose.advanced ? null : restorableUsage(session, stored, pairs)
-    if (!changed && !usage) return session
-    return { ...session, turns, ...(usage ? { usage } : {}) }
+    const told = stopsOnce(turns)
+    if (!changed && !usage && told === turns) return session
+    return { ...session, turns: told, ...(usage ? { usage } : {}) }
   }
 
   /**
@@ -1357,8 +1403,8 @@ export class TranscriptStore {
    *
    * This is the one search that treats every agent the same, because it reads
    * what the host watched rather than asking anyone. The adapters' own
-   * searches are narrower on purpose — Codex greps its rollouts, ACP agents
-   * can only offer their live previews — and the palette merges all three.
+   * searches also find what an agent keeps for itself, which is why neither
+   * the palette nor the sidebar's filter asks them.
    *
    * What is searched is what a person would call the conversation: their own
    * messages and the agent's answers. Tool output is opt-in; reasoning and
@@ -1621,6 +1667,8 @@ export class TranscriptStore {
       this.#pending.delete(key)
     }
     this.#insight.delete(key)
+    this.#saveBy.delete(key)
+    this.#saveTook.delete(key)
     // Wait out a write already in flight, or the deletion races it.
     await this.#writes.get(key)?.catch(() => {})
     this.#writes.delete(key)

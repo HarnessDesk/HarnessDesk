@@ -173,10 +173,10 @@ A single object, `{ "agents": [...] }`. Each has `id`, `name`, `state` (`ready`,
 ### `harnessdesk agent show`
 
 ```
-harnessdesk agent show <agent>
+harnessdesk agent show <agent> [--cwd DIR]
 ```
 
-Shows one agent with the models and options new work on it starts with. It starts the agent when it is not running, because only the agent knows its own options.
+Shows one agent with the models and options new work on it starts with. It starts the agent when it is not running, because only the agent knows its own options. An agent can have other options in another project, so it says which folder they were read in.
 
 Needs the **read** tier.
 
@@ -184,14 +184,18 @@ Needs the **read** tier.
 
 - `<agent>`: The agent’s id, as `harnessdesk agents` lists it.
 
+**Flags**
+
+- `--cwd DIR`: Read the options as they are in this folder, which is in an open project. Left out, they are read in the first open project.
+
 **With `--json`**
 
-The agent as `agents` lists it, with `options`. Each option has `id`, `label`, `type` (`select` or `boolean`), its `value` and, for a select, its `choices`. `refused` on an option or a choice says why an assistant cannot set it.
+The agent as `agents` lists it, with `options`. Each option has `id`, `label`, `type` (`select` or `boolean`), its `value` and, for a select, its `choices`. `refused` on an option or a choice says why an assistant cannot set it. `folder` is where the options were read, or null when that was in no project. `startRefused` is there only when a task in that folder would be refused for what is saved, and says why.
 
 **Exit codes**
 
 - `0`: Done.
-- `4`: There is no such agent on this desk.
+- `4`: There is no such agent on this desk, or the folder is in no open project.
 
 ### `harnessdesk agent set`
 
@@ -658,7 +662,7 @@ Needs the **run** tier.
 
 **With `--json`**
 
-Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (the paths the agent reported; `run changes` has what changed), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.
+Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (the paths the agent reported; `run changes` has what changed), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`; `requests` then lists what is asked, each with an `id`, its `kind` and, where the desk can say it safely, `text`: the program name of a single command and no argument (a chained one, or one that only starts another, is not named), the paths of the files and how many are not shown, a tool server and its tool, or a question the agent asks and its choices. Tell the person: they read the details and answer in HarnessDesk. Message wording never determines the outcome.
 
 **Exit codes**
 
@@ -739,7 +743,7 @@ Needs the **run** tier.
 
 **With `--json`**
 
-The stopped run: the object `run show` prints.
+The stopped run: the object `run show` prints. For a brief, `nothingStopped` is true when it had nothing left to stop.
 
 **Exit codes**
 
@@ -750,10 +754,10 @@ The stopped run: the object `run show` prints.
 ### `harnessdesk run wait`
 
 ```
-harnessdesk run wait <run> [--timeout SECONDS]
+harnessdesk run wait <run> [--timeout SECONDS] [--seen ID]
 ```
 
-Waits for a run to end and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, the command asks the desk to look once before deciding. A script can push the named branch, open its pull request and call `run wait` again. If the desk sees the required pull request state at the reviewed revision, the command keeps waiting until the next stop. If the run still needs you after the look, it exits 5. The desk also checks pull request waits on its own about once a minute. CI waits for a result and keeps the command waiting.
+Waits for a run to end and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. After telling the person what a brief asks, call `run wait` again right away with `--seen` and each id you have been given in `requests`: it then waits until something new happens, which is a request you have not been told of, the end of the turn or the time limit. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, the command asks the desk to look once before deciding. A script can push the named branch, open its pull request and call `run wait` again. If the desk sees the required pull request state at the reviewed revision, the command keeps waiting until the next stop. If the run still needs you after the look, it exits 5. The desk also checks pull request waits on its own about once a minute. CI waits for a result and keeps the command waiting.
 
 Needs the **read** tier.
 
@@ -764,10 +768,11 @@ Needs the **read** tier.
 **Flags**
 
 - `--timeout SECONDS`: Give up after this many seconds, counted from when the command starts, and exit 8. Accepts finite numbers from 0 through 2147483.647; leave it out to wait without a deadline.
+- `--seen ID`: A brief only. The id of a request in `requests` that you have been told of, so that it does not end this wait again. Repeat it for each one, those from earlier waits too. It answers nothing and changes nothing for anyone else.
 
 **With `--json`**
 
-For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none. A run that was stopped also has `end`, which says who stopped it, as `run show` prints it.
+For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first with nothing asked. If a request still stands at the deadline, the result has `outcome` `timedOut` and `requests`. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none. A run that was stopped also has `end`, which says who stopped it, as `run show` prints it.
 
 **Exit codes**
 
@@ -946,7 +951,7 @@ Needs the **run** tier.
 harnessdesk waiting [--watch]
 ```
 
-Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. Person cards show the same choices and answer instructions as `card show`. Answer approvals and questions in the app. Each item has an id that stays the same, and clears under the same id.
+Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. Person cards show the same choices and answer instructions as `card show`. Answer approvals and questions in the app. What a brief asks is not listed here: `run wait` says it. Each item has an id that stays the same, and clears under the same id.
 
 Needs the **read** tier.
 

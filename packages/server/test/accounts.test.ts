@@ -3,7 +3,7 @@ import childProcess from 'node:child_process'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { existsSync, realpathSync } from 'node:fs'
-import { mkdtemp, mkdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, readFile, readdir, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
@@ -560,7 +560,7 @@ test('a gateway account is never folded into the plan account beside it', async 
   )
 })
 
-test('the roster survives a restart, and an unreadable one is not fatal', async (t) => {
+test('the roster survives a restart, and a damaged one is put aside and not fatal', async (t) => {
   const root = await home()
   t.after(() => rm(root, { recursive: true, force: true }))
   const primary = join(root, 'agent')
@@ -573,6 +573,66 @@ test('the roster survives a restart, and an unreadable one is not fatal', async 
 
   await writeFile(file, 'not json')
   assert.deepEqual([...new AccountSlots(file).list()], [])
+  const aside = (await readdir(root)).filter(name => name.startsWith('accounts.json.damaged-'))
+  assert.equal(aside.length, 1)
+  assert.equal(await readFile(join(root, aside[0]!), 'utf8'), 'not json')
+})
+
+test('saved account slots survive when the roster cannot be read', async (t) => {
+  const root = await home()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const primary = join(root, 'agent')
+  await mkdir(primary)
+  const file = join(root, 'accounts.json')
+  const slot = new AccountSlots(file).add(FAKE_RUNTIME_ID, primary, root)
+  const original = await readFile(file, 'utf8')
+
+  const realRead = fs.readFileSync
+  let denied = true
+  const read = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof realRead>) => {
+    if (denied && args[0] === file) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+    return realRead(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const slots = new AccountSlots(file)
+    assert.deepEqual(slots.list(), [])
+    let refusal: unknown
+    try { slots.add(FAKE_RUNTIME_ID, primary, root) } catch (error) { refusal = error }
+    assert.equal(await readFile(file, 'utf8'), original)
+    const message = { message: `HarnessDesk could not read ${file}. Give your user access to it, then try again.` }
+    assert.deepEqual((refusal as Error | undefined)?.message, message.message)
+
+    denied = false
+    assert.deepEqual(slots.list(), [slot])
+    const owned = slots.find(slot.id)!
+    denied = true
+    assert.throws(() => slots.forgetDurably(owned.id, owned), message)
+    assert.equal(await readFile(file, 'utf8'), original)
+    denied = false
+    const added = slots.add(FAKE_RUNTIME_ID, primary, root)
+    assert.deepEqual(new AccountSlots(file).list(), [slot, added])
+  } finally {
+    read.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
+test('an account that could not be saved is not added, and says so', async (t) => {
+  const root = await home()
+  const desk = join(root, 'desk')
+  t.after(async () => { await chmod(desk, 0o700); await rm(root, { recursive: true, force: true }) })
+  const primary = join(root, 'agent')
+  await mkdir(primary)
+  await mkdir(join(desk, 'accounts'), { recursive: true })
+  const file = join(desk, 'accounts.json')
+  const slots = new AccountSlots(file)
+  const kept = slots.add(FAKE_RUNTIME_ID, primary, desk)
+  // The list can be read and not replaced, as on a disk that filled up.
+  await chmod(desk, 0o500)
+  assert.throws(() => slots.add(FAKE_RUNTIME_ID, primary, desk), /account was not added.*could not save/)
+  assert.deepEqual(slots.list(), [kept])
+  assert.deepEqual(await readdir(join(desk, 'accounts')), [String(kept.id)], 'and nothing of it is left behind')
 })
 
 /** A host whose fake agent can hold more than one account. */
@@ -2550,4 +2610,25 @@ test('a fresh session identity after an update does not fold a different workspa
   assert.equal(removed, false)
   assert.ok(slots.find(added.runtime))
   assert.ok(host.ownsRuntime(candidate))
+})
+
+test('accounts of a desk folder that was moved stay in the list through every save', async t => {
+  const root = await home()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = join(root, 'accounts.json')
+  const row = (id: string, at: string) => ({ id, agent: FAKE_RUNTIME_ID, home: join(at, 'accounts', id), createdAt: 1 })
+  const here = row('fake-here', root)
+  const others = [row('fake-moved', '/another/desk'), { ...row('fake-newer', root), gateway: { address: 'https://acme.dev' } }]
+  await writeFile(file, JSON.stringify({ accounts: [others[0], here, others[1]] }))
+  const slots = new AccountSlots(file)
+  assert.deepEqual(slots.list(), [here], 'only what can be used here is used')
+  const kept = async (note: string): Promise<void> => assert.deepEqual((JSON.parse(await readFile(file, 'utf8')) as { accounts: { id: string }[] })
+    .accounts.filter(one => one.id !== here.id && others.some(other => other.id === one.id)), others, note)
+  const slot = slots.list()[0]!
+  slots.forgetDurably(slot.id, slot); await kept('after one is forgotten')
+  slots.restoreDurably(slot); await kept('after it is put back')
+  assert.deepEqual(new AccountSlots(file).list(), [here])
+  slots.remove(slot.id, false); await kept('after one is removed')
+  const added = slots.add(FAKE_RUNTIME_ID, join(root, 'primary'), root); await kept('after one is added')
+  assert.deepEqual(new AccountSlots(file).list().map(one => one.id), [added.id])
 })

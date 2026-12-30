@@ -63,15 +63,17 @@ export const LeadProof = ({ id, title, count = 'Not checked', rows, busy = null,
 }) => {
   // One act is the loud one: the first row nothing shows yet. One another agent said yes to can wait.
   const first = rows?.find(row => row.open && row.look !== 'opinion')?.id
-  return <DecisionCard heading={title} aside={<Text role="meta" numeric>{count}</Text>} data-lead-proof={id} actions={actions}>
+  // An open line that can be settled here records the person's word. Without one the card only opens things.
+  const asks = rows?.some(row => row.open && (onChecked || onNotNeeded || onCheck && !row.byLook))
+  return <DecisionCard request={asks ? id : undefined} heading={title} aside={<Text role="meta" numeric>{count}</Text>} data-lead-proof={id} actions={actions}>
     {rows && <ListRows surface="decision" aria-label="What you asked for">{rows.map(row => {
       const check = row.byLook ? undefined : onCheck
       return <ListRow key={row.id} size="sm" data-proof-line={row.id} data-proof={row.look} lead={PROOF_MARKS[row.look]} title={row.text} wrapTitle
         subtitle={row.detail} wrapSubtitle subtitleLayout="below" trail={<Text role="meta">{row.label}</Text>}
         meta={row.open && (check || onChecked || onNotNeeded) ? <DecisionActionGroup>
-          {check && <Button size="sm" variant={row.id === first ? 'default' : 'outline'} disabled={busy !== null} aria-busy={busy === row.id} aria-label={`Check it: ${row.text}`} onClick={() => check(row.id)}>Check it</Button>}
-          {onChecked && <Button size="sm" variant={!check && row.id === first ? 'default' : 'outline'} disabled={busy !== null} aria-label={`I checked it: ${row.text}`} onClick={() => onChecked(row.id)}>I checked it</Button>}
-          {onNotNeeded && <Button size="sm" variant="outline" disabled={busy !== null} aria-label={`Not needed: ${row.text}`} onClick={() => onNotNeeded(row.id)}>Not needed</Button>}
+          {check && <Button size="sm" variant={row.id === first ? 'default' : 'outline'} disabled={busy !== null} aria-busy={busy === row.id} data-answer="" aria-label={`Check it: ${row.text}`} onClick={() => check(row.id)}>Check it</Button>}
+          {onChecked && <Button size="sm" variant={!check && row.id === first ? 'default' : 'outline'} disabled={busy !== null} data-answer="" aria-label={`I checked it: ${row.text}`} onClick={() => onChecked(row.id)}>I checked it</Button>}
+          {onNotNeeded && <Button size="sm" variant="outline" disabled={busy !== null} data-answer="" aria-label={`Not needed: ${row.text}`} onClick={() => onNotNeeded(row.id)}>Not needed</Button>}
         </DecisionActionGroup> : undefined} />
     })}</ListRows>}
     {error && <Text as="p" role="muted" tone="warning">{error}</Text>}

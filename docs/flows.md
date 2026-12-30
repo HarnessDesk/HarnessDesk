@@ -353,10 +353,11 @@ in this phase: it still accepts `read`, `publish` and `merge` and does not have 
   ceiling ladder, so the seat may edit and commit in its checkout but may not
   push, merge, reset or force. It remains the default.
 - **`publish`** — may branch, commit, push **its own branch**, and open a pull
-  request. Still refuses merge, the default branch, reset, rebase, amending
-  published history, force, and deleting anything it did not make. A card that
-  appears to ask for one of those must be released as blocked rather than
-  interpreted generously.
+  request. In a worktree the desk made for it, it stays on that worktree's
+  branch, the only one `commit_work` commits on there. Still refuses merge,
+  the default branch, reset, rebase, amending published history, force, and
+  deleting anything it did not make. A card that appears to ask for one of
+  those must be released as blocked rather than interpreted generously.
 - **`merge`** — everything above plus merging what a card names.
 
 Flow seats are *asked*, not claimed as runtime-held. Their level and hold are
@@ -949,9 +950,23 @@ opens exactly one role, so no two roles run at once.
 Such a writer commits on whatever branch the project's checkout is on: the
 desk never moves that checkout, and an agent cannot make a branch there, since
 its sandbox may keep `.git` read-only, so `commit_work` commits for it. The dry
-run says which branch before Start (a warning, "The first step commits in this
-project's own checkout, on main"), and the shipped Write and review tells its
-writer to commit there rather than make a branch of its own.
+run says which branch before Start (a warning, "Any commits the first step
+makes will go on main, the branch checked out in this project."), and the
+shipped Write and review tells its writer to commit there rather than make a
+branch of its own. What is already uncommitted in that checkout when a card is
+claimed is not the card's work, so `commit_work` leaves it out, even if the card
+changes it. The dry run says so in a second warning, with their number (a folder
+that is new as a whole counts as one) and, for three or fewer, their names, with
+a renamed file's old name beside its new one. Past
+the 500 the desk keeps track of, it says instead that the desk cannot commit the
+first step's work. Start is refused, to be reviewed again, when a file is
+uncommitted that was not when the dry run read the checkout. A folder the dry
+run counted as one covers what is in it, so a file there does not refuse Start,
+whether it is listed by itself since (once staged, say) or was added after the
+dry run. Where the dry run had already warned that there are too many, Start
+goes on. A Team pinned to a commit (a start on a branch, a pull request or a
+diff, and Run again on such a Team) seats nobody in the project's checkout, so
+it is told neither.
 
 One lane the file does not spell out is taken on purpose: a card handed one
 earlier step's commit that was written in another checkout opens in a
@@ -1273,6 +1288,17 @@ runs. When a finish is refused for uncommitted work on turn after turn until
 the run's re-arm budget gives up, the stall says the Seat could not commit its
 work, rather than only that its turns kept ending (#1074).
 
+`commit_work` commits only on the branch the desk recorded for the Seat's own
+worktree. When the worktree is on another one, `complete_claim` does not name
+`commit_work`: both give the one command that puts it right, from what Git says
+then: the branch's name back, a switch back, or a switch and a merge of the commits
+the branch lacks. If the turn ends like that, the Run stops, and the card waits for
+the person and says the same. `complete_claim` refuses until those commits are
+on the branch, even with nothing left to commit, and also when no `commit_work` was
+refused before. When the recorded branch is not there at all, renamed or deleted, the
+card is refused too, with nothing missing: nobody would find the work by its name. Once the card's work is there, the
+same Run goes on.
+
 A Goal's checkout is shared by default, and most shipped flows are not
 isolated, so the check is never "is the whole tree clean" — a person's own
 untracked file, a half-finished edit sitting there from before the card was
@@ -1361,7 +1387,19 @@ A `review: true` step that follows a review also notices a branch that moved
 after the approval. When the attempt's head is not the commit the review
 approved, and no reviewer has read the new head since, its candidate carries
 `unreviewed: { approved }` and the person can send it back with
-`flow/review/again`. The host refuses that unless the head really moved; it
+`flow/review/again`.
+
+The person does not have to open the question to learn it. The host keeps the
+same answer on that round (`unreviewed: { approved, at }`), and the Merge card
+in the Flow and the Team's **A decision is waiting** line read **Older version
+reviewed**, with both commits on hover. It is read when the step opens, when a
+turn of the Team's conversations ends and when the question is opened, never
+while the window draws. A commit made some other way, in a terminal say, shows
+at the next of those.
+
+The sentence in the question names the two commits and "this attempt"; the
+branch's name is on hover. A terminal keeps a name, and says a Team's own
+branch as its first eight characters. The host refuses that unless the head really moved; it
 abandons the person card ("Sent back for another review") and opens a new
 round of the role that reviewed, with the same title, brief and dependencies
 as the round that approved, on the moved head. An approve there opens a fresh
@@ -1369,15 +1407,37 @@ person card. Every step that led there from the writer runs again on the moved
 head, in the same order: a Flow's own checks, or the command set in Write and
 review, then the review. Only the review runs again when a rule lets one of
 those steps reach a person, or the end, without it, and when the first of
-them names the evidence it read last time. The Run saves the request and
+them names the evidence it read last time. A reviewer asked again alone, whose
+card names what those steps read (`{{evidence.check.at}}`), gets it from the
+facts of the moved head when there are any. Without them the card is titled
+**Review the change as it is now**, says that the branch moved, and goes on
+naming the commit its own words were true of. The steps between the reviewer
+and the person belong to the same request. The Run saves the request and
 replays the same round after a restart.
 
 On the merge step, **Send back to the writer…** takes up to 1,000 characters of
 feedback. The writer receives those words on a card starting from the approved
-commit, and the same steps follow on the revised commit. The Run still pauses for pending findings before returning the next
-approval to you. The requested pass uses none of the automatic round budget.
+commit, and the same steps follow on the revised commit. A person who stands
+between the writer and this step is asked again there, by the Flow's own rules.
+The Run still pauses for pending findings before returning the next
+approval to you. The requested pass uses none of the automatic round budget,
+also when the Flow takes it past a step that the last pass did not need.
 Any further repair the Flow starts on its own uses its ordinary budget.
 The separate limits on unattended trigger work still apply.
+
+While a sent-back change is being redone, the Run does not draw the last pass
+as finished. The person's step, and every step between the one the work went
+back to and it, reads as not reached until it opens again: on the Run's page
+and its Flow, on the Teams board, and in the path a paired phone is sent. The
+same holds when a person's answer is taken by a rule back to a step that writes
+and has run before, and for the steps after the reviewer on **Review again**. A
+step that only repaired the last pass, and does not run again, stays done. The
+rounds already taken stay in the Run's record with their times, where a card
+sent back by its button says so. Details, standing on the old card, reads
+**Not started** as the Flow does, with why in place of "0 of 1 answered", and
+goes on to the new card when that opens; a card the person chose meanwhile stays
+chosen. A Run that is settled or stopped is drawn as it ended. `stepsWaitingAgain` in `packages/protocol` is the one rule behind all
+of them.
 
 Write and review's
 person card reads `revision {{evidence.review.short}} on

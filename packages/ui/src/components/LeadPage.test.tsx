@@ -1,3 +1,4 @@
+import { nothingTyped } from '../test/press-layout'
 import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -140,6 +141,31 @@ it.each([
   await act(async () => button('Open Lead settings').click())
   expect([...document.querySelectorAll('[data-slot="row"]')].some(row => row.textContent?.startsWith('Key'))).toBe(true)
 })
+it('asks for the project folder to be opened again, keeps what is written, and opens it from the page', async () => {
+  const base = leadProjection(), waitReason = 'lead-request-project-closed' as const, words = "Dex's project folder needs to be opened again on this computer."
+  const { store, box, request, update } = await mount()
+  const open = vi.spyOn(store, 'openWorkspace').mockResolvedValue(true)
+  const answer = request.getMockImplementation()!
+  request.mockImplementation(((method: string, params: never) => method === 'lead/thread/send'
+    ? Promise.reject(Object.assign(new Error('lead-project-closed'), { code: 'lead-project-closed' })) : answer(method as never, params)) as never)
+  await input(box.querySelector('textarea')!, 'List my chats')
+  await act(async () => button('Send').click())
+  await update({ wayOut: null, waitReason, failure: leadRequestFailure(waitReason, 'Dex')!, stage: 'you-blocked' })
+  expect(box.querySelector('textarea')!.value).toBe('List my chats')
+  // Said once: the wait's own banner, never a second one for the refusal.
+  expect(box.textContent!.split('project folder needs to be opened again')).toHaveLength(2)
+  expect(box.textContent).toContain(words)
+  expect(box.textContent).not.toMatch(/permission|lead-|wire/)
+  expect(button('Resume')).toBeUndefined()
+  await act(async () => button('Open folder').click())
+  expect(open).toHaveBeenCalledOnce()
+  expect(open.mock.calls[0]![0]).toBe(base.thread!.project!.path)
+  // A plan on the table does not hide it: approving would start nothing.
+  await update({ wayOut: 'decide-plan', thread: { ...base.thread!, state: 'awaiting-plan', cards: [leadPlan] } })
+  expect(button('Open folder')).toBeDefined()
+  await update({ wayOut: null, waitReason: null, failure: undefined, thread: base.thread })
+  expect(button('Open folder')).toBeUndefined()
+})
 it.each([
   ['lead-request-rejected', "The model service refused Dex's request. Try again, or send it in other words."],
   ['lead-request-too-long', "The conversation is too long for the model. Summarise it from Dex's menu, or start a new request."],
@@ -179,6 +205,8 @@ it('says a stored key this computer cannot read is not Configured, and offers to
   expect(row.textContent).toContain("Can't be read on this computer")
   expect(row.textContent).not.toContain('Configured')
   expect(row.textContent).toContain('Nothing is sent until you enter it again.')
+  // The keychain may have been made anew under this same build, so the row names no cause it cannot know.
+  expect(row.textContent).not.toContain('Another build')
   expect(button('Enter again…')).toBeDefined(); expect(button('Replace…')).toBeUndefined()
   // A key this computer reads keeps the row it had.
   clean.splice(0).forEach(fn => fn())
@@ -203,7 +231,7 @@ it('offers the rail toggle only where a shell draws the rail, and only while som
   expect((await mount(leadProjection(), false, true)).box.querySelector('[aria-label="Toggle rail"]')).toBeNull()
   expect((await mount(waiting, false, true)).box.querySelector('[aria-label="Toggle rail"]')).not.toBeNull()
 })
-it('has no rail and no allowance on screen before there is work, and disables Send during requestInFlight', async () => {
+it('has no rail and no allowance on screen before there is work, and keeps Send for typed words during requestInFlight', async () => {
   const { box, update } = await mount()
   expect(box.querySelector('[data-testid="lead-rail"]')?.textContent ?? '').toBe('')
   expect(box.querySelector('[data-work-rail-toggle]')).toBeNull()
@@ -211,6 +239,9 @@ it('has no rail and no allowance on screen before there is work, and disables Se
   await input(box.querySelector('textarea')!, 'Inspect the empty state')
   expect(button('Send').disabled).toBe(false)
   await update({ requestInFlight: true })
+  expect(button('Send').disabled).toBe(false)
+  expect(button('Stop reply').disabled).toBe(false)
+  await input(box.querySelector('textarea')!, '')
   expect(button('Send')).toBeUndefined()
   expect(button('Stop reply').disabled).toBe(false)
 })
@@ -528,7 +559,7 @@ it('settings are a short first page; the seldom-used ones each open their own, w
   for (const name of ['Save permissions', 'Save allowances']) expect(button(name).closest('[data-slot="row"]')).not.toBeNull()
 })
 
-it.each(['2', 'Escape'])('guards typed-through %s after explicit decision navigation takes focus', async key => {
+it.each(['1', '2'])('guards typed-through %s after explicit decision navigation takes focus', async key => {
   vi.useFakeTimers()
   try {
     const base = leadProjection(), { store, focusDecision } = await mount({ ...base, wayOut: 'decide-plan', thread: { ...base.thread, cards: [leadPlan] } })
@@ -537,8 +568,10 @@ it.each(['2', 'Escape'])('guards typed-through %s after explicit decision naviga
     const surface = document.activeElement!
     await act(async () => surface.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
     expect(decide).not.toHaveBeenCalled()
-    await act(async () => vi.advanceTimersByTimeAsync(501))
+    await act(async () => vi.advanceTimersByTimeAsync(1_100))
     await act(async () => surface.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+    // Nobody pressed the card itself, so the digit may begin a message.
+    await act(async () => vi.advanceTimersByTimeAsync(400))
     expect(decide).toHaveBeenCalledOnce()
     expect(decide).toHaveBeenCalledWith(expect.objectContaining({ choice: key === '2' ? 'approve' : 'decline' }))
   } finally { vi.useRealTimers() }
@@ -564,7 +597,7 @@ it.each(['running', 'waiting-for-user'] as const)('confirms Stop goal from %s an
   let release!: () => void
   request.mockImplementation(async method => {
     if (method === 'lead/stop') await new Promise<void>(resolve => { release = resolve })
-    return { ...base, revision: base.revision + 1, thread: { ...base.thread, state: 'stopped' } } as never
+    return { ...base, revision: base.revision + 1, thread: { ...base.thread, state: 'stopped', contract: leadPlan.contract } } as never
   })
   await act(async () => { confirm.click(); confirm.click() })
   expect(request.mock.calls.filter(([method]) => method === 'lead/stop')).toEqual([['lead/stop', { expectedRevision: base.revision }]])
@@ -587,6 +620,93 @@ it('says the Lead is thinking while its request runs, and goes quiet when it wai
   // A plan on the table is not planning; the line would only flash under it.
   await update({ wayOut: 'decide-plan', thread: { ...base.thread, state: 'awaiting-plan', messages: [goalMessage], cards: [leadPlan], cardPositions: { plan: 2 } } })
   expect(liveLine(box)).toBeNull()
+})
+
+const waitingOne = { id: 'w1', text: 'And check the docs', at: 1, rev: 0 }, waitingTwo = { id: 'w2', text: 'Then tell me', at: 2, rev: 3 }
+const press = async (node: HTMLElement, key: string) => act(async () => { node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+const waitingRows = (box: Element) => [...box.querySelectorAll('[data-queue-id]')].map(row => row.getAttribute('data-queue-id'))
+
+it('a second message while Dex works waits: Enter takes it out of the box and asks the desk to keep it', async () => {
+  const base = leadProjection(), { box, request, update } = await mount({ ...base, requestInFlight: true, thread: { ...base.thread, state: 'draft', messages: [goalMessage] } })
+  const text = box.querySelector('textarea')!
+  expect(text.placeholder).toBe('Type the next message — it is sent when Dex is done')
+  expect(button('Stop reply')).toBeDefined()
+  await input(text, 'And check the docs')
+  expect(button('Stop reply'), 'Stop stays beside Send').toBeDefined()
+  expect(button('Send').disabled).toBe(false)
+  await press(text, 'Enter')
+  expect(request.mock.calls.find(([method]) => method === 'lead/thread/send')?.[1]).toMatchObject({ text: 'And check the docs', queue: true })
+  expect(text.value).toBe('')
+  await update({ waiting: { messages: [waitingOne] } })
+  expect(waitingRows(box)).toEqual(['w1'])
+  expect(box.querySelector('[data-queue="waiting"]')?.textContent).toContain('1 message waiting — sent when Dex is done')
+  expect(box.querySelector('[data-queue]')?.closest('[data-slot="composer-notices"]')).not.toBeNull()
+  // It is not in the thread: nobody has said it yet.
+  expect(box.querySelectorAll('[data-slot="lead-working"]')).toHaveLength(1)
+  await update({ waiting: undefined })
+  expect(waitingRows(box)).toEqual([])
+})
+
+it('what waits for Dex can be changed, taken back, thrown away and sent now', async () => {
+  const base = leadProjection(), { box, request } = await mount({ ...base, requestInFlight: true, waiting: { messages: [waitingOne, waitingTwo] }, thread: { ...base.thread, state: 'draft', messages: [goalMessage] } })
+  const row = (id: string) => box.querySelector<HTMLElement>(`[data-queue-id="${id}"]`)!
+  const asked = () => request.mock.calls.filter(([method]) => method === 'lead/thread/waiting').map(([, params]) => params)
+  await act(async () => row('w1').querySelector<HTMLButtonElement>('[aria-label="Edit queued message"]')!.click())
+  await input(row('w1').querySelector('textarea')!, 'And check the README')
+  await press(row('w1').querySelector('textarea')!, 'Enter')
+  await act(async () => row('w2').querySelector<HTMLButtonElement>('[aria-label="Remove"]')!.click())
+  const now = [...row('w2').querySelectorAll('button')].find(node => node.textContent === 'Send now')!
+  expect(now.title).toBe('Stop this reply and send this message')
+  await act(async () => now.click())
+  await act(async () => button('Discard all').click())
+  expect(asked()).toEqual([{ action: 'edit', id: 'w1', rev: 0, text: 'And check the README' }, { action: 'remove', id: 'w2', rev: 3 }, { action: 'now', id: 'w2', rev: 3 }, { action: 'clear' }])
+})
+
+it('an edit whose message has gone meanwhile comes back to the box', async () => {
+  const base = leadProjection(), { box, update } = await mount({ ...base, requestInFlight: true, waiting: { messages: [waitingOne] }, thread: { ...base.thread, state: 'draft', messages: [goalMessage] } })
+  await input(box.querySelector('textarea[aria-label="Goal or message"]') as HTMLTextAreaElement, '')
+  await act(async () => box.querySelector<HTMLButtonElement>('[aria-label="Edit queued message"]')!.click())
+  await input(box.querySelector<HTMLTextAreaElement>('[data-queue-id="w1"] textarea')!, 'And check the README')
+  await update({ waiting: undefined })
+  expect(box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Goal or message"]')?.value).toBe('And check the README')
+  expect(box.querySelector('[role="alert"]')?.textContent).toContain('Your edit wasn’t saved')
+})
+
+it('an agreed goal is not ended to send a message now', async () => {
+  const base = leadProjection(), { box } = await mount({ ...base, requestInFlight: true, waiting: { messages: [waitingOne] }, thread: { ...base.thread, state: 'running', messages: [goalMessage], contract: leadPlan.contract } })
+  const now = [...box.querySelectorAll<HTMLButtonElement>('[data-queue-id="w1"] button')].find(node => node.textContent === 'Send now')!
+  expect(now.disabled).toBe(true)
+  expect(now.title).toBe('Goes when Dex is done')
+})
+
+it.each([
+  [{ held: 'stopped' as const }, 'Dex was stopped. 1 message waiting.'],
+  [{ held: 'restarted' as const }, 'Stopped when HarnessDesk quit. 1 message waiting.'],
+  [{ held: 'unfinished' as const }, 'Dex did not finish. 1 message waiting.'],
+  [{ held: 'question' as const }, 'Dex asked you something. Answer first, or press Continue. 1 message waiting.'],
+  [{ held: 'runner' as const }, 'Dex runs on another agent or account now. 1 message waiting.'],
+  [{ held: 'refused' as const, refusal: 'lead-budget-stopped' as const }, 'This goal has used its allowance. Stop it to begin a new one. 1 message waiting.'],
+])('held messages say why, and Continue lets them go: %o', async (over, line) => {
+  const base = leadProjection(), { box, request } = await mount({ ...base, waiting: { messages: [waitingOne], ...over }, thread: { ...base.thread, state: 'stopped', messages: [goalMessage] } })
+  expect(box.querySelector('[data-queue="paused"]')?.textContent).toContain(line)
+  // What is typed under Dex's question is the answer to it, and does not go behind the others.
+  expect(box.querySelector('textarea')?.placeholder).toBe('held' in over && over.held === 'question' ? 'Message Dex…' : 'Adds to the 1 message already waiting')
+  await act(async () => [...box.querySelector('[data-queue]')!.querySelectorAll('button')].find(node => node.textContent === 'Continue')!.click())
+  expect(request.mock.calls.filter(([method]) => method === 'lead/thread/waiting')).toEqual([['lead/thread/waiting', { action: 'continue' }]])
+})
+
+it('after a Stop with nothing waiting, Continue under the stopped line asks Dex to go on', async () => {
+  const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, messages: [goalMessage] }
+  const { box, request, update } = await mount({ ...base, thread: stopped })
+  const goOn = () => [...liveLine(box)?.querySelectorAll('button') ?? []].find(node => node.textContent === 'Continue')
+  expect(liveLine(box)?.textContent).toContain('Dex was stopped.')
+  await act(async () => goOn()!.click())
+  expect(request.mock.calls.find(([method]) => method === 'lead/thread/send')?.[1]).toMatchObject({ text: 'Continue where you stopped.', idempotencyKey: `continue-${goalMessage.revision}` })
+  // One Continue is enough: with messages held theirs is the way on. A stopped goal is not begun again by a word.
+  await update({ waiting: { messages: [waitingOne], held: 'stopped' } })
+  expect(goOn()).toBeUndefined()
+  await update({ waiting: undefined, thread: { ...stopped, contract: leadPlan.contract } })
+  expect(goOn()).toBeUndefined()
 })
 
 it('says which step a running goal is on and how many runs it has started', async () => {
@@ -859,13 +979,26 @@ it('explains a repair recovery refusal separately from publication', async () =>
   expect(box.textContent).not.toContain('could not be published')
 })
 
+it('greets on the first visit too, and offers its name there with what it is for', async () => {
+  const base = leadProjection(), { box, request, update } = await mount({ ...base, settings: { ...base.settings, nameChosen: false }, thread: { ...base.thread, messages: [], cards: [] } })
+  const greeting = box.querySelector('[data-slot="lead-greeting"]')!
+  expect(greeting?.textContent).toContain("Hi, I'm Dex")
+  expect(greeting.textContent).toContain('I put your agents on it and tell you how it went.')
+  expect(greeting.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Name')
+  await act(async () => [...greeting.querySelectorAll('button')].find(node => node.textContent === 'Lex')!.click())
+  expect(request.mock.calls.find(([method]) => method === 'lead/settings/update')?.[1]).toMatchObject({ name: 'lex' })
+  await update({ settings: { ...base.settings, nameChosen: true, name: 'lex' } })
+  expect(box.querySelector('[data-slot="lead-greeting"]')?.textContent).toContain("Hi, I'm Lex")
+  expect(box.querySelector('[data-slot="lead-greeting"] [role="group"]')).toBeNull()
+})
+
 it("an opening suggestion appends to the unfinished draft and waits for Send", async () => {
   const { store, box } = await mount()
   Object.assign(store.getSnapshot(), { goals: new Map([['team-1', { goal: { id: 'team-1', root: '/workspace/demo', state: 'open', sentence: 'Keyboard focus' } }]]),
     flowExecutions: new Map([['run-1', { id: 'run-1', goal: 'team-1', state: 'stalled', rounds: [] }]]) })
   await input(box.querySelector('textarea')!, 'Keep this unfinished goal')
   const send = vi.spyOn(store.lead, 'send')
-  const start = box.querySelector<HTMLButtonElement>('button[aria-label="Add to draft: Unblock Keyboard focus"]')!
+  const start = box.querySelector<HTMLButtonElement>('button[aria-label="Add to draft: Unblock “Keyboard focus”"]')!
   expect(start).not.toBeNull()
   await act(async () => start.click())
   expect(box.querySelector('textarea')!.value).toMatch(/^Keep this unfinished goal\n\nDraft a plan to investigate stalled run run-1/)
@@ -1276,4 +1409,174 @@ it('#2147: a door to a reminder cancelled since lands on the list of work, not n
   const work = box.querySelector('[data-testid="lead-rail"] [data-slot="lead-work"] [data-slot="tool-section-fold"]')
   expect(work).not.toBeNull()
   expect(document.activeElement).toBe(work)
+})
+
+const chatsRunning = (...titles: string[]) => ({ ...leadWorkFixture, running: titles.map((title, at) => ({ id: `fixture:job-${at + 1}`, title })) })
+/** The same board after a stop: the desk marks what the stop left at work, whatever the thread does next. */
+const chatsLeft = (...titles: string[]) => { const board = chatsRunning(...titles); return { ...board, running: board.running.map(chat => ({ ...chat, left: true as const })) } }
+/** The page reads the board itself, so the desk's answer is the same board its push carries. */
+const mountWork = async (projection: LeadWindowProjection, first: ReturnType<typeof chatsRunning>) => {
+  const page = await mount(projection), answer = page.request.getMockImplementation()!
+  let board: typeof leadWorkFixture = first
+  page.request.mockImplementation(async (...args) => args[0] === 'lead/work/list' ? board as never : answer(...args))
+  const work = async (next: typeof leadWorkFixture) => { board = next; await act(async () => page.store.lead.changed({ method: 'lead/work/changed', params: next })) }
+  await work(first)
+  return { ...page, work }
+}
+const stillRunning = (box: Element) => box.querySelector('[data-slot="lead-still-running"]')
+
+it('#2982: without an agreed plan it is the Lead that was stopped, by the name it has', async () => {
+  const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, contract: null, messages: [goalMessage] }
+  const { box, update } = await mount({ ...base, thread: stopped })
+  expect(liveLine(box)?.textContent).toMatch(/^Dex was stopped\./)
+  await update({ settings: { ...base.settings, name: 'lex' } })
+  expect(liveLine(box)?.textContent).toMatch(/^Lex was stopped\./)
+  await update({ thread: { ...stopped, pr: { repository: 'acme/widgets', number: 12, branch: 'repair-focus', head: 'b'.repeat(40), state: 'open', at: 1, branchOwner: 'lead' } } as never })
+  expect(liveLine(box)?.textContent).toBe('This goal was stopped.')
+})
+
+it('#2982: after Stop the page names the chat that still works, opens it, stops it, and goes quiet when it ends', async () => {
+  const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, contract: null, messages: [goalMessage] }
+  const { box, store, work, update } = await mountWork({ ...base, requestInFlight: true, thread: { ...stopped, state: 'planning' } }, chatsRunning('Fix the retry status list'))
+  expect(stillRunning(box), 'the Lead at work has the Work list for this').toBeNull()
+  await update({ requestInFlight: false, thread: stopped }); await work(chatsLeft('Fix the retry status list'))
+  expect(stillRunning(box)?.textContent).toContain('Fix the retry status list')
+  expect(stillRunning(box)?.textContent).toContain('still running')
+  const open = vi.spyOn(store, 'openSession').mockResolvedValue(undefined as never), interrupt = vi.spyOn(store, 'interrupt').mockResolvedValue(undefined as never)
+  await act(async () => button('Open Fix the retry status list').click())
+  expect(open).toHaveBeenCalledWith('job-1', { runtime: 'fixture' })
+  await act(async () => button('Stop Fix the retry status list').click())
+  expect(interrupt).toHaveBeenCalledTimes(1)
+  await work(leadWorkFixture)
+  expect(stillRunning(box)).toBeNull()
+})
+
+it('#2982: several chats still at work are counted, with a list that opens', async () => {
+  const base = leadProjection()
+  const { box, store, work } = await mountWork({ ...base, thread: { ...base.thread, state: 'stopped', contract: null, messages: [goalMessage] } }, chatsLeft('Fix the retry status list', 'Draft the release notes'))
+  const fold = stillRunning(box)!.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  expect(fold.textContent).toContain('2 chats are still running')
+  expect(fold.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => fold.click())
+  expect(fold.getAttribute('aria-expanded')).toBe('true')
+  expect([...box.querySelectorAll('[data-still-running]')].map(row => row.getAttribute('data-still-running'))).toEqual(['fixture:job-1', 'fixture:job-2'])
+  const interrupt = vi.spyOn(store, 'interrupt').mockResolvedValue(undefined as never)
+  await act(async () => button('Stop Draft the release notes').click())
+  expect(interrupt).toHaveBeenCalledTimes(1)
+  await work(chatsLeft('Fix the retry status list'))
+  expect(stillRunning(box)?.textContent).toContain('Fix the retry status list')
+  expect(stillRunning(box)?.querySelector('button[aria-expanded]')).toBeNull()
+})
+
+it('#2982: the stop question says which chat goes on, and says nothing of chats when none does', async () => {
+  const base = leadProjection()
+  const { box, work } = await mountWork({ ...base, thread: { ...base.thread, state: 'running', contract: leadPlan.contract, messages: [goalMessage] } }, chatsRunning('Fix the retry status list'))
+  await act(async () => box.querySelector<HTMLButtonElement>('[data-slot="lead-run-strip"] button')!.click())
+  const words = () => document.querySelector('[role="alertdialog"]')!.textContent
+  expect(words()).toContain('\u201cFix the retry status list\u201d, a chat Dex directs, goes on working.')
+  await work(chatsRunning('Fix the retry status list', 'Draft the release notes'))
+  expect(words()).toContain('2 chats Dex directs go on working.')
+  await work(leadWorkFixture)
+  expect(words()).toContain('Stops this goal and its running work.')
+  expect(words()).not.toContain('chat')
+})
+
+it('#2982: the notice stays after the person writes again, for the chats the stop left and no other', async () => {
+  const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, contract: null, messages: [goalMessage] }
+  const { box, work, update } = await mountWork({ ...base, thread: stopped }, chatsLeft('Fix the retry status list'))
+  expect(stillRunning(box)?.textContent).toContain('\u201cFix the retry status list\u201d is still running.')
+  await update({ requestInFlight: true, thread: { ...stopped, state: 'draft' } })
+  expect(stillRunning(box)?.textContent).toContain('\u201cFix the retry status list\u201d is still running from before the stop.')
+  const both = chatsRunning('Fix the retry status list', 'Draft the release notes')
+  await work({ ...both, running: [{ ...both.running[0]!, left: true as const }, both.running[1]!] } as never)
+  expect(stillRunning(box)?.textContent).toContain('Fix the retry status list')
+  expect(stillRunning(box)?.textContent, 'one the Lead directs again is in the Work list').not.toContain('Draft the release notes')
+  await work(chatsRunning('Draft the release notes'))
+  expect(stillRunning(box)).toBeNull()
+})
+
+it('#2982: Stop in the notice is busy until the chat has left it, and a second press sends nothing', async () => {
+  const base = leadProjection()
+  const { box, store, work } = await mountWork({ ...base, thread: { ...base.thread, state: 'stopped', contract: null, messages: [goalMessage] } }, chatsLeft('Fix the retry status list'))
+  let land!: (stopped: boolean) => void
+  const interrupt = vi.spyOn(store, 'interrupt').mockImplementation(() => new Promise(resolve => { land = resolve }))
+  await act(async () => { button('Stop Fix the retry status list').click(); button('Stop Fix the retry status list').click() })
+  const stop = () => button('Stop Fix the retry status list') as HTMLButtonElement
+  expect([stop().disabled, stop().getAttribute('aria-busy')]).toEqual([true, 'true'])
+  // Another chat joins the line, so it is drawn as a list: the press still on its way is still on its way.
+  await work(chatsLeft('Fix the retry status list', 'Draft the release notes'))
+  await act(async () => stillRunning(box)!.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+  expect(stop().disabled).toBe(true)
+  expect((button('Stop Draft the release notes') as HTMLButtonElement).disabled).toBe(false)
+  await act(async () => land(true))
+  expect([stop().disabled, stop().getAttribute('aria-busy')], 'the request was taken; the chat still works').toEqual([true, 'true'])
+  await act(async () => stop().click())
+  expect(interrupt).toHaveBeenCalledTimes(1)
+  await work(chatsLeft())
+  expect(stillRunning(box)).toBeNull()
+  await work(chatsLeft('Fix the retry status list'))
+  expect(stop().disabled, 'the chat was gone, so this is another stop of the same chat').toBe(false)
+})
+
+it('#2982: Stop in the notice is free again after a refusal, and when the chat still works some seconds later', async () => {
+  const base = leadProjection()
+  const { store } = await mountWork({ ...base, thread: { ...base.thread, state: 'stopped', contract: null, messages: [goalMessage] } }, chatsLeft('Fix the retry status list'))
+  const interrupt = vi.spyOn(store, 'interrupt').mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('gone')).mockResolvedValue(true)
+  const stop = () => button('Stop Fix the retry status list') as HTMLButtonElement
+  await act(async () => stop().click())
+  expect(stop().disabled, 'refused').toBe(false)
+  await act(async () => stop().click())
+  expect(stop().disabled, 'it could not be sent').toBe(false)
+  vi.useFakeTimers()
+  try {
+    await act(async () => stop().click())
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(stop().disabled).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(stop().disabled, 'it took the Stop and works on').toBe(false)
+  } finally { vi.useRealTimers() }
+  expect(interrupt).toHaveBeenCalledTimes(3)
+})
+
+it('#2982: with no agreed plan the question, its button and the thread name the same thing that is stopped', async () => {
+  const base = leadProjection(), waiting = { ...base.thread, state: 'waiting-for-user' as const, contract: null, messages: [goalMessage] }
+  const { box, update } = await mount({ ...base, waitReason: 'lead-predecessor-unavailable', thread: waiting })
+  expect(box.textContent).toContain('or stop Dex.')
+  expect(box.textContent).not.toContain('Stop goal')
+  await act(async () => button('Stop Dex').click())
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Stop Dex?')
+  expect(dialog.textContent).toContain('Stops Dex.')
+  expect(dialog.textContent).not.toContain('goal')
+  await act(async () => button('Keep working').click())
+  await update({ waitReason: null, thread: { ...waiting, state: 'stopped' } })
+  expect(liveLine(box)?.textContent).toMatch(/^Dex was stopped\./)
+  await update({ waitReason: 'lead-predecessor-unavailable', thread: { ...waiting, contract: leadPlan.contract } })
+  expect(box.textContent).toContain('or stop this goal.')
+  await act(async () => button('Stop goal').click())
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('Stop this goal?')
+})
+
+it('leaves a message typed while Dex works in the box when a decision comes, and its digits answer nothing', async () => {
+  vi.useFakeTimers()
+  try {
+    nothingTyped()
+    const base = leadProjection(), { box, store, update } = await mount({ ...base, requestInFlight: true, waiting: { messages: [waitingOne] }, thread: { ...base.thread, state: 'running', messages: [goalMessage] } })
+    const decide = vi.spyOn(store.lead, 'decide').mockResolvedValue(base)
+    const area = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Goal or message"]')!
+    const press = (key: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+    await act(async () => area.focus())
+    await input(area, 'then step ')
+    await update({ wayOut: 'decide-plan', thread: { ...base.thread, state: 'running', messages: [goalMessage], cards: [leadPlan] } })
+    await act(async () => vi.advanceTimersByTimeAsync(5_000))
+    expect(document.activeElement).toBe(area)
+    await press('2')
+    expect(decide).not.toHaveBeenCalled()
+    // From the card, a letter goes back to the same box, and the list above it is no box.
+    await act(async () => box.querySelector<HTMLElement>('[data-lead-decision] [data-slot="approval-card"]')!.focus())
+    await press('a')
+    expect(document.activeElement).toBe(area)
+    expect(area.value).toBe('then step ')
+    expect(decide).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
 })

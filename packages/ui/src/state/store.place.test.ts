@@ -66,6 +66,7 @@ const calls = (method: HostMethodName): unknown[] =>
 beforeEach(async () => {
   store = new AppStore('ws://localhost:0/')
   answers = {
+    'session/startRecovery/claim': { outcome: 'yours', start: null, folderGone: false },
     'runtime/sessionDefaults': [],
     'workspace/open': (params: { path: string }) => (params.path === OTHER.path ? OTHER : REPO),
     'workspace/recent': [REPO, OTHER],
@@ -205,7 +206,7 @@ describe('where a draft starts', () => {
     expect(calls('session/create').at(-1)).toMatchObject({ options: { cwd: TREE } })
   })
 
-  it.each(['handoff', 'runtime'])('does not dispatch submitted input to a changed %s while Git is loading', async (changed) => {
+  it.each(['handoff', 'runtime'])('starts as it stood at Send, not with a %s chosen while Git is loading', async (changed) => {
     Object.assign(store.getSnapshot(), { workspace: { ...REPO, git: undefined } })
     let finish!: (status: unknown) => void
     answers['git/status'] = () => new Promise(resolve => { finish = resolve })
@@ -216,9 +217,11 @@ describe('where a draft starts', () => {
     Object.assign(store.getSnapshot(), changed === 'handoff'
       ? { draftHandoff: { cwd: '/other-source' } }
       : { activeRuntime: runtimeId('another-runtime') })
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
     finish({ branch: 'main', headSha: 'abc', files: [] })
-    expect(await sending).toBe(false)
-    expect(calls('session/create')).toHaveLength(0)
+    expect(await sending).toBe(true)
+    expect(calls('worktree/create')).toMatchObject([{ root: REPO.path }])
+    expect(calls('session/create')).toMatchObject([{ runtime: AGENT, options: { cwd: TREE } }])
   })
 
   it('gives a suggested independent task its own checkout instead of the sender’s', async () => {
@@ -253,6 +256,7 @@ describe('where a draft starts', () => {
     answers['session/create'] = conversation('overlap', TREE)
     store.newDraft()
     const sending = store.queue([{ type: 'text', text: 'Fix this bug' }])
+    await vi.waitFor(() => expect(finish).toHaveLength(1))
     const newer = store.refreshWorkspaceGit(REPO.path)
     const status = { branch: 'main', headSha: 'abc', files: [] }
     if (order === 'older first') {
@@ -428,8 +432,8 @@ describe('where a draft starts', () => {
     answers['worktree/create'] = () => new Promise((_resolve, reject) => { fail = reject })
     store.newDraft()
     const sending = store.queue([{ type: 'text', text: 'Fix a bug' }])
-    // First send awaits draft preparation before allocating.
-    await Promise.resolve()
+    // The desk has the message, and the draft is prepared, before anything is allocated.
+    await vi.waitFor(() => expect(fail).toBeTypeOf('function'))
     store.startDraftIn(null)
     const selected = store.getSnapshot().draftPlace
     fail(new Error('Disk unavailable'))
@@ -487,10 +491,8 @@ describe('where a draft starts', () => {
     const saved = store.getSnapshot().failedStarts[0]!
     const opens = vi.spyOn(store, 'openSession').mockResolvedValue(undefined as never)
     const detail = 'The connection to HarnessDesk was lost.'
-    answers['session/startRecovery/send'] = (_params: unknown, options?: { onSend?: () => void }) => {
-      if (sent) options?.onSend?.()
-      throw new Error(detail)
-    }
+    // As the transport says it: a request that went out may have been done, though its answer never came.
+    answers['session/startRecovery/send'] = () => { throw Object.assign(new Error(detail), sent ? { unanswered: true } : {}) }
 
     await store.retryFailedStart(saved.id)
     const key = sessionKey(AGENT, sessionId('retried'))
@@ -568,7 +570,7 @@ describe('where a draft starts', () => {
 
     await store.send([{ type: 'text', text: 'Fix the parser' }])
 
-    expect(calls('worktree/create')).toEqual([{ root: REPO.path, name: 'parser fix', base: 'main' }])
+    expect(calls('worktree/create')).toEqual([{ root: REPO.path, name: 'parser fix', base: 'main', start: expect.any(String) }])
     expect(calls('session/create')[0]).toMatchObject({ runtime: AGENT, options: { cwd: TREE } })
     // The session holds the fact now, and the header says it.
     expect(store.getSnapshot().draftPlace).toBeNull()
@@ -637,9 +639,70 @@ describe('where a draft starts', () => {
     // The agent opened its turn before the message landed in it. With nothing in the
     // turn the pane showed the empty welcome, and the message seemed lost (mara-47).
     expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
+    // Nor does a piece of an answer whose item has not arrived.
+    handlers.onEvent(AGENT, { type: 'item/delta', sessionId: sessionId('first'), turnId: 'turn-1', itemId: 'a1',
+      delta: { kind: 'assistantText', text: 'Hello' } } as never)
+    expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
     handlers.onEvent(AGENT, { type: 'item/started', sessionId: sessionId('first'), turnId: 'turn-1',
       item: { id: 'u1', type: 'userMessage', content: [{ type: 'text', text: 'Say hello' }] } } as never)
     expect(store.getSnapshot().firstSends.has(key)).toBe(false)
+  })
+
+  it('shows a message to a conversation that is there while its agent ends the session from before, and no longer', async () => {
+    const said = (id: string, status = 'completed') => ({ id, status, items: [{ type: 'userMessage', id: `u-${id}`, content: [{ type: 'text', text: id }] }] })
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    const status = (id: string, value: object) => handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId(id), status: value } as never)
+    const waiting = () => store.getSnapshot().waitingSends
+    for (const end of ['its turn', 'a refusal']) {
+      const id = end === 'its turn' ? 'taken' : 'refused', key = sessionKey(AGENT, sessionId(id))
+      handlers.onEvent(AGENT, { type: 'session/started', session: { ...conversation(id, REPO.path), turns: [said('before')] } } as never)
+      let settle!: (ok: boolean) => void
+      answers['turn/queue'] = () => new Promise((resolve, reject) => { settle = ok => ok ? resolve({ queuedId: null, sent: true }) : reject(new Error('No.')) })
+      const sent = store.queue([{ type: 'text', text: 'Say hello' }], key)
+      await vi.waitFor(() => expect(settle).toBeTypeOf('function'))
+      // An ordinary send is on the transcript at once, and is not drawn twice.
+      expect(waiting().size).toBe(0)
+      status(id, { type: 'idle', endingEarlier: true })
+      expect(waiting().get(key)).toMatchObject({ text: 'Say hello' })
+      status(id, { type: 'idle' })
+      expect(waiting().has(key)).toBe(true)
+      if (end === 'its turn') {
+        handlers.onEvent(AGENT, { type: 'turn/started', sessionId: sessionId(id), turn: said('now', 'inProgress') } as never)
+        expect(waiting().size).toBe(0)
+      }
+      settle(end === 'its turn')
+      expect(await sent).toBe(end === 'its turn')
+      expect(waiting().size).toBe(0)
+    }
+  })
+
+  it('shows a message sent once that wait has begun, and leaves one that is queued to the queue', async () => {
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    const key = sessionKey(AGENT, sessionId('typed'))
+    handlers.onEvent(AGENT, { type: 'session/started', session: conversation('typed', REPO.path) } as never)
+    // The first key typed opened it, so the wait was said before anything was sent.
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('typed'), status: { type: 'idle', endingEarlier: true } } as never)
+    let settle!: (sent: boolean) => void
+    answers['turn/queue'] = () => new Promise(resolve => { settle = sent => resolve({ queuedId: sent ? null : 'q1', sent }) })
+    const sent = store.queue([{ type: 'text', text: 'Say hello' }], key)
+    expect(store.getSnapshot().waitingSends.get(key)).toMatchObject({ text: 'Say hello' })
+    await vi.waitFor(() => expect(settle).toBeTypeOf('function'))
+    settle(false)
+    expect(await sent).toBe(true)
+    expect(store.getSnapshot().waitingSends.size).toBe(0)
+  })
+
+  it.each(['session/closed', 'session/detached'] as const)('drops a message its agent took and then went away from without a word (%s)', async (gone) => {
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    const key = sessionKey(AGENT, sessionId('gone'))
+    handlers.onEvent(AGENT, { type: 'session/started', session: conversation('gone', REPO.path) } as never)
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('gone'), status: { type: 'idle', endingEarlier: true } } as never)
+    answers['turn/queue'] = { queuedId: null, sent: true }
+    expect(await store.queue([{ type: 'text', text: 'Say hello' }], key)).toBe(true)
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('gone'), status: { type: 'idle' } } as never)
+    expect(store.getSnapshot().waitingSends.has(key)).toBe(true)
+    handlers.onEvent(AGENT, { type: gone, sessionId: sessionId('gone') } as never)
+    expect(store.getSnapshot().waitingSends.size).toBe(0)
   })
 
   it('keeps what was attached to the first message with it while its session starts', async () => {
@@ -982,6 +1045,30 @@ describe('bringing a worktree back', () => {
     expect(store.getSnapshot().draftHandoff).toBeNull()
   })
 
+  it('hands commits a switch would leave to whoever asked for it, and says it as a notice to anyone else', async () => {
+    const refusal = () => Object.assign(new Error('2 commits here are on no branch. Name a branch to keep them before switching.'), { code: 'commitsLeft', data: { count: 2, at: 'cccc333', leave: 'both' } })
+    const onLeft = vi.fn(), before = store.getSnapshot().notices.length
+    vi.mocked(store.transport.request).mockRejectedValueOnce(refusal())
+    expect(await store.checkoutBranch(REPO.path, 'other', { onLeft })).toBe(false)
+    expect(onLeft).toHaveBeenCalledWith({ count: 2, at: 'cccc333', leave: 'both' }, refusal().message)
+    expect(store.getSnapshot().notices).toHaveLength(before)
+
+    vi.mocked(store.transport.request).mockRejectedValueOnce(refusal())
+    expect(await store.checkoutBranch(REPO.path, 'other')).toBe(false)
+    expect(store.getSnapshot().notices.at(-1)?.message).toContain('2 commits here are on no branch')
+  })
+
+  it('asks again, and closes nothing, when a file came that the question did not name', async () => {
+    await openIn(TREE)
+    vi.mocked(store.transport.request).mockRejectedValueOnce(Object.assign(new Error('Git has run.ipynb, but not all that is in it, so nothing was deleted.'), { code: 'worktreeChanged' }))
+
+    expect(await store.bringWorktreeHome(TREE, 'one', 'shown')).toBe('changed')
+
+    expect(store.transport.request).toHaveBeenLastCalledWith('worktree/bringHome', { path: TREE, expect: 'shown', partlyInGit: 'one' })
+    expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, sessionId('s-1')))
+    expect(store.getSnapshot().notices.at(-1)?.message).toContain('Git has run.ipynb')
+  })
+
   it('reads the worktree list again after a refusal, so a folder git could not put back is not offered', async () => {
     await openIn(TREE)
     answers['worktree/list'] = [{ path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }]
@@ -1048,6 +1135,18 @@ describe('bringing a worktree back', () => {
     expect(store.getSnapshot().notices.map((notice) => notice.message)).toContain(warning)
   })
 
+  it('does not say the folder is gone when it stays', async () => {
+    await openIn(TREE)
+    const warning = `repo is on harnessdesk/parser-fix, but its worktree stays at ${TREE}, on no branch. Something was saved there meanwhile: notes.md.`
+    answers['worktree/bringHome'] = { branch: 'harnessdesk/parser-fix', from: 'main', root: REPO.path, warning, stays: true }
+
+    expect(await store.bringWorktreeHome(TREE)).toBeNull()
+
+    const said = store.getSnapshot().notices.map((notice) => notice.message)
+    expect(said).toContain('repo switched from main to harnessdesk/parser-fix.')
+    expect(said).toContain(warning)
+  })
+
   it('moves nothing after a refusal when the worktree list cannot be read again', async () => {
     await openIn(TREE)
     answers['worktree/list'] = [LISTED.main, LISTED.tree]
@@ -1108,7 +1207,7 @@ describe('removing a worktree', () => {
     await store.openSession(sessionId('s-1'), { runtime: AGENT })
     answers['worktree/list'] = [LISTED.main]
 
-    expect(await store.removeWorktree(TREE)).toBe(true)
+    expect(await store.removeWorktree(TREE, false, 'reviewed')).toBe(true)
 
     const snapshot = store.getSnapshot()
     expect(snapshot.workspace?.path).toBe(REPO.path)
@@ -1121,7 +1220,7 @@ describe('removing a worktree', () => {
     store.startDraftIn({ kind: 'existing', path: TREE, branch: 'harnessdesk/parser-fix' })
     answers['worktree/list'] = [LISTED.main]
 
-    expect(await store.removeWorktree(TREE)).toBe(true)
+    expect(await store.removeWorktree(TREE, false, 'reviewed')).toBe(true)
 
     expect(store.getSnapshot().draftPlace).toBeNull()
     expect(store.getSnapshot().workspace?.path).toBe(REPO.path)
@@ -1792,6 +1891,8 @@ describe('the Browser pane of a conversation started in its own worktree (#2328)
     const draftPane = { kind: 'pane', id: 'saved-draft', view: { kind: 'conversation', session: null } }
     answers['app/state/get'] = { layouts: { [TREE]: { main: { root: draftPane, focused: 'saved-draft' },
       right: { views: [{ id: 'saved-browser', view: saved }], active: 'saved-browser' } } } }
+    answers['workspace/recent'] = [REPO, OTHER, TREE_WORKSPACE]
+    await store.loadWorkspaces()
     await store.loadPreferences()
     answers['workspace/open'] = (params: { path: string }) => params.path === TREE ? TREE_WORKSPACE : REPO
     answers['git/status'] = { branch: 'main', headSha: 'abc', files: [] }
@@ -1829,4 +1930,101 @@ it('sends Test and the unresolved commit only when the first message goes', asyn
   await store.send([{ type: 'text', text: 'Test the app' }])
   expect(calls('worktree/create')).toEqual([])
   expect(calls('session/create')[0]).toMatchObject({ mode: 'test', commit: 'candidate', options: { cwd: REPO.path } })
+})
+
+/** What a window saved for a folder: these browsers in its right panel, the first in front. */
+const withBrowsers = (...views: readonly { id: string; profile: string; url: string }[]) => {
+  const seed = emptyWorkbench()
+  return { ...seed, right: { ...seed.right, root: { kind: 'stack' as const, id: 'fixture-right', active: views[0]!.id, views: views.map(({ id, profile, url }) =>
+    ({ id, view: { kind: 'browser' as const, profile, tabs: [{ id: `${id}-tab`, url }], active: `${id}-tab`, driven: `${id}-tab` } })) } } }
+}
+const savedLayouts = () => (calls('app/state/set') as { patch: { layouts?: Record<string, unknown> } }[]).filter(call => call.patch.layouts).at(-1)?.patch.layouts
+
+it('archiving a conversation closes the browser it worked in, in this folder and in what is saved for another', async () => {
+  const [gone, stays] = ['gone', 'stays'].map(id => sessionBrowserProfile(AGENT, id)) as [string, string]
+  answers['app/state/get'] = { layouts: {
+    [REPO.path]: withBrowsers({ id: 'one', profile: gone, url: 'http://127.0.0.1:4100/' }, { id: 'two', profile: stays, url: 'http://127.0.0.1:4200/' }),
+    [OTHER.path]: withBrowsers({ id: 'three', profile: gone, url: 'http://127.0.0.1:4300/' }, { id: 'four', profile: stays, url: 'http://127.0.0.1:4400/' }),
+  } }
+  answers['session/archive'] = null
+  await store.loadPreferences()
+  const open = () => dockViews(store.getSnapshot().workbench.right).map(one => one.id)
+  expect(open()).toEqual(['one', 'two'])
+  await store.archiveSession(sessionId('gone'), AGENT)
+  expect(open()).toEqual(['two'])
+  await vi.waitFor(() => expect(JSON.stringify(savedLayouts()?.[OTHER.path])).toContain(':4400'))
+  expect(JSON.stringify(savedLayouts())).not.toContain(gone)
+  await store.openWorkspace(OTHER.path)
+  expect(open()).toEqual(['four'])
+})
+
+it('keeps a saved layout only for a folder that is still listed', async () => {
+  const layout = withBrowsers({ id: 'one', profile: sessionBrowserProfile(AGENT, 'one'), url: 'http://127.0.0.1:4100/' })
+  answers['app/state/get'] = { layouts: { [REPO.path]: layout, [OTHER.path]: layout, '/desk/worktrees/removed': layout } }
+  answers['workspace/recent'] = [REPO, OTHER]
+  await store.loadPreferences()
+  expect(savedLayouts()).toBeUndefined()
+  await store.loadWorkspaces()
+  await vi.waitFor(() => expect(savedLayouts()).toBeDefined())
+  expect(Object.keys(savedLayouts()!).sort()).toEqual([OTHER.path, REPO.path].sort())
+})
+
+it('closes the browser of a conversation that was archived where this window could not see it', async () => {
+  const [gone, stays] = ['gone', 'stays'].map(id => sessionBrowserProfile(AGENT, id)) as [string, string]
+  answers['app/state/get'] = { layouts: {
+    [REPO.path]: withBrowsers({ id: 'one', profile: gone, url: 'http://127.0.0.1:4100/' }, { id: 'two', profile: stays, url: 'http://127.0.0.1:4200/' }),
+    [OTHER.path]: withBrowsers({ id: 'three', profile: gone, url: 'http://127.0.0.1:4300/' }),
+  } }
+  answers['session/index'] = (params: { archived?: string; cursor?: string }) => params.archived !== 'only' ? { data: [], nextCursor: null }
+    : params.cursor ? { data: [{ id: 'gone', runtime: AGENT, archived: true }], nextCursor: null } : { data: [{ id: 'older', runtime: AGENT, archived: true }], nextCursor: 'more' }
+  await store.loadWorkspaces()
+  await store.loadPreferences()
+  await vi.waitFor(() => expect(dockViews(store.getSnapshot().workbench.right).map(one => one.id)).toEqual(['two']))
+  await vi.waitFor(() => expect(savedLayouts()).toBeDefined())
+  expect(JSON.stringify(savedLayouts())).not.toContain(gone)
+  expect(JSON.stringify(savedLayouts())).toContain(stays)
+})
+
+it('closes the browser of a conversation archived on another device, also when the window comes back to that conversation', async () => {
+  const layout = withBrowsers({ id: 'one', profile: sessionBrowserProfile(AGENT, 'gone'), url: 'http://127.0.0.1:4100/' })
+  answers['app/state/get'] = { layouts: { [REPO.path]: { ...layout, main: { root: { kind: 'pane', id: 'main', view: { kind: 'conversation', session: sessionKey(AGENT, sessionId('gone')) } }, focused: 'main', expanded: null } } } }
+  answers['session/index'] = (params: { archived?: string }) => ({ data: params.archived === 'only' ? [{ id: 'gone', runtime: AGENT, archived: true }] : [], nextCursor: null })
+  answers['session/read'] = conversation('gone', REPO.path)
+  await store.loadWorkspaces()
+  await store.loadPreferences()
+  await vi.waitFor(() => expect(dockViews(store.getSnapshot().workbench.right)).toEqual([]))
+})
+
+it('leaves a saved layout of an older version whole when a conversation is archived', async () => {
+  const [gone, stays] = ['gone', 'stays'].map(id => sessionBrowserProfile(AGENT, id)) as [string, string]
+  const docked = withBrowsers({ id: 'three', profile: gone, url: 'http://127.0.0.1:4300/' })
+  // Browsers stood in the middle once; one is moved to its panel when the folder is opened.
+  const older = { ...docked, main: { root: { kind: 'pane', id: 'main', view: { kind: 'browser', profile: stays, tabs: [{ id: 't', url: 'http://127.0.0.1:4400/' }], active: 't', driven: 't' } }, focused: 'main', expanded: null } }
+  answers['app/state/get'] = { layouts: { [OTHER.path]: older } }
+  await store.loadWorkspaces()
+  await store.loadPreferences()
+  await store.archiveSession(sessionId('gone'), AGENT)
+  await store.openWorkspace(OTHER.path)
+  expect(JSON.stringify(store.getSnapshot().workbench)).toContain(':4400')
+})
+
+it('forgets the layout of the only project when that project was removed', async () => {
+  answers['app/state/get'] = { layouts: { '/gone': withBrowsers({ id: 'one', profile: sessionBrowserProfile(AGENT, 'one'), url: 'http://127.0.0.1:4100/' }) } }
+  answers['workspace/recent'] = []
+  const next = new AppStore('ws://localhost:0/')
+  vi.spyOn(next.transport, 'request').mockImplementation(store.transport.request)
+  await next.loadPreferences()
+  expect(savedLayouts()).toBeUndefined()
+  await next.loadWorkspaces()
+  await vi.waitFor(() => expect(savedLayouts()).toEqual({}))
+})
+
+describe('the checkouts of a folder, as a card asks for them', () => {
+  it('answers with the folders the host lists now, and with null when the question fails', async () => {
+    answers['worktree/list'] = [LISTED.main, LISTED.tree]
+    expect(await store.checkoutsOf(TREE)).toEqual([REPO.path, TREE])
+    expect(calls('worktree/list').at(-1)).toEqual({ root: TREE })
+    refused['worktree/list'] = 'no'
+    expect(await store.checkoutsOf(TREE)).toBeNull()
+  })
 })

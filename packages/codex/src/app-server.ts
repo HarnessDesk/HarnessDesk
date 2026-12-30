@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -13,6 +14,15 @@ import type {
   ServerNotification,
   ServerRequest,
 } from './generated/index.js'
+
+/**
+ * The context this module was loaded in, which belongs to no call. A seat
+ * opened by another agent's tool call starts an app-server from inside that call and
+ * outlives it by hours. A process's events keep the context it was spawned
+ * in, so without this every tool it asked for later was read as part of the
+ * call that had started it, and was refused once that call was over.
+ */
+const outsideAnyCall = AsyncLocalStorage.snapshot()
 
 /**
  * Owns one `codex app-server` process and speaks its JSON-RPC dialect.
@@ -215,7 +225,12 @@ export class CodexAppServer {
     }
   }
 
-  async #spawnAndHandshake(installation: CodexInstallation): Promise<void> {
+  /** Started from no call, whoever asked: see `outsideAnyCall`. */
+  #spawnAndHandshake(installation: CodexInstallation): Promise<void> {
+    return outsideAnyCall(() => this.#spawnAndHandshakeNow(installation))
+  }
+
+  async #spawnAndHandshakeNow(installation: CodexInstallation): Promise<void> {
     /*
       The last gate before the process exists, and welded to the spawn for the
       reason `CodexRuntime.#spawnServer` gives: a guard a few lines above a

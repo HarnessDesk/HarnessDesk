@@ -840,7 +840,7 @@
     "radius": 0
   },
   "empty/conversation-empty-state/variant/content": {
-    "h": 138,
+    "h": 134,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -1056,7 +1056,7 @@
     "radius": 10
   },
   "stat/stat/variant/bordered": {
-    "h": 108,
+    "h": 112,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -1064,7 +1064,7 @@
     "radius": 12
   },
   "stat/stat/variant/plain": {
-    "h": 108,
+    "h": 112,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -1072,7 +1072,7 @@
     "radius": 0
   },
   "stat/stat/variant/tinted": {
-    "h": 108,
+    "h": 112,
     "text": 14,
     "weight": "400",
     "line": 20,

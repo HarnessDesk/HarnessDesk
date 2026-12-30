@@ -70,6 +70,7 @@ const EXAMPLE_CONSUMER: Readonly<Record<string, string>> = {
 }
 
 const PRIMITIVE_CONSUMER: Readonly<Record<string, string>> = {
+  'name-truncate': 'packages/ui/src/components/Sidebar.tsx',
   'state-mark': 'packages/ui/src/components/TeamOverview.tsx',
   timeline: 'packages/ui/src/components/RunView.tsx',
   'timeline-cards': 'packages/ui/src/components/RunView.tsx',
@@ -102,7 +103,7 @@ const PRIMITIVE_CONSUMER: Readonly<Record<string, string>> = {
   'radio-group': 'packages/ui/src/components/AppearancePreview.tsx',
   'resize-handle': 'packages/ui/src/components/Panes.tsx',
   separator: 'packages/ui/src/components/Channel.tsx',
-  'sortable-list': 'packages/ui/src/components/MessageQueue.tsx',
+  'sortable-list': 'packages/ui/src/components/WaitingMessages.tsx',
   spark: 'packages/ui/src/components/ConversationMap.tsx',
   switch: 'packages/ui/src/components/PluginsSection.tsx',
   tabs: 'packages/ui/src/components/Extensions.tsx',
@@ -129,6 +130,7 @@ const KEY_VALUE_CONSUMERS = [
 ] as const
 
 const MODULE_EXAMPLE_CONSUMER: Readonly<Record<string, string>> = {
+  'name-truncate': 'packages/ui/src/design/explorer/boards-compositions.tsx',
   timeline: 'packages/ui/src/design/explorer/boards-compositions.tsx',
   'timeline-cards': 'packages/ui/src/design/explorer/boards-compositions.tsx',
   'flow-step': 'packages/ui/src/preview/frames-flow-overlay.tsx',
@@ -167,11 +169,11 @@ const COMPOUND_COVERAGE_EXEMPTIONS = new Set([
   'BoardCard', 'TeamsBoard', 'alert-dialog', 'avatar', 'avatar-stack', 'bar', 'board',
   'breadcrumb', 'card', 'chart', 'checkbox', 'composer',
   'data-table', 'delta', 'dialog', 'disclosure-chevron', 'dropdown-menu', 'empty-state', 'field', 'group-label',
-  'hover-card', 'key-value', 'label', 'list-row', 'popover', 'progress',
+  'hover-card', 'key-value', 'label', 'list-row', 'name-truncate', 'popover', 'progress',
   'radio-group', 'resize-handle', 'scroll-area', 'select', 'separator', 'sortable-list',
   'spark', 'state-mark', 'stepper', 'timeline', 'timeline-cards', 'table', 'toast', 'tool-pane', 'tooltip',
   'Settings', 'ModalDialog', 'DialogForm', 'ApprovalDialog', 'ConfirmDialog', 'Lightbox', 'ImageAttachmentStrip', 'Menu',
-  'Popover', 'ChannelMessage', 'AgentCard', 'CodeBlock', 'CopyButton', 'DockPanel', 'DocumentTabStrip', 'TerminalShellTabs', 'WorkToolTabBar', 'PublicationCard', 'ActionError', 'FindBar', 'Change', 'ChangeDiff', 'FileChangeChip', 'RefusedAction',
+  'Popover', 'ChannelMessage', 'AgentCard', 'CodeBlock', 'CopyButton', 'DockPanel', 'DocumentTabStrip', 'TerminalShellTabs', 'WorkToolTabBar', 'PublicationCard', 'ActionError', 'FaultBoundary', 'FindBar', 'Change', 'ChangeDiff', 'FileChangeChip', 'RefusedAction',
   'InspectorPanel', 'ConversationEmptyState', 'TurnWork', 'Notices', 'Checklist', 'QrCode', 'FlowExample', 'FlowDrawing', 'FlowGraph', 'FlowCanvas', 'FlowStepRow', 'DesktopFlow', 'AgentFlow',
   'LeadWorking', 'LeadAvatar', 'ConversationShell', 'lead-contract', 'LeadPlanFlow', 'LeadAskOptions', 'LeadWorkCards', 'LeadAgentPicker', 'heat-grid', 'PlanCard', 'SidebarMenuState', 'CommandPalette',
   'SettingsRowMenu', 'HeaderStatusGroup', 'SelectionAction',
@@ -246,6 +248,7 @@ const VARIANTS: Readonly<Record<string, readonly CatalogVariant[]>> = {
   'empty-state': ['panel', 'inline', 'row'],
   field: ['default'],
   'group-label': ['default'],
+  'name-truncate': ['default'],
   'hover-card': ['default'],
   'icon-tile': ['default', 'bare'],
   input: ['default', 'quiet', 'bare', 'filled', 'chrome', 'code'],
@@ -302,6 +305,7 @@ const VARIANTS: Readonly<Record<string, readonly CatalogVariant[]>> = {
   WorkToolTabBar: ['default'],
   PublicationCard: ['default'],
   ActionError: ['default'],
+  FaultBoundary: ['default'],
   FindBar: ['default'],
   Change: ['default'],
   ChangeDiff: ['default'],
@@ -402,6 +406,7 @@ const STATES: Readonly<Record<string, readonly CatalogState[]>> = {
   'empty-state': ['empty', 'loading', 'error'],
   field: ['default', 'focus-visible', 'disabled', 'error'],
   'group-label': ['default'],
+  'name-truncate': ['default', 'long-title'],
   'hover-card': ['closed', 'open'],
   'icon-tile': ['default', 'hover', 'selected'],
   input: ['default', 'focus-visible', 'disabled', 'error'],
@@ -457,6 +462,7 @@ const STATES: Readonly<Record<string, readonly CatalogState[]>> = {
   CopyButton: ['default'],
   PublicationCard: ['default', 'open', 'draft', 'merged', 'closed', 'passed', 'failed', 'running', 'skipped', 'timed out'],
   ActionError: ['error'],
+  FaultBoundary: ['error'],
   FindBar: ['default', 'empty'],
   Change: ['default', 'selected', 'warning', 'error'],
   ChangeDiff: ['default'],
@@ -591,6 +597,7 @@ const PATTERN_CONSUMER: Readonly<Record<string, string>> = {
   WorkToolTabBar: 'packages/ui/src/panels/WorkTools.tsx',
   PublicationCard: 'packages/ui/src/components/Publication.tsx',
   ActionError: 'packages/ui/src/components/BranchSwitcher.tsx',
+  FaultBoundary: 'packages/ui/src/panels/views.tsx',
   FindBar: 'packages/ui/src/components/ConversationFind.tsx',
   Change: 'packages/ui/src/components/GitPane.tsx',
   ChangeDiff: 'packages/ui/src/design/web.ts',
@@ -693,6 +700,7 @@ const PATTERN_EXAMPLE_CONSUMER: Readonly<Record<string, string>> = {
   CopyButton: 'packages/ui/src/design/explorer/boards.tsx',
   PublicationCard: 'packages/ui/src/design/explorer/boards.tsx',
   ActionError: 'packages/ui/src/design/explorer/boards.tsx',
+  FaultBoundary: 'packages/ui/src/design/explorer/boards.tsx',
   FindBar: 'packages/ui/src/design/explorer/boards-compositions.tsx',
   Change: 'packages/ui/src/design/explorer/boards.tsx',
   ChangeDiff: 'packages/ui/src/design/explorer/boards.tsx',
@@ -764,6 +772,7 @@ const UI_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'menu-row': ['MenuListboxOption', 'MenuPresentation', 'MenuRowContent'],
   'native-select': ['NativeSelect'],
   'popover': ['Popover', 'PopoverPopup', 'PopoverPortal', 'PopoverPositioner', 'PopoverTrigger'],
+  'name-truncate': ['NameTruncate'],
   'progress': ['Progress', 'ProgressMark', 'ProgressStack'],
   'radio-group': ['RadioGroup', 'RadioGroupItem'],
   'resize-handle': ['ResizeHandle'],
@@ -815,6 +824,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'LeadAvatar': ['LeadAvatar', 'LeadNameChoice', 'LeadIdentity', 'LeadLineNote', 'LeadSlot', 'LeadTurn', 'LeadGreeting'],
   'ConversationShell': ['ConversationShell', 'ConversationThread', 'ConversationDock', 'ConversationComposerFrame', 'TranscriptAssistantMessage', 'scrollThreadToEnd', 'threadFollowsEnd'],
   'ActionError': ['ActionError'],
+  'FaultBoundary': ['FaultBoundary', 'faultRootOptions'],
   'FindBar': ['FindBar'],
   'AgentCard': ['AgentCard', 'CardBand', 'CardCrest', 'CardCrestBody', 'CardShell', 'MemberName'],
   'AgentCatalogue': ['AgentCatalogue', 'AgentCatalogueCard', 'AgentCatalogueSources'],
@@ -863,7 +873,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'Lightbox': ['Lightbox'],
   'MainDestination': ['DestinationBody', 'MainDestination'],
   'Menu': ['ContextMenu', 'IssueMark', 'Menu', 'MenuAccountGroup', 'MenuAccountRow', 'MenuGroup', 'MenuItem', 'MenuLabel', 'MenuNote', 'MenuSeparator', 'MenuToggle', 'Submenu', 'useContextMenu', 'useMenuClose'],
-  'ModalDialog': ['Dialog', 'DialogBody', 'DialogFooter', 'DialogHead', 'modalSurfaceClass'],
+  'ModalDialog': ['Dialog', 'DialogBody', 'DialogBoundary', 'DialogFooter', 'DialogHead', 'modalSurfaceClass'],
   'Notices': ['ComposerNotice', 'ComposerNoticeStack', 'ComposerTail', 'DecisionNotice', 'InboxPanel', 'NoticeCard', 'NoticeStrip', 'showToast'],
   'Page': ['Page', 'PageColumns', 'PageStack'],
   'PageControls': ['PageControls', 'PageExplanation', 'PreservedText', 'ShortcutKeys'],
@@ -896,6 +906,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
 }
 
 const PATTERN_SYMBOL_AXES: Readonly<Record<string, CatalogSymbolAxes>> = {
+  'FaultBoundary': { 'FaultBoundary': { 'size': ['item', 'area', 'window'] } },
   'LeadAvatar': { 'LeadAvatar': { 'size': ['navigation', 'turn', 'header', 'popover', 'picker'] } },
   'FlowCards': { 'FlowCardGrid': { 'size': ['compact', 'large'] } },
   'Menu': { 'MenuLabel': { 'size': ['default', 'compact'] } },
@@ -930,6 +941,42 @@ export const CATALOG_EXPORT_EXEMPTIONS = [
   {
     export: 'packages/ui/src/design/ui/popup-state.ts#useMenusOpen',
     reason: 'useMenusOpen subscribes to popup state without rendering; the registered InfoCard uses it to suppress previews while a menu is open.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/answer-press.ts#useAnswerPress',
+    reason: 'useAnswerPress judges presses without rendering; the registered ApprovalDialog, DecisionCard and Notices draw the answers it holds.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/answer-press.ts#hasStood',
+    reason: 'hasStood answers how long a card has said what it says without rendering; the registered ApprovalDialog draws that card.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#TYPING',
+    reason: 'TYPING names the fields a person types into without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#backToWords',
+    reason: 'backToWords gives typed words back to their box without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#holdDigit',
+    reason: 'holdDigit waits to see whether a word follows a digit without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#startsWithDigit',
+    reason: 'startsWithDigit tells a digit no sentence was going on before without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#unsent',
+    reason: 'unsent tells whether a message to the chat of a card is begun without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#mayAnswer',
+    reason: 'mayAnswer tells an answer from a typed word without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#types',
+    reason: 'types tells a key that writes from one that does not without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
   },
 ] as const satisfies readonly { readonly export: string; readonly reason: string }[]
 
@@ -1006,6 +1053,7 @@ export const CANONICAL_UI_MODULES = [
   ['message', 'message', 'Chat message part: row, alignment, content and footer'],
   ['native-select', 'control', 'Native finite-choice select'],
   ['popover', 'propagation', 'Base UI anchored popup parts'],
+  ['name-truncate', 'left-column', 'One line of a name, cut between its words, that keeps the part telling it from its neighbours'],
   ['progress', 'readings', 'Progress and usage meter'],
   ['radio-group', 'control', 'Single-choice radio behavior'],
   ['resize-handle', 'panels', 'Keyboard-accessible resize seam'],
@@ -1081,6 +1129,7 @@ export const CANONICAL_PATTERN_MODULES = [
   ['WorkToolTabBar', 'panels', 'Open, switch and close tools in the work pane'],
   ['PublicationCard', 'conversation', 'Published plan and artifact card'],
   ['ActionError', 'notices', 'Failure and reason for an action just taken'],
+  ['FaultBoundary', 'notices', 'One part that could not be drawn, held to its own place'],
   ['FindBar', 'tool-pane', 'Query, count and the way between matches'],
   ['Change', 'git', 'File state, change counts and patch anatomy'],
   ['ChangeDiff', 'git', 'One file’s patch, read-only, with added and removed lines named'],

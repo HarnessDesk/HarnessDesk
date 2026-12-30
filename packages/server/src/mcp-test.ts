@@ -9,6 +9,7 @@ import { canonicalMcp, findMcpDeclaration, type McpDialect, type McpServerSpec }
 import type { McpTestFailure, McpTestResult, McpTestTarget } from '@harnessdesk/protocol'
 
 import { checkEnvironment } from './evidence/run.js'
+import { endTree, type EndTreeOptions } from './installs/launch.js'
 
 /**
  * Test connection: the one place HarnessDesk starts an MCP server itself.
@@ -22,7 +23,7 @@ import { checkEnvironment } from './evidence/run.js'
  *
  * Deliberately not the attachments gateway's transport: that one serves a
  * standing tool call and has other bounds. This one is a probe, and every
- * bound here is about the probe — one deadline, one process group, a stderr
+ * bound here is about the probe — one deadline, one process tree, a stderr
  * tail, no secret in anything it answers.
  */
 
@@ -431,6 +432,7 @@ const runStdio = async (
   track: ((child: ChildProcess) => () => void) | undefined,
   mask: (text: string) => string,
   stderrLimit: number,
+  tree: EndTreeOptions | undefined,
 ): Promise<Handshake & { tools: number }> => {
   const command = spec.command
   if (!command) throw new TestFailure('notFound', 'This declaration names no command.')
@@ -539,24 +541,41 @@ const runStdio = async (
     write({ jsonrpc: '2.0', method, params })
   }
 
+  let said: TestFailure | null = null
   try {
     return await converse(request, notify, phase, mask)
+  } catch (error) {
+    if (error instanceof TestFailure) said = error
+    throw error
   } finally {
     deadline.removeEventListener('abort', onDeadline)
     // Late replies and a late exit change nothing now.
     failure ??= new TestFailure('protocol', 'The test is over.')
     child.stdout.removeAllListeners('data')
-    child.stdin.destroy()
+    const windows = (tree?.platform ?? process.platform) === 'win32'
+    if (!windows) child.stdin.destroy()
     // No pid: it never started, and there is nothing to stop.
     if (child.pid !== undefined) {
-      groupKill(child, 'SIGTERM')
-      await Promise.race([exited(child), new Promise((resolve) => setTimeout(resolve, KILL_GRACE_MS))])
-      // Always, not only when the leader lingers: a grandchild that shrugged
-      // off SIGTERM is still in the group after its parent has gone. An empty
-      // group is left alone: its id may belong to someone else by now.
-      if (!groupGone(child)) groupKill(child, 'SIGKILL')
+      if (windows) {
+        // Windows walks the tree by parent PID. Keep stdin open until the
+        // tree killer has run: EOF can make the server exit just like a kill.
+        let ended = false
+        if (child.exitCode === null && child.signalCode === null) {
+          ended = await endTree(child.pid, tree).catch(() => false)
+          if (!ended) child.kill('SIGKILL')
+        }
+        // A server that went by itself, or whose tree could not be ended, leaves what it
+        // started out of reach. The answer says so rather than promising it is gone.
+        if (!ended && said) said.message = `${said.message.trimEnd().replace(/(?<![.!?])$/, '.')} Programs it started may still be running.`
+      } else {
+        groupKill(child, 'SIGTERM')
+        await Promise.race([exited(child), new Promise((resolve) => setTimeout(resolve, KILL_GRACE_MS))])
+        // A grandchild that shrugged off SIGTERM can outlive the group leader.
+        if (!groupGone(child)) groupKill(child, 'SIGKILL')
+      }
       await Promise.race([exited(child), new Promise((resolve) => setTimeout(resolve, 1_000))])
     }
+    if (windows) child.stdin.destroy()
     untrack?.()
   }
 }
@@ -855,6 +874,8 @@ export interface McpTestRunOptions {
   readonly fetch?: typeof fetch
   /** Ends the test early, as its deadline would. */
   readonly signal?: AbortSignal
+  /** Platform and process-tree runner for the stdio cleanup. */
+  readonly tree?: EndTreeOptions
   /** Told of the server process once it is started; what it returns is called once the process is stopped. */
   readonly track?: (child: ChildProcess) => () => void
 }
@@ -875,7 +896,7 @@ export const runMcpTest = async (spec: McpServerSpec, options: McpTestRunOptions
   try {
     const result =
       spec.transport === 'stdio'
-        ? await runStdio(spec, options.cwd, mcpTestEnvironment(spec, options.baseEnv), deadline, stderr, options.track, mask, stderrLimit)
+        ? await runStdio(spec, options.cwd, mcpTestEnvironment(spec, options.baseEnv), deadline, stderr, options.track, mask, stderrLimit, options.tree)
         : spec.transport === 'http'
           ? await runHttp(spec, deadline, mask, fetcher)
           : await runSse(spec, deadline, mask, fetcher)
@@ -921,19 +942,21 @@ const describeNetwork = (error: unknown): string => {
  * started stopped when the desk stops.
  */
 export class McpConnectionTests {
-  readonly #running = new Set<string>()
-  /** The server processes of tests in flight, each in its own group. */
+  readonly #running = new Map<string, { readonly transport: McpServerSpec['transport']; readonly result: Promise<McpTestResult> }>()
+  /** The server processes of tests in flight, for immediate POSIX group kills on quit. */
   readonly #children = new Set<ChildProcess>()
   readonly #stop = new AbortController()
   #disposed = false
   readonly #home: string
   readonly #timeoutMs: number | undefined
   readonly #baseEnv: NodeJS.ProcessEnv | undefined
+  readonly #tree: EndTreeOptions | undefined
 
-  constructor(options: { readonly home?: string; readonly timeoutMs?: number; readonly baseEnv?: NodeJS.ProcessEnv } = {}) {
+  constructor(options: { readonly home?: string; readonly timeoutMs?: number; readonly baseEnv?: NodeJS.ProcessEnv; readonly tree?: EndTreeOptions } = {}) {
     this.#home = options.home ?? homedir()
     this.#timeoutMs = options.timeoutMs
     this.#baseEnv = options.baseEnv
+    this.#tree = options.tree
   }
 
   async test(params: { readonly name: string; readonly path: string; readonly cwd?: string; readonly confirmed?: string }): Promise<McpTestResult> {
@@ -976,20 +999,22 @@ export class McpConnectionTests {
         ms: 0,
       }
     }
-    this.#running.add(key)
+    const result = runMcpTest(resolved.spec, {
+      cwd,
+      secrets: resolved.secrets,
+      declaration: found.spec,
+      signal: this.#stop.signal,
+      track: (child) => {
+        this.#children.add(child)
+        return () => this.#children.delete(child)
+      },
+      tree: this.#tree,
+      ...(this.#timeoutMs !== undefined ? { timeoutMs: this.#timeoutMs } : {}),
+      ...(this.#baseEnv !== undefined ? { baseEnv: this.#baseEnv } : {}),
+    })
+    this.#running.set(key, { transport: resolved.spec.transport, result })
     try {
-      return await runMcpTest(resolved.spec, {
-        cwd,
-        secrets: resolved.secrets,
-        declaration: found.spec,
-        signal: this.#stop.signal,
-        track: (child) => {
-          this.#children.add(child)
-          return () => this.#children.delete(child)
-        },
-        ...(this.#timeoutMs !== undefined ? { timeoutMs: this.#timeoutMs } : {}),
-        ...(this.#baseEnv !== undefined ? { baseEnv: this.#baseEnv } : {}),
-      })
+      return await result
     } finally {
       this.#running.delete(key)
     }
@@ -1000,8 +1025,15 @@ export class McpConnectionTests {
    * whole group now, not after its grace period, and no test starts again.
    * Requests in flight end as the deadline would end them.
    */
-  dispose(): void {
+  async dispose(): Promise<void> {
     this.#disposed = true
+    if ((this.#tree?.platform ?? process.platform) === 'win32') {
+      // Let cancellation enter stdio's one tree cleanup with the parent
+      // still alive. This also covers tests already waiting for a tree kill.
+      this.#stop.abort()
+      await Promise.allSettled([...this.#running.values()].filter((test) => test.transport === 'stdio').map((test) => test.result))
+      return
+    }
     for (const child of this.#children) groupKill(child, 'SIGKILL')
     this.#children.clear()
     this.#stop.abort()

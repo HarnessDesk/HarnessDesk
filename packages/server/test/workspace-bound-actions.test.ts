@@ -114,7 +114,9 @@ for (const worktree of [false, true]) test(`a cached gone ${worktree ? 'worktree
   await host.call('session/index', {})
   const row = await until(() => recovered ?? null, 'the sidebar to restore the saved folder without opening it')
   assert.deepEqual(row.repo, { root: project, worktree })
-  if (tree) assert.deepEqual(row.worktree, { path: cwd, branch: tree.branch, state: 'present' })
+  // Whether its work is done is measured on its own time, before this row or after it.
+  const { done: _, ...worktreeNow } = row.worktree ?? {}
+  if (tree) assert.deepEqual(worktreeNow, { path: cwd, branch: tree.branch, state: 'present' })
   await reopenAndSend(host, runtime, id, cwd)
 })
 

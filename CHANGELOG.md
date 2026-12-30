@@ -5,6 +5,83 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## 0.8.0-beta.8 — 2026-12-30
+
+This beta keeps more of your work and says more plainly what is going on, on the Mac, in the browser and on the phone. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.
+
+**What an agent asks you**
+
+- **Words you are typing no longer answer a request.** They stay in, or go back to, the message box. On every request 1 is no and 2 is yes, this once; answers that last have no number key. Escape no longer answers a request or ends the turn.
+- **A request on a phone or in a browser says all that Allow will do:** the file it reads, the address it opens, both names of a moved file, the folder a command runs in, and which folders an agent may read or write and for how long. When something is missing or can't be shown, the card says so and you allow it on the computer. **Decline** works from anywhere.
+- **A change you declined no longer counts as made.** The chat's list of changed files leaves it out, and its step says that it was declined.
+- **A request to use a connected tool shows what the tool is given,** such as the title and text of an issue it is to save. What doesn't fit opens on the computer.
+- **Changes on a phone or in a browser show each line of code exactly as it is in the file.** Code that only looks up a token stays readable. Where a key or a folder of your computer is left out, the line says so, and an edit with a hidden part is allowed on the computer.
+- **An edit inside the project is no longer marked High risk** only because the agent asked for it as a permission. Files that run later, such as `package.json` or CI settings, keep the mark.
+- **What you answered stays in the conversation,** where it was asked. Codes, logins and card numbers you typed are not kept.
+
+**Nothing lost when HarnessDesk closes**
+
+- **Words you had not sent are in the message box again after a quit or a crash,** for up to 30 days, also in New session and New Team. After a crash the last second or two of typing can be missing. Pasted pictures are not kept.
+- **Replies you typed while an agent worked are kept when HarnessDesk closes.** They wait above the message box and go when you press **Send now** or **Continue**.
+- **A message set with Send later is still there after a quit, an update or a crash,** and goes at its time. If the app was closed at that time, it waits for you instead of going late.
+- **After a restart a conversation never comes back with wider permissions than you left it with.** If that can't be told, your next message waits and says which one it was on.
+- **A chat says when its agent did not take back its model or effort after a restart.** Your next message waits once, so nothing runs on another model unnoticed.
+- **An answer that Quit or Stop cut off still says so after a restart,** and still offers **Continue**.
+- **An answer that was on the screen is kept when HarnessDesk closes unexpectedly,** up to its last save a few seconds before. A chat whose agent closed by itself says that, not "Stopped", and Dex no longer reads such work as finished.
+- **The window opens again where you left it,** at the size and place it had.
+- **Work that goes on after its turn is no longer ended by a refresh.** A dev server, a test run or a sub-agent keeps running when HarnessDesk refreshes its agent or lets a quiet chat rest. Changing effort or output style while Claude works no longer stops it either. Quit and **Restart to Update** ask first and name what stops for good.
+- **Stop also ends sub-agents that go on after a reply,** from the phone, the browser and Dex as in the window. It is for the turn you saw, never for the next one.
+
+**Git and worktrees**
+
+- **Drop, Apply and "Apply and drop" act on the stash you see,** even when an agent has stashed something since.
+- **"Commit and merge" does both from the notice.** It names the files and the branch, and stops when either has changed since.
+- **"Bring it back" says what is in the way,** with the files, before the worktree goes, and takes only what you were shown. Switching away from commits that are on no branch asks for a branch name first.
+- **A project whose folder is another one now says so.** After a disk was replaced or a folder was copied back, it reads **Folder changed**, and **Open again** puts it right. The first message after it can wait up to a minute while the agent ends its earlier session, and says so.
+- **Removing a worktree says what goes with it.** It counts every commit that is on no branch, names staged files and a submodule's own commits, and asks again when something is added. **Prune** keeps a record that still holds such work.
+- **A copy of a chat starts in the project's main folder,** never in another chat's worktree.
+- **A conversation comes back even when its worktree's folder is gone.** The worktree is made again from its branch. When that can't be done, the conversation opens in the main checkout and says why.
+- **A file that Git has only in part no longer blocks a worktree,** and a slow new worktree says what it waits for.
+
+**Teams**
+
+- **A Team that stands still says why** on your phone and in the browser, in the same words as the app, and can be stopped or run again from there.
+- **A Team's card is no longer finished without commits** that Git cannot read or that a rebase left out: the Team stops and says so first.
+- **A branch a Team works on is not renamed under it.** A card whose worktree is on another branch gives the command that puts it right, and then goes on.
+- **Wrapping a Team cleans up after it.** Branches HarnessDesk made for it go once their work is merged, and the review says what stays and why.
+
+**Dex**
+
+- **Dex goes on when a project's folder is gone,** and answers your newest message first.
+- **Write to Dex while it works.** Your messages wait in a list you can change, and go one by one as it finishes. If Dex asks you something, they wait until you answer or press **Continue**. On the phone and in the browser this is as before.
+- **Dex says why it was refused,** and when its own project folder needs opening.
+- **An answer to Dex that is sent twice counts once.** After a dropped connection it no longer says that the question was already answered.
+- **Dex goes on after you change what runs it,** also when a saved key can't be read.
+
+**On the phone and in the browser**
+
+- **Change a chat's model and effort from the phone or a paired browser.** A new model never leaves the agent asking less than before. On the iPhone this comes with a later version of the app.
+- **Picking another agent for a new session shows its models, effort and permissions,** or says why it cannot start.
+- **Long answers and your own long messages show whole,** up to 32,000 characters.
+- **Links and file names in an answer can be read there.** Keys, addresses that let somebody in and folders outside the project stay hidden, and each hidden part is marked. So does a value that is named as a sign-in code, however short; a code an agent tells you in a sentence is shown.
+- **A phone's Sessions list no longer fills with chats whose folder is gone,** and a phone that drops off while you pair it can come back with the same code for two minutes.
+- **When a macOS prompt or System Settings covers the app you use from your phone, the phone says so** instead of asking you to tap somewhere else. An app you had hidden with ⌘H opens again.
+
+**The sidebar**
+
+- **A chat or Team that waits for you is in sight whatever its project,** also when the open project fills the list.
+- **A project you add with Open Folder stays until you remove it.** Folders that are gone are counted together and can be forgotten. Two clones of one repository are one project from the start.
+- **A question says that it waits for your answer,** not your approval, and the bell shows how many things need you.
+- **Removing a project says when its Approvals choice goes too.**
+
+**Also**
+
+- **A chat without a name gets a short one** instead of its whole first sentence. The agent is asked once, with the first message and the start of its answer. **Name chats automatically** in Settings › General turns it off. A name you gave is never replaced.
+- **A refused change of agent names the setting in the way,** and which one to choose.
+- **Search finds an old conversation by its name,** on every page of the list and of every agent, also one of a Team that is gone. It finds HarnessDesk's own conversations only: a chat you had in Codex or Claude Code itself comes in through Settings › Conversations › Imported.
+- **Remove project works again after a chat changed agents.**
+- **A test run no longer buries the answer under its refused pushes.** Hundreds of **Not pushed** lines fold to one.
+
 ## 0.8.0-beta.7 — 2026-12-27
 
 This beta is repairs. We used HarnessDesk to work on HarnessDesk, from the Mac, a browser and a phone, with up to ten conversations at once, and fixed what got in the way. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.

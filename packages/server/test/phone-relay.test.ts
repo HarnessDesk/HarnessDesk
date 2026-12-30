@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { CloseCode, decodePairingOffer } from '@harnessdesk/contract'
+import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { RelaySim } from '@harnessdesk/phone-link/relay-sim'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import type { HarnessDeskAccountStatus, PhoneLinkState, WireNotification } from '@harnessdesk/protocol'
@@ -18,6 +19,8 @@ const DESK = 'desk-'.padEnd(22, 'x')
 class FakeAccount implements PhoneRelayAccount {
   snapshot: HarnessDeskAccountStatus = { status: 'signedOut', desk: { name: 'Studio Mac', reachable: false }, phones: [] }
   offline = false
+  /** The account answers with a desk session that carries no relay token. */
+  noRelay = false
   readonly unlinked: string[] = []
   readonly #listeners = new Set<(status: HarnessDeskAccountStatus) => void>()
   constructor(private readonly relay: RelaySim) {}
@@ -31,6 +34,7 @@ class FakeAccount implements PhoneRelayAccount {
   onChange(listener: (status: HarnessDeskAccountStatus) => void) { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
   async relayAccess() {
     if (this.offline) throw new Error('offline')
+    if (this.noRelay) throw new RelayUnavailableError('The account did not name a relay this desk can use.')
     return { url: this.relay.url, deskId: DESK, token: 'desk-token', prove: async () => 'proof' }
   }
   async createPhoneInvite() {
@@ -114,6 +118,24 @@ test('the relay runs only while the desk is signed in and reachable, and the pai
   await relayIs('off')
   account.emit({ status: 'signedOut' })
   assert.equal(phone.state().relay, 'off')
+})
+
+test('an account that offers no relay is not shown as switched off, and is asked again only when Reachable is turned off and on', async () => {
+  const phone = await start()
+  account.noRelay = true
+  account.reachable(true)
+  await until(() => phone.state().relay !== 'connecting', 'the link to stop trying')
+  assert.equal(phone.state().relay, 'unavailable')
+  assert.equal((await phone.pairing()).away, false, 'a phone away could not reach this desk')
+  // The account offers it again. A status that changes neither the sign-in nor the switch starts nothing.
+  account.noRelay = false
+  account.reachable(true)
+  await settle()
+  assert.equal(phone.state().relay, 'unavailable')
+  account.reachable(false)
+  await relayIs('off')
+  account.reachable(true)
+  await relayIs('connected')
 })
 
 test('a phone paired through the relay shows as connected through the account', async () => {
@@ -206,7 +228,7 @@ test('a phone removed at the desk while it is on the relay hears it from the des
   assert.deepEqual(phone.state().refusals, [], 'the desk removing a phone is not a sign-in it refused')
 })
 
-test('a removal whose account unlink cannot be saved fails as a whole, and the phone stays', async () => {
+test('a phone is removed although the list of removals cannot be saved, and its link goes from the account', async () => {
   const phone = await start()
   account.reachable(true)
   await relayIs('connected')
@@ -221,10 +243,25 @@ test('a removal whose account unlink cannot be saved fails as a whole, and the p
   const outbox = join(home, 'phone-link', 'relay-unlinks.json')
   await mkdir(outbox)
   await writeFile(join(outbox, 'keep'), '')
-  await assert.rejects(phone.revoke(sim.id))
-  assert.deepEqual(phone.state().devices.map(device => device.id), [sim.id])
-  assert.deepEqual(account.unlinked, [])
-  await rm(outbox, { recursive: true })
+  await phone.revoke(sim.id)
+  assert.equal((await sim.closedWith()).code, CloseCode.REVOKED)
+  assert.deepEqual(phone.state().devices, [])
+  await until(() => account.unlinked.length === 1, 'the unlink')
+  assert.equal(await readFile(join(outbox, 'keep'), 'utf8'), '', 'what is in the way is left alone')
+})
+
+test('the account is asked to unlink a removed phone before the list of removals is saved', async () => {
+  const phone = await start()
+  account.reachable(true)
+  await relayIs('connected')
+  const code = await phone.pairing()
+  const sim = await PhoneSim.fromCode(code.url)
+  await sim.connect(`${relay.url}/v1/phone/${DESK}`, sim.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(sim)}` })
+  await sim.enroll(sim.offer!.enroll)
+  await until(() => phone.state().pending.length > 0, 'the phone to ask')
+  phone.allow(phone.state().pending[0]!.id)
+  await sim.next(m => m.t === 'enroll.ok')
+  const outbox = join(home, 'phone-link', 'relay-unlinks.json')
   const originalWrite = fs.writeFile
   let release!: () => void, writeStarted = false
   const gate = new Promise<void>(resolve => { release = resolve })

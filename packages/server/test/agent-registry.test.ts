@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -205,6 +207,39 @@ test('a corrupt registry is never overwritten by a write', async (t) => {
     '{ agents: [ this was hand-edited',
     'the broken file is left for the user to fix, not clobbered',
   )
+})
+
+test('saved agents survive when the registry cannot be read', async (t) => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'agents.json')
+  const saved = { id: 'saved', name: 'Saved', command: 'fake-agent' }
+  const added = { id: 'added', name: 'Added', command: 'fake-agent' }
+  const original = JSON.stringify({ agents: [saved] }) + '\n'
+  await writeFile(file, original)
+
+  const realRead = fs.readFileSync
+  const read = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof realRead>) => {
+    if (args[0] === file) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+    return realRead(...args)
+  })
+  syncBuiltinESMExports()
+  const store = new AgentRegistryStore(file)
+  const failures: unknown[] = []
+  try {
+    assert.deepEqual(store.configs(), [])
+    for (const write of [() => store.add(added), () => store.patch(saved.id, { name: 'Renamed' }), () => store.remove(saved.id)]) {
+      try { write() } catch (error) { failures.push(error) }
+    }
+  } finally {
+    read.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(await readFile(file, 'utf8'), original)
+  assert.deepEqual(failures.map(error => (error as Error).message), Array(3).fill(`HarnessDesk could not read ${file}. Give your user access to it, then try again.`))
+  assert.deepEqual(store.configs(), [saved])
+  store.add(added)
+  assert.deepEqual(new AgentRegistryStore(file).entries(), [saved, added])
 })
 
 test('slugOf turns a display name into a usable id', () => {
@@ -545,6 +580,31 @@ test('acp/remove unregisters the runtime and the row, and refuses what it does n
     host.call('acp/remove', { runtime: 'builtin' as RuntimeId }),
     /nothing to unregister/,
   )
+})
+
+test('removal and update name the unreadable registry without stopping the registered agent', async (t) => {
+  const { host, stateDir } = await hostWith(t)
+  const { runtime } = await host.call('acp/register', { custom: { name: 'Saved', command: 'my-agent' } })
+  const file = join(stateDir, 'agents.json')
+  const original = await readFile(file, 'utf8')
+  const realRead = fs.readFileSync
+  const read = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof realRead>) => {
+    if (args[0] === file) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+    return realRead(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const message = { message: `HarnessDesk could not read ${file}. Give your user access to it, then try again.` }
+    await assert.rejects(host.call('acp/remove', { runtime }), message)
+    await assert.rejects(host.call('acp/update', { runtime }), message)
+    assert.ok(host.hasRuntime(runtime))
+    assert.equal(await readFile(file, 'utf8'), original)
+  } finally {
+    read.mock.restore()
+    syncBuiltinESMExports()
+  }
+  await host.call('acp/remove', { runtime })
+  assert.equal(host.hasRuntime(runtime), false)
 })
 
 test('saved conversations stay readable after their runtime is removed', async t => {

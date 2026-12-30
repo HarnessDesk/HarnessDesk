@@ -588,7 +588,7 @@ test('a file that is not JSON is moved aside and the record starts fresh; one th
   await writeFile(r.file, '{not json')
   const broken = r.reopen()
   assert.equal((await broken.read(desktop, { active: true })).digest, null, 'presence works again at once')
-  assert.ok((await readdir(join(r.home, 'lead'))).some(name => name.startsWith('presence.json.corrupt-')), 'the bad file is kept beside it')
+  assert.ok((await readdir(join(r.home, 'lead'))).some(name => name.startsWith('presence.json.damaged-')), 'the bad file is kept beside it')
   assert.equal(JSON.parse(await readFile(r.file, 'utf8')).version, 1)
 
   await chmod(r.file, 0)

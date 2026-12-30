@@ -8,10 +8,9 @@ import { plainCipher, unavailableCipher, type CredentialCipher } from './credent
 /**
  * Encrypted storage for a background host, which has no keychain to ask.
  *
- * The key comes from a passphrase the person types at `harnessdesk-host start --unlock`. It is derived in the command
- * they ran, handed to the host over the private channel between the two processes, and held in memory only: never in
- * an argument, an environment variable (agents inherit those) or a file. What is on disk is a salt and a check value,
- * so a wrong passphrase is refused before anything is read with it.
+ * The command passes the typed passphrase to the host over their private channel. The host derives the key while
+ * it owns the home. Both stay in memory. A salt and a check value on disk let the host reject a wrong passphrase
+ * before reading encrypted storage.
  *
  * A host started without the passphrase is locked, not weaker: nothing is written in the clear, nothing sealed is
  * replaced, and everything that needs encrypted storage says what to do. docs/machines.md, "Encrypted storage".
@@ -72,18 +71,24 @@ export const hasHostKey = async (home: string): Promise<boolean> => await readRe
  * The key for this home. The first passphrase given becomes the home's own; after that only the same one opens it.
  * Nothing on disk changes on a wrong one.
  */
-export const openHostKey = async (home: string, passphrase: string): Promise<Buffer> => {
+export const openHostKey = async (home: string, passphrase: string, signal?: AbortSignal): Promise<Buffer> => {
+  signal?.throwIfAborted()
   let record = await readRecord(home)
   if (!record) {
     if ([...passphrase].length < PASSPHRASE_MIN) throw new Error(`Use a passphrase of at least ${PASSPHRASE_MIN} characters.`)
     if (passphrase.length > PASSPHRASE_MAX) throw new Error(`Use a passphrase of at most ${PASSPHRASE_MAX} characters.`)
     const salt = randomBytes(SALT_BYTES)
     const made = await derive(passphrase, salt)
+    signal?.throwIfAborted()
     const file = join(home, HOST_KEY_FILE)
     const pending = `${file}.${process.pid}.tmp`
     await writeFile(pending, JSON.stringify({ version: 1, salt: salt.toString('hex'), check: made.check.toString('hex') }) + '\n', { mode: 0o600, flag: 'wx' })
     // Linked, never renamed over: a second command that set one first keeps it, and this passphrase is checked against it.
-    try { await link(pending, file); return made.key }
+    try {
+      signal?.throwIfAborted()
+      await link(pending, file)
+      return made.key
+    }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
     finally { await rm(pending, { force: true }) }
     record = await readRecord(home)

@@ -242,6 +242,27 @@ it('leaves a deleted conversation folder to the inline resume refusal', async ()
   expect(store.getSnapshot().notices).toEqual([])
 })
 
+it('Open again from a conversation stays on it, whatever its folder’s saved panes hold', async () => {
+  open = () => { throw new Error('The project folder changed.') }
+  await store.openSession(sessionId('chosen'), { runtime: AGENT })
+  const chosen = sessionKey(AGENT, 'chosen')
+  expect(store.getSnapshot().workspace?.path).toBe(OLD.path)
+  expect(store.getSnapshot().activeSessionKey).toBe(chosen)
+  open = path => ({ ...TREE, path })
+  const shown = new Set<string | null>()
+  store.subscribe(() => shown.add(store.getSnapshot().activeSessionKey))
+  expect(await store.openWorkspace(TREE.path, { chosen: true, staysOn: chosen })).toBe(true)
+  expect(calls('workspace/open').at(-1)![1]).toEqual({ path: TREE.path, chosen: true })
+  expect(store.getSnapshot().workspace?.path).toBe(TREE.path)
+  expect(store.getSnapshot().activeSessionKey).toBe(chosen)
+  await vi.waitFor(() => expect(shown).toEqual(new Set([chosen])))
+})
+
+it('Open again leaves the folder’s own panes as they are when another conversation is in front', async () => {
+  expect(await store.openWorkspace(TREE.path, { chosen: true, staysOn: sessionKey(AGENT, 'beside') })).toBe(true)
+  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, 'saved-in-target'))
+})
+
 it('still reports an explicit folder-open failure', async () => {
   open = () => { throw new Error('The folder is unavailable.') }
   expect(await store.openWorkspace(TREE.path)).toBe(false)
@@ -512,6 +533,32 @@ it('"New session" with no folder chosen opens the no-folder draft, not a picker'
   expect(store.getSnapshot().draftPlace).toBeNull()
 })
 
+it('lands in the project, not the worktree, when leaving Settings finds its conversation gone', async () => {
+  const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
+  open = path => path === project.path ? project : { ...TREE, path }
+  read = () => { throw new Error('No stored conversation.') }
+  const view = { kind: 'conversation' as const, session: sessionKey(AGENT, 'gone') }
+  // Settings, with nothing behind it but that conversation.
+  const navigation = { current: { kind: 'settings' as const, route: { kind: 'section' as const, section: 'general' as const } }, back: [destinationOf(view)], forward: [] }
+  Object.assign(store.getSnapshot(), { workspace: TREE, workspaces: [TREE, project], workbench: { ...store.getSnapshot().workbench, navigation } })
+  await store.leaveSettings()
+  await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(project.path))
+  expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
+})
+
+it('leaves Settings at the first press when the gone conversation’s project cannot be opened', async () => {
+  const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
+  open = () => { throw new Error('This project no longer exists.') }
+  read = () => { throw new Error('No stored conversation.') }
+  const view = { kind: 'conversation' as const, session: sessionKey(AGENT, 'gone') }
+  const navigation = { current: { kind: 'settings' as const, route: { kind: 'section' as const, section: 'general' as const } }, back: [destinationOf(view)], forward: [] }
+  Object.assign(store.getSnapshot(), { workspace: TREE, workspaces: [TREE, project], workbench: { ...store.getSnapshot().workbench, navigation } })
+  await store.leaveSettings()
+  expect(calls('workspace/open').map(([, params]) => params)).toEqual([{ path: project.path, expectedFolder: { path: project.path } }])
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+  expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
+})
+
 it('lands in the project, not the worktree, after archiving the conversation in front', async () => {
   const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
   open = path => path === project.path ? project : { ...TREE, path }
@@ -523,6 +570,28 @@ it('lands in the project, not the worktree, after archiving the conversation in 
   await store.archiveSession(sessionId('to-archive'), AGENT, 'To archive')
   await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(project.path))
   expect(store.getSnapshot().activeSessionKey).toBeNull()
+})
+
+it.each(['listed', 'a Team member'] as const)('leaves an archived conversation (%s) with its row, not once its worktree is gone, and only once', async kind => {
+  const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
+  open = path => path === project.path ? project : { ...TREE, path }
+  await store.openSession(sessionId('slow'), { runtime: AGENT })
+  const base = vi.mocked(store.transport.request).getMockImplementation()!
+  const answer = deferred<null>()
+  vi.mocked(store.transport.request).mockImplementation(((method: HostMethodName, params: never) =>
+    method === 'session/archive' ? answer.promise : base(method, params)) as never)
+  const archiving = store.archiveSession(sessionId('slow'), AGENT, 'Slow')
+  const row = { id: sessionId('slow'), runtime: AGENT, cwd: TREE.path, updatedAt: 1, createdAt: 1, status: { type: 'notLoaded' }, archived: true } as unknown as SessionSummary
+  const handlers = (store.transport as unknown as { handlers: { onNotification(value: unknown): void } }).handlers
+  handlers.onNotification({ method: 'session/indexChanged', params: kind === 'listed' ? { upserted: [row], removed: [] }
+    : { upserted: [], removed: [{ runtime: AGENT, id: row.id, archived: true }] } })
+  expect(store.getSnapshot().activeSessionKey).toBeNull()
+  await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(project.path))
+  // Opened again from Archive before the answer: that is where the person is now.
+  await store.openSession(sessionId('slow'), { runtime: AGENT })
+  answer.resolve(null)
+  await archiving
+  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, sessionId('slow')))
 })
 
 it('leaves the person where they went while the rest of a project was still being archived', async () => {

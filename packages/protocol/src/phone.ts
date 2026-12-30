@@ -21,9 +21,10 @@ export type PhoneRoute = 'nearby' | 'account'
 /**
  * The desk's socket to the account relay. `connecting` covers the first few failed tries, so a Mac waking up does not
  * flash a warning; `unreachable` is the warning. `replaced` (another copy of this desk took the room) and `refused`
- * (the account no longer lets this desk in) stop it until the person acts.
+ * (the account no longer lets this desk in) stop it until the person acts, and so does `unavailable` (the account
+ * offers this desk no relay). `off` is only a relay nothing has asked for: Mobile, the sign-in or Reachable is off.
  */
-export type PhoneRelayState = 'off' | 'connecting' | 'connected' | 'unreachable' | 'replaced' | 'refused'
+export type PhoneRelayState = 'off' | 'connecting' | 'connected' | 'unreachable' | 'replaced' | 'refused' | 'unavailable'
 
 /**
  * What a paired device is: a phone, a browser that only reads, or an assistant that reaches this computer through the
@@ -72,6 +73,12 @@ export interface PhonePendingView {
   readonly requestedAt: number
   /** The code it showed, by `PhonePairing.id`: which phone is behind which code. Absent from an older desk. */
   readonly code?: string
+  /**
+   * Set while the phone's link is down, when it cannot be allowed. `away`: the same phone may still come back with the
+   * same code. `full`: the same, but the desk has the most devices it allows by now, so it would be turned away. `gone`:
+   * it may not come back any more; the entry stays until it is answered no or a new code is made.
+   */
+  readonly left?: 'away' | 'full' | 'gone'
 }
 
 export interface PhoneLinkState {
@@ -85,7 +92,8 @@ export interface PhoneLinkState {
   readonly pending: readonly PhonePendingView[]
   /**
    * The latest pairing codes a phone has used, by `PhonePairing.id`, oldest first (at most eight). A code is used the
-   * moment a phone shows it, before "Allow this phone?" is asked, and stays used whatever the answer: it works once.
+   * moment a phone shows it, before "Allow this phone?" is asked, and stays used whatever the answer: it works once, for
+   * one phone, which may show it again only while it is still being asked about (`PhonePendingView.left`).
    */
   readonly usedCodes: readonly string[]
   /**
@@ -448,11 +456,15 @@ export interface PhoneWorkWorker {
   readonly cost: PhoneMoney
 }
 
-/** Display words from a Team member's pending request. The conversation holds the answer controls. */
+/** A preview of a Team member's pending request. The conversation holds the answer controls. */
 export interface PhoneTeamAsk {
   readonly member: string
   readonly title: string
   readonly detail?: string
+  /** The seat's conversation, "<agent>:<session>", as the answer calls take it. */
+  readonly session?: string
+  /** The request's conversation card ID, as `workspace/approval/decide` or `workspace/question/answer` takes it. */
+  readonly request?: string
 }
 
 export interface PhoneWorkTeam {
@@ -764,13 +776,22 @@ export interface PhoneWorkCapabilities {
   readonly chooseModel: boolean
   /** More than one agent is listed in `agents`, so a new session can start on another one. */
   readonly chooseAgent: boolean
+  /**
+   * The desk answers `workspace/agent/models`: what one agent offers, asked as the person picks it. Absent on a desk
+   * that only says what it knows already, and that takes permission picks for the default agent alone.
+   */
+  readonly agentModels?: boolean
   /** A session's permission controls can be changed (`workspace/session/option`), never to a risky choice. */
   readonly choosePermissions: boolean
+  /** A session's model and effort can be changed (`workspace/session/model`), where its thread says `model`. Absent on a desk that cannot. */
+  readonly changeModel?: boolean
   readonly attach: boolean
   readonly undo: boolean
   readonly decide: boolean
   /** A phone's deny can carry a reason (`workspace/approval/decide` `reason`). Absent on a desk that takes none. */
   readonly denyWithReason?: boolean
+  /** The same where the request offers only to cancel the turn: the turn ends, and the reason starts the next one. Absent on a desk that refuses it. */
+  readonly cancelWithReason?: boolean
   /**
    * Threads carry the session's waiting replies (`PhoneWorkThread.queue`), and a phone can continue or discard them
    * (`workspace/session/queue`). A reply sent while they are held releases them, the new one behind them. Absent on a
@@ -792,6 +813,14 @@ export interface PhoneModelChoice {
   readonly fast: boolean
 }
 
+/** What a session runs on, and what it can change to. `value` is one of `models`' ids. */
+export interface PhoneSessionModel {
+  readonly value: string
+  readonly effort?: 'low' | 'medium' | 'high' | 'extra'
+  /** At most 32 KB of them: past that the hints go first, then the models furthest down the list, never the current one. */
+  readonly models: readonly PhoneModelChoice[]
+}
+
 /** One choice of a permission control, in the agent's own words. Never a high-risk one: those are made at the desk. */
 export interface PhonePermissionChoice {
   readonly value: string
@@ -800,7 +829,7 @@ export interface PhonePermissionChoice {
 }
 
 /**
- * One of the default agent's permission controls, as the desk's composer lists it ("Approvals": "Ask for everything",
+ * One of an agent's permission controls, as the desk's composer lists it ("Approvals": "Ask for everything",
  * "Agent decides"…). `value` is what a new session starts on when the phone leaves it alone: the desk's own default,
  * with a saved high-risk default already dropped, as every phone start drops it.
  */
@@ -818,7 +847,7 @@ export interface PhonePermissionControl {
 }
 
 /**
- * What a new session on the default agent starts on when the phone picks nothing: the desk's default model, its effort
+ * What a new session on an agent starts on when the phone picks nothing: the desk's default model for it, its effort
  * (in the phone's four steps), and its permission controls. Each is left out when the desk could not read it.
  */
 export interface PhoneStartDefaults {
@@ -852,6 +881,18 @@ export interface PhoneAgentChoice {
   readonly models: readonly PhoneModelChoice[]
   /** The desk's selected agent, which a start without `agent` uses. */
   readonly default?: true
+}
+
+/**
+ * One agent as the person picks it (`workspace/agent/models`): its row of `agents`, read from the agent itself, which
+ * is started for it. `loading`: it is still being read, so ask again. `unavailable` says why it cannot be started on.
+ */
+export interface PhoneAgentModels extends PhoneAgentChoice {
+  /**
+   * What a start from this device begins with, in the project that was named or with none. Left out where the desk
+   * could not read it: then no permission is shown, and none is sent.
+   */
+  readonly startDefaults?: PhoneStartDefaults
 }
 
 export interface PhoneProjectChoice {
@@ -981,8 +1022,17 @@ export interface PhoneWorkFileChange {
   readonly path: string
   readonly added: number
   readonly removed: number
-  /** Scrubbed hunks: 400 lines per file, 1,500 per turn, 300 characters per line. */
+  /**
+   * 400 lines per file, 1,500 per turn, 300 characters per line. A line is the file's own, character by character, or
+   * has `‹hidden here›` where something was taken out, `‹U+202E›` for a character nobody sees, and `‹line goes on›` where
+   * it is longer than a device is sent.
+   */
   readonly hunks: readonly PhoneDiffHunk[]
+  /**
+   * Part of this file's change is hidden here: a line has the mark, or lines were kept back. A device says so on the
+   * file, and that the computer shows it whole. Left out by a desk older than this field, whose lines have no mark.
+   */
+  readonly hidden?: true
 }
 
 /** A session's change as Review shows it at the desk: what is committed since it began, and what is not yet. */
@@ -995,13 +1045,27 @@ export interface PhoneSessionChanges {
 export type PhoneApprovalState = 'pending' | 'allowed' | 'allowedForSession' | 'denied' | 'answered'
 
 export type PhoneWorkTurn =
-  | { readonly type: 'you'; readonly id: string; readonly text: string; readonly attachments: readonly string[]; readonly lead?: { readonly name: string } }
+  | {
+      readonly type: 'you'
+      readonly id: string
+      readonly text: string
+      readonly attachments: readonly string[]
+      readonly lead?: { readonly name: string }
+      /**
+       * The text goes on at the desk: what is here ends at the end of a paragraph, a table or a code block, or at a line
+       * inside a long one, with a code block closed. Left out for a text that is whole, and by a desk older than this
+       * field, which cut at 4,000 characters with an ellipsis.
+       */
+      readonly cut?: true
+    }
   | {
       readonly type: 'agent'
       readonly id: string
       readonly markdown: string
       /** A desk note. Older phones ignore the flag and still show the text. */
       readonly notice?: true
+      /** The answer goes on at the desk, as `cut` says on the person's own words. */
+      readonly cut?: true
     }
   | {
       readonly type: 'work'
@@ -1035,7 +1099,8 @@ export type PhoneWorkTurn =
        * Whether the card carries the warning mark. `highRisk` decides what may be allowed with one tap and is true
        * for anything that is not a known read; the mark is narrower: a command the desk cannot read word for word,
        * one that deletes, reaches the network, changes permissions or runs what it is handed, a write outside the
-       * project or over a file that holds a secret, typed input, a change of what the agent may do. Never true
+       * project or over a file that holds a secret, typed input, a change of what the agent may do. An edit inside
+       * the project goes without it however the agent asks, as a file change or as a permission. Never true
        * where `highRisk` is false. Left out by a desk older than this field: a phone then marks by `highRisk`.
        */
       readonly caution?: boolean
@@ -1087,15 +1152,43 @@ export interface PhoneWorkThread {
   readonly id: string
   readonly title: string
   readonly project?: string
+  /** It works in a linked worktree of the project, not in the project's own checkout. */
+  readonly worktree?: true
+  /**
+   * The branch that worktree was made on. Only beside `worktree`, and left out when the desk keeps none, or when its
+   * name cannot be shown whole.
+   */
+  readonly branch?: string
   readonly agent: PhoneAgentLabel
   readonly status: 'done' | 'running' | 'asksYou'
+  /**
+   * The turn that runs now, by a name of the desk's own: sent back with a Stop or with words for the turn, so that one
+   * that comes too late reaches no other turn. Left out while none runs, and by a desk older than this field.
+   */
+  readonly turn?: string
+  /**
+   * The turn that is over while sub-agents still work, by the same kind of name as `turn`: sent back as `turn` with a
+   * Stop, it ends them. `status` is `done` all the same, and a message goes at once. Left out while a turn runs, when no
+   * sub-agent works, and when their agent gives no way to stop them.
+   */
+  readonly helpersOf?: string
   readonly turns: readonly PhoneWorkTurn[]
   /**
    * The session's permission controls as the desk's composer shows them under its Permissions chip, with their current
-   * values; the phone changes one through `workspace/session/option`. Left out when the desk holds no option list for
-   * the session (it was never opened since the desk started), and by a desk older than this field.
+   * values; the phone changes one through `workspace/session/option`. Of a session nobody holds open they are what its
+   * next message runs under: what was chosen, not what its agent starts it on. Left out where the desk cannot say (the
+   * agent keeps the session's permission mode itself and has not been asked since the desk started), and by a desk
+   * older than this field.
    */
   readonly permissions?: readonly PhoneSessionPermission[]
+  /**
+   * The model the session runs on, its effort in the phone's steps, and the models it can change to now
+   * (`workspace/session/model`). `effort` is left out where the model has none, or stands on a level the phone has no
+   * step for. The whole field is left out where this session cannot change it: a Team's seat, a helper, an archived
+   * one, one the Lead holds, an agent with no choice of model, and one whose options the desk does not hold yet. The name
+   * alone, for the header, is `agent.model`.
+   */
+  readonly model?: PhoneSessionModel
   /** What waits to be sent to the session, in order. Left out while nothing waits, and by a desk older than this field. */
   readonly queue?: PhoneWorkQueue
 }
@@ -1115,6 +1208,11 @@ export interface PhoneWorkQueue {
 /** One waiting reply: its scrubbed words (or what it carries, when it has none), and when it goes. */
 export interface PhoneQueuedReply {
   readonly id: string
+  /**
+   * Which version of the reply this is: another one after every change to its words, its pictures or its time. Given
+   * back with `workspace/session/queue`, it keeps a press from acting on a reply that was changed meanwhile.
+   */
+  readonly rev?: string
   readonly text: string
   /** Photos riding along. */
   readonly photos?: number
@@ -1316,7 +1414,7 @@ export interface BrowserRunNeed {
 /**
  * A Team's latest Flow run as a paired browser reads it (its `workspace/team/run/read`). Built by naming what goes
  * in, as the rows are: the phone's page without the name of whoever started or stopped the Run, without the desk's own
- * sentence for why it stopped or stalled (it can name accounts), and without each need's `session` and `request`, which
+ * sentences for why it stopped or stalled (they can name accounts), and without each need's `session` and `request`, which
  * only the answer calls take and a browser can never make. A field added to the phone's page
  * later reaches no browser unless it is added here.
  */
@@ -1392,6 +1490,8 @@ export type PhoneActRefusal =
   | 'cannotSteer'
   /** The Lead is managing this conversation. */
   | 'leadHolds'
+  /** The waiting reply was changed since it was shown: nothing was sent and nothing was removed. */
+  | 'replyChanged'
   /** The task under that id is not the one that was listed. */
   | 'taskChanged'
   /** This agent cannot stop that task. */
@@ -1680,6 +1780,26 @@ export interface PhoneTeamRun {
   readonly endedAt?: number
   readonly state: PhoneRunState
   readonly reason?: string
+  /**
+   * Why a Run that stands still does, in the window's words, on one line or a few. A Run that is moving, is ready or
+   * done, was stopped by its person, or waits for what `needs` already says has none. Absent on older desks.
+   */
+  readonly why?: string
+  /**
+   * `workspace/team/stop` stops this Run for the device that asks: it is going or stalled, and the device may run
+   * things here. Absent on older desks.
+   */
+  readonly canStop?: true
+  /**
+   * The device that asks may start this Run's Flow on its task again now, and `again` is what to start: what
+   * `workspace/team/flows` and `workspace/team/preview` take. It is a new Team, looked at before it starts like any
+   * other start; this one stays as it is. Only for a Run that stands still or ended short of its end. Absent when the
+   * Flow was changed or taken away, when a device cannot start it, when the Run was given more than a task, and on older desks.
+   */
+  readonly canRunAgain?: true
+  readonly again?: { readonly project: string; readonly flow: string; readonly task: string }
+  /** Which round it is in and how many it may take, counted as the window counts them. Absent before the first, where no limit is on record, and on older desks. */
+  readonly round?: { readonly now: number; readonly of: number }
   /**
    * Who stopped it, for a Run that was stopped: the person, at the window, a command line or a phone; an assistant
    * working at the desk; the Lead; or the desk itself. Absent for a Run that is going or ended any other way.

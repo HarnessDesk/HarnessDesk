@@ -78,6 +78,25 @@ test('a conversation reopens after a restart on the model its last turn ran on',
   } finally { await rm(stateDir, { recursive: true, force: true }) }
 })
 
+test('a conversation says what it was last on until its agent has said what it is set to', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-'))
+  try {
+    const id = await ranOn(stateDir, 'fake-2')
+    const second = await launch(stateDir)
+    try {
+      // An agent that reads a conversation back without its controls.
+      const read = second.runtime.readSession.bind(second.runtime)
+      second.runtime.readSession = async (...args) => { const { options: _unsaid, ...session } = await read(...args); return session }
+      const params = { runtime: 'fake', sessionId: id }, shown = await second.client.call('session/read', params) as Session
+      assert.equal(shown.options, undefined)
+      assert.deepEqual(shown.lastOn, { model: 'Fake Two' })
+      const resumed = await second.client.call('session/resume', params) as Session
+      assert.equal(modelOf(resumed), 'fake-2')
+      assert.equal(resumed.lastOn, undefined, 'what the agent says it is set to is the word from then on')
+    } finally { await second.quit() }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
 test('a model the agent no longer offers is said, not swapped silently', async () => {
   const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-'))
   try {

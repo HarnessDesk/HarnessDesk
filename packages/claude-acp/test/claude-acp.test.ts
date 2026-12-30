@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -15,7 +15,7 @@ import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
 import { phonePermissionValues, wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption, type SelectOption } from '@harnessdesk/protocol'
 
-import { acpSafeToolContent, withRawReadResult, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
+import { acpSafeToolContent, withRawReadResult, classifyReplayed, commandsFor, firstPromptOf, nameOfStored, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
 
 /**
  * claude-acp through HarnessDesk's ACP adapter, against a fake Claude Code
@@ -44,6 +44,8 @@ const make = (extra: Record<string, string> = {}, toolServer?: AcpAgentConfig['t
       CLAUDE_CONFIG_DIR: scratch('claude-config-'),
       CLAUDE_ACP_STATE_DIR: scratch('claude-acp-state-'),
       CLAUDECODE: '',
+      // Unknown unless a test says otherwise: a shell inside the app names its own copy's version.
+      CLAUDE_ACP_CLI_VERSION: '',
       ...extra,
     },
   })
@@ -1182,6 +1184,62 @@ test('an effort chosen before the first turn is applied through the agent\'s own
   }
 })
 
+/** The effort this session's control shows, and the one its process says it runs at, after one more turn. */
+const effortShownAndRun = async (runtime: AcpRuntime, session: AgentSession, text: string, tape: ReturnType<typeof record>) => {
+  const said = await ask(runtime, session, text, tape)
+  return { shown: effortOf(session.options())?.currentValue, ran: /effort=(\w+)/.exec(said)?.[1] }
+}
+
+// The person's own settings name another effort, which is what a control falls back to when nothing holds the chosen one.
+const settledOn = (settings: Record<string, unknown>) => {
+  const config = scratch('claude-effort-settings-')
+  writeFileSync(join(config, 'settings.json'), JSON.stringify({ effortLevel: 'xhigh', ...settings }))
+  return { CLAUDE_CONFIG_DIR: config, FAKE_CLAUDE_SONNET_LEVELS: 'low,medium,high,xhigh,max' }
+}
+
+test('a chat started on a model and an effort shows the effort it runs at, also when the default model has none', async t => {
+  const runtime = make(settledOn({ model: 'haiku' }))
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  // Haiku has no effort levels, so the effort only has a control once Sonnet is on.
+  const session = await runtime.createSession({ cwd: WORKDIR, options: { model: 'sonnet', effort: 'high' } })
+  assert.deepEqual(await effortShownAndRun(runtime, session, 'one', tape), { shown: 'high', ran: 'high' })
+  // Anything that makes the agent list its controls again used to bring the settings file's effort up.
+  await session.setOption('model', 'default')
+  assert.deepEqual(await effortShownAndRun(runtime, session, 'two', tape), { shown: 'high', ran: 'high' })
+})
+
+test('an effort chosen before the first message still shows after a later model change', async t => {
+  const runtime = make(settledOn({ model: 'sonnet' }))
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR, options: { model: 'sonnet' } })
+  assert.equal(effortOf(session.options())?.currentValue, 'xhigh', 'nothing was chosen, so the settings file decides')
+  await session.setOption('effort', 'high')
+  assert.deepEqual(await effortShownAndRun(runtime, session, 'one', tape), { shown: 'high', ran: 'high' })
+  await session.setOption('model', 'default')
+  assert.deepEqual(await effortShownAndRun(runtime, session, 'two', tape), { shown: 'high', ran: 'high' })
+})
+
+test('the efforts chats run at are replaced on disk in one step, so another bridge never reads half a file', async t => {
+  const state = scratch('claude-acp-state-')
+  const runtime = make({ CLAUDE_ACP_STATE_DIR: state })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  await runtime.createSession({ cwd: WORKDIR, options: { effort: 'high' } })
+  const path = join(state, 'options.json')
+  // A reader that opened the file before the next write keeps the whole earlier list.
+  const reader = openSync(path, 'r')
+  t.after(() => closeSync(reader))
+  const earlier = readFileSync(path, 'utf8')
+  await runtime.createSession({ cwd: WORKDIR, options: { effort: 'low' } })
+  assert.notEqual(readFileSync(path, 'utf8'), earlier)
+  assert.equal(readFileSync(reader, 'utf8'), earlier)
+  assert.deepEqual(readdirSync(state).filter(name => name.includes('.tmp')), [])
+})
+
 test('a model without effort levels has no effort control, and one with fewer drops an unsupported pick', async () => {
   const runtime = make()
   await runtime.start()
@@ -1608,6 +1666,22 @@ test('a stored row named after the agent’s own summary is named from its trans
   assert.equal(withRealTitles([row('lonely', CONTINUATION)], () => null)[0]?.title, null)
 })
 
+/** Claude Code's library calls a conversation without a name by the last thing asked in it, which it keeps beside the messages. */
+test('a conversation without a name is called by the first thing asked in it, not by the last', () => {
+  const asked = (text: string) => ({ type: 'user', message: { role: 'user', content: text } })
+  const last = (text: string) => ({ type: 'last-prompt', lastPrompt: text, sessionId: 's' })
+  const unnamed = [asked('Why does the build\nfail on main?'), last('Why does the build\nfail on main?'), asked('Continue'), last('Continue')]
+  const long = `Continue with ${'the next part and '.repeat(20)}then stop`
+  assert.equal(nameOfStored('Continue', transcript(unnamed)), 'Why does the build fail on main?')
+  assert.equal(nameOfStored(`${long.slice(0, 255)}…`, transcript([...unnamed, asked(long), last(long)])), 'Why does the build fail on main?', 'a long one is cut on its way')
+  // A name it has, the agent's own or a person's, stays, also where it says the same as the last prompt.
+  assert.equal(nameOfStored('The failing build', transcript([...unnamed, { type: 'ai-title', aiTitle: 'The failing build' }])), 'The failing build')
+  assert.equal(nameOfStored('Continue', transcript([...unnamed, { type: 'custom-title', customTitle: 'Continue' }])), 'Continue')
+  // One that is on its way to the file, and a file nobody can read.
+  assert.equal(nameOfStored('The failing build', transcript(unnamed)), 'The failing build')
+  assert.equal(nameOfStored('Continue', join(tmpdir(), 'claude-acp-missing', 'nope.jsonl')), 'Continue')
+})
+
 /**
  * The note Claude Code's desktop app pins to an annotated screenshot, copied
  * verbatim from a transcript in `~/.claude/projects`. It travels in the
@@ -1755,6 +1829,33 @@ test('a skill\'s shell command is asked about as the skill\'s, and runs only whe
   assert.equal(asked.length, 4)
 })
 
+test('a skill command allowed for good is asked about again after the conversation was closed and opened', { timeout: 30_000 }, async t => {
+  const runtime = make({ CLAUDE_ACP_CLI_VERSION: '2.1.332' }, undefined, undefined, undefined, true)
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  let session: AgentSession
+  let asked = 0
+  runtime.subscribe(event => {
+    if (event.type !== 'approval/requested' || event.approval.type !== 'permission') return
+    asked++
+    const option = event.approval.options.find(one => one.intent === 'approveAlways')!
+    void session.respondToApproval(event.approval.id, { type: 'option', optionId: option.id })
+  })
+  await runtime.start()
+  session = await runtime.createSession({ cwd: WORKDIR })
+  // Another conversation keeps the shared bridge running while this one is closed.
+  const other = await runtime.createSession({ cwd: WORKDIR })
+  t.after(() => other.close())
+  const run = () => ask(runtime, session, 'skill-shell {"skill":"release-notes","command":"npm run notes"}', tape)
+  await run()
+  await run()
+  assert.equal(asked, 1)
+  await session.close()
+  session = await runtime.resumeSession(session.id, { knownCwd: WORKDIR })
+  await run()
+  assert.equal(asked, 2, 'the yes ended with the session it was given in')
+})
+
 test('a skill\'s shell command meets the read ceiling and the bypass mode the way a shell call does', { timeout: 30_000 }, async t => {
   const runtime = make({ CLAUDE_ACP_CLI_VERSION: '2.1.400' }, undefined, undefined, undefined, true)
   t.after(() => runtime.dispose())
@@ -1820,6 +1921,8 @@ for (const [label, version] of [['older', '2.1.304'], ['unknown', undefined]] as
     assert.deepEqual(registered.map(line => JSON.parse(line.slice('skill-shell-hooks '.length))), [[]], 'the initialize request names no PreSkillShellCommand hook')
     assert.equal(await ask(runtime, session, 'skill-shell {"skill":"notes","command":"git log -1"}', tape), 'skill command ran: git log -1', 'the line runs as Claude Code itself runs it')
     assert.equal(approvals, 0)
+    // Those lines reach no hook, so the bridge cannot say that nothing has been asked for yet.
+    assert.equal((runtime as unknown as { tellsFirstTool: boolean }).tellsFirstTool, false)
   })
 }
 
@@ -2032,6 +2135,22 @@ test('a replayed user message is speech, housekeeping, or nothing', () => {
   assert.equal(annotated?.kind, 'prompt')
   assert.match(annotated?.text ?? '', /<preview-annotation-context>/)
   assert.match(annotated?.text ?? '', /too big …/)
+})
+
+test('a replayed message keeps the spacing it was typed with', () => {
+  const typed = 'Use this:\n\n\n\tif (a) {\n\t    b()\n\t}\n\nname    kind\nid      number'
+  assert.deepEqual(classifyReplayed(typed), { kind: 'prompt', text: typed })
+  // What Claude Code wrote into it goes, and leaves one gap, not two.
+  const reminder = '<system-reminder>be  nice</system-reminder>'
+  assert.deepEqual(classifyReplayed(`${typed}\n\n${reminder}`), { kind: 'prompt', text: typed })
+  assert.deepEqual(classifyReplayed(`before ${reminder} after`), { kind: 'prompt', text: 'before after' })
+  assert.deepEqual(classifyReplayed(`before\n\n${reminder}\n\n    b()`), { kind: 'prompt', text: 'before\n\n    b()' })
+  // The first line's indent is typed too, and a tag that is never closed is a word of the question.
+  assert.deepEqual(classifyReplayed('    if ready:\n        go()'), { kind: 'prompt', text: '    if ready:\n        go()' })
+  assert.deepEqual(classifyReplayed(`    if ready:\n        go()\n\n${reminder}`), { kind: 'prompt', text: '    if ready:\n        go()' })
+  assert.deepEqual(classifyReplayed(`${reminder}\n    if ready:\n        go()`), { kind: 'prompt', text: '    if ready:\n        go()' })
+  const asked = 'Why does the log contain <system-reminder> before my request?'
+  assert.deepEqual(classifyReplayed(asked), { kind: 'prompt', text: asked })
 })
 
 test('tool-call content is made schema-safe; valid updates pass by reference', () => {
@@ -2324,6 +2443,32 @@ test('a reopened conversation keeps a stop as a notice when the adapter undernea
   assert.deepEqual(items.map((item) => `${item.type}: ${textIn(item)}`), ['userMessage: Build a game', 'assistantMessage: Working on it', 'notice: Interrupted'])
 })
 
+for (const names of ['a message in the file', 'a message the file does not hold'] as const) test(`a reopened conversation has what came before a compaction whose boundary names ${names}`, async () => {
+  const config = scratch('claude-config-')
+  const id = '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f90'
+  const typed = 'Build this:\n\n  one    two\n  three  four'
+  const says = (n: number, text: string) => ({ ...answered(text), ...chained(n), message: { id: `msg_${n}`, role: 'assistant', model: 'claude-x', content: [{ type: 'text', text }] } })
+  storedSession(config, id, WORKDIR, [
+    { ...said(typed), ...chained(1) },
+    says(2, 'Built.'),
+    { ...said('Now test it'), ...chained(3) },
+    says(4, 'Testing.'),
+    // Taken back and sent again otherwise: written last, and no part of the conversation.
+    { ...said('Now ship it'), ...chained(8), parentUuid: chained(2)['uuid'] },
+    { type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', ...chained(5), parentUuid: null,
+      logicalParentUuid: names === 'a message in the file' ? chained(4)['uuid'] : '00000000-0000-4000-8000-0000000000ff',
+      compactMetadata: { trigger: 'auto', preTokens: 1000, preservedSegment: { headUuid: chained(3)['uuid'], anchorUuid: chained(6)['uuid'], tailUuid: chained(4)['uuid'] } } },
+    { type: 'user', isCompactSummary: true, isVisibleInTranscriptOnly: true, ...chained(6), message: { role: 'user',
+      content: 'This session is being continued from a previous conversation that ran out of context.\n\n<system-reminder>\n<tools-used-before-summary>Bash</tools-used-before-summary>\n</system-reminder>\nSummary:\n1. Primary Request…' } },
+    says(7, 'All tests pass.'),
+  ])
+  const items = await reopened(config, id)
+  assert.deepEqual(items.map((item) => `${item.type}: ${textIn(item)}`), [
+    `userMessage: ${typed}`, 'assistantMessage: Built.', 'userMessage: Now test it', 'assistantMessage: Testing.',
+    'notice: Continued from a previous conversation', 'assistantMessage: All tests pass.',
+  ])
+})
+
 test('a stored conversation the adapter underneath cannot replay is replayed by the bridge, once, past a sidecar folder', async () => {
   const config = scratch('claude-config-')
   const id = '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f96'
@@ -2405,6 +2550,20 @@ test('a load whose replay has no user message still writes the history once', as
   assert.deepEqual(shown, ['tool_call: Read a.ts', 'tool_call_update: toolu_r1', 'agent_message_chunk: Read it.'])
 })
 
+test('a load leaves out the line Claude Code writes in the agent\'s place after a stop, and keeps the same words said by a model', async (t) => {
+  const filler = 'No response requested.'
+  const answer = (model: string, text: string) => ({ type: 'assistant', message: { role: 'assistant', model, content: [{ type: 'text', text }] } })
+  const chunk = (sessionUpdate: 'user_message_chunk' | 'agent_message_chunk', text: string) => ({ sessionUpdate, content: { type: 'text' as const, text } })
+  const entries = [said('Read the page'), said('[Request interrupted by user]'), answer('<synthetic>', filler), said('Continue'), answer('claude-x', filler)]
+  const shown = ['user_message_chunk: Read the page', 'user_message_chunk (notice): Interrupted', 'user_message_chunk: Continue', `agent_message_chunk: ${filler}`]
+  assert.deepEqual(await loadWith(t, '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f81', entries, [
+    chunk('user_message_chunk', 'Read the page'), chunk('user_message_chunk', '[Request interrupted by user]'), chunk('agent_message_chunk', filler),
+    chunk('user_message_chunk', 'Continue'), chunk('agent_message_chunk', filler),
+  ]), shown)
+  // The adapter underneath replays nothing: the bridge's own replay leaves it out too.
+  assert.deepEqual(await loadWith(t, '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f82', entries, []), shown)
+})
+
 test('a load names what Claude Code added once, keeps the person\'s same words theirs, and shows an echo once', async (t) => {
   const added = 'Caveat: the hook said the tests are slow.'
   const echo = '<local-command-stdout>Set model to opus</local-command-stdout>'
@@ -2424,6 +2583,17 @@ test('a load names what Claude Code added once, keeps the person\'s same words t
     'user_message_chunk (notice): Set model to opus',
     `user_message_chunk: ${added}`,
   ])
+})
+
+test('a load tells what Claude Code added from the same words the person spaced otherwise', async (t) => {
+  const typed = 'Caveat: the hook said the tests are  slow.', added = 'Caveat: the hook said the tests are slow.'
+  const shown = await loadWith(t, '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f93', [{ ...said(typed) }, { ...said(added), isMeta: true }],
+    [typed, added].map((text) => ({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } })))
+  assert.deepEqual(shown, [`user_message_chunk: ${typed}`, `user_message_chunk (notice): Claude Code added: ${added}`])
+  // Only line breaks at the end tell these two apart: the order of the file does.
+  const both = await loadWith(t, '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f89', [{ ...said(`${added}\n\n<system-reminder>be nice</system-reminder>`), isMeta: true }, { ...said(`${added}\n\n`) }],
+    [added, added].map((text) => ({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: `${text}\n\n` } })))
+  assert.deepEqual(both.map((line) => line.trimEnd()), [`user_message_chunk (notice): Claude Code added: ${added}`, `user_message_chunk: ${added}`])
 })
 
 test('a reopened conversation interrupted before a Lead message reads once, with the Lead message whole (#2090)', async () => {
@@ -2608,7 +2778,7 @@ const deadSession = async (t: import('node:test').TestContext, options: { ceilin
     this.sessions[id] = { configOptions: [modelOption('default')], modes: { currentModeId: options.resumedMode ?? 'default' }, query: { setPermissionMode } } as unknown as (typeof this.sessions)[string]
     return { sessionId: id, configOptions: [modelOption('default')] }
   })
-  t.mock.method(ClaudeAcpAgent.prototype, 'setSessionMode', async function (this: ClaudeAcpAgent, { modeId }: { modeId: string }) { calls.modes.push(modeId); return {} })
+  t.mock.method(ClaudeAcpAgent.prototype, 'setSessionMode', async function (this: ClaudeAcpAgent, { modeId }: { modeId: string }) { calls.modes.push(modeId); const session = this.sessions[id]!; session.modes = { ...session.modes, currentModeId: modeId }; return {} })
   t.mock.method(ClaudeAcpAgent.prototype, 'setSessionConfigOption', async function (this: ClaudeAcpAgent, { value }: { value: string }) { calls.models.push(value); return { configOptions: [modelOption(value)] } })
   t.mock.method(ClaudeAcpAgent.prototype, 'prompt', async () => { calls.prompts += 1; return { stopReason: 'end_turn' } })
   const client = { sessionUpdate: async () => {}, extNotification: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }

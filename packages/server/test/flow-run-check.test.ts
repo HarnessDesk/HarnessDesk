@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import type { BoardEvidence, Evidence, EvidenceRecord, EvidenceView, FlowExecution, FlowPreview, GoalView, Intent } from '@harnessdesk/protocol'
@@ -16,7 +16,7 @@ import { evidenceGuard } from '../src/flow-evidence.js'
 import { RUN_CHECK_CLEAN, RUN_CHECK_PER_CARD, RUN_CHECK_PER_TURN } from '../src/flow-execution.js'
 import { Host, StateStore } from '../src/index.js'
 import { createDetached } from '../src/worktree.js'
-import { makeRepo, until as waitFor, type Repo } from './fixtures/evidence-desk.js'
+import { evidenceDesk, makeRepo, until as waitFor, type Repo } from './fixtures/evidence-desk.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
 import { silent } from './fixtures/harness.js'
@@ -82,7 +82,7 @@ interface Desk {
 
 const scopeOf = (card: Intent) => ({ runtime: card.claim!.runtime, sessionId: card.claim!.sessionId })
 
-const desk = async (t: TestContext, flow: string = FLOW): Promise<Desk> => {
+const desk = async (t: TestContext, flow: string = FLOW, before?: (repo: Repo) => Promise<void>): Promise<Desk> => {
   const repo = await makeRepo('hd-flow-run-check-')
   // commit_work reads the checkout's own author, never the machine's; a CI runner has none.
   await repo.git('config', 'user.name', 'Jane Doe')
@@ -94,6 +94,7 @@ const desk = async (t: TestContext, flow: string = FLOW): Promise<Desk> => {
   await writeFile(join(repo.dir, 'value.txt'), 'first\n')
   await repo.git('add', '.')
   await repo.git('commit', '-q', '-m', 'checks')
+  await before?.(repo)
   const stateDir = await mkdtemp(join(tmpdir(), 'hd-flow-run-check-state-'))
   const builtinAgents = tempDir('hd-flow-run-check-builtins-')
   for (const [id, lines] of [
@@ -191,6 +192,58 @@ test('a read Seat’s run_check runs the committed change — a real server on 1
   assert.equal(refused, 'Refused: this card’s flow declares no check a Seat may run named “rm -rf .”; choose from: listen, value, loud, slow.')
 })
 
+test('a check that ran beside a file nobody committed is not shown to a reviewer as the result of the commit', async (t) => {
+  // The writer shares the project's folder, where a file lay before it began, so its finish is not held up. Only that file passes the check.
+  const flow = [
+    'version: 2', 'name: Write, check, review', 'roles:',
+    '  writer: { kind: agent, uses: implementer, grant: edit }',
+    '  verify: { kind: check, onRequest: true, run: "test -f local.txt", exits: { "0": pass }, otherwise: fail, timeout: 60 }',
+    '  reviewer: { kind: agent, uses: reviewer, grant: read }',
+    'seed: { role: writer, title: Write it }', 'rules:',
+    '  - { id: verify, on: writer, when: { every: [done] }, then: { role: verify, title: Check it } }',
+    '  - { id: review, on: verify, when: { every: [pass] }, then: { role: reviewer, title: Review it } }',
+    '',
+  ].join('\n')
+  const d = await desk(t, flow, repo => writeFile(join(repo.dir, 'local.txt'), 'only here\n'))
+  const [writer] = await d.until('the writer claiming', (all) => all[0]?.state === 'claimed')
+  assert.match(await d.host.teamPlane.complete(writer!.id, { outcome: 'done' }, scopeOf(writer!)), /^Completed/)
+  const reviewer = (await d.until('the reviewer claiming', (all) => all.some((one) => one.role === 'reviewer' && one.state === 'claimed'))).find((one) => one.role === 'reviewer')!
+  const seated = () => d.host.flowsPlane.executionsFor(d.goal)[0]?.operations.some((one) => one.kind === 'seat' && one.card === reviewer.id && one.seat !== null)
+  for (const end = Date.now() + 15_000; !seated();) { assert.ok(Date.now() < end); await new Promise((resolve) => setTimeout(resolve, 20)) }
+  assert.match(await d.host.teamPlane.runCheck(reviewer.id, { name: 'verify' }, scopeOf(reviewer)), /^verify failed \(exit 1\)/)
+})
+
+for (const during of [true, false]) test(`a Team the person stopped ${during ? 'during its check' : 'after its check'} waits for nobody on a phone`, async (t) => {
+  const flow = [
+    'version: 2', 'name: Write, then check', 'roles:',
+    '  writer: { kind: agent, uses: implementer, grant: edit, isolate: true }',
+    `  verify: { kind: check, run: "node ${during ? 'slow' : 'value'}.mjs", exits: { "0": pass }, otherwise: fail, timeout: 60 }`,
+    '  close: { kind: person, outcomes: [closed] }',
+    'seed: { role: writer, title: Write it }', 'rules:',
+    '  - { id: verify, on: writer, when: { every: [done] }, then: { role: verify, title: Check it } }',
+    '  - { id: close, on: verify, when: { every: [pass] }, then: { role: close, title: Close it } }',
+    '',
+  ].join('\n')
+  const d = await desk(t, flow)
+  const [writer] = await d.until('the writer claiming', (all) => all[0]?.state === 'claimed')
+  const lane = (await d.repo.git('worktree', 'list', '--porcelain')).split('\n').filter((line) => line.startsWith('worktree '))[1]!.slice('worktree '.length)
+  await writeFile(join(lane, 'value.txt'), 'committed\n')
+  assert.match(await d.host.teamPlane.commitWork(writer!.id, 'The value', scopeOf(writer!)), /^Committed 1 file/)
+  await d.host.teamPlane.complete(writer!.id, { outcome: 'done' }, scopeOf(writer!))
+  await d.until('the check', (all) => all.some((one) => one.role === (during ? 'verify' : 'close')))
+  if (during) for (const end = Date.now() + 15_000; !(await d.host.call('evidence/board', { room: d.goal }) as BoardEvidence).cards.some((one) => one.running.length > 0);) {
+    assert.ok(Date.now() < end, 'the check started')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  await d.host.call('flow/execution/stop', { run: d.host.flowsPlane.executionsFor(d.goal)[0]!.id, reason: 'Enough for today' })
+  const seen = async () => {
+    const view = await d.host.call('goal/read', { goal: d.goal }) as GoalView
+    const { rows } = await d.host.call('phone/teams/list', {}) as { readonly rows: readonly { readonly id: string; readonly status: string }[] }
+    return [view.stage, view.stageReason, rows.find((one) => one.id === d.goal)?.status]
+  }
+  assert.deepEqual(await seen(), ['idle', 'stopped', 'stopped'])
+})
+
 test('a passing run_check never opens a rule guarded on that check', async (t) => {
   const d = await desk(t)
   const { reviewer } = await toReview(d)
@@ -214,12 +267,14 @@ test('a passing run_check never opens a rule guarded on that check', async (t) =
 test('run_check holds a check to its declared timeout and its output to the evidence cap, and refuses a caller that does not hold the card', async (t) => {
   const d = await desk(t)
   const { writer, reviewer } = await toReview(d)
+  const before = await d.repo.git('worktree', 'list', '--porcelain')
   const slow = await d.host.teamPlane.runCheck(reviewer.id, { name: 'slow' }, scopeOf(reviewer))
   assert.match(slow, /^slow ran over its 1 s limit and was stopped/, slow)
   const loud = await d.host.teamPlane.runCheck(reviewer.id, { name: 'loud' }, scopeOf(reviewer))
   assert.match(loud, /^loud passed \(exit 0\)/, loud)
   assert.match(loud, /the end/, 'the last of what it printed')
   assert.ok(loud.length < TAIL_LIMIT + 600, `bounded output: ${loud.length} characters`)
+  assert.equal(await d.repo.git('worktree', 'list', '--porcelain'), before, 'finished and timed-out checkouts are removed')
   const notHeld = await d.host.teamPlane.runCheck(writer.id, { name: 'listen' }, scopeOf(reviewer))
   assert.equal(notHeld, `Refused: you do not hold #${writer.id}, so you cannot run a check for it.`)
 })
@@ -379,28 +434,51 @@ test('a failing run_check says its checkout is clean, without ignored files, so 
   assert.ok(answer.includes(RUN_CHECK_CLEAN), answer)
 })
 
-test('a run_check checkout a crash left behind is removed when the desk starts again, and nothing else in that folder is', async (t) => {
-  const repo = await makeRepo('hd-flow-run-check-left-')
-  const stateDir = await mkdtemp(join(tmpdir(), 'hd-flow-run-check-left-state-'))
-  let disposeHost: (() => Promise<void>) | undefined
-  t.after(async () => {
-    try {
-      await disposeHost?.()
-    } finally {
-      await rm(stateDir, { recursive: true, force: true })
-    }
-  })
+test('restarting keeps a conversation’s uncommitted and ignored files while clearing a finished check checkout', async (t) => {
+  const desk = await evidenceDesk(t)
+  const { host, repo, runtime, stateDir } = desk
+  await writeFile(join(repo.dir, '.gitignore'), '.env\n')
+  await repo.git('add', '.gitignore')
+  await repo.git('commit', '-qm', 'Ignore local settings')
+  const name = 'check-0123456789ab-deadbeef'
+  const own = await host.call('worktree/create', { root: repo.dir, name })
+  assert.equal(own.branch, `harnessdesk/${name}`)
+  await host.call('session/create', { runtime: runtime.info.id, options: { cwd: own.path } })
+  await writeFile(join(own.path, 'README.md'), 'uncommitted notes\n')
+  await writeFile(join(own.path, '.env'), 'LOCAL_VALUE=example\n')
+  assert.match(execFileSync('git', ['-C', own.path, 'status', '--short', '--ignored'], { encoding: 'utf8' }), /!! \.env/)
+
   const head = await repo.git('rev-parse', 'HEAD')
-  const left = await createDetached(repo.dir, { name: `check-${head.slice(0, 12)}`, at: head, stateDir })
-  const other = await createDetached(repo.dir, { name: 'kept', at: head, stateDir })
-  assert.ok(existsSync(left) && existsSync(other))
-  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-flow-run-check-left-builtins-'), catalogRefreshMs: 0 })
-  disposeHost = () => host.dispose()
-  await host.start()
+  const legacyOptions = { name: `check-${head.slice(0, 12)}`, at: head, stateDir }
+  const checkOptions = { ...legacyOptions, runCheck: true }
+  let registeredDuringAdd = ''
+  const left = await createDetached(repo.dir, checkOptions, async (command, args) => {
+    execFileSync(command, args)
+    registeredDuringAdd = await repo.git('worktree', 'list', '--porcelain', '-z')
+    return { stdout: '' }
+  })
+  await writeFile(join(left, '.env'), 'GENERATED=example\n')
+  const legacy = await createDetached(repo.dir, legacyOptions)
+  const retained = await createDetached(repo.dir, { ...legacyOptions, name: `flow-check-${head.slice(0, 12)}` })
+  const repurposed = await createDetached(repo.dir, checkOptions)
+  execFileSync('git', ['-C', repurposed, 'checkout', '-qb', 'keep-this-work'])
+  await writeFile(join(repurposed, '.env'), 'LOCAL_VALUE=keep\n')
+  const unregistered = join(dirname(left), 'check-0123456789ab-12345678')
+  await mkdir(unregistered)
+  await writeFile(join(unregistered, '.env'), 'LOCAL_VALUE=unregistered\n')
+  await desk.stop()
+  await evidenceDesk(t, {}, desk)
+  assert.ok(existsSync(own.path), 'the conversation checkout survives startup')
+  assert.equal(await readFile(join(own.path, 'README.md'), 'utf8'), 'uncommitted notes\n')
+  assert.equal(await readFile(join(own.path, '.env'), 'utf8'), 'LOCAL_VALUE=example\n')
+  assert.match(registeredDuringAdd.split('\0\0').find(entry => entry.includes(basename(left))) ?? '', /\0locked HarnessDesk run_check /)
   assert.equal(existsSync(left), false, 'the check checkout is gone')
   const listed = await repo.git('worktree', 'list', '--porcelain')
-  assert.equal(listed.includes(left.split('/').pop()!), false, 'and git no longer lists it')
-  assert.ok(existsSync(other), 'a folder that is not a check checkout is left alone')
+  assert.equal(listed.includes(basename(left)), false, 'and git no longer lists it')
+  assert.equal(await readFile(join(legacy, 'README.md'), 'utf8'), 'hello\n', 'a clean legacy checkout in the shared home survives')
+  assert.ok(existsSync(retained), 'a retained Flow check checkout survives')
+  assert.equal(await readFile(join(repurposed, '.env'), 'utf8'), 'LOCAL_VALUE=keep\n', 'a check checkout now on a branch survives')
+  assert.equal(await readFile(join(unregistered, '.env'), 'utf8'), 'LOCAL_VALUE=unregistered\n', 'an unregistered folder survives')
 })
 
 for (const mainExits of [false, true]) test(`startup stops the recorded group, including grandchildren, with the command ${mainExits ? 'finished' : 'still running'}`, async (t) => {

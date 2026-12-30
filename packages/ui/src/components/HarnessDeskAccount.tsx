@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react'
-import type { PhoneRelayState } from '@harnessdesk/protocol'
+import { ACCOUNT_SIGN_IN_LOST, ACCOUNT_SIGN_IN_LOST_HERE, type HarnessDeskAccountStatus, type HostParams, type PhoneRelayState } from '@harnessdesk/protocol'
 import { ActionError, Banner, BannerAction, Button, Chip, CodeText, ConfirmDialog, CopyButton, Dialog, PersonFace, Input, Note, NoticeHost, Row, RowAction, Rows, RowValue, Section, SectionHead, Spinner, Switch } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { shownDeskName } from '../lib/accounts'
@@ -64,6 +64,18 @@ export const HarnessDeskSignInPending = () => {
   </Banner></NoticeHost>
 }
 
+export const useHarnessDeskSignOutConfirmation = (status: HarnessDeskAccountStatus | null) => {
+  const owner = status?.status === 'signedIn'
+    ? status.signInGeneration ?? JSON.stringify(status.account?.id ?? status.account?.email ?? status.account?.name ?? null) : null
+  const [asked, setAsked] = useState<string | null>(null)
+  if (asked !== null && asked !== owner) setAsked(null)
+  return {
+    open: asked !== null && asked === owner,
+    show: () => setAsked(owner),
+    close: () => setAsked(current => current === asked ? null : current),
+  }
+}
+
 export const HarnessDeskSignOut = ({ onClose }: { onClose: () => void }) => {
   const store = useStore()
   const { harnessDeskAccount: status } = useSnapshot()
@@ -78,15 +90,18 @@ export const HarnessDeskSignOut = ({ onClose }: { onClose: () => void }) => {
   </ConfirmDialog>
 }
 
-const HarnessDeskDeleteAccount = ({ onClose }: { onClose: () => void }) => {
+const HarnessDeskDeleteAccount = ({ expected, name, onClose }: { expected: HostParams<'account/delete'>; name: string | null; onClose: () => void }) => {
   const store = useStore()
   const { busy, error, run } = useHarnessDeskAccountAction()
   return <ConfirmDialog title="Delete your HarnessDesk account?" confirmLabel="Delete account" cancelLabel="Keep account" tone="destructive"
-    busy={busy} onCancel={() => { if (!busy) onClose() }} onConfirm={() => void run(() => store.deleteHarnessDeskAccount()).then(done => { if (done) onClose() })}>
-    This removes the account and unlinks every desk and phone. Agents and local work on this Mac are not affected. This cannot be undone.
+    busy={busy} onCancel={() => { if (!busy) onClose() }} onConfirm={() => void run(() => store.deleteHarnessDeskAccount(expected)).then(done => { if (done) onClose() })}>
+    This removes the account{name ? <> for <span className="wrap-anywhere">{name}</span></> : null} and unlinks every desk and phone. Agents and local work on this Mac are not affected. This cannot be undone.
     {error && <ActionError>{error}</ActionError>}
   </ConfirmDialog>
 }
+
+/** Said by every row that needs the account's connection when the account offers none, with the way to ask it again. */
+export const ACCOUNT_OFFERS_NO_CONNECTION = 'Your account offers no connection right now; turn Reachable from your phone off and on to ask again.'
 
 /** The desk's relay socket, beside Reachable from your phone. Off draws nothing: the switch already says so. */
 const RELAY_CHIPS: Readonly<Record<Exclude<PhoneRelayState, 'off'>, { readonly word: string; readonly warn: boolean; readonly title?: string }>> = {
@@ -95,6 +110,8 @@ const RELAY_CHIPS: Readonly<Record<Exclude<PhoneRelayState, 'off'>, { readonly w
   unreachable: { word: 'Can’t reach HarnessDesk', warn: true, title: 'HarnessDesk keeps trying. Phones on this network still connect.' },
   replaced: { word: 'In use elsewhere', warn: true, title: 'Another copy of this desk took over. Turn this off and on to take it back.' },
   refused: { word: 'Refused', warn: true, title: 'Your account did not let this desk in. Sign out and sign in again.' },
+  // The reason and the way out are the row's own description, so the chip has nothing to add on hover.
+  unavailable: { word: 'Not available', warn: true },
 }
 const RelayChip = ({ state }: { state: PhoneRelayState }) => {
   if (state === 'off') return null
@@ -107,34 +124,44 @@ export const HarnessDeskAccountSection = () => {
   const store = useStore()
   const { harnessDeskAccount: status, sidebarCollapsed, hideAccountAddresses: hide } = useSnapshot()
   const { busy, error, run } = useHarnessDeskAccountAction()
-  const [signOut, setSignOut] = useState(false)
+  const signOut = useHarnessDeskSignOutConfirmation(status)
   const [recovering, setRecovering] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  const [deleting, setDeleting] = useState<HostParams<'account/delete'> | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const owner = status?.status === 'signedIn' ? status.account?.id ?? status.account?.email ?? status.account?.name ?? 'signed-in-account' : null
   if (editing !== null && editing !== owner) setEditing(null)
   const signedIn = status?.status === 'signedIn'
   const account = status?.account
+  const accountId = account?.id
+  const signInGeneration = status?.signInGeneration
+  const deleteTarget = signedIn && signInGeneration
+    ? { signInGeneration, ...(accountId && accountId.trim() ? { accountId } : {}) } : null
+  const stillConfirmed = deleting !== null && deleteTarget !== null && deleting.signInGeneration === deleteTarget.signInGeneration
+  if (deleting !== null && !stillConfirmed) setDeleting(null)
   // An account with no name is shown by its address, once: the address is the title, not the title and its line too,
   // and Display name says no name is set rather than repeating the address as one.
   const shown = shownDeskName(account, hide)
   const unnamed = !shown || (!!account?.email && shown === account.email)
+  const problem = error || (status?.status === 'pending' ? undefined : status?.error)
   return <>
     <Rows><Row kind="record" face={<PersonFace pictureDataUrl={signedIn ? account?.pictureDataUrl : null} />} title={signedIn ? shown || 'HarnessDesk account' : 'Sign in to HarnessDesk'}
       desc={signedIn ? (hide || shown === account?.email ? undefined : account?.email) : 'Open this desk from your phone.'} control={signedIn
-        ? <Button variant="outline" onClick={() => setSignOut(true)}>Sign out…</Button>
+        ? <Button variant="outline" onClick={signOut.show}>Sign out…</Button>
         : status?.recoverableStorage ? undefined : <Button disabled={busy || status?.status === 'pending'} onClick={() => void run(() => store.signInToHarnessDesk())}>Sign in…</Button>} /></Rows>
     {sidebarCollapsed && <HarnessDeskSignInPending />}
-    {(error || (status?.status !== 'pending' && status?.error)) && <ActionError>{error || status?.error}</ActionError>}
+    {problem && <ActionError>{problem === ACCOUNT_SIGN_IN_LOST ? ACCOUNT_SIGN_IN_LOST_HERE : problem}</ActionError>}
     {status?.status === 'signedOut' && status.recoverableStorage && <Rows><Row title="Saved account file" desc="The unreadable file will be renamed and kept on this computer." control={<Button variant="outline" disabled={busy} onClick={() => setRecovering(true)}>Set aside and sign in…</Button>} /></Rows>}
     {recovering && <ConfirmDialog title="Set aside the saved account file?" confirmLabel="Set aside and sign in" cancelLabel="Cancel" busy={busy} onCancel={() => setRecovering(false)} onConfirm={() => void run(async () => { await store.recoverHarnessDeskStorage(); await store.signInToHarnessDesk() }).then(done => { if (done) setRecovering(false) })}>The unreadable file will be renamed and kept on this computer. You can then sign in again.{error && <ActionError>{error}</ActionError>}</ConfirmDialog>}
     {signedIn && <Rows><Row title="Display name" control={<><RowValue>{unnamed ? 'Not set' : shown}</RowValue><Button variant="outline" onClick={() => setEditing(owner)}>Edit</Button></>} /></Rows>}
     <Section title="Mobile"><Rows><Row mark={<MobileIcon size={16} />} title="Connect your phone" control={<Button variant="outline"
       onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'phone', focus: null } })}>Mobile settings</Button>} /></Rows></Section>
     {signedIn && <><SectionHead level="label" name="HarnessDesk account" />
-      <Rows><Row title="Delete account" control={<Button variant="destructive" disabled={busy} onClick={() => setDeleting(true)}>Delete account…</Button>} /></Rows></>}
-    {signOut && <HarnessDeskSignOut onClose={() => setSignOut(false)} />}
-    {deleting && <HarnessDeskDeleteAccount onClose={() => setDeleting(false)} />}
+      <Rows><Row title="Delete account" tooltip={deleteTarget ? undefined : 'HarnessDesk could not identify this sign-in.'}
+        control={<Button variant="destructive" disabled={busy || !deleteTarget}
+          onClick={() => setDeleting(deleteTarget)}>Delete account…</Button>} /></Rows></>}
+    {signOut.open && <HarnessDeskSignOut onClose={signOut.close} />}
+    {stillConfirmed && <HarnessDeskDeleteAccount expected={deleting.accountId === undefined ? deleteTarget : deleting} name={hide ? shown : account?.email ?? shown}
+      onClose={() => setDeleting(current => current === deleting ? null : current)} />}
     {editing !== null && editing === owner && signedIn && <AccountNameEditor key={account?.id ?? account?.email} onClose={() => setEditing(current => current === owner ? null : current)} />}
 
 
@@ -192,7 +219,9 @@ export const HarnessDeskMobileSection = () => {
   return <>
     <Section title="Away from this network"><Rows>
       <Row title="Reachable from your phone" titleChip={status.desk.reachable && phoneLink ? <RelayChip state={relay} /> : undefined}
-        desc="Your phones reach this desk through your account when they are away from its network. Messages stay encrypted end to end."
+        desc={status.desk.reachable && phoneLink && relay === 'unavailable'
+          ? ACCOUNT_OFFERS_NO_CONNECTION
+          : 'Your phones reach this desk through your account when they are away from its network. Messages stay encrypted end to end.'}
         control={<Switch aria-label="Reachable from your phone" checked={status.desk.reachable} disabled={busy}
           onCheckedChange={reachable => void run(() => store.setHarnessDeskReachable(reachable))} />} />
     </Rows>

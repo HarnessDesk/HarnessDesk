@@ -22,14 +22,16 @@ import { AgentIcon, TeamIcon } from '../components/Icons'
 import { useTheme } from '../state/theme'
 import { previewStore } from './harness'
 import { isLeadAgentScene, leadAgentRuntimes, leadAgentView, leadAgentWork } from './lead-agent-fixture'
-import { LEAD_SCENES, pluginStepRows, leadContextFacts, leadPresenceFixture, leadWorkFixture, leadContract, leadMemory, leadMemoryAgainView, leadMemoryView, leadProjection, leadRuntime, leadSettingsProposals, leadSettingsWordsProposal, leadSceneProjection, leadSchedule, type LeadScene } from './lead-fixture'
-import { type LeadAgentChoose, type LeadProofLine, LEAD_AUTONOMY_DEFAULTS, LEAD_LIMITS, LEAD_RULE_DEFAULTS, LEAD_RULE_SECTIONS, LEAD_RULE_TITLES, type LeadAutonomyChange, type LeadAutonomyKind, type LeadAutonomyModes, type LeadAutonomyView, type LeadRuleSectionView, type LeadSettingsProposal, type LeadRuleVersion, type HostMethodName, type LeadWorkBoard, type LeadWindowProjection, type ConsentPolicyRow, type ConsentPolicyView } from '@harnessdesk/protocol'
+import { LEAD_SCENES, pluginStepRows, leadContextFacts, leadPresenceFixture, leadStoppedWork, leadWorkFixture, leadContract, leadMemory, leadMemoryAgainView, leadMemoryView, leadProjection, leadRuntime, leadSettingsProposals, leadSettingsWordsProposal, leadSceneProjection, leadSchedule, type LeadScene } from './lead-fixture'
+import { type LeadAgentChoose, type LeadAgentView, type LeadProofLine, LEAD_AUTONOMY_DEFAULTS, LEAD_LIMITS, LEAD_RULE_DEFAULTS, LEAD_RULE_SECTIONS, LEAD_RULE_TITLES, type LeadAutonomyChange, type LeadAutonomyKind, type LeadAutonomyModes, type LeadAutonomyView, type LeadRuleSectionView, type LeadSettingsProposal, type LeadRuleVersion, type HostMethodName, type LeadWorkBoard, type LeadWindowProjection, type ConsentPolicyRow, type ConsentPolicyView } from '@harnessdesk/protocol'
 
 /** Isolated fake window facade. No connect(), Keychain or vendor requests. */
 /** The settings scenes that stand on one of the inner pages, or on one row. */
 const SETTINGS_FOCUS: Readonly<Partial<Record<LeadScene, string>>> = { 'settings-runs': 'repeat:repeat-repeat-plan', 'settings-plugin-steps': 'steps:shipper.upload-testing', 'settings-memory': 'memory', 'settings-triggers': 'repeat' }
 export const createLeadFixtureStore = (scene: LeadScene) => {
-  const store = frameDestinationStore(previewStore({ leadAvailable: true, runtimes: isLeadAgentScene(scene) ? leadAgentRuntimes : [leadRuntime], theme: new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light' }))
+  // A keystore that stays locked: while the key runs the Lead, both reads are refused and nothing is sent ahead of them.
+  const locked = scene === 'key-locked' || scene === 'settings-key-locked'
+  const store = frameDestinationStore(previewStore({ leadAvailable: true, runtimes: isLeadAgentScene(scene) || locked ? leadAgentRuntimes : [leadRuntime], theme: new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light' }))
   if (scene === 'settings-seeds') Object.assign(store.getSnapshot(), { workspaces: ['Widgets', 'Docs', 'Website'].map(name => ({ name, path: `/workspace/${name.toLowerCase()}`, git: { branch: 'main', sha: 'a'.repeat(40) } })) })
   if (scene === 'no-folder') Object.assign(store.getSnapshot(), { workspaces: [], workspace: null, goals: new Map(), teams: new Map(), boardEvidence: new Map(), flowExecutions: new Map(), flowRuns: new Map(), sessions: new Map() })
   if (scene === 'opening-jobs') Object.assign(store.getSnapshot(), {
@@ -48,7 +50,7 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
   const shellRequest = store.transport.request.bind(store.transport)
   let current = leadSceneProjection(scene), schedule = leadSchedule, memory = leadMemory
   let memoryView = scene === 'memory-proposal-again' ? leadMemoryAgainView : scene === 'memory-proposal' || scene === 'settings-memory' ? leadMemoryView : { ...leadMemoryView, revision: 0, core: [], archive: [], inbox: [], history: [], coreBytes: 0 }
-  let work: LeadWorkBoard = isLeadAgentScene(scene) ? leadAgentWork(scene) : scene === 'work-ledger' ? leadWorkFixture : { version: 1, items: [], more: 0 }
+  let work: LeadWorkBoard = isLeadAgentScene(scene) ? leadAgentWork(scene) : scene === 'work-ledger' ? leadWorkFixture : scene === 'stopped-chat' || scene === 'stopped-chats' || scene === 'stopped-left' ? leadStoppedWork(scene) : { version: 1, items: [], more: 0 }
   let presence = scene === 'presence' || scene === 'away-digest' ? leadPresenceFixture() : { version: 1 as const, digest: null, brief: { enabled: false, at: '07:30' },
     // The desk's record: the first question answered, the newest still open after the person wrote about something else.
     asks: scene === 'ask-options' ? [{ id: 'ordinary-ask', status: 'answered' as const, answer: { option: 'Fix focus only', by: 'Desktop', at: Date.now() - 600_000 } }, { id: 'live-ask', status: 'open' as const }] : [] }
@@ -86,14 +88,15 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
   }
   let steps: ConsentPolicyRow[] = scene === 'settings-plugin-steps' ? pluginStepRows : []
   const stepsView = (project: string): ConsentPolicyView => ({ project, rows: steps })
-  let agents = isLeadAgentScene(scene) ? leadAgentView(scene) : null
+  let agents: LeadAgentView | null = isLeadAgentScene(scene) ? leadAgentView(scene)
+    : locked ? { ...leadAgentView('settings-agents'), use: { kind: 'auto' }, runs: 'key', keyStored: true, model: null } : null
   store.transport.request = (async (method: HostMethodName, input: unknown) => {
     const params = input as Record<string, any>
     // What runs the Lead, as the desk answers it. A scene that is not about that has a desk that never says.
     if (method === 'lead/agent/read') { if (!agents) throw { code: 'lead-method-unavailable' }; return agents }
     if (agents && method === 'lead/agent/choose') {
       const { use, next } = params as LeadAgentChoose
-      return agents = { ...agents, ...(use ? { use, ...(use.kind === 'agent' ? { current: use.agent } : {}) } : {}), ...(next ? { next } : {}) }
+      return agents = { ...agents, ...(use ? { use, ...(use.kind === 'agent' ? { current: use.agent, runs: 'agent' as const } : { runs: 'key' as const }) } : {}), ...(next ? { next } : {}) }
     }
     if (agents && method === 'lead/agent/away') return agents = { ...agents, agents: agents.agents.map(one => one.id === params.agent ? { ...one, away: params.on ? 'on' as const : 'off' as const, asked: true as const } : one) }
     if (method === 'lead/work/check' || method === 'lead/work/approve' || method === 'lead/work/judge') {
@@ -215,6 +218,13 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
       return rulesView()
     }
     if (method === 'lead/work/list') return work
+    // As on the desk: a chat that was stopped leaves the running ones, and every window is told.
+    if (method === 'turn/interrupt' && work.running) {
+      const { running, ...rest } = work, left = running.filter(chat => chat.id !== `${params.runtime}:${params.sessionId}`)
+      work = left.length ? { ...rest, running: left } : rest
+      queueMicrotask(() => store.lead.changed({ method: 'lead/work/changed', params: work }))
+      return {}
+    }
     if (method === 'lead/work/close') {
       // As on the desk: the person's close moves the item to Done, newest first, and is never undone.
       const closed = work.items.find(item => item.id === params.id)
@@ -269,16 +279,18 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
         ...(params.action === 'auto' ? { auto: params.on } : {}) }
       return memoryView
     }
+    if (method === 'workspace/locate' && scene === 'project-closed') return (input as unknown as { readonly paths: readonly string[] }).paths.map(path => ({ path, state: 'changed', message: `${path.split('/').at(-1)} at ${path} changed since you opened it. Open it again to use it.`, found: path }))
     if (method === 'lead/thread/read' || method === 'lead/settings/read') {
       // A desk with no folder open: the host has no Lead journal yet and refuses both reads, as it does live.
       if (scene === 'no-folder') throw Object.assign(new Error('lead-project-missing'), { code: 'lead-project-missing' })
+      if (locked && agents?.runs === 'key') throw Object.assign(new Error('lead-key-locked'), { code: 'lead-key-locked' })
       return scene === 'loading' ? new Promise<never>(() => {}) : current
     }
     return shellRequest(method, input as never)
   }) as typeof store.transport.request
   // A real facade, so frames exercise subscription, revision fencing and actions.
   Object.assign(store, { lead: createLeadState(store.transport, () => true) })
-  if (scene !== 'loading' && scene !== 'no-folder') emit(current)
+  if (scene !== 'loading' && scene !== 'no-folder' && !locked) emit(current)
   {
     const workbench = { ...emptyWorkbench(), navigation: { current: scene.startsWith('settings-') ? { kind: 'settings' as const, route: { kind: 'section' as const, section: 'lead' as const, focus: SETTINGS_FOCUS[scene] ?? null } } : { kind: 'lead' as const }, back: [], forward: [] } }
     Object.assign(store.getSnapshot(), { workbench, layout: workbench.main, activeSessionKey: null, sessions: new Map(), sidebarCollapsed: false, sidebarFloating: false })
@@ -288,7 +300,7 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
 const LeadSurface = ({ scene }: { readonly scene: LeadScene }) => {
   useTheme()
   const store = useStore(), snapshot = useSnapshot(), current = snapshot.workbench.navigation.current
-  if (scene.startsWith('app-shell') || scene === 'no-folder' || isLeadAgentScene(scene) && scene !== 'settings-agents') return <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}><TopBarProvider><ShellHostsProvider>
+  if (scene.startsWith('app-shell') || scene === 'no-folder' || scene === 'project-closed' || (isLeadAgentScene(scene) && !scene.startsWith('settings-') || scene === 'key-locked')) return <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}><TopBarProvider><ShellHostsProvider>
     <Workbench pageActive pages={<MainPages onSignIn={() => {}} onNewTeam={() => {}} libraryImportIntent={0} />} sidebar={<Sidebar activeDestination="lead" onOpenSettings={() => {}} onOpenLibrary={() => {}} onOpenAgents={() => {}} onOpenTeams={() => {}} onOpenUsage={() => {}} onBrowseFolders={() => {}} onSignIn={() => {}} onSearch={() => {}} />} />
     <ShellOutlets activeOwner="destination:lead" hostOwner="work" />
   </ShellHostsProvider></TopBarProvider></ShellProvider>

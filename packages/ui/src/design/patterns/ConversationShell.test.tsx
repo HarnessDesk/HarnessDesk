@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ConversationThread, threadFollowsEnd } from './ConversationShell'
+import { DecisionCard } from './DecisionCard'
 
 /**
  * The dock floats over the thread and the thread reserves its measured height
@@ -148,6 +149,114 @@ it('observes a held-pointer move before a reply or resize can follow, even befor
   expect(threadFollowsEnd(thread)).toBe(false)
   act(() => resize.forEach(callback => callback()))
   expect(thread.scrollTop).toBe(300)
+})
+
+it('goes on following its end while the pointer is on a card that only opens things', () => {
+  const card = (request?: string) => <ConversationThread keepEnd>
+    <DecisionCard heading="Upload finished" request={request} actions={<button>Open chat</button>} />
+    <p>last message</p>
+  </ConversationThread>
+  act(() => root.render(card()))
+  const thread = container.firstElementChild as HTMLElement
+  const sizes = { scrollHeight: 1200, clientHeight: 800 }
+  box(thread, sizes)
+  const grow = (): void => { sizes.scrollHeight += 100; act(() => resize.forEach(callback => callback())) }
+  grow()
+  act(() => thread.querySelector('button')!.dispatchEvent(pointer('pointerover')))
+  grow()
+  expect(thread.scrollTop).toBe(1400)
+
+  // The same card with something to answer.
+  act(() => root.render(card('result-1')))
+  act(() => thread.querySelector('button')!.dispatchEvent(pointer('pointerover')))
+  grow()
+  expect(thread.scrollTop).toBe(1400)
+})
+
+it('stands still while the pointer is on a card that waits for an answer, and follows again when it leaves', () => {
+  const card = (waits: boolean) => <ConversationThread keepEnd>
+    <section data-slot="decision-card"><h3>Accept these changes?</h3>{waits && <div data-part="decision" data-asks=""><div data-part="decision-actions"><button>Accept</button></div></div>}</section>
+    <p>last message</p>
+  </ConversationThread>
+  act(() => root.render(card(true)))
+  const thread = container.firstElementChild as HTMLElement
+  const sizes = { scrollHeight: 1200, clientHeight: 800 }
+  box(thread, sizes)
+  const grow = (): void => { sizes.scrollHeight += 100; act(() => resize.forEach(callback => callback())) }
+  grow()
+  expect(thread.scrollTop).toBe(1300)
+
+  act(() => thread.querySelector('button')!.dispatchEvent(pointer('pointerover')))
+  grow()
+  expect(threadFollowsEnd(thread)).toBe(false)
+  expect(thread.scrollTop).toBe(1300)
+
+  act(() => thread.querySelector('p')!.dispatchEvent(pointer('pointerover')))
+  expect(thread.scrollTop).toBe(1400)
+
+  // Out of the thread altogether, and a card that was answered under the pointer.
+  act(() => thread.querySelector('h3')!.dispatchEvent(pointer('pointerover')))
+  grow()
+  expect(thread.scrollTop).toBe(1400)
+  act(() => thread.dispatchEvent(pointer('pointerleave')))
+  expect(thread.scrollTop).toBe(1500)
+  act(() => thread.querySelector('h3')!.dispatchEvent(pointer('pointerover')))
+  act(() => root.render(card(false)))
+  grow()
+  expect(thread.scrollTop).toBe(1600)
+})
+
+it('puts a card under the pointer back when something above it grew, and leaves a scroll of the reader alone', () => {
+  act(() => root.render(<ConversationThread keepEnd><p>before</p><section data-slot="decision-card"><div data-part="decision" data-asks=""><div data-part="decision-actions"><button>Accept</button></div></div></section></ConversationThread>))
+  const thread = container.firstElementChild as HTMLElement, card = thread.querySelector('section')!
+  const sizes = { scrollHeight: 800, clientHeight: 800 }
+  box(thread, sizes)
+  let above = 600
+  vi.spyOn(card, 'getBoundingClientRect').mockImplementation(() => ({ top: above - thread.scrollTop }) as DOMRect)
+  thread.scrollTop = 0
+  act(() => thread.querySelector('button')!.dispatchEvent(pointer('pointerover')))
+  above = 640
+  sizes.scrollHeight = 840
+  // The browser says what is under the pointer now before the thread hears of its new size.
+  act(() => thread.querySelector('button')!.dispatchEvent(pointer('pointerover')))
+  act(() => resize.forEach(callback => callback()))
+  expect(card.getBoundingClientRect().top).toBe(600)
+
+  thread.scrollTop = 10
+  act(() => thread.dispatchEvent(new Event('scroll')))
+  act(() => resize.forEach(callback => callback()))
+  expect(thread.scrollTop).toBe(10)
+})
+
+it('keeps still for a finger that touched the card, until it touches something else', () => {
+  act(() => root.render(<ConversationThread keepEnd><section data-slot="decision-card"><div data-part="decision" data-asks=""><div data-part="decision-actions"><button>Accept</button></div></div></section><p>last message</p></ConversationThread>))
+  const thread = container.firstElementChild as HTMLElement
+  const sizes = { scrollHeight: 1200, clientHeight: 800 }
+  box(thread, sizes)
+  const grow = (): void => { sizes.scrollHeight += 100; act(() => resize.forEach(callback => callback())) }
+  const touch = (type: string): Event => Object.assign(pointer(type), { pointerType: 'touch' })
+  grow()
+  act(() => thread.querySelector('button')!.dispatchEvent(touch('pointerover')))
+  act(() => thread.dispatchEvent(touch('pointerleave')))
+  grow()
+  expect(thread.scrollTop).toBe(1300)
+  // The message box, say: outside the thread.
+  act(() => document.body.dispatchEvent(touch('pointerover')))
+  expect(thread.scrollTop).toBe(1400)
+})
+
+it('does not take the reader back to the end for a pointer that leaves a card, when they had scrolled up', () => {
+  act(() => root.render(<ConversationThread keepEnd><section data-slot="decision-card"><div data-part="decision" data-asks=""><div data-part="decision-actions"><button>Accept</button></div></div></section><p>last message</p></ConversationThread>))
+  const thread = container.firstElementChild as HTMLElement
+  box(thread, { scrollHeight: 1200, clientHeight: 800 })
+  thread.scrollTop = 400
+  act(() => thread.dispatchEvent(new Event('scroll')))
+  act(() => thread.querySelector('button')!.dispatchEvent(pointer('pointerover')))
+  act(() => thread.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 })))
+  thread.scrollTop = 200
+  act(() => thread.dispatchEvent(new Event('scroll')))
+  act(() => thread.dispatchEvent(pointer('pointerleave')))
+  expect(thread.scrollTop).toBe(200)
 })
 
 it('keeps a completed drag released when the pointerup arrives before its pending scroll event', () => {

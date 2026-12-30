@@ -1093,11 +1093,7 @@ test('a deleted room says what went, and leaves the conversations alone', async 
   // The conversations are untouched: still running, and now in no room, which
   // is the state a conversation working on its own has always had.
   assert.equal(port.peers.length, 2)
-  await assert.rejects(
-    () => team.board(codex),
-    /not in a room/,
-    'it has no board, and is told so in the words a conversation on its own gets',
-  )
+  await assert.rejects(() => team.board(codex), /not on a Team/)
 })
 
 test('deleteRoom stands down active await_work waiters immediately (#436)', async (t) => {
@@ -1115,7 +1111,7 @@ test('deleteRoom stands down active await_work waiters immediately (#436)', asyn
 
   // When session is closed, deleted members memory is pruned
   team.onSessionClosed(codex.runtime as RuntimeId, codex.sessionId)
-  await assert.rejects(() => team.awaitWork(codex), /This conversation is not in a room/)
+  await assert.rejects(() => team.awaitWork(codex), /This conversation is not on a Team/)
 })
 
 test('deleted members memory is pruned when joining another room, leaving, forgetting, or runtime detaching (#436)', async (t) => {
@@ -1129,7 +1125,7 @@ test('deleted members memory is pruned when joining another room, leaving, forge
   await team.joinRoom(otherRoom.id, codex.runtime as RuntimeId, codex.sessionId)
   // Joining other room pruned deleted member entry
   team.leaveRoom(otherRoom.id, codex.runtime as RuntimeId, codex.sessionId)
-  await assert.rejects(() => team.awaitWork(codex), /This conversation is not in a room/)
+  await assert.rejects(() => team.awaitWork(codex), /This conversation is not on a Team/)
 
   // Test runtime detach
   const room2 = await team.createRoom('/repo', 'room-detach')
@@ -1137,14 +1133,14 @@ test('deleted members memory is pruned when joining another room, leaving, forge
   await team.deleteRoom(room2.id)
   assert.equal(await team.awaitWork(claude), 'stand down — the room was deleted')
   team.onRuntimeDetached(claude.runtime as RuntimeId)
-  await assert.rejects(() => team.awaitWork(claude), /This conversation is not in a room/)
+  await assert.rejects(() => team.awaitWork(claude), /This conversation is not on a Team/)
 
   const room3 = await team.createRoom('/repo', 'conversation-detach')
   await team.joinRoom(room3.id, claude.runtime as RuntimeId, claude.sessionId)
   await team.deleteRoom(room3.id)
   assert.equal(await team.awaitWork(claude), 'stand down — the room was deleted')
   team.onSessionDetached(claude.runtime as RuntimeId, claude.sessionId, 'Conversation stopped.')
-  await assert.rejects(() => team.awaitWork(claude), /This conversation is not in a room/)
+  await assert.rejects(() => team.awaitWork(claude), /This conversation is not on a Team/)
 })
 
 test('a delete that cannot reach the disk is refused, not acknowledged', async (t) => {

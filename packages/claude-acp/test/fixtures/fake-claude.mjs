@@ -123,7 +123,8 @@ const MODELS = [
     displayName: 'Sonnet 5.5',
     description: 'Sonnet 5.5',
     supportsEffort: true,
-    supportedEffortLevels: ['low', 'medium', 'high'],
+    // FAKE_CLAUDE_SONNET_LEVELS gives Sonnet the levels a newer one has.
+    supportedEffortLevels: process.env.FAKE_CLAUDE_SONNET_LEVELS?.split(',') ?? ['low', 'medium', 'high'],
   },
   { value: 'haiku', resolvedModel: 'claude-haiku-4-5', displayName: 'Haiku', description: 'Haiku 4.5' },
 ]
@@ -576,6 +577,8 @@ const textOf = (message) => {
 }
 
 let preToolHooks = []
+// What runs when a prompt is taken, before any tool.
+let promptHooks = []
 let controlId = 0
 const pendingControls = new Map()
 const requestControl = (request) => new Promise(resolve => {
@@ -668,6 +671,7 @@ const onLine = (line) => {
         }
         if (request.disallowedTools) disallowedTools = request.disallowedTools.join(',')
         preToolHooks = (request.hooks?.PreToolUse ?? []).flatMap(hook => hook.hookCallbackIds)
+        promptHooks = (request.hooks?.UserPromptSubmit ?? []).flatMap(hook => hook.hookCallbackIds)
         skillShellHooks = (request.hooks?.PreSkillShellCommand ?? []).flatMap(hook => hook.hookCallbackIds)
         log(`skill-shell-hooks ${JSON.stringify((request.hooks?.PreSkillShellCommand ?? []).map(hook => ({ count: hook.hookCallbackIds.length, timeout: hook.timeout ?? null })))}`)
         respond({
@@ -757,10 +761,19 @@ const onLine = (line) => {
     if (text === 'bridge wait for steer') { narrate('waiting for direction'); return }
     if (text.startsWith('git-steer-run ')) {
       const request = JSON.parse(text.slice('git-steer-run '.length)), quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
-      const child = spawnShell('/bin/zsh', ['-lc', [request.binary, ...request.args].map(quote).join(' ')], { cwd: process.cwd(), env: process.env })
-      let output = ''
-      child.stdout.on('data', data => { output += data }); child.stderr.on('data', data => { output += data })
-      child.on('close', () => reply(output))
+      // As Claude Code does it: the prompt's hooks, then, for a command the model asked for (`tool`), the tool's.
+      // A command without one is the program's own.
+      void (async () => {
+        const hook = (id, input) => requestControl({ subtype: 'hook_callback', callback_id: id,
+          input: { session_id: sessionId, cwd: process.cwd(), transcript_path: '/tmp/fake-transcript', ...input } })
+        if (request.promptHooks !== false) for (const id of promptHooks) await hook(id, { hook_event_name: 'UserPromptSubmit', prompt: 'fixture' })
+        if (request.tool) for (const id of preToolHooks) await hook(id, { hook_event_name: 'PreToolUse', tool_use_id: 'tool-asked', ...request.tool })
+        // `env` stands for a program left over from an earlier process, which keeps what that one was handed.
+        const child = spawnShell('/bin/zsh', ['-lc', [request.binary, ...request.args].map(quote).join(' ')], { cwd: process.cwd(), env: { ...process.env, ...request.env } })
+        let output = ''
+        child.stdout.on('data', data => { output += data }); child.stderr.on('data', data => { output += data })
+        child.on('close', () => reply(output))
+      })()
       return
     }
     if (text.startsWith('skill-shell ')) {

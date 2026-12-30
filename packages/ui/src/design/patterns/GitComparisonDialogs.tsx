@@ -58,7 +58,7 @@ export const MergeDialog = ({
   // another conversation's: preselect the one in front, or nothing (#2444).
   // In the conversation's own checkout its branch is the one merged into, so
   // the likely ask is bringing the main line in: offer that instead.
-  const sessions = useSessionBranches()
+  const sessions = useSessionBranches(root)
   const mainLine = current !== null && current === sessions.focused ? choices.find((choice) => choice === 'main' || choice === 'master') : undefined
   const [ref, setRef] = useState(fixedRef ?? preselect ?? (sessions.focused && choices.includes(sessions.focused) ? sessions.focused : mainLine ?? ''))
   const [busy, setBusy] = useState(false)
@@ -73,7 +73,8 @@ export const MergeDialog = ({
       if (performMerge) { await performMerge(); onDone(true); return }
       const outcome = await store.transport.request('git/merge', { root, ref, ...(expectedBranch ? {expectedBranch} : {}) })
       settle(store, root, outcome)
-      if (outcome.conflicts.length === 0) await onMerged?.(outcome)
+      // Once it landed, conflicts are those of the person's own edits coming back.
+      if (outcome.merged || outcome.conflicts.length === 0) await onMerged?.(outcome)
       onDone(true)
     } catch (raised) {
       setError(reason(raised))

@@ -1,3 +1,5 @@
+import { relativeTo, reportedAbsolutePath } from './paths'
+
 /**
  * A local file reference, with the line it starts at when it names one.
  *
@@ -29,21 +31,24 @@ const FILE_EXTENSIONS = /\.(?:md|mdx|markdown|txt|rst|adoc|json|jsonc|ya?ml|toml
  * `README.md` or `run_tests.sh`. `./main.rs` or `main.rs:1` still opens.
  */
 const DOMAIN_EXTENSIONS = /\.(?:md|rs|py|sh|cc|mm|fish)$/i
+const DRIVE_ABSOLUTE = /^[a-z]:[\\/]/i
 
 export const fileLink = (href: string): FileLink | null => {
+  const isFileUrl = /^file:/i.test(href)
   let value: string
   try {
-    if (/^file:/i.test(href)) {
+    if (isFileUrl) {
       const url = new URL(href)
       if (url.host && url.host !== 'localhost') return null
-      value = decodeURIComponent(url.pathname) + decodeURIComponent(url.hash)
+      value = decodeURIComponent(url.pathname).replace(/^\/(?=[a-z]:\/)/i, '') + decodeURIComponent(url.hash)
     } else value = decodeURIComponent(href)
   } catch { return null }
   const match = POSITION.exec(value)
   const path = match ? match[1]! : value
   const line = match ? Number(match[2] ?? match[3]) : undefined
   if (line !== undefined && !Number.isSafeInteger(line)) return null
-  if (!path || /[\u0000-\u001f<>\\?#:]/.test(path) || path.startsWith('//') || path.endsWith('/')) return null
+  const name = isFileUrl && DRIVE_ABSOLUTE.test(path) ? path.slice(2) : path
+  if (!path || /[\u0000-\u001f<>\\?#:]/.test(name) || path.startsWith('//') || path.endsWith('/')) return null
   const named = /[/.]/.test(path) || BARE_NAMES.test(path)
   if (!named) return null
   // A line-less name with no directory is a file only when its extension says so.
@@ -53,8 +58,45 @@ export const fileLink = (href: string): FileLink | null => {
   }
   return line === undefined ? { path } : { path, line }
 }
+/** A drive letter and one slash or backslash, as `C:/…`, `C:\…` or `/C:/…`. Not `c:name`, and not `c://host`. */
+const WRITTEN_DRIVE = /^\/?([a-z]:)[\\/](?![\\/])/i
+
+/**
+ * The spellings of a file that only a Windows folder gives a meaning: a path
+ * with its drive letter, or a relative path with backslashes. Returns the same
+ * reference said the way every link is read — a local `file:` URL, or a
+ * relative path with slashes — so no drive letter is ever left in a page as a
+ * scheme. Null for anything else, and for every folder that is not on a drive.
+ */
+export const windowsFileHref = (href: string, folder: string | undefined): string | null => {
+  if (!folder || !DRIVE_ABSOLUTE.test(folder)) return null
+  // Some text cannot be written into an address (half an emoji, say): decoding and encoding both throw on it.
+  try {
+    const value = decodeURIComponent(href)
+    // A file address says where it is by itself, and is read as one.
+    if (/^file:/i.test(value)) return null
+    const drive = WRITTEN_DRIVE.exec(value)
+    // Without a drive: relative only. A leading slash is the drive's root or a server.
+    if (!drive && (!value.includes('\\') || /^[\\/]/.test(value))) return null
+    const spelled = (drive ? value.slice(drive[0].length) : value).replace(/\\/g, '/')
+    // Read by the same rule as every other link: no scheme, query or control character gets by.
+    const link = fileLink(encodeURI(drive ? `./${spelled}` : spelled))
+    if (!link || link.path.startsWith('/')) return null
+    const path = encodeURI(drive ? link.path.slice(2) : link.path)
+    const written = `${drive ? `file:///${drive[1]}/` : ''}${path}${link.line === undefined ? '' : `:${link.line}`}`
+    // A drive letter is never left as a scheme, however the reference was spelled.
+    return /^[a-z]:/i.test(written) ? null : written
+  } catch { return null }
+}
 /** A relative link follows the owning checkout, never the browser URL. */
 export const filePathInRoot = (path: string, root: string): string | null => {
+  if (DRIVE_ABSOLUTE.test(root)) {
+    const base = reportedAbsolutePath(root, null)
+    const absolute = base && reportedAbsolutePath(path, base)
+    return base && absolute && relativeTo(absolute, base) !== absolute ? absolute : null
+  }
+  if (!root.startsWith('/') || root.startsWith('//') || DRIVE_ABSOLUTE.test(path) || /^[\\/]{2}/.test(path)) return null
+  // On POSIX, a backslash in a filename is literal.
   const cleanRoot = root.replace(/\/$/, '')
   const parts: string[] = []
   for (const part of (path.startsWith('/') ? path : `${cleanRoot}/${path}`).split('/')) {

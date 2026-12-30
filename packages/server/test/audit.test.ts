@@ -9,6 +9,7 @@ import { approvalId, type Session } from '@harnessdesk/protocol'
 import { AuditLog, type AuditEntry, type ClientAuditEntry } from '../src/audit.js'
 import { Host, Logger, StateStore } from '../src/index.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * The audit log's read side. The write side is exercised through the host; what
@@ -101,7 +102,7 @@ test('a policy decision is in the audit as soon as the notice it pushed can be a
   })
   const session = (await host.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   const live = runtime.sessions.get(session.id) as FakeSession
 
@@ -110,7 +111,7 @@ test('a policy decision is in the audit as soon as the notice it pushed can be a
      hands back its promise — and this is the earliest a window could ask,
      which is exactly when one that saw the notice does. */
   const answered = live.askApproval(approvalId('ap-policy'))
-  const audit = (await host.call('audit/query', { root: '/w' })) as AuditEntry[]
+  const audit = (await host.call('audit/query', { root: WORK })) as AuditEntry[]
 
   // Two controls, both true with or without the wait: the rule did answer the
   // agent, and the read side did answer the question it was asked.
@@ -142,6 +143,26 @@ test('client entries share the file and remain outside session audit queries', a
   assert.equal((await log.query({ root: '/repo' })).length, 1)
 })
 
+test('a request dropped as the one beside it was declined leaves no note that it expired', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'approval-beside-'))
+  const runtime = new FakeRuntime()
+  const host = new Host({ logger: silent, state: new StateStore(join(dir, 'state.json')), catalogRefreshMs: 0 })
+  t.after(() => host.dispose())
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
+  host.register(runtime)
+  await host.start()
+  const session = await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })
+  const live = runtime.sessions.get(session.id)!
+  await live.send([{ type: 'text', text: 'Edit it and run the tests.' }])
+  const id = approvalId('beside')
+  void live.askApproval(id)
+  runtime.emit({ type: 'approval/resolved', sessionId: session.id, approvalId: id, resolution: { outcome: 'expired', besideDecline: true } })
+  live.finish()
+  assert.equal(host.registry.hasApproval(FAKE_RUNTIME_ID, session.id, id), false)
+  assert.deepEqual(host.registry.get(FAKE_RUNTIME_ID, session.id)!.session.turns.flatMap(turn => turn.items).filter(item => item.type === 'notice'), [])
+  assert.deepEqual(await host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, approvalId: id, decision: { type: 'cancel' } }), { outcome: 'expired' })
+})
+
 test('an expired request leaves a transcript note and a stale response never reaches the agent', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'approval-expired-'))
   const runtime = new FakeRuntime()
@@ -150,7 +171,7 @@ test('an expired request leaves a transcript note and a stale response never rea
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
   host.register(runtime)
   await host.start()
-  const session = await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })
+  const session = await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })
   const live = runtime.sessions.get(session.id)!
   await live.send([{ type: 'text', text: 'Check the site.' }])
   const id = approvalId('expired')

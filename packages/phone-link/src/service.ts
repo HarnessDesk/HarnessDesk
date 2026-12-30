@@ -18,6 +18,8 @@ export interface PhoneLinkOptions {
   readonly dir: string
   readonly policy: PhonePolicy
   readonly call: (method: string, params: unknown, device: Device) => Promise<unknown>
+  /** What this device's own earlier request came to, where a call is about to be refused (`EndpointDeps.earlier`). */
+  readonly earlier?: (method: string, params: unknown, device: Device) => Promise<{ readonly answer: unknown } | null>
   /** The table of each kind of device that is not a phone (`DeviceSurface`). A kind with none can ask for nothing. */
   readonly surfaces?: DeviceSurfaces
   /** The interface to listen on. The default reaches the local network; `127.0.0.1` keeps it on this machine. */
@@ -39,9 +41,25 @@ export interface PhoneLinkOptions {
   readonly platform?: string
 }
 
-export interface PendingEnrollment extends Enrollment {
+export interface PendingEnrollment extends Omit<Enrollment, 'codeExpiresAt'> {
   readonly id: string
   readonly requestedAt: number
+  /**
+   * Set while the phone is not there to be let in: `away`, it may still come back to this question; `full`, the same, but
+   * the desk has the most devices it allows, so it would be turned away; `gone`, it may not come back.
+   */
+  readonly left?: 'away' | 'full' | 'gone'
+}
+
+/** A question at the desk, and the link its phone waits on now. */
+interface Asked extends Omit<PendingEnrollment, 'left'> {
+  readonly codeExpiresAt: number
+  link: { readonly endpoint: PhoneEndpoint; answer(tiers: readonly PhoneTier[] | null): void } | null
+  gone: boolean
+  /** Ends the wait, set once: a phone that comes back gets no more time. */
+  readonly timer: ReturnType<typeof setTimeout>
+  /** While the phone is away: ends the wait when its code expires, if that comes first. */
+  codeTimer: ReturnType<typeof setTimeout> | null
 }
 
 /** How a phone is reaching this desk right now: on the same network, or through the account's relay. */
@@ -115,7 +133,9 @@ export class PhoneLinkService {
   /** When each endpoint signed in, in order, so the latest connection of a phone is the one it is reached on. */
   readonly #signedIn = new Map<PhoneEndpoint, number>()
   #signIns = 0
-  readonly #pending = new Map<string, PendingEnrollment & { readonly endpoint: PhoneEndpoint; settle(tiers: readonly PhoneTier[] | null): void }>()
+  readonly #pending = new Map<string, Asked>()
+  /** The latest pairing code made, by id. */
+  #latestCode: string | null = null
   readonly #listeners = new Set<(change: PhoneLinkChange) => void>()
   readonly #failures = new Map<string, { count: number; resetAt: number }>()
   #refusals: PhoneRefusal[] = []
@@ -183,7 +203,8 @@ export class PhoneLinkService {
   }
 
   devices(): readonly Device[] { return this.registry.list() }
-  pending(): readonly PendingEnrollment[] { return [...this.#pending.values()].map(({ settle: _settle, endpoint: _endpoint, ...request }) => request) }
+  pending(): readonly PendingEnrollment[] { return [...this.#pending.values()].map(({ link, gone, timer: _timer, codeTimer: _codeTimer, codeExpiresAt: _expiresAt, ...request }) =>
+    ({ ...request, ...(link ? {} : { left: gone ? 'gone' as const : this.registry.full ? 'full' as const : 'away' as const }) })) }
   /** Connections the desk turned away in the last ten minutes, newest first (at most five). Gone once a phone pairs. */
   refusals(): readonly PhoneRefusal[] {
     const now = this.#now()
@@ -251,7 +272,10 @@ export class PhoneLinkService {
     const deadline = account ? Math.min(now + ttlSeconds * 1000, account.expiresAt) : now + ttlSeconds * 1000
     const issued = this.registry.issueOffer(Math.max(0, Math.floor(deadline / 1000) * 1000 - now), now, kind)
     const expiresAt = issued.expiresAt
+    this.#latestCode = issued.id
     if (issued.replaced > 0) this.#changed('codes')
+    // "It is gone, make a new code" has been answered.
+    for (const [id, request] of this.#pending) if (request.gone) this.#settle(id, null)
     // The kind is written on every code, a phone's included: a code with none comes from a desk older than kinds.
     // An assistant's code is read by the service that holds its key, which is told no computer's name.
     const offer: PairingOffer = {
@@ -336,10 +360,13 @@ export class PhoneLinkService {
 
   /**
    * Answer "Allow this phone?". An id that is no longer waiting is ignored. The person's defaults are a phone's alone:
-   * a device of another kind is let in to read, with what was ticked beside it as far as its kind goes.
+   * a device of another kind is let in to read, with what was ticked beside it as far as its kind goes. A phone that is
+   * away is not let in, and its question stays (`PendingEnrollment.left`).
    */
   allow(id: string, tiers?: readonly PhoneTier[]): boolean {
-    const kind = this.#pending.get(id)?.kind ?? 'phone'
+    const request = this.#pending.get(id)
+    if (!request?.link) return false
+    const { kind } = request
     return this.#settle(id, tiersOnAllow(kind, tiers ?? (kind === 'phone' ? this.options.policy.defaultTiers : [])))
   }
   deny(id: string): boolean { return this.#settle(id, null) }
@@ -474,15 +501,19 @@ export class PhoneLinkService {
   }
 
   #endpoint(remote: string, transport: EndpointTransport, route: PhoneRoute, expectDevice?: string): PhoneEndpoint {
+    // A link the desk ends is over for the question at the desk at once: the far end may take long to say it has gone.
+    const ending: EndpointTransport = { ...transport, close: (code, reason) => { transport.close(code, reason); this.#left(endpoint) } }
     const endpoint: PhoneEndpoint = new PhoneEndpoint({
       identity: this.identity, registry: this.registry, ring: this.ring, policy: this.options.policy,
       ...(this.options.surfaces ? { surfaces: this.options.surfaces } : {}),
-      call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }), ...(route === 'nearby' ? { nearby: true } : {}),
+      call: this.options.call, ...(this.options.earlier ? { earlier: this.options.earlier } : {}), now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }), ...(route === 'nearby' ? { nearby: true } : {}),
       ...(this.options.removedMs ? { removedMs: this.options.removedMs } : {}),
       ...this.#platform(),
       confirm: enrollment => this.#ask(enrollment, endpoint),
       onCodeUsed: () => this.#changed('codes'),
-      onPaired: () => {
+      onPaired: device => {
+        // Let in with a newer code: the question it left under an older one has its answer.
+        for (const [id, request] of this.#pending) if (!request.link && request.deviceId === device.id) this.#settle(id, null)
         if (this.#refusals.length > 0) { this.#refusals = []; this.#dropped = []; this.#armRefusals(); this.#changed('refusals') }
         this.#changed('devices')
       },
@@ -493,7 +524,7 @@ export class PhoneLinkService {
         this.options.log?.('phone signed in', { device: device.id, route })
         this.#changed('devices')
       },
-    }, transport)
+    }, ending)
     this.#endpoints.add(endpoint)
     this.#routes.set(endpoint, route)
     if (transport.pressure) this.#pressure.set(endpoint, () => transport.pressure!())
@@ -504,8 +535,7 @@ export class PhoneLinkService {
     if (!this.#endpoints.delete(endpoint)) return
     const signedIn = endpoint.device !== null
     endpoint.dispose()
-    // One that left before it was answered cannot be let in any more: it is not left on the page to be allowed in vain.
-    for (const [id, request] of this.#pending) if (request.endpoint === endpoint) this.#settle(id, null)
+    this.#left(endpoint)
     const draining = endpoint.idle()
     this.#draining.add(draining)
     void draining.finally(() => this.#draining.delete(draining)).catch(() => {})
@@ -542,23 +572,70 @@ export class PhoneLinkService {
   }
 
   #ask(enrollment: Enrollment, endpoint: PhoneEndpoint): Promise<readonly PhoneTier[] | null> {
-    const id = randomUUID()
     return new Promise(resolve => {
-      const timer = setTimeout(() => this.#settle(id, null), this.options.confirmTimeoutMs ?? 120_000)
-      timer.unref()
-      this.#pending.set(id, {
-        ...enrollment, id, requestedAt: this.#now(), endpoint,
-        settle: tiers => { clearTimeout(timer); resolve(tiers) },
-      })
+      const link = { endpoint, answer: resolve }
+      // The same phone back with its code (`DeviceRegistry.redeemOffer`) takes its place in the question it left. A link
+      // it still had is the older one, and is closed.
+      const waiting = [...this.#pending.values()].find(one => one.code === enrollment.code)
+      if (waiting) {
+        const older = waiting.link
+        if (waiting.codeTimer) clearTimeout(waiting.codeTimer)
+        waiting.link = link
+        waiting.codeTimer = null
+        older?.endpoint.kick(CloseCode.REPLACED, 'this phone came back on a new connection')
+        older?.answer(null)
+      } else {
+        const id = randomUUID()
+        const timer = setTimeout(() => this.#ranOut(id), this.options.confirmTimeoutMs ?? 120_000)
+        timer.unref()
+        this.#pending.set(id, { ...enrollment, id, requestedAt: this.#now(), link, gone: false, timer, codeTimer: null })
+      }
       this.#changed('pending')
     })
+  }
+
+  /**
+   * A link ended before the person answered, so nobody can be let in on it. A phone may come back to the question while
+   * it stands and its code lasts. Any other kind's question goes with its link.
+   */
+  #left(endpoint: PhoneEndpoint): void {
+    for (const [id, request] of this.#pending) {
+      if (request.link?.endpoint !== endpoint) continue
+      if (request.kind !== 'phone') { this.#settle(id, null); continue }
+      const { link } = request
+      request.link = null
+      link.answer(null)
+      const codeLeft = request.codeExpiresAt - this.#now()
+      if (codeLeft <= 0) { this.#ranOut(id); continue }
+      request.codeTimer = setTimeout(() => this.#ranOut(id), codeLeft)
+      request.codeTimer.unref()
+      this.#changed('pending')
+    }
+  }
+
+  /**
+   * Nobody answered in time. A phone that is there is turned away, as by a no. One that is away cannot come back any
+   * more: the desk says so and offers a new code, unless a newer one has been made already.
+   */
+  #ranOut(id: string): void {
+    const request = this.#pending.get(id)
+    if (!request) return
+    this.registry.endWait(request.code, true)
+    if (request.link || request.code !== this.#latestCode) return void this.#settle(id, null)
+    clearTimeout(request.timer)
+    if (request.codeTimer) clearTimeout(request.codeTimer)
+    request.gone = true
+    this.#changed('pending')
   }
 
   #settle(id: string, tiers: readonly PhoneTier[] | null): boolean {
     const request = this.#pending.get(id)
     if (!request) return false
     this.#pending.delete(id)
-    request.settle(tiers)
+    clearTimeout(request.timer)
+    if (request.codeTimer) clearTimeout(request.codeTimer)
+    this.registry.endWait(request.code)
+    request.link?.answer(tiers)
     this.#changed('pending')
     return true
   }

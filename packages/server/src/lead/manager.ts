@@ -36,6 +36,8 @@ export interface LeadManagerOptions {
   /** The desk's last reading of an agent's allowance; it never asks the agent. */
   readonly usage: (runtime: AgentRuntime) => UsageReport | null
   readonly keyStored: () => Promise<boolean>
+  /** Whether the stored key is one this computer cannot read. The record is only read. */
+  readonly keyUnreadable: () => Promise<boolean>
   /** Whether somebody is at a window or phone of this desk, or still has an answer coming. Left out: always. */
   readonly here?: () => Promise<boolean>
   readonly report?: (event: LeadAgentEvent) => void
@@ -95,9 +97,10 @@ export class LeadManager {
   }
   /**
    * The person's choice, for the next request: a reply under way is finished by whoever began it. `restart` carries the
-   * change when it is between the key and an agent, which the Lead's own process has to start again for.
+   * change when it is between the key and an agent, which the Lead's own process has to start again for. True when
+   * another one runs the Lead for it: not for another model, and not while the one it comes to was stopped here before.
    */
-  async choose({ use, next }: LeadAgentChoose, restart: (apply: () => Promise<void>) => Promise<void> = apply => apply()): Promise<void> {
+  async choose({ use, next }: LeadAgentChoose, restart: (apply: () => Promise<void>) => Promise<void> = apply => apply()): Promise<boolean> {
     // Who takes over when it runs out is read as one is opened. One that already stands in gives way, or it would go on for
     // as long as its conversation does; the one they chose to run it stays.
     if (next) {
@@ -106,7 +109,7 @@ export class LeadManager {
       const live = this.transport.agent ?? this.transport.opening, { use: runs } = await this.#read()
       if (live === null ? this.transport.choosing : runs.kind !== 'agent' || runs.agent !== live) this.transport.retire()
     }
-    if (!use) { this.options.changed?.(); return }
+    if (!use) { this.options.changed?.(); return false }
     if (use.kind === 'agent' && !this.options.runtimes().some(runtime => String(runtime.info.id) === use.agent)) throw refusal('lead-agent-missing')
     if (use.kind === 'key' && !await this.options.keyStored()) throw refusal('lead-key-missing')
     const apply = async () => {
@@ -114,8 +117,11 @@ export class LeadManager {
       if (use.kind === 'agent') this.transport.forgive(use.agent)
       this.transport.retire()
     }
-    await (await this.#onAgent(use) === await this.active() ? apply() : restart(apply))
+    const before = await this.use(), restarts = await this.#onAgent(use) !== await this.#onAgent(before)
+    await (restarts ? restart(apply) : apply())
     this.options.changed?.()
+    const same = use.kind === before.kind && (use.kind !== 'agent' || before.kind === 'agent' && use.agent === before.agent)
+    return restarts || !same && await this.active() && (await this.standing()).problem !== 'stopped'
   }
   /** Whether an agent may work for the Lead while nobody is there. Kept by the agent, not by the account it is signed in to. */
   async setAway(agent: string, on: boolean): Promise<void> {
@@ -126,8 +132,8 @@ export class LeadManager {
     this.options.changed?.()
   }
   async view(): Promise<LeadAgentView> {
-    const [{ use, away, asked }, keyStored, active, standing, { runtimes, next }] = await Promise.all([this.#read(), this.options.keyStored(), this.active(), this.standing(), this.#candidates()])
-    return { version: 1, use, next, runs: active ? 'agent' : 'key', keyStored, current: standing.agent, model: this.#modelName(standing), agents: this.#agents(use.kind === 'agent' ? use.agent : null).filter(installed).map(runtime => {
+    const [{ use, away, asked }, keyStored, keyUnreadable, active, standing, { runtimes, next }] = await Promise.all([this.#read(), this.options.keyStored(), this.options.keyUnreadable(), this.active(), this.standing(), this.#candidates()])
+    return { version: 1, use, next, runs: active ? 'agent' : 'key', keyStored, ...(keyUnreadable ? { keyUnreadable } : {}), current: standing.agent, model: this.#modelName(standing), agents: this.#agents(use.kind === 'agent' ? use.agent : null).filter(installed).map(runtime => {
       const { problem, retryAt, unasked } = this.#standing(runtime), manages = !!runtime.info.manager
       return { id: String(runtime.info.id), name: runtime.info.presentation.name, ...(unasked ? {} : { manages }), away: this.#away(runtime, away), ...(asked.includes(this.#agent(runtime)) ? { asked: true as const } : {}), ...(runtimes.includes(runtime) ? {} : { same: true as const }), ...(problem && (manages || problem !== 'missing') ? { problem } : {}), ...(retryAt === undefined ? {} : { retryAt }) }
     }) }

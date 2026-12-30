@@ -1,4 +1,5 @@
 import { readFlowHostRole } from './flow-steps.js'
+import { BACKUP_CHUNK_CHARS } from './backup-transfer.js'
 import { WRITER_FEEDBACK_LIMIT } from './team.js'
 import { signInSite } from './browser-access.js'
 import { PLUGIN_SECRET_NAME, readPluginSecretValue, type PluginSecretValue } from './plugin-secrets.js'
@@ -8,7 +9,7 @@ import { PHONE_SIGN_IN_CODE_LIMIT } from './phone-signin.js'
 import { sendAtProblem } from './session.js'
 import { LEAD_STAGES } from './lead-stage.js'
 import { SIMULATOR_UDID } from './ios.js'
-import { parseLeadApprovalRevoke, parseLeadRepeatControl, parseLeadBudgetRaise, parseLeadSpendLimitSet, parseLeadActionInput, parseLeadCardDecision, parseLeadEmpty, parseLeadResume, parseLeadSettingsUpdate, parseLeadSteerInput, parseLeadScheduleUpdate, parseLeadMemoryUpdate, parseLeadThreadSend } from './lead.js'
+import { parseLeadApprovalRevoke, parseLeadRepeatControl, parseLeadBudgetRaise, parseLeadSpendLimitSet, parseLeadActionInput, parseLeadCardDecision, parseLeadEmpty, parseLeadResume, parseLeadSettingsUpdate, parseLeadSteerInput, parseLeadScheduleUpdate, parseLeadMemoryUpdate, parseLeadThreadSend, parseLeadWaitingChange } from './lead.js'
 import { AGENT_DESCRIPTION_LIMIT, AGENT_NAME_LIMIT, SEAT_PREFERENCE_LIMIT } from './agent.js'
 import { AUTHORING_AGENT_LIMIT, SHAPE_LAYOUT_SIZE_LIMIT, type AgentFieldEdit, type AuthoringTarget, type StartContext, type WritableAuthoringTarget } from './authoring.js'
 import { TYPED_ANSWER_MAX, TYPED_ANSWERS_MAX, type ApprovalDecision } from './approval.js'
@@ -18,6 +19,7 @@ import { TRIGGER_DAILY_USD_MAX, TRIGGER_ID } from './intake.js'
 import type { TriggerBudget, TriggerCommentFrom, TriggerDefinition, TriggerField, TriggerOn, TriggerSource } from './intake.js'
 import { QUESTION_WAIT_PREFERENCE, QUESTION_WAITS } from './question-wait.js'
 import { JOB_WAKE_PREFERENCE } from './job-notices.js'
+import { NAME_CHATS_PREFERENCE } from './chat-naming.js'
 import { ARCHIVE_WORKTREE_MODES, ARCHIVE_WORKTREE_PREFERENCE } from './archive-worktree.js'
 import { CARRY_ON_CHOICES, CARRY_ON_DECISIONS, CARRY_ON_PREFERENCE, type CarryOnDecision } from './carry-on.js'
 import { CEILING_LEVELS } from './ceiling.js'
@@ -268,20 +270,31 @@ const failedStartId: Validator<string> = (value, path = '') => {
   return id
 }
 const stringOrNull: Validator<string | null> = (value, path) => value === null ? null : isString(value, path)
+const optionValueValidator: Validator<string | boolean> = (value, path = '') =>
+  typeof value === 'string' || typeof value === 'boolean'
+    ? value
+    : (() => {
+        throw new ValidationError(path, `expected string or boolean, got ${typeof value}`)
+      })()
+
 export const failedStartValidator = shape({
   id: failedStartId,
   text: isString,
   input: arrayOf(userContentValidator),
   place: shape({ cwd: stringOrNull, worktree: optional(isString), base: optional(isString),
-    fromDefault: optional(isBoolean), testCommit: optional(isString) }),
+    fromDefault: optional(isBoolean), isolated: optional(isBoolean), testCommit: optional(isString),
+    whole: optional((value: unknown, path?: string) => literalTrue(value, path)) }),
   runtime: optional(isString),
   routeId: stringOrNull,
   approvals: optional(shape({ runtime: isString, value: literalUnion('ask', 'allow') })),
   carried: optional(shape({ runtime: isString, values: recordOf(isString) })),
+  values: optional(recordOf(optionValueValidator)),
   sendAt: optional(isNumber),
   session: optional(isString),
   delivery: optional(literalUnion('ready', 'unconfirmed')),
+  project: optional(isString),
   detail: isString,
+  needs: optional(literalUnion('picture', 'place', 'chat')),
 }) as Validator<FailedStart>
 
 const nonEmptyUserContent: Validator<UserContent[]> = (value, path = '') => {
@@ -299,13 +312,6 @@ const reviewRequestValidator: Validator<ReviewRequest> = taggedUnion('type', {
   commit: shape({ type: literalUnion('commit'), sha: isString, delivery }) as Validator<ReviewRequest>,
   custom: shape({ type: literalUnion('custom'), instructions: isString, delivery }) as Validator<ReviewRequest>,
 })
-
-const optionValueValidator: Validator<string | boolean> = (value, path = '') =>
-  typeof value === 'string' || typeof value === 'boolean'
-    ? value
-    : (() => {
-        throw new ValidationError(path, `expected string or boolean, got ${typeof value}`)
-      })()
 
 /**
  * Typed answers, keyed by question id: strings only, each within
@@ -530,6 +536,12 @@ const withWorkspaceFolder = <T extends Record<string, unknown>>(read: Validator<
     return { ...read(params, path), expectedFolder: workspaceFolderBinding(expectedFolder, `${path}.expectedFolder`) }
   }
 
+/** By runtime, what a seat that names no model starts on (`SeatStarts`). */
+const seatStarts: Validator<Record<string, { model: string; effort?: string }>> = (value, path = '') => {
+  const start = goalShape({ model: isFilled, effort: optional(isFilled) })
+  return Object.fromEntries(Object.entries(isObject(value, path)).map(([runtime, one]) => [runtime, start(one, `${path}.${runtime}`)]))
+}
+
 /** Preserve every role key, including prototype names: the Flow compiler
  * must report an unknown role rather than silently dropping its override. */
 const flowSeatOverrides: Validator<Record<string, FlowSeat[]>> = (value, path = '') => {
@@ -651,7 +663,7 @@ const goalValidators = {
     surface: optional(literalUnion('mcp')), ask: optional(goalShape({ needs: assistantNeeds, waitMs: assistantWait })),
   }),
   'client/agents': goalShape({}),
-  'client/agent': goalShape({ runtime: clientRuntime }),
+  'client/agent': goalShape({ runtime: clientRuntime, cwd: optional(atMost(4096, isFilled)) }),
   'client/agent/set': goalShape({ runtime: clientRuntime, set: clientSettings }),
   'client/agent/signIn': goalShape({ runtime: clientRuntime }),
   'client/projects': goalShape({}),
@@ -1234,7 +1246,7 @@ const authoringValidators = {
   'authoring/save/pending': goalShape({}),
   'authoring/save/resume': goalShape({ id: goalHex([32]) }),
   'authoring/save/discard': goalShape({ id: goalHex([32]) }),
-  'authoring/start/preview': goalShape({ pluginSource: optional(pluginFlowSource), seats: optional(flowSeatOverrides), context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal), independent: optional(confirmedRoles) }),
+  'authoring/start/preview': goalShape({ pluginSource: optional(pluginFlowSource), seats: optional(flowSeatOverrides), starts: optional(seatStarts), context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal), independent: optional(confirmedRoles) }),
   'authoring/shape/render': goalShape({ policy: flowPolicyValidator, over: optional(atMost(256 * 1024)) }),
   'authoring/triggers/draft': goalShape({ id: triggerSlug, on: triggerSourceValidator, opens: triggerOpensValidator }),
   'authoring/triggers/render': goalShape({ definitions: triggerDefinitionsValidator }),
@@ -1272,7 +1284,7 @@ const windowPreferences: Validator<Record<string, unknown>> = (value, path = '')
       throw new ValidationError(`${path}.${key}`, `expected one of: ${ARCHIVE_WORKTREE_MODES.join(', ')}`)
     }
     if (key === CARRY_ON_PREFERENCE) carryOnPolicyValidator(patch[key], `${path}.${key}`)
-    if (key === JOB_WAKE_PREFERENCE) isBoolean(patch[key], `${path}.${key}`)
+    if (key === JOB_WAKE_PREFERENCE || key === NAME_CHATS_PREFERENCE) isBoolean(patch[key], `${path}.${key}`)
   }
   return patch
 }
@@ -1568,7 +1580,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'account/recoverStorage': shape({}),
   'account/openSignIn': shape({}),
   'account/cancel': shape({}),
-  'account/delete': shape({}),
+  'account/delete': shape({ accountId: optional(atMost(256, isFilled)), signInGeneration: atMost(200, isFilled) }),
   'account/signOut': shape({ localOnly: optional(isBoolean) }),
   'account/unlinkPhone': shape({ deviceId: (value, path = '') => {
     const id = isString(value, path)
@@ -1629,27 +1641,34 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/team/preview': phoneShape({ project: phoneText(120), flow: phoneText(128), revision: phoneText(64), goal: phoneFlowGoal, key: phoneStartKey,
     device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/team/receipt': phoneShape({ key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
-  'workspace/team/run/read': phoneShape({ id: phoneText(128) }),
+  'workspace/team/run/read': phoneShape({ id: phoneText(128), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/team/changes': phoneShape({ id: phoneText(128) }),
   'workspace/team/stop': phoneShape({ id: phoneText(128), run: phoneText(128), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), worktree: optional(isBoolean), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/agent/models': phoneShape({ agent: phoneText(120), project: optional(phoneText(120)) }),
   'workspace/session/continueInCopy': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),
+  'workspace/session/model': (value, path = '') => {
+    const params = phoneShape({ id: phoneText(300), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) })(value, path)
+    if (params.model === undefined && params.effort === undefined) throw new ValidationError(`${path}.model`, 'names a model, an effort or both')
+    return params
+  },
   'workspace/session/rename': phoneShape({ id: phoneText(300), title: (value, path) => phoneText(200)(value, path).trim() }),
   'workspace/session/archive': phoneShape({ id: phoneText(300), archived: isBoolean }),
   'workspace/session/pin': phoneShape({ id: phoneText(300), pinned: isBoolean }),
   'workspace/session/delete': phoneShape({ id: phoneText(300) }),
-  'workspace/stop': phoneShape({ id: phoneText(300) }),
+  'workspace/stop': phoneShape({ id: phoneText(300), turn: optional(phoneText(120)) }),
   'workspace/session/queue': (value, path = '') => {
-    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard', 'now'), reply: optional(phoneText(120)), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) })(value, path)
+    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard', 'now'), reply: optional(phoneText(120)), rev: optional(phoneText(40)), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) })(value, path)
     // Continue releases the whole queue; only a discard can be about one reply.
     if (params.action === 'continue' && params.reply !== undefined) throw new ValidationError(`${path}.reply`, 'continue takes no reply')
+    if (params.rev !== undefined && params.reply === undefined) throw new ValidationError(`${path}.rev`, 'rev is of the reply that is named')
     // Now is about one waiting reply, named.
     if (params.action === 'now' && params.reply === undefined) throw new ValidationError(`${path}.reply`, 'now names the reply to send')
     return params
   },
-  'workspace/session/steer': phoneShape({ id: phoneText(300), text: phoneText(32_000), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/session/steer': phoneShape({ id: phoneText(300), text: phoneText(32_000), key: phoneStartKey, turn: optional(phoneText(120)), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/unread': phoneShape({ id: phoneText(300) }),
   'workspace/session/tasks': phoneShape({ id: phoneText(300) }),
   'workspace/session/task/stop': phoneShape({ id: phoneText(300), task: phoneText(300), token: phoneText(64) }),
@@ -1706,6 +1725,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'lead/chat/stop': phoneShape({ id: phoneText(300), effectId: optional(phoneText(256)) }),
   'lead/thread/read': parseLeadEmpty,
   'lead/thread/send': parseLeadThreadSend,
+  'lead/thread/waiting': parseLeadWaitingChange,
   'lead/card/decide': parseLeadCardDecision,
   'lead/approval/revoke': parseLeadApprovalRevoke,
   'lead/action/perform': parseLeadActionInput,
@@ -1797,12 +1817,13 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     budget: optionalNullable(planBudgetInputValidator),
   }),
   'runtime/options': shape({ runtime: isString }),
-  'runtime/refreshCatalog': shape({ runtime: isString }),
+  'runtime/refreshCatalog': shape({ runtime: isString, background: optional(isBoolean), anyway: optional(isBoolean) }),
   'runtime/sessionDefaults': shape({
     runtime: isString,
     cwd: optional(isString),
     values: optional(recordOf(optionValueValidator)),
     fresh: optional(isBoolean),
+    starting: optional(isBoolean),
   }),
   'runtime/options/set': shape({ runtime: isString, optionId: isString, value: optionValueValidator }),
   'runtime/skills': shape({ runtime: isString, cwd: optional(isString) }),
@@ -1870,6 +1891,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'history/removeImported': shape({ runtime: isString }),
   'storage/usage': shape({}),
   'storage/kept': shape({}),
+  'storage/deletionsWaiting': shape({}),
   'storage/cleanupPreview': shape({ olderThanDays: storageAge, exclude: arrayOf(shape({ runtime: isString, sessionId: isString })) }),
   'storage/cleanup': shape({ olderThanDays: storageAge, exclude: arrayOf(shape({ runtime: isString, sessionId: isString })), includeDirty: isBoolean, inventoryToken: isString }),
   'history/clearCached': shape({}),
@@ -1884,6 +1906,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'session/deskWorked': shape({}),
   'session/index': shape({
+    includeTeamSeats: optional(isBoolean),
     runtimes: optional(arrayOf(isString)),
     cursor: optional(isString),
     pageSize: optional((value, path) => {
@@ -1902,9 +1925,13 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'session/search': shape({ runtime: isString, query: isString }),
   'transcripts/search': shape({ query: isString, includeTools: optional(isBoolean) }),
-  'transcripts/searchPage': shape({ query: isString, includeTools: optional(isBoolean) }),
+  'transcripts/searchPage': shape({ query: isString, includeTools: optional(isBoolean), namesOnly: optional(isBoolean), includeTeamSeats: optional(isBoolean) }),
   'backup/export': isObject,
   'backup/import': shape({ backup: isObject }),
+  'backup/importChunk': shape({
+    upload: atMost(64, isFilled), offset: nonNegativeSafeInteger,
+    length: nonNegativeSafeInteger, text: atMost(BACKUP_CHUNK_CHARS),
+  }),
   'brief/start': goalShape({
     brief: isFilled, cwd: optional(isFilled), seat: optional(flowSeatValidator), mode: optional(literalUnion('read', 'write', 'full')),
     commit: optional(isFilled), title: optional(isFilled), continue: optional(isFilled),
@@ -1912,7 +1939,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'brief/list': goalShape({ project: optional(isFilled), active: optional(isBoolean) }),
   'brief/stop': goalShape({ run: isFilled }),
   'brief/changes': goalShape({ run: isFilled }),
-  'brief/read': goalShape({ run: isFilled, wait: optional(isBoolean), timeoutMs: optional(screenNumber(0, 2_147_483_647)) }),
+  'brief/read': goalShape({ run: isFilled, wait: optional(isBoolean), timeoutMs: optional(screenNumber(0, 2_147_483_647)), seen: optional(flowWordList(1_000, atMost(64, isFilled))) }),
   'session/loadout': shape({ session: isString, runtime: optional(isString) }),
   'session/prepare-eviction': shape({ runtime: isString, sessionId: isString, identity: atMost(64, isString) }),
   'session/cache-snapshot': shape({ runtime: isString, sessionId: isString }),
@@ -1926,15 +1953,24 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     return parsed
   },
   'session/read': shape({ runtime: isString, sessionId: isString, reopen: optional(onlyTrue) }),
-  'session/create': shape({ mode: optional(literalUnion('test')), commit: optional(atMost(512, isFilled)), runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
+  'session/create': shape({ mode: optional(literalUnion('test')), commit: optional(atMost(512, isFilled)), runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding), start: optional(failedStartId) }),
   'session/startRecovery/list': shape({}),
+  'session/startRecovery/begin': failedStartValidator,
   'session/startRecovery/save': failedStartValidator,
   'session/startRecovery/send': shape({ id: failedStartId, runtime: isString, sessionId: isString }),
   'session/startRecovery/remove': shape({ id: failedStartId }),
+  'session/startRecovery/claim': shape({ id: failedStartId }),
+  'session/startRecovery/takeBack': shape({ chat: optional(shape({ runtime: isString, sessionId: isString })), worktree: optional(isString) }),
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)), reading: optional(onlyTrue) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
   'session/restoreWorktree': shape({ runtime: isString, sessionId: isString }),
+  'session/keptWorktreesInUse': shape({}),
+  'session/keptWorktreeReview': shape({ runtime: isString, sessionId: isString }),
+  'session/worktreesAside': shape({}),
+  'session/revealWorktree': shape({ runtime: isString, sessionId: isString }),
+  'session/discardIgnoredWorktree': shape({ runtime: isString, sessionId: isString, stamp: isString }),
+  'session/discardWorktreeStatus': shape({ runtime: isString, sessionId: isString, path: isString }),
   'session/discardWorktree': shape({ runtime: isString, sessionId: isString, stamp: isString }),
   'session/opened': shape({ runtime: isString, sessionId: isString }),
   'session/keepWaiting': shape({ runtime: isString, sessionId: isString, quietSince: (value, path = '') => {
@@ -1945,7 +1981,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/markUnread': shape({ runtime: isString, sessionId: isString }),
   'session/pins': shape({}),
   'session/pin': shape({ runtime: isString, sessionId: isString, pinned: isBoolean }),
-  'session/archive': shape({ runtime: isString, sessionId: isString, archived: isBoolean }),
+  'session/archive': shape({ runtime: isString, sessionId: isString, archived: isBoolean, stop: optional(isBoolean) }),
+  'session/archivedRunning': shape({}),
   'session/remove': shape({ runtime: isString, sessionId: isString, removed: isBoolean }),
   'session/delete': shape({ runtime: isString, sessionId: isString }),
   'session/close': shape({ runtime: isString, sessionId: isString, keepWorking: optional(isBoolean) }),
@@ -1977,19 +2014,19 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
 
   'turn/send': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator) }),
-  'turn/steer': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator), relayed: optional(isBoolean) }),
-  'turn/interrupt': shape({ runtime: isString, sessionId: isString }),
+  'turn/steer': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator), relayed: optional(isBoolean), turn: optional(isString) }),
+  'turn/interrupt': shape({ runtime: isString, sessionId: isString, turn: optional(isString) }),
   'turn/queue': (value, path = '') => {
-    const params = shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent, sendAt: optional(queueSendAt), afterDeny: optional(onlyTrue) })(value, path)
+    const params = shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent, sendAt: optional(queueSendAt), afterDeny: optional(onlyTrue), start: optional(failedStartId) })(value, path)
     // A refusal's reason goes next; a time for later would contradict it.
     if (params.afterDeny && params.sendAt !== undefined) throw new ValidationError(`${path}.sendAt`, 'a reason for a refusal is sent next, never at a time')
     return params
   },
-  'turn/queue/cancel': shape({ runtime: isString, sessionId: isString, id: isString }),
+  'turn/queue/cancel': shape({ runtime: isString, sessionId: isString, id: isString, rev: optional(nonNegativeSafeInteger) }),
   'turn/queue/update': shape({ runtime: isString, sessionId: isString, id: isString, input: nonEmptyUserContent }),
   'turn/queue/move': shape({ runtime: isString, sessionId: isString, id: isString, to: isNumber }),
   'turn/queue/flush': shape({ runtime: isString, sessionId: isString }),
-  'turn/queue/now': shape({ runtime: isString, sessionId: isString, id: isString }),
+  'turn/queue/now': shape({ runtime: isString, sessionId: isString, id: isString, rev: optional(nonNegativeSafeInteger) }),
   'turn/queue/clear': shape({ runtime: isString, sessionId: isString, onlyUnconfirmed: optional(isBoolean) }),
 
   'tasks/list': shape({ runtime: isString, sessionId: isString }),
@@ -2047,7 +2084,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     if (paths.length > 500) throw new ValidationError(path, `expected at most 500 paths, got ${paths.length}`)
     return paths
   } }),
-  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding), listed: optional(onlyTrue), restore: optional(onlyTrue) }),
+  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding), listed: optional(onlyTrue), restore: optional(onlyTrue), chosen: optional(onlyTrue), added: optional(onlyTrue) }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),
   'workspace/pick': isObject,
@@ -2110,13 +2147,13 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'terminal/close': shape({ terminalId: isString }),
 
   'worktree/list': shape({ root: isString, expectedFolder: optional(workspaceFolderBinding) }),
-  'worktree/create': shape({ root: isString, name: isString, base: optional(isString), fromDefault: optional(isBoolean), expectedFolder: optional(workspaceFolderBinding) }),
+  'worktree/create': shape({ root: isString, name: isString, base: optional(isString), fromDefault: optional(isBoolean), expectedFolder: optional(workspaceFolderBinding), start: optional(failedStartId) }),
   'worktree/startingPoint': shape({ root: isString, base: optional(isString), fromDefault: optional(isBoolean) }),
-  'worktree/changes': shape({ path: isString }),
-  'worktree/remove': shape({ path: isString, force: optional(isBoolean) }),
-  'worktree/bringHome': shape({ path: isString }),
+  'worktree/changes': shape({ path: isString, forRemoval: optional(isBoolean) }),
+  'worktree/remove': shape({ path: isString, force: optional(isBoolean), expect: optional(isString), partlyInGit: optional(isString) }),
+  'worktree/bringHome': shape({ path: isString, expect: optional(isString), partlyInGit: optional(isString) }),
   'worktree/mergeState': shape({ path: isString }),
-  'worktree/mergeBack': shape({ path: isString, base: optional(isString) }),
+  'worktree/mergeBack': shape({ path: isString, base: optional(isString), commit: optional(shape({ files: arrayOf(isString), message: isString })), seen: optional(shape({ branch: isString, tip: isString, mergeHead: nullableString, baseTip: optional(isString) })) }),
   'worktree/sessionBranches': shape({ root: isString }),
   'worktree/deleteSessionBranches': shape({ root: isString, branches: arrayOf(shape({ name: isString, tip: isString })), force: optional(isBoolean) }),
 
@@ -2348,7 +2385,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/concludingMessage': shape({ root: isString }),
   'git/conflictMarkerSize': shape({ root: isString, path: isString }),
   'git/branches': withWorkspaceFolder(shape({ root: isString, withBase: optional(isBoolean) })),
-  'git/checkout': shape({ root: isString, branch: isString, create: optional(isBoolean) }),
+  'git/checkout': shape({ root: isString, branch: isString, create: optional(isBoolean), leave: optional(isString) }),
   'walkthrough/read': shape({ runtime: isString, sessionId: isString, staged: isBoolean }),
   'walkthrough/write': shape({ runtime: isString, sessionId: isString, staged: isBoolean, change: isString }),
   'walkthrough/cancel': shape({ runtime: isString, sessionId: isString, staged: isBoolean, id: isString }),
@@ -2365,7 +2402,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/commit': shape({ root: isString, sha: isString }),
   'git/fileAtRevision': shape({ root: isString, sha: isString, path: isString }),
   'git/commitDiff': shape({ root: isString, sha: isString, path: isString }),
-  'git/createBranch': shape({ root: isString, name: isString, at: isString, checkout: optional(isBoolean) }),
+  'git/createBranch': shape({ root: isString, name: isString, at: isString, checkout: optional(isBoolean), leave: optional(isString) }),
   'git/commitAll': shape({ root: isString, message: isString, paths: optional(arrayOf(isString)) }),
   'git/stage': shape({ root: isString, paths: arrayOf(isString) }),
   'git/unstage': shape({ root: isString, paths: arrayOf(isString) }),
@@ -2376,17 +2413,17 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/merge': shape({ root: isString, ref: isString, expectedBranch: optional(isString) }),
   'git/mergeAbort': shape({ root: isString, mergeHead: isString, branch: optional(isString), attempt: optional(isString) }),
   'git/rebase': shape({ root: isString, onto: isString }),
-  'git/checkoutCommit': shape({ root: isString, sha: isString }),
+  'git/checkoutCommit': shape({ root: isString, sha: isString, leave: optional(isString) }),
   'git/renameBranch': shape({ root: isString, from: isString, to: isString }),
   'git/deleteBranch': shape({ root: isString, name: isString, force: optional(isBoolean) }),
   'git/createTag': shape({ root: isString, name: isString, at: isString, message: optional(isString) }),
   'git/deleteTag': shape({ root: isString, name: isString }),
-  'git/reset': shape({ root: isString, to: isString, mode: literalUnion('soft', 'mixed', 'hard') }),
+  'git/reset': shape({ root: isString, to: isString, mode: literalUnion('soft', 'mixed', 'hard'), overwriteIgnored: optional(isString) }),
   'git/revert': shape({ root: isString, sha: isString }),
   'git/cherryPick': shape({ root: isString, sha: isString }),
   'git/stashSave': shape({ root: isString, message: optional(isString) }),
-  'git/stashApply': shape({ root: isString, ref: isString, pop: optional(isBoolean) }),
-  'git/stashDrop': shape({ root: isString, ref: isString }),
+  'git/stashApply': shape({ root: isString, ref: isString, sha: optional(isString), pop: optional(isBoolean) }),
+  'git/stashDrop': shape({ root: isString, ref: isString, sha: optional(isString) }),
   'git/patch': shape({ root: isString, sha: isString }),
   'git/isAncestor': shape({ root: isString, ancestor: isString, descendant: isString }),
   'git/diffRange': shape({ root: isString, from: isString, to: isString, fromMergeBase: optional(isBoolean) }),
@@ -2411,6 +2448,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     path: isString,
     force: optional(isBoolean),
     expect: optional(isString),
+    partlyInGit: optional(isString),
   }),
   'git/worktreePrune': shape({ root: isString }),
   'git/worktreeLock': shape({
@@ -2534,6 +2572,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     }),
   }),
   'app/state/set': shape({ patch: windowPreferences, noticeBase: optional(shape({ inbox: optional(arrayOf(isObject)), noticePolicy: optional(isObject) })) }),
+  'app/unsent/get': goalShape({}),
+  'app/unsent/keep': goalShape({ key: atMost(8192, isFilled), draft: (value, path = '') => value === null ? null : isObject(value, path),
+    again: optional(literalTrue), over: optional(arrayOf(atMost(64))) }),
   'app/approvals/remember': shape({ path: isString, allow: isBoolean }),
   'app/here': goalShape({}),
   'app/browsers': isObject,

@@ -71,7 +71,6 @@ export const NODE_TESTS: readonly string[] = [
   'src/lib/intake.test.ts',
   'src/lib/ledger.test.ts',
   'src/lib/limits.test.ts',
-  'src/lib/needs-you.test.ts',
   'src/lib/notice-policy.test.ts',
   'src/lib/options.test.ts',
   'src/lib/overview-strip.test.ts',

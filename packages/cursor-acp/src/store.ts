@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { isCompactionSummary, splitContext, withoutCompaction } from '@harnessdesk/protocol'
@@ -28,7 +28,7 @@ import { isCompactionSummary, splitContext, withoutCompaction } from '@harnessde
  * conversation in a client that lists it means that conversation, and a
  * client that lists what it cannot remove is half a client. It goes to the
  * Trash rather than away, so a misread confirmation costs a drag back. And
- * **every read degrades to nothing**: a folder that is not there, a file that
+ * **listing and preview reads degrade to nothing**: a folder that is not there, a file that
  * will not parse, a database that is locked, all return empty rather than
  * throwing, because a listing that fails must fall back to what this bridge
  * knows on its own, not take the session list down with it.
@@ -404,20 +404,58 @@ export const CHAT_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/
  * has nothing stored, which is the ordinary case for a chat that never took
  * a turn.
  */
-export const chatPath = (chatId: string, home = homedir()): string | null => {
+export const chatPath = (chatId: string, home = homedir(), root = join(home, '.cursor', 'chats')): string | null => {
   if (!CHAT_ID.test(chatId)) return null
-  const root = join(home, '.cursor', 'chats')
-  let buckets: readonly string[]
-  try {
-    buckets = readdirSync(root)
-  } catch {
-    return null
+  let found: { path: string; canonical: string } | null = null
+  for (const bucket of storeBuckets(root)) {
+    const path = join(bucket, chatId)
+    const entry = lstatSync(path, { throwIfNoEntry: false })
+    if (!entry && absent(path)) continue
+    if (!entry?.isDirectory()) throw new Error(`Expected a conversation folder at ${path}.`)
+    let canonical: string
+    try { canonical = realpathSync(path) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && absent(path)) continue
+      throw error
+    }
+    if (found && found.canonical !== canonical) throw duplicateChat(found.path, path)
+    found ??= { path, canonical }
   }
-  for (const bucket of buckets) {
-    const candidate = join(root, bucket, chatId)
-    if (existsSync(join(candidate, 'meta.json'))) return candidate
+  return found?.path ?? null
+}
+
+export const duplicateChat = (first: string, second: string): Error => new Error(
+  `The conversation has separate copies. Choose which copy to keep and move it out of the store before retrying. The copies are at ${first} and ${second}.`,
+)
+
+const storeBuckets = (root: string): readonly string[] => {
+  let names: readonly string[]
+  try { names = readdirSync(root) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && absent(root)) return []
+    throw error
   }
-  return null
+  return names.map(name => join(root, name)).filter(path => {
+    const facts = statSync(path, { throwIfNoEntry: false })
+    if (!facts) absent(path)
+    return facts?.isDirectory() === true
+  })
+}
+
+/** Used on close, where any unreadable or unavailable store must be preserved. */
+export const hasStoredChats = (root: string): boolean =>
+  storeBuckets(root).some(bucket => readdirSync(bucket).length > 0)
+
+/** A missing entry through a broken link is evidence of an unavailable store. */
+export const absent = (path: string): boolean => {
+  for (let current = path; ; current = dirname(current)) {
+    const entry = lstatSync(current, { throwIfNoEntry: false })
+    if (entry?.isSymbolicLink()) {
+      try { realpathSync(current) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        throw new Error(`The conversation store link at ${current} is unavailable. Restore the link or reconnect its disk, then retry.`, { cause: error })
+      }
+    }
+    if (entry || dirname(current) === current) return current !== path || entry === undefined
+  }
 }
 
 /**
@@ -430,12 +468,14 @@ export const chatPath = (chatId: string, home = homedir()): string | null => {
  */
 export const trashChat = (path: string, home = homedir()): boolean => {
   const dir = join(home, '.Trash')
+  mkdirSync(dir, { recursive: true })
+  const destination = freeName(dir, basename(path))
   try {
-    mkdirSync(dir, { recursive: true })
-    renameSync(path, freeName(dir, basename(path)))
+    renameSync(path, destination)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && absent(path)) return false
+    throw error
   }
 }
 
@@ -449,10 +489,5 @@ const freeName = (dir: string, name: string): string => {
 }
 
 const taken = (path: string): boolean => {
-  try {
-    lstatSync(path)
-    return true
-  } catch {
-    return false
-  }
+  return lstatSync(path, { throwIfNoEntry: false }) !== undefined
 }

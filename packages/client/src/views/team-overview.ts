@@ -45,7 +45,9 @@ import {
   type SessionKey,
   type TeamSignal,
   sessionKey,
+  type FlowUnreviewed,
 } from '@harnessdesk/protocol'
+import { QUEUE_PAUSED } from './seat-holds.js'
 import { recordedRoundLimit } from './review-round.js'
 import { pendingFlowCards, runNeedsAttention, waitingForEvidence, waitingForFindings } from './run-attention.js'
 
@@ -78,6 +80,8 @@ export interface NeedsYouItem {
   card: number | null
   summary: string
   since: number
+  /** A person's step whose change moved past its review (`FlowRoundState.unreviewed`). */
+  olderReview?: FlowUnreviewed
   /** The open request a question or an approval is, so an answer reaches that one and not another asked in the same instant. Absent on a card. */
   approval?: ApprovalId
   /** The conversation that owns the request; approval ids are only unique within that conversation. */
@@ -265,6 +269,15 @@ export function seatsBlockedByHand<Seat extends { readonly record: Pick<SeatReco
   }))
 }
 
+/** What holds up the seat an open card is with, by the card: a seat whose work is in holds nothing up. `holds` is by seat. */
+export function heldCards<Seat extends { readonly record: Pick<SeatRecord, 'id' | 'session'> }>(cards: readonly Intent[], facts: CardOwnerFacts<Seat>, holds: ReadonlyMap<string, string>): ReadonlyMap<number, string> {
+  return new Map(cards.flatMap((card): [number, string][] => {
+    if (!holds.size || card.state === 'done' || card.state === 'abandoned') return []
+    const why = holds.get(String(cardOwner(card, facts)?.record.id))
+    return why ? [[card.id, why]] : []
+  }))
+}
+
 export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; needsYou: NeedsYouItem[]; seats: SeatRow[] } {
   const execution = input.run?.execution.goal === input.team ? input.run.execution : null
   const rounds = execution?.rounds ?? []
@@ -277,9 +290,12 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       round.state !== 'closed' && round.role === card.role && round.cards.includes(card.id)) &&
     (card.state === 'open' || card.state === 'claimed' || (card.blockedBy === 'hand' && Boolean(card.blockedReason?.trim()))))
   const decisions = [...personCards, ...activeCards.filter(card => pending.has(card.id))]
-  const needsYou: NeedsYouItem[] = decisions.map((card) => ({
-    kind: 'card', seat: ownerOf(card)?.record.id ?? null, card: card.id, summary: card.title, since: card.updatedAt,
-  }))
+  const needsYou: NeedsYouItem[] = decisions.map((card) => {
+    // A person's step whose change moved past its review says so wherever it asks for them.
+    const older = rounds.findLast((round) => round.state !== 'closed' && round.cards.includes(card.id))?.unreviewed
+    return { kind: 'card', seat: ownerOf(card)?.record.id ?? null, card: card.id, summary: card.title, since: card.updatedAt,
+      ...(older ? { olderReview: older } : {}) }
+  })
   const sentences = input.toolSentences ?? new Map<string, string>()
   const seats: SeatRow[] = input.seats.map((seat) => {
     const card = activeCards.find((one) => ownerOf(one)?.record.id === seat.record.id) ?? null
@@ -333,7 +349,7 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       done, durationMs, ...(moved ? { moved: true as const } : {}),
       seat: seat.record.id, name: seat.name, role: card?.role ?? round?.role ?? seat.record.role,
       card: card ? { id: card.id, title: card.title + (dependencies.length ? ` · after ${dependencies.map((id) => `#${id}`).join(', ')}` : '') } : null,
-      round: round?.n ?? null, state, reason: blocked?.blockedReason ?? waiting?.summary ?? (seat.paused ? 'Queued work is paused' : stuck?.reason ?? null),
+      round: round?.n ?? null, state, reason: blocked?.blockedReason ?? waiting?.summary ?? (seat.paused ? QUEUE_PAUSED : stuck?.reason ?? null),
       doing: latest ? doingWords(seatDoing(latest), folder, sentences) : activity?.doing?.kind === 'tool' ? doingWords(activity.doing, folder, sentences) : null,
       since: state === 'needs-you' ? waiting?.since ?? blocked?.updatedAt ?? stuck?.since ?? null
         : state === 'unread' ? seat.unreadSince

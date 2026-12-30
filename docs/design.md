@@ -2507,7 +2507,10 @@ edge. The search field is borderless inside the header. Type tabs are **All**,
 **Sessions**, **Projects**, **Teams**, **Agents** and **Commands**; **Include tool output**
 remains a separate filter. With an empty query, **Recents** comes before
 **Actions**. A session result leads with its title in primary ink and puts its
-agent and project at the right edge in secondary ink. The footer shows the
+agent and project at the right edge in secondary ink. A command or skill row
+is its name, whole, then at most one line of its description: beside the name,
+or under it where too little of the line is left, with the full text on hover.
+The footer shows the
 **Close Esc**, **Change type ←→** and **Open ↵** key hints.
 
 The `Palette stays top-centred` frame contract checks the fixed position before
@@ -2760,8 +2763,8 @@ controls, using the session's gap above the composer. Renewal's banner states
 only the earlier expiry time, once. An idle dock has
 no empty reading-measure or form-stack wrapper. Unavailable and unverifiable
 predecessor notices explain whether the previous result was not accepted or
-cannot be confirmed, and name the Lead to message to change the plan or stop
-the goal. Their action is Stop goal, opening ConfirmDialog with the consequence
+cannot be confirmed, and name the Lead to message to change the plan or stop.
+Their action is Stop goal, or Stop and the Lead's name with no goal agreed, opening ConfirmDialog with the consequence
 that files and worktrees are left as they are. Other active goal phases offer
 Stop in the composer's send track. The composer continues with the person's new instructions;
 once a goal is accepted, declined or stopped it accepts a new one. Both waits have synthetic preview scenes in both themes.
@@ -2773,7 +2776,14 @@ has started ("Step 1 of 2 · Repair the parser · 1 run", "no runs yet" before t
 Both come from the window's `progress` and `requestInFlight`, which the host reads from
 the journal. After the person's Stop, which makes no stopped card, the settled form says
 "This goal was stopped."; a stop the person did not make names its reason in the same line
-("…at its round allowance", "…because HarnessDesk could not verify that it could continue"). The line is absent while a plan, a result or a wait is for the
+("…at its round allowance", "…because HarnessDesk could not verify that it could continue"). Before a plan
+is agreed or a pull request followed there is no goal, and the line names the Lead: "Dex was stopped."
+A chat the Lead directs that still works after the stop is a Banner in ComposerNoticeStack, with Open and
+Stop; several are one ToolSection that counts them and opens to a list. Neither has a dismiss: it goes
+when the last chat ends, also after the person has written again. Its Stop is busy until the chat
+has left the list. With no goal and nothing waiting, that line offers Continue. Messages written while the Lead works
+stand in the list a conversation's waiting messages have (frames `waiting-messages`, `waiting-held`). Frames `stopped-chat`,
+`stopped-chats` and `stopped-left` show them. The line is absent while a plan, a result or a wait is for the
 person to answer, beside a card that already says the Lead stopped, and when the window
 cannot trust its projection. Frames `planning`, `running` and `stopped` show it in
 both themes. A plan card says what a step's seats do in role words ("write, then

@@ -2,12 +2,15 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { sessionKey, type RuntimeInfo, type Session, type SessionQueue } from '@harnessdesk/protocol'
+import { sessionKey, type HostMethodName, type RuntimeInfo, type Session, type SessionQueue } from '@harnessdesk/protocol'
 
+import { Toaster, toast } from '../design'
+import type { TransportEvents } from '../lib/transport'
 import { StoreProvider } from '../state/context'
 import { draftsOf, newSessionDraftKey } from '../state/drafts'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
 import { Composer } from './Composer'
+import { Notices } from './Notices'
 import { escapeSurface } from '../lib/overlays'
 
 /**
@@ -544,7 +547,7 @@ describe('the composer while a turn is running', () => {
     expect(textarea().value).toBe('Keep these newer words here')
   })
 
-  it('restores path attachments when the first send is refused before a session exists', async () => {
+  it('keeps the words and path attachments in the box when the first send is refused before a session exists', async () => {
     calls.queue.mockImplementationOnce(async () => false)
     mount({ busy: false, key: null })
     const draftKey = newSessionDraftKey(mountedSnapshot)
@@ -560,17 +563,96 @@ describe('the composer while a turn is running', () => {
       await Promise.resolve()
     })
 
-    expect(textarea().value).toBe('')
-    const recovery = mountedSnapshot.recoverableDrafts.get(draftKey)?.[0]
-    expect(recovery).toMatchObject({
+    expect(textarea().value).toBe('first message with a file')
+    expect(container.textContent).toContain('spec.md')
+    expect(draftsOf(mountedStore).live(draftKey)).toMatchObject({
       text: 'first message with a file',
       attachments: [{ name: 'spec.md', kind: 'file' }],
     })
-    const restore = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Restore'))
-    expect(restore).toBeDefined()
-    act(() => restore?.click())
-    expect(textarea().value).toBe('first message with a file')
-    expect(container.textContent).toContain('spec.md')
+    expect(mountedSnapshot.recoverableDrafts.get(draftKey) ?? []).toEqual([])
+  })
+
+  it('keeps a refused first send and its error with the conversation that refused it', async () => {
+    const store = new AppStore('ws://localhost:0/')
+    const agent = runtime(false)
+    const first = session(false, [], 'first')
+    const second = session(false, [], 'second')
+    const workspace = { path: '/w', name: 'w', lastOpenedAt: 0 }
+    const refusal = 'The agent refused the first message.'
+    const send = vi.fn(async ({ sessionId }: { sessionId: string }) => {
+      if (sessionId === first.id) throw new Error(refusal)
+      return { queuedId: null, sent: true }
+    })
+    const create = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second)
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { sessionId: string }) => {
+      switch (method) {
+        case 'runtime/health': return { state: 'idle' }
+        case 'runtime/account': return { accounts: [], signInMethods: [] }
+        case 'workspace/open': return workspace
+        case 'workspace/recent': return [workspace]
+        case 'session/create': return create()
+        case 'session/read':
+        case 'session/resume': return first
+        case 'turn/queue': return send(params)
+        default: return []
+      }
+    }) as typeof store.transport.request)
+    const { handlers } = store.transport as unknown as { handlers: TransportEvents }
+    handlers.onNotification({ method: 'runtime/added', params: { info: agent } })
+    await store.selectRuntime(agent.id, { remember: false })
+    await store.openWorkspace(workspace.path)
+    store.newDraft()
+    store.startDraftIn(null)
+    act(() => root.render(
+      <StoreProvider store={store}>
+        <Composer onChooseProject={() => {}} />
+        <Notices />
+        <Toaster />
+      </StoreProvider>,
+    ))
+
+    const restoreButton = () => [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Restore')
+    const paint = () => act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    const firstWords = 'Keep my first message'
+    const secondWords = 'Send this in the new conversation'
+    try {
+      type(firstWords)
+      await act(async () => { enter() })
+      await paint()
+      expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(agent.id, first.id))
+      expect(textarea().value).toBe(firstWords)
+      expect(restoreButton()).toBeUndefined()
+      expect(container.textContent).toContain('Message not sent')
+      expect(container.textContent).toContain(refusal)
+
+      act(() => { store.newDraft(); store.startDraftIn(null) })
+      await paint()
+      const freshDraft = container.textContent
+      expect(textarea().value).toBe('')
+      type(secondWords)
+      await act(async () => { enter() })
+      await paint()
+      expect(create).toHaveBeenCalledTimes(2)
+      expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(agent.id, second.id))
+      expect(send.mock.calls.map(([params]) => params)).toEqual([
+        { runtime: agent.id, sessionId: first.id, input: [{ type: 'text', text: firstWords }], start: expect.any(String) },
+        { runtime: agent.id, sessionId: second.id, input: [{ type: 'text', text: secondWords }], start: expect.any(String) },
+      ])
+      for (const text of [freshDraft, container.textContent]) {
+        expect.soft(text).not.toContain('Message not sent')
+        expect.soft(text).not.toContain(refusal)
+      }
+
+      await act(async () => { await store.openSession(first.id, { runtime: agent.id }) })
+      await paint()
+      expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(agent.id, first.id))
+      expect(container.textContent).toContain('Message not sent')
+      expect(container.textContent).toContain(refusal)
+      expect(restoreButton()).toBeUndefined()
+      expect(textarea().value).toBe(firstWords)
+    } finally {
+      act(() => { toast.dismiss() })
+    }
   })
 
   it('recovers a refused first send only in the originating project draft', async () => {
@@ -695,6 +777,26 @@ describe('the composer while a turn is running', () => {
     expect(container.querySelectorAll('[data-slot="composer-notice"]')).toHaveLength(2)
   })
 
+  it('says a draft set aside was kept, and only the refused message was not sent', async () => {
+    calls.queue.mockImplementationOnce(async () => false)
+    mount({ busy: true })
+    type('refused words')
+    await act(async () => {
+      enter()
+      type('newer words')
+      await Promise.resolve()
+    })
+    const notices = () => [...container.querySelectorAll('[data-slot="composer-notice"]')].map(node => node.textContent ?? '')
+    expect(notices()).toHaveLength(1)
+    expect(notices()[0]).toContain('Message not sent.')
+    act(() => container.querySelector<HTMLButtonElement>('[data-slot="composer-notice"] button')!.click())
+    expect(textarea().value).toBe('refused words')
+    const kept = notices().filter(text => text.includes('Restore it to swap with the current draft.'))
+    expect(kept).toHaveLength(1)
+    expect(kept[0]).toContain('Draft kept.')
+    expect(kept[0]).not.toContain('Message not sent.')
+  })
+
   it('clears recovery after an accepted steer', async () => {
     calls.steer.mockImplementationOnce(async () => true)
     mount({ busy: true, steer: true })
@@ -720,11 +822,27 @@ describe('the composer while a turn is running', () => {
 })
 
 describe('stopping a running turn', () => {
+  it('stops, and adds words to, the turn on the screen', async () => {
+    mount({ busy: true, steer: true })
+    type('Not that file')
+    await act(async () => { enter({ meta: true }); await Promise.resolve() })
+    expect(calls.steer).toHaveBeenCalledWith([{ type: 'text', text: 'Not that file' }], KEY, expect.any(Function), 't1')
+    // The next turn takes its place: a Stop pressed from now on is for that one.
+    act(() => {
+      const [one] = [...mountedSnapshot.sessions.values()]
+      const next = { ...one!, turns: [{ ...one!.turns[0]!, status: 'completed' }, { ...one!.turns[0]!, id: 't2' }] } as unknown as Session
+      mountedSnapshot = { ...mountedSnapshot, sessions: new Map([[KEY, next]]) }
+      mountedListeners.forEach((listener) => listener())
+    })
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't2')
+  })
+
   it('stops on Escape from the composer, and keeps what was typed', () => {
     mount({ busy: true })
     type('half a thought')
     act(() => { textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-    expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
     expect(textarea().value).toBe('half a thought')
   })
 
@@ -791,7 +909,7 @@ describe('stopping a running turn', () => {
     const stop = container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')
     expect(stop?.disabled).toBe(false)
     act(() => stop!.click())
-    expect(calls.interrupt).toHaveBeenLastCalledWith(other)
+    expect(calls.interrupt).toHaveBeenLastCalledWith(other, 't1')
     // Back on the first, still waiting on its host: still Stopping.
     act(() => {
       mountedSnapshot = { ...mountedSnapshot, activeSessionKey: KEY }
@@ -865,7 +983,7 @@ describe('stopping a running turn', () => {
       act(() => { button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })) })
       expect(calls.interrupt).not.toHaveBeenCalled()
       act(() => { button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
-      expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+      expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
     } finally {
       clock.mockRestore()
     }
@@ -978,7 +1096,8 @@ describe('the composer when the turn is over and its sub-agents are not', () => 
     // Nothing typed: the corner is Stop's alone, as beside a running turn.
     expect(container.querySelector('[aria-label="Send"]')).toBeNull()
     act(() => button!.click())
-    expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    // For the turn that left them: one that began meanwhile is not what was pressed.
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
     expect(calls.send).not.toHaveBeenCalled()
     expect(calls.queue).not.toHaveBeenCalled()
   })
@@ -1013,7 +1132,7 @@ describe('the composer when the turn is over and background work is not', () => 
   it('stops the turn while background work is also running', () => {
     mount({ busy: true, tasks: [running('t1')] })
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
-    expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
     expect(calls.stopTasks).not.toHaveBeenCalled()
   })
 })
@@ -1046,7 +1165,7 @@ describe('the composer when nothing is running', () => {
       },
     })
     expect(textarea().placeholder).toBe('Adds to the 1 message already waiting')
-    expect(container.querySelector('[aria-label="Queue"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Queue after 1 waiting"]')).not.toBeNull()
     expect(container.querySelector('[aria-label="Send"]')).toBeNull()
   })
 
@@ -1094,7 +1213,7 @@ describe('the composer when nothing is running', () => {
  * one that starts a turn.
  */
 describe('what the action button says about when the message goes', () => {
-  const action = (label: 'Send' | 'Queue' | 'Queue for after this turn'): HTMLButtonElement => {
+  const action = (label: 'Send' | `Queue after ${number} waiting` | 'Queue for after this turn'): HTMLButtonElement => {
     const element = container.querySelector(`[aria-label="${label}"]`)
     if (!element) throw new Error(`no ${label} button`)
     return element as HTMLButtonElement
@@ -1125,7 +1244,38 @@ describe('what the action button says about when the message goes', () => {
   it('draws the deferred weight when a held queue is ahead of it', () => {
     mount({ busy: false, queue: held })
     type('go')
-    expect(action('Queue').dataset.when).toBe('later')
+    expect(action('Queue after 1 waiting').dataset.when).toBe('later')
+  })
+
+  /**
+   * The placeholder says how many are ahead, and is gone with the first letter typed. So the button says it too, and
+   * for a held queue the other half: this press lets none of them go (`queue.test.ts` in the server has that).
+   */
+  it('says how many go first once there is something to send, and that a held queue sends nothing yet', () => {
+    const row = (id: string, more: object = {}) => ({ id, input: [{ type: 'text', text: id }], queuedAt: 0, state: 'queued', ...more })
+    const later = { sendAt: Date.now() + 3_600_000 }
+    const three = [row('q0'), row('q1'), row('q2'), row('q3', later)]
+    const paused = { status: 'paused', reason: 'stopped', messages: three } as unknown as SessionQueue
+    mount({ busy: false, queue: paused })
+    type('go')
+    expect(action('Queue after 3 waiting').title).toBe('Queue after 3 waiting. It waits until you press Send now.')
+    act(() => action('Queue after 3 waiting').focus())
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe('Queue after 3 waiting · ↵')
+    act(() => action('Queue after 3 waiting').click())
+    expect(calls.queue).toHaveBeenCalledTimes(1)
+    // One reply held by the agent's refusal, ahead of others that are not: this one is held behind it.
+    mount({ busy: false, queue: { status: 'waiting', reason: null, messages: [row('q0', { held: 'Refused.' }), row('q1')] } as unknown as SessionQueue })
+    type('go')
+    expect(action('Queue after 2 waiting').title).toBe('Queue after 2 waiting. It waits until you press Send now.')
+    // Not held: they go by themselves, and this one after them.
+    mount({ busy: false, queue: { status: 'waiting', reason: null, messages: [row('q0')] } as unknown as SessionQueue })
+    type('go')
+    expect(action('Queue after 1 waiting').title).toBe('Queue after 1 waiting')
+    // While a turn runs, the turn is what it waits for, as before.
+    mount({ busy: true, queue: paused })
+    type('go')
+    expect(action('Queue for after this turn').title).toBe('Queue for after this turn')
   })
 
   /**
@@ -1190,7 +1340,7 @@ it('a wrapped Seat cannot type, send or queue while a turn runs, but can still s
  expect(button!.parentElement!.children).toHaveLength(1)
  act(()=>button!.click())
  expect(calls.interrupt).toHaveBeenCalledTimes(1)
- expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+ expect(calls.interrupt).toHaveBeenCalledWith(KEY, 't1')
  expect(calls.send).not.toHaveBeenCalled()
  expect(calls.queue).not.toHaveBeenCalled()
  expect(calls.steer).not.toHaveBeenCalled()

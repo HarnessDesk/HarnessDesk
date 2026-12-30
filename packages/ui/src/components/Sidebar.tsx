@@ -48,15 +48,16 @@ import { accountForUsage, accountKey, accountName, accountIdentity, agentKey, pr
 import { workspaceForActions } from '../lib/chats'
 import { linkedTitle } from '../lib/linked-devices'
 import { folderName, projectRootOf } from '../lib/projects'
+import { worktreeRowNames } from '../lib/session-branches'
 import { anyBroken } from '../lib/agents'
 import { FlowIcon } from './Icons'
 import { Explorer, effectiveWindowMode } from '../editor'
 import { brandOf } from '../lib/identity'
-import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, namesItsAccount, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, type Readiness } from '../lib/readiness'
 import { useStatedLimitClock } from '../lib/use-stated-limit-clock'
 import { HarnessMark } from './BrandIcons'
 import { RuntimeMark } from './RuntimeBrandIcons'
-import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction } from './HarnessDeskAccount'
+import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction, useHarnessDeskSignOutConfirmation } from './HarnessDeskAccount'
 import { Clipped, EmptyState } from '../design'
 import type { Section } from './Settings'
 import { describeHostReport, formatMoney, reportNeedsYou, todaySpendTitle, workingAccount } from '../lib/usage'
@@ -247,7 +248,7 @@ export const Sidebar = ({
   <LeftColumn active={active} top={<>{top}{(layout === 'standard' || !explorerShown) && brand}</>} head={<><LeftColumnModeHead hidden={Boolean(settings) || explorerShown}>{sessionsHead}</LeftColumnModeHead>{!settings && <SidebarNotices />}</>}
     body={<>{sessionsBody}{explorerShown && <Explorer session={explorerSession} />}{settings && <SettingsNavigation section={settings.section} onSection={settings.onSection} onBack={settings.onBack} />}</>}
     panels={<Slot name="sidebar.panel" />} panelsHidden={Boolean(settings) || explorerShown}
-    footer={<><SidebarUpdate /><AccountFooter notifications={<InboxPanel side="top" size="icon-sm" messages={inbox} waiting={waiting.rows} needs={waiting.needs} failures={waiting.failures}
+    footer={<><SidebarUpdate /><AccountFooter notifications={<InboxPanel side="top" size="icon-sm" messages={inbox} waiting={waiting.rows} needs={waiting.needs} failures={waiting.failures} running={waiting.running}
       onOpen={id => store.markInboxRead(id)} onMarkAllRead={() => store.markInboxRead(null)}
       onClear={() => store.clearInbox()} />}
       onOpenSettings={onOpenSettings}
@@ -287,6 +288,7 @@ const WorktreeItems = ({ onChoose, close, onBrowseFolders }: { readonly onChoose
   const isRepo = Boolean(workspace?.git?.branch)
   const active = snapshot.activeSessionKey ? snapshot.sessions.get(snapshot.activeSessionKey) : undefined
   const mine = snapshot.worktrees.filter((entry) => entry.managed)
+  const names = worktreeRowNames(snapshot, mine)
 
   return (
         <Menu close={close}>
@@ -314,8 +316,9 @@ const WorktreeItems = ({ onChoose, close, onBrowseFolders }: { readonly onChoose
                 <MenuItem
                   key={worktree.path}
                   icon={<BranchIcon size={14} />}
-                  label={worktree.branch ?? '(detached)'}
-                  title={worktree.path}
+                  label={names.label(worktree)}
+                  {...(names.apart.get(worktree.path) ? { badge: names.apart.get(worktree.path) } : {})}
+                  title={`${worktree.branch ?? '(detached)'} — ${worktree.path}`}
                   value={active?.cwd === worktree.path ? 'Current' : undefined}
                   onSelect={() =>
                     store.startDraftIn({ kind: 'existing', path: worktree.path, branch: worktree.branch ?? null })
@@ -443,9 +446,9 @@ export const AccountFooter = ({
   const runtime = snapshot.runtimes.find((entry) => entry.id === defaultId) ?? inUse
   const quotaWarning = useAccountQuotaWarning()
   const accountRef = useRef<HTMLDivElement>(null)
-  const [deskSignOut, setDeskSignOut] = useState(false)
   const deskAction = useHarnessDeskAccountAction()
   const deskAccount = snapshot.harnessDeskAccount
+  const deskSignOut = useHarnessDeskSignOutConfirmation(deskAccount)
   const deskSignedIn = deskAccount?.status === 'signedIn'
   // Settings › Account keeps the whole reason, so this can be put away: one a keystore will go on giving stays away
   // after a restart, and one the desk is still retrying is said again the next time it happens.
@@ -474,7 +477,7 @@ export const AccountFooter = ({
     })
     const selected = workingAccount(usage)
     // An empty report's age cannot qualify a limit taken from the latest turn.
-    const state = selected && stated === null ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState
+    const state = selected && stated === null ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn || namesItsAccount(snapshot, info.id, now)) : rawState
     const accounts = status?.accounts ?? []
     const current = info.id === defaultId
     const answered = status !== null
@@ -635,7 +638,7 @@ export const AccountFooter = ({
             <MenuItem icon={<UserIcon size={16} />} label={linkedTitle(deskAccount.phones)} value={String(deskAccount.phones.length)} onSelect={() => onOpenSettings('profile')} />
             <MenuItem icon={<SettingsIcon size={16} />} label="Account settings" onSelect={() => onOpenSettings('profile')} />
             <MenuSeparator />
-            <MenuItem icon={<SignOutIcon size={16} />} label="Sign out…" danger onSelect={() => setDeskSignOut(true)} />
+            <MenuItem icon={<SignOutIcon size={16} />} label="Sign out…" danger onSelect={deskSignOut.show} />
           </Submenu> : <MenuItem icon={<SignInIcon size={16} />} label="Sign in to HarnessDesk…"
             disabled={deskAction.busy || deskAccount?.status === 'pending'} onSelect={() => { void deskAction.run(() => store.signInToHarnessDesk()) }} />}
 
@@ -690,7 +693,7 @@ export const AccountFooter = ({
         )}
       </Popover>
     </div>} />
-    {deskSignOut && <HarnessDeskSignOut onClose={() => setDeskSignOut(false)} />}
+    {deskSignOut.open && <HarnessDeskSignOut onClose={deskSignOut.close} />}
     </>
   )
 }

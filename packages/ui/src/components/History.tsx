@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { HistorySummary, HostMethods, RuntimeId, RuntimeInfo } from '@harnessdesk/protocol'
 import { BoardMenuButton, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Button, Chip, ConfirmDialog, EmptyState, Note, Row, Rows, RowValue, SectionHead, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '../design'
 import { folderName } from '../lib/projects'
-import { sessionLabel } from '../lib/sessions'
+import { sessionLabel, sessionOpening } from '../lib/sessions'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeFace } from './RuntimeFace'
 import { DeleteSession } from './DeleteSession'
@@ -30,7 +30,7 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
   const [hidden, setHidden] = useState(false)
   const [rows, setRows] = useState<readonly HistorySummary[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState<'list' | 'more' | null>('list')
   const [problem, setProblem] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   const [deleting, setDeleting] = useState<HistorySummary | null>(null)
@@ -46,6 +46,9 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
   const importable = useMemo(() => snapshot.runtimes.filter(info => info.capabilities.listHistory), [snapshot.runtimes])
   const params = useMemo<HostMethods['history/list']['params']>(() => ({ pageSize: 100, includeHidden: hidden,
     ...(agent ? { runtimes: [agent as RuntimeId] } : {}), ...(project ? { repoRoot: project } : {}), ...(query.trim() ? { query: query.trim() } : {}) }), [agent, project, query, hidden])
+  /** The list these rows are of. Reading the same list again changes nothing on the page until it is there. */
+  const [readOf, setReadOf] = useState<typeof params | null>(null)
+  const first = readOf !== params
   const appliedFocus=useRef(focus)
   useEffect(() => { if (destinationActive && appliedFocus.current!==focus) { appliedFocus.current=focus;setAgent(focus ?? '') } }, [destinationActive, focus])
 
@@ -67,7 +70,7 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
   }, [destinationActive, store, importable])
 
   const read = useCallback(async (generation: number, after?: string, capacity = 100) => {
-    setLoading(true)
+    setLoading(after ? 'more' : 'list')
     setProblem(null)
     try {
       let page = await store.transport.request('history/list', { ...params, ...(after ? { cursor: after } : {}) })
@@ -81,10 +84,11 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
       if (epoch.current !== generation) return
       setRows(previous => after ? [...new Map([...previous, ...page.data].map(row => [`${row.runtime}:${row.id}`, row])).values()] : page.data)
       setCursor(page.nextCursor ?? null)
+      setReadOf(params)
       setProjects(previous => [...new Map([...previous, ...page.data.map(row => ({ cwd: row.cwd, root: row.repo?.root ?? row.cwd }))]
         .map(candidate => [JSON.stringify([candidate.cwd, candidate.root]), candidate])).values()])
     } catch (error) { if (epoch.current === generation) setProblem(reason(error)) }
-    finally { if (epoch.current === generation) { setLoading(false); paging.current = false } }
+    finally { if (epoch.current === generation) { setLoading(null); paging.current = false } }
   }, [store, params])
   const previousRead = useRef<typeof read | null>(null)
   useEffect(() => {
@@ -136,7 +140,7 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
       <Rows><Row title="Show hidden" control={<Switch aria-label="Show hidden" checked={hidden} onCheckedChange={setHidden}/>}/></Rows>
     </>}
     {problem && <Note tone="bad" action={<Button variant="outline" size="sm" onClick={() => setRetry(was => was + 1)}>Retry</Button>}>{problem}</Note>}
-    {!loading && !problem && rows.length === 0 && (hasSearchableHistory
+    {!first && !problem && rows.length === 0 && (hasSearchableHistory
       ? <EmptyState variant="inline" align="start" title="Nothing matches these filters." />
       : <Rows><EmptyState variant="row" title="Nothing imported yet" description="Import history from a runtime’s settings page." />
           {importable.map(info => <RowButton key={info.id} kind="record" mark={<RuntimeFace runtime={info} size="navigation" />}
@@ -157,7 +161,7 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
             ? `${info.presentation.name} erases it for good, so delete it there` : !deletable ? `${info.presentation.name} doesn’t support deletion.` : undefined
           return <TableRow aria-rowindex={index + 2} key={`${row.runtime}:${row.id}`} interactive onClick={() => open(row)}>
             <TableCell lead={info && <RuntimeFace runtime={info} size="navigation" />}><Text as="span" role="row">
-              <Button variant="link" size="content" title={title}><Clipped>{title}</Clipped></Button>
+              <Button variant="link" size="content" title={sessionOpening(row.title, row.preview) ?? title}><Clipped>{title}</Clipped></Button>
               {row.archived && <Chip tone="neutral">Archived</Chip>}{row.hidden && <Chip tone="neutral">Hidden</Chip>}
             </Text></TableCell>
             <TableCell collapseBelow="sm"><Text role="meta" title={row.repo?.root ?? row.cwd}>{folderName(row.repo?.root ?? row.cwd)}</Text></TableCell>
@@ -176,7 +180,7 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
           </TableRow>
         })}</TableBody>
     </Table>}
-    {loading && <Note>Reading history…</Note>}
+    {loading && (first || loading === 'more') && <Note>Reading history…</Note>}
     {destinationActive && deleting && <DeleteSession summary={deleting} onClose={() => { setDeleting(null); setRetry(was => was + 1) }} />}
   </>
 }

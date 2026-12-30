@@ -4,6 +4,7 @@ import { GitGatewayFrames } from './frames-git-gateway'
 import { MergeBackFrames } from './frames-merge-back'
 import { WalkthroughFrames } from './frames-walkthrough'
 import { ConflictViewFrames } from './frames-conflict-view'
+import { PlaceQuestionFrames } from './frames-place-questions'
 import { SessionWorktreeFrames } from './frames-session-worktrees'
 import { LeadFrames } from './harness'
 import './update-bridge'
@@ -46,6 +47,7 @@ import { CompactPanelFrames, compactAgentsStore, compactChangesStore, shapeChang
 import { quoteChangesStore } from './diff-quote-fixture'
 import { TablesFamily } from '../design/explorer/tables-family'
 import { NoticesFrame } from './frames-notices'
+import { FaultFrames } from './frames-faults'
 import { CatalogueRefusedUndo } from '../design/explorer/boards'
 import { SidebarStructureExample } from './sidebar-structure-fixture'
 import { SiteRunPreview } from '../../site-demo/run-demo'
@@ -60,7 +62,7 @@ import { createRoot } from 'react-dom/client'
 import { GUIDES_MODES, useGuides, useGuidesMode } from '../design/explorer/guides'
 import { requestedSteps, runSceneSteps } from './scene-steps'
 
-import { runtimeId, sessionId, sessionKey, type RuntimeId, type Worktree, type WorktreeChanges } from '@harnessdesk/protocol'
+import { itemId, runtimeId, sessionId, sessionKey, turnId, type RuntimeId, type Session, type Worktree, type WorktreeChanges } from '@harnessdesk/protocol'
 
 import { BringHome } from '../components/BringHome'
 import { Conversation } from '../components/Conversation'
@@ -243,6 +245,44 @@ const emptyConversationStore = SHOW_EMPTY ? previewStore({
 const startingConversationStore = SHOW_EMPTY ? previewStore({
   ...emptyConversationStore.getSnapshot(),
   firstSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add a dark mode toggle to the settings page.' }]]),
+}) : store
+/* The same send, after its worktree has been in the making for more than a moment. */
+const writingWorktreeStore = SHOW_EMPTY ? previewStore({
+  ...emptyConversationStore.getSnapshot(),
+  firstSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add a dark mode toggle to the settings page.', writingWorktree: true }]]),
+}) : store
+/* A message to a conversation whose folder was replaced, while its agent ends the session from before; then a moment after. */
+const waitingSendStore = (ending: boolean) => SHOW_EMPTY ? previewStore({
+  ...emptyConversationStore.getSnapshot(),
+  sessions: new Map([[PREVIEW_EMPTY_SESSION_KEY, {
+    ...emptyConversationStore.getSnapshot().sessions.get(PREVIEW_EMPTY_SESSION_KEY)!,
+    status: { type: 'idle', ...(ending ? { endingEarlier: true } : {}) },
+    turns: [{ id: turnId('before'), status: 'completed', startedAt: 1, completedAt: 2, items: [
+      { type: 'userMessage', id: itemId('before-asked'), content: [{ type: 'text', text: 'Which page shows the opening hours?' }] },
+      { type: 'assistantMessage', id: itemId('before-said'), text: 'The contact page, above the map.' },
+    ] }],
+  } as unknown as Session]]),
+  waitingSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add the hours for the holidays there.', after: new Set(['before']) }]]),
+}) : store
+const waitingEarlierStore = waitingSendStore(true), waitedEarlierStore = waitingSendStore(false)
+/* A test run's hundreds of refused pushes into throwaway repositories, as one
+   line, and the one refused in the project itself on a line of its own. */
+const deskNote = (id: string, command: string, fold?: string) => ({ id, type: 'notice', kind: 'git:steering', ...(fold ? { fold } : {}),
+  text: `Not pushed · ${command} · ${command.includes(' -C ') ? 'Git global options' : 'Unsupported push option --tags'}${command.includes(' -C ') ? ' cannot be translated safely.' : '.'}` })
+const throwawayNotes = (from: number, count: number) => Array.from({ length: count }, (_, at) =>
+  deskNote(`note-${from + at}`, `git -C /tmp/test-repo-${from + at} push origin main`, 'Not pushed in temporary folders'))
+const foldedNotesStore = SHOW_EMPTY ? previewStore({
+  ...emptyConversationStore.getSnapshot(),
+  sessions: new Map([[PREVIEW_EMPTY_SESSION_KEY, {
+    ...emptyConversationStore.getSnapshot().sessions.get(PREVIEW_EMPTY_SESSION_KEY)!,
+    turns: [{ id: 'turn-notes' as never, status: 'completed', items: [
+      { id: 'ask' as never, type: 'userMessage', content: [{ type: 'text', text: 'Run the tests.' }] },
+      ...throwawayNotes(1, 213),
+      deskNote('note-own', 'git push --tags'),
+      ...throwawayNotes(214, 1),
+      { id: 'answer' as never, type: 'assistantMessage', phase: 'final', text: 'All 214 tests passed. The one push of your tags was not made.' },
+    ] }] as never,
+  }]]),
 }) : store
 const sidebarProjectsStore = previewStore(sidebarProjectsFixture(store.getSnapshot()))
 const sidebarFolderlessStore = previewStore(sidebarFolderlessFixture(store.getSnapshot()))
@@ -524,14 +564,19 @@ const DIALOG_TREE: Worktree = {
 
 const DIALOG_MAIN: Worktree = { path: '/work/storefront', branch: 'main', head: 'a', isMain: true, managed: false }
 
-const DIALOG_CHANGES: WorktreeChanges = {
+const DIALOG_CHANGES = {
   modified: 0,
   untracked: 0,
   unpushedCommits: 2,
   files: [],
-  ignored: ['.env', 'node_modules/'],
-  ignoredCount: 2,
-}
+  ignored: ['.env', 'uploads/', 'dist/', 'node_modules/'],
+  ignoredCount: 4,
+  rebuildable: ['node_modules/'],
+  rebuildableCount: 1,
+  ownInside: ['dist/notes.txt'],
+  ownInsideCount: 1,
+  stateId: 'preview',
+} satisfies WorktreeChanges & { stateId: string }
 
 const WorktreeDialogs = ({ which, onClose }: { which: 'remove' | 'bring back'; onClose: () => void }) => {
   const snapshot = {
@@ -550,6 +595,10 @@ const WorktreeDialogs = ({ which, onClose }: { which: 'remove' | 'bring back'; o
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     transport: { request: async () => {
+      // `?partly`: files Git calls clean though it does not have all that is in them; `?partly=several` names more than one.
+      const partly = new URLSearchParams(location.search).get('partly')
+      if (partly !== null) return { ...DIALOG_CHANGES, ignored: [], ignoredCount: 0, rebuildable: [], rebuildableCount: 0, ownInside: [], ownInsideCount: 0,
+        partlyInGit: { files: partly === 'several' ? ['analysis/run.ipynb', 'analysis/compare.ipynb', 'notes/ends.txt'] : ['analysis/run.ipynb'], id: 'preview' } }
       if (which !== 'remove' || !new URLSearchParams(location.search).has('dirty-check')) return DIALOG_CHANGES
       await new Promise<void>(resolve => {
         window.addEventListener('preview:worktree-checked', () => resolve(), { once: true })
@@ -1060,6 +1109,94 @@ const PreviewContent = () => {
           </div>
         </Frame>
       )}
+      {SHOW_EMPTY && (
+        <Frame id="conversation-starting-worktree" title="Conversation — its worktree takes long">
+          <div className="h-[560px]">
+            <StoreProvider store={writingWorktreeStore}>
+              <PaneProvider
+                scope={{
+                  paneId: 'preview-starting-worktree' as never,
+                  view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
+                  sessionKey: PREVIEW_EMPTY_SESSION_KEY,
+                }}
+              >
+                <ConversationFrame><Conversation
+                  onChooseProject={() => {}}
+                  onSignIn={() => {}}
+                  onOpenUsage={() => {}}
+                  onOpenRuntimes={() => {}}
+                /></ConversationFrame>
+              </PaneProvider>
+            </StoreProvider>
+          </div>
+        </Frame>
+      )}
+      {SHOW_EMPTY && (
+        <Frame id="conversation-waiting-earlier" title="Conversation — waits for its agent’s earlier session">
+          <div className="h-[560px]">
+            <StoreProvider store={waitingEarlierStore}>
+              <PaneProvider
+                scope={{
+                  paneId: 'preview-waiting-earlier' as never,
+                  view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
+                  sessionKey: PREVIEW_EMPTY_SESSION_KEY,
+                }}
+              >
+                <ConversationFrame><Conversation
+                  onChooseProject={() => {}}
+                  onSignIn={() => {}}
+                  onOpenUsage={() => {}}
+                  onOpenRuntimes={() => {}}
+                /></ConversationFrame>
+              </PaneProvider>
+            </StoreProvider>
+          </div>
+        </Frame>
+      )}
+      {SHOW_EMPTY && (
+        <Frame id="conversation-waited-earlier" title="Conversation — a moment after">
+          <div className="h-[560px]">
+            <StoreProvider store={waitedEarlierStore}>
+              <PaneProvider
+                scope={{
+                  paneId: 'preview-waited-earlier' as never,
+                  view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
+                  sessionKey: PREVIEW_EMPTY_SESSION_KEY,
+                }}
+              >
+                <ConversationFrame><Conversation
+                  onChooseProject={() => {}}
+                  onSignIn={() => {}}
+                  onOpenUsage={() => {}}
+                  onOpenRuntimes={() => {}}
+                /></ConversationFrame>
+              </PaneProvider>
+            </StoreProvider>
+          </div>
+        </Frame>
+      )}
+      {SHOW_EMPTY && (
+        <Frame id="conversation-folded-notes" title="Conversation — a test run’s refused pushes, folded">
+          <div className="h-[560px]">
+            <StoreProvider store={foldedNotesStore}>
+              <PaneProvider
+                scope={{
+                  paneId: 'preview-folded-notes' as never,
+                  view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
+                  sessionKey: PREVIEW_EMPTY_SESSION_KEY,
+                }}
+              >
+                <ConversationFrame><Conversation
+                  onChooseProject={() => {}}
+                  onSignIn={() => {}}
+                  onOpenUsage={() => {}}
+                  onOpenRuntimes={() => {}}
+                /></ConversationFrame>
+              </PaneProvider>
+            </StoreProvider>
+          </div>
+        </Frame>
+      )}
 
       {/* The card a publication chip opens on hover: the forge's own crest,
           state, size and excerpt. Rendered directly — no transcript in this
@@ -1529,6 +1666,7 @@ createRoot(container).render(
           ? <MergeBackFrames selected={new URLSearchParams(window.location.search).get('merge-back') || null} />
           : new URLSearchParams(window.location.search).has('conflict-view')
           ? <ConflictViewFrames selected={new URLSearchParams(window.location.search).get('conflict-view') || null} />
+          : new URLSearchParams(window.location.search).has('place-questions') ? <PlaceQuestionFrames />
           : new URLSearchParams(window.location.search).has('session-worktrees')
           ? <SessionWorktreeFrames selected={new URLSearchParams(window.location.search).get('session-worktrees') || null} />
           : new URLSearchParams(window.location.search).has('git-gateway')
@@ -1565,6 +1703,8 @@ createRoot(container).render(
           ? <RefusedUndoPreview />
           : new URLSearchParams(window.location.search).has('project-polish')
           ? <ProjectPolishFrame />
+          : new URLSearchParams(window.location.search).has('faults')
+          ? <FaultFrames />
           : new URLSearchParams(window.location.search).has('notices')
           ? <NoticesFrame />
           : new URLSearchParams(window.location.search).has('findings')

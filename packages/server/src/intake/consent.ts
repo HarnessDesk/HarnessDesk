@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { open, readFile, rename, rm } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative } from 'node:path'
+import { open, readFile } from 'node:fs/promises'
+import { isAbsolute, join, relative } from 'node:path'
 
 import type {
   FlowOrigin, PluginFlowSource,
@@ -15,7 +15,8 @@ import type {
 import type { CredentialCipher } from '../credentials.js'
 import { Serial } from '../goals/assignments.js'
 import { ceilingWithin } from '../agent-seating.js'
-import { atomicJson, syncDirectory } from '../goals/store.js'
+import { atomicJson } from '../goals/store.js'
+import { HomeFileReadError, refuseNewerFile, savedAt, setFileAside, writeNewKey } from '../home-file.js'
 import { agentFlowSource, parseTriggers } from './definition.js'
 import { TRIGGERS_PATH, type TriggerSourceFile } from './source.js'
 
@@ -49,7 +50,6 @@ import { TRIGGERS_PATH, type TriggerSourceFile } from './source.js'
 
 const MACHINE_FILE = 'triggers-machine.json'
 const KEY_FILE = 'triggers-key.bin'
-const UNREADABLE_ASIDE = 'triggers-machine.json.unreadable'
 const MACHINE_LIMIT = 1024 * 1024
 const ARM_LIMIT = 4096
 const TOKEN_TTL_MS = 5 * 60_000
@@ -278,24 +278,10 @@ interface MachineDocument {
   readonly arms: readonly StoredArm[]
   /** Why the file as a whole is not authority; null when it read. */
   readonly unreadable: string | null
-}
-
-/** A file the desk owns, written whole: a synced temporary renamed over it, then its folder synced. */
-const atomicBytes = async (file: string, bytes: Buffer): Promise<void> => {
-  const temporary = `${file}.${randomUUID()}.tmp`
-  try {
-    const handle = await open(temporary, 'wx', 0o600)
-    try {
-      await handle.writeFile(bytes)
-      await handle.sync()
-    } finally {
-      await handle.close()
-    }
-    await rename(temporary, file)
-    await syncDirectory(dirname(file))
-  } finally {
-    await rm(temporary, { force: true })
-  }
+  /** Set when it could not be opened at all: nothing is written over it, and a change is refused with this. */
+  readonly refused?: HomeFileReadError
+  /** An arm in it that cannot be read, left out here: the file as it was is kept before it is written again. */
+  readonly partial?: boolean
 }
 
 const coded = (message: string, code: string): Error => Object.assign(new Error(message), { code })
@@ -382,7 +368,7 @@ export class TriggerConsent {
     const existing = await this.#key()
     if (existing) return existing
     const key = randomBytes(32)
-    await atomicBytes(join(this.#home, KEY_FILE), this.#cipher.encrypt(key.toString('hex')))
+    await writeNewKey(join(this.#home, KEY_FILE), this.#cipher.encrypt(key.toString('hex')))
     return key
   }
 
@@ -390,15 +376,19 @@ export class TriggerConsent {
     const file = join(this.#home, MACHINE_FILE)
     let handle
     try {
-      handle = await open(file, 'r')
-    } catch {
-      return { revision: 0, arms: [], unreadable: null }
+      handle = await open(await savedAt(file), 'r')
+    } catch (error) {
+      if (error instanceof HomeFileReadError) return { revision: 0, arms: [], unreadable: 'not opened', refused: error }
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { revision: 0, arms: [], unreadable: null }
+      return { revision: 0, arms: [], unreadable: 'not opened', refused: new HomeFileReadError(file, error) }
     }
     let raw: string
     try {
       const info = await handle.stat()
-      if (!info.isFile() || info.size > MACHINE_LIMIT) return { revision: 0, arms: [], unreadable: 'too large' }
+      if (info.isFile() && info.size > MACHINE_LIMIT) return { revision: 0, arms: [], unreadable: 'too large' }
       raw = await handle.readFile('utf8')
+    } catch (error) {
+      return { revision: 0, arms: [], unreadable: 'not read', refused: new HomeFileReadError(file, error) }
     } finally {
       await handle.close()
     }
@@ -408,6 +398,8 @@ export class TriggerConsent {
     } catch {
       return { revision: 0, arms: [], unreadable: 'not JSON' }
     }
+    try { refuseNewerFile(file, isMap(parsed) ? parsed['version'] : undefined, 1) }
+    catch (error) { return { revision: 0, arms: [], unreadable: 'unknown version', refused: error as HomeFileReadError } }
     if (!isMap(parsed) || parsed['version'] !== 1 || !Number.isSafeInteger(parsed['revision']) || !Array.isArray(parsed['arms']) ||
       (parsed['arms'] as unknown[]).length > ARM_LIMIT) {
       const revision = isMap(parsed) && Number.isSafeInteger(parsed['revision']) ? parsed['revision'] as number : 0
@@ -418,7 +410,7 @@ export class TriggerConsent {
       const arm = armOf(one)
       if (arm) arms.push(arm)
     }
-    return { revision: parsed['revision'] as number, arms, unreadable: null }
+    return { revision: parsed['revision'] as number, arms, unreadable: null, partial: arms.length < (parsed['arms'] as unknown[]).length }
   }
 
   #verify(arm: StoredArm, key: Buffer | null): boolean {
@@ -543,9 +535,7 @@ export class TriggerConsent {
       const again = await this.#current(root, id)
       if (!again.binding || !consentMatches(held.binding, again.binding)) throw refusal(CHANGED)
       const document = await this.#load()
-      if (document.unreadable !== null) {
-        await rename(join(this.#home, MACHINE_FILE), join(this.#home, UNREADABLE_ASIDE)).catch(() => {})
-      }
+      if (document.refused) throw document.refused
       const key = await this.#ensureKey()
       const body: Omit<StoredArm, 'signature'> = {
         project: held.project, id, enabled: true, binding: held.binding, definition, baseline, armedAt: this.#port.now(),
@@ -561,6 +551,7 @@ export class TriggerConsent {
     const project = (await this.#current(root, id)).file.project
     await this.#serial.run(async () => {
       const document = await this.#load()
+      if (document.refused) throw document.refused
       const existing = document.unreadable === null ? document.arms.find((one) => one.project === project && one.id === id) : undefined
       if (!existing) return
       const key = await this.#ensureKey()
@@ -577,7 +568,8 @@ export class TriggerConsent {
     const arms = [...document.arms.filter((one) => !(one.project === arm.project && one.id === arm.id)), arm]
     if (arms.length > ARM_LIMIT) throw refusal('This machine holds too many trigger arms. Disarm some first.')
     const revision = Math.max(document.revision + 1, this.#port.now())
-    await atomicJson(join(this.#home, MACHINE_FILE), { version: 1, revision, arms })
+    if (document.unreadable !== null || document.partial) setFileAside(join(this.#home, MACHINE_FILE))
+    await atomicJson(await savedAt(join(this.#home, MACHINE_FILE)), { version: 1, revision, arms })
   }
 
   /**

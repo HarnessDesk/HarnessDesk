@@ -1,7 +1,9 @@
+import { statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { canonicalTranscriptBody, typedUserText, type AgentItem, type RuntimeId, type SessionSource, type SessionId, type Turn, type TurnInsightContext } from '@harnessdesk/protocol'
-import { dropSessionBody, openSessionDatabase, transaction } from './session-database.js'
+import { endedUnfinished } from './cut-turn.js'
+import { answersKey, dropSessionBody, openSessionDatabase, transaction } from './session-database.js'
 import type { Stored } from './transcripts.js'
 
 export const TOOL_INDEX_CAP = 3000
@@ -133,12 +135,12 @@ export class TranscriptDatabase {
     return durableStateIdentity(stored, this.source(runtime, id))
   }
 
-  /** Whether the latest turn kept for a conversation was interrupted, read without decoding the body. */
+  /** Whether the latest turn kept for a conversation nobody holds was stopped, read without decoding the body. */
   lastTurnInterrupted(runtime: string, id: string): boolean {
-    // A turn cut by quitting (failed, code interrupted) is not a stop: nobody stopped the work, and the Lead's work
-    // ledger would otherwise count the quit as a stop and drop an answer the person gave before it.
-    const row = this.db.prepare("SELECT json_extract(payload,'$.turn.status') AS status FROM turns WHERE runtime=? AND id=? ORDER BY seq DESC LIMIT 1").get(runtime, id)
-    return row?.status === 'interrupted'
+    const row = this.db.prepare("SELECT json_extract(payload,'$.turn.status') AS status, json_extract(payload,'$.turn.error') AS error FROM turns WHERE runtime=? AND id=? ORDER BY seq DESC LIMIT 1").get(runtime, id) as { status?: Turn['status']; error?: string | null } | undefined
+    if (!row?.status) return false
+    // One still running where nobody holds it went with the app, and its conversation was not opened since.
+    return row.status === 'inProgress' || endedUnfinished({ status: row.status, error: row.error ? JSON.parse(row.error) as Turn['error'] : null })
   }
 
   isRemoved(runtime: string, id: string): boolean {
@@ -146,8 +148,10 @@ export class TranscriptDatabase {
       !!this.db.prepare('SELECT 1 FROM meta WHERE key=?').get(`deleted:${JSON.stringify([runtime, id])}`)
   }
 
+  /** The removed conversations that still have something of theirs here: a body, or what the person answered in one without. */
   removedBodies(): readonly { runtime: RuntimeId; id: SessionId; removed_at: number }[] {
-    return this.db.prepare("SELECT runtime,id,removed_at FROM sessions WHERE removed_at IS NOT NULL AND body <> 'none'").all() as unknown as { runtime: RuntimeId; id: SessionId; removed_at: number }[]
+    return this.db.prepare(`SELECT runtime,id,removed_at FROM sessions WHERE removed_at IS NOT NULL
+      AND (body <> 'none' OR EXISTS (SELECT 1 FROM meta WHERE key='answers:'||json_array(sessions.runtime,sessions.id)))`).all() as unknown as { runtime: RuntimeId; id: SessionId; removed_at: number }[]
   }
 
   write(stored: Stored, runtime = stored.runtime, id = stored.id, options: {
@@ -272,6 +276,8 @@ export class TranscriptDatabase {
         if (at == null || Number(at) > options.removedBefore) return false
       }
       dropSessionBody(this.db, runtime, id)
+      // What the person answered in it is part of what was said there. A cached body let go of for space keeps it.
+      this.db.prepare('DELETE FROM meta WHERE key=?').run(answersKey(runtime, id))
       if (options.deleteIndex) {
         this.db.prepare('DELETE FROM sessions WHERE runtime=? AND id=?').run(runtime, id)
         this.db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT DO NOTHING').run(`deleted:${JSON.stringify([runtime, id])}`, '1')
@@ -308,4 +314,42 @@ export class TranscriptDatabase {
   }
 
   close(): void { this.#db?.close(); this.#db = undefined; this.#fingerprints.clear(); this.#dataVersion = -1 }
+}
+
+/**
+ * Reads a save back over a connection of its own, and can tell afterwards whether the file has been written since.
+ *
+ * SQLite's `data_version` moves when any other connection commits, and `total_changes()` when this one does. An open
+ * connection follows a file that is moved away, so which file the path names is compared as well. A file another
+ * program overwrites in place, past SQLite, moves none of those, though a fresh full read can find the turn gone:
+ * the size and change time of the database and of its `-wal` are compared for that. All of it is taken before the
+ * body is read, so an equal reading later means nothing seen here has written since.
+ */
+export class DurableReadback {
+  #before: string | null = null
+  constructor(private readonly database: TranscriptDatabase) {}
+
+  observe(runtime: string, id: string): ReturnType<TranscriptDatabase['observe']> {
+    this.#before = this.#counters()
+    return this.database.observe(runtime, id)
+  }
+
+  /** False also when nothing was read yet or a counter cannot be read: then only another full read can say. */
+  untouched(): boolean {
+    return this.#before !== null && this.#counters() === this.#before
+  }
+
+  #counters(): string | null {
+    try {
+      const version = this.database.db.prepare('PRAGMA data_version').get()?.data_version
+      const changes = this.database.db.prepare('SELECT total_changes() AS changes').get()?.changes
+      const file = statSync(this.database.file, { bigint: true })
+      // SQLite's own name for the file: its -wal lies beside that one, also when the path given is a link.
+      const wal = statSync(`${this.database.db.location()}-wal`, { bigint: true })
+      return Number.isSafeInteger(version) && Number.isSafeInteger(changes)
+        ? [version, changes, file.dev, file.ino, file.size, file.ctimeNs, wal.size, wal.ctimeNs].join(':') : null
+    } catch { return null }
+  }
+
+  close(): void { this.database.close() }
 }

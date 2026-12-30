@@ -3,6 +3,8 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
+import { scannerIdsFrom } from './scan.js'
+
 /**
  * The ledger's store.
  *
@@ -65,8 +67,6 @@ export interface EventClaim {
   readonly runtime: string
   /** The identities of the events the read counted. */
   readonly events: readonly string[]
-  /** Model calls the read found, counted or passed over as another file's. */
-  readonly calls: number
 }
 
 /** A scanner's call and token totals for one file's local wall-clock hour. */
@@ -167,11 +167,7 @@ CREATE TABLE IF NOT EXISTS scanned_days (
  * that size a chance collision is about one in thirty million. The table has
  * no row id: as one, a 64-bit key would become the connection's last inserted
  * row id, which every later statement reports and a JavaScript number cannot
- * hold. `calls` is how
- * many model calls a file held when it was last read, counted or not, which is
- * what a file counted before events had identities is compared against.
- * `legacy_files` lists the files counted before that, until a scan has read
- * them again or matched them to the file they were a copy of.
+ * hold. Earlier betas still prepare statements for `calls` and `legacy_files`.
  */
 const EVENTS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS event_sources (
@@ -184,10 +180,29 @@ CREATE TABLE IF NOT EXISTS event_sources (
 CREATE TABLE IF NOT EXISTS usage_events (key INTEGER PRIMARY KEY, source INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS usage_events_source ON usage_events (source);
 CREATE TABLE IF NOT EXISTS legacy_files (path TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS legacy_transcript_calls (path TEXT PRIMARY KEY, name TEXT NOT NULL, ids TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS legacy_transcript_calls_name ON legacy_transcript_calls (name);
 `
+
+/** Only transcript filenames identify sessions. Database names are shared. */
+const transcriptIdentity = (path: string): string | null => {
+  if (!path.endsWith('.jsonl')) return null
+  const parts = path.split(/[\\/]/).filter((part) => part !== '')
+  const name = parts.at(-1) ?? path
+  return parts.at(-2) === 'subagents' && parts.length >= 3 ? `${parts.at(-3)}/subagents/${name}` : name
+}
 
 const eventKey = (runtime: string, event: string): bigint =>
   BigInt.asIntN(64, BigInt(`0x${createHash('sha256').update(`${runtime}\u0000${event}`).digest('hex').slice(0, 16)}`))
+
+const cursorTail = (tail: string): string[] => {
+  try {
+    const parsed: unknown = JSON.parse(tail)
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === 'string') : []
+  } catch {
+    return []
+  }
+}
 
 const BALANCE_HISTORY_RETENTION_MS = 400 * 24 * 60 * 60 * 1_000
 const BALANCE_HISTORY_INTERVAL_MS = 60 * 60 * 1_000
@@ -211,23 +226,40 @@ export class LedgerStore {
   }
 
   /**
-   * A ledger written before events had identities holds rows nobody can match
-   * event by event, and some of them are a second copy of a transcript. Every
-   * file it had read is listed in `legacy_files` and its cursor dropped, and
-   * nothing else: no row is deleted here. The next scan reads each file that
-   * is still there from its start, replacing its rows and remembering its
-   * events; `reconcileLegacy` then matches what is left — files that are gone
-   * — to the transcript they were a copy of. A gone file that matches nothing
-   * keeps its rows, as it always did.
+   * Before resetting file cursors, save any complete call inventory for a
+   * transcript. A cursor carried only the last few IDs, so if the count does
+   * not agree with the saved requests it cannot establish coverage. Keep this
+   * evidence separate from the earlier betas' filename-based reconciliation.
    */
   #migrateEvents(): void {
     const existed = this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_events'").get() !== undefined
-    if (existed) return
+    const savedCalls = this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'legacy_transcript_calls'").get() !== undefined
+    const hasCallsColumn = this.#db.prepare('PRAGMA table_info(event_sources)').all().some((column) => column.name === 'calls')
+    if (savedCalls && hasCallsColumn) return
     this.#db.exec('BEGIN IMMEDIATE')
     try {
       this.#db.exec(EVENTS_SCHEMA)
-      this.#db.exec('INSERT OR IGNORE INTO legacy_files (path) SELECT path FROM files')
-      this.#db.exec('DELETE FROM files')
+      if (existed && !hasCallsColumn) {
+        this.#db.exec('ALTER TABLE event_sources ADD COLUMN calls INTEGER NOT NULL DEFAULT 0')
+      }
+      if (!existed) {
+        const cursors = this.#db.prepare(`SELECT f.path, f.tail, SUM(u.requests) AS requests
+          FROM files f JOIN usage u ON u.file = f.path
+          WHERE f.path LIKE '%.jsonl' AND f.tail <> '[]'
+          GROUP BY f.path HAVING COUNT(DISTINCT u.runtime) = 1`)
+        const save = this.#db.prepare('INSERT INTO legacy_transcript_calls (path, name, ids) VALUES (?, ?, ?)')
+        for (const { path, tail, requests } of cursors.iterate() as Iterable<{ path: string; tail: string; requests: number }>) {
+          const name = transcriptIdentity(path)
+          const ids = scannerIdsFrom(cursorTail(tail))
+          if (name !== null && ids.length > 0 && ids.length === requests && new Set(ids).size === requests) {
+            save.run(path, name, JSON.stringify(ids))
+          }
+        }
+        this.#db.exec('DELETE FROM files')
+      }
+      // Old markers have no IDs. An earlier beta opening this ledger should
+      // never mistake them for candidates for its call-count reconciliation.
+      this.#db.exec('DELETE FROM legacy_files')
       this.#db.exec('COMMIT')
     } catch (error) {
       this.#db.exec('ROLLBACK')
@@ -414,25 +446,22 @@ export class LedgerStore {
       | { path: string; size: number; mtime: number; offset: number; tail: string }
       | undefined
     if (!row) return null
-    let tail: string[] = []
-    try {
-      const parsed: unknown = JSON.parse(row.tail)
-      if (Array.isArray(parsed)) tail = parsed.filter((entry): entry is string => typeof entry === 'string')
-    } catch {
-      tail = []
-    }
-    return { path: row.path, size: row.size, mtime: row.mtime, offset: row.offset, tail }
+    return { path: row.path, size: row.size, mtime: row.mtime, offset: row.offset, tail: cursorTail(row.tail) }
   }
 
   #preparedInsertRow: StatementSync | undefined
-  #commitStatements: { readonly dropRows: StatementSync; readonly dropHours: StatementSync; readonly addHour: StatementSync; readonly saveCursor: StatementSync } | undefined
+  #commitStatements: {
+    readonly dropRows: StatementSync
+    readonly dropHours: StatementSync
+    readonly dropLegacy: StatementSync
+    readonly addHour: StatementSync
+    readonly saveCursor: StatementSync
+  } | undefined
   #eventStatements: {
     readonly owner: StatementSync
     readonly source: StatementSync
     readonly addSource: StatementSync
     readonly dropClaims: StatementSync
-    readonly setCalls: StatementSync
-    readonly addCalls: StatementSync
     readonly claim: StatementSync
   } | undefined
 
@@ -442,8 +471,6 @@ export class LedgerStore {
       source: this.#db.prepare('SELECT id FROM event_sources WHERE path = ? AND runtime = ?'),
       addSource: this.#db.prepare('INSERT INTO event_sources (path, runtime) VALUES (?, ?) ON CONFLICT (path, runtime) DO NOTHING'),
       dropClaims: this.#db.prepare('DELETE FROM usage_events WHERE source IN (SELECT id FROM event_sources WHERE path = ?)'),
-      setCalls: this.#db.prepare('UPDATE event_sources SET calls = ? WHERE id = ?'),
-      addCalls: this.#db.prepare('UPDATE event_sources SET calls = calls + ? WHERE id = ?'),
       claim: this.#db.prepare('INSERT OR IGNORE INTO usage_events (key, source) VALUES (?, ?)'),
     }
   }
@@ -461,6 +488,11 @@ export class LedgerStore {
     return row.n
   }
 
+  requestCount(path: string): number {
+    const row = this.#db.prepare('SELECT COALESCE(SUM(requests), 0) AS n FROM usage WHERE file = ?').get(path) as { n: number }
+    return row.n
+  }
+
   /**
    * Everything the store holds for one file: its rows, hours, events and
    * cursor. Only ever done inside the commit of a file seen to hold every
@@ -473,52 +505,23 @@ export class LedgerStore {
     this.#events().dropClaims.run(path)
     this.#db.prepare('DELETE FROM event_sources WHERE path = ?').run(path)
     this.#db.prepare('DELETE FROM files WHERE path = ?').run(path)
-    this.#db.prepare('DELETE FROM legacy_files WHERE path = ?').run(path)
+    this.#db.prepare('DELETE FROM legacy_transcript_calls WHERE path = ?').run(path)
   }
 
-  /**
-   * After a scan, the files a ledger counted before events had identities
-   * that are still unmatched. A file read again since is no longer one: its
-   * rows were replaced by that read. A file that is gone, whose transcript
-   * (`identityOf`: the agent's own name for it, never its folder) was read
-   * again under another path by the same runtime, holding at least as many
-   * model calls as the gone one had counted, was an earlier copy of it: its
-   * rows are dropped, since the file read now counts all of them. One that
-   * matches nothing keeps its rows, and once a scan has read every source it
-   * found (`settle`), stops being looked at.
-   */
-  reconcileLegacy(identityOf: (path: string) => string, settle: boolean): void {
-    const pending = this.#db.prepare('SELECT COUNT(*) AS n FROM legacy_files').get() as { n: number }
-    if (pending.n === 0) return
-    this.#db.exec('BEGIN IMMEDIATE')
-    try {
-      this.#db.exec('DELETE FROM legacy_files WHERE path IN (SELECT path FROM files)')
-      const legacy = this.#db.prepare(`SELECT l.path AS path, u.runtime AS runtime, SUM(u.requests) AS requests
-        FROM legacy_files l JOIN usage u ON u.file = l.path GROUP BY l.path, u.runtime`).all() as { path: string; runtime: string; requests: number }[]
-      if (legacy.length > 0) {
-        const read = new Map<string, number>()
-        for (const source of this.#db.prepare(`SELECT s.path AS path, s.runtime AS runtime, s.calls AS calls
-          FROM event_sources s JOIN files f ON f.path = s.path`).all() as { path: string; runtime: string; calls: number }[]) {
-          const key = `${source.runtime}\u0000${identityOf(source.path)}`
-          read.set(key, Math.max(read.get(key) ?? 0, source.calls))
-        }
-        const dropRows = this.#db.prepare('DELETE FROM usage WHERE file = ? AND runtime = ?')
-        const dropHours = this.#db.prepare('DELETE FROM usage_hours WHERE file = ? AND runtime = ?')
-        for (const file of legacy) {
-          const calls = read.get(`${file.runtime}\u0000${identityOf(file.path)}`)
-          if (calls === undefined || calls < file.requests) continue
-          dropRows.run(file.path, file.runtime)
-          dropHours.run(file.path, file.runtime)
-        }
-      }
-      this.#db.exec(settle
-        ? 'DELETE FROM legacy_files'
-        : 'DELETE FROM legacy_files WHERE path NOT IN (SELECT file FROM usage)')
-      this.#db.exec('COMMIT')
-    } catch (error) {
-      this.#db.exec('ROLLBACK')
-      throw error
-    }
+  #legacyCandidates: StatementSync | undefined
+
+  legacyCandidates(path: string, runtime: string, present: ReadonlySet<string>): { path: string; ids: string[] }[] {
+    const name = transcriptIdentity(path)
+    if (name === null) return []
+    const lookup = this.#legacyCandidates ??= this.#db.prepare(`
+      SELECT l.path, l.ids FROM legacy_transcript_calls l
+      WHERE l.name = ? AND EXISTS (SELECT 1 FROM usage u WHERE u.file = l.path AND u.runtime = ?)
+        AND NOT EXISTS (SELECT 1 FROM files f WHERE f.path = l.path)
+      ORDER BY l.path
+    `)
+    return (lookup.all(name, runtime) as { path: string; ids: string }[])
+      .filter((old) => !present.has(old.path))
+      .map((old) => ({ path: old.path, ids: cursorTail(old.ids) }))
   }
 
   /** Prepared once: a first scan commits thousands of files, and re-preparing four statements for each was work spent on nothing. */
@@ -577,6 +580,7 @@ export class LedgerStore {
     const statements = this.#commitStatements ??= {
       dropRows: this.#db.prepare('DELETE FROM usage WHERE file = ?'),
       dropHours: this.#db.prepare('DELETE FROM usage_hours WHERE file = ?'),
+      dropLegacy: this.#db.prepare('DELETE FROM legacy_transcript_calls WHERE path = ?'),
       addHour: this.#db.prepare(`INSERT INTO usage_hours (file, day, hour, runtime, requests, tokens)
         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(file, day, hour, runtime) DO UPDATE SET
         requests = requests + excluded.requests, tokens = tokens + excluded.tokens`),
@@ -592,14 +596,13 @@ export class LedgerStore {
       if (replace) {
         statements.dropRows.run(cursor.path)
         statements.dropHours.run(cursor.path)
+        statements.dropLegacy.run(cursor.path)
         this.#events().dropClaims.run(cursor.path)
       }
       if (claim) {
         const events = this.#events()
         events.addSource.run(cursor.path, claim.runtime)
         const { id } = events.source.get(cursor.path, claim.runtime) as { id: number }
-        if (replace) events.setCalls.run(claim.calls, id)
-        else events.addCalls.run(claim.calls, id)
         for (const event of claim.events) events.claim.run(eventKey(claim.runtime, event), id)
       }
       const add = this.#insertRowStatement()

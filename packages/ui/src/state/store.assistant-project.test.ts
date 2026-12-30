@@ -167,7 +167,7 @@ it('waits for a window that is still starting, and is not taken back by what tha
 it('a folder the person has just added is opened as the one they were shown, and the window goes to it', async () => {
   const folder = { path: '/work/new', identity: 'the one shown' }
   expect(await store.goToAddedProject(folder)).toBe(true)
-  expect(opened()).toEqual([{ path: folder.path, expectedFolder: folder }])
+  expect(opened()).toEqual([{ path: folder.path, expectedFolder: folder, added: true }])
   expect(store.getSnapshot().workspace?.path).toBe(folder.path)
   refuse = 'This folder changed after it was shown.'
   expect(await store.goToAddedProject({ path: '/work/other', identity: 'gone' })).toBe(false)

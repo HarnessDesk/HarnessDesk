@@ -13,9 +13,10 @@ import type { HostContext } from '../src/methods/context.js'
 import { sessionMethods } from '../src/methods/sessions.js'
 import { SessionIndex } from '../src/session-index.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { WORK } from './fixtures/work-folder.js'
 
 const lane: Lane = {
-  id: 'lane-1', goal: 'goal-1', seat: 'seat-1', cwd: '/work/lane-1', branch: 'lane-1',
+  id: 'lane-1', goal: 'goal-1', seat: 'seat-1', cwd: WORK, branch: 'lane-1',
   ports: { start: 30000, end: 30019 }, browserProfile: null, state: 'retained', createdAt: 1,
 }
 const id = sessionId('conversation-1')
@@ -51,6 +52,8 @@ const laneContext = (supported: boolean) => {
     id, runtime: runtime.info.id, cwd: lane.cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, turns: [], itemsLoaded: true,
   }
   const ctx = {
+    state: { directory: WORK },
+    stillRunning: { starting: (_folder: string, _chat: unknown, work: () => Promise<unknown>) => work() },
     conversations: { project: (session: Session) => session },
     grants: { view: () => ({ grant: null, source: 'none', editable: true, pending: false, dims: {} }), carry: () => {}, hold: async () => {} },
     loadouts: { observe: () => {} },
@@ -62,8 +65,8 @@ const laneContext = (supported: boolean) => {
     },
     evidence: { seats: { latestKeptOf: () => null, latestOf: () => seat } },
     registry: { forReopen: () => undefined, get: () => ({ session: transcript }), opening: () => () => {}, upsert: (session: Session, live: AgentSession) => ({ session, live }) },
-    sessionIndex: { archived: () => false, refreshMissingFolder: async () => {}, reopen: () => {}, record: () => {} },
-    sessionWorktrees: { test: () => undefined, prepare: async () => ({}) },
+    sessionIndex: { archived: () => false, folder: () => null, copyFolderSince: () => {}, refreshMissingFolder: async () => {}, reopen: () => {}, record: () => {} },
+    sessionWorktrees: { test: () => undefined, prepare: async () => ({}), inMain: () => undefined },
     sessions: {
       opening: () => {},
       coordinatedResume: async (agent: AgentRuntime, session: typeof id, optionsOf: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>, complete: (live: AgentSession, authority: { current(): boolean }) => Promise<Session>) => {

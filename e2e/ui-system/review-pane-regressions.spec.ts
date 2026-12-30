@@ -96,10 +96,13 @@ test('Worktrees keeps both removal controls in place when the inventory changes 
   await page.route('**/src/preview/harness.tsx*', async route => {
     const response = await route.fetch()
     const source = await response.text()
-    const body = source.replace(/if \(method === "git\/worktreeInventory"\) return \{[^}]*\};/, `if (method === "git/worktreeInventory") {
+    // Answered ahead of the preview's own answer, so what that one holds does not matter here.
+    const own = 'if (method === "git/worktreeInventory") return'
+    const body = source.replace(own, `if (method === "git/worktreeInventory") {
       await window.waitForWorktreeInventory();
       return { changes: [], ignored: ["build.log"], changeCount: 0, ignoredCount: 1, stateId: "preview" };
-    }`)
+    }
+    ${own}`)
     if (body === source) throw new Error('Preview worktree inventory answer missing')
     await route.fulfill({ response, body })
   })

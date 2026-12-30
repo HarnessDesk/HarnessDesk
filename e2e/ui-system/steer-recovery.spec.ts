@@ -98,9 +98,22 @@ for (const theme of ['light', 'dark'] as const) {
       await notice.getByRole('button', { name: 'Restore' }).click()
       await expect(textbox).toHaveValue('Please check the worktree tests before opening the pull request.')
       await expect(frame).toContainText('spec.md')
-      await expect(notice).toContainText('Restore it to swap with the current draft.')
-      await notice.getByRole('button', { name: 'Restore' }).click()
+      // The reason stays with the message it is about, and the words that made way for it are a draft that was kept:
+      // nobody tried to send those, so only one line says a message was not sent.
+      await expect(notice).toHaveCount(2)
+      const refused = notice.filter({ hasText: 'Message not sent.' })
+      const kept = notice.filter({ hasText: 'Draft kept.' })
+      await expect(refused).toHaveCount(1)
+      await expect(refused).toContainText(reason)
+      await expect(refused.getByRole('button', { name: 'Restore' })).toHaveCount(0)
+      await expect(kept).toHaveCount(1)
+      await expect(kept).toContainText('Restore it to swap with the current draft.')
+      await kept.getByRole('button', { name: 'Restore' }).click()
       await expect(textbox).toHaveValue('Also check the documentation.')
+      // Swapped back, the refused message waits with its own reason again.
+      await expect(notice).toHaveCount(1)
+      await expect(refused).toContainText(reason)
+      await expect(refused.getByRole('button', { name: 'Restore' })).toBeVisible()
     })
   }
 }

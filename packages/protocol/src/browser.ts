@@ -7,7 +7,7 @@ import type { CeilingLevel } from './evidence.js'
 import type { LeadStage } from './lead-stage.js'
 import type { LeadTaskRepeat, LeadThreadState } from './lead.js'
 import type {
-  BrowserRunNeed, BrowserTeamRun, BrowserWorkItem, BrowserWorkSnapshot, PhoneFlowPreview, PhoneFlowSeat, PhoneModelChoice, PhonePermissionControl, PhoneProjectChoice, PhoneStartDefaults, PhoneWorkCapabilities, PhoneWorkLane,
+  BrowserRunNeed, BrowserTeamRun, BrowserWorkItem, BrowserWorkSnapshot, PhoneFlowPreview, PhoneFlowSeat, PhoneModelChoice, PhonePermissionControl, PhoneProjectChoice, PhoneRunStep, PhoneStartDefaults, PhoneTeamRun, PhoneWorkCapabilities, PhoneWorkLane,
   PhoneWorkTeam, PhoneWorkThread, PhoneWorkTurn,
 } from './phone.js'
 import type { UsageStandingStatus } from './usage.js'
@@ -44,6 +44,13 @@ export interface BrowserAgentChoice {
   readonly unavailable?: true
 }
 
+/** `workspace/agent/models`, for the agent being picked. Its permission controls are cut as the snapshot's are. */
+export interface BrowserAgentModels extends Omit<BrowserAgentChoice, 'unavailable'> {
+  /** Why it cannot be started on, with an account called by its agent's own name. */
+  readonly unavailable?: string
+  readonly startDefaults?: BrowserDeskSnapshot['startDefaults']
+}
+
 export interface BrowserDeskItem extends BrowserWorkItem {
   readonly team?: NonNullable<BrowserWorkItem['team']> & Pick<PhoneWorkTeam, 'ask'>
   readonly agent?: BrowserAgent
@@ -55,7 +62,7 @@ export interface BrowserDeskItem extends BrowserWorkItem {
 }
 
 /** What this desk can do for a browser, whether or not the person has turned it on. */
-export type BrowserCapabilities = Pick<PhoneWorkCapabilities, 'startSession' | 'startFlow' | 'steer' | 'queueNow' | 'tasks' | 'markUnread' | 'findings' | 'checkRetry' | 'attach' | 'chooseModel' | 'chooseAgent' | 'choosePermissions' | 'denyWithReason' | 'searchContent'>
+export type BrowserCapabilities = Pick<PhoneWorkCapabilities, 'startSession' | 'startFlow' | 'steer' | 'queueNow' | 'tasks' | 'markUnread' | 'findings' | 'checkRetry' | 'attach' | 'chooseModel' | 'chooseAgent' | 'choosePermissions' | 'changeModel' | 'agentModels' | 'denyWithReason' | 'cancelWithReason' | 'searchContent'>
 
 /** `workspace/read` and the `workspace` event. A page tells this one from the rows alone by `may`. */
 export interface BrowserDeskSnapshot extends BrowserWorkSnapshot {
@@ -84,7 +91,17 @@ export type BrowserThread = Omit<PhoneWorkThread, 'agent' | 'turns'> & { readonl
 /** One thing a Run waits on its person for, with the conversation it is asked in, where an answer goes. */
 export interface BrowserDeskRunNeed extends BrowserRunNeed { readonly session?: string; readonly request?: string }
 /** `workspace/team/run/read` for a browser that reads conversations. */
-export interface BrowserDeskTeamRun extends BrowserTeamRun { readonly needs: readonly BrowserDeskRunNeed[] }
+export interface BrowserDeskTeamRun extends BrowserTeamRun {
+  readonly needs: readonly BrowserDeskRunNeed[]
+  /** With the `session` of each step the phone has one for: this browser may read that conversation. */
+  readonly steps: readonly PhoneRunStep[]
+  /** `PhoneTeamRun.why`, with each account called by its agent. */
+  readonly why?: string
+  readonly canStop?: PhoneTeamRun['canStop']
+  readonly canRunAgain?: PhoneTeamRun['canRunAgain']
+  readonly again?: PhoneTeamRun['again']
+  readonly round?: PhoneTeamRun['round']
+}
 
 export interface BrowserFlowSeat extends Omit<PhoneFlowSeat, 'agent'> { readonly agent?: BrowserAgent }
 /** `workspace/team/preview`: what a start would do. */

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -10,6 +10,7 @@ import { Host, Logger, StateStore } from '../src/index.js'
 import { UsageHistory } from '../src/usage/history.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
+import { WORK } from './fixtures/work-folder.js'
 
 const silent = new Logger('test', { level: 'error', console: false })
 
@@ -30,6 +31,8 @@ class IdleRuntime extends FakeRuntime {
     this.starts += 1
     const barrier = this.startBarrier
     if (barrier) await barrier
+    // As every real agent does, on each start.
+    this.setHealth({ state: 'starting' })
     if (this.nextFailure) {
       const reason = this.nextFailure
       this.nextFailure = null
@@ -113,7 +116,7 @@ test('a delayed first reaper poll counts quiet time from readiness and leaves th
   assert.equal(runtime.health().state, 'idle')
   assert.equal(runtime.starts, 1, 'background polls and cached reads leave it stopped')
 
-  await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } })
   assert.equal(runtime.starts, 2, 'live work performs the next start')
 })
 
@@ -125,7 +128,7 @@ test('a message timed for later neither keeps the runtime running nor counts as 
     await rm(stateDir, { recursive: true, force: true })
   })
   await host.start()
-  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }) as { id: string }
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } }) as { id: string }
   const record = host.registry.get(runtime.info.id, session.id as never)!
   host.registry.detachAll(runtime.info.id)
   let sentAt: number | null = null
@@ -165,7 +168,7 @@ test('stops an unused runtime and starts it again when a session is created', as
 
   const created = await host.call('session/create', {
     runtime: runtime.info.id,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })
 
   assert.equal(runtime.starts, 2)
@@ -177,8 +180,8 @@ test('a single conversation process loss preserves its queue and other working h
   const { host, stateDir } = await makeHost(runtime)
   t.after(async () => { await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
   await host.start()
-  const first = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }) as { id: string }
-  const second = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }) as { id: string }
+  const first = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } }) as { id: string }
+  const second = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } }) as { id: string }
   const record = host.registry.get(runtime.info.id, first.id as never)!
   const working = host.registry.get(runtime.info.id, second.id as never)!
   await host.call('turn/send', { runtime: runtime.info.id, sessionId: second.id as never,
@@ -214,7 +217,7 @@ test('resumes an idle-stopped conversation and serves its cached history without
     await rm(stateDir, { recursive: true, force: true })
   })
   await host.start()
-  const opened = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }) as { id: string }
+  const opened = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } }) as { id: string }
   host.registry.detachAll(runtime.info.id)
   await new Promise((resolve) => setTimeout(resolve, 80))
   assert.equal(runtime.health().state, 'idle')
@@ -246,7 +249,7 @@ test('reads during an idle stop wait for the stop and use runtime caches without
   const history = watch('history', host.call('session/list', { runtime: runtime.info.id, archived: 'exclude' }))
   const models = watch('models', host.call('runtime/models', { runtime: runtime.info.id }))
   const options = watch('options', host.call('runtime/options', { runtime: runtime.info.id }))
-  const defaults = watch('defaults', host.call('runtime/sessionDefaults', { runtime: runtime.info.id, cwd: '/w' }))
+  const defaults = watch('defaults', host.call('runtime/sessionDefaults', { runtime: runtime.info.id, cwd: WORK }))
   await new Promise((resolve) => setTimeout(resolve, 10))
   assert.deepEqual([...done], [], 'every read waits for the stop barrier')
   assert.equal(runtime.starts, 1, 'read-only calls do not start an idle runtime')
@@ -265,7 +268,7 @@ test('queued messages keep a detached runtime from idle stop', async (t) => {
     await rm(stateDir, { recursive: true, force: true })
   })
   await host.start()
-  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }) as { id: string }
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } }) as { id: string }
   const record = host.registry.get(runtime.info.id, session.id as never)!
   host.registry.detachAll(runtime.info.id)
   host.registry.enqueue(record, 'queued-test', [{ type: 'text', text: 'waiting' }])
@@ -287,7 +290,7 @@ test('cached skills are served from an idle runtime without restarting it', asyn
   await host.start()
   await new Promise((resolve) => setTimeout(resolve, 80))
   assert.equal(runtime.health().state, 'idle')
-  const skills = await host.call('runtime/skills', { runtime: runtime.info.id, cwd: '/w' })
+  const skills = await host.call('runtime/skills', { runtime: runtime.info.id, cwd: WORK })
   assert.deepEqual(skills, [{ name: 'cached', description: '', enabled: true, toggleable: false }])
   assert.equal(runtime.starts, 1)
 })
@@ -328,7 +331,7 @@ test('cached reads join a restart already triggered by an unobserved history pag
     host.call('session/list', { runtime: runtime.info.id }),
     host.call('runtime/models', { runtime: runtime.info.id }),
     host.call('runtime/options', { runtime: runtime.info.id }),
-    host.call('runtime/sessionDefaults', { runtime: runtime.info.id, cwd: '/w' }),
+    host.call('runtime/sessionDefaults', { runtime: runtime.info.id, cwd: WORK }),
     host.call('runtime/account', { runtime: runtime.info.id }),
     host.call('runtime/skills', { runtime: runtime.info.id }),
   ]).then((results) => { settled = true; return results })
@@ -495,7 +498,7 @@ test('an open session prevents idle stop', async (t) => {
     await rm(stateDir, { recursive: true, force: true })
   })
   await host.start()
-  await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } })
   await new Promise((resolve) => setTimeout(resolve, 80))
   assert.equal(runtime.stops, 0)
 })
@@ -508,7 +511,7 @@ test('a running turn and pending approval keep a detached session out of idle st
     await rm(stateDir, { recursive: true, force: true })
   })
   await host.start()
-  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }) as { id: string }
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } }) as { id: string }
   const record = host.registry.get(runtime.info.id, session.id as never)!
   host.registry.detachAll(runtime.info.id)
   record.running.add('turn-running' as never)
@@ -572,8 +575,8 @@ test('concurrent session creates share one restart after idle stop', async (t) =
   assert.equal(runtime.health().state, 'idle')
   assert.equal(runtime.starts, 1, 'no background work restarts the stopped runtime')
   runtime.holdNextStart()
-  const a = host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
-  const b = host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  const a = host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } })
+  const b = host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } })
   while (runtime.starts < 2) await new Promise((resolve) => setTimeout(resolve, 1))
   runtime.continueStart()
   await Promise.all([a, b])
@@ -593,8 +596,8 @@ test('an on-demand start failure reaches the waiting operation with its reason',
   assert.equal(runtime.starts, 1, 'no background work restarts the stopped runtime')
   runtime.nextFailure = 'scripted bridge refusal'
   const [a, b] = await Promise.allSettled([
-    host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }),
-    host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }),
+    host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } }),
+    host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } }),
   ])
   for (const result of [a, b]) {
     assert.equal(result.status, 'rejected')
@@ -613,7 +616,7 @@ test('a session arriving during idle stop waits, then starts the helper', async 
   await host.start()
   runtime.holdNextStop()
   while (runtime.stops === 0) await new Promise((resolve) => setTimeout(resolve, 1))
-  const opening = host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  const opening = host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } })
   await new Promise((resolve) => setTimeout(resolve, 10))
   assert.equal(runtime.starts, 1, 'the operation waits while the process stop owns the lifecycle')
   runtime.continueStop()
@@ -1131,7 +1134,9 @@ for (const corruption of ['json', 'null', 'root', 'seat', 'cards', 'card'] as co
     await host.start()
     await pause(150)
     assert.equal(runtime.health().state, 'ready', 'a partially valid file cannot prove the Seat finished')
-    assert.equal(await readFile(file, 'utf8'), text, 'startup leaves the malformed history intact')
+    const aside = (await readdir(d.stateDir)).filter(name => name.startsWith('seat-held-cards.json.damaged-'))
+    assert.equal(aside.length, 1)
+    assert.equal(await readFile(join(d.stateDir, aside[0]!), 'utf8'), text, 'startup keeps the malformed history, under a dated name')
     assert.equal((await host.call('goal/read', { goal: d.goal.id }) as GoalView).members[0]?.closed, null)
   })
 }
@@ -1310,8 +1315,8 @@ test('a quiet personal conversation rests and its next message resumes it while 
   t.after(async () => { await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
   host.register(runtime)
   await host.start()
-  const first = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }) as { id: string }
-  const second = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }) as { id: string }
+  const first = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } }) as { id: string }
+  const second = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } }) as { id: string }
   const quiet = host.registry.get(runtime.info.id, first.id as never)!
   const busy = host.registry.get(runtime.info.id, second.id as never)!
   // Only a conversation the agent was prompted in is one it can reopen.
@@ -1339,14 +1344,14 @@ test('manual recycling refuses a live conversation and shares the stop barrier w
   t.after(async () => { runtime.continueStop(); await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
   await host.start()
   const params = { runtime: runtime.info.id }
-  const first = await host.call('session/create', { ...params, options: { cwd: '/w' } }) as { id: string }
+  const first = await host.call('session/create', { ...params, options: { cwd: WORK } }) as { id: string }
   assert.deepEqual(await host.call('runtime/recycle', params), { recycled: false })
   assert.equal(runtime.stops, 0)
   await host.call('session/close', { ...params, sessionId: first.id as never })
   runtime.holdNextStop()
   const stopping = host.call('runtime/recycle', params)
   await until(() => runtime.stops === 1)
-  const starting = host.call('session/create', { ...params, options: { cwd: '/w' } })
+  const starting = host.call('session/create', { ...params, options: { cwd: WORK } })
   assert.deepEqual(await host.call('runtime/recycle', params), { recycled: false })
   assert.equal(runtime.starts, 1)
   runtime.continueStop()
@@ -1397,7 +1402,7 @@ for (const revoke of ['detach', 'owner death'] as const) test(`a resume revoked 
   const { host, stateDir } = await makeHost(runtime, 50, 60_000)
   t.after(async () => { runtime.continueStop(); await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
   await host.start()
-  const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } })
   const params = { runtime: runtime.info.id, sessionId: created.id }
   const stops = runtime.stops
   runtime.holdNextStop()
@@ -1449,4 +1454,36 @@ test('an abandoned-card Seat that never took a prompt keeps its conversation, wh
   assert.ok(d.record.live, 'an unprompted conversation is not let go')
   await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Carry on' }] })
   assert.ok(d.runtime.prompted.has(String(d.record.session.id)), 'a send after the abandon still reaches the conversation')
+})
+
+test('a Seat that rested comes back on the picks its conversation had (D118)', async (t) => {
+  const d = await seated(t)
+  // Set in the conversation itself, as a choice made inside the agent is: nothing of it is in the desk's file.
+  await d.record.live!.setOption('model', 'fake-2')
+  await d.finish()
+  await until(() => d.record.live === null)
+  // The agent comes back with a handle of its own making, as after its process was stopped.
+  d.runtime.sessions.delete(d.seat.session.sessionId as never)
+  await d.host.call('team/post', { room: d.goal.id, text: 'Follow up.' })
+  await until(() => d.record.live !== null)
+  assert.equal(d.record.live!.options().find(option => option.id === 'model')?.currentValue, 'fake-2')
+})
+
+test('a rested Seat under a ceiling does not get back a pick past it, and gets back its other picks (D118)', async (t) => {
+  // The ceiling's own setting: the model stays the first one.
+  const runtime = new IdleRuntime({ capabilities: { nativeServerSelection: true } })
+  ;(runtime as { info: typeof runtime.info }).info = { ...runtime.info, ceilings: { read: { settings: [{ option: 'model', value: 'fake-1' }], how: 'A sandbox' } } }
+  const d = await seated(t, runtime, 25, [])
+  assert.equal(d.seat.standing?.kind, 'ceiling')
+  // Set in the conversation itself, past the desk's own door.
+  await d.record.live!.setOption('model', 'fake-2')
+  await d.record.live!.setOption('tone', 'cheerful')
+  await d.finish()
+  await until(() => d.record.live === null)
+  d.runtime.sessions.delete(d.seat.session.sessionId as never)
+  await d.host.call('team/post', { room: d.goal.id, text: 'Follow up.' })
+  await until(() => d.record.live !== null)
+  const now = (id: string) => d.record.live!.options().find(option => option.id === id)?.currentValue
+  assert.equal(now('model'), 'fake-1', 'the ceiling names this one: the pick past it is not put back')
+  assert.equal(now('tone'), 'cheerful', 'another control of the same seat is')
 })

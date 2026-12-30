@@ -1,5 +1,5 @@
-import { WALKTHROUGH_FENCE, isWalkthroughPrompt, walkthroughChatText, cutOffByStop, effectiveItemStatus, formatWorkDuration, shellCommandOf, toolSentence, transcriptToolTitle, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
-import type { AgentItem, BackgroundTask, FileChange, Turn } from '@harnessdesk/protocol'
+import { WALKTHROUGH_FENCE, isWalkthroughPrompt, walkthroughChatText, cutOffByStop, effectiveItemStatus, formatWorkDuration, shellCommandOf, stepWasStopped, toolSentence, transcriptToolTitle, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
+import type { AgentItem, BackgroundTask, FileChange, GitCommitFile, Turn } from '@harnessdesk/protocol'
 
 import { changeLines, countChanges, isBinaryDiff, splitByFile } from '../editor'
 import { sanitizeText } from './sanitize'
@@ -93,13 +93,16 @@ export const splitTurn = (turn: Turn): TurnView => {
   // would otherwise have all its prose pooled below the fold and all its
   // steps pooled inside it, the two halves of the same story torn apart.
   // Errors and empty reasoning may sit among the closing messages without
-  // ending the run.
+  // ending the run. Nor does a line under them, such as background work that
+  // stopped with the app: the answer stays in view, and the line below it.
   let boundary = turn.items.length
+  let lastAnswer = -1
   for (let index = turn.items.length - 1; index >= 0; index -= 1) {
     const item = turn.items[index] as AgentItem
-    if (item.type === 'error' || item.type === 'publication' || item.type === 'carryOn' || (item.type === 'notice' && item.kind) || isSilentReasoning(item)) continue
+    if (item.type === 'error' || item.type === 'publication' || item.type === 'carryOn' || (item.type === 'notice' && (item.kind || lastAnswer < 0)) || isSilentReasoning(item)) continue
     if (!isAnswer(item)) break
     boundary = index
+    if (lastAnswer < 0) lastAnswer = index
   }
   const limit = turn.status === 'failed' && turn.error && reportedUsageLimit(turn.error)
   const walkthrough = turn.items.some(isWalkthroughPrompt)
@@ -119,7 +122,7 @@ export const splitTurn = (turn: Turn): TurnView => {
       ;(closesTurn(item) ? closing : opening).push(item)
       return
     }
-    if (item.type === 'publication' || item.type === 'notice' && item.kind) {
+    if (item.type === 'publication' || item.type === 'notice' && (item.kind || lastAnswer >= 0 && index > lastAnswer)) {
       trailing.push(item)
       return
     }
@@ -409,6 +412,39 @@ export const totalsByFile = (
     merged.push({ path: absolute(file.path), kind, ...countOf(file.diff) })
   })
   return merged
+}
+
+/** One file of a turn's commits: its path from the repository's top, and where a renamed one came from. */
+export interface CommittedFile extends FileTotal {
+  readonly from?: string
+}
+
+/**
+ * The files of one commit, or of several taken together, oldest first: each
+ * file once, under the name the last of them gave it, its lines added up over
+ * the commits. A file one made and a later one removed is in none of it.
+ */
+export const committedTotals = (commits: readonly { readonly files: readonly GitCommitFile[] }[]): CommittedFile[] => {
+  const byPath = new Map<string, CommittedFile>()
+  for (const { files } of commits) {
+    for (const file of files) {
+      const old = file.status === 'renamed' ? file.oldPath : undefined
+      const held = byPath.get(old ?? file.path)
+      byPath.delete(old ?? file.path)
+      const deleted = file.status === 'deleted'
+      if (held?.kind === 'add' && deleted) continue
+      const from = held?.kind === 'add' ? undefined : held?.from ?? old
+      byPath.set(file.path, {
+        path: file.path,
+        kind: deleted ? 'delete' : held?.kind === 'add' || (!held && file.status === 'added') ? 'add' : 'update',
+        added: (held?.added ?? 0) + (file.added ?? 0),
+        removed: (held?.removed ?? 0) + (file.removed ?? 0),
+        ...(from && from !== file.path ? { from } : {}),
+        ...(file.added === null || held?.binary ? { binary: true as const } : {}),
+      })
+    }
+  }
+  return [...byPath.values()]
 }
 
 const countOf = (diff: string): { added: number; removed: number; binary?: true } =>
@@ -738,8 +774,7 @@ export const describeTurnWork = (
   const heading = { head, ...(headTitle ? { headTitle } : {}), ...(decline?.declinedTarget ? { declinedTarget: decline.declinedTarget } : {}) }
 
   // So is a step the person's Stop cut (#2370).
-  const interrupted = new Set(cutOff || turn.status === 'interrupted' ? turn.interruptedItems : [])
-  const hurt = troubles(work.filter((item) => !interrupted.has(item.id)))
+  const hurt = troubles(work.filter((item) => !stepWasStopped(item, turn)))
   const trouble = !running && turn.status !== 'completed' && (hurt.failed > 0 || hurt.declined > 0 || (!cutOff && turn.status === 'failed'))
   const said = work.map(describedTitle).filter((title): title is string => title !== null)
   const informative = said.length > 0

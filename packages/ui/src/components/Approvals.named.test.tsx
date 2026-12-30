@@ -172,6 +172,31 @@ describe('a permission card is titled in words', () => {
     expect(document.body.textContent).not.toContain('page-tools__new_page')
     expect(document.querySelector('[data-slot="approval-meta"]')?.textContent).toBe('Addresshttp://127.0.0.1:5173/')
   })
+
+  it('keeps a tool\'s own sentence above what it was given', () => {
+    mount(ask({
+      type: 'permission',
+      summary: 'Save an issue',
+      facts: [{ label: 'Title', value: 'Fix the cart' }],
+      options: [{ id: 'deny', label: 'Deny', intent: 'deny' }, { id: 'allow', label: 'Allow', intent: 'approve' }],
+    }))
+    expect(document.body.textContent).toMatch(/Save an issue[^]*TitleFix the cart/)
+    expect(document.body.textContent?.split('Save an issue').length).toBe(2)
+  })
+
+  it('says how many of a tool\'s inputs are not on the card, opens them, and can still be allowed', () => {
+    mount(ask({
+      type: 'permission',
+      summary: 'tracker__save_issue',
+      facts: [{ label: 'Title', value: 'Fix the cart' }, { label: 'Also', value: '3 more inputs are not shown here', full: 'Step 13: a\nStep 14: b\nStep 15: c' }],
+      options: [{ id: 'deny', label: 'Deny', intent: 'deny' }, { id: 'allow', label: 'Allow', intent: 'approve' }],
+    }))
+    expect(document.body.textContent).toContain('3 more inputs are not shown here')
+    expect(document.body.textContent).not.toContain('Step 14')
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+    expect(document.body.textContent).toContain('Step 14: b')
+    expect(document.querySelector<HTMLButtonElement>('button[aria-label="Allow"]')?.disabled).toBe(false)
+  })
 })
 
 it('names the saved account and offers a one-use grant, a conversation grant and both ways to deny', () => {

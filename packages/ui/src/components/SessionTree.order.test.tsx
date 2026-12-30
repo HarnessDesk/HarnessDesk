@@ -123,3 +123,11 @@ it('keeps an openable seat under its visible Team when the seat’s own checkout
   })
   expect(order).toEqual([key('kept-seat')])
 })
+
+it('walks a project only a chat that changed agents holds, with no saved folder, only while Other projects is open', async () => {
+  const kept = { ...summary('kept', '/work/removed', 99),
+    conversation: { conversationId: 'c', segments: [{ runtime: 'codex', sessionId: 'earlier' }, { runtime: 'codex', sessionId: 'kept' }] } } as unknown as SessionSummary
+  const gone = { workspace: null, workspaces: [] }
+  expect(await orderOf([kept, summary('a-1', '/work/alpha', 50)], {}, gone)).toEqual([key('a-1')])
+  expect(await orderOf([kept, summary('a-1', '/work/alpha', 50)], { othersOpen: true }, gone)).toEqual([key('a-1'), key('kept')])
+})

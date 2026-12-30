@@ -11,9 +11,11 @@ import {
   type CapabilityScope,
   type RuntimeInfo,
   type Session,
+  type TeamState,
 } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
+import { Drafts } from '../state/drafts'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { Composer } from './Composer'
 
@@ -45,7 +47,7 @@ afterEach(() => {
 
 const KEY = sessionKey('alpha', 's1')
 
-const provider = (id: string, label: string, scope: CapabilityScope): CapabilityContribution =>
+const provider = (id: string, label: string, scope: CapabilityScope) =>
   ({
     kind: 'context',
     id: contributionId(id),
@@ -63,6 +65,15 @@ const ANYWHERE = provider('ctx-diff', 'Uncommitted changes', { kind: 'global' })
 const ELSEWHERE = provider('ctx-there', 'Elsewhere only', { kind: 'session', sessionId: sessionId('s9') })
 /** This conversation's. */
 const HERE = provider('ctx-here', 'Here only', { kind: 'session', sessionId: sessionId('s1') })
+const BOARD = {
+  ...provider('ctx-board', 'Team board', { kind: 'global' }),
+  chip: { description: 'The shared board', requiresTeam: true },
+}
+const TEAM: TeamState = {
+  id: 'fixture-team', root: '/w', name: 'Fixture Team', updatedAt: 0, members: [KEY],
+  intents: [], channel: [], messaging: true,
+}
+const LEFT_TEAM = 'This conversation is not on a Team. Continue without the board, or ask to join a Team.'
 
 const queue = vi.fn(async (_content: unknown, _key?: unknown) => true)
 const notice = vi.fn()
@@ -82,7 +93,7 @@ const render = (): void => {
   })
 }
 
-const mount = (contributions: readonly CapabilityContribution[]): void => {
+const mount = (contributions: readonly CapabilityContribution[], teams: readonly TeamState[] = []): void => {
   const runtime = {
     id: 'alpha',
     name: 'Alpha Agent',
@@ -108,8 +119,10 @@ const mount = (contributions: readonly CapabilityContribution[]): void => {
     sessions: new Map([[KEY, session]]),
     activeSessionKey: KEY,
     contributions: [...contributions],
+    teams: new Map(teams.map(team => [team.id, team])),
   }
   store = {
+    drafts: new Drafts(null),
     reachFor: () => {},
     subscribe: (listener: () => void) => {
       listeners.add(listener)
@@ -127,9 +140,8 @@ const mount = (contributions: readonly CapabilityContribution[]): void => {
   render()
 }
 
-/** What the host would do when a plugin is switched off: the contribution goes. */
-const patch = (contributions: readonly CapabilityContribution[]): void => {
-  snapshot = { ...snapshot, contributions: [...contributions] }
+const patch = (updated: Partial<AppSnapshot>): void => {
+  snapshot = { ...snapshot, ...updated }
   act(() => {
     for (const listener of listeners) listener()
   })
@@ -156,12 +168,12 @@ const attach = (label: string): void => {
 /** The chips above the textarea, by name. */
 const chipRow = (): string => container.textContent ?? ''
 
-const send = async (): Promise<void> => {
+const send = async (text = 'have a look at this'): Promise<void> => {
   const textarea = container.querySelector('textarea')
   if (!textarea) throw new Error('no textarea')
   act(() => {
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
-    setter?.call(textarea, 'have a look at this')
+    setter?.call(textarea, text)
     textarea.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await act(async () => {
@@ -192,6 +204,16 @@ describe('which providers the composer offers', () => {
     mount([HERE])
     expect(openPicker().some((row) => row.includes('Here only'))).toBe(true)
   })
+
+  it.each([
+    { members: [KEY], offered: true },
+    { members: [sessionKey('beta', 's1')], offered: false },
+  ])('offers the Team board only in the member conversation ($offered)', ({ members, offered }) => {
+    mount([ANYWHERE, BOARD], [{ ...TEAM, members }])
+    const rows = openPicker()
+    expect(rows).toContain('Uncommitted changes')
+    expect(rows.includes('Team board')).toBe(offered)
+  })
 })
 
 describe('a chip that cannot answer', () => {
@@ -221,7 +243,7 @@ describe('a chip that cannot answer', () => {
     // The control: the chip is on the message before the plugin goes.
     expect(chipRow()).toContain('Uncommitted changes')
 
-    patch([])
+    patch({ contributions: [] })
 
     expect(chipRow()).not.toContain('Uncommitted changes')
     expect(notice).toHaveBeenCalledWith('warning', expect.stringContaining('Uncommitted changes'))
@@ -245,5 +267,35 @@ describe('a chip that fails', () => {
 
     expect(queue).not.toHaveBeenCalled()
     expect(notice).toHaveBeenCalledWith('warning', expect.stringContaining('gh is not installed'))
+  })
+
+  it('keeps a Team board chip sent alone after the chat leaves the Team', async () => {
+    request.mockRejectedValue(new Error(LEFT_TEAM))
+    mount([BOARD], [TEAM])
+    openPicker()
+    attach('Team board')
+    patch({ teams: new Map() })
+    expect(notice).not.toHaveBeenCalled()
+
+    await send('')
+
+    expect(request).toHaveBeenCalledWith('context/resolve', expect.objectContaining({ id: BOARD.id, sessionId: 's1' }))
+    expect(notice).toHaveBeenCalledExactlyOnceWith('warning', `Team board: ${LEFT_TEAM}`)
+    expect(queue).not.toHaveBeenCalled()
+    expect(chipRow()).toContain('Team board')
+    expect(container.querySelector('textarea')?.value).toBe('')
+  })
+
+  it('shows the board read error in a Team and keeps the draft', async () => {
+    request.mockRejectedValue(new Error('The board could not be read.'))
+    mount([BOARD], [TEAM])
+    openPicker()
+    attach('Team board')
+    await send()
+
+    expect(notice).toHaveBeenCalledExactlyOnceWith('warning', 'Team board: The board could not be read.')
+    expect(queue).not.toHaveBeenCalled()
+    expect(chipRow()).toContain('Team board')
+    expect(container.querySelector('textarea')?.value).toBe('have a look at this')
   })
 })

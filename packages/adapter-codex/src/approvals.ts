@@ -18,6 +18,7 @@ import {
   mapPermissionApproval,
   mapUserInputApproval,
   toUserInputResponse,
+  type StartedCommand,
 } from './mapping/approvals.js'
 import type { SandboxCheck } from './sandbox-check.js'
 
@@ -44,8 +45,8 @@ export type FileChangeLookup = (
   itemId: string,
 ) => readonly CodexProtocol.v2.FileUpdateChange[] | undefined
 
-/** Look up the command a stdin approval's item started, which the request does not repeat. */
-export type CommandLookup = (threadId: string, itemId: string) => string | undefined
+/** Look up the command an approval's item started, and its folder: a request may leave out what its item said. */
+export type CommandLookup = (threadId: string, itemId: string) => StartedCommand | undefined
 
 /**
  * A name for one app-server process's requests. Codex numbers the requests it
@@ -87,11 +88,7 @@ export class ApprovalRouter {
 
     switch (request.method) {
       case 'item/commandExecution/requestApproval': {
-        const running =
-          request.params.kind === 'writeStdin'
-            ? lookupCommand(request.params.threadId, request.params.itemId)
-            : undefined
-        const mapped = mapCommandApproval(key, request.params, running)
+        const mapped = mapCommandApproval(key, request.params, lookupCommand(request.params.threadId, request.params.itemId))
         this.#enqueue(key, this.#explained(mapped.approval), mapped.raw, responder)
         return true
       }
@@ -231,23 +228,11 @@ export class ApprovalRouter {
             }
           | undefined
         if (!raw?.grant) return { permissions: {}, scope: 'turn' }
-        const requested = entry.approval.type === 'permission' ? entry.approval : null
+        // What was asked, as it was asked: the card named it, and nothing is added to it.
+        const places = raw.permissions?.fileSystem ?? (raw.permissions as { filesystem?: CodexProtocol.v2.AdditionalFileSystemPermissions } | undefined)?.filesystem
         const permissions: CodexProtocol.v2.GrantedPermissionProfile = {
-          ...(raw.permissions?.fileSystem
-            ? { fileSystem: raw.permissions.fileSystem }
-            : (requested?.filesystem?.length ?? 0) > 0
-              ? {
-                  fileSystem: {
-                    read: [...(requested?.filesystem ?? [])],
-                    write: [...(requested?.filesystem ?? [])],
-                  },
-                }
-              : {}),
-          ...(raw.permissions?.network
-            ? { network: raw.permissions.network }
-            : (requested?.network?.length ?? 0) > 0
-              ? { network: { enabled: true } }
-              : {}),
+          ...(places ? { fileSystem: places } : {}),
+          ...(raw.permissions?.network ? { network: raw.permissions.network } : {}),
         }
         return {
           permissions,

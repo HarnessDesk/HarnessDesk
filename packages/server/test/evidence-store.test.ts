@@ -317,8 +317,8 @@ test('a folder whose name does not match the project it claims is not listed', a
 test('nothing in the store can change or remove a line once it is written: it only appends', () => {
   assert.deepEqual(
     Object.getOwnPropertyNames(EvidenceStore.prototype).sort(),
-    // `onDurable` only listens; `generation` is a read-only fence and changes no line.
-    ['append', 'constructor', 'flush', 'folderOf', 'generation', 'generationFor', 'merge', 'onDurable', 'projects', 'read'],
+    // `onDurable` only listens; `generation` is a read-only fence and changes no line; `directory` and `pathOf` only name.
+    ['append', 'constructor', 'directory', 'flush', 'folderOf', 'generation', 'generationFor', 'merge', 'onDurable', 'pathOf', 'projects', 'read'],
   )
 })
 

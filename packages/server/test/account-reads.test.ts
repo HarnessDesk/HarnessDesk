@@ -9,6 +9,7 @@ import type { AccountStatus, AgentRuntime, RuntimeObservations, Session } from '
 
 import { Host, Logger, StateStore } from '../src/index.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { WORK } from './fixtures/work-folder.js'
 import { tempDir } from './scratch.js'
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -308,6 +309,27 @@ for (const late of ['success', 'failure'] as const) {
   })
 }
 
+test('an account asked for once the agent is ready is not answered by a read begun before it was', async (t) => {
+  const runtime = new FakeRuntime()
+  const attempts: ((answer: AccountStatus) => void)[] = []
+  runtime.getAccount = () => new Promise((resolve) => attempts.push(resolve))
+  runtime.setHealth({ state: 'idle' })
+  const host = makeHost(t, runtime)
+  t.after(() => { for (const answer of attempts) answer(status) })
+  const read = () => host.call('runtime/account', { runtime: runtime.info.id })
+  const early = read()
+  await flush()
+  runtime.setHealth({ state: 'ready' })
+  const late = read()
+  await flush()
+  // What the agent said before it was up, then what it says now.
+  attempts[0]!(status)
+  const current: AccountStatus = { accounts: [], signInMethods: [] }
+  attempts[1]?.(current)
+  assert.equal(attempts.length, 2)
+  assert.deepEqual(await Promise.all([early, late]), [current, current])
+})
+
 for (const teardown of ['dispose', 'unregister', 'replace'] as const) {
   test(`${teardown} clears a silent account read's deadline and refuses its callers`, async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -382,7 +404,7 @@ test('the account deadline includes waiting for a runtime start', async (t) => {
   let calls = 0
   runtime.getAccount = async () => { calls += 1; return status }
   t.after(release)
-  const starting = host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  const starting = host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } })
   await entered
   let outcome: string | undefined
   const reading = host.call('runtime/account', { runtime: runtime.info.id }).then(

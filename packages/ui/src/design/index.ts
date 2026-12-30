@@ -118,7 +118,7 @@ export { Input } from './ui/input'
 export { Textarea } from './ui/textarea'
 export { Switch } from './ui/switch'
 export { NativeSelect } from './ui/native-select'
-export { Dialog, DialogBody, DialogFooter as ModalDialogFooter, DialogHead, modalSurfaceClass } from './patterns/ModalDialog'
+export { Dialog, DialogBody, DialogBoundary, DialogFooter as ModalDialogFooter, DialogHead, modalSurfaceClass } from './patterns/ModalDialog'
 export { ChoiceList, Fieldset } from './patterns/DialogForm'
 export {
   Dialog as DialogRoot,
@@ -153,6 +153,7 @@ export {
   type DecisionChoice,
   type InboxMessage,
   type InboxWaiting,
+  type InboxRunning,
   type NoticeAct,
   type NoticeMessage,
   type NoticeSurface,
@@ -176,6 +177,7 @@ export { RunStateChip } from './patterns/FlowStepRow'
 export { AgentFlowCard, AgentLanes, AGENT_FLOW_TONE, type AgentFlowChild, type AgentFlowPhase, type AgentLane } from './patterns/AgentFlow'
 export { CopyButton, copyButtonIconMarkup } from './patterns/CopyButton'
 export { ActionError } from './patterns/ActionError'
+export { FaultBoundary, faultRootOptions, type Fault, type FaultSize } from './patterns/FaultBoundary'
 export { FindBar } from './patterns/FindBar'
 export * from './patterns/InspectorPanel'
 export { Page, PageStack, PageColumns, type PageWidth } from './patterns/Page'
@@ -272,6 +274,8 @@ export { FlowCanvas, FLOW_CANVAS_CARD_WIDTH, FLOW_CANVAS_RUN_CARD_HEIGHT, type F
 export { HeaderStatusGroup, HeaderStatusReading, useHeaderStatusGroup } from './patterns/HeaderStatusGroup'
 export { ComparisonNotice } from './patterns/ComparisonNotice'
 export { DecisionActionGroup, DecisionCard, DecisionCardContent } from './patterns/DecisionCard'
+export { hasStood, useAnswerPress } from './ui/answer-press'
+export { TYPING, backToWords, holdDigit, mayAnswer, startsWithDigit, types, unsent } from './ui/typed-words'
 export { ComparisonDecision } from './patterns/ComparisonDecision'
 export { ComparisonSummary } from './patterns/ComparisonSummary'
 

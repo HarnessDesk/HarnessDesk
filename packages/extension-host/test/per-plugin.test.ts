@@ -361,8 +361,12 @@ test('installed hooks deny on a throw only when their verdict decides a tool cal
   })
 })
 
+// Loading Node and the host modules can itself exceed 500 ms on a busy runner.
+// Keep the short request deadline for every call after the initial handshake.
+const hookDeadlines = { handshakeTimeoutMs: 5000, invokeTimeoutMs: 500 }
+
 test('an overrunning preToolUse hook replies before the supervisor stops its process', async (t) => {
-  const harness = await start(['hook-outcomes'], { invokeTimeoutMs: 500 })
+  const harness = await start(['hook-outcomes'], hookDeadlines)
   t.after(() => cleanup(harness))
   const slow = harness.host.list('hook', scope).find((hook) => hook.match?.includes('slow_tool'))
   assert.equal(slow?.timeoutMs, 500)
@@ -374,8 +378,9 @@ test('an overrunning preToolUse hook replies before the supervisor stops its pro
 })
 
 test('synchronous hook preparation spends the child’s reply budget', async (t) => {
-  const harness = await start(['hook-outcomes'], { invokeTimeoutMs: 500 })
+  const harness = await start(['hook-outcomes'], hookDeadlines)
   t.after(() => cleanup(harness))
+  assert.ok(harness.host.list('hook', scope).some((hook) => hook.match?.includes('prepared_tool')))
   // What the start sent is answered first. The hook holds the child for longer than this test's reply limit, so a call
   // still waiting then would have the child stopped as wedged.
   await harness.host.stats()

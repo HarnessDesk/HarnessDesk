@@ -10,6 +10,8 @@ export const LEAD_SETUP_WAITS = [
   ...['lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-refused'] as const,
   // No agent can answer until the person signs in to one or chooses another.
   ...['lead-request-agent-missing', 'lead-request-agent-breach'] as const,
+  // Only the person opening the folder ends it.
+  'lead-request-project-closed',
 ] as const
 
 /** Waits only a new model key ends. A surface offers the way to Settings › Lead in place of Resume. */
@@ -21,6 +23,11 @@ export const leadWaitNeedsKey = (reason: string | null | undefined): boolean =>
 export const LEAD_AGENT_WAITS = ['lead-request-agent-missing', 'lead-request-agent-breach'] as const
 export const leadWaitNeedsAgent = (reason: string | null | undefined): boolean =>
   (LEAD_AGENT_WAITS as readonly (string | null | undefined)[]).includes(reason)
+
+/** Waits for what ran the Lead: its key, or its agent. They are over when another one runs it, whatever became of the one before. */
+export const LEAD_RUNNER_WAITS = [...LEAD_KEY_WAITS, 'lead-request-key-locked', ...LEAD_AGENT_WAITS, 'lead-request-agent-signed-out', 'lead-request-agent-limit'] as const
+export const leadWaitForRunner = (reason: string | null | undefined): boolean =>
+  (LEAD_RUNNER_WAITS as readonly (string | null | undefined)[]).includes(reason)
 
 /** The desk refused the request before it was sent, so no reply is owed. A surface says the
  * request was not sent, and why, rather than that the Lead is waiting on the person. */
@@ -65,6 +72,7 @@ export const LEAD_REQUEST_FAILURE_TEXT = {
   'lead-request-agent-breach': 'The agent that runs {label} tried to do something other than manage, so this computer stopped it. Choose another agent in Settings › Lead.',
   'lead-request-agent-failed': 'The agent that runs {label} stopped before it answered. Try again.',
   'lead-request-agent-away': 'Nobody was here, so {label} did not go on by itself. Send a message to go on.',
+  'lead-request-project-closed': "{label}'s project folder needs to be opened again on this computer.",
 } as const
 export type LeadRequestFailureReason = keyof typeof LEAD_REQUEST_FAILURE_TEXT
 /**
@@ -140,6 +148,7 @@ export const LEAD_AGENT_REFUSAL_TEXT: Readonly<Record<string, string>> = {
   'lead-agent-missing': 'No signed-in agent on your computer can answer. Sign in to one there, in Settings › Lead.',
   'lead-agent-signed-out': 'The agent that answers is signed out. Sign in to it on your computer, then send this again.',
   'lead-agent-stopped': 'Your computer stopped the agent that answers, because it tried to do more than manage. Choose another one there, in Settings › Lead.',
+  'lead-project-closed': 'The project folder needs to be opened again on your computer. Then send this again.',
 }
 export const leadRequestFailure = (reason: string | null | undefined, label: string, rateLimit?: LeadRateLimitFacts | null): LeadRequestFailure | null => {
   if (!reason || !Object.hasOwn(LEAD_REQUEST_FAILURE_TEXT, reason)) return null

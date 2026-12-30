@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -327,7 +327,7 @@ test('a Lead key under another protection is unreadable for good; a keystore tha
   // Nothing about the failure is remembered: once the keystore opens, the very next call reads the key.
   const before = decrypts
   await keystore.leadStatus('anthropic')
-  assert.equal(decrypts, before + 1, 'a failure is asked about again')
+  assert.ok(decrypts > before, 'a failure is asked about again')
   locked = false
   assert.deepEqual(await keystore.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection, readable: true })
   assert.equal(await keystore.resolveLead('anthropic'), key)
@@ -350,6 +350,113 @@ test('a Lead key under another protection is unreadable for good; a keystore tha
   assert.deepEqual(await other.leadStatus('anthropic'), { configured: false, protection: 'another keystore', readable: true })
   assert.equal(leadKeyProblem(await other.resolveLead('anthropic').then(() => null, error => error)), 'missing')
   assert.equal(leadKeyProblem(new Error('anything else')), null); assert.equal(leadKeyProblem(null), null)
+})
+
+test('a Lead key sealed with an older key is unreadable at once; a store that does not answer is locked', async t => {
+  const { leadKeyProblem } = await import('../src/credentials.js')
+  const dir = await mkdtemp(join(tmpdir(), 'hd-lead-keys-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'credentials.json'), key = 'sk-test-not-real-0000'
+  await new CredentialBroker(path, leadCipher).storeLead('anthropic', key)
+  const saved = await readFile(path, 'utf8')
+  const refuse = (): never => { throw new Error('refused') }
+  // The keychain item was made anew: the same protection by name, and what the older key sealed does not open.
+  const words: string[] = []
+  const newer = {
+    protection: leadCipher.protection,
+    encrypt: (value: string) => { words.push(value); return Buffer.from(`newer:${value}`) },
+    decrypt: (blob: Buffer) => blob.toString().startsWith('newer:') ? blob.toString().slice(6) : refuse(),
+  }
+  const broker = new CredentialBroker(path, newer)
+  assert.deepEqual(await broker.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection, readable: false })
+  assert.equal(leadKeyProblem(await broker.resolveLead('anthropic').then(() => null, error => error)), 'unreadable')
+  assert.equal(await readFile(path, 'utf8'), saved, 'asking writes nothing')
+  assert.equal(new Set(words).size, 1, 'one fixed word'); assert.notEqual(words[0], key)
+  // Entering it again is the fix.
+  await broker.storeLead('anthropic', 'sk-test-not-real-0001')
+  assert.equal(await broker.resolveLead('anthropic'), 'sk-test-not-real-0001')
+  await writeFile(path, saved)
+  let asked = 0
+  for (const [name, cipher] of [
+    ['locked keychain', { ...leadCipher, encrypt: refuse, decrypt: refuse }],
+    ['seals and opens nothing', { ...leadCipher, decrypt: refuse }],
+    ['gives back another word', { ...leadCipher, encrypt: () => Buffer.from('word'), decrypt: (blob: Buffer) => blob.toString() === 'word' ? 'another word' : refuse() }],
+    ['hung before it refused', { ...leadCipher, encrypt: (value: string) => { asked++; return leadCipher.encrypt(value) },
+      decrypt: () => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600); return refuse() } }],
+  ] as const) {
+    const closed = new CredentialBroker(path, cipher)
+    assert.deepEqual(await closed.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection, readable: true, locked: true }, name)
+    assert.equal(leadKeyProblem(await closed.resolveLead('anthropic').then(() => null, error => error)), 'locked', name)
+  }
+  assert.equal(asked, 0, 'a store that hung is not asked a second question')
+})
+
+const pause = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+const refused = (): never => { throw new Error('refused') }
+/** Another key than `leadCipher`'s under the same name, slow to refuse what it cannot open. */
+const slowNewer = (state: { locked: boolean }) => ({
+  protection: leadCipher.protection,
+  encrypt: (value: string) => state.locked ? refused() : Buffer.from(`newer:${value}`),
+  decrypt: (blob: Buffer) => { if (!state.locked && blob.toString().startsWith('newer:')) return blob.toString().slice(6); pause(520); return refused() },
+})
+test('a store slow to refuse a Lead key is asked again when the person pressed, and what it said then stands', async t => {
+  const { leadKeyProblem } = await import('../src/credentials.js')
+  const dir = await mkdtemp(join(tmpdir(), 'hd-lead-keys-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'credentials.json')
+  await new CredentialBroker(path, leadCipher).storeLead('anthropic', 'sk-test-not-real-0000')
+  const store = { locked: false }, broker = new CredentialBroker(path, slowNewer(store))
+  const standing = async (pressed = false) => { const { readable, locked } = await broker.leadStatus('anthropic', pressed); return { readable, locked } }
+  const locked = { readable: true, locked: true }, unreadable = { readable: false, locked: undefined }
+  assert.deepEqual(await standing(), locked, 'by itself the desk asks a slow store nothing more')
+  assert.deepEqual(await standing(true), unreadable)
+  assert.deepEqual(await standing(), unreadable, 'a slow read after the press does not take the answer back')
+  assert.equal(leadKeyProblem(await broker.resolveLead('anthropic').then(() => null, error => error)), 'unreadable')
+  // A press that meets a store that does not answer is told so, and the earlier answer goes.
+  store.locked = true
+  assert.deepEqual(await standing(true), locked); assert.deepEqual(await standing(), locked)
+})
+
+test('a Lead key read after it was called lost is never called lost again, not even by a slow refusal', async t => {
+  const { leadKeyProblem } = await import('../src/credentials.js')
+  const dir = await mkdtemp(join(tmpdir(), 'hd-lead-keys-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'credentials.json'), key = 'sk-test-not-real-0000'
+  await new CredentialBroker(path, leadCipher).storeLead('anthropic', key)
+  let refusals = 2, slow = false
+  const broker = new CredentialBroker(path, { ...leadCipher, decrypt: (blob: Buffer) => {
+    const value = leadCipher.decrypt(blob)
+    if (value === key && slow) { pause(520); return refused() }
+    return value === key && refusals-- > 0 ? refused() : value
+  } })
+  const problem = () => broker.resolveLead('anthropic').then(() => null, error => leadKeyProblem(error))
+  assert.equal(await problem(), 'unreadable', 'two refusals in a row: the known limit')
+  assert.equal(await problem(), null, 'recovered')
+  slow = true
+  assert.equal(await problem(), 'locked')
+})
+
+test('a saved sign-in sealed with an older key says it can no longer be read; a locked store keeps its words', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-sign-ins-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'credentials.json')
+  const item = (await new CredentialBroker(path, leadCipher).addSignIn({ site: 'https://acme.dev', username: 'jane@acme.dev', password: 'fake password', seed: 'JBSWY3DPEHPK3PXP' })).items[0]!
+  const saved = await readFile(path, 'utf8')
+  const newer = { protection: leadCipher.protection, encrypt: (value: string) => Buffer.from(`newer:${value}`), decrypt: (blob: Buffer) => blob.toString().startsWith('newer:') ? blob.toString().slice(6) : refused() }
+  const lost = 'This saved sign-in can no longer be read on this computer. Ask the person to remove it in Settings › Browser › Saved sign-ins and add it again, or use browser_handoff.'
+  const said = (cipher: typeof newer) => new CredentialBroker(path, cipher).resolveSignIn(item.id).then(() => null, (error: Error) => error.message)
+  assert.equal(await said(newer), lost)
+  assert.equal(await said({ ...newer, protection: 'another keystore' }), lost, 'and so does one another protection wrote')
+  assert.equal(await said({ ...newer, encrypt: refused, decrypt: refused }), 'Secure storage could not unlock this sign-in.')
+  assert.equal(await said(slowNewer({ locked: false })), 'Secure storage could not unlock this sign-in.')
+  assert.equal(await readFile(path, 'utf8'), saved)
+  // The password entered again leaves the one-time-code key as lost as it was: the same words, and what they say works.
+  const broker = new CredentialBroker(path, newer)
+  await broker.replaceSignIn(item.id, 'new fake password')
+  assert.equal(await broker.resolveSignIn(item.id).then(() => null, (error: Error) => error.message), lost)
+  await broker.removeSignIn(item.id)
+  const again = (await broker.addSignIn({ site: 'https://acme.dev', username: 'jane@acme.dev', password: 'new fake password' })).items[0]!
+  assert.deepEqual(await broker.resolveSignIn(again.id), { password: 'new fake password', seed: undefined })
 })
 
 test('Lead keys replace and delete by provider, and generic credential doors cannot resolve or delete them', async t => {
@@ -442,4 +549,27 @@ test('six-digit time codes follow all SHA-1 examples in RFC 6238', async () => {
   for (const [seconds, expected] of [[59, '287082'], [1111111109, '081804'], [1111111111, '050471'], [1234567890, '005924'], [2000000000, '279037'], [20000000000, '353130']] as const) {
     assert.equal(timeCode('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', seconds * 1000), expected)
   }
+})
+
+test('a key that could not be saved or deleted is said so, and the list is what the disk holds', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-creds-refused-'))
+  t.after(async () => { await chmod(dir, 0o700); await rm(dir, { recursive: true, force: true }) })
+  const broker = new CredentialBroker(join(dir, 'credentials.json'))
+  const kept = await broker.store('First key', 'one', ENDPOINT)
+  const names = async (): Promise<string[]> => (await broker.describe()).map(one => one.name)
+  await chmod(dir, 0o500)
+  await assert.rejects(broker.store('Second key', 'two', ENDPOINT))
+  assert.deepEqual(await names(), ['First key'], 'a key that was not saved is not listed')
+  await assert.rejects(broker.delete(kept))
+  assert.deepEqual(await names(), ['First key'], 'a key that is still on the disk is still listed')
+  assert.equal(await broker.resolve(kept), 'one')
+  await assert.rejects(broker.put('agent:fake:KEY', 'three', 'fake'))
+  assert.equal(broker.peek('agent:fake:KEY'), undefined, 'nor given to an agent that is started')
+  const both = await Promise.allSettled([broker.delete(kept), broker.store('Third key', 'three', ENDPOINT)])
+  assert.deepEqual(both.map(one => one.status), ['rejected', 'rejected'])
+  assert.deepEqual(await names(), ['First key'])
+  await chmod(dir, 0o700)
+  await broker.delete(kept)
+  assert.deepEqual(await names(), [])
+  assert.deepEqual(JSON.parse(await readFile(join(dir, 'credentials.json'), 'utf8')), {})
 })

@@ -63,3 +63,9 @@ export const DESK_HOST_TOOL_OWNER = 'harnessdesk:desk'
 export const testRunTool = (plugin: string, tool: string): boolean =>
   (plugin === 'simulator' && tool === 'ios_build') ||
   ['servers', 'tests', 'browser'].includes(plugin) && DESK_TOOL_CEILINGS[plugin]?.[tool] === 'edit'
+
+/**
+ * Set on a hook's invocation by the host for the tool it resolved: this call only looks. A symbol, so it stays in the
+ * host's own process and nothing an agent sends can carry it.
+ */
+export const DESK_TOOL_INSPECTION = Symbol('deskToolInspection')

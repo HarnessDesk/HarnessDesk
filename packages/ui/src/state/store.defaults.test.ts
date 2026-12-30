@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { runtimeId, sessionId, sessionKey, turnId, type AgentEvent, type ConfigOption, type HostMethodName, type Session } from '@harnessdesk/protocol'
 import { AppStore } from './store'
+import { startKey } from '../lib/agent-default'
 import { draftCarriedOf } from '../lib/carried-levels'
 import type { TransportEvents } from '../lib/transport'
 
@@ -27,7 +28,7 @@ it('discovers folderless recommendations instead of the open project defaults fo
   expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
     .toEqual({ runtime, options: { options: { model: 'current' } } })
   expect(request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').map(([, params]) => params))
-    .toEqual([{ runtime }, { runtime, values: { model: 'current' } }])
+    .toEqual([{ runtime, starting: true }, { runtime, values: { model: 'current' } }])
 })
 
 it.each(['missing', 'different choices'] as const)('keeps saved reasoning for the saved model when discovery has %s', async (discovery) => {
@@ -205,8 +206,10 @@ it.each(['refusal', 'transient error'] as const)('keeps a saved non-default mode
   await store.setNewSessionDefault(runtime, 'model', 'current')
   await store.setNewSessionDefault(runtime, 'mode', 'act')
 
-  expect(store.getSnapshot().staleDraftDefaults[runtime]).toMatchObject([{ id: 'mode', value: 'act' }])
-  expect(store.getSnapshot().staleDraftDefaults[runtime]).toHaveLength(1)
+  // Taken back, and said in one sentence: it was never a saved default, so none is marked as gone.
+  expect(store.getSnapshot().staleDraftDefaults[runtime]).toEqual([])
+  expect(store.getSnapshot().notices.map((one) => one.message))
+    .toEqual([`Couldn't set Mode to Act: ${failure === 'refusal' ? 'The agent refused this mode.' : 'Request interrupted.'}`])
   expect(preferences).toMatchObject({ draftValues: { [runtime]: { model: 'current' } } })
   await store.newSession({ runtime, cwd: '/workspace' })
   expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
@@ -266,7 +269,7 @@ it('persists rejected picks across reload and clears both the warning and prefer
   expect(afterClear.store.getSnapshot().staleDraftDefaults[runtime]).toEqual([])
 })
 
-it('retains a refused setter value and does not send it in the next defaults request', async () => {
+it('takes a refused pick back and does not send it in the next defaults request', async () => {
   const store = new AppStore('ws://localhost:0/')
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { values?: Record<string, unknown> }) => {
     if (method !== 'runtime/sessionDefaults') return {}
@@ -274,17 +277,25 @@ it('retains a refused setter value and does not send it in the next defaults req
     return declared
   }) as never)
   await store.setNewSessionDefault(runtime, 'model', 'rejected')
-  expect(store.getSnapshot().staleDraftDefaults[runtime]).toMatchObject([{ id: 'model', value: 'rejected' }])
+  expect(store.getSnapshot().staleDraftDefaults[runtime] ?? []).toEqual([])
+  expect(store.getSnapshot().notices.map((one) => one.message)).toEqual(["Couldn't set Model to rejected: The agent refused this model."])
   await store.newSessionDefaultsFor(runtime)
   const last = request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').at(-1)
   expect(last?.[1]).toEqual({ runtime })
 })
 
-it('flags an offered pick when the agent answers with another value', async () => {
+it('says so when the agent answers an offered pick with another value', async () => {
   const store = new AppStore('ws://localhost:0/')
-  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => method === 'runtime/sessionDefaults' ? declared : {}) as never)
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => method === 'runtime/sessionDefaults' ? declared : {}) as never)
   await store.setNewSessionDefault(runtime, 'model', 'current')
-  expect(store.getSnapshot().staleDraftDefaults[runtime]).toMatchObject([{ id: 'model', value: 'current', reason: 'The runtime returned a different value.' }])
+  expect(store.getSnapshot().staleDraftDefaults[runtime] ?? []).toEqual([])
+  expect(store.getSnapshot().notices.map((one) => one.message)).toEqual(["Couldn't set Model to current: it stays on Old model."])
+  // Not kept anywhere: not in the picks, not in what is saved, and not in the next question.
+  expect(store.savedNewSessionDefaults(runtime)).toEqual({})
+  const saved = request.mock.calls.filter(([method]) => method === 'app/state/set').map(([, params]) => (params as { patch: { draftValues?: Record<string, unknown> } }).patch)
+  expect(saved.filter((patch) => JSON.stringify(patch.draftValues?.[runtime] ?? {}) !== '{}')).toEqual([])
+  await store.newSessionDefaultsFor(runtime)
+  expect(request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').at(-1)?.[1]).toEqual({ runtime })
 })
 
 it('treats a known list replaced by no controls as stale, while first discovery stays unknown', async () => {
@@ -329,13 +340,16 @@ it('orders preference writes so an older pending save cannot overwrite clearing'
     }
     return {}
   }) as never)
-  const picked = store.setNewSessionDefault(runtime, 'model', 'current')
+  const picked = store.setNewSessionDefault(runtime, 'model', 'old')
   await vi.waitFor(() => expect(release).toBeTypeOf('function'))
   const cleared = store.clearNewSessionDefault(runtime, 'model')
   release()
   await Promise.all([picked, cleared])
   await Promise.resolve()
-  expect(preferences).toMatchObject({ staleDraftDefaults: { [runtime]: [] } })
+  await vi.waitFor(() => expect(writes).toBe(2))
+  // Exactly: an empty object inside `toMatchObject` matches anything.
+  expect(preferences['draftValues']).toEqual({ [runtime]: {} })
+  expect(preferences['staleDraftDefaults']).toEqual({ [runtime]: [] })
 })
 
 it('remembers the affected slot and original label when a saved option disappears after reload', async () => {
@@ -428,7 +442,7 @@ it('validates saved picks again at session creation before sending any start opt
   await store.newSession({ runtime, cwd: '/workspace' })
   const create = request.mock.calls.find(([method]) => method === 'session/create')
   expect(create?.[1]).toEqual({ runtime, options: { cwd: '/workspace' } })
-  expect(request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').at(-1)?.[1]).toEqual({ runtime, cwd: '/workspace' })
+  expect(request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').at(-1)?.[1]).toEqual({ runtime, cwd: '/workspace', starting: true })
   expect(store.getSnapshot().staleDraftDefaults[runtime]).toMatchObject([{ id: 'model', value: 'old' }])
 })
 
@@ -637,11 +651,11 @@ it('reads the Team start model, note and actual effort from a fresh probe', asyn
   const effort: ConfigOption = { id: 'thinking', label: 'Effort', category: 'thought_level', type: 'select', currentValue: 'max', recommendedValue: 'medium',
     choices: [{ value: 'medium', label: 'Medium' }, { value: 'max', label: 'Max' }] }
   const request = vi.spyOn(store.transport, 'request').mockResolvedValue([model, effort] as never)
-  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: 'Current note.', effortLabel: 'Max' })
+  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: 'Current note.', effort: 'max', effortLabel: 'Max' })
   // A fresh read never inherits the composer's or Settings' shared draft picks.
   expect(request).toHaveBeenCalledWith('runtime/sessionDefaults', { runtime, cwd: '/project', fresh: true })
   request.mockResolvedValue([{ ...model, choices: [{ value: 'current', label: 'Current model' }] }] as never)
-  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null, effortLabel: null })
+  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null, effort: null, effortLabel: null })
 })
 
 it('shares one start-model read across Seats on the same agent and folder (#2524)', async () => {
@@ -654,13 +668,97 @@ it('shares one start-model read across Seats on the same agent and folder (#2524
   expect(request).toHaveBeenCalledTimes(1)
   answer([model] as never)
   expect(await Promise.all([first, second])).toEqual([
-    { model: 'current', note: null, effortLabel: null }, { model: 'current', note: null, effortLabel: null },
+    { model: 'current', note: null, effort: null, effortLabel: null }, { model: 'current', note: null, effort: null, effortLabel: null },
   ])
   // Once answered, a later read asks again: the agent's configuration may have changed.
   request.mockResolvedValue([model] as never)
   await store.startModelFor(runtime, '/project')
   await store.startModelFor(runtime, '/other')
   expect(request).toHaveBeenCalledTimes(3)
+})
+
+it('keeps what an agent starts with for the menus to show, until its catalogue changes', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const model: ConfigOption = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'current',
+    choices: [{ value: 'current', label: 'Current model' }] }
+  const request = vi.spyOn(store.transport, 'request').mockResolvedValue([model] as never)
+  const key = startKey(runtime, '/project')
+  expect(key in store.getSnapshot().startModels).toBe(false)
+  await store.startModelFor(runtime, '/project')
+  expect(store.getSnapshot().startModels[key]).toMatchObject({ model: 'current' })
+
+  const changed = () => (store.transport as unknown as { handlers: TransportEvents }).handlers.onEvent(runtime, { type: 'catalog/changed', runtime } as AgentEvent)
+  changed()
+  expect(key in store.getSnapshot().startModels).toBe(false)
+
+  // Waking the agent for the read changes its catalogue first: the answer on its way comes after that, and is kept.
+  let answer!: (value: never) => void
+  request.mockImplementation(() => new Promise(resolve => { answer = resolve as never }))
+  const late = store.startModelFor(runtime, '/project')
+  changed()
+  answer([model] as never)
+  await late
+  expect(store.getSnapshot().startModels[key]).toMatchObject({ model: 'current' })
+  changed()
+
+  // A read that failed is not an answer; an agent that offers nothing has given one.
+  request.mockRejectedValue(new Error('Signed out.'))
+  await store.startModelFor(runtime, '/project')
+  expect(key in store.getSnapshot().startModels).toBe(false)
+  request.mockResolvedValue([] as never)
+  await store.startModelFor(runtime, '/project')
+  expect(store.getSnapshot().startModels[key]).toBeNull()
+})
+
+describe('what an agent starts with', () => {
+  const setup = async () => {
+    const store = new AppStore('ws://localhost:0/')
+    Object.assign(store.getSnapshot(), { workspace: { path: '/project', name: 'project' } })
+    const key = startKey(runtime, '/project')
+    let model = 'old', refreshed = true, answer: (() => void) | null = null, held = false
+    const fresh = vi.fn()
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { fresh?: boolean }) => {
+      if (method === 'runtime/refreshCatalog') return { refreshed, installation: null }
+      if (method !== 'runtime/sessionDefaults' || !params.fresh) return null
+      fresh()
+      const options = [{ ...declared[0]!, currentValue: model }]
+      if (held) await new Promise<void>(resolve => { answer = resolve })
+      return options
+    }) as never)
+    await store.startModelFor(runtime, '/project')
+    expect(store.getSnapshot().startModels[key]).toMatchObject({ model: 'old' })
+    const events = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    return { store, key, fresh, events, known: () => store.getSnapshot().startModels[key], set: (next: { model?: string; refreshed?: boolean; held?: boolean }) => {
+      model = next.model ?? model; refreshed = next.refreshed ?? refreshed; held = next.held ?? held
+    }, answer: () => answer!() }
+  }
+
+  it('is forgotten when the agent signs in as somebody else, with the answer on its way', async () => {
+    const { store, events, known, set, answer } = await setup()
+    // A poll that changes nothing about who is signed in leaves it.
+    events.onEvent(runtime, { type: 'account/changed', runtime, background: true } as AgentEvent)
+    expect(known()).toMatchObject({ model: 'old' })
+    set({ held: true })
+    const late = store.startModelFor(runtime, '/project')
+    await Promise.resolve()
+    events.onEvent(runtime, { type: 'account/changed', runtime } as AgentEvent)
+    expect(known()).toBeUndefined()
+    answer()
+    await late
+    expect(known()).toBeUndefined()
+  })
+
+  it('is read again when a person refreshes the models, also when the list stays the same', async () => {
+    const { store, fresh, known, set } = await setup()
+    set({ model: 'current' })
+    await store.refreshCatalog(runtime)
+    await vi.waitFor(() => expect(known()).toMatchObject({ model: 'current' }))
+    expect(fresh).toHaveBeenCalledTimes(2)
+    // An agent that would not refresh is not asked.
+    set({ refreshed: false })
+    await store.refreshCatalog(runtime)
+    expect(fresh).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('a model default that cannot be used', () => {
@@ -811,6 +909,36 @@ it('a model picked in a conversation is the next new chat\'s model for that agen
   await store.newSession({ runtime, cwd: '/workspace', reveal: false })
   expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
     .toMatchObject({ options: { options: { model: 'current' } } })
+})
+
+it('models picked quickly one after another leave the last one taken for the next chat, whatever order they are answered in', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { activeRuntime: runtime, workspace: { path: '/workspace', name: 'workspace' } })
+  const answers = new Map<unknown, (error?: Error) => void>()
+  vi.spyOn(store.transport, 'request').mockImplementation(((method: HostMethodName, params: { value?: unknown }) => method === 'session/options/set'
+    ? new Promise((resolve, reject) => answers.set(params.value, error => error ? reject(error) : resolve(null)))
+    : Promise.resolve(null)) as never)
+  const key = sessionKey(runtime, sessionId('running'))
+  const running = { runtime, id: sessionId('running'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 } as unknown as Session
+  const layout = store.getSnapshot().layout
+  Object.assign(store.getSnapshot(), { sessions: new Map([[key, running]]),
+    layout: { ...layout, root: { kind: 'pane', id: 'running-pane', view: { kind: 'conversation', session: key } } } })
+  const [first, second, third] = ['a', 'b', 'c'].map(model => store.setOption('model', model, key))
+  answers.get('a')!()
+  await first
+  answers.get('c')!()
+  await third
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'c' })
+  answers.get('b')!()
+  await second
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'c' })
+  // A later pick that was refused took nothing: the one before it stands.
+  const [fourth, fifth] = ['d', 'e'].map(model => store.setOption('model', model, key))
+  answers.get('e')!(new Error('No such model.'))
+  await fifth
+  answers.get('d')!()
+  await fourth
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'd' })
 })
 
 it('a model picked in a Team seat\'s conversation leaves the agent\'s next-chat model alone', async () => {

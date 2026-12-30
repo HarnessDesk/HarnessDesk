@@ -156,6 +156,11 @@ const NO_MODELS = process.env.FAKE_ACP_NO_MODELS === '1'
 // and offers `session/resume`, which restores a conversation without replaying
 // it, and has no `session/load` at all.
 const RESUME_ONLY = process.env.FAKE_ACP_RESUME_ONLY === '1'
+// FAKE_ACP_RESUME_NO_MODES=1 has that resume leave out its modes, as an agent does that comes back without saying which
+// permission it is on.
+const RESUME_NO_MODES = process.env.FAKE_ACP_RESUME_NO_MODES === '1'
+// FAKE_ACP_LIST_ONLY plays an agent that lists what it keeps and can open none of it again.
+const LIST_ONLY = process.env.FAKE_ACP_LIST_ONLY === '1'
 // FAKE_ACP_LOAD_REPLAYS_NOTHING=1 plays the bridge whose transcript cannot be
 // read back (packages/cursor-acp): it declares `loadSession`, and a load opens
 // the conversation with its context intact and replays none of it.
@@ -239,6 +244,18 @@ const availableModes = () => [
   ...EXTRA_MODES.map((mode) => ({ id: mode, name: mode })),
 ]
 
+// FAKE_ACP_LATE_WORD=1 answers a mode or a model pick and says where it landed
+// 30 ms later, or, where another pick comes first, while that one is open: a
+// word sent after its answer has no other place in the stream.
+const LATE_WORD = process.env.FAKE_ACP_LATE_WORD === '1'
+let lateWord = null
+const sayLateWord = () => { const say = lateWord; lateWord = null; say?.() }
+const announce = (say) => {
+  if (!LATE_WORD) return say()
+  lateWord = say
+  setTimeout(() => { if (lateWord === say) sayLateWord() }, 30)
+}
+
 const declaredOptionsOf = (state) => [
   ...(process.env.FAKE_ACP_CONFIG_MODE === '1' ? [{
     id: 'mode',
@@ -250,7 +267,13 @@ const declaredOptionsOf = (state) => [
       { value: 'default', name: 'Default' },
       { value: 'auto_edit', name: 'Auto Edit' },
       { value: 'yolo', name: 'YOLO' },
+      // FAKE_ACP_MODE_PLAN=1 adds a planning mode, which the control names as one (`collaboration`).
+      ...(process.env.FAKE_ACP_MODE_PLAN === '1' ? [{ value: 'plan', name: 'Plan' }] : []),
     ],
+    ...(process.env.FAKE_ACP_MODE_PLAN === '1' ? { _meta: { harnessdesk: { collaboration: { planValue: 'plan', actValue: 'default' } } } } : {}),
+    // FAKE_ACP_MODE_RISKS=1 ranks the three from careful to wide and marks the two that widen, as a bridge that vouches
+    // for its permission list does.
+    ...(process.env.FAKE_ACP_MODE_RISKS === '1' ? { _meta: { harnessdesk: { carefulOrder: ['default', 'auto_edit', 'yolo'], risks: { auto_edit: 'elevated', yolo: 'high' } } } } : {}),
   }] : []),
   ...(GROUPED_MODELS ? [{
     id: 'model',
@@ -600,6 +623,16 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
+  // A sub-agent that outlives its turn and then needs the person: the question comes with no turn open.
+  if (text.includes('ask for leave after the turn')) {
+    setTimeout(() => void request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: { toolCallId: 'late-ask', title: 'Run the deploy script', kind: 'execute' },
+      options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+    }).catch(() => {}), 30)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.includes('ask outside a session')) {
     // A request-scoped form, as an agent sends one while signing in or being
     // set up: it names the client request it belongs to, not a session.
@@ -699,7 +732,7 @@ const runPrompt = async (id, params) => {
   if (text.includes('use the desk tool with provenance')) {
     const { outcome } = await request('session/request_permission', {
       sessionId: state.id,
-      toolCall: { toolCallId: 'tc-desk', title: 'Mcp', kind: 'other' },
+      toolCall: { toolCallId: 'tc-desk', title: 'Claim the next card', kind: 'other', rawInput: { board: 'release' } },
       options: [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }],
       _meta: { harnessdesk: { flowBoardTool: { server: 'harnessdesk', tool: 'mcp__harnessdesk__claim_next' } } },
     })
@@ -796,7 +829,9 @@ const runPrompt = async (id, params) => {
     }
     const { outcome } = await request('session/request_permission', {
       sessionId: state.id,
-      toolCall: { toolCallId, title: 'Run edit_file?', ...(text.includes('request only') ? changes : {}) },
+      toolCall: { toolCallId, title: 'Run edit_file?', ...(text.includes('request only') ? changes : {}),
+        // A change on a request that runs a command.
+        ...(text.includes('with a command') ? { title: 'Edit src/data.js', kind: 'execute', rawInput: { command: 'node tool.js' } } : {}) },
       options: [
         { optionId: 'edit/allow-once', name: 'Allow once', kind: 'allow_once' },
         { optionId: 'edit/decline', name: 'Decline', kind: 'reject_once' },
@@ -879,8 +914,48 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
-  // A step running when Stop is pressed, failed the way Claude Code's agent
-  // fails it on a cancel: with its model-facing note that the user declined.
+  // An edit and a command, both waiting for a yes. Once the edit is answered the command is dropped, as an agent that
+  // runs a group of steps does when one of them is refused; 'later' drops it only after the agent has gone on.
+  if (text.includes('an edit beside a command')) {
+    const options = [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }]
+    const ask = (toolCallId, title, kind, rawInput) => {
+      update(state.id, { sessionUpdate: 'tool_call', toolCallId, title, kind, status: 'pending', rawInput })
+      return request('session/request_permission', { sessionId: state.id, toolCall: { toolCallId, title, kind, rawInput }, options })
+    }
+    const edit = ask('tc-edit', 'Edit notes.md', 'edit', { file_path: 'notes.md' })
+    void ask('tc-beside', 'npm test', 'execute', { command: 'npm test' }).catch(() => {})
+    const { outcome } = await edit
+    const refused = outcome.optionId === 'no'
+    update(state.id, { sessionUpdate: 'tool_call_update', toolCallId: 'tc-edit', status: refused ? 'failed' : 'completed' })
+    if (text.includes('left open')) return reply(id, { stopReason: 'end_turn' })
+    if (text.includes('later')) say('going on.')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    update(state.id, { sessionUpdate: 'tool_call_update', toolCallId: 'tc-beside', status: 'failed', rawOutput: 'The tool use was cancelled.' })
+    say('left as it is.')
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
+  // A shell call that reports its result while the turn is being cancelled.
+  if (text.startsWith('runheld ')) {
+    const variant = text.split(' ').at(-1)
+    const title = variant.startsWith('named') ? 'Wait for the scripted process' : 'Terminal'
+    const rawInput = variant === 'terminal-only' ? undefined : { command: 'sleep 60' }
+    const failure = { sessionUpdate: 'tool_call_update', toolCallId: 'before-stop', status: 'failed', rawOutput: { exitCode: 1 } }
+    update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'before-stop', kind: 'execute', title: 'Terminal', status: 'in_progress', rawInput: { command: 'false' } })
+    update(state.id, failure)
+    update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'cut-command', kind: 'execute', title, status: 'in_progress', rawInput })
+    while (!cancelled.has(state.id)) await new Promise((resolve) => setTimeout(resolve, 10))
+    cancelled.delete(state.id)
+    update(state.id, failure)
+    const completed = variant.endsWith('completed') || variant === 'named-success'
+    const exitCode = variant === 'named-success' ? 0 : completed ? 130 : 137
+    update(state.id, { sessionUpdate: 'tool_call_update', toolCallId: 'cut-command',
+      status: completed ? 'completed' : 'failed', rawOutput: { success: { exit_code: exitCode } },
+    })
+    return reply(id, { stopReason: 'cancelled' })
+  }
+
+  // A cancellation can also carry a model-facing note that the user declined.
   if (text.includes('run a step until stopped')) {
     update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'tc-cut', title: 'run_page_script', kind: 'other', status: 'in_progress', rawInput: { script: 'reload()' } })
     while (!cancelled.has(state.id)) await new Promise((resolve) => setTimeout(resolve, 10))
@@ -1223,7 +1298,8 @@ const runPrompt = async (id, params) => {
   // whose output count is still a streaming placeholder. `deleg refused` and
   // `deleg cancelled` report a running child and then end the turn some way
   // other than as asked: the row is there, and the turn is not a finished one.
-  // `deleg again` starts a second child, `d3`, after a stop ended the first.
+  // `deleg again` starts a second child, `d3`, after a stop ended the first,
+  // and `deleg child-<name>` one of any other name.
   if (text.startsWith('deleg ')) {
     const [, verb] = text.split(/\s+/)
     const one = (over) => ({
@@ -1253,6 +1329,12 @@ const runPrompt = async (id, params) => {
       notify('_harnessdesk/delegation/changed', {
         sessionId: state.id,
         delegations: [one({ id: 'd3', state: 'running' })],
+      })
+    }
+    if (verb?.startsWith('child-')) {
+      notify('_harnessdesk/delegation/changed', {
+        sessionId: state.id,
+        delegations: [one({ id: verb, state: 'running' })],
       })
     }
     if (verb === 'floor') {
@@ -1396,8 +1478,10 @@ const agyCall = ({ input, read, thinking, response }) =>
  * and the honest thing for them is to have no panel at all — that state needs
  * a fixture too, and it is this one with the flag unset.
  *
- * A prompt of `bg <command>` starts one, `endbg <id>` ends it. The whole list
- * is pushed on every change, and the three requests are served.
+ * A prompt of `bg <command>` starts one, `endbg <id>` ends it. `bghelper <name>`
+ * starts a sub-agent the agent keeps as a task, as Claude Code does; one named
+ * `stubborn` cannot be stopped, and a stop of `silent` is never answered. The whole list is pushed on every change, and
+ * the three requests are served.
  */
 const TASKS = process.env.FAKE_ACP_TASKS === '1'
 
@@ -1474,6 +1558,13 @@ const handleTaskPrompt = (state, text) => {
     pushTasks(state.id)
     return true
   }
+  const helping = /^bghelper\s+(.+)$/.exec(text)
+  if (helping) {
+    const id = `t${taskCounter += 1}`
+    tasks.set(id, { id, label: helping[1], kind: 'agent', state: 'running', startedAt: Date.now(), stoppable: true })
+    pushTasks(state.id)
+    return true
+  }
   const ending = /^endbg\s+(\S+)$/.exec(text)
   if (ending) {
     const task = tasks.get(ending[1])
@@ -1535,10 +1626,10 @@ const handlers = {
           ? { name: 'fake-acp-agent' }
           : { name: 'fake-acp-agent', version: process.env.FAKE_ACP_AGENT_VERSION ?? String(process.pid) },
       agentCapabilities: {
-        loadSession: Boolean(STORE) && !RESUME_ONLY,
+        loadSession: Boolean(STORE) && !RESUME_ONLY && !LIST_ONLY,
         // FAKE_ACP_NO_IMAGES=1 plays an agent that cannot look at pictures.
         promptCapabilities: { image: process.env.FAKE_ACP_NO_IMAGES !== '1' },
-        sessionCapabilities: { ...(process.env.FAKE_ACP_FORK === '1' ? { fork: {} } : process.env.FAKE_ACP_FORK === 'null' ? { fork: null } : {}), ...(STORE && !NO_LIST ? { list: {}, resume: {} } : {}),
+        sessionCapabilities: { ...(process.env.FAKE_ACP_FORK === '1' ? { fork: {} } : process.env.FAKE_ACP_FORK === 'null' ? { fork: null } : {}), ...(LIST_ONLY ? { list: {} } : STORE && !NO_LIST ? { list: {}, resume: {} } : {}),
           ...(process.env.FAKE_ACP_NO_CLOSE ? {} : { close: {} }),
           // An object is the only yes. `null` is a no spelled out, and `true` is not an object: both are
           // what a peer can put on the wire, and neither is a yes.
@@ -1555,13 +1646,14 @@ const handlers = {
             { id: 'device', name: 'Sign in on the agent side', description: 'Run the agent login.' },
           ],
       ...(TASKS || DELETES || ATTACHMENTS || process.env.FAKE_ACP_LOADOUT_FILE || process.env.FAKE_ACP_READ_CEILING === '1' || process.env.FAKE_ACP_STEER || process.env.FAKE_ACP_GOALS || process.env.FAKE_ACP_ENVIRONMENT
-        || ['1', 'silent', 'new-only'].includes(process.env.FAKE_ACP_WRITE_ROOTS ?? '')
+        || ['1', 'silent', 'new-only'].includes(process.env.FAKE_ACP_WRITE_ROOTS ?? '') || process.env.FAKE_ACP_FIRST_TOOL
         ? {
             _meta: {
               ...(process.env.FAKE_ACP_STEER ? { steering: { supported: true } } : {}),
               ...(process.env.FAKE_ACP_GOALS ? { jetbrains: { air: { goal: { version: 1, controlMethod: '_session/goal', actions: ['set', 'clear'] } } } } : {}),
               harnessdesk: {
                 ...(process.env.FAKE_ACP_ENVIRONMENT ? { sessionEnvironment: true } : {}),
+                ...(process.env.FAKE_ACP_FIRST_TOOL ? { firstTool: true } : {}),
                 ...(process.env.FAKE_ACP_LOADOUT_FILE ? { sessionLoadout: true } : {}),
                 // Handshake only; the bundled bridge tests native enforcement.
                 ...(process.env.FAKE_ACP_READ_CEILING === '1' ? { readCeiling: true } : {}),
@@ -1715,6 +1807,8 @@ const handlers = {
     // Antigravity's server answers it.
     // FAKE_ACP_AUTH_REQUIRED_AFTER=<n> plays a sign-in that lapses: the first
     // n opens succeed and every later one is refused the same way.
+    // FAKE_ACP_ASKED=<file> has one line for each new conversation asked for, refused ones too.
+    if (process.env.FAKE_ACP_ASKED) appendFileSync(process.env.FAKE_ACP_ASKED, `${JSON.stringify({ cwd: params?.cwd })}\n`)
     const opensSoFar = (globalThis.__opens = (globalThis.__opens ?? 0) + 1)
     const lapsed =
       process.env.FAKE_ACP_AUTH_REQUIRED_AFTER !== undefined &&
@@ -1838,23 +1932,25 @@ const handlers = {
     const state = sessions.get(params.sessionId)
     if (!state) return fail(id, 'no such session')
     if (!availableModes().some((mode) => mode.id === params.modeId)) return fail(id, `no mode ${params.modeId}`)
+    sayLateWord()
     state.modeId = params.modeId
     reply(id, null)
-    update(state.id, { sessionUpdate: 'current_mode_update', currentModeId: state.modeId })
+    announce(() => update(state.id, { sessionUpdate: 'current_mode_update', currentModeId: params.modeId }))
   },
   'session/set_model': (id, params) => {
     const state = sessions.get(params.sessionId)
     if (!state) return fail(id, 'no such session')
     if (!['small', 'large'].includes(params.modelId)) return fail(id, `no model ${params.modelId}`)
+    sayLateWord()
     state.modelId = params.modelId
     reply(id, null)
-    update(state.id, { sessionUpdate: 'current_model_update', currentModelId: state.modelId })
+    announce(() => update(state.id, { sessionUpdate: 'current_model_update', currentModelId: params.modelId }))
   },
   'session/set_config_option': (id, params) => {
     const state = sessions.get(params.sessionId)
     if (!state) return fail(id, 'no such session')
     if (process.env.FAKE_ACP_CONFIG_MODE === '1' && params.configId === 'mode') {
-      if (!['default', 'auto_edit', 'yolo'].includes(params.value)) return fail(id, `no mode ${params.value}`)
+      if (!['default', 'auto_edit', 'yolo', ...(process.env.FAKE_ACP_MODE_PLAN === '1' ? ['plan'] : [])].includes(params.value)) return fail(id, `no mode ${params.value}`)
       state.options.mode = params.value
       reply(id, { configOptions: configOptionsOf(state) })
       update(state.id, { sessionUpdate: 'config_option_update', configOptions: configOptionsOf(state) })
@@ -1918,6 +2014,10 @@ const handlers = {
     while (gate && !existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 10))
     reply(id, { sessionId: state.id, configOptions: configOptionsOf(state) })
   },
+  // Whether the model has asked for a tool yet: `yes` says it has not, `no` that it has, `silent` never answers.
+  '_harnessdesk/before_first_tool': (id, params) => {
+    if (process.env.FAKE_ACP_FIRST_TOOL !== 'silent') reply(id, { beforeFirstTool: process.env.FAKE_ACP_FIRST_TOOL === 'yes' && params.caller === 'asking' })
+  },
   '_session/steering': (id, params) => {
     const state = sessions.get(params.sessionId)
     if (!state || !process.env.FAKE_ACP_STEER) return fail(id, 'steering unavailable')
@@ -1969,6 +2069,12 @@ const handlers = {
   },
   'session/prompt': (id, params) => {
     if (process.env.FAKE_ACP_PROMPT_REQUESTS) appendFileSync(process.env.FAKE_ACP_PROMPT_REQUESTS, `${JSON.stringify({ text: params.prompt.map(block => block.text ?? '').join(' '), _meta: params._meta ?? null })}\n`)
+    // FAKE_ACP_RAN_ON=<file> writes down what each message really ran on: the model, the mode and the controls the
+    // session held when the prompt reached it, whatever any client was told.
+    if (process.env.FAKE_ACP_RAN_ON) {
+      const state = sessions.get(params.sessionId)
+      appendFileSync(process.env.FAKE_ACP_RAN_ON, `${JSON.stringify({ sessionId: params.sessionId, pid: process.pid, text: params.prompt.map(block => block.text ?? '').join(' '), model: state?.modelId ?? null, mode: state?.modeId ?? null, options: state?.options ?? null })}\n`)
+    }
     void runPrompt(id, params)
   },
   'session/list': async (id, params) => {
@@ -2042,7 +2148,11 @@ const handlers = {
     }
     if (process.env.FAKE_ACP_DELEGATION_REPLAY) staleDelegations(state.id)
     // No replay: resume restores the context and says nothing about it.
-    reply(id, { configOptions: configOptionsOf(state), ...writeRootsEcho(params?._meta, 'session/resume') })
+    reply(id, {
+      ...(RESUME_NO_MODES ? {} : { modes: { currentModeId: state.modeId, availableModes: availableModes() } }),
+      configOptions: configOptionsOf(state),
+      ...writeRootsEcho(params?._meta, 'session/resume'),
+    })
     if (heldFirst) writeFileSync(`${firstGate}.replied`, 'replied')
     if (process.env.FAKE_ACP_DELEGATION_REPLAY) setTimeout(() => staleDelegations(state.id), 20)
   },
@@ -2062,11 +2172,16 @@ const handlers = {
     if (process.env.FAKE_ACP_LOAD_DELAY_MS) await new Promise((resolve) => setTimeout(resolve, Number(process.env.FAKE_ACP_LOAD_DELAY_MS)))
     const store = readStore()
     const entry = store[params.sessionId]
+    // FAKE_ACP_LOAD_GONE=spec refuses an unknown session as ACP names it and Claude Code does: the code, and the id alone.
+    if (!entry && process.env.FAKE_ACP_LOAD_GONE === 'spec') return send({ jsonrpc: '2.0', id, error: { code: -32002, message: 'Resource not found', data: { sessionId: params.sessionId } } })
     if (!entry) return fail(id, `no stored session ${params.sessionId}`, { details: 'the store has no such id' })
     if (process.env.FAKE_ACP_UNLOADABLE === params.sessionId) {
       return fail(id, 'Internal error', { details: 'the transcript could not be read' })
     }
     const state = newSession(entry.sessionId, entry.cwd)
+    // FAKE_ACP_LOAD_MODE=<value> is the permission mode (the config control of FAKE_ACP_CONFIG_MODE) a stored conversation
+    // comes back on, as an agent that restores it from its own record does: wider or more careful than the client left it.
+    if (process.env.FAKE_ACP_LOAD_MODE) state.options.mode = process.env.FAKE_ACP_LOAD_MODE
     if (process.env.FAKE_ACP_LOAD_APPROVAL_FILE) {
       const output = process.env.FAKE_ACP_LOAD_APPROVAL_FILE
       appendFileSync(output, 'requested\n')
@@ -2162,7 +2277,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (message.method === '_harnessdesk/tasks/stop') {
       const task = tasks.get(message.params?.taskId)
-      if (!task || task.state !== 'running') {
+      if (task?.label === 'silent') return
+      if (!task || task.state !== 'running' || task.label === 'stubborn') {
         reply(message.id, { stopped: false })
         return
       }

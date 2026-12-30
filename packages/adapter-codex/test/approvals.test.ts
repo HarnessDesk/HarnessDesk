@@ -5,7 +5,7 @@ import type { CodexProtocol, ServerRequestResponder } from '@harnessdesk/codex'
 import { sessionId, TYPED_ANSWERS_MAX, type AgentEvent } from '@harnessdesk/protocol'
 
 import { ApprovalRouter } from '../src/approvals.js'
-import { mapCommandApproval, mapPermissionApproval, mapUserInputApproval, stdinInputOf } from '../src/mapping/approvals.js'
+import { mapCommandApproval, mapFileChangeApproval, mapPermissionApproval, mapUserInputApproval, stdinInputOf } from '../src/mapping/approvals.js'
 
 const params = (
   extra: Partial<CodexProtocol.v2.CommandExecutionRequestApprovalParams>,
@@ -73,7 +73,7 @@ test('a stdin approval (0.153.0) is input to the running command, never a comman
       cwd: '/w',
       availableDecisions: ['accept', 'cancel'],
     }),
-    'npm run release',
+    { command: 'npm run release', cwd: '/w' },
   )
   assert.equal(approval.type, 'command')
   if (approval.type !== 'command') return
@@ -83,7 +83,26 @@ test('a stdin approval (0.153.0) is input to the running command, never a comman
   assert.equal(approval.input, 'y\n')
   assert.equal(approval.command, 'npm run release')
   assert.equal(approval.cwd, '/w')
-  assert.deepEqual(approval.options.map((option) => option.intent), ['approve', 'cancel'])
+  assert.deepEqual(approval.options.map((option) => option.intent), ['approve', 'deny', 'cancel'])
+})
+
+test('a command offered only yes or the end of the turn has a plain no as well', () => {
+  const { approval, raw } = mapCommandApproval('r2', params({ command: 'ls ..', cwd: '/w', availableDecisions: ['accept', 'cancel'] }))
+  assert.equal(approval.type, 'command')
+  if (approval.type !== 'command') return
+  assert.deepEqual(approval.options.map(({ label, intent }) => [label, intent]), [['Allow', 'approve'], ['Deny', 'deny'], ['Cancel turn', 'cancel']])
+  // Each answer says to Codex what its button says to the person.
+  assert.deepEqual(approval.options.map((option) => raw.get(option.id)), ['accept', 'decline', 'cancel'])
+})
+
+test('a plain no is added once, and only beside the end of the turn', () => {
+  const said = (availableDecisions: ('accept' | 'acceptForSession' | 'decline' | 'cancel')[]) => {
+    const { approval, raw } = mapCommandApproval('r2', params({ command: 'ls', cwd: '/w', availableDecisions }))
+    return approval.type === 'command' ? approval.options.map((option) => raw.get(option.id)) : []
+  }
+  assert.deepEqual(said(['accept', 'decline', 'cancel']), ['accept', 'decline', 'cancel'])
+  assert.deepEqual(said(['accept', 'acceptForSession', 'decline']), ['accept', 'acceptForSession', 'decline'])
+  assert.deepEqual(said(['accept']), ['accept'])
 })
 
 test('a stdin approval whose command was never seen still says what it is', () => {
@@ -560,4 +579,80 @@ test('a restarted agent numbers its requests from the start again, and its appro
   router.settledByServer(5001)
   assert.equal(router.has(second), false)
   assert.deepEqual(events.filter(e => e.type === 'approval/resolved').map(e => e.type === 'approval/resolved' && e.approvalId), [first, second])
+})
+
+const wider = (permissions: unknown, cwd = '/w') => {
+  const { approval } = mapPermissionApproval('ask', { threadId: 't', turnId: 'u', itemId: 'i', environmentId: null, startedAtMs: 1, cwd, reason: null, permissions } as unknown as CodexProtocol.v2.PermissionsRequestApprovalParams)
+  assert.ok(approval.type === 'permission')
+  return approval
+}
+
+test('a request for more permission in its structured form says each place and what may be done there', () => {
+  const at = (path: unknown, access: string) => ({ path, access })
+  const special = (kind: string, more: object = {}) => ({ type: 'special', value: { kind, ...more } })
+  const approval = wider({ network: null, fileSystem: { read: null, write: null, entries: [
+    at({ type: 'path', path: '/opt/tools' }, 'read'), at({ type: 'path', path: '/srv/out' }, 'write'), at({ type: 'glob_pattern', pattern: '/srv/**/*.pem' }, 'deny'),
+    at(special('root'), 'write'), at(special('slash_tmp'), 'write'), at(special('tmpdir'), 'write'), at(special('minimal'), 'read'),
+    at(special('project_roots', { subpath: null }), 'write'), at(special('project_roots', { subpath: 'docs' }), 'read'),
+  ] } })
+  assert.deepEqual(approval.access, [
+    { path: '/opt/tools', may: 'read' }, { path: '/srv/out', may: 'write' }, { path: '/srv/**/*.pem', may: 'none' },
+    { path: '/', may: 'write' }, { path: '/tmp', may: 'write' }, { path: 'the temporary folder', may: 'write' }, { path: 'the system folders programs need', may: 'read' },
+    { path: 'the project', may: 'write' }, { path: 'docs in the project', may: 'read' },
+  ])
+  assert.deepEqual(approval.filesystem, approval.access!.map(one => one.path))
+  assert.equal(approval.cwd, '/w')
+  assert.equal(approval.extraGrants, undefined, 'all of it is said')
+  assert.equal(approval.options.find(option => option.intent === 'approve')?.lasts, 'turn')
+  // The older form says it as well, and one place in both lists is one place.
+  const older = wider({ network: { enabled: true }, fileSystem: { read: ['/a', '/b'], write: ['/b'] } })
+  assert.deepEqual([older.filesystem, older.access, older.extraGrants], [['/a', '/b'], [{ path: '/a', may: 'read' }, { path: '/b', may: 'read' }, { path: '/b', may: 'write' }], undefined])
+})
+
+test('a part of a permission request that is not read is on the card as it came', () => {
+  const one = { path: { type: 'path', path: '/opt/tools' }, access: 'read' }
+  const fileSystem = (more: object) => ({ network: null, fileSystem: { read: null, write: null, entries: [one], ...more } })
+  for (const [name, asked] of [
+    ['a place of a new kind', fileSystem({ entries: [one, { path: { type: 'device', id: 3 }, access: 'write' }] })],
+    ['a folder it has no name for', fileSystem({ entries: [one, { path: { type: 'special', value: { kind: 'unknown', path: 'x', subpath: null } }, access: 'write' }] })],
+    ['a place of the project that leaves it', fileSystem({ entries: [{ path: { type: 'special', value: { kind: 'project_roots', subpath: '../other' } }, access: 'write' }] })],
+    ['a use it has no word for', fileSystem({ entries: [{ ...one, access: 'execute' }] })],
+    ['a path with no use', fileSystem({ entries: ['/opt/tools'] })],
+    ['more beside a place', fileSystem({ entries: [{ ...one, recursive: true }] })],
+    ['a limit beside the places', fileSystem({ globScanMaxDepth: 2 })],
+    ['a list that is none', fileSystem({ write: 'all' })],
+    ['another kind of permission', { ...fileSystem({}), devices: ['camera'] }],
+    ['more about the network', { fileSystem: null, network: { enabled: true, domains: ['example.com'] } }],
+    ['nothing at all', { fileSystem: null, network: null }],
+    ['no permissions', undefined],
+  ] as const) {
+    assert.deepEqual(wider(asked).extraGrants, [{ label: 'Additional permissions', value: JSON.stringify(asked ?? null) }], name)
+  }
+})
+
+test('a request that leaves out its command or a file’s text says that it does', () => {
+  const params = { threadId: 't', turnId: 'u', itemId: 'i', startedAtMs: 1, cwd: '/w' }
+  const command = (command: string | null) => mapCommandApproval('ask', { ...params, command } as unknown as CodexProtocol.v2.CommandExecutionRequestApprovalParams).approval
+  assert.deepEqual([command(null).unsaid, command(' ').unsaid, command('ls').unsaid], [true, true, undefined])
+  const change = (...changes: unknown[]) => mapFileChangeApproval('ask', params as unknown as CodexProtocol.v2.FileChangeRequestApprovalParams, changes as never).approval
+  const add = { path: '/w/a.ts', kind: { type: 'add' } }
+  assert.deepEqual([change({ ...add, diff: '' }).unsaid, change({ ...add, diff: '' }, add).unsaid, change(null).unsaid], [undefined, true, true])
+})
+
+test('a command whose request leaves its folder out has the one its item said', () => {
+  const asked: AgentEvent[] = []
+  const router = new ApprovalRouter(event => asked.push(event))
+  const responder = { reply: () => {}, fail: () => {} } as unknown as ServerRequestResponder
+  const folder = (over: object, item = true): string | undefined => {
+    router.handle({ id: asked.length, method: 'item/commandExecution/requestApproval', params: params({ command: 'pnpm test', ...over }) } as unknown as CodexProtocol.ServerRequest,
+      responder, () => undefined, (_, id) => item && id === 'item-1' ? { command: 'pnpm test', cwd: '/w' } : undefined)
+    const last = asked.at(-1)
+    return last?.type === 'approval/requested' && last.approval.type === 'command' ? last.approval.cwd : undefined
+  }
+  assert.equal(folder({}), '/w')
+  assert.equal(folder({ cwd: null }), '/w')
+  assert.equal(folder({ cwd: '/w/web' }), '/w/web', 'the request goes first')
+  // A step inside a command can have moved since, and neither says where to.
+  assert.equal(folder({ approvalId: 'step-1' }), '')
+  assert.equal(folder({}, false), '', 'neither says it')
 })

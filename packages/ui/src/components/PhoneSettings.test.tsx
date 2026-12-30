@@ -6,6 +6,7 @@ import { createPhoneState } from '../state/phone'
 import { ALERTS_WHILE_CLOSED, alertsWhileClosed, BROWSER_ALLOW_WORDS, BROWSER_ANSWER_WORDS, BROWSER_LINK_DESC, BROWSER_LINK_NEEDS, BROWSER_LINK_STOPPED, BROWSER_START_DESC, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
 import { PHONE_APP_URL } from './PhoneApp'
 import { StoreProvider } from '../state/context'
+import { ACCESSIBILITY_ELSEWHERE } from '../lib/mac-permissions'
 import { previewStore } from '../preview/harness'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -70,6 +71,97 @@ it('asks about a waiting phone once, in the dialog, and answers it', async () =>
   expect(dialog.textContent).toContain(PHONE_ALLOW_WORDS)
   await act(async () => { [...dialog.querySelectorAll('button')].find(b => b.textContent?.startsWith('Allow'))!.click() })
   expect(allow).toHaveBeenCalledWith('p1')
+})
+it('a phone that left while it is asked about cannot be allowed until it is back, in the same dialog', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  const [ask] = linked.pending
+  const say = (left?: 'away' | 'gone') => act(async () => { store.phone.changed({ method: 'phone/changed', params: { ...linked, pending: [{ ...ask!, ...(left ? { left } : {}) }] } }) })
+  const allow = vi.spyOn(store.phone, 'allow').mockResolvedValue(undefined as never)
+  await say()
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  await act(async () => { root.render(<StoreProvider store={store}><PhoneAsk /></StoreProvider>) })
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  const button = (label: string) => [...dialog.querySelectorAll('button')].find(one => one.textContent === label)
+  expect(button('Allow')!.disabled).toBe(false)
+  await say('away')
+  expect(dialog.textContent).toContain('Allow this phone?')
+  expect(dialog.textContent).toContain('Jane Doe’s tablet is not connected. Open HarnessDesk on it and try the same code again.')
+  // Its screen shows nothing to compare with now; the code comes back with the phone.
+  expect(dialog.textContent).not.toContain('Match on both screens'); expect(dialog.querySelector('code')).toBeNull()
+  expect(button('Allow')!.disabled).toBe(true); expect(button('Not now')!.disabled).toBe(false)
+  await act(async () => { button('Allow')!.click() })
+  expect(allow).not.toHaveBeenCalled()
+  // Back: the same dialog, which was never taken down, asks as before.
+  await say()
+  expect(document.querySelector('[role="alertdialog"]')).toBe(dialog)
+  expect(dialog.textContent).not.toContain('not connected')
+  expect(dialog.textContent).toContain('Match on both screens:')
+  expect(dialog.querySelector('code')!.textContent).toBe(phoneMatchCode(ask!.deviceId))
+  await act(async () => { button('Allow')!.click() })
+  expect(allow).toHaveBeenCalledWith('p1')
+})
+it('a phone that is there is asked about before one that is away, and keeps its question when the other comes back', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  const one = (id: string, name: string, left?: 'away') => ({ id, name, deviceId: `${id}aaaaaaaa`, requestedAt: 1, code: id, ...(left ? { left } : {}) })
+  const say = (...pending: PhoneLinkState['pending']) => act(async () => { store.phone.changed({ method: 'phone/changed', params: { ...linked, pending } }) })
+  await say(one('p1', 'First phone', 'away'))
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  await act(async () => { root.render(<StoreProvider store={store}><PhoneAsk /></StoreProvider>) })
+  const shown = () => {
+    const dialogs = [...document.querySelectorAll('[role="alertdialog"]')]
+    expect(dialogs).toHaveLength(1)
+    return [/First phone|Second phone/.exec(dialogs[0]!.textContent!)![0], ![...dialogs[0]!.querySelectorAll('button')].find(b => b.textContent === 'Allow')!.disabled]
+  }
+  expect(shown()).toEqual(['First phone', false])
+  await say(one('p1', 'First phone', 'away'), one('p2', 'Second phone'))
+  expect(shown()).toEqual(['Second phone', true])
+  // Allow is about to be pressed for the second: the first coming back does not take the button's place.
+  await say(one('p1', 'First phone'), one('p2', 'Second phone'))
+  expect(shown()).toEqual(['Second phone', true])
+  await say(one('p1', 'First phone'))
+  expect(shown()).toEqual(['First phone', true])
+})
+it('a phone that is away while the desk is full is not said to be let in when it is back', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: { ...linked, pending: [{ ...linked.pending[0]!, left: 'full' }] } })
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  await act(async () => { root.render(<StoreProvider store={store}><PhoneAsk /></StoreProvider>) })
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Jane Doe’s tablet is not connected, and this desk is already at its limit of paired devices. Remove one to add another.')
+  expect(dialog.textContent).not.toContain('same code'); expect(dialog.textContent).not.toContain('Match on both screens')
+  expect([...dialog.querySelectorAll('button')].find(b => b.textContent === 'Allow')!.disabled).toBe(true)
+})
+it('a phone that is gone: the dialog says so and offers a new code, which Settings › Mobile then shows', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: { ...linked, pending: [{ ...linked.pending[0]!, left: 'gone' }] } })
+  const deny = vi.spyOn(store.phone, 'deny').mockImplementation(async () => { store.phone.changed({ method: 'phone/changed', params: { ...linked, pending: [] } }) })
+  const open = vi.fn()
+  Object.assign(store, { openDestination: open })
+  const issued = vi.spyOn(store.phone, 'pairing')
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  await act(async () => { root.render(<StoreProvider store={store}><PhoneAsk /></StoreProvider>) })
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('This phone has gone')
+  expect(dialog.textContent).toContain('Jane Doe’s tablet left before it was allowed.')
+  expect([...dialog.querySelectorAll('button')].some(one => one.textContent === 'Allow')).toBe(false)
+  await act(async () => { [...dialog.querySelectorAll('button')].find(one => one.textContent === 'New code')!.click() })
+  expect(deny).toHaveBeenCalledWith('p1')
+  expect(open).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'phone', focus: null } })
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  // The page makes the code as it comes into view, once, also with a phone paired already.
+  const page = await openPage(store)
+  expect(issued).toHaveBeenCalledTimes(1)
+  expect(qr(page)).not.toBeNull()
+  await act(async () => { store.phone.changed({ method: 'phone/changed', params: { ...linked, pending: [] } }) })
+  expect(issued).toHaveBeenCalledTimes(1)
 })
 it('draws the code from the link and asks before removing a phone', () => {
   const { box, onRevoke, onPair } = mount(linked, code(Date.now() + 1000))
@@ -408,6 +500,13 @@ it('on with a grant missing: each grant says where it stands, and only the missi
   expect([...box.querySelectorAll('button')].some(button => button.textContent === 'Allow Accessibility')).toBe(false)
   press('Allow Screen Recording', box)
   expect(onAllowPermission).toHaveBeenCalledWith('screenRecording')
+  expect(box.textContent).not.toContain(ACCESSIBILITY_ELSEWHERE)
+})
+
+it('Accessibility missing: the row gives the name newer versions of macOS list it under', () => {
+  const { box } = mountScreen({ ...ready, available: false, reason: 'permissions', permissions: { screenRecording: true, accessibility: false } })
+  expect(box.textContent).toContain('Allow Accessibility')
+  expect(box.textContent).toContain(ACCESSIBILITY_ELSEWHERE)
 })
 
 it('on below macOS 14: the reason, with nothing to press', () => {
@@ -974,6 +1073,12 @@ it('a browser has its own button: off until the computer can be reached through 
     expect(stopped.box.textContent).toContain(BROWSER_LINK_STOPPED)
     expect(stopped.box.textContent).not.toContain(BROWSER_LINK_NEEDS)
   }
+  // The account offers no connection: signing in and Reachable are done, and the row says what is wrong instead.
+  const unavailable = mount({ ...online, relay: 'unavailable' })
+  expect(buttonNamed(unavailable.box, 'Show link')?.disabled).toBe(true)
+  expect(unavailable.box.textContent).toContain('Your account offers no connection right now; turn Reachable from your phone off and on to ask again.')
+  expect(unavailable.box.textContent).not.toContain(BROWSER_LINK_NEEDS)
+  expect(unavailable.box.textContent).not.toContain(BROWSER_LINK_STOPPED)
   // Still connecting, or out of reach for the moment: the desk makes the link, so the button is on.
   for (const relay of ['connecting', 'unreachable'] as const) expect(buttonNamed(mount({ ...online, relay }).box, 'Show link')?.disabled).toBe(false)
   // Reachable: the button makes a browser's link, and only that.

@@ -5,6 +5,7 @@ import type { BackgroundTask, Session } from '@harnessdesk/protocol'
 
 import { FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
 import { Client, start, stop } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * Background tasks through the host.
@@ -45,7 +46,7 @@ const lastTasks = (client: Client): readonly BackgroundTask[] | null => {
 const openSession = async (client: Client): Promise<Session> =>
   (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
 
 test('a runtime announcing tasks reaches every window, and a new window is caught up', async (t) => {

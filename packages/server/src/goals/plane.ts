@@ -1,11 +1,12 @@
 import { teamLeadStage } from '../work-stage.js'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import {
-  activityOf, cardsLeftBehind, checkoutWait, pullRequestWait, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, sessionKey,
+  activityOf, cardsLeftBehind, checkoutWait, pullRequestWait, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, runOfCard, sessionKey,
   type BoardEvidence, type CarryFindingsInput, type EvidenceRecord, type FindingReceipt, type FlowExecution, type FlowPermission, type FlowRun, type FlowSeat,
-  type Goal, type GoalCitation, type GoalCreateInput, type GoalMemoryIndex, type GoalOrigin, type GoalReceiptEvidenceSeat, type GoalReceipt, type GoalSeatRequest, type GoalView,
+  type Goal, type GoalCitation, type GoalCreateInput, type GoalMemoryIndex, type GoalOrigin, type GoalReceiptEvidenceSeat, type GoalReceipt, type GoalSeatRequest, type GoalView, type SeatStarts,
   type Intent, type SeatId, type SeatRecord, type SessionPointer, type TeamSnapshotOrder, type TeamState,
   type WorkspaceFolderBinding, type WrapChoices, type WrapPreview,
 } from '@harnessdesk/protocol'
@@ -17,11 +18,12 @@ import { MemoryPlane, type GoalMemoryPort } from '../memory/plane.js'
 import { STOP_HEAD_TIMEOUT_MS } from '../team.js'
 import { Assignments, Serial } from './assignments.js'
 import type { LaneAllocator } from './lanes.js'
+import { clearLanes, lookAtLanes, mergedInto, type LanesLook, type LeftoversPort } from './leftovers.js'
 import { goalMembers, memberNames, memberProjection, strandedRelease, teamNewsSessions } from './members.js'
-import { recoverOperation, releaseSeat, reserveEmpty, type CarryPort, type GoalOperation, type GoalOperationPort } from './operations.js'
+import { recoverOperation, releaseSeat, reserveEmpty, type CarryPort, type GoalOperation, type GoalOperationPort, type WrapLeft } from './operations.js'
 import { GoalStore, type GoalDocument } from './store.js'
 import { citationBlob, previewWrap, Wraps, type WrapInput } from './wrap.js'
-import { comparisonResults, currentGoalRun } from '@harnessdesk/client/views'
+import { comparisonResults, currentGoalRun, runStopper } from '@harnessdesk/client/views'
 
 /**
  * What `GoalPlane` needs from memory beyond the citation/resolution pair
@@ -84,6 +86,7 @@ export interface GoalPlanePort extends GoalOperationPort {
   presentBoard?(board: TeamState): TeamState
   installProjection?(goal: string): void
   evidence(goal: string): Promise<BoardEvidence>
+  boardReader?(): (goal: string) => Promise<BoardEvidence>
   /** Every fact attributable to this Goal, by id — and the Seat that produced each, for `GoalReceipt['evidenceSeats']`. */
   evidenceIds(goal: string, project: string): Promise<readonly GoalReceiptEvidenceSeat[]>
   flow(goal: string): FlowRun | undefined
@@ -118,6 +121,8 @@ export interface GoalPlanePort extends GoalOperationPort {
   executions?(goal: string): readonly FlowExecution[]
   /** The Goal's cards as they stand — the board's one writer's copy — which a wrap reviews. Absent, the document's. */
   cards?(goal: string): readonly Intent[]
+  /** What a wrap needs to let go of its lanes' branches. Absent: it looks at none, and says so by saying nothing. */
+  leftovers?: LeftoversPort
   /** Refuses every change to the Goal's board, with `reason`, until the answer is called. */
   holdBoard?(goal: string, reason: string): () => void
   /** The findings this Goal owns, as a wrap would freeze them, and what the receipt cannot vouch for. Absent: none recorded. */
@@ -132,7 +137,7 @@ export interface GoalPlanePort extends GoalOperationPort {
    * Goal's own persisted origin — never from the request: a Goal a trigger
    * opened seats under the unattended ceiling policy.
    */
-  seatAgent(input: GoalSeatRequest, goal: Goal, policy: { readonly unattended: boolean; readonly requireHeld?: true; readonly role: string | null }): Promise<SeatRecord>
+  seatAgent(input: GoalSeatRequest, goal: Goal, policy: { readonly unattended: boolean; readonly requireHeld?: true; readonly role: string | null; readonly starts?: SeatStarts }): Promise<SeatRecord>
   /**
    * Carry-on (piece D): a card's claim passes from a Seat to its replacement
    * in the same checkout, keeping the claim's own snapshot. Not a new claim:
@@ -192,10 +197,16 @@ export class SeatBusyRefusal extends Error {
   }
 }
 
+interface GoalListSnapshot {
+  all: Promise<readonly GoalView[]> | undefined
+  open: boolean
+}
+
 /** Goals coordinate transactions; Team owns card and channel rules. */
 export class GoalPlane {
   readonly #assignments: Assignments
   readonly #wraps: Wraps
+  readonly #listSnapshot = new AsyncLocalStorage<GoalListSnapshot>()
   #lanes: LaneAllocator | null = null
   #lanePreferences: (() => import('@harnessdesk/protocol').LanePreferences) | null = null
   readonly #activity = new Map<string, NonNullable<GoalView['activity']>>()
@@ -240,12 +251,14 @@ export class GoalPlane {
       commit: (goal, card, session) => this.#assign(goal, card, session),
       ...(port.attachmentsObserved ? { attachmentsObserved: (session: SessionPointer) => port.attachmentsObserved!(session) } : {}),
     }, serial)
-    this.#wraps = new Wraps({
+    this.#wraps = new Wraps<LanesLook | null, WrapLeft | undefined>({
       hold: (goal) => this.port.holdBoard?.(goal, WRAPPING) ?? (() => {}),
+      look: (goal) => this.#lookAtLanes(goal, 'press'),
       read: (goal) => this.#wrapInput(goal),
-      stage: (goal, receipt, stamp) => this.#stageWrap(goal, receipt, stamp),
+      stage: (goal, receipt, stamp, look) => this.#stageWrap(goal, receipt, stamp, look ?? null),
       closeSeats: (goal, ids) => this.#closeWrapSeats(goal, ids),
-      finish: (goal, receipt) => this.#finishWrap(goal, receipt),
+      clear: async (goal, receipt) => this.port.clearWrap?.(this.#wrapping(goal, receipt)),
+      finish: (goal, receipt, left) => this.port.finishWrap(this.#wrapping(goal, receipt), left),
     }, serial)
   }
 
@@ -271,9 +284,27 @@ export class GoalPlane {
     return this.#lanes.forSeat(seat)
   }
 
-  async list(root?: string): Promise<readonly GoalView[]> {
+  /** The Work rows, usage and Lead projections of one phone refresh share the same Team views. */
+  async withListSnapshot<T>(build: () => Promise<T>): Promise<T> {
+    const scope: GoalListSnapshot = { all: undefined, open: true }
+    try {
+      return await this.#listSnapshot.run(scope, build)
+    } finally {
+      scope.open = false
+      scope.all = undefined
+    }
+  }
+
+  list(root?: string): Promise<readonly GoalView[]> {
+    const scope = this.#listSnapshot.getStore()
+    if (root === undefined && scope?.open) return scope.all ??= this.#readList()
+    return this.#readList(root)
+  }
+
+  #readList(root?: string): Promise<readonly GoalView[]> {
+    const evidence = this.port.boardReader?.()
     return withCanonicalPaths(() => Promise.all(this.store.list().filter((one) => root === undefined || one.goal.root === root)
-      .map((one) => this.view(one.goal.id))))
+      .map((one) => this.view(one.goal.id, evidence))))
   }
 
   /**
@@ -281,7 +312,7 @@ export class GoalPlane {
    * Placements and the returned board share that capture. Claims keep their
    * raw dirty paths here, and the wire projection strips them for clients.
    */
-  async view(id: string): Promise<GoalView> {
+  async view(id: string, evidenceOf = (goal: string) => this.port.evidence(goal)): Promise<GoalView> {
     const captured = this.port.capture?.()
     const document = this.store.read(id)
     const seats = this.port.seats.all()
@@ -296,7 +327,7 @@ export class GoalPlane {
     let evidence: BoardEvidence | null = null
     let problem = this.#recoveryProblems.get(id) ?? this.store.problem
     try {
-      evidence = await this.port.evidence(id)
+      evidence = await evidenceOf(id)
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
     }
@@ -328,8 +359,9 @@ export class GoalPlane {
       })
     })
     const dependencies = document.goal.dependsOn.flatMap((id) => this.store.standing(id) ? [this.store.read(id).goal] : [])
-    const personNeedsYou = this.port.held(board) || members.some((seat) => this.port.waits(seat.session)) ||
-      placements.some((one) => one.column === 'needs' && one.why !== 'nothing checked')
+    const asked = this.port.held(board) || members.some((seat) => this.port.waits(seat.session))
+    const needs = board.intents.filter((_, index) => placements[index]!.column === 'needs' && placements[index]!.why !== 'nothing checked')
+    const personNeedsYou = asked || needs.length > 0
     const busy = problem !== null || members.some((seat) => this.port.busy(seat.session)) ||
       placements.some((one) => one.column === 'review') ||
       (evidence?.cards.some((card) => card.running.length > 0 && !leftBehind.has(card.card)) ?? false)
@@ -344,7 +376,10 @@ export class GoalPlane {
     // A reservation may name a successor that has no execution yet. Its
     // predecessor's ending still feeds legacy activity, but is not this start.
     const stageRun = document.flowReservation ? executions.find(run => run.id === document.flowReservation!.run) ?? null : current ?? null
-    const stageActivity = !document.restored && document.flowReservation && !stageRun && !personNeedsYou ? 'working' : activity
+    // The person stopped this Run, so what its finished cards still lack asks nothing of them, and neither does wrapping. Somebody who asks does.
+    const stoppedByPerson = stageRun?.state === 'stopped' && runStopper(stageRun.end)?.who === 'person' && !asked &&
+      needs.every((card) => card.state === 'done' && runOfCard(card, executions)?.id === stageRun.id)
+    const stageActivity = activity !== null && (stoppedByPerson || (document.flowReservation && !stageRun && !personNeedsYou)) ? 'working' : activity
     // "Working" is also what activityOf says for any open Team that is not ready to wrap; with no Seat busy and no run
     // live, the phone and the Lead read it as running and drew a spinner over a Team whose every Seat was idle.
     const { stage, reason: stageReason } = teamLeadStage({ goal: document.goal, activity: stageActivity,
@@ -674,7 +709,31 @@ export class GoalPlane {
 
   async preview(goal: string, choices: WrapChoices): Promise<WrapPreview> {
     await this.port.settledFor(goal)
-    return this.serial.run(async () => previewWrap(await this.#wrapInput(goal), structuredClone(choices)))
+    const ready = await this.serial.run(async () => previewWrap(await this.#wrapInput(goal), structuredClone(choices)))
+    /* Beside the stamp, never in it: a branch that moved is looked at again
+       when it would go, and must not refuse the wrap of a finished Team. And
+       beside the queue, where no other Team waits for Git to be read. */
+    const look = await this.#lookAtLanes(goal, 'review')
+    return look ? { ...ready, receipt: { ...ready.receipt, kept: look.kept }, branchesGo: look.branches.length } : ready
+  }
+
+  async #lookAtLanes(goal: string, when: 'review' | 'press'): Promise<LanesLook | null> {
+    if (!this.port.leftovers) return null
+    const document = this.store.read(goal), { cwd } = document.goal
+    const lanes = this.#lanesOf(goal)
+    const runs = this.port.executions?.(goal) ?? [], cards = this.port.cards?.(goal) ?? document.board.intents
+    return lookAtLanes(cwd, lanes, repository => mergedInto(repository, lanes, runs, cards), this.port.leftovers, when)
+  }
+
+  /** Every lane made for this Goal, one whose ports were let go too: its worktree and branch are still there. */
+  #lanesOf(goal: string): readonly import('@harnessdesk/protocol').Lane[] {
+    return (this.#lanes?.list() ?? []).filter((lane) => lane.goal === goal)
+  }
+
+  /** Once a wrap has archived its members: lets their lanes' branches go, and answers what stays. Undefined when it did not look. */
+  async clearLanes(operation: Extract<GoalOperation, { kind: 'wrap' }>): Promise<GoalReceipt['kept']> {
+    if (!this.port.leftovers || !operation.lanes) return undefined
+    return clearLanes(this.store.read(operation.goal).goal.cwd, this.#lanesOf(operation.goal), operation.lanes, this.port.leftovers)
   }
 
   async wrap(goal: string, stamp: string, choices: WrapChoices): Promise<GoalReceipt> {
@@ -928,12 +987,12 @@ export class GoalPlane {
    * (#1053). A base always isolates: the project's own checkout is never
    * moved to it.
    */
-  seat(input: GoalSeatRequest & { readonly role?: string; readonly base?: string; readonly reading?: true; readonly unattended?: true }): Promise<SeatRecord> {
+  seat(input: GoalSeatRequest & { readonly role?: string; readonly base?: string; readonly reading?: true; readonly unattended?: true; readonly starts?: SeatStarts }): Promise<SeatRecord> {
     return this.serial.run(async () => {
       this.#dispatch(input.goal)
       const goal = this.store.read(input.goal).goal
       // These host-only choices come from the trigger origin or the run’s frozen policy; wire seating cannot supply them.
-      const policy = { role: input.role ?? null, unattended: goal.origin.kind === 'trigger' || input.unattended === true, ...(input.requireHeld === true ? { requireHeld: true as const } : {}) }
+      const policy = { role: input.role ?? null, unattended: goal.origin.kind === 'trigger' || input.unattended === true, ...(input.requireHeld === true ? { requireHeld: true as const } : {}), ...(input.starts ? { starts: input.starts } : {}) }
       // A Goal pinned to a commit seats nobody in the project's own checkout: each Seat gets its own, cut from that commit.
       const isolate = input.base !== undefined || goal.at !== undefined || (input.isolate ?? goal.checkout === 'isolated')
       const record = await this.#withLane(goal, isolate, (where) => this.port.seatAgent(input, where, policy), {
@@ -1294,7 +1353,7 @@ export class GoalPlane {
     } satisfies WrapInput)
   }
 
-  async #stageWrap(goal: string, receipt: GoalReceipt, stamp: string): Promise<void> {
+  async #stageWrap(goal: string, receipt: GoalReceipt, stamp: string, look: LanesLook | null): Promise<void> {
     const document = this.store.read(goal)
     this.#editable(document)
     const landing = this.port.intakeHeld?.(goal)
@@ -1307,7 +1366,8 @@ export class GoalPlane {
        failing — to read a checkout again long after this process, or the
        one that held it, may be gone. */
     const stops = await this.#readWrapStops(receipt.seats)
-    const operation = { kind: 'wrap', id: randomUUID(), goal, stamp, receipt, stops } as const
+    const operation = { kind: 'wrap', id: randomUUID(), goal, stamp, receipt, stops,
+      ...(look ? { lanes: { into: look.into, branches: look.branches, others: look.others } } : {}) } as const
     await this.store.save({
       ...document,
       operation,
@@ -1336,13 +1396,13 @@ export class GoalPlane {
     }
   }
 
-  async #finishWrap(goal: string, receipt: GoalReceipt): Promise<void> {
-    const document = this.store.read(goal)
-    const operation = document.operation
+  /** The wrap this Goal is in, which has to be this receipt's. */
+  #wrapping(goal: string, receipt: GoalReceipt): Extract<GoalOperation, { kind: 'wrap' }> {
+    const { operation } = this.store.read(goal)
     if (operation?.kind !== 'wrap' || operation.receipt.id !== receipt.id) {
       throw new Error('Another Goal operation replaced this wrap. Finish recovery first.')
     }
-    await this.port.finishWrap(operation)
+    return operation
   }
 
   async #withLane(goal: Goal, isolate: boolean, open: (where: Goal) => Promise<SeatRecord>, cut: { readonly base?: string; readonly reading?: true } = {}): Promise<SeatRecord> {
@@ -1379,7 +1439,7 @@ export class GoalPlane {
     const ready = this.port.ready()
     if (!ready.ok) throw new Error(ready.reason)
     if (document.restored || document.goal.state !== 'open' || (document.operation && document.operation.id !== resuming)) {
-      throw new Error('This Goal is read-only or is finishing an operation. Start another Goal for new work.')
+      throw new Error('This Team is read-only or is finishing an operation. Start another Team for new work.')
     }
   }
 

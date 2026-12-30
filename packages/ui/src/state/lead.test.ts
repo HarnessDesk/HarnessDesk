@@ -169,7 +169,24 @@ it('does not read again after an accepted Send loses the capability', async () =
   const facade = createLeadState({ request }, () => available)
   await expect(facade.send('Inspect', 'send-1')).rejects.toMatchObject({ code: 'lead-unavailable' })
   expect(request).toHaveBeenCalledTimes(1)
-  expect(request).toHaveBeenCalledWith('lead/thread/send', { text: 'Inspect', idempotencyKey: 'send-1', device: expect.objectContaining({ id: expect.stringMatching(/^window:/), label: 'Desktop' }) })
+  expect(request).toHaveBeenCalledWith('lead/thread/send', { text: 'Inspect', idempotencyKey: 'send-1', queue: true, device: expect.objectContaining({ id: expect.stringMatching(/^window:/), label: 'Desktop' }) })
+})
+
+it('shows what waits when only that changed, and an answer to a tapped option never waits', async () => {
+  const { createLeadState } = await load()
+  const request = vi.fn(async (method: string) => method === 'lead/thread/send' ? { messageId: 'm', revision: 1 } : { ...projection(3), waiting })
+  const waiting = { messages: [{ id: 'next', text: 'Then this', at: 1, rev: 0 }] }
+  const facade = createLeadState({ request: request as never }, () => true)
+  facade.changed({ method: 'lead/changed', params: projection(3) })
+  facade.changed({ method: 'lead/changed', params: { ...projection(3), waiting } as never })
+  expect(facade.state.waiting).toEqual(waiting)
+  facade.changed({ method: 'lead/changed', params: projection(3) })
+  expect(facade.state.waiting).toBeUndefined()
+  await facade.changeWaiting({ action: 'move', id: 'next', to: 0 })
+  expect(request).toHaveBeenLastCalledWith('lead/thread/waiting', { action: 'move', id: 'next', to: 0 })
+  expect(facade.state.waiting).toEqual(waiting)
+  await facade.send('Both', 'send-2', 'ask-1')
+  expect(request.mock.calls.find(([method]) => method === 'lead/thread/send')?.[1 as never]).not.toHaveProperty('queue')
 })
 
 it.each(['code', 'wireCode'])('retries a stale name-only update once using a fresh read (%s)', async field => {
@@ -211,6 +228,17 @@ it('applies live worker approval changes without advancing the journal revision'
   expect(facade.state.thread.cards).toEqual([])
 })
 
+it('applies a wait shown under another cause, and what the key is known to be, without the journal moving', async () => {
+  const { createLeadState } = await load()
+  const facade = createLeadState({ request: vi.fn() }, () => true)
+  const waiting = (waitReason: string, wayOut: string | null, unreadable?: true) => ({ ...projection(5, 'waiting-for-user'), stage: 'you-blocked', stageReason: 'you-blocked', waitReason, wayOut,
+    settings: { ...settings, key: { configured: true, protection: 'encrypted', ...(unreadable ? { unreadable } : {}) } } })
+  facade.changed({ method: 'lead/changed', params: waiting('lead-request-key-locked', 'resume') })
+  facade.changed({ method: 'lead/changed', params: waiting('lead-request-key-unreadable', null, true) })
+  expect(facade.state.waitReason).toBe('lead-request-key-unreadable'); expect(facade.state.wayOut).toBeNull()
+  facade.changed({ method: 'lead/changed', params: waiting('lead-request-key-unreadable', null) })
+  expect(facade.state.settings.key.unreadable).toBeUndefined()
+})
 it('a delayed read cannot undo a newer live approval projection at the same journal revision', async () => {
   const { createLeadState } = await load()
   let resolve!: (value: unknown) => void
@@ -362,4 +390,25 @@ it('tracks manual stop capability across projections at the same revision and cl
   facade.changed({ method: 'lead/changed', params: { ...stopped, canStop: true } })
   facade.changed({ method: 'lead/changed', params: { version: 1, revision: 8, error: 'lead-projection-failed' } })
   expect(facade.state.canStop).toBeUndefined()
+})
+it('shows the read a locked keystore refused once an agent runs the Lead, also when the desk only said it could not be read', async () => {
+  const { createLeadState } = await load()
+  const view = { version: 1, use: { kind: 'agent', agent: 'alpha' }, next: { kind: 'auto' }, runs: 'agent', keyStored: true, current: 'alpha', model: null, agents: [] }
+  let shut = true, answer!: (value: unknown) => void
+  const request = vi.fn((method: string) => method === 'lead/thread/read'
+    ? shut ? Promise.reject(Object.assign(new Error('locked'), { wireCode: 'lead-key-locked' })) : new Promise(done => { answer = done })
+    : Promise.resolve(view))
+  const facade = createLeadState({ request }, () => true)
+  facade.changed({ method: 'lead/changed', params: { version: 1, revision: 4, error: 'lead-projection-failed' } })
+  await expect(facade.readThread()).rejects.toMatchObject({ wireCode: 'lead-key-locked' })
+  expect(facade.state.keyLocked).toBe(true)
+  shut = false
+  await facade.chooseAgent({ use: { kind: 'agent', agent: 'alpha' } })
+  // Who runs it is read again while that answer is on its way, as the desk's own word of the change makes a window do.
+  await facade.readAgent()
+  answer(projection(4))
+  await vi.waitFor(() => expect(facade.state.settings).not.toBeNull())
+  expect(facade.state.keyLocked).toBeUndefined()
+  expect(facade.state.error).toBeNull()
+  expect(request.mock.calls.filter(([method]) => method === 'lead/thread/read')).toHaveLength(2)
 })

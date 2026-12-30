@@ -593,14 +593,15 @@ for (const stalledStatus of ['--untracked-files=all', '--ignored']) {
 
 test('prune names what it dropped, and says plainly when there is nothing to drop', async () => {
   const { repo, state } = await seedRepo()
-  assert.match((await prune(repo)).summary, /Nothing to prune/)
+  assert.match((await prune(repo, state)).summary, /Nothing to prune/)
 
   const made = await add(repo, 'lost', { kind: 'new', branch: 'lost' }, state)
   await rm(made.path, { recursive: true, force: true })
   assert.equal((await list(repo, state)).length, 2)
 
-  const pruned = await prune(repo)
+  const pruned = await prune(repo, state)
   assert.deepEqual(pruned.removed, ['lost'])
+  assert.equal(pruned.warning, undefined)
   assert.match(pruned.summary, /Pruned 1 stale worktree record: lost\./)
   assert.equal((await list(repo, state)).length, 1)
 })

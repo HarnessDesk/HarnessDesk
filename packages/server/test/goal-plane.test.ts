@@ -521,6 +521,28 @@ test('the current Run ending makes its Team need a person, while continued histo
   }
 })
 
+test('a Run the person stopped leaves its Team waiting for nobody, but not when somebody asks', async () => {
+  const proof = await rig()
+  const document = proof.store.read('g1')
+  const card = { ...document.board.intents[0]!, id: 1, state: 'done', role: 'writer', claim: null } as typeof document.board.intents[number]
+  await proof.store.save({ ...document, goal: { ...document.goal, revision: 1, origin: { kind: 'flow', run: 'run' } }, board: { ...document.board, intents: [card] } }, 0)
+  const stopped = (end: FlowExecution['end']) => ({ version: 2, id: 'run', goal: 'g1', state: 'stopped', startedAt: 1, end,
+    rounds: [{ n: 1, role: 'writer', cards: [1], seats: [], evidence: [], state: 'closed', cause: 'seed' }],
+    document: { format: 'agents', flow: { roles: [{ id: 'writer', kind: 'agent' }] } } }) as unknown as FlowExecution
+  const stage = async () => { const view = await proof.plane.view('g1'); return [view.stage, view.stageReason] }
+  proof.port.executions = () => [stopped({ kind: 'stopped', by: 'person' })]
+  assert.deepEqual(await stage(), ['idle', 'stopped'])
+  proof.port.held = () => true
+  assert.deepEqual(await stage(), ['you-answer', 'needs-you'], 'a reply that is held')
+  proof.port.held = () => false
+  proof.port.executions = () => [stopped({ kind: 'stopped', by: 'desk' })]
+  assert.deepEqual(await stage(), ['you-answer', 'needs-you'], 'a stop the desk made')
+  proof.port.executions = () => [stopped({ kind: 'stopped', by: 'person' })]
+  await proof.store.save({ ...proof.store.read('g1'), goal: { ...proof.store.read('g1').goal, revision: 2 },
+    board: { ...document.board, intents: [card, { ...card, id: 2, state: 'blocked', blockedBy: 'hand' } as typeof card] } }, 1)
+  assert.deepEqual(await stage(), ['you-answer', 'needs-you'], 'a card set aside for the person')
+})
+
 test('a card left by a Run that a newer Run continues does not keep its Team from finishing (#2953)', async () => {
   for (const state of ['stalled', 'stopped'] as const) {
     const proof = await rig()

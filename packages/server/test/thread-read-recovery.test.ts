@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { itemId, sessionId, turnId, wireCodeOf, type AgentItem, type Session } from '@harnessdesk/protocol'
+import { itemId, reduceSession, sessionId, turnId, wireCodeOf, type AgentEvent, type AgentItem, type Session } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { SessionWorktrees } from '../src/session-worktrees.js'
@@ -9,6 +9,7 @@ import { SessionIndex } from '../src/session-index.js'
 import { TranscriptStore } from '../src/transcripts.js'
 import { TranscriptDatabase } from '../src/transcript-database.js'
 import { Logger } from '../src/log.js'
+import { HISTORY_DIFFERS } from '../src/adopt-replay.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
@@ -252,6 +253,10 @@ for (const saveFails of [false, true]) test(`a genuine replay conflict stays rea
   const conflicting: Session = { ...good, turns: [{ ...good.turns[0]!,
     items: [{ id: itemId('answer'), type: 'assistantMessage', text: 'conflicting answer' }] }] }
   runtime.readSession = async () => { runtime.emit({ type: 'session/started', session: conflicting }); return conflicting }
+  // Set aside only because an unsaved copy holds a line that the shown one does not have yet.
+  const late: AgentItem = { id: itemId('late'), type: 'assistantMessage', text: 'only in an unsaved copy' }
+  const unsaved = t.mock.method(TranscriptStore.prototype, 'pendingBodies', () => [record.session, { ...record.session,
+    turns: record.session.turns.map(one => ({ ...one, items: [...one.items, late] })) }])
   t.mock.method(SessionWorktrees.prototype, 'prepare', async () => ({ cwd: root + '/restored', warning: 'Synthetic worktree warning' }))
   let opened = 0
   const markOpened = SessionIndex.prototype.opened
@@ -275,8 +280,15 @@ for (const saveFails of [false, true]) test(`a genuine replay conflict stays rea
   assert.deepEqual(db.read(created.runtime, created.id), durable, 'the conflict never writes over the durable body')
   assert.match(JSON.stringify(logs), /replay-conflict/)
   assert.doesNotMatch(JSON.stringify(logs), /new unsaved answer|conflicting answer/)
+  const conflictLog = logs.find(entry => JSON.stringify(entry).includes('replay-conflict'))
+  assert.deepEqual(conflictLog, ['Conversation history pending', {
+    reason: 'replay-conflict', runtime: created.runtime, sessionId: created.id, kept: 'desk',
+    differences: { deskTurns: 1, replayTurns: 1, deskItems: { assistantMessage: 1 }, replayItems: { assistantMessage: 1 } },
+  }])
   runtime.emit({ type: 'item/delta', sessionId: created.id, turnId: turn.id, itemId: itemId('answer'),
     delta: { kind: 'assistantText', text: ' with later activity' } })
+  unsaved.mock.restore()
+  runtime.emit({ type: 'item/completed', sessionId: created.id, turnId: turn.id, item: late })
   // The runtime replays the body, without the host's read-projection mark.
   const { historyPending: _pending, ...consistent } = structuredClone(record.session)
   const refusedResume = t.mock.method(TranscriptStore.prototype, 'resumeAfterReplay', () => false)
@@ -313,6 +325,87 @@ for (const saveFails of [false, true]) test(`a genuine replay conflict stays rea
     assert.equal(settledPhone.historyPending, undefined)
     assert.equal(record.session.historyPending, undefined)
   }
+})
+
+test('after a relaunch a replay that disagrees leaves the saved turns, and a new one arrives live and is saved', async t => {
+  const root = tempDir('hd-live-replay-conflict-')
+  const options = { logger: silent, state: new StateStore(join(root, 'state.json')), builtinAgents: root, catalogRefreshMs: 0 }
+  const first = new Host(options), writer = new FakeRuntime()
+  first.register(writer); await first.start()
+  const created = await first.call('session/create', { runtime: writer.info.id, options: { cwd: root } })
+  const address = { runtime: created.runtime, sessionId: created.id }
+  // The replay renumbers two identical exchanges and tells one answer
+  // otherwise. It cannot prove where the saved notice belongs, so the original
+  // turns must remain together.
+  const olderTurns = [1, 2].map(i => ({
+    id: turnId(`old-${i}`), status: 'completed' as const, items: [
+      { id: itemId(`old-question-${i}`), type: 'userMessage' as const, content: [{ type: 'text' as const, text: 'repeat' }] },
+      { id: itemId(`old-answer-${i}`), type: 'assistantMessage' as const, text: 'retained answer' },
+    ],
+  }))
+  const savedTurns = olderTurns.map((turn, i) => i === 0 ? { ...turn, items: [...turn.items,
+    { id: itemId('saved-notice'), type: 'notice' as const, kind: 'conversation:warning' as const, text: 'saved notice' }] } : turn)
+  writer.emit({ type: 'session/started', session: { ...created, turns: savedTurns } })
+  const saved = structuredClone(first.registry.get(created.runtime, created.id)!.session)
+  await first.dispose()
+
+  const host = new Host(options), runtime = new FakeRuntime()
+  host.register(runtime); await host.start()
+  t.after(() => host.dispose().catch(() => {}))
+  const replay: Session = { ...saved, turns: olderTurns.map(turn => ({ ...turn,
+    id: turnId(`replay-${turn.id}`), items: turn.items.map(item => ({ ...item, id: itemId(`replay-${item.id}`), ...(item.id === 'old-answer-2' ? { text: 'told otherwise' } : {}) })) })) }
+  runtime.readSession = async () => {
+    runtime.emit({ type: 'session/started', session: replay })
+    return replay
+  }
+  const opened = await host.call('session/read', address)
+  assert.equal(opened.historyPending, undefined)
+  const { id: line, kind, message } = HISTORY_DIFFERS
+  assert.deepEqual(opened.turns.map(turn => ({ ...turn, items: turn.items.filter(item => item.id !== line) })), saved.turns)
+  const said = opened.turns.at(-1)!.items.at(-1)!
+  assert.ok(said.type === 'notice' && said.id === line && said.kind === kind && said.text === message && said.count === 1, 'the chat says so, once')
+
+  const events: AgentEvent[] = []
+  t.after(host.addBroadcaster(message => {
+    if ('method' in message && message.method === 'event' && message.params.runtime === created.runtime)
+      events.push(message.params.event)
+  }))
+  const input = [{ type: 'text' as const, text: 'new question' }]
+  await host.call('turn/send', { ...address, input })
+  const agent = runtime.sessions.get(created.id)!
+  const record = host.registry.get(created.runtime, created.id)!
+  const liveTurn = record.session.turns.at(-1)!
+  const work: AgentItem = { id: itemId('new-work'), type: 'command', command: 'synthetic', cwd: root,
+    origin: 'agent', actions: [], output: 'new work output', status: 'completed', exitCode: 0 }
+  runtime.emit({ type: 'item/completed', sessionId: created.id, turnId: liveTurn.id, item: work })
+  agent.answer('new final answer')
+  assert.equal(record.transcriptIncomplete, false)
+  const turnEvents = events.filter(event => event.type.startsWith('turn/') || event.type.startsWith('item/'))
+  assert.deepEqual(turnEvents.map(event => event.type), [
+    'turn/started', 'item/started', 'item/started', 'item/delta', 'item/completed', 'item/completed', 'turn/completed',
+  ], 'the window receives the full live turn, including its finish')
+  for (const text of ['new question', 'new work output', 'new final answer'])
+    assert.ok(JSON.stringify(turnEvents).includes(text))
+  assert.doesNotMatch(JSON.stringify(events), /replay-old-/)
+
+  const latest = structuredClone(record.session.turns.at(-1)!)
+  const liveView = events.reduce(reduceSession, opened)
+  assert.equal(liveView.historyPending, undefined)
+  assert.deepEqual(liveView.turns, [...opened.turns, latest])
+  const reloaded = await host.call('session/read', address)
+  assert.equal(reloaded.historyPending, undefined)
+  assert.deepEqual(reloaded.turns, [...opened.turns, latest])
+  const phone = await host.call('workspace/thread/read', { id: `${created.runtime}:${created.id}` })
+  assert.equal(phone.historyPending, undefined)
+  assert.deepEqual(phone.turns.map(turn => turn.type), ['you', 'agent', 'you', 'agent', 'you', 'agent', 'work'])
+  const phoneTurns = JSON.stringify(phone.turns)
+  assert.equal(phoneTurns.split('retained answer').length, 3)
+  for (const text of ['new question', 'new work output', 'new final answer'])
+    assert.equal(phoneTurns.split(text).length, 2, text)
+  assert.doesNotMatch(phoneTurns, /replay-old-/)
+  await host.dispose()
+  const db = new TranscriptDatabase(join(root, 'sessions.sqlite'))
+  try { assert.deepEqual(db.read(created.runtime, created.id)?.turns, [...opened.turns, latest], 'the next restart has it') } finally { db.close() }
 })
 
 test('a pending conversation with no body reports a stable unavailable code on desktop and phone', async t => {

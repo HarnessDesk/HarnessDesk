@@ -1,22 +1,25 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import * as fs from 'node:fs'
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
+import { inventory } from '../src/git-worktree.js'
 import {
   WorktreeDirtyError,
   Worktrees,
+  bringHome,
   create,
   createDetached,
   worktreeHome,
   isManagedWorktree,
   managedWorktreePath,
+  notMade,
   openRepositoryRoot,
   parseWorktreeList,
-  putBack,
   repositoryOf,
   restore,
   samePath,
@@ -120,6 +123,29 @@ test('a worktree that cannot be made says why, not the git command', async (t) =
     })
   }
 })
+
+for (const base of ['feature/review', 'refs/topic']) {
+  test(`starting from the deleted branch ${base} names it`, async (t) => {
+    const { repo, worktrees } = await fixture(t)
+    await git(repo, 'branch', base)
+    const start = await worktrees.startingPoint(repo, { base })
+    assert.equal(start?.name, base)
+    await git(repo, 'branch', '-d', start.name)
+
+    await assert.rejects(worktrees.create(repo, { name: 'reviews', base: start.name }), {
+      message: `Could not make the worktree: The branch "${base}" no longer exists.`,
+    })
+  })
+}
+
+for (const base of ['HEAD~99', 'deadbeef']) {
+  test(`an unresolved revision ${base} keeps Git’s worktree error`, async (t) => {
+    const { repo, worktrees } = await fixture(t)
+    await assert.rejects(worktrees.create(repo, { name: 'reviews', base }), {
+      message: 'Could not make the worktree: Needed a single revision',
+    })
+  })
+}
 
 test('a start whose folder cannot be made leaves no branch to take the name from the next try', { skip: process.platform === 'win32' }, async (t) => {
   const { repo, stateDir, worktrees } = await fixture(t)
@@ -527,15 +553,15 @@ test('samePath folds Windows separators and casing only on win32 (#317, #1235)',
   assert.equal(samePath('/repo/sample', '/repo/sample'), true)
   assert.equal(samePath('/repo/sample', '/repo/other'), false)
 
-  // Windows: git forward slashes vs Node backslashes (putBack case).
+  // Windows: git forward slashes vs Node backslashes (finding a worktree in Git's list).
   const gitEntryPath = 'C:/harnessdesk/worktrees/repo-abc/feature'
   const nodeTargetPath = 'C:\\harnessdesk\\worktrees\\repo-abc\\feature'
   assert.equal(
     samePath(gitEntryPath, nodeTargetPath),
     true,
-    'putBack checks entry.path against target across git/node separator variations',
+    'a worktree is found in the list across git/node separator variations',
   )
-  // Direct simulation of putBack finding the worktree entry in list
+  // Direct simulation of finding the worktree entry in the list
   const entries = [{ path: gitEntryPath }]
   assert.equal(entries.some((entry) => samePath(entry.path, nodeTargetPath)), true)
 
@@ -558,38 +584,6 @@ test('samePath folds Windows separators and casing only on win32 (#317, #1235)',
   )
 })
 
-test('putBack recognizes the worktree on Windows across forward and backward slashes (#317)', async (t) => {
-  const { repo } = await fixture(t)
-  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
-  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
-  t.after(() => Object.defineProperty(process, 'platform', platform))
-  const fakeWorktree = {
-    path: 'C:/Users/alice/.harnessdesk/worktrees/repo-abc/feature',
-    branch: 'feature',
-    head: 'abc',
-    isMain: false,
-    managed: true,
-  }
-  const windowsTarget = 'C:\\Users\\alice\\.harnessdesk\\worktrees\\repo-abc\\feature'
-
-  await assert.rejects(
-    putBack(
-      repo,
-      windowsTarget,
-      'feature',
-      new Error('checkout failed'),
-      repo,
-      [],
-      async () => [fakeWorktree],
-    ),
-    (error: unknown) => {
-      assert.ok(error instanceof Error)
-      assert.match(error.message, /so the worktree was put back from its branch/)
-      assert.doesNotMatch(error.message, /could not be put back/)
-      return true
-    },
-  )
-})
 test('a worktree starts from the branch it was told to, not from HEAD', async (t) => {
   const { repo, worktrees } = await fixture(t)
   // A second branch with a commit the main branch does not have, so "which
@@ -610,6 +604,113 @@ test('a worktree starts from the branch it was told to, not from HEAD', async (t
 
 // ------------------------------------------------------------- bringing home
 
+for (const operation of ['bringHome', 'mergeBack'] as const) {
+  test(`${operation} preserves private configuration in both checkouts when the branch tracks the main checkout's .env`, async (t) => {
+    const { repo, worktrees } = await fixture(t)
+    await writeFile(join(repo, '.gitignore'), '.env\n.env.local\n')
+    await git(repo, 'add', '.gitignore')
+    await git(repo, 'commit', '-qm', 'ignore local configuration')
+    const original = (await git(repo, 'rev-parse', 'HEAD')).trim()
+    const tree = await worktrees.create(repo, { name: 'configuration' })
+    await writeFile(join(repo, '.env'), 'private main settings\n')
+    await writeFile(join(tree.path, '.env.local'), 'private worktree settings\n')
+    await writeFile(join(tree.path, '.env'), 'branch settings\n')
+    await git(tree.path, 'add', '-f', '.env')
+    await git(tree.path, 'commit', '-qm', 'add branch configuration')
+    const incoming = (await git(tree.path, 'rev-parse', 'HEAD')).trim()
+
+    const result = (operation === 'mergeBack'
+      ? worktrees.mergeBack(tree.path, 'main', undefined, { branch: tree.branch!, tip: incoming, mergeHead: null })
+      : worktrees.bringHome(tree.path)).catch((error: unknown) => error)
+    const refusal = await result
+    assert.equal(await readFile(join(repo, '.env'), 'utf8'), 'private main settings\n')
+    assert.equal(await readFile(join(tree.path, '.env.local'), 'utf8'), 'private worktree settings\n')
+    assert.ok(refusal instanceof Error)
+    assert.match(refusal.message, /\.env\b/)
+    assert.equal((await git(repo, 'rev-parse', 'HEAD')).trim(), original)
+    assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'main')
+    assert.equal((await git(tree.path, 'rev-parse', 'HEAD')).trim(), incoming)
+    assert.equal((await worktrees.list(repo)).find((entry) => entry.path === tree.path)?.branch, tree.branch)
+  })
+}
+
+test('bringing a worktree home keeps both checkouts when a mixed folder contains an ignored file', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  await writeFile(join(repo, '.gitignore'), '.env\n')
+  await git(repo, 'add', '.gitignore')
+  await git(repo, 'commit', '-qm', 'ignore local settings')
+  const tree = await worktrees.create(repo, { name: 'shared settings' })
+  await mkdir(join(repo, 'local'))
+  await writeFile(join(repo, 'local', '.env'), 'private main settings\n')
+  await writeFile(join(repo, 'local', 'notes.txt'), 'private notes\n')
+  await writeFile(join(tree.path, '.env'), 'private worktree settings\n')
+  await mkdir(join(tree.path, 'local'))
+  await writeFile(join(tree.path, 'local', '.env'), 'branch settings\n')
+  await git(tree.path, 'add', '-f', 'local/.env')
+  await git(tree.path, 'commit', '-qm', 'add shared settings')
+
+  await assert.rejects(worktrees.bringHome(tree.path), /local\/\.env/)
+  assert.equal(await readFile(join(repo, 'local', '.env'), 'utf8'), 'private main settings\n')
+  assert.equal(await readFile(join(repo, 'local', 'notes.txt'), 'utf8'), 'private notes\n')
+  assert.equal(await readFile(join(tree.path, '.env'), 'utf8'), 'private worktree settings\n')
+  assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'main')
+  assert.equal((await git(tree.path, 'branch', '--show-current')).trim(), tree.branch)
+})
+
+test('bringing a worktree home keeps both checkouts when the incoming path list is incomplete',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const { repo, worktrees } = await fixture(t)
+    await writeFile(join(repo, '.gitignore'), '.env\n.env.local\n')
+    await git(repo, 'add', '.gitignore')
+    await git(repo, 'commit', '-qm', 'ignore local settings')
+    const tree = await worktrees.create(repo, { name: 'shared settings' })
+    await writeFile(join(repo, '.env'), 'private main settings\n')
+    await writeFile(join(tree.path, '.env.local'), 'private worktree settings\n')
+    await writeFile(join(tree.path, '.env'), 'branch settings\n')
+    await git(tree.path, 'add', '-f', '.env')
+    await git(tree.path, 'commit', '-qm', 'add shared settings')
+
+    const realGit = (await run('which', ['git'])).stdout.trim()
+    const bin = join(repo, '..', 'bin')
+    await mkdir(bin)
+    await writeFile(join(bin, 'git'), `#!${process.execPath}
+const { spawnSync } = require('node:child_process')
+const args = process.argv.slice(2)
+if (args.includes('diff-tree')) process.stdout.write('.en')
+else process.exitCode = spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' }).status ?? 1
+`, { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    const refusal = await worktrees.bringHome(tree.path).catch((error: unknown) => error)
+      .finally(() => { process.env.PATH = path })
+
+    assert.equal(await readFile(join(repo, '.env'), 'utf8'), 'private main settings\n')
+    assert.equal(await readFile(join(tree.path, '.env.local'), 'utf8'), 'private worktree settings\n')
+    assert.ok(refusal instanceof Error)
+    assert.match(refusal.message, /No checkout files were changed\./)
+    assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'main')
+    assert.equal((await git(tree.path, 'branch', '--show-current')).trim(), tree.branch)
+  })
+
+test('bringing a worktree home keeps an ignored file in the way of an incoming directory', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  await writeFile(join(repo, '.gitignore'), '/private/\n')
+  await git(repo, 'add', '.gitignore')
+  await git(repo, 'commit', '-qm', 'ignore local configuration')
+  const tree = await worktrees.create(repo, { name: 'shared settings' })
+  await mkdir(join(repo, 'private'))
+  await writeFile(join(repo, 'private', 'settings'), 'private main settings\n')
+  await mkdir(join(tree.path, 'private', 'settings'), { recursive: true })
+  await writeFile(join(tree.path, 'private', 'settings', 'shared'), 'branch settings\n')
+  await git(tree.path, 'add', '-f', 'private/settings/shared')
+  await git(tree.path, 'commit', '-qm', 'add shared settings')
+  await writeFile(join(tree.path, 'private', 'local'), 'private worktree settings\n')
+
+  await assert.rejects(worktrees.bringHome(tree.path), /private\/settings/)
+  assert.equal(await readFile(join(repo, 'private', 'settings'), 'utf8'), 'private main settings\n')
+  assert.equal(await readFile(join(tree.path, 'private', 'local'), 'utf8'), 'private worktree settings\n')
+})
+
 /**
  * The ordinary hand-back: the branch ends up checked out in the main
  * checkout, the side checkout is gone, and every commit made out there is
@@ -619,9 +720,15 @@ test('a worktree starts from the branch it was told to, not from HEAD', async (t
  */
 test('bringing a worktree home checks its branch out in the main checkout', async (t) => {
   const { repo, worktrees } = await fixture(t)
+  await writeFile(join(repo, '.gitignore'), '/private/\n')
+  await git(repo, 'add', '.gitignore')
+  await git(repo, 'commit', '-qm', 'ignore local configuration')
+  await mkdir(join(repo, 'private'))
+  await writeFile(join(repo, 'private', '.env'), 'private main settings\n')
   const tree = await worktrees.create(repo, { name: 'Fix the parser' })
-  await writeFile(join(tree.path, 'parser.txt'), 'fixed\n')
-  await git(tree.path, 'add', '-A')
+  await mkdir(join(tree.path, 'private'))
+  await writeFile(join(tree.path, 'private', 'parser.txt'), 'fixed\n')
+  await git(tree.path, 'add', '-f', 'private/parser.txt')
   await git(tree.path, 'commit', '-q', '-m', 'fix the parser')
   const done = (await git(tree.path, 'rev-parse', 'HEAD')).trim()
 
@@ -632,7 +739,8 @@ test('bringing a worktree home checks its branch out in the main checkout', asyn
   assert.equal(home.root, repo)
   assert.equal((await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'harnessdesk/fix-the-parser')
   assert.equal((await git(repo, 'rev-parse', 'HEAD')).trim(), done, 'the work is what is checked out')
-  assert.equal(await readFile(join(repo, 'parser.txt'), 'utf8'), 'fixed\n')
+  assert.equal(await readFile(join(repo, 'private', 'parser.txt'), 'utf8'), 'fixed\n')
+  assert.equal(await readFile(join(repo, 'private', '.env'), 'utf8'), 'private main settings\n')
   await assert.rejects(stat(tree.path), 'the side checkout is gone')
   assert.equal(
     (await worktrees.list(repo)).length,
@@ -666,37 +774,208 @@ test('bringing home refuses uncommitted work rather than destroying it', async (
   assert.equal(await readFile(join(tree.path, 'scratch.txt'), 'utf8'), 'notes\n', 'and nothing was lost')
 })
 
-/**
- * The window this verb has to survive: the worktree must be removed before
- * the branch can be checked out, so a checkout that git refuses would
- * otherwise leave the work with no checkout at all. It is put back exactly as
- * it was, and git's own sentence — not "Command failed: git -C /long/path" —
- * is what comes out.
- */
-test('a main checkout that will not take the switch keeps its worktree', async (t) => {
+/** What the main checkout holds when it would not take the branch, each after the branch changed `shared.txt` and added `added.txt`. */
+const inTheWay: Readonly<Record<string, { readonly names: RegExp; readonly does: (repo: string) => Promise<unknown> }>> = {
+  'an edit': { names: /shared\.txt/, does: repo => writeFile(join(repo, 'shared.txt'), 'mine\n') },
+  'a staged edit': { names: /shared\.txt/, does: async repo => { await writeFile(join(repo, 'shared.txt'), 'mine\n'); await git(repo, 'add', '-A') } },
+  'a staged rename': { names: /shared\.txt/, does: repo => git(repo, 'mv', 'shared.txt', 'renamed.txt') },
+  'a deletion': { names: /shared\.txt/, does: repo => rm(join(repo, 'shared.txt')) },
+  'a staged deletion': { names: /shared\.txt/, does: repo => git(repo, 'rm', '-q', 'shared.txt') },
+  'a new file': { names: /added\.txt/, does: repo => writeFile(join(repo, 'added.txt'), 'mine\n') },
+  'a staged new file': { names: /added\.txt/, does: async repo => { await writeFile(join(repo, 'added.txt'), 'mine\n'); await git(repo, 'add', '-A') } },
+  'a staged new folder': { names: /added\.txt\/mine/, does: async repo => { await mkdir(join(repo, 'added.txt')); await writeFile(join(repo, 'added.txt', 'mine'), 'mine\n'); await git(repo, 'add', '-A') } },
+  'a merge that stopped at a conflict elsewhere': { names: /in the middle of a merge\. Finish or abort/, does: async repo => {
+    await git(repo, 'checkout', '-q', '-b', 'other', 'HEAD~1')
+    await writeFile(join(repo, 'notes.txt'), 'other\n')
+    await git(repo, 'add', '-A')
+    await git(repo, 'commit', '-q', '-m', 'other notes')
+    await git(repo, 'checkout', '-q', 'main')
+    await git(repo, 'merge', '-q', 'other').catch(() => {})
+  } },
+  'commits no branch has': { names: /2 commits no branch has/, does: async repo => {
+    await git(repo, 'checkout', '-q', '--detach')
+    for (const what of ['one', 'two']) await git(repo, 'commit', '-q', '--allow-empty', '-m', what)
+  } },
+  'a merge that waits to be committed': { names: /repo is in the middle of a merge\. Finish or abort it there first\./, does: async repo => {
+    await git(repo, 'checkout', '-q', '-b', 'side')
+    await writeFile(join(repo, 'side.txt'), 'side\n')
+    await git(repo, 'add', '-A')
+    await git(repo, 'commit', '-q', '-m', 'side')
+    await git(repo, 'checkout', '-q', 'main')
+    await git(repo, 'merge', '-q', '--no-commit', '--no-ff', 'side')
+  } },
+  'a cherry-pick that stopped': { names: /in the middle of a cherry-pick\. Finish or abort/, does: repo => git(repo, 'cherry-pick', 'HEAD').catch(() => {}) },
+  'a revert that waits to be committed': { names: /in the middle of a revert\. Finish or abort/, does: repo => git(repo, 'revert', '--no-commit', 'HEAD') },
+  'a rebase that stopped': { names: /in the middle of a rebase\. Finish or abort/, does: repo => git(repo, 'rebase', '-q', '--exec', 'false', 'HEAD~1').catch(() => {}) },
+  'patches half applied': { names: /in the middle of applying patches\. Finish or abort/, does: async repo => {
+    const patch = join(repo, '..', 'one.patch')
+    await writeFile(patch, await git(repo, 'format-patch', '-1', '--stdout'))
+    await git(repo, 'am', '-q', patch).catch(() => {})
+  } },
+  'a Git that stopped half way': { names: /Another Git command is at work in repo, so nothing moved\. If no Git is running there, delete \S*index\.lock\./, does: repo => writeFile(join(repo, '.git', 'index.lock'), '') },
+  'the branch in one more worktree': { names: /twin/, does: repo => git(repo, 'worktree', 'add', '-q', '--force', join(repo, '..', 'twin'), 'harnessdesk/rewrite') },
+}
+
+for (const [what, { names, does }] of Object.entries(inTheWay)) test(`bringing home with ${what} in the main checkout is refused before the worktree goes`, async (t) => {
   const { repo, worktrees } = await fixture(t)
+  await writeFile(join(repo, '.gitignore'), '.env\n')
+  await writeFile(join(repo, 'notes.txt'), 'notes\n')
+  await git(repo, 'add', '-A')
+  await git(repo, 'commit', '-q', '-m', 'notes')
   const tree = await worktrees.create(repo, { name: 'rewrite' })
-  // The two branches disagree about a file the main tree has edited: exactly
-  // the case `git checkout` refuses rather than silently discarding.
   await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
+  await writeFile(join(tree.path, 'added.txt'), 'theirs\n')
   await git(tree.path, 'add', '-A')
   await git(tree.path, 'commit', '-q', '-m', 'rewrite it')
-  await writeFile(join(repo, 'shared.txt'), 'mine, uncommitted\n')
+  await writeFile(join(tree.path, '.env'), 'TOKEN=local\n')
+  const stood = await stat(tree.path)
+  await does(repo)
+  const before = await git(repo, 'status', '--porcelain'), at = (await git(repo, 'rev-parse', 'HEAD')).trim()
 
   await assert.rejects(worktrees.bringHome(tree.path), (error: unknown) => {
     assert.ok(error instanceof Error)
-    assert.match(error.message, /could not switch to harnessdesk\/rewrite/)
-    assert.match(error.message, /would be overwritten|local changes/i, "git's own words, not ours")
+    assert.match(error.message, names)
+    assert.doesNotMatch(error.message, /put back|could not remove|Command failed/)
     return true
   })
 
-  assert.equal((await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'main')
-  assert.equal(await readFile(join(repo, 'shared.txt'), 'utf8'), 'mine, uncommitted\n', 'nothing overwritten')
-  const listed = await worktrees.list(repo)
-  assert.equal(listed.length, 2, 'the worktree is back')
-  const back = listed.find((entry) => entry.path === tree.path)
-  assert.equal(back?.branch, 'harnessdesk/rewrite', 'on its own branch, as it was')
-  assert.equal(await readFile(join(tree.path, 'shared.txt'), 'utf8'), 'theirs\n', 'with its work intact')
+  assert.equal(await readFile(join(tree.path, '.env'), 'utf8'), 'TOKEN=local\n', 'what only this folder has is still there')
+  assert.equal((await stat(tree.path)).ino, stood.ino, 'it is the same folder')
+  assert.equal((await git(repo, 'rev-parse', 'HEAD')).trim(), at)
+  assert.equal(await git(repo, 'status', '--porcelain'), before, 'and the main checkout is as it was')
+})
+
+test('an edit made in the main checkout while the worktree is looked at stops bringing it home too', async (t) => {
+  const { repo, stateDir, worktrees } = await fixture(t)
+  await writeFile(join(repo, '.gitignore'), '.env\n')
+  await git(repo, 'add', '-A')
+  await git(repo, 'commit', '-q', '-m', 'ignore .env')
+  const tree = await worktrees.create(repo, { name: 'rewrite' })
+  await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
+  await git(tree.path, 'commit', '-qam', 'rewrite it')
+  await writeFile(join(tree.path, '.env'), 'TOKEN=local\n')
+
+  let asked = 0
+  await assert.rejects(bringHome(tree.path, { stateDir, assertUnused: () => {
+    // The second time is right before the folder is moved aside, after the first look.
+    if (++asked === 2) fs.writeFileSync(join(repo, 'shared.txt'), 'mine\n')
+  } }), /shared\.txt/)
+
+  assert.ok(asked >= 2)
+  assert.equal(await readFile(join(tree.path, '.env'), 'utf8'), 'TOKEN=local\n')
+  assert.equal(await readFile(join(repo, 'shared.txt'), 'utf8'), 'mine\n')
+  assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'main')
+})
+
+test('a file only touched in the main checkout is no reason to refuse bringing a worktree home', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  const tree = await worktrees.create(repo, { name: 'rewrite' })
+  await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
+  await git(tree.path, 'commit', '-qam', 'rewrite it')
+  await utimes(join(repo, 'shared.txt'), new Date(), new Date())
+
+  await worktrees.bringHome(tree.path)
+  assert.equal(await readFile(join(repo, 'shared.txt'), 'utf8'), 'theirs\n')
+})
+
+/** A switch that fails for something nobody can know before it: a filter that writes `shared.txt` in a worktree and not in the main checkout. */
+const switchFails = async (repo: string, smudge = 'test -f .git && cat'): Promise<void> => {
+  await mkdir(join(repo, '.git', 'info'), { recursive: true })
+  await writeFile(join(repo, '.git', 'info', 'attributes'), 'shared.txt filter=picky\n')
+  await git(repo, 'config', 'filter.picky.clean', 'cat')
+  await git(repo, 'config', 'filter.picky.smudge', smudge)
+  await git(repo, 'config', 'filter.picky.required', 'true')
+}
+
+/** A worktree with work on its branch, and what only its folder has: an `.env` and a database. */
+const used = async (repo: string, worktrees: Worktrees, name: string) => {
+  await writeFile(join(repo, '.gitignore'), '.env\n*.db\n')
+  await git(repo, 'add', '-A')
+  await git(repo, 'commit', '-q', '-m', 'ignore local files')
+  const tree = await worktrees.create(repo, { name })
+  await writeFile(join(tree.path, '.env'), 'TOKEN=local\n')
+  await writeFile(join(tree.path, 'local.db'), 'rows\n')
+  await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
+  await git(tree.path, 'commit', '-qam', 'rewrite it')
+  const { ino } = await stat(tree.path)
+  /** `on`: the branch it is on, or `HEAD` for none. */
+  const whole = async (on = tree.branch!): Promise<void> => {
+    assert.equal((await stat(tree.path)).ino, ino, 'it is the same folder, not one made again')
+    assert.equal(await readFile(join(tree.path, '.env'), 'utf8'), 'TOKEN=local\n')
+    assert.equal(await readFile(join(tree.path, 'local.db'), 'utf8'), 'rows\n')
+    assert.equal(await readFile(join(tree.path, 'shared.txt'), 'utf8'), 'theirs\n')
+    assert.equal((await git(tree.path, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), on)
+    assert.doesNotMatch(await git(repo, 'worktree', 'list', '--porcelain'), /locked|prunable/)
+  }
+  return { tree, whole }
+}
+
+/**
+ * The window this verb has to survive: Git lets a branch go to one checkout
+ * only, so the worktree gives it up before the main checkout can be asked in
+ * earnest. A switch that fails for a reason nobody could know before leaves
+ * the worktree as it was, on its branch and with every file, whatever Git
+ * would have been able to write again. Git's own sentence, not "Command
+ * failed: git -C /long/path", is what comes out.
+ */
+for (const [what, smudge] of [['in the main checkout', undefined], ['anywhere', 'false']] as const) {
+  test(`a switch that fails because a filter cannot write ${what} leaves the worktree whole`, async (t) => {
+    const { repo, worktrees } = await fixture(t)
+    const { tree, whole } = await used(repo, worktrees, 'rewrite')
+    await switchFails(repo, smudge)
+
+    await assert.rejects(worktrees.bringHome(tree.path), (error: unknown) => {
+      assert.ok(error instanceof Error)
+      assert.match(error.message, /could not switch to harnessdesk\/rewrite, so the worktree stays as it was/)
+      assert.match(error.message, /filter/, "git's own words, not ours")
+      assert.doesNotMatch(error.message, /gone|Command failed/)
+      return true
+    })
+
+    assert.equal((await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'main')
+    await whole()
+  })
+}
+
+test('a switch waits a moment for another Git command in the main checkout', async (t) => {
+  const { repo, stateDir, worktrees } = await fixture(t)
+  const { tree } = await used(repo, worktrees, 'rewrite'), lock = join(repo, '.git', 'index.lock')
+  let asked = 0
+  const home = await bringHome(tree.path, { stateDir, assertUnused: () => {
+    // The third time is the last before the switch: the folder is aside, and all was asked.
+    if (++asked === 3) { fs.writeFileSync(lock, ''); setTimeout(() => fs.rmSync(lock), 400) }
+  } })
+  assert.ok(asked >= 3)
+  assert.equal(home.warning, undefined)
+  assert.equal((await git(repo, 'branch', '--show-current')).trim(), tree.branch)
+  await assert.rejects(stat(tree.path))
+})
+
+test('a lock that stays at the switch leaves the worktree whole, and says what to do about it', async (t) => {
+  const { repo, stateDir, worktrees } = await fixture(t)
+  const { tree, whole } = await used(repo, worktrees, 'rewrite'), lock = join(repo, '.git', 'index.lock')
+  let asked = 0
+  await assert.rejects(bringHome(tree.path, { stateDir, assertUnused: () => { if (++asked === 3) fs.writeFileSync(lock, '') } }),
+    /Another Git command is at work in repo, so nothing moved\. If no Git is running there, delete \S*index\.lock\./)
+  await rm(lock)
+  await whole()
+})
+
+test('what a program saves in the folder during the switch stays, and the folder with it', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  const { tree, whole } = await used(repo, worktrees, 'rewrite')
+  const hooks = join(repo, '..', 'hooks')
+  await mkdir(hooks)
+  await writeFile(join(hooks, 'post-checkout'), `#!/bin/sh\nfor folder in "${dirname(tree.path)}"/.hd-checking-*; do echo mine > "$folder/late.txt"; done\n`, { mode: 0o755 })
+  await git(repo, 'config', 'core.hooksPath', hooks)
+
+  const home = await worktrees.bringHome(tree.path)
+
+  assert.equal((await git(repo, 'branch', '--show-current')).trim(), tree.branch, 'the branch is home')
+  assert.equal(home.stays, true)
+  assert.match(home.warning ?? '', /^repo is on harnessdesk\/rewrite, but its worktree stays at \S+, on no branch\. Something was saved there meanwhile: late\.txt\.$/)
+  assert.equal(await readFile(join(tree.path, 'late.txt'), 'utf8'), 'mine\n')
+  await whole('HEAD')
 })
 
 /** The main checkout is already home, and a detached one has nothing to check out. */
@@ -729,36 +1008,6 @@ test('bringing home refuses a worktree HarnessDesk did not create, and touches n
 })
 
 /**
- * When putting it back fails as well, the error says so. A second worktree
- * forced onto the same branch (`git worktree add --force`) is the ordinary
- * way there: git refuses the main checkout's switch because that tree holds
- * the branch, then refuses to re-add the removed worktree for the same
- * reason. The folder is gone by then, and "left where it was" would send the
- * person looking for it.
- */
-test('a worktree git will not put back is reported as gone, not as left in place', async (t) => {
-  const { repo, worktrees } = await fixture(t)
-  const tree = await worktrees.create(repo, { name: 'twice' })
-  await writeFile(join(tree.path, 'twice.txt'), 'the work\n')
-  await git(tree.path, 'add', '-A')
-  await git(tree.path, 'commit', '-q', '-m', 'the work')
-  const done = (await git(tree.path, 'rev-parse', 'HEAD')).trim()
-  await git(repo, 'worktree', 'add', '-q', '--force', join(repo, '..', 'twin'), 'harnessdesk/twice')
-
-  await assert.rejects(worktrees.bringHome(tree.path), (error: unknown) => {
-    assert.ok(error instanceof Error)
-    assert.doesNotMatch(error.message, /left where it was/, 'no recovery that did not happen')
-    assert.match(error.message, /could not be put back/)
-    assert.match(error.message, /already used by worktree|already checked out/, "git's own words")
-    return true
-  })
-
-  assert.equal((await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'main', 'the main checkout did not move')
-  await assert.rejects(stat(tree.path), 'the folder is gone, as the error says')
-  assert.equal((await git(repo, 'rev-parse', 'harnessdesk/twice')).trim(), done, 'and the branch keeps its commit')
-})
-
-/**
  * Git runs a post-checkout hook after the switch and returns the hook's exit
  * status as checkout's own, so a failing hook reads as a refused checkout
  * that has in fact happened. Where the main checkout is afterwards decides
@@ -781,36 +1030,6 @@ test('a failing post-checkout hook after the switch still brings the branch home
   assert.equal((await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'harnessdesk/hooked', 'the switch happened')
   await assert.rejects(stat(tree.path), 'the side checkout is gone')
   assert.equal((await worktrees.list(repo)).length, 1, 'and git no longer lists it')
-})
-
-/**
- * Putting a worktree back restores what git tracks. What it ignores — an
- * `.env`, `node_modules` — was in the folder `worktree remove` deleted, and
- * `git status` never counted it, so "left where it was" was untrue exactly
- * when the worktree had been used. The refusal names what did not come back.
- */
-test('a worktree put back after a refused switch names what git ignores there, which did not come back', async (t) => {
-  const { repo, worktrees } = await fixture(t)
-  await writeFile(join(repo, '.gitignore'), '.env\n')
-  await git(repo, 'add', '-A')
-  await git(repo, 'commit', '-q', '-m', 'ignore .env')
-  const tree = await worktrees.create(repo, { name: 'configured' })
-  await writeFile(join(tree.path, '.env'), 'TOKEN=local\n')
-  await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
-  await git(tree.path, 'add', 'shared.txt')
-  await git(tree.path, 'commit', '-q', '-m', 'rewrite it')
-  await writeFile(join(repo, 'shared.txt'), 'mine, uncommitted\n')
-
-  await assert.rejects(worktrees.bringHome(tree.path), (error: unknown) => {
-    assert.ok(error instanceof Error)
-    assert.doesNotMatch(error.message, /left where it was/, 'the folder was rebuilt, not left')
-    assert.match(error.message, /put back from its branch/)
-    assert.match(error.message, /\.env/, 'names what git ignores there')
-    return true
-  })
-
-  assert.equal((await git(tree.path, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'harnessdesk/configured', 'the worktree is back on its branch')
-  await assert.rejects(stat(join(tree.path, '.env')), 'and the .env did not come back, as the error says')
 })
 
 /**
@@ -852,33 +1071,6 @@ test("a main checkout on no branch takes the worktree's branch, and says it was 
 
   assert.equal(home.from, null)
   assert.equal((await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'harnessdesk/from-detached')
-})
-
-/**
- * Whether the worktree is back is read from git's listing, not from the exit
- * status of `worktree add`: a failing post-checkout hook makes the re-add exit
- * non-zero once the tree is already back. A refused switch with such a hook
- * is the case that tells the two apart.
- */
-test('a worktree put back by a re-add whose hook failed is reported as put back', async (t) => {
-  const { repo, worktrees } = await fixture(t)
-  const tree = await worktrees.create(repo, { name: 'hooked back' })
-  await writeFile(join(tree.path, 'shared.txt'), 'theirs\n')
-  await git(tree.path, 'add', 'shared.txt')
-  await git(tree.path, 'commit', '-q', '-m', 'rewrite it')
-  await writeFile(join(repo, 'shared.txt'), 'mine, uncommitted\n')
-  const hooks = join(repo, '..', 'hooks')
-  await mkdir(hooks)
-  await writeFile(join(hooks, 'post-checkout'), '#!/bin/sh\necho "the hook says no" >&2\nexit 1\n', { mode: 0o755 })
-  await git(repo, 'config', 'core.hooksPath', hooks)
-
-  await assert.rejects(worktrees.bringHome(tree.path), (error: unknown) => {
-    assert.ok(error instanceof Error)
-    assert.match(error.message, /put back from its branch/)
-    assert.doesNotMatch(error.message, /could not be put back/)
-    return true
-  })
-  assert.equal((await git(tree.path, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'harnessdesk/hooked-back', 'and it is back')
 })
 
 /**
@@ -952,6 +1144,108 @@ test('what git ignores is named before the folder goes, and a file is told from 
   // now say out loud before anyone presses it.
   await worktrees.remove(wt.path)
   await assert.rejects(() => stat(join(wt.path, '.env')))
+})
+
+/** A worktree whose project has a package, with these files put beside it. All of them are ignored. */
+const withIgnored = async (t: Parameters<typeof fixture>[0], files: readonly string[]) => {
+  const { repo, worktrees } = await fixture(t)
+  const wt = await worktrees.create(repo, { name: 'ignored-work' })
+  await writeFile(join(wt.path, 'package.json'), '{}\n')
+  await writeFile(join(wt.path, '.gitignore'), '.env\nnode_modules/\ndist/\nuploads/\ndata/\n')
+  await git(wt.path, 'add', '-A')
+  await git(wt.path, 'commit', '-q', '-m', 'ignore them')
+  for (const file of files) {
+    await mkdir(dirname(join(wt.path, file)), { recursive: true })
+    await writeFile(join(wt.path, file), 'made here\n')
+  }
+  return { path: wt.path, worktrees }
+}
+
+test('before the folder goes, only packages and build output are said to be made again', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['node_modules/pkg/index.js', 'uploads/photo.png', 'data/records.csv', 'dist/index.js'])
+  const asked = await worktrees.changes(path, undefined, { toAsk: true })
+  assert.deepEqual([...asked.rebuildable ?? []].sort(), ['dist/', 'node_modules/'])
+  assert.deepEqual([...asked.ignored.slice(0, 2)].sort(), ['data/', 'uploads/'], 'what is only here comes first')
+  assert.equal(asked.ignoredCount, 4)
+  assert.equal((await worktrees.changes(path)).rebuildable, undefined, 'nobody is asked, so nothing is looked at')
+})
+
+test('a file of the person’s own in a build folder is named, and the folder is not said to be made again', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['node_modules/pkg/index.js', 'dist/index.js', 'dist/notes.txt'])
+  const asked = await worktrees.changes(path, undefined, { toAsk: true })
+  assert.deepEqual(asked.rebuildable, ['node_modules/'])
+  assert.deepEqual(asked.ownInside, ['dist/notes.txt'])
+})
+
+test('what is only here is named though the list of what git ignores is cut', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['uploads/photo.png'])
+  const many = Array.from({ length: 60 }, (_, at) => `packages/p${String(at).padStart(2, '0')}`)
+  for (const folder of many) {
+    await mkdir(join(path, folder, 'dist'), { recursive: true })
+    await writeFile(join(path, folder, 'package.json'), '{}\n')
+    await writeFile(join(path, folder, 'dist', 'index.js'), '1\n')
+  }
+  await git(path, 'add', '-A')
+  await git(path, 'commit', '-q', '-m', 'packages')
+  const asked = await worktrees.changes(path, undefined, { toAsk: true })
+  assert.equal(asked.ignored[0], 'uploads/')
+  assert.equal(asked.ignoredCount, 61)
+  assert.ok(asked.ignored.length < 61)
+  assert.ok(asked.rebuildable?.every(entry => asked.ignored.includes(entry)))
+})
+
+test('what is only here is named also when the caller read what the worktree holds before', async (t) => {
+  const { path, worktrees } = await withIgnored(t, [])
+  for (let at = 0; at < 60; at += 1) {
+    const folder = join(path, `packages/p${String(at).padStart(2, '0')}`)
+    await mkdir(join(folder, 'dist'), { recursive: true })
+    await writeFile(join(folder, 'package.json'), '{}\n')
+    await writeFile(join(folder, 'dist', 'index.js'), '1\n')
+  }
+  await writeFile(join(path, 'packages/p59/dist/notes.txt'), 'mine\n')
+  await git(path, 'add', '-A')
+  await git(path, 'commit', '-q', '-m', 'packages')
+  await mkdir(join(path, 'zz-uploads'), { recursive: true })
+  await writeFile(join(path, 'zz-uploads', '.env'), 'KEY=1\n')
+  const held = await inventory(path, { allChanges: true, allIgnored: true })
+  const asked = await worktrees.changes(path, held, { toAsk: true })
+  // Git names all sixty `dist/` folders before `zz-uploads/.env`.
+  assert.ok(asked.ignored.includes('zz-uploads/.env'), asked.ignored.slice(0, 4).join())
+  assert.ok(asked.ignored.includes('packages/p59/dist/'))
+  assert.deepEqual(asked.ownInside, ['packages/p59/dist/notes.txt'])
+  assert.equal(asked.ignoredCount, 61)
+  assert.equal(asked.rebuildableCount, 59)
+  assert.ok(asked.ignored.length < 61)
+})
+
+test('a question that gave up on a slow file holds up nothing that comes after it', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['dist/server'])
+  const readFile = fs.promises.readFile
+  let release = (): void => {}
+  const slow = new Promise<void>(done => { release = done })
+  t.mock.method(fs.promises, 'readFile', async (...args: Parameters<typeof readFile>) => {
+    if (String(args[0]).endsWith('dist/server')) await slow
+    return readFile(...args)
+  })
+  assert.equal((await worktrees.changes(path, undefined, { toAsk: true, deadlineMs: 400 })).rebuildable, undefined)
+  // The person has pressed Remove meanwhile: its own look is asked of the disk, not refused on this one's word.
+  assert.equal((await inventory(path)).ignoredCount, 1)
+  release()
+})
+
+test('files of the person’s own beyond the list are still counted', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['dist/index.js', ...Array.from({ length: 60 }, (_, at) => `dist/note-${at}.txt`)])
+  const asked = await worktrees.changes(path, undefined, { toAsk: true })
+  assert.equal(asked.ownInsideCount, 60)
+  assert.ok(asked.ownInside!.length < 60)
+})
+
+test('when it cannot be told in time, nothing is said to be made again', async (t) => {
+  const { path, worktrees } = await withIgnored(t, ['node_modules/pkg/index.js', 'uploads/photo.png'])
+  const asked = await worktrees.changes(path, undefined, { toAsk: true, deadlineMs: 0 })
+  assert.equal(asked.rebuildable, undefined)
+  assert.equal(asked.ownInside, undefined)
+  assert.deepEqual([...asked.ignored].sort(), ['node_modules/', 'uploads/'])
 })
 
 test('the removal dialog names ignored files when Git hides untracked files', async (t) => {
@@ -1182,4 +1476,9 @@ test('checkout identity reads a repository whose path holds a newline or trailin
     gitDir: join(base, 'plain', '.git', 'worktrees', 'linked-checkout'),
   })
   assert.equal((await repositoryOf(linked))?.root, join(base, 'plain'))
+})
+
+test('git cut off for taking too long says what to do about it', () => {
+  const cut = Object.assign(new Error('Command failed: git -C /repo read-tree'), { killed: true, code: null })
+  assert.equal((notMade(cut) as Error).message, 'Could not make the worktree: git took too long. Try again when the disk is less busy.')
 })

@@ -107,3 +107,133 @@ it('a Run setup click on another draft starts its own setup while the first is s
   expect(request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ cwd: '/project/newer', command: 'pnpm install' }))
   expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: '/project/newer' })
 })
+
+/**
+ * A window on a project whose desk holds the questions it is told to, so that
+ * Send can be pressed while Run setup is still making the worktree.
+ */
+const busyDesk = async (hold: (method: string, params: { name?: string }) => boolean, draft: 'armed' | 'automatic' = 'armed') => {
+  const store = new AppStore('ws://localhost:0/'), runtime = runtimeId('alpha')
+  const held: { method: string; name?: string; answer(): void; refuse(message: string): void }[] = []
+  let trees = 0, chats = 0
+  const request = vi.spyOn(store.transport, 'request').mockImplementation(((method: string, params: { name?: string; path?: string; options?: { cwd?: string } }) => {
+    const answer = (): unknown => {
+      // A Git project's draft starts in a worktree of its own without anything being armed.
+      const automatic = draft === 'automatic' && params.path === '/project'
+      if (method === 'workspace/open') return { path: params.path, name: 'project', lastOpenedAt: 1,
+        ...(automatic ? { git: { branch: 'main', sha: 'a'.repeat(40) }, repo: { root: '/project', worktree: false } } : { git: null }) }
+      if (method === 'runtime/sessionDefaults' || method === 'worktree/list' || method === 'workspace/recent') return []
+      // As the host does it: a name already taken gets a number after it.
+      if (method === 'worktree/create') { const taken = trees++ > 0 && params.name === 'feature'; return { path: `/trees/${params.name}${taken ? '-2' : ''}`, branch: `harnessdesk/${params.name}`, isMain: false } }
+      if (method === 'terminal/open') return { terminalId: 'setup-pty', runtime }
+      if (method === 'session/create') return { runtime, id: `chat-${++chats}`, cwd: params.options?.cwd, status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 }
+      if (method === 'turn/queue') return { queuedId: null, sent: true }
+      return null
+    }
+    if (!hold(method, params)) return Promise.resolve().then(answer)
+    return new Promise((resolve, reject) => held.push({ method, ...(params.name ? { name: params.name } : {}), answer: () => resolve(answer()), refuse: (message) => reject(new Error(message)) }))
+  }) as never)
+  await store.selectRuntime(runtime); await store.openWorkspace('/project'); store.setWindowSize(1280, 800)
+  if (draft === 'armed') await store.armWorktree('/project', 'feature')
+  else store.newDraft()
+  const asked = (method: string) => request.mock.calls.filter(([one]) => one === method).map(([, params]) => params as Record<string, unknown>)
+  const order = () => request.mock.calls.map(([method]) => method as string).filter((method) => ['worktree/create', 'terminal/open', 'session/create', 'turn/queue'].includes(method))
+  return { store, held, asked, order }
+}
+const settle = async (): Promise<void> => { for (let turn = 0; turn < 12; turn++) await new Promise((done) => setTimeout(done, 0)) }
+const WORDS = [{ type: 'text', text: 'Fix the parser' }] as const
+
+it('Send during Run setup waits for that worktree and starts in it, once, with the setup running there', async () => {
+  const { store, held, asked, order } = await busyDesk((method) => method === 'worktree/create')
+  const setup = store.runWorktreeSetup('pnpm install')
+  const sent = store.queue(WORDS)
+  await settle()
+  expect(asked('session/create')).toEqual([])
+  for (const one of held.splice(0)) one.answer()
+  await settle()
+  for (const one of held.splice(0)) one.answer()
+  expect(await setup).toBe(true)
+  expect(await sent).toBe(true)
+  expect(order()).toEqual(['worktree/create', 'terminal/open', 'session/create', 'turn/queue'])
+  expect(asked('terminal/open')).toEqual([expect.objectContaining({ cwd: '/trees/feature', command: 'pnpm install' })])
+  expect(asked('session/create')).toEqual([expect.objectContaining({ options: expect.objectContaining({ cwd: '/trees/feature' }) })])
+  // The terminal went with the draft into the chat it became.
+  const subject = `session:${store.getSnapshot().activeSessionKey}`
+  expect(Object.values(store.getSnapshot().workbench.toolOwners)).toEqual([subject])
+})
+
+it('a setup that finishes before the start reaches its worktree is still the one it starts in', async () => {
+  const { store, held, asked } = await busyDesk((method) => method === 'worktree/create' || method === 'session/startRecovery/begin')
+  const setup = store.runWorktreeSetup('pnpm install')
+  const sent = store.queue(WORDS)
+  await settle()
+  held.find((one) => one.method === 'worktree/create')!.answer()
+  expect(await setup).toBe(true)
+  held.find((one) => one.method === 'session/startRecovery/begin')!.answer()
+  await settle()
+  for (const one of held.filter((entry) => entry.method === 'worktree/create').slice(1)) one.answer()
+  expect(await sent).toBe(true)
+  expect(asked('worktree/create')).toHaveLength(1)
+  expect(asked('session/create')).toEqual([expect.objectContaining({ options: expect.objectContaining({ cwd: '/trees/feature' }) })])
+})
+
+it('a worktree the setup could not make is said by the waiting start, which keeps the message and does not hang', async () => {
+  const { store, held, asked } = await busyDesk((method) => method === 'worktree/create')
+  const setup = store.runWorktreeSetup('pnpm install')
+  const sent = store.queue(WORDS)
+  await settle()
+  for (const one of held.splice(0)) one.refuse('No space left on the disk.')
+  await settle()
+  for (const one of held.splice(0)) one.refuse('No space left on the disk.')
+  expect(await setup).toBe(false)
+  expect(await sent).toBe(false)
+  expect(asked('worktree/create')).toHaveLength(1)
+  expect(asked('session/create')).toEqual([])
+  expect(asked('terminal/open')).toEqual([])
+  expect(store.getSnapshot().draftsStarting.size).toBe(0)
+  expect(store.getSnapshot().notices.filter((one) => one.message === 'No space left on the disk.')).toHaveLength(1)
+})
+
+it('a start of another draft is not held up by a setup still making its worktree', async () => {
+  const { store, held, asked } = await busyDesk((method, params) => method === 'worktree/create' && params.name === 'feature')
+  const setup = store.runWorktreeSetup('pnpm install')
+  store.newDraft()
+  await store.armWorktree('/project', 'newer')
+  expect(await store.queue(WORDS)).toBe(true)
+  expect(asked('session/create')).toEqual([expect.objectContaining({ options: expect.objectContaining({ cwd: '/trees/newer' }) })])
+  for (const one of held.splice(0)) one.answer()
+  expect(await setup).toBe(false)
+})
+
+it('Stop ends the wait for a setup, which goes on and keeps its worktree', async () => {
+  const { store, held, asked } = await busyDesk((method) => method === 'worktree/create')
+  const setup = store.runWorktreeSetup('pnpm install')
+  const sent = store.queue(WORDS)
+  await settle()
+  store.stopStart([...store.getSnapshot().draftsStarting.keys()][0]!)
+  expect(await sent).toBe(false)
+  for (const one of held.splice(0)) one.answer()
+  expect(await setup).toBe(true)
+  await settle()
+  expect(asked('session/create')).toEqual([])
+  expect(asked('session/startRecovery/takeBack')).toEqual([])
+  expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: '/trees/feature' })
+})
+
+it('Stop in a project’s default draft leaves a waiting setup its place, and the next Send starts there', async () => {
+  const { store, held, asked } = await busyDesk((method) => method === 'worktree/create', 'automatic')
+  const setup = store.runWorktreeSetup('pnpm install')
+  const sent = store.queue(WORDS)
+  await settle()
+  store.stopStart([...store.getSnapshot().draftsStarting.keys()][0]!)
+  expect(await sent).toBe(false)
+  const again = store.queue(WORDS)
+  await settle()
+  for (const one of held.splice(0)) one.answer()
+  expect(await setup).toBe(true)
+  expect(await again).toBe(true)
+  expect(asked('worktree/create')).toHaveLength(1)
+  const made = `/trees/${asked('worktree/create')[0]!['name'] as string}`
+  expect(asked('terminal/open')).toEqual([expect.objectContaining({ cwd: made })])
+  expect(asked('session/create')).toEqual([expect.objectContaining({ options: expect.objectContaining({ cwd: made }) })])
+})

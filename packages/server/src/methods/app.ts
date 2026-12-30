@@ -36,11 +36,27 @@ export const appMethods = {
 
   'backup/import': (ctx, params) => ctx.backup.import(params.backup),
 
+  'backup/importChunk': (ctx, params) => {
+    if (!ctx.backup.append) throw new Error('Open Settings to restore this backup.')
+    const text = ctx.backup.append(params)
+    if (text === null) return null
+    let backup: unknown
+    try { backup = JSON.parse(text) }
+    catch { throw new Error('That file is not a HarnessDesk backup.') }
+    return ctx.backup.import(backup)
+  },
+
   'app/features/repair': ctx => ctx.features.repair(),
   'app/features/read': ctx => ctx.features.read(),
   'app/features/set': (ctx, params) => ctx.features.set(params.feature, params.enabled),
 
   'app/state/get': (ctx) => chatsPreferences(ctx.state),
+
+  'app/unsent/get': ctx => ctx.unsent.list(),
+  'app/unsent/keep': async (ctx, params) => {
+    const kept = await ctx.unsent.keep(params.key, params.draft, params.draft ? params : { ...params, over: params.over ?? [] })
+    return kept === 'gone' ? { kept: false, gone: true } : { kept }
+  },
 
   'app/approvals/remember': (ctx, params) => ctx.state.rememberApprovalsFolder(params.path, params.allow),
 

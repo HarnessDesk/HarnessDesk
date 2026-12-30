@@ -119,7 +119,7 @@ const RESIDUE = [
   'commands-seen.key', 'seat-record-scene.json',
   'goals', 'flows', 'flows-v2', 'flow-updates', 'attachments', 'attachment-trust.json',
   'intake.json', 'triggers-machine.json', 'triggers-key.bin', 'triggers-preferences.json',
-  'triggers-desk-posts.json', 'triggers-cursors.json', 'archive.json', 'names.json',
+  'triggers-desk-posts.json', 'triggers-cursors.json', 'archive.json', 'names.json', 'chat-names.json', 'chat-names',
   'credentials.json', 'lanes', 'worktrees', 'desk-writer.lock', 'desk-writer-recovery',
   'features.json', 'features.json.pending', 'features.json.repair', 'lead', 'phone-link',
   ...readdirSync(HOME).filter(name => /^features\.json(?:\.(?:pending|repair))?\.preserved-/.test(name)),

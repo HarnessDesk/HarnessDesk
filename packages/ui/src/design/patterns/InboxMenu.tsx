@@ -2,10 +2,10 @@ import { Fragment, useRef, useState } from 'react'
 import { Menu, MenuItem, MenuLabel, MenuNote, MenuSeparator } from './Menu'
 import { Chip, CodeText } from './Settings'
 import { MiddleTruncate } from '../ui/key-value'
-import type { InboxList, InboxWaiting } from './Notices'
+import type { InboxList, InboxRunning, InboxWaiting } from './Notices'
 
-export const InboxMenu = ({ messages, waiting = [], failures = [], needs = waiting.length, onOpen, onMarkAllRead, onClear, now = Date.now(), close }:
-  Parameters<typeof InboxList>[0] & { waiting?: readonly InboxWaiting[]; failures?: readonly InboxWaiting[]; needs?: number; close: () => void }) => {
+export const InboxMenu = ({ messages, waiting = [], failures = [], running = [], needs = waiting.length, onOpen, onMarkAllRead, onClear, now = Date.now(), close }:
+  Parameters<typeof InboxList>[0] & { waiting?: readonly InboxWaiting[]; failures?: readonly InboxWaiting[]; running?: readonly InboxRunning[]; needs?: number; close: () => void }) => {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const unread = messages.filter(message => !message.read).length
   const marked = useRef(new Set<string>())
@@ -24,6 +24,23 @@ export const InboxMenu = ({ messages, waiting = [], failures = [], needs = waiti
     {waiting.length > 0 && <>
       <MenuLabel>{`Needs you · ${needs}`}</MenuLabel>
       {waiting.map(item => <MenuItem key={item.id} label={item.title} hint={item.detail} value={item.place} onSelect={() => item.onOpen?.()} />)}
+      {(messages.length > 0 || failures.length > 0 || running.length > 0) && <MenuSeparator />}
+    </>}
+    {running.length > 0 && <>
+      <MenuLabel>Archived, not finished</MenuLabel>
+      {running.map(item => {
+        // One by itself shows its ways on at once.
+        const open = (running.length === 1) !== expanded.has(item.id)
+        return <Fragment key={item.id}>
+          <MenuItem label={item.title} value={item.stopping ? 'Stopping…' : item.state} expanded={open} keepOpen
+            onSelect={() => setExpanded(current => { const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next })} />
+          {open && <>
+            {item.detail && <MenuNote>{item.detail}</MenuNote>}
+            <MenuItem label="Open the conversation" onSelect={item.onOpen} />
+            <MenuItem label="Stop" busy={item.stopping} keepOpen onSelect={item.onStop} />
+          </>}
+        </Fragment>
+      })}
       {(messages.length > 0 || failures.length > 0) && <MenuSeparator />}
     </>}
     {failures.length > 0 && <>
@@ -31,11 +48,12 @@ export const InboxMenu = ({ messages, waiting = [], failures = [], needs = waiti
       {failures.map(item => <MenuItem key={item.id} label={item.title} title={item.detail} onSelect={() => item.onOpen?.()} />)}
       {messages.length > 0 && <MenuSeparator />}
     </>}
-    {messages.length === 0 && waiting.length === 0 && failures.length === 0 && <MenuNote>Nothing kept yet. Messages an Agent sends you wait here.</MenuNote>}
+    {messages.length === 0 && waiting.length === 0 && failures.length === 0 && running.length === 0 && <MenuNote>Nothing kept yet. Messages an Agent sends you wait here.</MenuNote>}
     {groups.map(group => <Fragment key={group.name}>
       <MenuLabel>{group.name}</MenuLabel>
       {group.items.map(message => <Fragment key={message.id}>
         <MenuItem label={expanded.has(message.id) ? <span data-part="inbox-full-title">{message.title}</span> : message.title} expanded={expanded.has(message.id)} keepOpen
+          hint={expanded.has(message.id) ? undefined : message.from}
           badge={!message.read ? <Chip size="sm" tone="brand">Unread</Chip> : undefined}
           value={[message.count && message.count > 1 ? `×${message.count}` : '', message.at === undefined ? '' : new Date(message.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })].filter(Boolean).join(' · ')}
           title={!message.read ? 'Mark read and expand message' : expanded.has(message.id) ? 'Collapse message' : 'Expand message'}
@@ -57,6 +75,6 @@ export const InboxMenu = ({ messages, waiting = [], failures = [], needs = waiti
     {onMarkAllRead && unread > 0 && <MenuItem label="Mark all read" keepOpen onSelect={onMarkAllRead} />}
     {onClear && messages.length > 0 && <MenuItem label="Clear the inbox" onSelect={onClear} />}
     {/* The footer speaks of kept messages; under the needs-you rows alone it would describe nothing listed. */}
-    {(messages.length > 0 || waiting.length === 0 && failures.length === 0) && <><MenuSeparator /><div data-menu-footer="">Kept until you clear them.</div></>}
+    {(messages.length > 0 || waiting.length === 0 && failures.length === 0 && running.length === 0) && <><MenuSeparator /><div data-menu-footer="">Kept until you clear them.</div></>}
   </Menu>
 }

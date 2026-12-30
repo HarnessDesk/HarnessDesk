@@ -1,4 +1,5 @@
-import { afterDismiss } from '../lib/notice-policy'
+import { afterDismiss, emptyNoticePolicy, withMuted } from '../lib/notice-policy'
+import { askFindIn } from '../lib/transcript-find'
 import '../panels/builtins'
 import { registerView, views } from '../panels/views'
 import { FRAME } from '../design/frame'
@@ -6,7 +7,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type AgentTemplateInfo, type GoalView, type Session } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type AgentEvent, type AgentTemplateInfo, type GoalView, type Session, type Turn, type UsageReport } from '@harnessdesk/protocol'
 
 import { seatAgentKey } from '../lib/agents'
 import { KeyboardHereContext, PaneProvider, StoreProvider } from '../state/context'
@@ -195,6 +196,91 @@ const render = (store: AppStore, key: string | null = KEY, props: Partial<React.
   })
 }
 
+it('keeps conversation times readable while a reply streams below a long history', async () => {
+  const today = new Date()
+  const past = new Date(2025, 6, 18, 12)
+  const settled = Array.from({ length: 1_500 }, (_, index): Turn => ({
+    id: turnId(`previous-${index}`),
+    status: 'completed',
+    // A few complete exchanges exercise the prompt and outline. Silent turns
+    // keep the rest of the timestamp-heavy fixture cheap to render in jsdom.
+    startedAt: index < 5 ? past.getTime() : undefined,
+    items: index < 5 ? [
+      { type: 'userMessage', id: itemId(`prompt-${index}`), content: [{ type: 'text', text: `Earlier request ${index}` }] },
+      { type: 'assistantMessage', id: itemId(`answer-${index}`), text: 'Earlier reply' },
+    ] : [],
+    completedAt: index === 1_499 ? today.getTime() : past.getTime() + (index + 1) * 60_000,
+  }))
+  // Older records can contain a finite stamp beyond the range of Date.
+  settled[5] = { ...settled[5]!, completedAt: 8_640_000_000_000_001 }
+  const replyId = itemId('live-reply')
+  const live: Turn = {
+    id: turnId('live'), status: 'inProgress', startedAt: today.getTime(), items: [
+      { type: 'userMessage', id: itemId('live-prompt'), content: [{ type: 'text', text: 'New request' }] },
+      { type: 'assistantMessage', id: replyId, text: 'The reply' },
+    ],
+  }
+  let current = session({ turns: [...settled, live] })
+  const { store } = rig(current)
+  let snapshot = store.getSnapshot()
+  const listeners = new Set<() => void>()
+  Object.assign(store, {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+  })
+  const publish = (event: AgentEvent) => {
+    current = reduceSession(current, event)
+    snapshot = { ...snapshot, sessions: new Map([[KEY, current]]) }
+    for (const listener of listeners) listener()
+  }
+  const localTime = (date: Date) => date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const expectedTimes = settled.map(turn => localTime(new Date(turn.completedAt!)))
+  const olderPromptTime = `${past.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${localTime(past)}`
+  const todayTime = localTime(today)
+  const expectedPrompts = [...Array<string>(5).fill(olderPromptTime), todayTime]
+  const times = () => [...container.querySelectorAll('[data-testid="turn-time"]')].map(node => node.textContent)
+  const promptTimes = () => [...container.querySelectorAll('[data-part="prompt"] [data-slot="message-footer"] > span:last-child')].map(node => node.textContent)
+  const outlineRows = () => [...document.querySelectorAll('[role="menuitem"]')].map(node => node.textContent)
+  await act(async () => render(store))
+  expect(times()).toEqual(expectedTimes)
+  expect(promptTimes()).toEqual(expectedPrompts)
+  expect(container.querySelector('[data-slot="dialog-content"], [role="alertdialog"]')).toBeNull()
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Your messages"]')!.click())
+  expect(outlineRows()).toHaveLength(expectedPrompts.length)
+  for (const [index, row] of outlineRows().entries()) expect(row).toContain(expectedPrompts[index])
+
+  // The locale methods create formatters internally, bypassing the JS constructor.
+  const timeCalls = vi.spyOn(Date.prototype, 'toLocaleTimeString')
+  const dateCalls = vi.spyOn(Date.prototype, 'toLocaleDateString')
+  const formatter = vi.spyOn(Intl, 'DateTimeFormat')
+  try {
+    let answer = 'The reply'
+    for (const text of [' is arriving', ' in pieces.']) {
+      await act(async () => publish({
+        type: 'item/delta', sessionId: current.id, turnId: live.id, itemId: replyId, delta: { kind: 'assistantText', text },
+      }))
+      answer += text
+      expect(container.querySelector('[data-turn="live"][data-part="answer"]')?.textContent).toContain(answer)
+      expect(times()).toEqual(expectedTimes)
+      expect(promptTimes()).toEqual(expectedPrompts)
+      expect(outlineRows()).toHaveLength(expectedPrompts.length)
+      for (const [index, row] of outlineRows().entries()) expect(row).toContain(expectedPrompts[index])
+    }
+    await act(async () => publish({
+      type: 'turn/completed', sessionId: current.id,
+      turn: { ...current.turns.at(-1)!, status: 'completed', completedAt: today.getTime() },
+    }))
+    expect(times()).toEqual([...expectedTimes, todayTime])
+    expect(container.querySelector('[data-slot="dialog-content"], [role="alertdialog"]')).toBeNull()
+    expect({ times: timeCalls.mock.calls.length, dates: dateCalls.mock.calls.length, formatters: formatter.mock.calls.length })
+      .toEqual({ times: 0, dates: 0, formatters: 0 })
+  } finally {
+    formatter.mockRestore()
+    dateCalls.mockRestore()
+    timeCalls.mockRestore()
+  }
+}, 20_000)
+
 const expectNoticeBelowEmptyState = () => {
   const transcript = container.querySelector('[data-live-transcript]')
   const empty = transcript?.querySelector('[data-slot="conversation-empty-state"]')
@@ -206,6 +292,44 @@ const expectNoticeBelowEmptyState = () => {
   expect(notice).not.toBeNull()
   expect(empty!.compareDocumentPosition(notice!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
 }
+
+it('offers one decision for a turn refused at a spent account (#2378)', async () => {
+  const now = Date.now()
+  const message = 'You hit your spend cap set in your workspace. Increase your spend cap to continue.'
+  const error = { code: 'credits', message } as const
+  const turn: Turn = {
+    id: turnId('refused'), status: 'inProgress', items: [
+      { id: itemId('request'), type: 'userMessage', content: [{ type: 'text', text: 'Check the timeout path' }] },
+    ],
+  }
+  const running = session({ turns: [turn] })
+  const reported = reduceSession(running, { type: 'error', sessionId: running.id, error })
+  const failed = reduceSession(reported, {
+    type: 'turn/completed', sessionId: running.id, turn: { ...turn, status: 'failed', completedAt: now, error },
+  })
+  const resetsAt = now + 3_600_000
+  const spent: UsageReport = {
+    runtime: failed.runtime, account: 'dev@example.com', plan: null, credits: null, spend: null, reached: 'weekly', error: null,
+    lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 100, windowMinutes: 10_080, resetsAt: resetsAt + 3_600_000 }],
+    source: { kind: 'api', label: 'Account' }, fetchedAt: now, staleAfterMs: 60_000,
+  }
+  const workbench = emptyWorkbench()
+  const { store } = rig(failed, new Map(), {
+    preferencesLoaded: true, usage: [spent],
+    workbench: { ...workbench, main: { ...workbench.main, focused: 'p1', root: { kind: 'pane', id: 'p1', view: { kind: 'conversation', session: KEY } } } },
+    carryOnIncidents: new Map([[KEY, {
+      incidentId: 'limit', runtime: failed.runtime, sessionId: failed.id, owner: 'chat', state: 'asked', cause: 'credits',
+      from: { name: 'Codex' }, openedAt: now, resetsAt, choices: { wait: true }, others: [], alwaysScope: 'desk',
+    }]]),
+  })
+  store.hostTime = () => ({ lowerMs: now, upperMs: now })
+  render(store)
+  await act(async () => {})
+  expect(container.textContent).not.toContain(message)
+  expect(container.textContent).toContain('Codex reached its usage limit.')
+  expect(container.textContent).toContain('Wait until reset')
+  expect(container.textContent).not.toContain('Codex is out of quota')
+})
 
 it('shows play findings in an individual conversation without a Team', async () => {
   const { store } = rig(session({ turns: [{ id: turnId('play'), status: 'completed', items: [
@@ -398,6 +522,17 @@ it('a draft whose first message is making its conversation says so, and holds th
   expect(container.querySelector<HTMLTextAreaElement>('textarea')!.placeholder).toBe('Starting the session — you can keep typing')
 })
 
+it('a draft whose worktree takes long says its files are being written', () => {
+  const { store } = rig(null, new Map(), {
+    workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },
+    draftsStarting: new Map([[0, { text: 'Write a haiku about rain.', writingWorktree: true }]]),
+  })
+  render(store, null)
+
+  expect(container.textContent).toContain('Writing the worktree\u2019s files…')
+  expect(container.textContent).not.toContain('Starting the session…')
+})
+
 it('a draft starting shows the message it sent, not an empty pane', () => {
   const { store } = rig(null, new Map(), {
     workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },
@@ -428,6 +563,29 @@ it('a first message that is only a picture shows the picture while its session s
 
   expect(container.querySelector('img[src^="data:image/png"]')).not.toBeNull()
   expect(container.textContent).toContain('Starting the session…')
+})
+
+it('a message that waits for the agent to end its earlier session is shown as sent, and says what it waits for', () => {
+  const sent = new Map([[KEY, { text: 'What is in this folder?', after: new Set<string>() }]])
+  const before = { ...session(), turns: [{ id: turnId('t1'), status: 'completed', items: [{ type: 'assistantMessage', id: itemId('a1'), text: 'Earlier answer.' }] }] } as unknown as Session
+  render(rig({ ...before, status: { type: 'idle', endingEarlier: true } }, new Map(), { waitingSends: sent }).store)
+  expect(container.textContent).toContain('Earlier answer.')
+  expect(container.textContent).toContain('What is in this folder?')
+  expect(container.textContent).toContain('Waiting for Codex to end its session from before the folder changed. Your message goes then, within about a minute.')
+  expect(container.querySelector('[data-slot="spinner"]')).toBeNull()
+
+  render(rig(before, new Map(), { waitingSends: sent }).store)
+  expect(container.textContent).toContain('What is in this folder?')
+  expect(container.textContent).toContain('Starting the session…')
+  expect(container.textContent).not.toContain('Waiting for Codex')
+})
+
+it('a conversation whose earlier messages could not be restored shows the one that waits, not that there is nothing', () => {
+  render(rig({ ...session(), createdAt: 1, updatedAt: 2, itemsLoaded: true, status: { type: 'idle', endingEarlier: true } }, new Map(),
+    { waitingSends: new Map([[KEY, { text: 'What is in this folder?', after: new Set<string>() }]]) }).store)
+  expect(container.textContent).toContain('What is in this folder?')
+  expect(container.textContent).toContain('Waiting for Codex to end its session')
+  expect(container.textContent).not.toContain('Nothing to show')
 })
 
 it('an empty conversation with nothing on its way still opens on the welcome', () => {
@@ -588,6 +746,36 @@ it('leaves the composer alone when the folder is where it always was', () => {
 
   expect(container.textContent).not.toContain('folder is gone')
   expect(container.querySelector('textarea')).not.toBeNull()
+})
+
+it('says the folder changed where the message box was, for a conversation whose folder is another one now', () => {
+  const one = session({ cwd: '/repo' })
+  const row = { ...one, folderBinding: { path: '/repo', identity: '1:1:1' }, folderGone: true, folderReplaced: true }
+  render(rig(one, new Map(), { history: [row], historyIdentity: [row] }).store)
+  expect(container.textContent).toContain('Folder changed')
+  expect(container.textContent).toContain('Open it again to use it.')
+  expect(container.textContent).not.toContain('folder is gone')
+  expect(container.querySelector('textarea')).toBeNull()
+})
+
+it('says so too where the agent still has the conversation open, since its replies are refused', () => {
+  const one = session({ cwd: '/repo' })
+  const row = { ...one, folderBinding: { path: '/repo', identity: '1:1:1' }, folderGone: true, folderReplaced: true }
+  render(rig(one, new Map(), { history: [row], historyIdentity: [row], retainedFolderSessions: new Set([sessionKey(one.runtime, one.id)]) }).store)
+  expect(container.textContent).toContain('Folder changed')
+  expect(container.querySelector('textarea')).toBeNull()
+})
+
+it('opens again the saved project that holds the folder it names, not the main folder of another repository', () => {
+  const one = session({ cwd: '/p' })
+  const row = { ...one, folderBinding: { path: '/p', identity: '1:1:1' }, folderGone: true, folderReplaced: true, repo: { root: '/main', worktree: true } }
+  const saved = (path: string) => ({ path, realPath: path, name: path.slice(1), lastOpenedAt: 1 })
+  const { store } = rig(one, new Map(), { history: [row], historyIdentity: [row], workspaces: [saved('/main'), saved('/p')] })
+  const open = vi.fn(async () => true)
+  Object.assign(store, { openWorkspace: open })
+  render(store)
+  act(() => [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Open again')!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith('/p', { chosen: true, staysOn: sessionKey(one.runtime, one.id) })
 })
 
 it('keeps the captured folder editable while the old spelling is missing, including a resume without its binding', () => {
@@ -985,6 +1173,18 @@ it('the conversation title opens Rename, Fork and Archive without worded bar act
   expect(container.querySelector('[data-topbar="state"] [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Idle')
 })
 
+it('says why a chat that changed agents cannot be archived from its own menu', async () => {
+  const { store } = rig(session())
+  const lineage = { conversationId: 'chat', segments: [{ runtime: session().runtime, sessionId: sessionId('earlier') }, { runtime: session().runtime, sessionId: session().id }] }
+  const snapshot = { ...store.getSnapshot(), conversationLineages: new Map([[KEY, lineage]]) }
+  render({ ...store, getSnapshot: () => snapshot } as unknown as AppStore)
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-topbar-title] button')!.click())
+  const refused = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(one => one.querySelector('[data-menu-label]')?.textContent === 'Archive')!
+  expect(refused.getAttribute('aria-disabled')).toBe('true')
+  expect(refused.querySelector('[data-menu-hint]')?.textContent).toBe('A chat that changed agents can’t be archived yet.')
+})
+
 it('Rename opens on the name the header shows, and saving it unchanged pins nothing', async () => {
   const { store } = rig(session({ title: undefined, preview: 'Fix the checkout retry' }))
   const renamed = vi.fn(async () => {})
@@ -1067,6 +1267,37 @@ it('continues a refused chat with its retained transcript on the same runtime', 
   expect(action).toBeDefined()
   await act(async () => action!.click())
   expect(store.handOff).toHaveBeenCalledWith(one.runtime, 'transcript', KEY)
+})
+
+it.each(['Synthetic answer', ''])('says after the turn it opened with that part of a chat is not in the saved conversation, and copies the words it has: "%s"', async words => {
+  const turn = (id: string, text: string) => ({ id: turnId(id), status: 'completed' as const, items: [{ id: itemId(`${id}-answer`), type: 'assistantMessage' as const, text }] })
+  const one = session({ turns: [turn('kept', 'Kept answer'), turn('newer', 'Newer answer')] })
+  const { store } = rig(one, new Map(), { missingFromCopy: new Map([[KEY, { words, after: turnId('kept') }]]) })
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  store.dismissMissingFromCopy = vi.fn()
+  render(store)
+  const text = container.querySelector('[data-live-transcript]')?.textContent ?? '', said = text.indexOf('Part of what this window showed earlier is not in the saved conversation.')
+  expect(said).toBeGreaterThan(text.indexOf('Kept answer'))
+  expect(said).toBeLessThan(text.indexOf('Newer answer'))
+  const copy = container.querySelector<HTMLButtonElement>('button[aria-label="Copy what this window has"]')
+  expect(!!copy).toBe(!!words)
+  if (copy) await act(async () => copy.click())
+  expect(writeText.mock.calls).toEqual(words ? [[words]] : [])
+  act(() => container.querySelector<HTMLButtonElement>('[data-live-transcript] button[aria-label="Dismiss"]')!.click())
+  expect(store.dismissMissingFromCopy).toHaveBeenCalledWith(KEY)
+  vi.unstubAllGlobals()
+})
+
+it('announces that part of a chat is missing in a status region that was there before', () => {
+  const loading = rig(session({ itemsLoaded: false }))
+  render(loading.store)
+  const region = container.querySelector('[data-missing-from-copy][role="status"]')
+  expect(region?.textContent).toBe('')
+  const one = session({ turns: [{ id: turnId('kept'), status: 'completed', items: [{ id: itemId('kept-answer'), type: 'assistantMessage', text: 'Kept answer' }] }] })
+  render(rig(one, new Map(), { missingFromCopy: new Map([[KEY, { words: '', after: turnId('kept') }]]) }).store)
+  expect(container.querySelector('[data-missing-from-copy][role="status"]')).toBe(region)
+  expect(region?.textContent).toContain('is not in the saved conversation')
 })
 
 it('shows pending history with its retained answer and one quiet saving note', () => {
@@ -1325,6 +1556,72 @@ it('a transcript path:line targets its own conversation, while external and modi
     act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })))
     expect(enter).toHaveBeenLastCalledWith(KEY, path, { view: 'source', line: 1 })
   }
+})
+
+it.each([
+  'src/main.ts:12',
+  'file:///C:/work/demo/src/main.ts#L12',
+  'C:/work/demo/src/main.ts:12',
+  'C:\\work\\demo\\src\\main.ts:12',
+  '<C:\\work\\demo\\src\\main.ts:12>',
+  'C:/work/demo/src/main.ts:12:4',
+  'src\\main.ts:12',
+  '.\\src\\main.ts#L12',
+  '/C:/work/demo/src/main.ts:12',
+])('opens line 12 from transcript link %s in a Windows checkout', async href => {
+  const { store } = rig(session({ cwd: 'C:\\work\\demo', turns: [{
+    id: turnId('windows-links'), status: 'completed', items: [
+      { id: itemId('windows-main'), type: 'assistantMessage', text: `[main.ts](${href})` },
+    ],
+  }] }))
+  const enter = vi.fn(() => true)
+  store.enterEditorFile = enter
+  render(store)
+  await act(async () => {})
+  const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'main.ts')!
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+  act(() => link.dispatchEvent(click))
+  expect(enter).toHaveBeenCalledExactlyOnceWith(KEY, 'C:/work/demo/src/main.ts', { view: 'source', line: 12 })
+  expect(click.defaultPrevented).toBe(true)
+})
+
+it.each([
+  '../demo-other/src/main.ts:12',
+  'file:///C:/work/demo-other/src/main.ts#L12',
+  '..\\demo-other\\src\\main.ts:12',
+  'C:\\work\\demo.ts',
+  'D:/work/demo/src/main.ts:12',
+  '/C:/work/demo-other/src/main.ts:12',
+])('keeps the transcript in place when %s points into a sibling Windows checkout', async href => {
+  const { store } = rig(session({ cwd: 'C:\\work\\demo', turns: [{
+    id: turnId('outside-links'), status: 'completed', items: [
+      { id: itemId('outside-main'), type: 'assistantMessage', text: `[main.ts](${href})` },
+    ],
+  }] }))
+  const enter = vi.fn()
+  store.enterEditorFile = enter
+  render(store)
+  await act(async () => {})
+  const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'main.ts')!
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+  act(() => link.dispatchEvent(click))
+  expect(click.defaultPrevented).toBe(true)
+  const auxiliary = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })
+  act(() => link.dispatchEvent(auxiliary))
+  expect(auxiliary.defaultPrevented).toBe(true)
+  expect(enter).not.toHaveBeenCalled()
+})
+
+it('a link with half an emoji in its address leaves the chat on screen, without the link', async () => {
+  const { store } = rig(session({ cwd: 'C:\\work\\demo', turns: [{
+    id: turnId('half'), status: 'completed', items: [
+      { id: itemId('half-link'), type: 'assistantMessage', text: 'before <a href="src\\a\ud800.ts">main.ts</a> after' },
+    ],
+  }] }))
+  render(store)
+  await act(async () => {})
+  expect(container.textContent).toContain('before main.ts after')
+  expect([...container.querySelectorAll('a')].find(a => a.textContent === 'main.ts')!.hasAttribute('href')).toBe(false)
 })
 
 it('a refused local file entry consumes the link instead of falling through to browser navigation', () => {
@@ -1745,6 +2042,27 @@ it.each([
   expect(container.textContent).toContain('your sign-in stays with it')
   expect(container.textContent?.includes('A key you paste is kept by HarnessDesk on this Mac.')).toBe(keepsKey)
   expect(container.textContent).not.toContain('never stores')
+})
+
+it('checks a sign-in made outside the app when the person says so', async () => {
+  const info = harness.runtime('alpha', 'Alpha')
+  const { store } = rig(null, new Map(), {
+    runtimes: [{ ...info, capabilities: { ...info.capabilities, account: true } }],
+    activeRuntime: info.id,
+    accountsByRuntime: { [info.id]: { accounts: [], signInMethods: [{ id: 'cli', label: 'Sign in', flow: 'external' }] } },
+  })
+  let answer = () => {}
+  const checkSignIn = vi.fn(() => new Promise<void>(resolve => { answer = resolve }))
+  Object.assign(store, { checkSignIn })
+  render(store, null)
+  await act(async () => {})
+  const button = [...container.querySelectorAll('button')].find(one => one.textContent === 'Check again')
+  expect(container.textContent).not.toContain('updates on its own')
+  await act(async () => { button!.click() })
+  expect(checkSignIn).toHaveBeenCalledWith(info.id)
+  expect([button!.textContent, button!.disabled]).toEqual(['Checking…', true])
+  await act(async () => { answer() })
+  expect([button!.textContent, button!.disabled]).toEqual(['Check again', false])
 })
 
 it('offers installed alternatives even while the selected runtime needs sign-in', async () => {
@@ -2266,6 +2584,25 @@ it('opens a bare bracketed IPv6 address in a reply in the owning conversation br
 })
 
 describe('the first-run welcome (#2346)', () => {
+  it('reads Ready once the runtime has named its account, however old its usage reading is', async () => {
+    const runtimes = [
+      { id: 'beta', name: 'Beta', presentation: { name: 'Beta' }, capabilities: { account: true } },
+    ]
+    const { store } = rig(null, new Map(), {
+      historyLoaded: true, deskWorked: false, runtimes: runtimes as never, activeRuntime: runtimeId('beta'),
+      healthByRuntime: { [runtimeId('beta')]: { state: 'ready' } },
+      accountsByRuntime: { [runtimeId('beta')]: { accounts: [{ kind: 'agent', label: 'dev@example.com' }], signInMethods: [] } },
+      usage: [{
+        runtime: runtimeId('beta'), account: 'dev@example.com', plan: null, lanes: [], credits: null, reached: null,
+        source: { kind: 'local', label: 'from its own files' }, fetchedAt: Date.now() - 600_000, staleAfterMs: 120_000, error: null,
+      }],
+    } as unknown as Partial<AppSnapshot>)
+    render(store, null)
+    await act(async () => {})
+    const row = [...container.querySelectorAll<HTMLElement>('[aria-label="Runtimes"] [data-slot="row"]')].find(one => one.textContent?.includes('Beta'))!
+    expect(row.querySelector('[data-slot="chip"]')?.textContent).toBe('Ready')
+  })
+
   const welcome = () => container.querySelector('[data-first-run="welcome"]')
   const worked = { id: sessionId('done'), runtime: runtimeId('codex'), cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, lastCompletedAt: 2 }
 
@@ -2342,6 +2679,40 @@ describe('the first-run welcome (#2346)', () => {
     expect(beta()?.textContent).toBe('Sign in needed')
     await act(async () => answer())
     expect(beta()?.textContent).toBe('Sign in needed')
+  })
+
+  it('asks a runtime as soon as Use picks it, and says so until it answers', async () => {
+    const runtimes = [
+      { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: false } },
+      { id: 'beta', name: 'Beta', presentation: { name: 'Beta' }, capabilities: { account: true } },
+    ]
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, runtimes: runtimes as never, activeRuntime: runtimeId('codex') })
+    let current = store.getSnapshot()
+    const listeners = new Set<() => void>()
+    const publish = (next: Partial<AppSnapshot>) => act(() => {
+      current = { ...current, ...next }
+      for (const listener of listeners) listener()
+    })
+    Object.assign(store, {
+      getSnapshot: () => current,
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+    })
+    let answer!: () => void
+    vi.mocked(store.checkRuntime).mockReturnValue(new Promise<void>(resolve => { answer = resolve }))
+    render(store, null)
+    await act(async () => {})
+    const beta = () => [...container.querySelectorAll<HTMLElement>('[aria-label="Runtimes"] [data-slot="row"]')].find(row => row.textContent?.includes('Beta'))!
+    const state = () => beta().querySelector('[data-slot="chip"]')?.textContent
+    expect(state()).toBe('Not checked yet')
+    await act(async () => beta().querySelector<HTMLButtonElement>('button[aria-label="Use Beta"]')!.click())
+    expect(store.selectRuntime).toHaveBeenCalledWith('beta')
+    expect(store.checkRuntime).toHaveBeenCalledWith('beta')
+    expect(state()).toBe('Checking…')
+    // The answer settles the row on what the runtime said.
+    publish({ accountsByRuntime: { [runtimeId('beta')]: { accounts: [], signInMethods: [] } } })
+    expect(state()).toBe('Sign in needed')
+    await act(async () => answer())
+    expect(state()).toBe('Sign in needed')
   })
 
   it('uses the installed template’s brand on a first-run offer', async () => {
@@ -2508,7 +2879,7 @@ describe('the first-run welcome (#2346)', () => {
       expect(welcome()?.textContent).not.toContain('Gamma')
       await act(async () => add.click())
       expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
-      expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false })
+      expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false, background: false })
     })
 
     it('promises nothing to install only when the host says this build carries the copy', async () => {
@@ -2607,7 +2978,7 @@ describe('the first-run welcome (#2346)', () => {
     const add = container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!
     expect(add.textContent).toBe('Add and use')
     await act(async () => add.click())
-    expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false })
+    expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false, background: false })
   })
 
   it('says who runs the tasks while another runtime is out of quota', async () => {
@@ -2794,4 +3165,53 @@ it('shows the held simulator only on its conversation, alongside the tested revi
   expect(container.textContent).toContain('Testing aaaaaaaa')
   render(rig(one, new Map(), { history: [{ ...held, id: sessionId('other') }] }).store)
   expect(container.textContent).not.toContain('HarnessDesk iPhone 1')
+})
+
+describe('desk notes that follow each other', () => {
+  const FOLD = 'Not pushed in temporary folders'
+  const note = (id: string, command: string, fold?: string) => ({ type: 'notice' as const, id: itemId(id), kind: 'git:steering',
+    text: `Not pushed · ${command} · Git global options cannot be translated safely.`, ...(fold ? { fold } : {}) })
+  const suite = () => session({ turns: [{ id: turnId('t-notes'), status: 'completed', items: [
+    { type: 'userMessage', id: itemId('ask'), content: [{ type: 'text', text: 'Run the tests.' }] },
+    note('n1', 'git -C /tmp/first push', FOLD),
+    note('n2', 'git -C /tmp/second push', FOLD),
+    note('n3', 'git -C /tmp/third push', FOLD),
+    note('own', 'git push --tags'),
+    note('n4', 'git -C /tmp/fourth push', FOLD),
+    { type: 'assistantMessage', id: itemId('answer'), phase: 'final', text: 'All 214 tests passed.' },
+  ] } as unknown as Turn] })
+  // The transcript itself: the Trajectory beside it lists every record.
+  const transcript = () => container.querySelector('[data-transcript-content]')!.textContent
+  const line = () => [...container.querySelectorAll('button')].find((one) => one.textContent?.includes(FOLD))
+
+  it('fold to one line with a number, opened with a click', () => {
+    render(rig(suite()).store)
+
+    expect(line()?.textContent).toContain(`${FOLD} ×3`)
+    expect(line()?.getAttribute('aria-expanded')).toBe('false')
+    for (const hidden of ['/tmp/first', '/tmp/second', '/tmp/third']) expect(transcript()).not.toContain(hidden)
+    // The project\u2019s own refusal is a line of its own, and one note alone looks as it did.
+    expect(transcript()).toContain('Not pushed · git push --tags')
+    expect(transcript()).toContain('Not pushed · git -C /tmp/fourth push')
+    expect(transcript()).toContain('All 214 tests passed.')
+
+    act(() => line()!.click())
+    for (const shown of ['/tmp/first', '/tmp/second', '/tmp/third']) expect(transcript()).toContain(shown)
+  })
+
+  it('open for a find that matches one of them', () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    askFindIn(KEY, '/tmp/second')
+    render(rig(suite()).store)
+
+    expect(line()?.getAttribute('aria-expanded')).toBe('true')
+    expect(transcript()).toContain('git -C /tmp/second push')
+  })
+
+  it('leave no line behind when the person has turned these notes off', () => {
+    render(rig(suite(), new Map(), { noticePolicy: withMuted(emptyNoticePolicy(), 'git:steering', true) }).store)
+
+    expect(line()).toBeUndefined()
+    expect(transcript()).not.toContain('Not pushed')
+  })
 })

@@ -1175,6 +1175,28 @@ describe('an error toast', () => {
   })
 })
 
+it('puts Stop beside the action of a toast that says something still runs', () => {
+  const store = makeStore({}), stop = vi.fn()
+  act(() => { root.render(<StoreProvider store={store}><Notices /></StoreProvider>) })
+  act(() => (store as unknown as { pushNotice(notice: Omit<StoreNotice, 'id'>): void }).pushNotice({ level: 'info', message: 'Archived. It is still working.', at: 1,
+    action: { label: 'Undo', run: () => {} }, stop: { label: 'Stop', run: stop } }))
+  const [message] = showToast.mock.calls.at(-1)!
+  expect([message.action?.label, message.stop?.label]).toEqual(['Undo', 'Stop'])
+  message.stop!.onSelect()
+  expect(stop).toHaveBeenCalledOnce()
+})
+
+it('leaves a toast up while something is under way, and lets the next about it take its place', () => {
+  const store = makeStore({})
+  act(() => { root.render(<StoreProvider store={store}><Notices /></StoreProvider>) })
+  const push = (notice: Omit<StoreNotice, 'id'>) => act(() => (store as unknown as { pushNotice(notice: Omit<StoreNotice, 'id'>): void }).pushNotice(notice))
+  push({ level: 'info', message: 'Stopping 2 sessions…', at: 1, subject: 'stopped:two', working: true })
+  expect(showToast.mock.calls.at(-1)![1]).toEqual({ persist: true, stay: true })
+  push({ level: 'info', message: 'Stopped "One" and "Two".', at: 2, subject: 'stopped:two' })
+  expect(showToast.mock.calls.at(-1)![0].id).toBe(showToast.mock.calls.at(-2)![0].id)
+  expect(showToast.mock.calls.at(-1)![1]).toEqual({ expiresAt: undefined })
+})
+
 it('a deliberate retry of the same failing action replaces the toast on screen instead of stacking a second one', () => {
   const store = makeStore({})
   act(() => {
@@ -1521,11 +1543,34 @@ describe('the out-of-quota banner under the carry-on rule', () => {
     expect(action()).toBeUndefined()
   })
 
-  it('offers no way out of its own while a carry-on incident owns the answer', () => {
+  it('gives the quota notice to the chat’s carry-on card while it asks', () => {
     const incident = { incidentId: 'i-1', runtime: 'a', sessionId: 's1', owner: 'chat', state: 'asked', cause: 'credits', from: { name: 'Agent A' }, openedAt: 1, choices: { wait: false }, others: [], alwaysScope: 'desk' }
     scene({ carryOnIncidents: new Map([[SESSION, incident as never]]) })
+    expect(container.textContent).not.toContain('Agent A is out of quota')
+    expect(action()).toBeUndefined()
+    scene({ carryOnIncidents: new Map([[SESSION, { ...incident, state: 'waiting-reset' } as never]]) })
     expect(container.textContent).toContain('Agent A is out of quota')
     expect(action()).toBeUndefined()
+  })
+
+  it('restores the quota strip when Editor hides the carry-on card', () => {
+    const base = emptyWorkbench()
+    const view = { kind: 'conversation' as const, session: SESSION }
+    const main = { ...base.main, root: { kind: 'pane' as const, id: 'p1', view }, focused: 'p1' }
+    const subject = fixedSubject(main)!
+    const workbench: Workbench = { ...base, main,
+      navigation: { current: { kind: 'work', view }, back: [], forward: [] },
+      frameTools: { [subject]: { tool: 'details', mode: 'details', open: true } },
+    }
+    const store = makeStore({ workbench, layout: main, windowMode: 'editor', activeSessionKey: SESSION, usage: [spent('a')],
+      carryOnIncidents: new Map([[SESSION, { runtime: 'a', owner: 'chat', state: 'asked' } as never]]),
+    })
+    act(() => root.render(<StoreProvider store={store}>
+      <ComposerMountsProvider><NoticeStripFallback area="main" /></ComposerMountsProvider>
+    </StoreProvider>))
+    expect(container.textContent).toContain('Agent A is out of quota')
+    act(() => store.patch({ workbench: { ...workbench, frameTools: { [subject]: { tool: 'conversation', mode: 'conversation', open: true } } } }))
+    expect(container.textContent).not.toContain('Agent A is out of quota')
   })
 
   it('asks its own pane’s conversation whether an incident owns the answer, not the focused one', () => {
@@ -1557,7 +1602,7 @@ describe('the out-of-quota banner under the carry-on rule', () => {
     expect(wayOut()?.textContent).toBe('Continue with Agent B')
     // This pane's conversation is the one asking, while focus is elsewhere.
     inPane(SESSION, OTHER)
-    expect(container.textContent).toContain('Agent A is out of quota')
+    expect(container.textContent).not.toContain('Agent A is out of quota')
     expect(wayOut()).toBeUndefined()
   })
 })

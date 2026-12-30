@@ -491,13 +491,19 @@ id, the exact line it wrote — its millisecond time and the session's running
 total. A turn belongs to the call that answers it (Codex: to its own
 `turn_context` line), so a copied turn is passed over with its call. A record
 with no identity is always counted: nothing could tell a copy of it from a
-second event that merely looks the same. When every event a gone file counted
-turns up in a file read now, the gone file's rows are dropped in the same
-commit and the present copy counts them, at its newest figures. A ledger from
-before this keeps every row through the upgrade; its next scan reads each
-transcript still there again, and a gone file whose transcript (its own file
-name — a session id — never its folder) was read again with at least as many
-calls is dropped as the earlier copy. `docs/decisions.md`, 2026-12-12.
+second event that merely looks the same. A gone file's rows are replaced only
+when every recorded call has an identity and the present copy counts all of
+its events in the final read. The rows change in one commit. A ledger from
+before this keeps every row through the upgrade. Its next scan reads each
+source still there again. The upgrade saves the call IDs from an old
+transcript cursor when they account for every recorded call. A copy with
+the same session filename passes over calls the missing transcript already
+counted and replaces its rows once the copy contains all those calls. With
+missing or incomplete IDs, both histories stay, so a restored transcript or
+a moved multi-session database can count twice. A call that another file still
+holds, such as a fork read before the original, stays counted there and does not
+stop the original from replacing its older copy.
+`docs/decisions.md`, 2026-12-12.
 
 Pricing resolves user overlay (`~/.harnessdesk/pricing.json`) → models.dev
 (24-hour cache at `~/.harnessdesk/cache/model-pricing.json`). No rates are

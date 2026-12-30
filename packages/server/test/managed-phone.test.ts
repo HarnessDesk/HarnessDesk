@@ -281,6 +281,62 @@ test('a browser and an assistant are listed as what they are, and only a phone m
   assert.ok(called.includes('phone/device/update'))
 })
 
+test('a phone that is away is not said to be allowed, and one that is gone is not listed as waiting', async () => {
+  const pending = [{ id: 'ask-1', deviceId: 'aB3dEf9hIjK', name: 'Jane Doe’s phone', requestedAt: 1, code: 'code-1', left: 'away' },
+    { id: 'gone-1', deviceId: 'cD4eFg0iJkL', name: 'Jane Doe’s tablet', requestedAt: 1, code: 'code-0', left: 'gone' }]
+  const state = { enabled: true, port: 4100, relay: 'off', usedCodes: ['code-1'], replacedCodes: [], refusals: [], devices: [], pending } as unknown as Parameters<typeof phoneSummary>[0]
+  const listed = phoneSummary(state)
+  assert.match(listed, /ask-1\n {4}Jane Doe’s phone\. It is not connected now\.\n/, 'and its screen shows nothing to compare')
+  assert.doesNotMatch(listed, /tablet/)
+  const called: string[] = []
+  let said = ''
+  // The desk answers an Allow for a phone that is away with the question still there.
+  const host = { onNotification: () => () => {}, call: async (method: string) => {
+    called.push(method)
+    return method === 'phone/pairing' ? { id: 'code-1', url: 'harnessdesk://pair?c=example', expiresAt: Date.now() + 60_000, addresses: [], away: false } : state
+  } } as unknown as HostConnection
+  const io = (answer: string): CommandIo => ({ interactive: true, write: text => { said += text }, ask: async () => answer })
+  await assert.rejects(phoneCommand(host, ['allow', 'ask-1'], io('')), /not connected now, so it was not allowed/)
+  assert.doesNotMatch(said, /Allowed/)
+  await assert.rejects(phoneCommand(host, ['allow', 'gone-1'], io('')), /No phone with that id is waiting/)
+})
+
+test('pairing from a terminal says what is so about a phone whose link is down', async () => {
+  const ask = (id: string, code: string, left?: 'away' | 'full' | 'gone') => ({ id, deviceId: 'aB3dEf9hIjK', name: 'Jane Doe’s phone', requestedAt: 1, code, ...(left ? { left } : {}) })
+  const base = { enabled: true, port: 4100, relay: 'off', usedCodes: ['code-1'], replacedCodes: [], refusals: [], devices: [] }
+  /** `states`: what the desk answers in turn, the last one from then on. */
+  const pairing = async (answer: string, ...states: ReturnType<typeof ask>[][]) => {
+    let said = '', at = 0, clock = Date.now()
+    const called: string[] = []
+    const host = { onNotification: () => () => {}, call: async (method: string) => {
+      called.push(method)
+      return method === 'phone/pairing' ? { id: 'code-1', url: 'harnessdesk://pair?c=example', expiresAt: Date.now() + 60_000, addresses: [], away: false } : { ...base, pending: states[Math.min(at++, states.length - 1)] }
+    } } as unknown as HostConnection
+    // A clock that runs, so a command that waits for a phone that is not coming gives up here at once.
+    const io: CommandIo = { interactive: true, write: text => { said += text }, ask: async () => answer, now: () => (clock += 9_000) }
+    const code = await phoneCommand(host, ['pair'], io).catch((error: Error) => { said += error.message; return 1 })
+    return { said, called, code }
+  }
+  const away = /not connected now, so it was not allowed\. Open HarnessDesk on it and try the same code again, then run "harnessdesk-host phone allow ask-1", or make a new code\./
+  // Away as the person says yes: it can still come back.
+  const left = await pairing('y', [ask('ask-1', 'code-1', 'away')])
+  assert.match(left.said, away); assert.doesNotMatch(left.said, /stopped waiting/)
+  assert.deepEqual([left.code, left.called.includes('phone/allow')], [1, false])
+  // Its link drops as the yes is on its way, so the desk answers with the question still there.
+  const dropped = await pairing('y', [ask('ask-1', 'code-1')], [ask('ask-1', 'code-1', 'away')])
+  assert.match(dropped.said, away); assert.doesNotMatch(dropped.said, /went away/)
+  // It cannot come back, or there is no room for it.
+  assert.match((await pairing('y', [ask('ask-1', 'code-1')], [ask('ask-1', 'code-1', 'gone')])).said, /That phone stopped waiting\. Make a new code/)
+  assert.match((await pairing('y', [ask('ask-1', 'code-1', 'full')])).said, /already has the most phones it allows\. Remove one/)
+  assert.ok((await pairing('n', [ask('ask-1', 'code-1', 'away')])).called.includes('phone/deny'))
+  // A phone from an earlier code: one that is away may be the very phone in the person's hand.
+  const earlier = await pairing('n', [ask('ask-0', 'code-0', 'away'), ask('ask-1', 'code-1')])
+  assert.match(earlier.said, /A phone that showed an earlier code is not connected now\./)
+  assert.doesNotMatch(earlier.said, /[Aa]nother phone|waiting for an answer/)
+  const waits = await pairing('n', [ask('ask-0', 'code-0'), ask('ask-2', 'code-0', 'away'), ask('ask-1', 'code-1')])
+  assert.match(waits.said, /Another phone is waiting for an answer from an earlier code/)
+})
+
 test('a person with no window lets paired phones start a saved Flow, and takes it back', { timeout: 60_000 }, async t => {
   const { home, cli, ok } = rig(t)
   await ok('start')

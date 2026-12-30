@@ -51,6 +51,8 @@ export interface Enrollment {
   readonly kind: DeviceKind
   /** The pairing code it showed, by `PairingCode.id`. */
   readonly code: string
+  /** When that code expires, in epoch milliseconds. */
+  readonly codeExpiresAt: number
 }
 
 export interface EndpointDeps {
@@ -62,6 +64,13 @@ export interface EndpointDeps {
   readonly surfaces?: DeviceSurfaces
   /** Runs one allowed request. Throws `PhoneCallError` to give the phone a code. */
   call(method: string, params: unknown, device: Device): Promise<unknown>
+  /**
+   * What the desk has written down of this very request, sent by this device before, as that call would answer it again;
+   * null when it holds nothing of it. Asked only where a call at the `run` tier is about to be refused to a device that
+   * may still read: its first answer can have been lost, and `run` taken back since, and a bare "not allowed" would
+   * read as "it was never taken". It does nothing and starts nothing, and with null the refusal is what it always was.
+   */
+  earlier?(method: string, params: unknown, device: Device): Promise<{ readonly answer: unknown } | null>
   /** Asks the person at the desk. Resolves the tiers granted, or null when the answer is no. */
   confirm(enrollment: Enrollment): Promise<readonly PhoneTier[] | null>
   now(): number
@@ -350,21 +359,27 @@ export class PhoneEndpoint {
     // spent, so the code stays good for the right device. The person is not asked and nothing is recorded for them:
     // the code names its kind, and the app or page that read it says which it is for. The same answer meets a code
     // that is not a phone's shown on this network, and a device already paired here as another kind.
-    const taken = registry.redeemOffer(parsed.data.secret, this.deps.now(), parsed.data.kind, { device: deviceId, ...(this.deps.nearby ? { nearby: true } : {}) })
+    const taken = registry.redeemOffer(parsed.data.secret, this.deps.now(), parsed.data.kind, { device: deviceId, name: parsed.data.name, ...(this.deps.nearby ? { nearby: true } : {}) })
     if (taken === 'wrong-kind') return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', undefined, null, 'code-rejected')
     if (taken === null) {
       // Used, expired, replaced and never-issued codes read alike to the phone; the desk's own notice tells them apart.
       // A code the desk never issued records no name: the caller chose it and has shown nothing the desk can vouch for.
-      const why = registry.whyNotOffered(parsed.data.secret)
+      const why = registry.whyNotOffered(parsed.data.secret, deviceId)
       return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', why === 'used' ? 'code-used' : why === 'unknown' ? 'code-unknown' : 'code-expired', why === 'unknown' ? null : parsed.data.name)
     }
-    this.deps.onCodeUsed?.()
-    if (registry.full) return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most devices it allows', 'desk-full', parsed.data.name)
+    if (!taken.again) this.deps.onCodeUsed?.()
+    // The person is asked about one name, and that is the one the phone is kept under, whatever it calls itself since.
+    const name = taken.again?.name ?? parsed.data.name
+    if (registry.full) {
+      // Nobody is asked about a phone turned away here, so there is no wait for it to come back to.
+      if (!taken.again) registry.endWait(taken.id)
+      return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most devices it allows', 'desk-full', name)
+    }
     const kind = taken.kind
     // Waiting here is the point: the phone has shown a valid code, and a person decides whether it is theirs.
     this.#disarm()
     this.#confirming = true
-    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId, kind, code: taken.id })
+    const tiers = await this.deps.confirm({ name, devicePub: parsed.data.devicePub, deviceId, kind, code: taken.id, codeExpiresAt: taken.expiresAt })
     this.#confirming = false
     if (this.closed) return
     if (tiers === null) return this.#refuse(CloseCode.UNAUTHORIZED, 'the person at the desk said no')
@@ -372,7 +387,7 @@ export class PhoneEndpoint {
     // What the person granted, held to what this kind may ever have.
     const agreement = kind === 'phone' ? undefined : surfaceOf(this.deps.surfaces, { kind })?.agreement
     const device: Device = {
-      id: deviceId, ...(kind === 'phone' ? {} : { kind }), pub: parsed.data.devicePub, name: parsed.data.name,
+      id: deviceId, ...(kind === 'phone' ? {} : { kind }), pub: parsed.data.devicePub, name,
       tiers: tiersOnAllow(kind, tiers), pushKey: b64u(pushKey), kid: 1,
       ...(agreement === undefined ? {} : { agreed: agreement }),
       createdAt: this.deps.now(), lastSeenAt: this.deps.now(),
@@ -452,7 +467,7 @@ export class PhoneEndpoint {
     const surface = this.#surface(device)
     const tier = surface && Object.hasOwn(surface.methods, method) ? surface.methods[method] : undefined
     if (tier === undefined) return void refuse('notOnPhoneSurface', kindOf(device) === 'phone' ? 'That is not something a phone can ask for.' : 'That is not something this device can ask for.')
-    if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', `${called} was not allowed to do that.`)
+    if (!device.tiers.includes(tier)) return this.#notAllowed(id, method, params, device, tier, refusal('tierNotGranted', `${called} was not allowed to do that.`), refusal('revoked', `${called} was removed.`))
     // The person may remove the device, or take back what it may read, while the call runs or while its answer waits
     // behind others to be sent: the answer goes to neither. What a call did rather than read is done by then, and is
     // said to a device that may still do anything here. A sign-in's answer carries a page and a code, and one about
@@ -469,6 +484,25 @@ export class PhoneEndpoint {
       const code = error instanceof PhoneCallError ? error.code : typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : 'methodFailed'
       await this.#send({ t: 'res', id, ok: false, error: { code, message: String(error instanceof Error ? error.message : error).slice(0, 500) } }, withheld)
     }
+  }
+
+  /**
+   * A call this device may not make. One it made while it still might, whose answer it never got, is told what it came
+   * to (`EndpointDeps.earlier`); the call itself is not made. The answer can name a conversation, so it is for a device
+   * that may read, by the time the desk has looked and again as the answer's turn to be sent comes. With nothing to
+   * tell, the refusal goes as it is.
+   */
+  async #notAllowed(id: string, method: string, params: unknown, device: Device, tier: PhoneTier, refused: unknown, removed: unknown): Promise<void> {
+    let earlier: { readonly answer: unknown } | null = null
+    if (tier === 'run' && device.tiers.includes('read')) {
+      // A desk that cannot look has nothing to say of it.
+      try { earlier = await this.deps.earlier?.(method, params, device) ?? null } catch { /* The refusal stands. */ }
+    }
+    if (!earlier) return this.#send(refused)
+    await this.#send({ t: 'res', id, ok: true, result: earlier.answer ?? null }, () => {
+      const now = this.deps.registry.get(device.id)
+      return !now ? removed : now.tiers.includes('read') ? null : refused
+    })
   }
 
   async #resume(epoch: string, after: number): Promise<void> {

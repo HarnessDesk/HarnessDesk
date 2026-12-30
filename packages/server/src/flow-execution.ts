@@ -12,7 +12,7 @@ import { isRuntimeDown, reopenAgainAfter, REOPEN_WAITS_MS } from './reopen-again
 import { shownOutcome } from '@harnessdesk/client/views'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
-import { automaticRoundNumber, automaticRoundsClosed, validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep, WRITER_FEEDBACK_LIMIT, writeReviewCheckOf, splitCardTitle } from '@harnessdesk/protocol'
+import { automaticRoundNumber, automaticRoundsClosed, validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep, WRITER_FEEDBACK_LIMIT, writeReviewCheckOf, splitCardTitle, REVIEW_AGAIN_NOTE, REVISE_NOTE } from '@harnessdesk/protocol'
 import type {
   CeilingLevel,
   CompiledFlow,
@@ -62,6 +62,7 @@ import type {
   TriggerFact,
   UserContent,
   WorkspaceFolderBinding,
+  SeatStarts,
 } from '@harnessdesk/protocol'
 
 import { blockedByCaller } from './card-claims.js'
@@ -71,11 +72,12 @@ import { committedSince, pathsAddedSince } from './evidence/revision.js'
 import { cardVars, guardHolds } from './flow.js'
 import { SeatBusyRefusal } from './goals/plane.js'
 import {
-  AMBIGUOUS_REVIEWS, evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
+  AMBIGUOUS_REVIEWS, evidenceValues, namesEvidence, readyGuard, renderCardTemplate, renderEvidence, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
   PERSON_REVIEWER_ID, unchangedRefusal, WAITING_LEDGER,
 } from './flow-evidence.js'
 import { decideLoop, FINDINGS_PAUSE, QUESTION_STOP, roundLimit } from './findings/rounds.js'
 import { ensureDirectory, syncDirectory } from './directory-sync.js'
+import { strayedAdvice, type Named, type Strayed } from './card-commit.js'
 import { handedCheckout, writes } from './flow-handed.js'
 import { INDEPENDENT_PROVIDER, independentProviderReason, type FlowIndependenceRuntimes } from './flow-provider.js'
 import { mayCommit, resolveCheckGuard, reviewsIn } from './flow-policy.js'
@@ -103,6 +105,8 @@ import { canonicalDestination } from './git-worktree.js'
  */
 
 export type StoredFlowExecution = FlowExecution & {
+  /** What a Seat of this run that names no model starts on, as the person was shown at Start. */
+  readonly starts?: SeatStarts
   readonly stepProject?: string
   readonly independentRuntimes?: FlowIndependenceRuntimes
   /** A settled ending still eligible for a phone alert. Cleared durably before sending. */
@@ -146,6 +150,10 @@ export type StoredFlowExecution = FlowExecution & {
   reviewAgain?: Readonly<Record<string, ReviewAgain>>
   /** Confirmed in-turn additions per role, kept only for later rounds of this run. */
   personAdditions?: Readonly<Record<string, readonly PersonAddition[]>>
+  /** Each card refused or stopped because its Seat was on another branch, with the commits its own branch lacked then: it is not finished without them. */
+  lacked?: Readonly<Record<string, readonly string[]>>
+  /** Those of them that another branch had then: the card is let off one only when it was on a branch and nothing has it any more. */
+  lackedNamed?: Readonly<Record<string, readonly Named[]>>
 }
 
 interface PersonAddition { readonly round: number; readonly text: string }
@@ -181,9 +189,6 @@ export interface ReviewAgain {
  * name, or be named by, a rule in a Flow file.
  */
 export const REVIEW_AGAIN_RULE = ' review-again'
-/** The note a person card carries when it is set aside for another review. */
-export const REVIEW_AGAIN_NOTE = 'Sent back for another review'
-const REVISE_NOTE = 'Sent back to the writer'
 const reviewAgainNote = (again: ReviewAgain): string => again.revision ? REVISE_NOTE : REVIEW_AGAIN_NOTE
 
 const cardFinishedAnswer = (card: number): string => `Card #${card} is already finished, so there is nothing to hand this answer to.`
@@ -249,6 +254,19 @@ export const UNREACHABLE = (cards: readonly number[], predecessor: number, why: 
 export const NOT_AT_BASE = (card: number, base: string): string =>
   `The Seat for card #${card} did not open at ${base.slice(0, 12)}, the commit this card starts from, so it was given no work. Start a new run.`
 
+/** The stop a round reopened by the Lead's second look answers, or null for any other round. */
+const secondLookKeyOf = (round: FlowRoundState): string | null => /^cause:lead:(second-look-[a-f0-9]{64})$/.exec(round.cause)?.[1] ?? null
+
+/** Whether the Lead's repair of its pull request opened this round. Its own owner holds it, and releases it. */
+const repairs = (round: FlowRoundState): boolean => round.cause.startsWith('cause:lead:') && secondLookKeyOf(round) === null
+
+const WHILE_OPENING = 'while the Lead was opening this step'
+
+/** Why a Lead's run could not go on after a restart. The Lead's own refusals are codes, so those are put in words. */
+const LEAD_REFUSED = (when: string, reason: string): string =>
+  `HarnessDesk stopped ${when}, and the Run could not go on afterwards: ${/^lead-[a-z-]+$/.test(reason)
+    ? 'the Lead’s plan, budget or project no longer allows it.' : /[.!?]$/.test(reason) ? reason : `${reason}.`} Choose Run again to go on.`
+
 /** Host-only provenance, persisted before work; no wire parameter can supply it. */
 export interface FlowLeadBinding {
   readonly logicalGoalId: string
@@ -291,6 +309,8 @@ export interface FlowStartRequest {
   readonly vars?: Readonly<Record<string, string>>
   readonly continues?: string | null
   readonly authorization: StoredFlowExecution['authorization']
+  /** From the preview token only: what a Seat that names no model starts on. */
+  readonly starts?: SeatStarts
   /** From a strict preview token only: every Seat this run opens must hold its ceiling. */
   readonly requireHeld?: true
   /** From a strict preview token only: the empty Goal this run lands on, at the revision the preview saw. */
@@ -451,7 +471,7 @@ export interface FlowExecutionPort {
    */
   canReadProvider?(runtime: string): boolean
   /** GoalPlane.seat: resolves the Agent, opens and records the Seat, hands over its brief, claims `card`. */
-  openSeat(input: GoalSeatRequest & { readonly role: string; readonly base?: string; readonly reading?: true; readonly unattended?: true }): Promise<SeatRecord>
+  openSeat(input: GoalSeatRequest & { readonly role: string; readonly base?: string; readonly reading?: true; readonly unattended?: true; readonly starts?: SeatStarts }): Promise<SeatRecord>
   release(goal: string, seat: string): Promise<void>
   canDispatch(goal: string): { ok: true } | { ok: false; reason: string }
   /** `at`, host-only: the commit every Seat of the new Goal works at, each in a checkout of its own cut from it. `stillAllowed` is asked right before the Goal is kept. */
@@ -542,6 +562,7 @@ export interface FlowExecutionPort {
     readonly dirty: boolean
     readonly dirtyFiles?: number | null
     readonly dirtyPaths?: readonly string[] | null
+    readonly gonePaths?: readonly string[] | null
     readonly trackedDirty?: boolean
   }>
   /**
@@ -558,8 +579,13 @@ export interface FlowExecutionPort {
    */
   checkoutAt?(cwd: string, at: string, options?: { readonly retained?: true; readonly signal?: AbortSignal }): Promise<{ readonly cwd: string; remove(): Promise<void> }>
   commitWork?(cwd: string, before: readonly string[], message: string, seat: SeatRecord): Promise<
-    { readonly commit: string; readonly paths: readonly string[] } | { readonly refused: string }
+    { readonly commit: string; readonly paths: readonly string[] } | { readonly refused: string; readonly strayed?: Strayed }
   >
+  /**
+   * Why a Seat's folder is not the checkout and branch the desk recorded for it, with what puts it right; null when it is.
+   * `left` are commits that branch lacked before: it is not right without them. `named` are those another branch had then.
+   */
+  strayed?(seat: SeatRecord, left?: readonly string[], named?: readonly Named[]): Promise<Strayed | null>
   /**
    * Runs a flow's check command through the bounded runner, and records its
    * result as that card's check evidence, awaited before this resolves — a
@@ -1070,6 +1096,29 @@ const cardDispatch = (value: string | null | undefined): CardDispatch | null => 
 
 /** What a run records when its Seat's question on `card` went unanswered: one sentence, written and recognised here. */
 const unheldAnswer = (card: number): string => `Card #${card} has no Seat left to finish it, so this run cannot go on. Your answer is kept. Run it again.`
+/** How the stop on a worktree that is not where its card's commits go ends: what a commit or a finish there afterwards answers. */
+const GO_ON = 'Then open its conversation and tell it to go on: the Run goes on from this card.'
+const uncommittedWork = (files: number): string => `${files} file${files === 1 ? '' : 's'} from its work ${files === 1 ? 'is' : 'are'} not committed`
+const strayedStart = (card: number, why = ''): string => `Card #${card} is waiting for you: ${why && `${why}. `}`
+const strayedStall = (card: number, { why, back, instead }: Strayed, files: number): string =>
+  `${strayedStart(card, why)}${files > 0 ? `${uncommittedWork(files)}. ` : ''}${back}. ${instead ? `${instead}. ` : ''}${GO_ON}`
+const stoppedStrayed = (run: StoredFlowExecution, card: number): boolean =>
+  run.state === 'stalled' && !!run.reason?.startsWith(strayedStart(card)) && run.reason.endsWith(GO_ON)
+/**
+ * The Run with what a card refused for its branch leaves on it: the commits that branch lacks, and a stop on it that says what is so
+ * now. `told`: the person was stopped on those words, so commits that somebody threw away hold the card no longer.
+ */
+const withStrayed = (run: StoredFlowExecution, card: number, strayed: Strayed, files: number, told = false): StoredFlowExecution => {
+  const had = run.lacked?.[card], lacks = told && strayed.gone && stoppedStrayed(run, card) ? [] : [...new Set([...had ?? [], ...strayed.lacks])]
+  const named = run.lackedNamed?.[card] ?? []
+  const more = (strayed.named ?? []).filter((one) => !named.some(({ commit, branch }) => commit === one.commit && branch === one.branch))
+  return {
+    ...run,
+    ...(lacks.length !== had?.length ? { lacked: { ...run.lacked, [card]: lacks } } : {}),
+    ...(more.length > 0 ? { lackedNamed: { ...run.lackedNamed, [card]: [...named, ...more] } } : {}),
+    ...(stoppedStrayed(run, card) ? { reason: strayedStall(card, strayed, files) } : {}),
+  }
+}
 const questionStall = (card: number, reason: string): string => `Card #${card}: its Seat ${reason}. Its answer so far is kept.`
 
 const now = (): number => Date.now()
@@ -1229,6 +1278,8 @@ export class FlowExecutions {
    * commit its work, rather than only that its turns kept ending (#1074).
    */
   readonly #uncommitted = new Map<string, { readonly turn: number; readonly turns: number }>()
+  /** Cards, by `goal#card`, whose commit or finish was last refused because their Seat's worktree is on another branch, or is another folder. */
+  readonly #strayed = new Set<string>()
 
   /** A Seat's re-arms inside the last hour: what its re-arm budget is spent against. */
   #spentOf(seat: string): number[] {
@@ -2596,28 +2647,57 @@ export class FlowExecutions {
     if (!before) return null
     const { seat } = this.#seatForCard(run, card)
     if (!seat) return null
-    let head: { readonly at: string | null; readonly dirty: boolean; readonly dirtyPaths?: readonly string[] | null }
-    try {
-      head = await this.#port.headOf(seat.checkout.cwd, seat.checkout.branch)
-    } catch (error) {
-      this.#port.log('a card’s checkout could not be read at its finish, so the dirty check was skipped', {
-        goal, card, error: error instanceof Error ? error.message : String(error),
-      })
-      return null
-    }
-    const now = head.dirtyPaths ?? null
-    if (now === null) return null
-    const added = pathsAddedSince(now, before)
+    const added = await this.#uncommittedOf(goal, card, seat, before)
     const key = `${goal}#${card}`
+    // commit_work would refuse these files: the same answer here, never each tool naming the other. With none, the card is
+    // still held to the commits its own branch lacks, whether or not it was refused for its branch before, and to there being one.
+    // Files that could not be compared refuse nothing, and let no such commit go either.
+    const files = added?.length ?? 0, lacked = files === 0 ? this.#get(run.id).lacked?.[card] ?? [] : []
+    const strayed = added || lacked.length > 0 ? await this.#port.strayed?.(seat, lacked, this.#get(run.id).lackedNamed?.[card]) ?? null : null
+    if (strayed && (strayed.unnamed || files + strayed.lacks.length > 0)) {
+      await this.#keepStrayed(run.id, card, strayed, files)
+      return `Refused: ${strayed.why}, so #${card} is not finished${files > 0 ? `: ${uncommittedWork(files)}` : ''}. ${strayedAdvice(strayed)}`
+    }
+    if (added === null) return null
     if (added.length === 0) {
       this.#uncommitted.delete(key)
+      this.#strayed.delete(key)
+      await this.#backInPlace(run.id, card, seat)
       return null
     }
+    this.#strayed.delete(key)
     const turn = this.#spentOf(String(seat.id)).length
     const last = this.#uncommitted.get(key)
     const turns = last?.turn === turn ? last.turns : last?.turn === turn - 1 ? last.turns + 1 : 1
     this.#uncommitted.set(key, { turn, turns })
     return `You have ${added.length} uncommitted file${added.length === 1 ? '' : 's'} from this card's work. Commit them with commit_work, then finish again.`
+  }
+
+  /** The files of this card's work that are not committed: dirty now, and not in `before`. Null when the checkout does not say. */
+  async #uncommittedOf(goal: string, card: number, seat: SeatRecord, before: readonly string[]): Promise<readonly string[] | null> {
+    try {
+      const head: { readonly dirtyPaths?: readonly string[] | null; readonly gonePaths?: readonly string[] | null } =
+        await this.#port.headOf(seat.checkout.cwd, seat.checkout.branch)
+      return head.dirtyPaths ? pathsAddedSince(head.dirtyPaths, before, head.gonePaths) : null
+    } catch (error) {
+      this.#port.log('a card’s checkout could not be read, so what it left uncommitted is not known', {
+        goal, card, error: error instanceof Error ? error.message : String(error),
+      })
+      return null
+    }
+  }
+
+  /** Keeps that a card was refused for its branch, for the end of the turn and for its finish. */
+  async #keepStrayed(id: string, card: number, strayed: Strayed, files: number): Promise<void> {
+    this.#strayed.add(`${this.#get(id).goal}#${card}`)
+    // That commits were thrown away is for the turn's end to say: said now, in place, nobody would hear of it.
+    if (strayed.gone) return
+    await this.#queue.within(id, async () => {
+      const run = this.#get(id)
+      if (!this.#continued(run)) await this.#put(withStrayed(run, card, strayed, files))
+    }).catch((error: unknown) => {
+      this.#port.log('the commits a card’s branch lacks could not be kept', { run: id, card, error: error instanceof Error ? error.message : String(error) })
+    })
   }
 
   /**
@@ -2649,28 +2729,95 @@ export class FlowExecutions {
        Seat may commit, sharing it, leaves changes this one cannot tell from
        its own, and committing them would put another card's work under this
        one's name. */
-    if (await this.#committerSharing(seat.checkout.cwd, goal, card)) {
-      return "Refused: another card is working in this checkout, so its changes can't be told apart from yours; nothing was committed. Ask the person to commit, or isolate the role."
+    const other = await this.#committerSharing(seat.checkout.cwd, goal, card)
+    if (other) {
+      return other === 'working'
+        ? "Refused: another card is working in this checkout, so its changes can't be told apart from yours; nothing was committed. Ask the person to commit, or isolate the role."
+        : "Refused: another card in this checkout stopped before it was finished, and the changes it left can't be told apart from yours; nothing was committed. Ask the person to commit, or to finish or stop that card's Team."
     }
     if (run.lead && !await this.#mayDispatch(run.id)) return 'Refused: Lead dispatch stopped.'
     if (!this.#port.commitWork) return 'Refused: this desk cannot commit for a Seat.'
     const made = await this.#port.commitWork(seat.checkout.cwd, before, message, seat)
-    if ('refused' in made) return made.refused
+    if ('refused' in made) {
+      if (made.strayed) await this.#keepStrayed(run.id, card, made.strayed, (await this.#uncommittedOf(goal, card, seat, before))?.length ?? 0)
+      return made.refused
+    }
+    this.#strayed.delete(`${goal}#${card}`)
+    await this.#backInPlace(run.id, card, seat)
     const resumed = this.#team.stateFor(goal).intents.find((one) => one.id === card)?.claim?.resumed
     const paths = made.paths.slice(0, 20).join(', ') + (made.paths.length > 20 ? `, … and ${made.paths.length - 20} more` : '')
     return `Committed ${made.paths.length} file${made.paths.length === 1 ? '' : 's'} as ${made.commit}.${resumed ? ` This card’s preserved work predates this claim. Committed paths: ${paths}.` : ''}`
+  }
+
+  /** A Run that stopped because this card's worktree was elsewhere goes on: its work is committed where it belongs. */
+  async #backInPlace(id: string, card: number, seat: SeatRecord): Promise<void> {
+    if (!stoppedStrayed(this.#get(id), card)) return
+    await this.#queue.within(id, async () => {
+      const now = this.#get(id)
+      if (this.#continued(now) || !stoppedStrayed(now, card)) return
+      await this.#put({ ...now, state: 'running', reason: null })
+      await this.#resumeOtherSeats(id, String(seat.id))
+    }).catch((error: unknown) => {
+      // The stop stands with words that are over: the turn this happened in is looked at once more when it ends.
+      this.#port.log('a Run could not go on after its card’s branch was put back', { run: id, card, error: error instanceof Error ? error.message : String(error) })
+    })
+  }
+
+  /** What is wrong with where this card's worktree is now, and how many files of its work are not committed. Null when it is right. */
+  async #strayedNow(id: string, card: number, seat: SeatRecord): Promise<{ readonly strayed: Strayed; readonly files: number } | null> {
+    const { goal, lacked, lackedNamed } = this.#get(id)
+    const strayed = await this.#port.strayed?.(seat, lacked?.[card], lackedNamed?.[card]) ?? null
+    if (!strayed) return null
+    const before = this.#team.dirtyPathsBefore(goal, card)
+    return { strayed, files: before ? (await this.#uncommittedOf(goal, card, seat, before))?.length ?? 0 : 0 }
+  }
+
+  /**
+   * A turn ended on a Run that stopped because of where this card's worktree was. That is looked at again: the Run goes on
+   * once it is right, or the card is finished all the same, and until then the stop says what is so now. Inside the Run's queue.
+   */
+  async #lookAtStrayedStop(id: string, card: number | null, seat: SeatRecord): Promise<void> {
+    const run = this.#get(id)
+    if (card === null || !stoppedStrayed(run, card) || this.#continued(run)) return
+    try {
+      const finished = done(this.#team.stateFor(run.goal).intents.find((one) => one.id === card))
+      const now = finished ? null : await this.#strayedNow(id, card, seat)
+      const left = this.#get(id)
+      // Commits thrown away hold the card until the stop has said so through a whole turn: this one may have begun before it did.
+      const told = !!now?.strayed.gone && !!left.reason?.startsWith(strayedStart(card, now.strayed.why))
+      if (now && !told) {
+        const next = withStrayed(left, card, now.strayed, now.files)
+        if (next.reason !== left.reason || next.lacked !== left.lacked || next.lackedNamed !== left.lackedNamed) await this.#put(next)
+        if (now.strayed.gone) this.#team.nudgeRoom(run.goal)
+        return
+      }
+      // A folder Git cannot read says nothing about its branch.
+      if (!finished && (await this.#port.headOf(seat.checkout.cwd, null)).at === null) return
+      const on = now ? withStrayed(this.#get(id), card, now.strayed, now.files, true) : this.#get(id)
+      await this.#put({ ...on, state: 'running', reason: null })
+      await this.#resumeOtherSeats(id, String(seat.id))
+      if (finished) await this.#advance(id)
+    } catch (error) {
+      // A Stop that waits for its turn ends the Run in its own words.
+      if (error instanceof StopPending) return
+      this.#port.log('a Run stopped for its card’s branch could not be looked at again', { run: id, card, error: error instanceof Error ? error.message : String(error) })
+    }
   }
 
   /**
    * Whether another open card, whose Seat may commit, works in the checkout
    * at `cwd` — any run's. Folders are compared by their real paths, the way
    * the host compares folders, so one checkout named through a link
-   * (`/tmp` and `/private/tmp`) is still one checkout.
+   * (`/tmp` and `/private/tmp`) is still one checkout. A stalled run's card
+   * counts once it was claimed, also when its agent has given it back or to
+   * the person: what it left is still there, for that card to go on with. Not when a newer run has taken the work over.
    */
-  async #committerSharing(cwd: string, goal: string, card: number): Promise<boolean> {
+  async #committerSharing(cwd: string, goal: string, card: number): Promise<'working' | 'stopped' | null> {
     const mine = await realPathOf(cwd)
+    let stopped = false
     for (const run of this.#runs.values()) {
-      if (run.state !== 'running' || run.document.format !== 'agents') continue
+      const stalled = run.state === 'stalled'
+      if ((run.state !== 'running' && !stalled) || run.document.format !== 'agents' || (stalled && this.#continued(run))) continue
       const intents = this.#team.stateFor(run.goal).intents
       for (const round of run.rounds) {
         const role = run.document.flow.roles.find((one) => one.id === round.role)
@@ -2681,13 +2828,15 @@ export class FlowExecutions {
           const binding = bindings[index]
           if (!binding || !mayCommit(binding.agent, binding.grant)) continue
           const intent = intents.find((one) => one.id === other)
-          if (!intent || done(intent)) continue
+          if (!intent || done(intent) || (stalled && !this.#team.everClaimed(run.goal, other))) continue
           const { seat } = this.#seatForCard(run, other)
-          if (seat && !seat.closed && (await realPathOf(seat.checkout.cwd)) === mine) return true
+          if (!seat || seat.closed || (await realPathOf(seat.checkout.cwd)) !== mine) continue
+          if (!stalled) return 'working'
+          stopped = true
         }
       }
     }
-    return false
+    return stopped ? 'stopped' : null
   }
 
   async #recordedReviewCheck(
@@ -2704,7 +2853,8 @@ export class FlowExecutions {
     if (!complete) return null
     const fact = records.findLast(({ fact, restored, round: n }) => !restored && n === round.n &&
       fact.kind === 'check' && !fact.advisory && fact.name === name && fact.run === check.run && fact.at === at)?.fact
-    if (fact?.kind !== 'check' || fact.counted === false) return null
+    // What lay beside the commit may be what made it pass, so the commit is asked again, alone.
+    if (fact?.kind !== 'check' || fact.counted === false || fact.dirty) return null
     const { exit, timedOut, tail } = fact
     const verdict = timedOut
       ? `${name} timed out`
@@ -2923,7 +3073,44 @@ export class FlowExecutions {
    * told there was nothing to pick (CI caught it on #1161).
    */
   personReviewBinding(runId: string, card: number): Promise<PersonReviewBinding | null> {
-    return this.#queue.within(runId, () => this.#personReviewBindingNow(runId, card))
+    return this.#queue.within(runId, async () => {
+      const binding = await this.#personReviewBindingNow(runId, card)
+      if (binding) await this.#noteMoved(runId, binding).catch((error: unknown) =>
+        this.#port.log('whether a reviewed branch has moved could not be kept', { run: runId, error: error instanceof Error ? error.message : String(error) }))
+      return binding
+    })
+  }
+
+  /**
+   * What the question's own rule says of an open person step, kept on its round so the Run can say it before anybody
+   * asks. Left as it was while an attempt cannot be read: uncommitted work says nothing either way.
+   */
+  async #noteMoved(runId: string, binding: PersonReviewBinding): Promise<void> {
+    if (!binding.reviewed || binding.subjects.length === 0 || (binding.unsettled?.length ?? 0) > 0) return
+    const facts = await this.#facts?.(binding.goal) ?? []
+    const moved = binding.subjects.flatMap((subject) => {
+      const gap = reviewGap(subject, binding.reviewed!, facts)
+      return gap ? [{ approved: gap.approved, at: subject.at }] : []
+    })[0]
+    const run = this.#get(runId)
+    const round = run.rounds.find((one) => one.n === binding.round)
+    if (!round || (moved?.approved === round.unreviewed?.approved && moved?.at === round.unreviewed?.at)) return
+    const { unreviewed: _was, ...rest } = round
+    await this.#put(this.#round(run, moved ? { ...rest, unreviewed: moved } : rest))
+  }
+
+  /**
+   * Looks again at a Goal's open person steps, because something may have moved the branch one of them waits to merge:
+   * the step has just opened, or a turn of the Team has ended. Only a Run with a writer of its own has such a branch.
+   */
+  async lookForMoved(goal: string): Promise<void> {
+    for (const run of [...this.#runs.values()]) {
+      if (run.goal !== goal || run.state !== 'running' || run.document.format !== 'agents') continue
+      const round = run.rounds.at(-1)
+      if (!round || round.state !== 'running' || !isPersonReviewStep(run.document.flow, round.role) ||
+        !run.rounds.some((one) => one.cards.some((card) => this.#writer(run, card)))) continue
+      for (const card of round.cards) await this.personReviewBinding(run.id, card)
+    }
   }
 
   /** Synchronous admission fence for the evidence store; it does not enter the run queue. */
@@ -3136,16 +3323,49 @@ export class FlowExecutions {
     const approval = binding.reviewed?.filter((record) => record.fact.kind === 'review' && record.fact.by !== PERSON_REVIEWER_ID &&
       binding.subjects.some((subject) => reviewGap(subject, [record], facts))).at(-1)
     const reviewed = approval ? run.rounds.find((one) => one.n === approval.round) : undefined
-    if (!reviewed) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
+    const approved = approval?.fact.kind === 'review' ? approval.fact.at : null
+    if (!reviewed || !approved) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
     const way = this.#wayTo(run, step)
     const first = way[0] && this.#thenOf(run, way[0])
     // A first step that names what the last pass read, such as its diff, has nothing current to name yet.
     const whole = first && !namesEvidence(first.title) && !namesEvidence(first.detail) && this.#keepsReview(run, way, reviewed.role)
-    const [repeat = reviewed, ...after] = whole ? way : [reviewed]
+    const repeat = whole ? way[0]! : reviewed
+    // Everything up to this person's step is one pass that they asked for, whichever step it starts at.
+    const all = whole ? way : this.#wayTo(run, step, true)
+    const after = all.slice(all.findIndex(round => round.role === repeat.role) + 1 || all.length)
     const then = this.#thenOf(run, repeat)
     if (!then) throw new Error('The step this review repeats can no longer be read.')
-    return { card, then, dependsOn: this.#dependenciesOf(run, repeat), evidence: repeat.evidence,
+    const opened = whole ? { then, evidence: repeat.evidence } : await this.#reviewAsItIsNow(run, reviewed, then, approved, facts)
+    return { card, ...opened, dependsOn: this.#dependenciesOf(run, repeat),
       ...(after.length ? { follow: after.map(round => round.role) } : {}) }
+  }
+
+  /**
+   * A reviewer asked again without the steps before it. A card that names what
+   * those read, such as the commit that was checked, takes the facts of the
+   * moved branch when there are any. Without them it says that the branch
+   * moved, and its own words go on naming the commit they were true of.
+   */
+  async #reviewAsItIsNow(run: StoredFlowExecution, reviewed: FlowRoundState, then: FlowThen, approved: string,
+    facts: readonly EvidenceView[]): Promise<Pick<ReviewAgain, 'then' | 'evidence'>> {
+    // The Flow's own words, not those of an earlier request, which name the approval before.
+    const own = run.rounds.findLast(round => round.role === reviewed.role && round.n <= reviewed.n && !round.cause.endsWith(`:${REVIEW_AGAIN_RULE}`)) ?? reviewed
+    const words = this.#thenOf(run, own) ?? then
+    if (!namesEvidence(words.title) && !namesEvidence(words.detail)) return { then: words, evidence: reviewed.evidence }
+    const said = [words.title, words.detail].filter(Boolean).join('\n\n')
+    const filled = (ids: readonly string[]): string | null => {
+      try { return renderEvidence(said, evidenceValues(facts.filter(view => ids.includes(view.record.id)).map(view => view.record))) }
+      catch { return null }
+    }
+    const cause = /^after:(\d+):(.+)$/.exec(own.cause)
+    const before = cause && run.rounds.find(round => round.n === Number(cause[1]))
+    const rule = before && policyOf(run).rules.find(one => one.id === cause[2] && one.on === before.role)
+    const now = rule ? await this.#guard(run, before, rule) : null
+    if (now?.state === 'matched' && filled(now.evidence) !== null) return { then: words, evidence: now.evidence }
+    return { evidence: reviewed.evidence, then: { ...words, title: 'Review the change as it is now', detail: [
+      `The branch has moved since ${approved.slice(0, 7)} was approved. Review the commit it is at now. A commit named below is an earlier one.`,
+      filled(own.evidence) ?? said.replace(/\{\{\s*evidence\.[^{}]*\}\}/g, '(no longer recorded)'),
+    ].join('\n\n') } }
   }
 
   /**
@@ -3176,18 +3396,19 @@ export class FlowExecutions {
   /**
    * The rounds that led to a person's step, first to last, as this Run went:
    * a saved Flow names its own checks and helpers. The way starts after the
-   * writer, or after another person's step when that came later. Where it went
-   * round in a circle it is read without the circle, and a step that such a
-   * request opened stands where the step before it stood.
+   * writer, or after another person's step when that came later, unless the
+   * people on it are asked for too. Where it went round in a circle it is read
+   * without the circle, and a step that such a request opened stands where the
+   * step before it stood.
    */
-  #wayTo(run: StoredFlowExecution, step: FlowRoundState): FlowRoundState[] {
+  #wayTo(run: StoredFlowExecution, step: FlowRoundState, people = false): FlowRoundState[] {
     const roles = policyOf(run).roles, way: FlowRoundState[] = []
     for (let at = step; ;) {
       const cause = /^after:(\d+):(.+)$/.exec(at.cause)
       const before = cause ? run.rounds.find(round => round.n === Number(cause[1]) && round.n < at.n) : undefined
       if (!before || before.cards.some(card => this.#writer(run, card))) return way
       if (cause![2] !== REVIEW_AGAIN_RULE) {
-        if (roles.find(role => role.id === before.role)?.kind === 'person') return way
+        if (!people && roles.find(role => role.id === before.role)?.kind === 'person') return way
         way.splice(0, way.findIndex(round => round.role === before.role) + 1, before)
       }
       at = before
@@ -3206,7 +3427,8 @@ export class FlowExecutions {
       !this.#writer(run, subject.card) || bindingsFor(run, writer.round.role).length !== 1) {
       throw new Error('The desk could not verify one approved change and a writer that can send its revision back to this reviewer.')
     }
-    const way = this.#wayTo(run, step).map(round => round.role)
+    // A person who stands between the writer and this step is asked again, as the Flow's own rules ask them.
+    const way = this.#wayTo(run, step, true).map(round => round.role)
     const follow = way.includes(reader.role) ? way : [reader.role]
     const route = [writer.round.role, ...follow]
     const rules = policyOf(run).rules
@@ -3221,7 +3443,7 @@ export class FlowExecutions {
     }
   }
 
-  /** A person authorizes one pass through its check, review and next decision. */
+  /** A person authorizes one pass through its checks and review to their next decision, whichever way the Flow takes there. */
   #personRequestOf(run: StoredFlowExecution, cause: string, role: string): number | undefined {
     const after = /^after:(\d+):(.+)$/.exec(cause)
     if (!after) return undefined
@@ -3233,8 +3455,14 @@ export class FlowExecutions {
     if (!origin || !request) return undefined
     const follow = request.follow ?? (request.revision ? [request.revision.reviewer] : [])
     const route = [request.then.role, ...follow, origin.role]
-    const index = route.indexOf(previous.role)
-    return index >= 0 && route[index + 1] === role ? origin.n : undefined
+    // The request ends where it was made. What follows that person's answer, and a new repair, are the Flow's own.
+    if (previous.role === origin.role) return undefined
+    if (policyOf(run).roles.some(one => one.id === role && one.kind === 'agent') && bindingsFor(run, role).some(writes)) return undefined
+    // The Flow may take another way than last time: a step further on, or one that was not on it. Such a step belongs to
+    // the request once, and so does the way back from it. Going round again is the Flow's own.
+    const next = route.indexOf(role)
+    if (next >= 0) return next > route.indexOf(previous.role) ? origin.n : undefined
+    return run.rounds.some(round => round.n > origin.n && round.personRequested === origin.n && round.role === role) ? undefined : origin.n
   }
 
   /** What opened a round: the seed, the rule its `after:` cause names, or an earlier "Review again". Null when none can be read. */
@@ -3887,6 +4115,8 @@ export class FlowExecutions {
       findings: startingFindings(policy),
       // Frozen with it: every Seat this run ever opens holds its ceiling, later and recovered rounds too.
       ...(request.requireHeld ? { requireHeld: true as const } : {}),
+      // What the dialog showed for a Seat nobody chose a model for: later rounds open on it too.
+      ...(request.starts ? { starts: structuredClone(request.starts) } : {}),
       ...(request.goal ? { reserving: { goal: request.goal.id, revision: request.goal.revision } } : {}),
       ...(request.target ? { target: request.target } : {}),
       ...(request.startedBy ? { startedBy: startedByOf(request.startedBy) } : {}),
@@ -4368,38 +4598,91 @@ export class FlowExecutions {
    * remain terminal, and uncertain effects are never replayed here.
    */
   restartLeadStopped(id: string, stopKey: string): Promise<FlowRoundState> {
-    return this.#queue.within(id, async () => {
-      let run = this.#get(id)
-      if (!/^second-look-[a-f0-9]{64}$/.test(stopKey) || !run.lead || !this.#lead?.prepareSecondLook || this.#continued(run))
-        throw new Error('lead-second-look-run-unavailable')
-      const cause = `cause:lead:${stopKey}`, existing = run.rounds.find(round => round.cause === cause)
-      if (existing && existing.state !== 'opening') return existing
-      const previous = existing ? run.rounds.find(round => round.n === existing.n - 1) : run.rounds.at(-1)
-      const role = previous && policyOf(run).roles.find(role => role.id === previous.role)
-      const cards = previous ? this.#team.stateFor(run.goal).intents.filter(card => previous.cards.includes(card.id)) : []
-      const workerStop = run.state === 'settled' && run.end?.kind === 'unrouted' && run.end.outcome === 'blocked' ||
-        run.state === 'stalled' && run.end?.kind === 'stalled' || run.state === 'stopped' && run.end?.kind === 'stopped' && run.end.by === 'desk'
-      if ((!existing && !workerStop) || !previous || role?.kind !== 'agent' || !cards.length || cards.length !== previous.cards.length ||
-        !cards.every(done) || run.operations.some(operation => operation.state === 'uncertain') || this.#stopRequests.has(id))
-        throw new Error('lead-second-look-run-unavailable')
-      // The guard validates current consent, the journaled stop claim, and the
-      // same contract binding, then admits this round with existing caps.
-      await this.#lead.prepareSecondLook(run, stopKey, existing?.n ?? run.rounds.length + 1)
-      const admission = await this.#leadGate(id)
-      if (!admission.ok) throw new Error(admission.reason)
-      // The claim and the metering took their time, and the person may have left. Once the round is written its work is
-      // under way and finishes, so one found open here is not asked about again.
-      if (!existing && await this.#lead.mayReopen?.(run) === false) throw new Error('lead-second-look-away')
-      if (this.#stopRequests.has(id)) throw new StopPending()
-      run = await this.#put({ ...this.#get(id), state: 'running', reason: null })
-      // Fresh metering after the state change covers this reopened execution.
-      // #openRound rechecks dispatch, records round accounting, then dispatches.
-      const restarted = await this.#openRound(run.id, { role: role.id, title: cards[0]!.title,
-        ...(cards[0]!.detail ? { detail: cards[0]!.detail! } : {}) },
-        { key: cause, evidence: previous.evidence }, [...new Set(cards.flatMap(card => card.dependsOn))])
-      if (restarted.state !== 'running' || this.#get(id).state !== 'running') throw new Error('lead-second-look-restart-refused')
-      return restarted
-    })
+    return this.#queue.within(id, () => this.#restartLeadStopped(id, stopKey))
+  }
+
+  async #restartLeadStopped(id: string, stopKey: string): Promise<FlowRoundState> {
+    let run = this.#get(id)
+    if (!/^second-look-[a-f0-9]{64}$/.test(stopKey) || !run.lead || !this.#lead?.prepareSecondLook || this.#continued(run))
+      throw new Error('lead-second-look-run-unavailable')
+    const cause = `cause:lead:${stopKey}`, existing = run.rounds.find(round => round.cause === cause)
+    if (existing && existing.state !== 'opening') return existing
+    if (this.#stopRequests.has(id)) throw new StopPending()
+    const previous = existing ? run.rounds.find(round => round.n === existing.n - 1) : run.rounds.at(-1)
+    const role = previous && policyOf(run).roles.find(role => role.id === previous.role)
+    const cards = previous ? this.#team.stateFor(run.goal).intents.filter(card => previous.cards.includes(card.id)) : []
+    const workerStop = run.state === 'settled' && run.end?.kind === 'unrouted' && run.end.outcome === 'blocked' ||
+      run.state === 'stalled' && run.end?.kind === 'stalled' || run.state === 'stopped' && run.end?.kind === 'stopped' && run.end.by === 'desk'
+    if ((!existing && !workerStop) || !previous || role?.kind !== 'agent' || !cards.length || cards.length !== previous.cards.length ||
+      !cards.every(done) || run.operations.some(operation => operation.state === 'uncertain'))
+      throw new Error('lead-second-look-run-unavailable')
+    // The guard validates current consent, the journaled stop claim, and the
+    // same contract binding, then admits this round with existing caps.
+    await this.#lead.prepareSecondLook(run, stopKey, existing?.n ?? run.rounds.length + 1)
+    const admission = await this.#leadGate(id)
+    if (!admission.ok) throw new Error(admission.reason)
+    // The claim and the metering took their time, and the person may have left. Once the round is written its work is
+    // under way and finishes, so one found open here is not asked about again.
+    if (!existing && await this.#lead.mayReopen?.(run) === false) throw new Error('lead-second-look-away')
+    if (this.#stopRequests.has(id)) throw new StopPending()
+    run = await this.#put({ ...this.#get(id), state: 'running', reason: null })
+    // Fresh metering after the state change covers this reopened execution.
+    // #openRound rechecks dispatch, records round accounting, then dispatches.
+    const restarted = await this.#openRound(run.id, { role: role.id, title: cards[0]!.title,
+      ...(cards[0]!.detail ? { detail: cards[0]!.detail! } : {}) },
+      { key: cause, evidence: previous.evidence }, [...new Set(cards.flatMap(card => card.dependsOn))])
+    if (restarted.state !== 'running' || this.#get(id).state !== 'running') throw new Error('lead-second-look-restart-refused')
+    return restarted
+  }
+
+  /**
+   * A second look saved as opening before the desk stopped: the same admission finishes the same round, which is
+   * claimed and charged already. While the Lead's record is not back it is left as it is, for `resume('lead')`.
+   */
+  async #recoverSecondLook(id: string, stopKey: string): Promise<void> {
+    if (!(await this.#leadGate(id)).ok) return
+    try {
+      await this.#restartLeadStopped(id, stopKey)
+    } catch (error) {
+      // A Stop ends the run itself, and a write that failed is tried again at the next notice.
+      if (error instanceof StopPending || error instanceof JournalWriteError) return
+      await this.#stallLead(id, WHILE_OPENING, error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  /** A Stop accepted meanwhile ends the run in its own words, so nothing else is recorded ahead of it. */
+  async #stallLead(id: string, when: string, reason: string): Promise<void> {
+    if (this.#stopRequests.has(id)) return
+    this.#port.log('a Lead’s run could not go on after the restart', { run: id, reason })
+    await this.#stall(id, LEAD_REFUSED(when, reason))
+  }
+
+  /**
+   * The Lead's record is back and its gate still refuses this run. Nothing asks for the run again, so one with nobody
+   * at work stops and says so, rather than reading as running for good. A run with a repair in it waits: its owner
+   * releases it once the person resumes the Lead.
+   */
+  async #refusedAfterRestart(id: string): Promise<void> {
+    const run = this.#get(id), last = run.rounds.at(-1)
+    if (run.state !== 'running' || !last || run.rounds.some(repairs)) return
+    const gate = await this.#leadGate(id)
+    // Not a refusal of this run: the Lead was turned off, or the desk is closing.
+    if (gate.ok || gate.reason === 'lead-unavailable' || gate.reason === 'lead-host-shutdown') return
+    if (last.state === 'opening') return this.#stallLead(id, WHILE_OPENING, gate.reason)
+    const open = this.#team.stateFor(run.goal).intents.filter((card) => last.cards.includes(card.id) && !done(card))
+    if (open.length === 0) {
+      // A wait for evidence, or for a check, already says what it waits for.
+      if (last.state !== 'waiting-evidence' && run.reason === null) await this.#stallLead(id, 'between two steps', gate.reason)
+      return
+    }
+    // A person's card is theirs to answer, and a check says its own interruption.
+    if (policyOf(run).roles.find((role) => role.id === last.role)?.kind !== 'agent') return
+    for (const { seat: held } of this.#openCardSeatings(id)) {
+      const seat = held ? this.#port.seatOf(held) : null
+      if (seat && !seat.closed && (this.#port.busy?.(seat) || this.#orderOut(seat) ||
+        await this.#port.carryOnHolds?.(seat.session.runtime, seat.session.sessionId))) return
+    }
+    await this.#stallLead(id, `while card #${open[0]!.id} was being worked on`, gate.reason)
   }
 
   /** A new head cannot inherit a question or leave a running job without its owning round. */
@@ -4742,6 +5025,8 @@ export class FlowExecutions {
     round = { ...run.rounds.find((one) => one.n === round.n)!, state: 'running' }
     await this.#put(this.#operation(this.#round(run, round), `round:${round.n}`, { kind: 'round', state: 'finished', card: null, seat: null }))
     if (role.kind === 'job' || role.kind === 'consent') await this.#dispatchHost(id, round, role)
+    // Queued behind this step, never awaited inside it: the branch may have moved while the steps before ran.
+    if (role.kind === 'person') void this.lookForMoved(run.goal).catch(() => undefined)
     this.#team.nudgeRoom(run.goal)
     return round
   }
@@ -5296,6 +5581,7 @@ export class FlowExecutions {
           ...(base !== null ? { base, ...(!isolate && binding.grant === 'read' ? { reading: true as const } : {}) } : {}),
           // The run's own frozen policy, read from its record every time — never the request that started it.
           ...(run.requireHeld === true ? { requireHeld: true as const } : {}),
+          ...(run.starts ? { starts: run.starts } : {}),
           ...(run.attended === false ? { unattended: true as const } : {}),
         })
       } catch (error) {
@@ -5956,8 +6242,11 @@ export class FlowExecutions {
       }
       if (last.cause.startsWith('cause:intake:') && run.intake?.again) return reopen(run.intake.again, [])
       if (last.cause === 'seed' || !previous) return reopen(policyOf(run).seed, [])
-      // No rule opened the Lead's repair, its second look or a round for an outside cause. Whoever asked for one opens
-      // it, and a held one is left opening on purpose.
+      // Nobody asks for a second look twice, so one half opened is finished here.
+      const secondLook = secondLookKeyOf(last)
+      if (secondLook !== null) return this.#recoverSecondLook(id, secondLook)
+      // No rule opened the Lead's repair or a round for an outside cause. Whoever asked for one opens it, and a held one
+      // is left opening on purpose.
       if (!last.cause.startsWith(`after:${previous.n}:`)) return
       const kept = this.#team.stateFor(run.goal).intents.find((one) => one.dispatch?.startsWith(`${id}:${last.n}:`))
       /* A person who was already asked keeps the question, whatever the project has checked out by now: the rule fired
@@ -6326,17 +6615,19 @@ export class FlowExecutions {
     // The conversation's history can leave memory before this work reaches the Run's queue.
     this.#orderOut(found.seat)
     const cutOff = this.#port.turnCutOff?.(found.seat) ? this.#port.lastTurn?.(found.seat) : null
-    await this.#queue.within(found.run, () => this.#reArm(found.run, found.operation, 'turn-ended',
-      cutOff && cutOff !== order?.turn ? { at: 'other' } : {}))
+    await this.#queue.within(found.run, async () => {
+      await this.#lookAtStrayedStop(found.run, found.operation.card, found.seat)
+      await this.#reArm(found.run, found.operation, 'turn-ended', cutOff && cutOff !== order?.turn ? { at: 'other' } : {})
+    })
     return true
   }
 
-  /** Find the Run whose Seat this is. Order observations can outlive a question's stall. */
-  #seated(runtime: string, sessionId: string, observeQuestionStall = false): { readonly run: string; readonly operation: FlowOperation; readonly seat: SeatRecord } | null {
+  /** Find the Run whose Seat this is. Order observations can outlive a question's stall, and a stop for a card's branch is looked at again. */
+  #seated(runtime: string, sessionId: string, observeStall = false): { readonly run: string; readonly operation: FlowOperation; readonly seat: SeatRecord } | null {
     for (const run of this.#runs.values()) {
       if (run.state !== 'running') {
-        if (!observeQuestionStall || run.state !== 'stalled' || this.#continued(run)) continue
-        if (!run.keptAnswer && !run.rounds.some(round => round.cards.some(card => run.reason === questionStall(card, QUESTION_STOP)))) continue
+        if (!observeStall || run.state !== 'stalled' || this.#continued(run)) continue
+        if (!run.keptAnswer && !run.rounds.some(round => round.cards.some(card => run.reason === questionStall(card, QUESTION_STOP) || stoppedStrayed(run, card)))) continue
       }
       for (const operation of run.operations) {
         const seat = operation.kind === 'seat' && operation.seat ? this.#port.seatOf(operation.seat) : null
@@ -6365,6 +6656,7 @@ export class FlowExecutions {
     const lost = this.#orders.get(key)
     const outstanding = this.#orderOut(found.seat)
     await this.#queue.within(found.run, async () => {
+      if (cutOff) await this.#lookAtStrayedStop(found.run, found.operation.card, found.seat)
       const turn = lost?.turn
       // The order that went with the program answers for nothing any more, unless a newer one was sent meanwhile.
       if (outstanding && this.#orders.get(key) === lost && (turn !== undefined || !this.#port.busy?.(found.seat))) {
@@ -6890,6 +7182,17 @@ export class FlowExecutions {
       if (refused !== null) await this.#stall(id, `Card #${card.id} could not be handed to its Seat${restarted}: ${refused}`)
       return
     }
+    /* Refused for its branch in the turn that ended, and still on it: only a person can put that right now. The card
+       waits for them, held or handed to them, rather than going back to a Seat that is refused again. */
+    const away = ended && this.#strayed.delete(`${run.goal}#${card.id}`) ? await this.#strayedNow(id, card.id, seat).catch(() => null) : null
+    if (away) {
+      const { strayed, files } = away
+      await this.#put(withStrayed(this.#get(id), card.id, strayed, files))
+      await this.#stall(id, strayedStall(card.id, strayed, files))
+      // A new stop, which the person hears of.
+      if (strayed.gone && stoppedStrayed(this.#get(id), card.id)) await this.#put(withStrayed(this.#get(id), card.id, strayed, files, true))
+      return
+    }
     if (blockedByCaller(card, seat.session) && card.blockedByAgent?.forPerson) {
       /* The Seat said only a person can unblock its card (owner, 12-12):
          handing it back would only have it block again while the person
@@ -7302,11 +7605,14 @@ export class FlowExecutions {
    * budget: a quit is not a Seat that stopped early. A Seat that cannot be
    * reopened stalls the run with the reason.
    */
-  async resume(which: 'all' | 'person' | 'triggered' = 'all'): Promise<void> {
+  async resume(which: 'all' | 'person' | 'triggered' | 'lead' = 'all'): Promise<void> {
     for (const run of [...this.#runs.values()]) {
       if (run.state !== 'running') continue
+      // Before the Lead's record is back its gate refuses everything, so each run of its is taken up again after. What
+      // went out already is not sent again: its Seat is in a turn, or its order is still to begin.
+      if (which === 'lead' && (!run.lead || run.rounds.some((round) => round.state === 'opening' && repairs(round)))) continue
       // A trigger's run waits for its budget's fresh read and its firing's release; anyone else's does not wait on either.
-      if (which !== 'all' && (which === 'triggered') !== Boolean(run.intake)) continue
+      if (which !== 'all' && which !== 'lead' && (which === 'triggered') !== Boolean(run.intake)) continue
       await this.#queue.within(run.id, async () => {
         if (this.#get(run.id).state !== 'running' || this.#continued(this.#get(run.id))) return
         await this.#reconcileReplacements(run.id)
@@ -7330,6 +7636,7 @@ export class FlowExecutions {
         const handed = (card: number | null): boolean => this.#get(run.id).operations
           .some((one) => one.kind === 'turn' && one.card === card && turns.get(one.key) !== one.state)
         for (const operation of seated) if (!handed(operation.card)) await this.#reArm(run.id, operation, 'relaunched')
+        if (which === 'lead') await this.#refusedAfterRestart(run.id)
       }).catch((error: unknown) => {
         this.#port.log('a flow run could not resume', { run: run.id, error: error instanceof Error ? error.message : String(error) })
       })

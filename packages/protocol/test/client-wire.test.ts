@@ -89,6 +89,8 @@ test('an agent’s settings are named values, and changing them is not a read or
     assert.throws(() => request('client/agent/set', params), ValidationError, JSON.stringify(params).slice(0, 80))
   }
   assert.throws(() => request('client/agent', {}), ValidationError)
+  assert.doesNotThrow(() => request('client/agent', { runtime: 'fake', cwd: '/work' }))
+  for (const cwd of ['', 3, 'x'.repeat(4097)]) assert.throws(() => request('client/agent', { runtime: 'fake', cwd }), ValidationError)
   assert.deepEqual(['client/plugins', 'client/plugin', 'client/plugin/use', 'client/plugin/set', 'client/plugin/install'].map(method => clientTierFor(method)), ['read', 'read', 'run', 'settings', 'settings'])
   assert.doesNotThrow(() => request('client/plugin/use', { plugin: 'files', tool: 'read_file', arguments: { path: 'a', deep: { list: [1, null] } }, project: '/work' }))
   for (const params of [{ plugin: 'files', tool: 'read_file' }, { plugin: 'files', tool: '', arguments: {} }, { plugin: 'files', tool: 'a', arguments: [] }, { plugin: 'files', tool: 'a', arguments: 'x' }]) {

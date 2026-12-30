@@ -14,7 +14,11 @@ const mutations = new Map<string, Promise<void>>()
  */
 export const withGitMutation = async <T>(root: string, operation: () => Promise<T>): Promise<T> => {
   const { stdout } = await run('git', ['-C', root, ...HARDENED_GIT_CONFIG, 'rev-parse', '--absolute-git-dir'], { timeout: 20_000 })
-  const key = await realpath(stdout.replace(/\r?\n$/, ''))
+  return withGitMutationAt(await realpath(stdout.replace(/\r?\n$/, '')), operation)
+}
+
+/** The same queue for a checkout whose resolved Git folder is known, which starts no Git to find it. */
+export const withGitMutationAt = async <T>(key: string, operation: () => Promise<T>): Promise<T> => {
   const previous = mutations.get(key)
   let release!: () => void
   const current = new Promise<void>(resolve => { release = resolve })

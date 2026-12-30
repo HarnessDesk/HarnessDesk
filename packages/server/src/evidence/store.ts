@@ -188,6 +188,12 @@ export class EvidenceStore {
     return join(this.#dir, `${basename(project) || 'root'}-${hash}`)
   }
 
+  /** Where every project's records are kept. */
+  get directory(): string { return this.#dir }
+
+  /** One of a project's files, by its path. */
+  pathOf(project: string, file: StoreFile): string { return join(this.folderOf(project), FILE_OF[file]) }
+
   /** Appends lines to one of a project's files, after every write queued before them. Resolves once they are synced. */
   append(project: string, file: StoreFile, lines: readonly StoredLine[]): Promise<void> {
     return this.#enqueue(project, lines, () => this.#write(project, file, lines))
@@ -232,8 +238,11 @@ export class EvidenceStore {
     return this.#readNow(project, file)
   }
 
-  /** Every project this store holds records for, as each folder names it. */
-  async projects(): Promise<string[]> {
+  /**
+   * Every project this store holds records for, as each folder names it. `unnamed` hears of a folder that has a name
+   * file which cannot be read or is damaged (no error then), by its project's own folder name.
+   */
+  async projects(unnamed: (label: string, error: unknown) => void = () => {}): Promise<string[]> {
     let names: string[]
     try {
       names = await readdir(this.#dir)
@@ -248,8 +257,9 @@ export class EvidenceStore {
         if (typeof said.root === 'string' && said.root !== '' && this.folderOf(said.root) === join(this.#dir, name)) {
           out.push(said.root)
         }
-      } catch {
+      } catch (error) {
         // A folder that does not say which project it is, or says one whose hash is not its name, is not read.
+        if (!NOTHING_YET.has(errnoOf(error))) unnamed(name.replace(/-[0-9a-f]{10}$/, ''), errnoOf(error) ? error : undefined)
       }
     }
     return out
@@ -342,7 +352,7 @@ export class EvidenceStore {
   async #readNow(project: string, file: StoreFile): Promise<StoreRead> {
     let raw: string
     try {
-      raw = await readFile(join(this.folderOf(project), FILE_OF[file]), 'utf8')
+      raw = await readFile(this.pathOf(project, file), 'utf8')
     } catch (error) {
       if (NOTHING_YET.has(errnoOf(error))) return { lines: [], skipped: 0, unreadableCards: [], unscopedSkipped: 0 }
       throw error

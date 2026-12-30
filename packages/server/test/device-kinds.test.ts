@@ -18,6 +18,7 @@ import { Host, StateStore } from '../src/index.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds } from '../src/linked-devices.js'
 import { Logger } from '../src/log.js'
 import { ASSISTANT_NEEDS_ACCOUNT, ASSISTANT_NOT_YET, BROWSER_NEEDS_ACCOUNT, BROWSER_NOT_YET, PHONE_POLICY, phoneLinkOff, startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount, type RunningPhoneLink } from '../src/phone-link.js'
+import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
@@ -163,6 +164,8 @@ afterEach(async () => {
 const COMMIT = 'b4c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9'
 /** A Team's run page as a phone is sent it, every field filled, with fields a later change might add. */
 const RUN_PAGE = {
+  why: 'The Seat could not be opened: Private Client is signed out.', canStop: true, canRunAgain: true, round: { now: 1, of: 3, laterField: 'later-value' },
+  again: { project: 'acme-app', flow: 'plan-and-build', task: 'Fix the banner', laterField: 'later-value' },
   run: 'flow-run-1', team: 'goal-1', flow: { name: 'Build and review', laterField: 'later-value' }, startedBy: 'phone', startedByName: 'Jane’s phone', startedAt: 1_798_000_000_000, endedAt: 1_798_000_600_000,
   state: 'needs-you', reason: 'later-value', stoppedBy: 'assistant', stoppedByName: 'later-value', laterField: 'later-value',
   needs: [
@@ -170,7 +173,7 @@ const RUN_PAGE = {
     { kind: 'desk', title: 'Merge the change', detail: 'later-value' },
   ],
   steps: [
-    { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'later-value', agent: 'Builder', model: 'later-value · fixture-model', runs: 'fixture-model', brand: 'codex', laterField: 'later-value' }, laterField: 'later-value' },
+    { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', session: 'agent-a:s1', title: 'later-value', outcome: 'committed', agent: { name: 'later-value', agent: 'Builder', model: 'later-value · fixture-model', runs: 'fixture-model', brand: 'codex', laterField: 'later-value' }, laterField: 'later-value' },
     { n: 2, at: 1, role: 'verify', kind: 'check', state: 'running' },
   ],
   plan: {
@@ -221,6 +224,7 @@ const start = async (over: { readonly host?: Host; readonly soon?: boolean } = {
     attachPhoneLink: (attached: PhoneLinkControl) => { control = attached; return over.host!.attachPhoneLink(attached) },
     assistantProjects: () => over.host!.assistantProjects(),
     accountNames: () => over.host!.accountNames(),
+    earlierAnswer: (...asked: Parameters<Host['earlierAnswer']>) => over.host!.earlierAnswer(...asked),
   } : {
     call: async (method: string, params: unknown) => {
       calls.push(method)
@@ -425,6 +429,9 @@ test('a browser let in under older words is held to four calls and one topic, wh
   const page = (await sim.request('workspace/team/run/read', { id: 'goal-1' })).result
   assert.deepEqual(page, RUN_PAGE_FOR_A_BROWSER)
   for (const kept of ['startedByName', 'Jane’s phone', 'stoppedByName', 'Jane’s helper', 'agent-a:s1', 'approval-7', 'laterField', 'later-value']) assert.ok(!JSON.stringify(page).includes(kept), kept)
+  // What may be done to the Run is read for the browser the link proved, never for the one a request names.
+  await sim.request('workspace/team/run/read', { id: 'goal-1', phone: 'someone-else' })
+  assert.deepEqual(sent.filter(one => one.method === 'workspace/team/run/read').map(one => (one.params as { phone?: string }).phone), [sim.id, sim.id])
   sim.close()
 })
 
@@ -582,6 +589,42 @@ test('a switch turned on or off reaches the open page and the next call', async 
   assert.equal((await sim.request('workspace/session/start', start)).error.code, 'tierNotGranted')
   assert.deepEqual((await sim.next(m => m.t === 'evt' && m.topic === 'workspace')).data.may, { start: false, answer: false })
   sim.close()
+})
+
+test('a reply that was taken is told of again when the browser asks after Start work went off, and goes to the agent once', async t => {
+  const work = tempDir('hd-late-answer-project-')
+  const host = new Host({ logger: silent, state: new StateStore(join(tempDir('hd-late-answer-state-'), 'state.json')), builtinAgents: tempDir('hd-late-answer-builtins-'), catalogRefreshMs: 0 })
+  const runtime = new FakeRuntime(), given: string[] = []
+  // Each message ends its turn at once, so a second one would go out too and not wait.
+  runtime.onSend = (session, text) => { given.push(text); session.finish('Done.') }
+  host.register(runtime)
+  await host.start()
+  t.after(() => host.dispose())
+  await host.call('workspace/open', { path: work })
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+  const id = `${runtime.info.id}:${session.id}`
+  const desk = await online({ host })
+  const { sim } = await pairBrowser(desk)
+  // A browser that may also answer writes to any conversation; its Answer stays on, and Start work alone goes off.
+  await desk.turnTier(sim.id, 'run', true)
+  await desk.turnTier(sim.id, 'answer', true)
+  const reply = { id, text: 'Tests first', key: KEY }
+  const taken = await sim.request('workspace/session/send', reply)
+  assert.ok(taken.result && !taken.result.code, JSON.stringify(taken))
+  assert.deepEqual(given, ['Tests first'])
+  await desk.turnTier(sim.id, 'run', false)
+  assert.deepEqual((await sim.request('workspace/session/send', reply)).result, taken.result)
+  const refused = { code: 'tierNotGranted', message: 'This device was not allowed to do that.' }
+  assert.deepEqual((await sim.request('workspace/session/send', { ...reply, key: KEY.replace(/4$/, '5') })).error, refused)
+  assert.deepEqual((await sim.request('workspace/session/steer', reply)).error, refused)
+  // An assistant is told nothing by this way, and another browser nothing of this one's.
+  const second = await pairBrowser(desk, 'Another browser')
+  assert.deepEqual((await second.sim.request('workspace/session/send', reply)).error, refused)
+  // What it asked before it was removed is not told to it once it is let in again.
+  assert.deepEqual(await host.earlierAnswer(sim.id, 0, 'workspace/session/send', reply), { answer: taken.result })
+  assert.equal(await host.earlierAnswer(sim.id, Date.now() + 1, 'workspace/session/send', reply), null)
+  assert.deepEqual(given, ['Tests first'], 'the agent was given it once')
+  sim.close(); second.sim.close()
 })
 
 test('a paired browser receives the writer refusal and can ask for a copy under Start work', async () => {
@@ -746,6 +789,8 @@ test('a refusal that names an account by the name typed for it reaches a browser
   assert.equal((await sim.request('workspace/session/start', start)).result.problem, 'Agent A 2 has no models available. Sign in to Agent A 2 on the computer.')
   answers['workspace/team/preview'] = { key: KEY, problem: 'No agent on this computer can take the review seat now. Private Client is signed out; Private is not.', code: 'agentUnavailable' }
   assert.equal((await sim.request('workspace/team/preview', preview)).result.problem, 'No agent on this computer can take the review seat now. Agent A 2 is signed out; Agent B 2 is not.')
+  answers['workspace/agent/models'] = { id: 'agent-a', name: 'Private Client', agent: 'Agent A 2', models: [], unavailable: 'Private Client has no models available.' }
+  assert.deepEqual((await sim.request('workspace/agent/models', { agent: 'agent-a' })).result, { id: 'agent-a', name: 'Agent A 2', models: [], unavailable: 'Agent A 2 has no models available.' })
   // A sentence that was thrown, one cut to fit, and words that only look like the name.
   for (const [thrown, said] of [
     ['Reopen this conversation at the desk to continue with "Private Client".', 'Reopen this conversation at the desk to continue with "Agent A 2".'],
@@ -846,18 +891,27 @@ test('a browser’s snapshot names agents and allowances, and no account, no mon
 })
 
 test('what a Run waits for says where it is answered, and what only the computer answers does not', () => {
-  const made = browserDeskResult('workspace/team/run/read', RUN_PAGE, ['read']) as { needs: unknown[] }
-  assert.deepEqual(made, { ...RUN_PAGE_FOR_A_BROWSER, needs: [{ ...RUN_PAGE_FOR_A_BROWSER.needs[0], session: 'agent-a:s1', request: 'approval-7' }, RUN_PAGE_FOR_A_BROWSER.needs[1]] })
+  const made = browserDeskResult('workspace/team/run/read', RUN_PAGE, ['read'], [{ typed: 'Private Client', agent: 'Agent A 2' }]) as { needs: unknown[] }
+  assert.deepEqual(made, { ...RUN_PAGE_FOR_A_BROWSER,
+    // What only a browser that reads conversations is told: why it stands, what may be done, and each step's own one.
+    why: 'The Seat could not be opened: Agent A 2 is signed out.', canStop: true, round: { now: 1, of: 3 },
+    canRunAgain: true, again: { project: 'acme-app', flow: 'plan-and-build', task: 'Fix the banner' },
+    steps: [{ ...RUN_PAGE_FOR_A_BROWSER.steps[0], session: 'agent-a:s1' }, RUN_PAGE_FOR_A_BROWSER.steps[1]],
+    needs: [{ ...RUN_PAGE_FOR_A_BROWSER.needs[0], session: 'agent-a:s1', request: 'approval-7' }, RUN_PAGE_FOR_A_BROWSER.needs[1]] })
 })
 
-test('a browser that can read conversations receives only the Team ask’s display fields', () => {
+test('a browser receives Team ask addresses in reads and events only with Answer enabled', () => {
   const snapshot = snapshotOf(), team = snapshot.items[0]!
   const ask = { member: 'Writer', title: 'Run a command', detail: 'cat ~/notes.txt' }
-  const from = { ...snapshot, items: [{ ...team, phase: 'needsYou', team: { ...team.team, ask: { ...ask, request: 'private-ref' } } }] }
-  const reply = browserDeskResult('workspace/read', from, ['read']) as { items: { team: { ask?: unknown } }[] }
-  assert.deepEqual(reply.items[0]!.team.ask, ask)
+  const address = { session: 'agent-a:s1', request: 'approval-7' }
+  const from = { ...snapshot, items: [{ ...team, phase: 'needsYou', team: { ...team.team, ask: { ...ask, ...address, laterField: 'later-value' } } }] }
   const browser: Device = { id: 'browser', kind: 'browser', agreed: 2, name: 'Browser', tiers: ['read'], pub: 'p', pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null }
-  assert.deepEqual(browserSurface(browser).event?.('workspace', from, browser), reply)
+  for (const answer of [false, true]) {
+    const device: Device = { ...browser, tiers: answer ? ['read', 'answer'] : ['read'] }
+    const reply = browserDeskResult('workspace/read', from, device.tiers) as { items: { team: { ask?: unknown } }[] }
+    assert.deepEqual(reply.items[0]!.team.ask, answer ? { ...ask, ...address } : ask)
+    assert.deepEqual(browserSurface(device).event?.('workspace', from, device), reply)
+  }
   assert.equal('ask' in browserWorkSnapshot(from).items[0]!.team!, false)
 })
 

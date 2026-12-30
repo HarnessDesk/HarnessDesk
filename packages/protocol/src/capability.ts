@@ -141,6 +141,8 @@ export interface ContextChip {
   readonly icon?: ContextChipIcon
   /** The provider can list references through `context/suggest`. */
   readonly suggests?: boolean
+  /** Offer this chip only in a conversation that belongs to a Team. */
+  readonly requiresTeam?: boolean
 }
 
 export interface ContextSuggestion {

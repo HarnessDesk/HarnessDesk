@@ -216,7 +216,14 @@ export interface QueuedMessage {
    * usual. A timed message holds only itself; untimed ones behind it go past.
    */
   readonly sendAt?: number
+  /** Why it waits for the person: the agent refused the message it was behind. Null once the person has let it go. */
+  readonly held?: string | null
+  /** How often what it says, carries or waits for was changed since it was written; absent, never. Set by the host. */
+  readonly rev?: number
 }
+
+/** A waiting message with something of it changed: another revision, so a press on the one shown before is not for it. */
+export const revisedQueued = (message: QueuedMessage): QueuedMessage => ({ ...message, rev: (message.rev ?? 0) + 1 })
 
 /** How far ahead a message can be timed: a week. */
 export const SEND_LATER_MAX_MS = 7 * 24 * 60 * 60_000
@@ -251,6 +258,15 @@ export interface SessionQueue {
   readonly reason?: string | null
   /** A queued Lead message left without a receipt. This pause can outlast the last waiting reply. */
   readonly unconfirmedSend?: true
+  /** Paused only by its replies' own holds (`queueAt`): read from them each time, never kept. */
+  readonly byReplies?: true
+}
+
+/** The queue as it stands at `now`: also paused, with the agent's reason, while every reply that is due is held. */
+export const queueAt = (queue: SessionQueue, now: number): SessionQueue => {
+  if (queue.status === 'paused' || !queue.messages.some(message => message.held)) return queue
+  const due = queue.messages.filter(message => isDueQueued(message, now))
+  return due[0]?.held && due.every(message => message.held) ? { ...queue, status: 'paused', reason: due[0].held, byReplies: true } : queue
 }
 
 /** An empty queue — what every session starts with, and returns to. */
@@ -298,6 +314,11 @@ export type SessionStatus =
        * an ACP agent's delegation list); absent means none is known to run.
        */
       readonly subagentsRunning?: boolean
+      /**
+       * It is being opened again after its folder was replaced, and its agent has not ended the session from before:
+       * until it has, a message waits, since what that session was told to allow must not carry on. Absent otherwise.
+       */
+      readonly endingEarlier?: boolean
     }
   | { readonly type: 'active' }
   | { readonly type: 'error'; readonly message?: string }
@@ -559,9 +580,9 @@ export interface Turn {
   readonly status: TurnStatus
   readonly error?: TurnError | null
   /**
-   * Steps a stop cut: still pending when replay was cut off (their failed
-   * status synthesized), or failed only because the person pressed Stop.
-   * Read as stopped, never as failures.
+   * Steps that were running when Stop was pressed or replay was cut off.
+   * A final result can still show that a step finished successfully.
+   * Use `stepWasStopped` to read the outcome.
    */
   readonly interruptedItems?: readonly string[]
   /** Of those, the commands that never started: they were still waiting for approval when the app quit. */
@@ -598,19 +619,26 @@ export interface Session {
   readonly cwd: string
   /** Physical working directory the host captured when this conversation was created. */
   readonly folderBinding?: WorkspaceFolderBinding | null
+  /** As `SessionSummary.folderSince`. */
+  readonly folderSince?: number
   readonly status: SessionStatus
   readonly createdAt: number
   readonly updatedAt: number
   readonly settings?: SessionSettings
   /** The runtime's controls for this session, with their current values. */
   readonly options?: readonly ConfigOption[]
+  /**
+   * What the conversation was last set to, in the words the person saw, laid on by the host while the runtime has not
+   * said its `options`. What the desk kept, not what the agent is on: once there are options, they are the word.
+   */
+  readonly lastOn?: { readonly model?: string; readonly effort?: string; readonly permission?: string }
   /** Whether this conversation's memory is on, for runtimes that have one. */
   readonly memory?: boolean
   readonly git?: GitInfo | null
   readonly usage?: SessionUsage | null
   readonly goal?: SessionGoal | null
   readonly turns: readonly Turn[]
-  /** Explanation when a retained worktree branch no longer exists. */
+  /** Why the conversation is not in its own worktree, in a sentence for the person. */
   readonly worktreeWarning?: string
   /** Served from the desk because the agent’s own record is unavailable. */
   readonly deskCopy?: boolean
@@ -628,6 +656,7 @@ export interface Session {
   readonly partialHistory?: boolean
   /** Set when this session was forked from another. */
   readonly forkedFrom?: SessionId | null
+  /** Filled in by the host from its index as a conversation goes out, true or false; absent where the index does not know. */
   readonly archived?: boolean
 }
 
@@ -636,10 +665,32 @@ export interface SessionWorktree {
   readonly path: string
   readonly branch: string | null
   readonly state: 'present' | 'removed' | 'kept'
+  /**
+   * Its folder is gone and so is the branch it was on, so there is nothing to
+   * make it from again. Absent while that has not been looked at, and from a
+   * host that does not say.
+   */
+  readonly branchGone?: true
+  /** Known to hold nothing more to merge: committed, and in the branch it was made from. Absent also while that is not known. */
+  readonly done?: true
+  /** The conversation it was made for, when that is another one: this one came to it later. */
+  readonly madeFor?: WorktreeChat
+}
+
+/** Whose a worktree is, in what names it: a worktree's own folder and branch may be named by an id. */
+export interface WorktreeChat {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly title: string | null
+  readonly preview: string | null
+  /** When it started; once it was deleted, when it was last used, or null where not even that is left. */
+  readonly createdAt: number | null
 }
 
 /** The lightweight row shown in the sidebar; never carries a transcript. */
 export interface SessionSummary {
+  /** Recorded Team ownership when the index is asked to include Team seats. */
+  readonly teamId?: string
   readonly simulator?: { readonly managed: boolean; readonly name: string; readonly udid: string; readonly count: number }
   readonly fromPhone?: true
   /** Host-owned routing for a chat that has switched agents. */
@@ -657,6 +708,8 @@ export interface SessionSummary {
   readonly cwd: string
   /** Physical working directory captured at creation. Null marks an older alias whose destination is unproven. */
   readonly folderBinding?: WorkspaceFolderBinding | null
+  /** The project index read is still waiting for this row's first folder measurement. */
+  readonly folderPending?: true
   readonly status: SessionStatus
   readonly createdAt: number
   readonly updatedAt: number
@@ -666,6 +719,17 @@ export interface SessionSummary {
   readonly archived?: boolean
   /** Whether the folder this session ran in no longer exists on disk. */
   readonly folderGone?: boolean
+  /**
+   * A folder stands at the saved path and it is another one than the conversation ran in: never counted as gone. True
+   * where opening it brings the conversation along, false where the conversation stays with the folder that was there.
+   */
+  readonly folderReplaced?: boolean
+  /** When the folder now at the saved path was opened for this conversation: what a turn did before then, it did in another. */
+  readonly folderSince?: number
   /** The physical directory an explicitly opened alias referred to, verified on disk by the host. */
   readonly availableProjectFolder?: string
 }
+
+/** Whether a turn ran in the folder that was at a conversation's path before the one that is there now. */
+export const fromEarlierFolder = (since: number | undefined, turn: { readonly startedAt?: number | null; readonly completedAt?: number | null }): boolean =>
+  since !== undefined && (turn.completedAt ?? turn.startedAt ?? 0) <= since

@@ -5,6 +5,7 @@ import { dirname } from 'node:path'
 import { SEAT_PREFERENCE_LIMIT, type FlowSeat, type MachineSeating, type SeatingProblem } from '@harnessdesk/protocol'
 
 import { asList, asRecord, asText, parseSeatList, sameSeat, seatSpec, seatWritesCompactly } from './flow.js'
+import { HomeFileReadError } from './home-file.js'
 
 /**
  * This machine's seats for its Agents: `seating.json` in the state directory.
@@ -257,8 +258,8 @@ export class MachineSeatingFile {
     return this.#readNow()
   }
 
-  /** The file as written for a backup, or null when it is absent or unreadable. */
-  async raw(): Promise<Record<string, unknown> | null> {
+  /** The file as written for a backup, or null when it is absent or unreadable; with `strict`, unreadable is thrown. */
+  async raw(strict = false): Promise<Record<string, unknown> | null> {
     // An export that starts after a local edit must include that edit, even
     // while its atomic rename is still in flight. Keep this public read on
     // the same ordering boundary as read(); set() uses #readNow() internally
@@ -273,6 +274,7 @@ export class MachineSeatingFile {
         path: this.path,
         error: messageOf(error),
       })
+      if (strict) throw new HomeFileReadError(this.path, error)
       return null
     }
     let parsed: unknown
@@ -283,6 +285,7 @@ export class MachineSeatingFile {
         path: this.path,
         error: `it is not JSON: ${messageOf(error)}`,
       })
+      if (strict) throw new HomeFileReadError(this.path, undefined, 'is not valid JSON. Fix or remove it, then try again.')
       return null
     }
     const record = asRecord(parsed)
@@ -291,6 +294,7 @@ export class MachineSeatingFile {
         path: this.path,
         error: 'it is not an object of Agent ids to lists of seats',
       })
+      if (strict) throw new HomeFileReadError(this.path, undefined, 'does not hold a list of seats for each Agent. Fix or remove it, then try again.')
       return null
     }
     return Object.fromEntries(Object.entries(record).filter(([key]) => key !== SEATING_REVISION))

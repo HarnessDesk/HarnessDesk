@@ -80,6 +80,25 @@ const UNCHECKABLE = 'This edit names its file in a way that cannot be checked ag
 const RELATIVE = 'This edit names its file without its full path, so it cannot be checked against the folders this conversation may change. Name it by its full path.'
 const GOES_UP = 'This edit names its file by a path with ".." in it, which cannot be checked against the folders this conversation may change. Name it by its full path, without "..".'
 
+const GIT_FILES = 'This file belongs to Git itself. It says which repository and branch this folder is, so no edit may change it.'
+
+/** What a file system may leave out of a name, or let stand at its end, so that it opens `.git` all the same: the names Git itself refuses to check out. */
+const UNSEEN = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g
+const gitName = (part: string): boolean => {
+  const name = part.replace(UNSEEN, '').replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase()
+  return name === '.git' || name === 'git~1'
+}
+
+/**
+ * Whether a path has a part that is Git's own, at any depth below the folder it is in. The `.git` of a worktree is one line naming the
+ * repository it belongs to: an edit of it, even one a person allowed, points every later git command, the desk's own commit among
+ * them, at another checkout. What lies above the folder is the person's own choice of place and is not looked at.
+ */
+const gitOwned = (path: string, roots: readonly string[]): boolean => {
+  const inside = roots.filter((root) => within(path, root))
+  return (inside.length ? inside.map((root) => path.slice(root.length)) : [path]).some((rest) => rest.split(/[\\/]/).some(gitName))
+}
+
 /**
  * What the write-root guard says of one tool call; undefined lets it through to the read guard and the engine. `server` is what
  * Claude Code says a call came from, where it says (`mcp_server` of the hook's input): a call of an MCP tool that is not from the
@@ -100,6 +119,7 @@ export const writeRootsDecision = (toolName: string, toolInput: unknown, roots: 
     if (raw.split(/[\\/]/).includes('..')) return deny(GOES_UP)
     const path = realish(raw)
     if (path === null) return deny(UNCHECKABLE)
+    if (gitOwned(raw, roots) || gitOwned(path, roots)) return deny(GIT_FILES)
     return roots.some((root) => within(path, root)) ? undefined : deny(`${raw} is outside the folders this conversation may change.`)
   }
   if (toolName === 'Bash') return readOnlyShellCommand(input['command']) ? undefined : ask('This conversation may change files only in some folders, and a command cannot be checked for that.')

@@ -270,7 +270,8 @@ test('a section head inside a Section is a sub-head a step tighter than a sectio
 
 /* On an app-window page a SectionHead keeps the Section rhythm: 32px from the
    card above, and its label 12px over its own card even with an action beside
-   it — the same two numbers a Section gives. */
+   it — the same two numbers a Section gives. The page's own 20px stack is part of
+   the 32, so the head adds 12. */
 test('on a page a section head sits 32px under the card above and 12px over its own', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 900 })
   await mount(page, 640)
@@ -284,7 +285,7 @@ test('on a page a section head sits 32px under the card above and 12px over its 
       aboveSection: Math.round(box('[data-testid="app-section"]').top - box('[data-testid="legacy-card"]').bottom),
     }
   })
-  expect(gaps).toEqual({ headMargin: '16px', aboveHead: 32, labelToCard: 12, sectionLabelToCard: 12, aboveSection: 32 })
+  expect(gaps).toEqual({ headMargin: '12px', aboveHead: 32, labelToCard: 12, sectionLabelToCard: 12, aboveSection: 32 })
 })
 
 test('section furniture keeps the page edge while each body owns its inset', async ({ page }) => {

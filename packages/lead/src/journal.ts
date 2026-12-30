@@ -111,7 +111,7 @@ export type LeadJournalEvent =
   | { readonly type: 'autonomy'; readonly autonomy: LeadAutonomyRecord; readonly change?: LeadAutonomyChange }
   | { readonly type: 'policy'; readonly policy: LeadPermissionPolicy }
   | { readonly type: 'card'; readonly card: LeadCard }
-  | { readonly type: 'card-decision'; readonly decision: LeadCardDecision; readonly expiresAt: number | null }
+  | { readonly type: 'card-decision'; readonly decision: LeadCardDecision; readonly expiresAt: number | null; /** The desk's own yes to a repeat the person approved earlier: nobody pressed anything now. */ readonly automatic?: true }
   | { readonly type: 'start-resolution'; readonly evidenceSeq: number; readonly id: string; readonly identity: LeadRunIdentity | null; readonly goalId: string | null }
   | { readonly type: 'stop-effects-done'; readonly stopSeq: number }
   | { readonly type: 'stop'; readonly from?: LeadStopFrom }
@@ -255,7 +255,7 @@ export const parseLeadJournalRecord = (value: unknown): LeadJournalRecord => {
     'worker-rule-dispatch-cancelled': ['id'], 'worker-rule-dispatch': ['id', 'diff'], 'worker-rule-obsolete': Object.hasOwn(source, 'rule') ? ['rule'] : [], 'worker-rule-saved': ['rule'], 'worker-rule-used': ['id', ...(Object.hasOwn(source, 'diff') ? ['diff'] : [])], 'worker-rule-revoked': ['id', ...(Object.hasOwn(source, 'auditFailed') ? ['auditFailed'] : [])], wake: ['wake'], 'handback': ['operation'], 'handback-limit': [], 'ci-passed': ['head'], origin: ['origin', ...(Object.hasOwn(source, 'key') ? ['key'] : [])], 'new-goal': ['id', 'now'],
     'renew-plan': ['now', ...(Object.hasOwn(source, 'cardId') ? ['cardId'] : [])], management: ['phase', ...(Object.hasOwn(source, 'reason') ? ['reason'] : [])], 'invalidate-results': [], resume: [], 'settings-changed': ['name', 'follow', 'what'].filter(key => Object.hasOwn(source, key)), publication: ['operation', 'pr'], 'pr-observed': ['pr'], 'owned-push': ['operation'], message: ['idempotencyKey', 'message'], 'restore-result': ['id', 'revision'], 'retry-result': ['id', 'revision'], budget: ['event'], 'start-resolution': ['id', 'identity', 'goalId', 'evidenceSeq'], 'stop-effects-done': ['stopSeq'],
     'second-look-attempt': ['runId', 'stopKey', 'now'], 'second-look-restart': ['runId', 'stopKey', 'roundId', 'now'],
-    'person-caps': ['logicalGoalId', 'caps', 'now'], autonomy: ['autonomy', ...(Object.hasOwn(source, 'change') ? ['change'] : [])], 'spend-limit': ['usdMicros', 'now', ...(Object.hasOwn(source, 'logicalGoalId') ? ['logicalGoalId'] : [])], policy: ['policy'], card: ['card'], 'card-decision': ['decision', 'expiresAt'], stop: [...(Object.hasOwn(source, 'from') ? ['from'] : [])], 'mention-stop-once': ['from'], 'person-stop-after-mention': [], 'person-stop-process-retry': [], 'person-stop-process-done': ['stopSeq', 'goalStartedSeq'], 'recovery-block': [], 'recovery-resolved': [], 'recovery-report': ['id'], 'reconciliation-conflict': ['id'], 'team-approved': ['teamId', 'contractDigest'],
+    'person-caps': ['logicalGoalId', 'caps', 'now'], autonomy: ['autonomy', ...(Object.hasOwn(source, 'change') ? ['change'] : [])], 'spend-limit': ['usdMicros', 'now', ...(Object.hasOwn(source, 'logicalGoalId') ? ['logicalGoalId'] : [])], policy: ['policy'], card: ['card'], 'card-decision': ['decision', 'expiresAt', ...(Object.hasOwn(source, 'automatic') ? ['automatic'] : [])], stop: [...(Object.hasOwn(source, 'from') ? ['from'] : [])], 'mention-stop-once': ['from'], 'person-stop-after-mention': [], 'person-stop-process-retry': [], 'person-stop-process-done': ['stopSeq', 'goalStartedSeq'], 'recovery-block': [], 'recovery-resolved': [], 'recovery-report': ['id'], 'reconciliation-conflict': ['id'], 'team-approved': ['teamId', 'contractDigest'],
     attempt: ['id', 'correlationId', 'method', 'action', 'arguments', 'kind', 'stepId', 'policyRevision', 'projectPolicyRevision', 'contractRevision'],
     decision: ['id', 'effect', 'reason', 'rule'], 'dispatch-start': ['id', 'dispatched'], result: ['id', 'outcome', 'identity'], reconciliation: ['id', 'identity', 'count', 'evidence'],
     'context-compaction-started': ['id', 'at', 'trigger'], 'context-compaction-failed': ['id', 'reason'],
@@ -315,7 +315,9 @@ export const parseLeadJournalRecord = (value: unknown): LeadJournalRecord => {
     case 'autonomy': event = { type, autonomy: parseLeadAutonomyRecord(source.autonomy), ...(Object.hasOwn(source, 'change') ? { change: parseLeadAutonomyChange(source.change) } : {}) }; break
     case 'policy': event = { type, policy: parseLeadPermissionPolicy(source.policy) }; break
     case 'card': event = { type, card: parseLeadCard(source.card) }; break
-    case 'card-decision': event = { type, decision: parseLeadCardDecision(source.decision), expiresAt: nullable(source.expiresAt, integer) }; break
+    case 'card-decision':
+      if (Object.hasOwn(source, 'automatic') && source.automatic !== true) throw new Error('lead-journal-record')
+      event = { type, decision: parseLeadCardDecision(source.decision), expiresAt: nullable(source.expiresAt, integer), ...(source.automatic === true ? { automatic: true as const } : {}) }; break
     case 'stop': event = { type, ...(Object.hasOwn(source, 'from') ? { from: parseLeadStopFrom(source.from) } : {}) }; break
     case 'mention-stop-once': event = { type, from: parseLeadStopFrom(source.from) }; break
     case 'person-stop-after-mention':
@@ -861,7 +863,7 @@ export class LeadJournal {
     catch { event = preflight(freshId) }
     await this.#append(event)
   }) }
-  async decideCard(input: LeadCardDecision, expiresAt: number | null = null, stopEffects?: () => Promise<void>, beforeDecision?: () => Promise<void>, committed?: () => void): Promise<void> {
+  async decideCard(input: LeadCardDecision, expiresAt: number | null = null, stopEffects?: () => Promise<void>, beforeDecision?: () => Promise<void>, committed?: () => void, automatic = false): Promise<void> {
     const decision = parseLeadCardDecision(input)
     return this.#budgetWrite(async () => {
       const card = this.#state.cards.find(card => card.id === decision.cardId)
@@ -885,7 +887,8 @@ export class LeadJournal {
         }
         throw error
       }
-      await this.#append({ type: 'card-decision', decision, expiresAt }, committed)
+      // The mark says that this yes ends no stop. It is written only where one holds: an earlier version refuses a record that has it.
+      await this.#append({ type: 'card-decision', decision, expiresAt, ...(automatic && this.#state.held ? { automatic: true as const } : {}) }, committed)
     }, stopEffects)
   }
   /** Caller must await durable admission before sending a paid request or opening a round. `goal` is for a write that

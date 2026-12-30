@@ -5,6 +5,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 
 import { editorConversation, QuoteReply } from '../editor'
 import { folderName } from '../lib/projects'
+import { namedById, usePlaceName } from '../lib/session-branches'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
@@ -71,7 +72,7 @@ import {
   Banner,
   Button,
   Chip,
-  Dot, Dialog, Field, FormStack, Input, ActionError,
+  Dot, Dialog, FaultBoundary, Field, FormStack, Input, ActionError,
   ConfirmDialog,
   ConversationComposerFrame, ConversationShell, ConversationThread, ConversationDock,
   ConversationEmptyState, ConversationEmptyAside,
@@ -91,6 +92,7 @@ import {
 import { STATUS_LABEL, paneStatus, type PaneStatus } from '../lib/pane-status'
 import { carryOnAtBoundary, hasTurnFiles, splitTurn } from '../lib/turn-view'
 import { ItemView } from './Items'
+import { FoldedNotes } from './StepGroup'
 import { activeLineage, ConversationHistory } from './ConversationHistory'
 import { clearFlash, flashHighlight, useTranscriptFind } from './ConversationFind'
 import { PromptOutline, promptElement, usePromptSteps } from './PromptOutline'
@@ -102,9 +104,11 @@ import { TurnWork } from './TurnWork'
 import { GoalBar, JobsBar } from './SessionBars'
 import { ConversationMap } from './ConversationMap'
 import { MessageQueue } from './MessageQueue'
+import { StopTurn } from './StopTurn'
+import { MissingFromCopy, MissingFromCopyStatus } from './MissingFromCopy'
 import { RemoveWorktree } from './RemoveWorktree'
 import { BringHome } from './BringHome'
-import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
+import { folderToOpenAgain, measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
 import { FolderGone } from './FolderGone'
 import { FrontDoor } from './FrontDoor'
 import { ConversationReview } from './ConversationReview'
@@ -113,7 +117,7 @@ import { SetupDesk } from './SetupDesk'
 import { FirstRunWelcome } from './FirstRunWelcome'
 import { TurnTail } from './TurnTail'
 import { describeLimits } from '../lib/limits'
-import { sessionLabel } from '../lib/sessions'
+import { sessionLabel, sessionOpening } from '../lib/sessions'
 import { activeSegmentKey } from '../state/conversation'
 import { ledBy } from '../lib/agents'
 import { useSeatAgent } from '../state/seat-agent'
@@ -174,16 +178,37 @@ const focusAtRisk = (scroller: HTMLElement): Element | null => {
  * first prompt — a worktree cut, an agent started — and an empty pane in that
  * time reads as a message lost.
  */
-const FirstMessageStarting = ({ text, attached = [] }: FirstSend) => (
+const FirstMessageStarting = ({ writingWorktree, ...sent }: FirstSend) => (
   <Page width="reading" gutter="none" role="status" aria-label="Starting the session">
+    <MessageSent {...sent} />
+    <ConversationEmptyState row height="content">
+      <Spinner size="sm" tone="brand" />
+      <Text role="prose" ink="muted">{writingWorktree ? 'Writing the worktree’s files…' : 'Starting the session…'}</Text>
+    </ConversationEmptyState>
+  </Page>
+)
+
+const MessageSent = ({ text, attached = [] }: FirstSend) => (
+  <>
     {(text.trim() !== '' || attached.length > 0) && (
       <ItemView item={{ id: 'first-message' as UserMessageItem['id'], type: 'userMessage', content: [...(text.trim() !== '' ? [{ type: 'text' as const, text }] : []), ...attached] }} />
     )}
-    <ConversationEmptyState row height="content">
-      <Spinner size="sm" tone="brand" />
-      <Text role="prose" ink="muted">Starting the session…</Text>
-    </ConversationEmptyState>
-  </Page>
+  </>
+)
+
+/**
+ * A message to a conversation whose folder was replaced, while its agent ends
+ * the session from before: that one may have been told to allow things in the
+ * other folder. It takes up to a minute and nothing turns meanwhile, since
+ * nothing here says how far it is.
+ */
+const MessageWaiting = ({ ending, agent, ...sent }: FirstSend & { ending: boolean; agent: string }) => (
+  <div role="status" aria-label="Message waiting">
+    <MessageSent {...sent} />
+    <ReadingMeasure><Text as="div" role="prose" ink="secondary">{ending
+      ? `Waiting for ${agent} to end its session from before the folder changed. Your message goes then, within about a minute.`
+      : 'Starting the session…'}</Text></ReadingMeasure>
+  </div>
 )
 
 const RemovedAgentNotice = ({ session, linked, onOpenRuntimes }: {
@@ -216,6 +241,18 @@ const RemovedAgentNotice = ({ session, linked, onOpenRuntimes }: {
 const installedOfferIdentity = (key: string): NoticeIdentity => {
   const identity = `installed-runtime:${key}`
   return { key: identity, kind: identity, lifetime: 'once' }
+}
+
+/** A sign-in made outside the app is seen when the agent is asked. Not each time the window comes back: some open a page when asked. */
+const CheckSignIn = ({ runtime }: { runtime: RuntimeId }) => {
+  const store = useStore()
+  const [checking, setChecking] = useState(false)
+  return (
+    <Button type="button" variant="outline" disabled={checking}
+      onClick={() => { setChecking(true); void store.checkSignIn(runtime).finally(() => setChecking(false)) }}>
+      {checking ? 'Checking…' : 'Check again'}
+    </Button>
+  )
 }
 
 const ConversationEmpty = ({
@@ -296,7 +333,7 @@ const ConversationEmpty = ({
   const starting = session
     ? (key ? snapshot.firstSends.get(key) : undefined)
     : snapshot.draftsStarting.get(draftIdOf(snapshot, pane?.paneId.split(':')[0]))
-  if (starting) return <FirstMessageStarting {...starting} />
+  if (starting && !starting.preparing) return <FirstMessageStarting {...starting} />
 
   // A new draft on a desk that has never finished a turn opens on the
   // welcome (#2346): it lists every runtime with its one next move, so it
@@ -342,12 +379,13 @@ const ConversationEmpty = ({
             Sign in
           </Button>
         ) : (
-          <EmptyBody>
-            {external?.description ??
-              (words.signIn?.command
-                ? `Run ${words.signIn.command} in a terminal; this window updates on its own.`
-                : `Sign in to ${words.name}; this window updates on its own.`)}
-          </EmptyBody>
+          <>
+            <EmptyBody>
+              {external?.description ??
+                (words.signIn?.command ? `Run ${words.signIn.command} in a terminal, then check again.` : `Sign in to ${words.name}, then check again.`)}
+            </EmptyBody>
+            <CheckSignIn runtime={runtime.id} />
+          </>
         )}
         {installedOffer}
       </ConversationEmptyState>
@@ -376,7 +414,7 @@ const ConversationEmpty = ({
     <ConversationEmptyState height={height}>
       <EmptyTitle>What should we build?</EmptyTitle>
       <EmptyBody>
-        {session ? `Describe what you want done in ${folder}.` : 'Describe a task.'}
+        {session ? `Describe what you want done in ${namedById(folder) ? 'this worktree' : folder}.` : 'Describe a task.'}
       </EmptyBody>
       {/* This pane already knows its folder — the front door reads the same
           root. With none chosen yet there is no catalogue to read, so the
@@ -621,6 +659,7 @@ export const Conversation = ({
   const [bringingHome, setBringingHome] = useState(false)
   const [creatingBranchRoot, setCreatingBranchRoot] = useState<string | null>(null)
   const loading = key ? loadingSessions.has(key) : false
+  const waiting = key ? snapshot.waitingSends.get(key) : undefined
   const sessionRuntime = session ? runtimes.find((entry) => entry.id === session.runtime) : undefined
   const unavailableSessionMessage = sessionUnavailable(snapshot, session)
   // Removed, or present but unable to run: either way the composer cannot send.
@@ -708,8 +747,15 @@ export const Conversation = ({
     const link = (event.target as HTMLElement).closest?.('a[href]')
     if (element && link && element.contains(link)) {
       setPinned(false)
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !key || !sessionPresent) return
+      if (event.defaultPrevented) return
       const href = link.getAttribute('href') ?? ''
+      const target = fileLink(href)
+      const path = target && sessionCwd ? filePathInRoot(target.path, sessionCwd) : null
+      if (!path && (target || /^file:/i.test(href))) {
+        event.preventDefault()
+        return
+      }
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !key || !sessionPresent) return
       const localUrl = loopbackUrl(href)
       if (localUrl) {
         event.preventDefault()
@@ -717,8 +763,6 @@ export const Conversation = ({
         store.openBrowser(localUrl, { profile: sessionBrowserProfile(owner.runtime, owner.id) })
         return
       }
-      const target = fileLink(href)
-      const path = target && filePathInRoot(target.path, sessionCwd!)
       if (path && target) {
         event.preventDefault()
         const top = element.scrollTop
@@ -878,6 +922,8 @@ export const Conversation = ({
   useConversationTopBar(pane?.paneId ?? '', {
     compact: { lead: <WindowControls history={false} />, more: close => <><WindowControls menu close={close} />{!awaitingSession && <WorkTools menu close={close} draft={!key} />}</> },
     place: filePlace ? sanitizeText(filePlace) : pendingTitle ?? <HeaderTitle session={session} />,
+    // A name the desk made short says the person's whole line on hover.
+    placeTitle: filePlace ? undefined : sanitizeText(sessionOpening(session?.title ?? indexed?.title, session?.preview ?? indexed?.preview) ?? '') || undefined,
     titleAside: (held || session?.testCommit) && <>
       {session?.testCommit && <Chip tone="neutral" title={`${session.testCommit.hash} · ${sanitizeText(session.testCommit.subject)}`}>
         Testing {session.testCommit.hash.slice(0, 8)}
@@ -889,9 +935,9 @@ export const Conversation = ({
     parent: filePlace ? { label: titleOf(session), run: () => store.setWindowMode('conversation') } : undefined,
     state: session ? <Dot tone={STATUS_PILL_TONE[status]} pulse={status === 'running'} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} /> : undefined,
     placeMenu: session ? close => <>
-      <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { renameOffered.current = session.title?.trim() || session.preview?.trim() || ''; setRename(renameOffered.current); setRenameError(null); setRenaming(true); close() }} />
+      <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { renameOffered.current = sessionLabel(session.title, session.preview, ''); setRename(renameOffered.current); setRenameError(null); setRenaming(true); close() }} />
       <MenuItem icon={<ForkIcon />} label="Fork" title={sessionRuntime && !sessionRuntime.capabilities.fork ? 'This agent cannot branch a conversation, so Fork starts a new one that carries the full transcript.' : undefined} disabled={session.testCommit ? 'Start a new conversation to work outside this read-only test.' : isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
-      <MenuItem icon={<ArchiveIcon />} label="Archive" title="Hide it from the sidebar; restore it from Archive" disabled={lineage ? 'Linked sessions are kept together.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
+      <MenuItem icon={<ArchiveIcon />} label="Archive" title="Hide it from the sidebar; restore it from Archive" disabled={lineage ? 'A chat that changed agents can’t be archived yet.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
     </> : undefined,
     tools: awaitingSession ? undefined : <>{session && <PromptOutline turns={session.turns} onJump={jumpToPrompt} />}<WorkTools draft={!key} /></>,
     terminal: true,
@@ -905,6 +951,7 @@ export const Conversation = ({
   return (
     <FindQueryContext.Provider value={find.query}>
     <ConversationShell dockInFlow>
+      <MissingFromCopyStatus sessionKey={key} />
       {renaming && <Dialog title="Rename conversation" onClose={() => setRenaming(false)} footer={<>
         <Button disabled={!rename.trim()} onClick={() => void renameSubject()}>Rename</Button>
         <Button variant="secondary" onClick={() => setRenaming(false)}>Cancel</Button>
@@ -918,6 +965,8 @@ export const Conversation = ({
       {mainContent ?? <>
       {find.bar}
       <div className={styles.body}>
+        {/* Only the transcript is held here, so the composer under it keeps its words and its Stop. */}
+        <FaultBoundary part="transcript" size="area" subject={key} content={session?.turns}>{() => <>
         {/* Beside the transcript, not in it: the rail is a picture of the
             scroller and must not scroll with what it pictures. */}
         {session && <ConversationMap turns={session.turns} scroll={scroll} onNavigate={markScrollIntent} />}
@@ -931,7 +980,7 @@ export const Conversation = ({
               <Text role="prose" ink="muted">{loading ? 'Loading transcript…' : 'Transcript unavailable'}</Text>
             </ConversationEmptyState>
           </ConversationThread>
-        ) : session && (items.length > 0 || lineage) ? (
+        ) : session && (items.length > 0 || lineage || waiting) ? (
           <ConversationThread
             ref={scroll}
             onScroll={onScroll}
@@ -946,17 +995,18 @@ export const Conversation = ({
             onPointerDownCapture={event => { if (event.target === event.currentTarget) markScrollIntent() }}
             onPointerMoveCapture={event => { if (event.buttons === 1) markScrollIntent() }}
             onClick={onScrollClick}
+            onAuxClick={onScrollClick}
             data-transcript
             data-live-transcript
             data-following-end={pinned ? '' : undefined}
           >
             {session.worktreeWarning && <ReadingMeasure><Banner tone="neutral" compact>{session.worktreeWarning}</Banner></ReadingMeasure>}
-            {!hasRealTurn && !lineage && !removed && emptyState}
+            {!hasRealTurn && !lineage && !removed && !waiting && emptyState}
             <div ref={transcriptContent} data-transcript-content><Page key={key} width="reading" gutter="none">
             {lineage && <ConversationHistory lineage={lineage} destination={find.destination} onRevealEarlier={() => setPinned(false)} />}
             {session.deskCopy && !removed && <ReadingMeasure><Text as="div" role="prose" ink="secondary">HarnessDesk’s copy — {runtimes.find(entry => entry.id === session.runtime)?.presentation.name ?? 'The runtime'}’s own record is unavailable.</Text></ReadingMeasure>}
             {session.historyPending && <ReadingMeasure><Text as="div" role="prose" ink="secondary">Recent activity is still being saved.</Text></ReadingMeasure>}
-            {session.turns.map((turn, turnIndex) => {
+            {session.turns.map((turn, turnIndex) => <FaultBoundary key={turn.id} part="turn" subject={turn.id} content={turn}>{() => {
               // The prompt, the work folded under how long it took, the
               // answer, then what changed on disk — the order a reader wants,
               // which is not the order the events arrived in.
@@ -964,7 +1014,8 @@ export const Conversation = ({
               const streamingId =
                 busy && writing && turn.id === live?.id ? (turn.items[turn.items.length - 1]?.id ?? null) : null
               return (
-                <div key={turn.id} data-turn={turn.id} data-conversation-segment={key}>
+                <>
+                <div data-turn={turn.id} data-conversation-segment={key}>
                   {/* A carry-on marker at the boundary is itself the rule. */}
                   {turnIndex > 0 && !carryOnAtBoundary(session.turns[turnIndex - 1], turn) && <Separator className={styles.turnDivider} />}
                   {/* The two halves are marked separately because the rail on the
@@ -986,9 +1037,9 @@ export const Conversation = ({
                       ))}
                     </div>
                   )}
-                  {view.trailing.map((item) => (
-                    <ItemView key={item.id} item={item} root={session.cwd} />
-                  ))}
+                  <FoldedNotes items={view.trailing} root={session.cwd}>
+                    {(item) => <ItemView key={item.id} item={item} root={session.cwd} />}
+                  </FoldedNotes>
                   {hasTurnFiles(view.changes, turn) && <TurnFiles turn={turn} changes={view.changes} root={session.cwd} />}
                   {turn.status !== 'inProgress' && (
                     <TurnTail
@@ -1004,8 +1055,11 @@ export const Conversation = ({
                     <ItemView key={item.id} item={item} root={session.cwd} />
                   ))}
                 </div>
+                {key && <MissingFromCopy sessionKey={key} turn={turn.id} />}
+                </>
               )
-            })}
+            }}</FaultBoundary>)}
+            {waiting && <MessageWaiting {...waiting} ending={session.status.type === 'idle' && session.status.endingEarlier === true} agent={sessionRuntime?.presentation.name ?? 'the agent'} />}
             <ConversationFindings key={key} session={session} />
             </Page></div>
             {pane && key && keyboardHere !== false && <QuoteReply transcript={scroll} paneId={pane.paneId} sessionKey={key} />}
@@ -1030,6 +1084,7 @@ export const Conversation = ({
             {emptyState}
           </ConversationThread>
         )}
+        </>}</FaultBoundary>
 
         {jumpShown && !docked && <span className={styles.jumpButton}>{jump}</span>}
       </div>
@@ -1043,9 +1098,11 @@ export const Conversation = ({
             summoned from the ⋯ menu, and the header wears a chip while any
             are listed. */}
         <PaneColumn inset="bars" className={styles.bars}>
-          <JobsBar />
-          <GoalBar />
-          <MessageQueue />
+          <FaultBoundary part="bars" subject={key} content={session}>
+            <JobsBar />
+            <GoalBar />
+            <MessageQueue />
+          </FaultBoundary>
         </PaneColumn>
         <PaneColumn inset="docked"><ReadingMeasure><Approvals placement="docked" gatewayOnly /></ReadingMeasure></PaneColumn>
         {/* The composer, or the reason there is not one. A conversation whose
@@ -1053,13 +1110,16 @@ export const Conversation = ({
             that implies it can is replaced by the note saying so, rather than
             left sitting there to be typed into and refused. */}
         {!composer ? null : folderGone && folderRow ? (
-          <ConversationComposerFrame replacement={<FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} />} />
+          <ConversationComposerFrame replacement={<FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} replaced={folderRow.folderReplaced} project={folderToOpenAgain(folderRow, snapshot.workspaces)} />} />
         ) : removed ? (
           (items.length > 0 || lineage) && <ConversationComposerFrame replacement={removed} />
         ) : session?.continueFromCopy && key ? (
           <ConversationComposerFrame replacement={<Button onClick={() => void store.handOff(session.runtime, 'transcript', key)}>Continue in a new chat</Button>} />
         ) : sessionCannotRun ? ((items.length > 0 || lineage) && <ConversationComposerFrame replacement={<Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text>} />) : (
-          <Composer onChooseProject={onChooseProject} openModelRef={openModel} />
+          // The question and the bars above are not the composer's to take along, and Stop stays in its place.
+          <FaultBoundary part="composer" subject={key} content={session} frame={notice => <ConversationComposerFrame replacement={<>{notice}<StopTurn /></>} />}>
+            <Composer onChooseProject={onChooseProject} openModelRef={openModel} />
+          </FaultBoundary>
         )}
       </ConversationDock>}
       </>}
@@ -1097,6 +1157,7 @@ export const GitControl = ({
 } & ({ menu: true; menuClose: () => void; onCreateBranch: (root: string) => void } | { menu?: false; menuClose?: never; onCreateBranch?: (root: string) => void })) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const placeName = usePlaceName()
   const session = useActiveSession()
   // This control's own conversation — a room column's member, not whichever
   // one the window has focused — so a review is of the changes it names.
@@ -1179,7 +1240,7 @@ export const GitControl = ({
     : `${branch ?? folder}${linked ? ' · worktree' : ''} — ${cwd}`
 
   const menuBody = (close: () => void) => <>
-            <MenuLabel>{folder}</MenuLabel>
+            <MenuLabel><span title={cwd}>{placeName({ path: cwd, branch }) ?? folder}</span></MenuLabel>
             {session && (
               <MenuItem
                 icon={<DiffIcon size={16} />}
@@ -1277,8 +1338,8 @@ const titleOf = (session: Session | null): string => {
     firstMessage?.type === 'userMessage'
       ? openingOfContent(firstMessage.content)
       : null
-  const label = sessionLabel(session.title, session.preview, '') || spoken || 'New session'
-  // A first message is a paragraph; a title is a line.
+  const label = sessionLabel(session.title, session.preview || spoken, 'New session')
+  // An agent may give a title of any length; a head has one line for it.
   return label.length > 72 ? `${label.slice(0, 71).trimEnd()}…` : label
 }
 

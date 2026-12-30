@@ -1120,6 +1120,30 @@ test('a chat handle nobody holds is an RPC refusal by name, never a broken child
   }
 })
 
+test('a project the desk does not take a call to is an RPC refusal by name at both steps; any other failure still ends the child', async () => {
+  for (const operation of ['resolveTool', 'execute'] as const) for (const code of ['lead-project-gone', 'lead-project-rules', 'lead-own-rules', 'ENOENT', null]) {
+    let reply!: (value: any) => void
+    const replied = new Promise<any>(resolve => { reply = resolve })
+    const call = { method: 'lead/chat/list', params: { project: 'web' } }
+    const child = fake((message, child) => {
+      if (message.type === 'initialize') child.stdout.write(frame({ version: 1, type: 'ready' }))
+      if (message.type === 'request') child.stdout.write(frame({ version: 1, type: 'rpc', id: 1, operation,
+        args: operation === 'resolveTool' ? [call] : [{ id: 'attempt-1', request: { ...call, project: null, runId: null, start: null }, context: {} }] }))
+      if (message.type === 'reply') reply(message)
+      if (message.type === 'shutdown') child.kill()
+    })
+    const f = await fixture({ spawn: () => child, resolveTool: async () => { throw Object.assign(new Error('synthetic'), code === null ? {} : { wireCode: code }) } })
+    const sent = f.supervisor.send(request).catch(() => {})
+    try {
+      if (code?.startsWith('lead-')) {
+        const response = await replied
+        assert.equal(response.ok, false); assert.equal(response.value, code, operation)
+        assert.equal(f.supervisor.live, true); assert.equal(f.journal.state.attempts.size, 0, 'nothing was admitted')
+      } else { await sent; assert.equal(f.supervisor.live, false, `${operation} ${code}`) }
+    } finally { await f.supervisor.stop(); await sent }
+  }
+})
+
 const crew = { implement: [{ runtime: 'acme-writer', model: 'acme/writer-1' }], review: [{ runtime: 'acme-reviewer', model: 'acme/reviewer-1', effort: 'high' }] }
 /** The real child, wired in-process to a supervisor over framed streams, with the provider answered by the host seam. */
 const childRig = async (bootstrapExtra: Record<string, unknown>, providerSend: (requestId: string, body: string) => Promise<unknown>, extra: Record<string, unknown> = {}) => {

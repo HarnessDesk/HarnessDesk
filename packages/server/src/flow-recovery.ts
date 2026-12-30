@@ -51,6 +51,7 @@ const stoppedVia = (value: unknown): boolean => object(value) && (value['via'] =
 const texts = (value: unknown): value is string[] => Array.isArray(value) && value.every(text)
 /** A branch and the commit it stood on. */
 const commitOn = (value: unknown): boolean => object(value) && text(value['branch']) && value['branch'] !== '' && text(value['at']) && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value['at'])
+const movedPast = (value: unknown): boolean => object(value) && [value['approved'], value['at']].every((one) => text(one) && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(one))
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value)
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
@@ -336,6 +337,8 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
   const start = (authorization as Record<string, unknown>)['start']
   if (start !== undefined && start !== 'front-door') bad('has an unknown start')
   if (raw['requireHeld'] !== undefined && raw['requireHeld'] !== true) bad('has an unreadable held-seat policy')
+  if (raw['starts'] !== undefined && !(object(raw['starts']) && Object.values(raw['starts']).every((one) =>
+    object(one) && text(one['model']) && !!one['model'] && (one['effort'] === undefined || text(one['effort']))))) bad('has an unreadable starting model')
   if (start === 'front-door' && raw['requireHeld'] !== true) bad('was started from the front door and no longer says its Seats must hold their ceilings')
   const lead = raw['lead']
   if (lead !== undefined && (!object(lead) || raw['requireHeld'] !== true ||
@@ -392,7 +395,8 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
       !texts(round['evidence']) || !ROUND_STATES.includes(String(round['state'])) || !text(round['cause']) ||
       (round['pullRequestWait'] !== undefined && (!integer(round['pullRequestWait']) || round['pullRequestWait'] < 1)) ||
       (round['personRequested'] !== undefined && (!integer(round['personRequested']) || round['personRequested'] < 1 || round['personRequested'] > Number(round['n']))) ||
-      (round['inPlace'] !== undefined && !commitOn(round['inPlace']))) bad('has a round it cannot describe')
+      (round['inPlace'] !== undefined && !commitOn(round['inPlace'])) ||
+      (round['unreviewed'] !== undefined && !movedPast(round['unreviewed']))) bad('has a round it cannot describe')
     numbers.add((round as { n: number }).n)
   }
   const additions = raw['personAdditions']

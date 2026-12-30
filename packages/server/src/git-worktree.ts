@@ -1,22 +1,28 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import type { BigIntStats } from 'node:fs'
-import { lstat, readdir, realpath, rm } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { lstat, readdir, readFile, realpath, rm } from './plain-fs.js'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
-import { readGit } from './git-read.js'
+import { withGitMutation } from './git-mutation.js'
+import { gitDirOf, readCheckout, readGit, type CheckoutReader } from './git-read.js'
 import { isRevisionName } from './git-revision.js'
 
 import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@harnessdesk/protocol'
 
-import { changes, mainEntryFolder, repositoryRoot, worktreeHome, WorktreeDirtyError, samePath } from './worktree.js'
+import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, commitsOnlyAt, commitsSaid, holdsSubmodules, mainEntryFolder, partlyInGitAt, readGitWorktreeList, readyToAdd, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
 
 import { gitReason } from './git-reason.js'
+import { onlyInRecord, ownInRecord, submoduleCommits } from './worktree-gone.js'
+import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { assertNoOtherDisk } from './worktree-mounts.js'
+import { prepareRemoval, whileLooking, whileRemoving } from './worktree-removal.js'
+import { COMMITS_NAMED } from './worktree-written.js'
 import { parsePorcelain } from './porcelain.js'
 import { isWithinPath } from './path-confinement.js'
-import { holdRoots, rootHeld } from './workspace.js'
+import { holdRoots, isMissingWorkspaceFileError, rootHeld } from './workspace.js'
 
 /**
  * Worktrees, as a git client manages them.
@@ -27,8 +33,7 @@ import { holdRoots, rootHeld } from './workspace.js'
  * every checkout, whoever made it, with the verbs a person expects from a git
  * client: add, remove, prune, lock, move.
  *
- * Two of the refusals here are ours rather than git's, and both are about the
- * socket being a boundary rather than a formality:
+ * The host checks what a worktree request may change:
  *
  * - **A new worktree lands beside the repository.** The destination resolves
  *   against the main checkout's parent directory and may not leave it. A path
@@ -37,10 +42,11 @@ import { holdRoots, rootHeld } from './workspace.js'
  *   suggests putting one anyway.
  * - **The main checkout is never removed.** Git already refuses it; saying so
  *   first means the person reads our sentence instead of git's.
+ * - **Detached commits stay reachable.** When the checkout holds the only
+ *   reference, removal and pruning keep its record so a branch can be made.
  *
- * Everything else is git's own judgement, reported in git's own words: a
- * branch already checked out elsewhere, a locked worktree that will not move,
- * a directory that is not empty.
+ * Git's own refusals also come through, including a branch already checked
+ * out elsewhere, a locked worktree that will not move, or a nonempty directory.
  */
 
 const run = promisify(execFile)
@@ -56,19 +62,6 @@ const personGit = async (cwd: string, args: readonly string[], timeout = 20_000)
 /** Read-only queries never run the repository's own programs. */
 const git = async (cwd: string, args: readonly string[], timeout = 20_000, signal?: AbortSignal): Promise<string> =>
   (await readGit(cwd, args, { timeout, maxBuffer: 16 * 1024 * 1024, ...(signal ? { signal, killSignal: 'SIGKILL' as const } : {}) })).stdout
-
-/**
- * Both streams, for the one verb that reports on the wrong one: `worktree
- * prune -v` names what it took on stderr, and reading only stdout would have
- * this module announce that it pruned nothing while git pruned three.
- */
-const gitSaid = async (cwd: string, args: readonly string[]): Promise<string> => {
-  const { stdout, stderr } = await run('git', ['-C', cwd, ...HARDENED_GIT_CONFIG, ...args], {
-    timeout: 20_000,
-    maxBuffer: 16 * 1024 * 1024,
-  })
-  return `${stdout}\n${stderr}`
-}
 
 const fail = (doing: string, error: unknown): never => {
   throw new Error(`${doing}: ${gitReason(error)}`)
@@ -108,59 +101,6 @@ const exists = async (path: string): Promise<boolean> => {
 
 // -------------------------------------------------------------------- list
 
-/** One `worktree list --porcelain -z` record, before it is enriched. */
-interface Listed {
-  path: string
-  head: string | null
-  branch: string | null
-  bare: boolean
-  detached: boolean
-  locked: { reason: string } | null
-  prunable: { reason: string } | null
-}
-
-/**
- * Parses `worktree list --porcelain -z`. NUL-separated because a checkout's
- * path may contain a newline, and an empty field is the record boundary.
- */
-const parseList = (out: string): Listed[] => {
-  const records: Listed[] = []
-  let current: Listed | null = null
-  for (const field of out.split('\0')) {
-    if (field.length === 0) {
-      if (current) records.push(current)
-      current = null
-      continue
-    }
-    if (field.startsWith('worktree ')) {
-      if (current) records.push(current)
-      current = {
-        path: field.slice('worktree '.length),
-        head: null,
-        branch: null,
-        bare: false,
-        detached: false,
-        locked: null,
-        prunable: null,
-      }
-      continue
-    }
-    if (!current) continue
-    if (field.startsWith('HEAD ')) current.head = field.slice('HEAD '.length)
-    else if (field.startsWith('branch ')) current.branch = field.slice('branch '.length).replace(/^refs\/heads\//, '')
-    else if (field === 'detached') current.detached = true
-    else if (field === 'bare') current.bare = true
-    // `locked` and `prunable` carry a reason when git has one, and stand
-    // alone when it does not — a hand-locked worktree usually has none.
-    else if (field === 'locked') current.locked = { reason: '' }
-    else if (field.startsWith('locked ')) current.locked = { reason: field.slice('locked '.length) }
-    else if (field === 'prunable') current.prunable = { reason: '' }
-    else if (field.startsWith('prunable ')) current.prunable = { reason: field.slice('prunable '.length) }
-  }
-  if (current) records.push(current)
-  return records
-}
-
 /**
  * Everything removing this checkout would delete, and a digest of it.
  *
@@ -178,14 +118,12 @@ const parseList = (out: string): Listed[] => {
  * **What the digest holds of a file depends on whose it is.** What git reports
  * as changed, tracked or not, is somebody's own work: it is held to the file's
  * mode, identity, size and both times, ctime among them because a write moves
- * it and setting mtime cannot put it back. What git ignores is what a tool
- * makes again — dependencies, build output, caches — and a dev server or a
- * watcher is often writing there while a person decides, so held to its times
- * it would make the lane impossible to remove. It is held to its path, type,
- * size and mode instead, and the folders it is read through to their mode and
- * identity: a name that appears or goes, a file that changes size or mode, or a folder
- * swapped for another still voids a confirmation, and a write that leaves the
- * size alone does not.
+ * it and setting mtime cannot put it back. Individually ignored files get
+ * the same treatment. Inside an ignored folder, tools often rewrite caches
+ * and build output while a person decides. The digest there holds path,
+ * type, size and mode, and the folders it reads through by mode and identity.
+ * Discarding a kept worktree asks for more (`exactIgnored`): nobody works in
+ * that folder, so any write there since its review is news.
  *
  * **The whole reading has a deadline**, git and disk together. A stalled mount
  * under an ignored folder holds a git listing, or a call to the disk, for as
@@ -201,6 +139,17 @@ const INVENTORY_DEADLINE_MS = 20_000
 export interface InventoryOptions {
   /** How long the whole reading may take; a test shortens it. */
   readonly deadlineMs?: number
+  /** The conversation dialog lists every uncommitted path. */
+  readonly allChanges?: boolean
+  /** The caller sorts what is ignored before it shows a part of it. */
+  readonly allIgnored?: boolean
+  /**
+   * Discarding a kept worktree treats any ignored file edited after its review
+   * as changed, a tool's cache included, and says when a repository is inside.
+   */
+  readonly exactIgnored?: boolean
+  /** Git's entry for the worktree in this folder, when a removal has moved the folder and the two no longer lead to each other. */
+  readonly entry?: string
 }
 
 /** What a reading that ran out of time is refused with: the consequence, in the words a removal reports it. */
@@ -212,10 +161,24 @@ const ended = (signal: AbortSignal): Promise<never> => new Promise((_, reject) =
   else signal.addEventListener('abort', () => reject(signal.reason), { once: true })
 })
 
+/**
+ * How an inventory asks Git about one checkout. A worktree's folder and entry
+ * are known, so Git is told both and finds neither: the reading holds in a
+ * folder a removal has moved aside, and no setting leads it to another one.
+ */
+interface InventoryGit {
+  readonly root: string
+  readonly gitDir: string | null
+  run(args: readonly string[]): Promise<string>
+  command(args: readonly string[]): { readonly argv: readonly string[]; readonly env?: NodeJS.ProcessEnv }
+}
+
 /** NUL records arrive incrementally, without buffering a whole tree listing. */
-const inventoryGitFields = async function* (cwd: string, args: readonly string[], signal: AbortSignal): AsyncGenerator<string> {
+const inventoryGitFields = async function* (source: InventoryGit, args: readonly string[], signal: AbortSignal): AsyncGenerator<string> {
   signal.throwIfAborted()
-  const child = spawn('git', ['-C', cwd, ...HARDENED_GIT_CONFIG, ...args], {
+  const { argv, env } = source.command(args)
+  const child = spawn('git', argv, {
+    ...(env ? { env } : {}),
     // The consumer pauses this stream for metadata checks. A wall-clock
     // deadline of this child's own would charge that work to Git while its
     // pipe is blocked; the deadline is the whole reading's, and ends the child.
@@ -229,7 +192,8 @@ const inventoryGitFields = async function* (cwd: string, args: readonly string[]
   child.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString('utf8')).slice(-8_192) })
   const finished = new Promise<Error | null>((resolve) => {
     child.once('error', resolve)
-    child.once('close', (code, killedBy) => resolve(code === 0 ? null
+    // Of a folder it may not open Git only warns. A known checkout is read whole or not at all.
+    child.once('close', (code, killedBy) => resolve(code === 0 && !(source.gitDir && stderr.trim()) ? null
       : new Error(stderr.trim() || `Git inventory listing stopped (${killedBy ?? code}).`)))
   })
   try {
@@ -276,6 +240,13 @@ const kindOf = (info: BigIntStats): string =>
 /** Changed work: everything a write, a replacement or a chmod moves. */
 const EXACT: Holding = { entry: metadataText, folder: metadataText, skipsAbsent: false }
 
+/**
+ * What an ignored folder holds, when discarding a kept worktree: as exact as
+ * changed work, without the second look at the end that changed work gets. A
+ * dependency folder read twice would run out the deadline.
+ */
+const EXACT_IGNORED: Holding = { ...EXACT }
+
 /** Ignored files: what is there, its size and mode, never when something last touched it. */
 const IGNORED: Holding = {
   // A folder's size and times move with every name made or removed in it.
@@ -315,59 +286,125 @@ const inventoryEntry = async (root: string, path: string, parents: ParentMetadat
 
 type InventoryDisk = <T>(read: () => Promise<T>) => Promise<T>
 
-const readInventory = async (path: string, signal: AbortSignal, disk: InventoryDisk): Promise<GitWorktreeInventory> => {
-  const root = await disk(() => realpath(path))
-  signal.throwIfAborted()
-  const changes: { path: string; status: string }[] = []
-  const ignored: string[] = []
+export class WorktreeInventoryChanged extends Error {
+  readonly wireCode = 'worktreeChanged'
+  constructor(message = 'The worktree changed while reading its inventory. Review it again.') { super(message) }
+}
 
-  const out = await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], undefined, signal)
-  for (const entry of parsePorcelain(out)) {
-    changes.push({ path: entry.path, status: `${entry.index}${entry.worktree}` })
+const ignoredFiles = ['ls-files', '--others', '--ignored', '--exclude-standard', '-z']
+const inventoryStatus = ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=dirty']
+
+/** Keep empty gitlinks as well as initialized ones. Never follow a checkout symlink. */
+const inventorySubmodules = async (source: InventoryGit, signal: AbortSignal, disk: InventoryDisk) => {
+  const { root } = source
+  const links = new Set<string>()
+  for await (const record of inventoryGitFields(source, ['ls-files', '--stage', '-z'], signal)) {
+    const tab = record.indexOf('\t')
+    if (tab >= 0 && record.startsWith('160000 ')) links.add(record.slice(tab + 1))
   }
-
-  // Keep ignored folders collapsed, independently of status.showUntrackedFiles:
-  // `no` hides contents removal would delete, while `all` expands each file.
-  const dirty = await git(path, ['status', '--porcelain=v1', '-z', '--ignored', '--untracked-files=normal'], undefined, signal)
-  /* Through the reader, not `startsWith('!! ')` over every field: an origin is
-     a bare path, so a source *named* `!! something` was read as an ignored
-     record and reported as ignored having never been. */
-  for (const entry of parsePorcelain(dirty)) {
-    if (entry.index === '!' && entry.worktree === '!') ignored.push(entry.path)
+  const modules = new Map<string, string | null>()
+  for (const link of links) {
+    if (!link.split('/').every(part => part && part !== '..' && part !== '.') || !isWithinPath(root, join(root, link))) {
+      throw new Error('The submodule checkout layout cannot be read.')
+    }
+    const { info, text } = await inventoryEntry(root, `${link}/.git`, new Map(), EXACT, disk)
+    if (info && !info.isFile() && !info.isDirectory()) throw new Error('The submodule checkout layout cannot be read.')
+    modules.set(link, info ? text : null)
   }
+  return modules
+}
 
-  // Over the whole inventory, not the shown slice: a change beyond the cap
-  // still has to invalidate a confirmation.
+const inventoryStaged = async (source: InventoryGit, signal: AbortSignal) => {
   const digest = createHash('sha256')
-  digest.update(out)
   // Compare only staged changes, then retain every conflict stage separately.
-  // Neither listing needs the unchanged entries of a large index.
   for (const args of [
     ['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '--no-textconv', '-z'],
     ['ls-files', '--unmerged', '-z'],
   ]) {
     digest.update('\0')
-    for await (const field of inventoryGitFields(path, args, signal)) digest.update(field).update('\0')
+    for await (const field of inventoryGitFields(source, args, signal)) digest.update(field).update('\0')
   }
+  return digest.digest('hex')
+}
+
+interface InventoryChecks {
+  readonly listings: (() => Promise<void>)[]
+  readonly final: (() => Promise<void>)[]
+  /** The submodules in its folder, by their folder and their repository. */
+  readonly submodules: { readonly folder: string; readonly entry: string }[]
+}
+
+/** Reads one checkout, and keeps its reader open until `then` has run the checks that come last. */
+const withInventoryGit = async <T>(path: string, entry: string | null, signal: AbortSignal, then: (source: InventoryGit) => Promise<T>): Promise<T> => {
+  if (entry) return readCheckout({ folder: path, entry }, { signal, killSignal: 'SIGKILL', timeout: 0, maxBuffer: 16 * 1024 * 1024 }, (git: CheckoutReader) => then(git))
+  const root = await realpath(path)
+  return then({ root, gitDir: null, run: args => git(root, args, undefined, signal), command: args => ({ argv: ['-C', root, ...HARDENED_GIT_CONFIG, ...args] }) })
+}
+
+const readCheckoutInventory = async <T>(
+  path: string, entry: string | null, signal: AbortSignal, disk: InventoryDisk, checks: InventoryChecks,
+  options: InventoryOptions, depth: number, then: (held: GitWorktreeInventory) => Promise<T>,
+): Promise<T> => withInventoryGit(path, entry, signal, async source => {
+  const root = await disk(() => realpath(path))
+  if (depth >= 16 || (depth > 0 && !samePath(root, path))) throw new Error('The submodule checkout layout cannot be read.')
+  const changes: { path: string; status: string }[] = []
+  const ignored: string[] = []
+  let holdsRepository = false
+
+  // A rule that ignores a whole directory earns a folder entry. A directory
+  // whose contents alone are ignored still names the individual files.
+  const readRevision = async () => depth === 0 ? '' : source.gitDir
+    ? `${await disk(() => readFile(join(source.gitDir!, 'HEAD'), 'utf8'))}${await source.run(['rev-parse', '--revs-only', 'HEAD'])}`
+    : source.run(['rev-parse', '--revs-only', 'HEAD'])
+  const [out, submodules, staged, revision] = await Promise.all([
+    source.run(inventoryStatus),
+    inventorySubmodules(source, signal, disk),
+    inventoryStaged(source, signal),
+    readRevision(),
+  ])
+  for (const entry of parsePorcelain(out)) {
+    if (entry.index === '!' && entry.worktree === '!') ignored.push(entry.path)
+    else changes.push({ path: entry.path, status: `${entry.index}${entry.worktree}` })
+  }
+
+  // Over the whole inventory, not the shown slice: a change beyond the cap
+  // still has to invalidate a confirmation.
+  const digest = createHash('sha256')
+  digest.update(out).update('\0').update(staged).update('\0').update(revision)
   for (const change of changes) digest.update(`${change.status}\u0000${change.path}\u0000`)
   for (const entry of ignored) digest.update(`!!\u0000${entry}\u0000`)
   // Git can collapse wholly ignored directories even with all untracked
   // paths requested. Ask for every ignored file separately for the digest.
   const fingerprint = async (file: string, parents: ParentMetadata, holding: Holding) => {
     const { info, text } = await inventoryEntry(root, file, parents, holding, disk)
+    if (options.exactIgnored && !holdsRepository && info) {
+      if (/(?:^|\/)\.git(?:\/|$)/i.test(file)) holdsRepository = true
+      else if (file.endsWith('/HEAD') && !info.isDirectory()) {
+        // Bare repositories have no .git marker. Check for their object store
+        // without opening HEAD or following links in the folder.
+        const objects = await inventoryEntry(root, `${file.slice(0, -4)}objects`, parents, holding, disk)
+        holdsRepository ||= objects.info?.isDirectory() === true || objects.info?.isSymbolicLink() === true
+      }
+    }
     // No contents need opening, including large, unreadable or replaced files:
     // what `holding` keeps of the metadata stands for them. For changed work
     // that includes ctime, which a write moves and setting mtime cannot restore.
     return {
       file,
       text: info === null && holding.skipsAbsent ? '' : `${file}\0${text}\0`,
+      present: info !== null,
       directory: info?.isDirectory() ?? false,
     }
   }
   type Fingerprint = Awaited<ReturnType<typeof fingerprint>>
-  const changed = () => new Error('The worktree changed while reading its inventory. Review it again.')
-  const include = async (entry: Fingerprint, concurrency: number, parents: ParentMetadata, holding: Holding): Promise<string> => {
-    if (!entry.directory) return entry.text
+  const include = async (
+    entry: Fingerprint, concurrency: number, parents: ParentMetadata, holding: Holding,
+    onFile?: (file: Fingerprint) => void,
+  ): Promise<string> => {
+    if (!entry.directory) {
+      if (entry.present) onFile?.(entry)
+      return entry.text
+    }
     // Each subtree has its own digest, so parallel siblings cannot reorder
     // the confirmation. Divide the batch's worker budget among its subtrees.
     const subtree = createHash('sha256').update(entry.text)
@@ -380,16 +417,32 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
       throw error
     })).sort()
     for (let start = 0; start < names.length; start += concurrency) {
-      for (const text of await readBatch(names.slice(start, start + concurrency).map((name) => `${prefix}/${name}`), holding, concurrency)) {
+      for (const text of await readBatch(names.slice(start, start + concurrency).map((name) => `${prefix}/${name}`), holding, concurrency, onFile)) {
         subtree.update(text)
       }
     }
     const again = (await fingerprint(entry.file, parents, holding)).text
     if (again === '' && holding.skipsAbsent) return ''
-    if (again !== entry.text) throw changed()
+    if (again !== entry.text) throw new WorktreeInventoryChanged()
+    checks.listings.push(async () => {
+      if ((await fingerprint(entry.file, new Map(), holding)).text !== entry.text) throw new WorktreeInventoryChanged()
+      const now = (await disk(() => readdir(join(root, prefix)))).sort()
+      if (now.length !== names.length || now.some((name, index) => name !== names[index])) throw new WorktreeInventoryChanged()
+    })
     return `${entry.text}${subtree.digest('hex')}\0`
   }
-  const readBatch = async (files: string[], holding: Holding, concurrency = 64): Promise<string[]> => {
+  const recheckParents = async (parents: ParentMetadata, holding: Holding, concurrency: number) => {
+    const ancestors = [...parents]
+    for (let start = 0; start < ancestors.length; start += concurrency) {
+      await Promise.all(ancestors.slice(start, start + concurrency).map(async ([path, before]) => {
+        if ((await inventoryMetadata(path, holding.folder, disk)).text !== (await before).text) throw new WorktreeInventoryChanged()
+      }))
+    }
+  }
+  const exactEntries = new Map<string, string>()
+  const readBatch = async (
+    files: string[], holding: Holding, concurrency = 64, onFile?: (file: Fingerprint) => void,
+  ): Promise<string[]> => {
     // A reading that has run out of time asks nothing more of the disk.
     signal.throwIfAborted()
     // Cache promises as well as their metadata text: siblings share the
@@ -397,43 +450,148 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
     // after the batch (including any nested traversal) has finished.
     const parents: ParentMetadata = new Map()
     const entries = await Promise.all(files.map((file) => fingerprint(file, parents, holding)))
+    if (holding === EXACT) for (const entry of entries) exactEntries.set(entry.file, entry.text)
     const share = Math.max(1, Math.floor(concurrency / Math.max(1, files.length)))
-    const texts = await Promise.all(entries.map((entry) => include(entry, share, parents, holding)))
-    const ancestors = [...parents]
-    for (let start = 0; start < ancestors.length; start += concurrency) {
-      await Promise.all(ancestors.slice(start, start + concurrency).map(async ([path, before]) => {
-        if ((await inventoryMetadata(path, holding.folder, disk)).text !== (await before).text) throw changed()
-      }))
-    }
+    const texts = await Promise.all(entries.map((entry) => include(entry, share, parents, holding, onFile)))
+    await recheckParents(parents, holding, concurrency)
     return texts
   }
-  const changedFiles = [...new Set(changes.map((change) => change.path))].sort()
+  const reportedChanges = new Set(changes.map((change) => change.path))
+  const changedFiles = [...reportedChanges].filter(file => !submodules.has(file)).sort()
   for (let start = 0; start < changedFiles.length; start += 64) {
     for (const text of await readBatch(changedFiles.slice(start, start + 64), EXACT)) digest.update(text)
   }
   digest.update('\0ignored\0')
   // Bound metadata reads while retaining Git's record order in the digest.
+  const ignoredPaths = createHash('sha256')
+  const individuallyIgnored = new Set(ignored.filter(file => !file.endsWith('/')))
   let batch: string[] = []
   const flush = async (): Promise<void> => {
-    for (const text of await readBatch(batch, IGNORED)) digest.update(text)
+    const texts = await readBatch(batch, options.exactIgnored ? EXACT_IGNORED : IGNORED)
+    for (const [index, text] of texts.entries()) {
+      if (text) ignoredPaths.update(batch[index]!).update('\0')
+      digest.update(text)
+    }
     batch = []
   }
-  for await (const file of inventoryGitFields(path, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'], signal)) {
+  for await (const file of inventoryGitFields(source, ignoredFiles, signal)) {
+    if (individuallyIgnored.has(file)) {
+      await flush()
+      for (const text of await readBatch([file], EXACT)) digest.update(text)
+      ignoredPaths.update(file).update('\0')
+      continue
+    }
     batch.push(file)
     if (batch.length === 64) await flush()
   }
   await flush()
 
+  const finish = async (): Promise<T> => {
+    if (holdsRepository) digest.update('\0nested repository\0')
+    return then({
+      changes,
+      ignored,
+      changeCount: changes.length,
+      ignoredCount: ignored.length,
+      ...(holdsRepository ? { holdsRepository } : {}),
+      stateId: digest.digest('hex').slice(0, 32),
+    })
+  }
+  // Each submodule's reader stays open inside the one before it, until the last checks are done.
+  const links = [...submodules]
+  const readLinks = async (at: number): Promise<T> => {
+    const next = links[at]
+    if (!next) return finish()
+    const [link, identity] = next
+    if (identity === null) {
+      // Git reports the gitlink, but never lists files put in its empty directory.
+      const files = new Map<string, string>()
+      await readBatch([link], EXACT, 64, ({ file, text }) => files.set(file, text))
+      for (const file of [...files.keys()].sort()) {
+        if (!reportedChanges.has(file)) changes.push({ path: file, status: '??' })
+        digest.update(files.get(file)!)
+      }
+      return readLinks(at + 1)
+    }
+    const folder = join(root, link), own = source.gitDir ? await disk(() => gitDirOf(folder)) : null
+    if (own) checks.submodules.push({ folder, entry: own })
+    return readCheckoutInventory(folder, own, signal, disk, checks, options, depth + 1, async child => {
+      digest.update('\0submodule\0').update(link).update('\0').update(identity).update('\0').update(child.stateId)
+      for (const change of child.changes) changes.push({ path: `${link}/${change.path}`, status: change.status })
+      for (const file of child.ignored) ignored.push(`${link}/${file}`)
+      if (options.exactIgnored) holdsRepository = true
+      return readLinks(at + 1)
+    })
+  }
+
+  const shownIgnoredPaths = ignoredPaths.digest('hex')
+  checks.listings.push(async () => {
+    if (!samePath(await disk(() => realpath(path)), root)) throw new WorktreeInventoryChanged()
+    const paths = createHash('sha256')
+    const listIgnored = async () => {
+      for await (const file of inventoryGitFields(source, ignoredFiles, signal)) paths.update(file).update('\0')
+    }
+    const [modules] = await Promise.all([
+      inventorySubmodules(source, signal, disk),
+      listIgnored(),
+    ])
+    if (paths.digest('hex') !== shownIgnoredPaths || modules.size !== submodules.size ||
+      [...submodules].some(([link, identity]) => modules.get(link) !== identity)) throw new WorktreeInventoryChanged()
+  })
+  checks.final.push(async () => {
+    const [status, stagedNow, revisionNow] = await Promise.all([
+      source.run(inventoryStatus), inventoryStaged(source, signal), readRevision(),
+    ])
+    if (out !== status || staged !== stagedNow || revision !== revisionNow) throw new WorktreeInventoryChanged()
+    const files = [...exactEntries.keys()]
+    for (let start = 0; start < files.length; start += 64) {
+      const parents: ParentMetadata = new Map()
+      const entries = await Promise.all(files.slice(start, start + 64).map(file => fingerprint(file, parents, EXACT)))
+      if (entries.some(entry => exactEntries.get(entry.file) !== entry.text)) throw new WorktreeInventoryChanged()
+      await recheckParents(parents, EXACT, 64)
+    }
+  })
+
+  return readLinks(0)
+})
+
+const readInventory = async (path: string, signal: AbortSignal, disk: InventoryDisk, options: InventoryOptions): Promise<GitWorktreeInventory> => {
+  const checks: InventoryChecks = { listings: [], final: [], submodules: [] }
+  // Any checkout but a worktree (the main one, a folder Git lost) is found by Git as before.
+  const entry = options.entry ?? await worktreeEntryOf(path).then(found => found.entry, () => null)
+  const held = await readCheckoutInventory(path, entry, signal, disk, checks, options, 0, async found => {
+    // Finish the slow listings for the entire tree before its last status,
+    // staged records and exact fingerprints. Limit parallel checkout reads.
+    for (const phase of [checks.listings, checks.final]) {
+      for (let start = 0; start < phase.length; start += 4) {
+        await Promise.all(phase.slice(start, start + 4).map(check => check()))
+      }
+    }
+    return found
+  })
+  const shown = { ...held, changes: options.allChanges ? held.changes : held.changes.slice(0, SHOWN), ignored: options.allIgnored ? held.ignored : held.ignored.slice(0, SHOWN) }
+  if (!entry) return shown
+  // What only Git's entry for the worktree names goes with it as the files do, and no status lists it: a yes covers those that were shown.
+  // One Git cannot read keeps this way out, and the question says so.
+  const history = await commitsOnlyAt({ folder: path, entry }).catch(() => ({ commits: [], ids: [], unread: 'Git could not read its history' })), { ids, unread } = history
+  // Discard says of any repository inside that its commits go.
+  const top = await realpath(path), inside = options.exactIgnored ? { ids: [], named: [] }
+    : await submoduleCommits({ folder: path, entry }, checks.submodules.map(({ folder, entry }) => ({ name: relative(top, folder), entry })))
+  if (!ids.length && unread === undefined && !inside.ids.length) return shown
   return {
-    changes: changes.slice(0, SHOWN),
-    ignored: ignored.slice(0, SHOWN),
-    changeCount: changes.length,
-    ignoredCount: ignored.length,
-    stateId: digest.digest('hex').slice(0, 32),
+    ...shown,
+    ...commitsSaid(history),
+    ...(unread === undefined ? {} : { commitsUnread: unread }),
+    ...(inside.ids.length ? { submoduleCommits: { named: inside.named, count: inside.ids.length } } : {}),
+    // Of all of them, not of those it names: what comes beyond the list was not shown either.
+    stateId: createHash('sha256').update(JSON.stringify([held.stateId, ids, unread ?? null, inside.ids])).digest('hex'),
   }
 }
 
-export const inventory = async (path: string, options: InventoryOptions = {}): Promise<GitWorktreeInventory> => {
+/** Our own deletions wait for it, as for every other look with a time limit. */
+export const inventory = (path: string, options: InventoryOptions = {}): Promise<GitWorktreeInventory> => whileLooking(() => inventoryNow(path, options))
+
+const inventoryNow = async (path: string, options: InventoryOptions): Promise<GitWorktreeInventory> => {
   if (rootHeld(path)) throw unfinished()
   const deadline = new AbortController()
   const pending = new Set<Promise<unknown>>()
@@ -446,7 +604,7 @@ export const inventory = async (path: string, options: InventoryOptions = {}): P
   }
   const timer = setTimeout(() => deadline.abort(unfinished()), options.deadlineMs ?? INVENTORY_DEADLINE_MS)
   try {
-    const reading = readInventory(path, deadline.signal, disk)
+    const reading = readInventory(path, deadline.signal, disk, options)
     // Once the deadline has answered, what the stopped work says on its way down has no one to hear it.
     reading.catch(() => {})
     return await Promise.race([reading, ended(deadline.signal)])
@@ -490,7 +648,7 @@ const dirtyCount = async (path: string): Promise<number | null> => {
  * `.git/modules`, and read HarnessDesk's own as foreign.
  */
 export const list = async (root: string, stateDir: string): Promise<GitWorktree[]> => {
-  const records = parseList(await git(root, ['worktree', 'list', '--porcelain', '-z']))
+  const records = await readGitWorktreeList(root)
   if (records.length === 0) return []
   const here = await canonical(root)
   const listed = records[0]!.path
@@ -525,10 +683,29 @@ export const list = async (root: string, stateDir: string): Promise<GitWorktree[
 /** The one entry a verb is about, found by path however it was spelled. */
 const find = async (worktrees: readonly GitWorktree[], path: string): Promise<GitWorktree | null> => {
   const target = await canonical(path)
+  // A link left where another worktree was resolves to this one as well.
+  const exact = worktrees.find(entry => samePath(entry.path, target))
+  if (exact) return exact
   for (const entry of worktrees) {
     if (samePath(await canonical(entry.path), target)) return entry
   }
   return null
+}
+
+/**
+ * What goes with Git's record of a worktree whose folder is gone. The folder
+ * has nothing to lose any more, and the record can: what is staged in it, and
+ * commits nothing else names. Its files keep the names they had there.
+ */
+const recordInventory = async (root: string, path: string): Promise<GitWorktreeInventory> => {
+  const { entries, own, staged, unread } = await ownInRecord(root, path), names = (kind: string) => own.filter(one => one.startsWith(kind)).map(one => one.slice(kind.length))
+  const changes = names('staged ').map(file => ({ path: file, status: 'M ' })), all = names('commit '), ids = all.filter(one => !one.includes(' in ')), inside = all.filter(one => one.includes(' in '))
+  const said = ids.length ? (await Promise.all(entries.map(entry => commitsOnlyAt({ folder: root, entry })))).flatMap(({ commits }) => commits) : []
+  const commits = ids.slice(0, COMMITS_NAMED).map(id => said.find(line => line.startsWith(`${id} `)) ?? id)
+  return {
+    changes, ignored: [], changeCount: changes.length, ignoredCount: 0, ...commitsSaid({ commits, ids }), ...(inside.length ? { submoduleCommits: { named: inside.slice(0, COMMITS_NAMED), count: inside.length } } : {}), ...(unread === undefined ? {} : { commitsUnread: unread }),
+    stateId: own.length || unread !== undefined ? createHash('sha256').update(JSON.stringify([own, staged, unread ?? null])).digest('hex') : 'gone',
+  }
 }
 
 /**
@@ -541,13 +718,16 @@ export const inventoryOf = async (
   path: string,
   stateDir: string,
 ): Promise<GitWorktreeInventory> => {
+  assertWorktreeInPlace(path)
   const entry = await find(await list(root, stateDir), path)
   if (!entry) throw new Error(`${path} is not a worktree of this repository.`)
-  // A folder git has already lost holds nothing to lose.
-  if (entry.prunable) {
-    return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'gone' }
-  }
-  return inventory(await canonical(entry.path))
+  const target = await canonical(entry.path)
+  const held = entry.prunable
+    ? await recordInventory(root, target)
+    : await inventory(target)
+  const removalBlocked = entry.isMain ? undefined : await worktreeRemovalBlock(root, target, stateDir)
+  const partly = entry.isMain || entry.bare || entry.prunable ? null : await partlyInGitAt(await worktreeEntryOf(target))
+  return { ...held, removalBlocked, ...(partly ? { partlyInGit: partly } : {}) }
 }
 
 // ------------------------------------------------------------- destinations
@@ -689,6 +869,7 @@ export const add = async (
   if (!samePath(await canonicalDestination(target), target)) {
     throw new Error(`${target} moved while it was being checked; nothing was created.`)
   }
+  await readyToAdd(root)
   try {
     await personGit(root, args, SLOW)
   } catch (error) {
@@ -706,10 +887,21 @@ const said = (held: GitWorktreeInventory): string => {
   if (held.ignoredCount > 0) {
     parts.push(`${held.ignoredCount} ignored file${held.ignoredCount === 1 ? '' : 's'} or folder${held.ignoredCount === 1 ? '' : 's'}`)
   }
+  const commits = held.commitCount ?? held.commits?.length ?? 0
+  if (commits > 0) parts.push(`${commits} commit${commits === 1 ? '' : 's'} no branch has`)
+  if (held.submoduleCommits) parts.push(`${held.submoduleCommits.count} commit${held.submoduleCommits.count === 1 ? '' : 's'} of a submodule that no branch it fetched has`)
+  if (held.commitsUnread !== undefined) parts.push('commits that could not be looked for')
   return parts.join(' and ')
 }
 
 // ------------------------------------------------------------------ remove
+
+/** `assertUnused` throws while something runs in the folder. It is asked with nothing between it and the removal. */
+interface RemoveOptions extends InventoryOptions {
+  readonly assertUnused?: (path: string) => void
+  /** The `id` of the files Git has only in part that the person said may go. */
+  readonly partlyInGit?: string
+}
 
 /**
  * Removes a worktree. The main checkout refuses always; a worktree holding
@@ -724,8 +916,19 @@ export const remove = async (
   force: boolean,
   expect: string | undefined,
   stateDir: string,
-  inventoryOptions: InventoryOptions = {},
+  options: RemoveOptions = {},
+): Promise<{ branch: string | null }> => withGitMutation(await repositoryRoot(root) ?? root,
+  () => removeInRepository(root, path, force, expect, stateDir, options))
+
+const removeInRepository = async (
+  root: string,
+  path: string,
+  force: boolean,
+  expect: string | undefined,
+  stateDir: string,
+  { assertUnused, partlyInGit, ...inventoryOptions }: RemoveOptions,
 ): Promise<{ branch: string | null }> => {
+  assertWorktreeInPlace(path)
   const worktrees = await list(root, stateDir)
   const entry = await find(worktrees, path)
   if (!entry) throw new Error(`${path} is not a worktree of this repository.`)
@@ -739,36 +942,78 @@ export const remove = async (
   }
 
   const target = await canonical(entry.path)
-  // A prunable entry has no directory left to read, so there is nothing to
-  // lose and nothing to ask about; git drops the record on its own.
-  if (!entry.prunable) {
-    const pending = await changes(target).catch(() => null)
-    const held = await inventory(target, inventoryOptions)
-    const loses = held.changeCount > 0 || held.ignoredCount > 0
-
+  /** Everything that would be lost, against what the person was shown. `at` is where the folder stands now. */
+  const look = async (at: Checkout | null): Promise<GitWorktreeInventory> => {
+    const held = entry.prunable ? await recordInventory(root, target) : await inventory(at?.folder ?? target, at ? { ...inventoryOptions, entry: at.entry } : inventoryOptions)
     // Anything worth losing has to be confirmed against the inventory the
     // caller actually saw. `force` says "discard tracked work"; this says
     // "and here is exactly what I was shown" — without it, a boolean minted
     // from a stale count is standing authority over whatever is there now.
-    if (loses) {
-      if (!expect) {
-        throw new Error(
-          `${target} has ${said(held)} in it. Read what is there and confirm the removal against it.`,
-        )
-      }
-      if (expect !== held.stateId) {
-        throw new Error(
-          `${target} changed since you looked — it now has ${said(held)}. Check again before removing it.`,
-        )
-      }
+    if (held.changeCount === 0 && held.ignoredCount === 0 && !held.commits && !held.submoduleCommits && held.commitsUnread === undefined) return held
+    if (!expect) {
+      throw new Error(
+        `${target} has ${said(held)} in it. Read what is there and confirm the removal against it.`,
+      )
     }
-
-    if (!force && pending && (pending.modified > 0 || pending.untracked > 0)) {
-      throw new WorktreeDirtyError(target, pending)
+    if (expect !== held.stateId) {
+      throw new Error(
+        `${target} changed since you looked — it now has ${said(held)}. Check again before removing it.`,
+      )
     }
+    return held
   }
+  const assertRetained = async (): Promise<void> => {
+    const blocked = await worktreeRemovalBlock(root, target, stateDir)
+    if (blocked) throw new Error(blocked)
+  }
+  const assertClean = async (): Promise<void> => {
+    const pending = force ? null : await changes(target).catch(() => null)
+    if (pending && (pending.modified > 0 || pending.untracked > 0)) throw new WorktreeDirtyError(target, pending)
+  }
+
+  if (entry.managed && !entry.prunable) {
+    const removeFolder = await prepareRemoval(worktrees.find(tree => tree.isMain)?.path ?? root, target)
+    // Asked once where it stands, so that a refusal moves nothing, and again as the last look.
+    const lookWhole = async (at: Checkout): Promise<void> => {
+      const held = await look(at)
+      // The yes to the commits covers no more than them.
+      await assertGitWouldRemove(target, at, { force: force && held.changeCount > 0, commits: force, ...(partlyInGit === undefined ? {} : { partlyInGit }) })
+      await assertRetained()
+      await assertHead(entry, at)
+    }
+    const here = await worktreeEntryOf(target)
+    await look(here)
+    await assertClean()
+    await lookWhole(here)
+    await removeFolder(lookWhole, () => {
+      assertUnused?.(target)
+      assertWorktreeInPlace(path, target)
+    })
+    return { branch: entry.branch }
+  }
+
+  // A folder of the person's own is not renamed, so the files are looked at last, and Git looks once more itself.
+  await assertRetained()
+  // The yes to the commits covers no more than them here either.
+  let discard = false
+  if (!entry.prunable) {
+    await assertNoOtherDisk(target)
+    await assertClean()
+    const here = await worktreeEntryOf(target)
+    // Git looks at the rest itself, but it calls these clean. Comparing them can take long, so it is not the last look.
+    const partly = await partlyInGitAt(here)
+    if (partly && partly.id !== partlyInGit) throw new WorktreePartlyInGitError(partly.files)
+    discard = (await look(null)).changeCount > 0 && force
+    if (!discard && await holdsSubmodules(here)) {
+      throw new Error(`The worktree at ${target} contains submodules, so nothing was deleted. To delete it all the same, run git worktree remove --force in a terminal.`)
+    }
+    await assertHead(entry, here)
+  } else if ((await look(null)).changeCount > 0 && !force) throw new Error(`Only Git’s record of ${target} has files that were staged there. Confirm the removal against them.`)
+  assertUnused?.(target)
+  assertWorktreeInPlace(path, target)
   try {
-    await personGit(root, ['worktree', 'remove', ...(force ? ['--force'] : []), target], SLOW)
+    // Nor can what is cut off be finished, so Git is given all the time it needs: killed, it leaves half.
+    await whileRemoving(target, () => personGit(root, ['worktree', 'remove', ...(discard ? ['--force'] : []), target], 0))
   } catch (error) {
     fail('Could not remove the worktree', error)
   }
@@ -780,28 +1025,49 @@ export const remove = async (
 
 // ------------------------------------------------------------------- prune
 
-/**
- * Drops the administrative records of worktrees whose directories are gone.
- * The dry run first is what lets the summary name them: `prune` itself is
- * silent about what it took unless asked, and "pruned 3" with no names is a
- * worse answer than the list.
- */
-export const prune = async (root: string): Promise<{ summary: string; removed: string[] }> => {
-  let removed: string[] = []
-  try {
-    const preview = await gitSaid(root, ['worktree', 'prune', '--dry-run', '-v'])
-    removed = preview
-      .split('\n')
-      .map((line) => /^Removing (?:worktrees\/)?(.+?):/.exec(line.trim())?.[1] ?? null)
-      .filter((name): name is string => name !== null)
-    if (removed.length === 0) return { summary: 'Nothing to prune — every worktree is where git left it.', removed }
-    await personGit(root, ['worktree', 'prune'])
-  } catch (error) {
-    fail('Could not prune', error)
+/** Removes the checked records individually. A missing folder can still have a valuable HEAD. */
+export const prune = async (root: string, stateDir: string): Promise<{ summary: string; removed: string[]; warning?: string }> =>
+  withGitMutation(await repositoryRoot(root) ?? root, () => pruneInRepository(root, stateDir))
+
+const pruneInRepository = async (root: string, stateDir: string): Promise<{ summary: string; removed: string[]; warning?: string }> => {
+  const records = await readGitWorktreeList(root).catch(error => fail('Could not check stale worktrees', error))
+  const stale = records.filter(record => record.prunable && !record.locked)
+  const lost = await unretainedWorktreeHeads(root, stale, records.filter(record => !record.prunable), stateDir)
+    .catch(error => fail('Could not check stale worktree commits', error))
+  const removed: string[] = []
+  const kept: string[] = []
+
+  for (const { path, head } of stale) {
+    if (head && lost.has(head)) {
+      kept.push(`Kept ${path}. To save its commits, search History by commit ID for ${head} and choose Create branch here…`)
+      continue
+    }
+    try {
+      const folderExists = await lstat(path).then(() => true, error => {
+        if (isMissingWorkspaceFileError(error)) return false
+        throw error
+      })
+      if (folderExists) {
+        kept.push(`Kept ${path} because its folder exists.`)
+        continue
+      }
+      // The same that Restore and Clear stop for. Nobody has said yes to it here, and Remove asks.
+      const { own, unread } = await ownInRecord(root, path)
+      if (own.length || unread !== undefined) {
+        kept.push(`Kept ${path}, because ${own.length ? onlyInRecord(own, 'it') : unread}. To drop it all the same, choose Remove… for it.`)
+        continue
+      }
+      await personGit(root, ['worktree', 'remove', '--', path], SLOW)
+      removed.push(basename(path))
+    } catch (error) {
+      kept.push(`Could not prune ${path}. ${gitReason(error)}`)
+    }
   }
+  const summary = removed.length > 0
+    ? `Pruned ${removed.length} stale worktree record${removed.length === 1 ? '' : 's'}: ${removed.join(', ')}.`
+    : stale.length > 0 ? 'No stale worktree records were pruned.' : 'Nothing to prune — every worktree is where git left it.'
   return {
-    summary: `Pruned ${removed.length} stale worktree record${removed.length === 1 ? '' : 's'}: ${removed.join(', ')}.`,
-    removed,
+    summary, removed, ...(kept.length > 0 ? { warning: kept.join('\n') } : {}),
   }
 }
 

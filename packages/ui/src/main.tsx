@@ -4,15 +4,13 @@ import { createRoot } from 'react-dom/client'
 import { App } from './app/App'
 import { GoalBudgetDetail } from './components/SessionBars'
 import { CollaborationSidebar } from './components/Sidebar'
-import { LeftColumnLayout } from './design'
+import { FaultBoundary, faultRootOptions, LeftColumnLayout } from './design'
 import { installPanelComponent } from './slots/PanelBlocks'
 import { AppStore } from './state/store'
 import { StoreProvider } from './state/context'
 import { installOverlayScrollbarTracking } from './styles/overlay-scrollbars'
-import './styles/app.css'
-import './design/foundation/tokens.reading.css'
+import './styles/app-cascade'
 
-document.body.dataset.hdReading = 'compact'
 installPanelComponent()
 installOverlayScrollbarTracking()
 
@@ -36,8 +34,10 @@ void ready.catch((error: unknown) => {
 const container = document.getElementById('root')
 if (!container) throw new Error('#root is missing from index.html')
 
-createRoot(container).render(
+createRoot(container, faultRootOptions).render(
   <StrictMode>
+    {/* The last one. The smaller ones inside hold what they can, so this is for the frame around them. */}
+    <FaultBoundary part="window" size="window">
     <StoreProvider store={store}>
       <LeftColumnLayout.Provider value="stacked">
         <CollaborationSidebar.Provider value={true}>
@@ -47,5 +47,6 @@ createRoot(container).render(
         </CollaborationSidebar.Provider>
       </LeftColumnLayout.Provider>
     </StoreProvider>
+    </FaultBoundary>
   </StrictMode>,
 )

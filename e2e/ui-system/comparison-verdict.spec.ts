@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { pressAnswer } from './press-answer'
 
 for (const theme of ['light', 'dark']) test(`a moved attempt offers another review and names both short commits in ${theme}`, async ({ page }) => {
   await page.goto('/preview.html?comparison-verdict=review-again')
@@ -9,7 +10,7 @@ for (const theme of ['light', 'dark']) test(`a moved attempt offers another revi
   await dialog.getByRole('radio').filter({ hasText: 'Attempt A' }).click()
   await expect(dialog.getByRole('button', { name: 'Review again', exact: true })).toHaveCount(0)
   await dialog.getByRole('radio').filter({ hasText: 'Attempt B' }).click()
-  await expect(dialog).toContainText('The review approved ccccccc, but attempt-2 has moved to bbbbbbb since.')
+  await expect(dialog).toContainText('The review approved ccccccc, but this attempt has moved to bbbbbbb since.')
   await dialog.getByRole('radio').filter({ hasText: 'Approve and merge' }).click()
   await expect(dialog.getByRole('button', { name: 'I merged it', exact: true })).toBeVisible()
   expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
@@ -110,7 +111,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(tiles.nth(1)).toHaveAttribute('data-clicked-through-dock', '')
       }
     }
-    await frame.getByRole('button',{name:'Keep B instead'}).click()
+    await pressAnswer(frame.getByRole('button',{name:'Keep B instead'}))
     await expect(frame.locator('[data-slot="comparison-decision"]')).toContainText('You picked B')
     await expect(frame.getByRole('button',{name:'Merge B into main'})).toBeEnabled()
   })

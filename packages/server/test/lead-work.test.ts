@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { LEAD_WORK_GROUPS, LEAD_WORK_LIMITS, parseLeadWorkBoard, parseLeadWorkDetail, type LeadStage, type LeadWorkBoard } from '@harnessdesk/protocol'
+import { LEAD_LIMITS, LEAD_WORK_GROUPS, LEAD_WORK_LIMITS, parseLeadWorkBoard, parseLeadWorkDetail, type LeadStage, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { leadWorkCards } from '@harnessdesk/lead'
 import { LeadReminderTimer, LeadWorkLedger, LEAD_REMINDER_MISSED_MS, settleLeadReminders, wakeForLeadWork, type LeadWorkLinkState } from '../src/lead/work.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
@@ -646,7 +646,7 @@ test('an unreadable ledger is moved aside, and one that cannot be read right now
   const r = await rig(t)
   const broken = await seed(r, '{"version":1,"items":[')
   assert.deepEqual((await broken.board()).items, [])
-  const aside = (await readdir(join(r.home, 'lead'))).filter(name => name.startsWith('work.json.corrupt-'))
+  const aside = (await readdir(join(r.home, 'lead'))).filter(name => name.startsWith('work.json.damaged-'))
   assert.equal(aside.length, 1)
   assert.equal(await readFile(join(r.home, 'lead', aside[0]!), 'utf8'), '{"version":1,"items":[')
   assert.match(r.notes.join('\n'), /could not be read.*set aside/)
@@ -1342,4 +1342,86 @@ test('reminders that are over are kept for a while, never without end', async t 
   const due = (await early.ledger.dueReminders())[0]!; assert.equal(due.id, first.id); await early.ledger.reminded(due.id, due.remindAt)
   await early.ledger.setReminder({ text: 'Another', at: early.now() + 10 * 60_000, cause: 'person' })
   assert.ok((await early.ledger.board('all')).reminders!.some(one => one.id === first.id))
+})
+
+test('#2982: the board\'s running chats are read strictly, and an empty list is left out', () => {
+  const board = { version: 1, items: [], more: 0 }, running = [{ id: 'fixture:one', title: 'Fix the retry status list' }]
+  assert.deepEqual(parseLeadWorkBoard({ ...board, running }).running, running)
+  assert.equal(Object.hasOwn(parseLeadWorkBoard({ ...board, running: [] }), 'running'), false)
+  for (const bad of [[{ id: 'fixture:one' }], [{ id: 'fixture:one', title: ' ' }], [{ ...running[0], path: '/workspace' }], 'fixture:one'])
+    assert.throws(() => parseLeadWorkBoard({ ...board, running: bad }))
+})
+
+const holding = async (t: TestContext) => {
+  const r = await rig(t), hold = { held: false, until: null as number | null }
+  const ledger = await LeadWorkLedger.open({ ...r.ports, held: () => hold.held })
+  const { calls, wake } = wakes(), pass = () => wakeForLeadWork(ledger, { ...wake, releasedAt: () => hold.until, remind: async (key, text, due) => due.for === 'person' || !hold.held ? wake.remind(key, text) : false })
+  const state = async (id: string) => { const entry = (await ledger.board()).reminders!.find(one => one.id === id)!; return [entry.state, entry.held ?? false, entry.why ?? null] }
+  const back = () => { hold.held = false; hold.until = r.now(); r.tick(1_000); calls.length = 0 }
+  return { r, hold, ledger, calls, wake, pass, state, back }
+}
+
+test('#2982: what came due during a stop waits for the person, and then goes out in one wake that names all of it', async t => {
+  const { r, hold, ledger, calls, pass, state, back } = await holding(t)
+  const own = async (text: string, minutes: number) => (await ledger.setReminder({ text, inMinutes: minutes, cause: 'automatic' })).id
+  const late = await own('Tell the person the certificate runs out', 60), first = await own('Look at the docs', 20), second = await own('Look at the links', 40), ahead = await own('Look at the index', 600)
+  const mine = (await ledger.setReminder({ text: 'Send the notes', inMinutes: 30, cause: 'person' })).id
+  hold.held = true
+  r.tick(25 * 60_000)
+  assert.deepEqual([await state(first), await state(second)], [['set', true, null], ['set', false, null]], 'the one that is due says it waits; the others have their time')
+  r.tick(65 * 60_000)
+  assert.equal(await pass(), 1, 'the person\'s own reminder keeps its time')
+  assert.deepEqual([await state(mine), await state(first), await state(late)], [['fired', false, null], ['set', true, null], ['set', true, null]])
+  back()
+  assert.equal(await pass(), 1, 'one wake, so one request')
+  assert.equal(calls.length, 1)
+  for (const words of ['Look at the docs', 'Look at the links', 'Tell the person the certificate runs out']) assert.ok(calls[0]!.text.includes(words), words)
+  assert.ok(calls[0]!.text.indexOf('Look at the docs') < calls[0]!.text.indexOf('Look at the links'), 'in the order they came due')
+  assert.equal(await pass(), 0, 'and none of them goes twice')
+  assert.deepEqual([await state(first), await state(second), await state(late), await state(ahead)], [['fired', false, null], ['fired', false, null], ['fired', false, null], ['set', false, null]])
+})
+
+test('#2982: of several check-backs on one item only the latest goes; other items\' and a reminder on the same item go too', async t => {
+  const at = (minutes: number) => 1_000_000 + minutes * 60_000
+  const r = await rig(t)
+  const entry = (n: number, item: string, kind: 'check-back' | null, text: string) => ({ id: `remind-${n}`, text, for: 'lead', dueAt: at(n), createdAt: 1_000, state: 'set', item, ...(kind ? { kind } : {}) })
+  await mkdir(dirname(r.file), { recursive: true })
+  await writeFile(r.file, JSON.stringify({ ...stored(3), nextReminder: 6, reminders: [entry(1, 'work-1', 'check-back', 'Check on one'), entry(2, 'work-2', 'check-back', 'Check on two'),
+    entry(3, 'work-1', null, 'Tell the person the certificate runs out'), entry(4, 'work-1', 'check-back', 'Check on one again'), entry(5, 'work-3', 'check-back', 'Check on three')] }))
+  const ledger = await LeadWorkLedger.open(r.ports), { calls, wake } = wakes()
+  r.tick(10 * 60_000)
+  assert.equal(await wakeForLeadWork(ledger, { ...wake, releasedAt: () => r.now() }), 1)
+  assert.deepEqual((await ledger.board()).reminders!.map(one => [one.id, one.state]).sort(), [['remind-1', 'cancelled'], ['remind-2', 'fired'], ['remind-3', 'fired'], ['remind-4', 'fired'], ['remind-5', 'fired']])
+  assert.deepEqual(['work-1', 'work-2', 'work-3'].filter(id => !calls[0]!.text.includes(id)), [])
+  assert.match(calls[0]!.text, /Tell the person the certificate runs out/)
+})
+
+test('#2982: a wake for many that is cut off half-way is the same wake again, and none is lost', async t => {
+  const { r, hold, ledger, calls, wake, back } = await holding(t)
+  for (const [at, text] of ['Look at the docs', 'Look at the links', 'Look at the pictures'].entries()) await ledger.setReminder({ text, inMinutes: 20 + at, cause: 'automatic' })
+  hold.held = true; r.tick(60 * 60_000); back()
+  let left = 1
+  const cut = { dueReminders: () => ledger.dueReminders(), skipped: ledger.skipped.bind(ledger), reminded: async (id: string, at: number, key?: string) => { if (!left--) throw new Error('the desk went away'); await ledger.reminded(id, at, key) } }
+  await assert.rejects(wakeForLeadWork(cut, { ...wake, releasedAt: () => hold.until }))
+  assert.equal(await wakeForLeadWork(ledger, { ...wake, releasedAt: () => hold.until }), 1)
+  assert.equal(calls[0]!.key, calls[1]!.key, 'the same key, which the Lead takes once')
+  assert.equal((await ledger.dueReminders()).length, 0)
+})
+
+test('#2982: more than one wake can hold goes out in as many as it takes, each within what a message may be', async t => {
+  const { r, hold, ledger, calls, pass, back } = await holding(t)
+  // Twenty, each as long as it may be, in letters that quoting makes longer.
+  for (let n = 0; n < 20; n++) await ledger.setReminder({ text: `${n} ${'"'.repeat(190)}`, inMinutes: 20 + n, cause: 'automatic' })
+  hold.held = true; r.tick(60 * 60_000); back()
+  assert.ok(await pass() >= 1)
+  assert.ok(calls.every(call => call.text.length <= LEAD_LIMITS.textChars))
+  assert.equal((await ledger.dueReminders()).length, 0, 'all of them are out')
+})
+
+test('#2982: the marks a stop leaves on the board are read strictly', () => {
+  const board = { version: 1, items: [], more: 0 }, chat = { id: 'fixture:one', title: 'Fix the retry status list' }
+  const reminder = { id: 'remind-1', text: 'Look', for: 'lead', dueAt: 1, createdAt: 1, state: 'set' }
+  assert.deepEqual(parseLeadWorkBoard({ ...board, running: [{ ...chat, left: true }], reminders: [{ ...reminder, held: true }] }), { ...board, running: [{ ...chat, left: true }], reminders: [{ ...reminder, held: true }] })
+  assert.throws(() => parseLeadWorkBoard({ ...board, running: [{ ...chat, left: false }] }))
+  assert.throws(() => parseLeadWorkBoard({ ...board, reminders: [{ ...reminder, held: 'yes' }] }))
 })

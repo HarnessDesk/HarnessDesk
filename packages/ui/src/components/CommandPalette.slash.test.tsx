@@ -89,7 +89,8 @@ it('puts Show Terminal first for "Terminal", above the /terminal command', async
   expect(highlighted()).toContain('Terminal')
   expect(highlighted()).not.toContain('/terminal')
   const command = [...document.body.querySelectorAll('[role="option"]')].find(row => row.textContent?.startsWith('/terminal'))
-  expect(command?.querySelector('[data-palette-result-meta][data-wrap]')?.textContent).toContain('Open a terminal')
+  expect(command?.matches('[data-described]')).toBe(true)
+  expect(command?.querySelector('[data-palette-result-meta]')?.textContent).toContain('Open a terminal')
 })
 
 it('marks the agent’s commands as messages to it, and keeps the app’s under Commands', async () => {
@@ -132,4 +133,10 @@ it('opens the Flows library from "Flows", not New Team (mara-69)', async () => {
   const flows = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.startsWith('Flows'))!
   await act(async () => flows.click())
   expect(openFlows).toHaveBeenCalledTimes(1)
+})
+
+it.each(['add project', 'new project'])('leads "%s" with opening a project folder', async word => {
+  await mount()
+  await type(word)
+  expect(highlighted()).toContain('Open a project folder…')
 })

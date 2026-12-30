@@ -1,3 +1,4 @@
+import { KEPT_PROBE_MS, readKeptProbes, writeKeptProbes, type KeptProbe } from './kept-probes.js'
 import { ResumeEventFence } from './resume-event-fence.js'
 import { markAcpOptions, recommendAcpOptions } from './recommendations.js'
 import { randomUUID } from 'node:crypto'
@@ -9,6 +10,9 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import {
   networkDestination,
+  NOT_RUN_BESIDE_DECLINE,
+  shellResultExitCode,
+  toolCallVerb,
   type NetworkAccess,
   type ToolCallItem,
   approvalId,
@@ -35,6 +39,7 @@ import {
   type ConfigOption,
   type GrantControl,
   type OptionConfirm,
+  type BackgroundTask,
   type ContextBreakdown,
   type ContextSegment,
   type ItemId,
@@ -139,6 +144,7 @@ import {
   ACP_SESSION_LOADOUT_CAPABILITY,
   ACP_SESSION_DELETE,
   ACP_SESSION_DELETE_CAPABILITY,
+  ACP_SESSION_WRITER_STOPPED,
   ACP_INSTRUCTIONS_CAPABILITY,
   ACP_ATTACHMENT_RECEIPT,
   type AcpAttachmentCapability,
@@ -166,7 +172,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { commandFolder, foldToolNotice, permissionChanges, permissionCommand, permissionEditPaths, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
+import { commandFolder, foldToolNotice, COMMAND_SHOWN_CHARS, EDIT_KIND, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionInput, permissionInputFacts, permissionInputOmitted, permissionKind, permissionSwitchesMode, permissionWider, projectToolItem, rememberPermissionInput, saysWider, type PermissionInput, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -421,6 +427,12 @@ export interface AcpAgentConfig {
    */
   readonly resolveProvider?: (cwd?: string) => Promise<string | null>
   /**
+   * Whether the agent's own sign-in is all a session in `cwd` can be running on: no key, helper or token anywhere in its
+   * configuration that would take its place. Supplied by the host; absent, nobody can say. See
+   * `AgentRuntime.managerSharesAccount`.
+   */
+  readonly signInOnly?: (cwd: string | null) => Promise<boolean>
+  /**
    * Where an agent that puts no usage on the wire writes it down.
    * Antigravity's server counts every model call in its own conversation
    * store and sends none of it over ACP. Asked when a turn opens, for a mark
@@ -545,8 +557,14 @@ const REOPEN_DEADLINE_MS = 15_000
  * Past it the next open or model read asks the agent again.
  */
 export const NO_MODELS_FRESH_MS = 60_000
+/** Probes that cannot be closed and opened again, left open in the agent's shared process: each may hold helpers of its own. */
+const HELD_PROBES_MAX = 4
+/** A check that takes longer lets the next one in its folder go on, on another probe. */
+const CHECK_TURN_MS = 10_000
 /** A catalogue read that fails after this long is one a person waited for. */
 const SLOW_REFUSAL_MS = 1_000
+/** An agent drops what stood beside a declined request at once. One it drops later than this ran out by itself. */
+const BESIDE_DECLINE_MS = 10_000
 
 /** What a stop's reopen is opening on, so a reopen given up on can end it. */
 interface ReopenTrack {
@@ -690,39 +708,6 @@ export const toolNameOf = (
   const kept = already?.trim()
   if (kept && !GENERIC_TITLES.has(kept.toLowerCase())) return kept
   return title ?? kept ?? update.kind ?? 'tool'
-}
-
-/** A tool titled by its wire name — `server__tool`, `mcp__server__tool` or `tool (server MCP Server)` — and nothing else. */
-const WIRE_TOOL_TITLE = /^(?:mcp__)?[A-Za-z0-9][A-Za-z0-9._-]*?__[A-Za-z0-9][A-Za-z0-9_-]*$|^[A-Za-z0-9][A-Za-z0-9_-]* \([^()]+ MCP Server\)$/
-
-/** The most of a tool's input a permission card shows, and the longest value it shows whole. */
-const INPUT_FACTS_MAX = 6
-const INPUT_FACT_CHARS = 500
-
-/**
- * What a tool titled only by its wire name was asked to do, from its own
- * input: the plain values (an address, a name, a number), as label and
- * value, for the card to show. An external browser request read
- * `<server>__new_page` and nothing else, with the address it would
- * open behind the dimmed transcript (blind test K28). Display facts only:
- * they grant nothing.
- */
-export const permissionInputFacts = (title: string | undefined, rawInput: unknown): { label: string; value: string }[] => {
-  if (!title || !WIRE_TOOL_TITLE.test(title.trim()) || typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) return []
-  const facts: { label: string; value: string }[] = []
-  for (const [key, value] of Object.entries(rawInput as Record<string, unknown>)) {
-    if (facts.length === INPUT_FACTS_MAX) break
-    const text = typeof value === 'string' ? value.trim() : typeof value === 'number' || typeof value === 'boolean' ? String(value) : ''
-    if (!text) continue
-    const label = /^(url|uri|href)$/i.test(key) ? 'Address' : key
-      .replace(/[_-]+/g, ' ')
-      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .trim()
-      .toLowerCase()
-      .replace(/^./, (first) => first.toUpperCase())
-    facts.push({ label, value: text.length > INPUT_FACT_CHARS ? `${text.slice(0, INPUT_FACT_CHARS)}\u2026` : text })
-  }
-  return facts
 }
 
 export const permissionReason = (toolCall: AcpToolCallUpdate): string | null => {
@@ -1118,6 +1103,9 @@ export class AcpRuntime implements AgentRuntime {
   #forgetResumeOwners(connection?: AcpConnection, owners = [...this.#resumeOwners.entries()], released?: AgentSession | 'idle'): void {
     for (const [id, owner] of owners) {
       if (this.#resumeOwners.get(id) !== owner || connection && owner.track?.connection !== connection) continue
+      // An open the agent refused has ended, with the agent's own reason, and left nothing that a death would have to end. What
+      // stops after it, the process made for it or the shared one now at rest, must not reach the host before that reason.
+      if (owner.track?.refused) continue
       this.#resumeOwners.delete(id)
       this.#resumeEventFence.forget(id, owner.token)
       owner.died()
@@ -1287,6 +1275,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#restored = null
     this.#lastAccount = null
     this.#signIn = { state: 'unknown' }
+    this.#refused = false
     this.#initialized = null
     this.#historyCache = null
     this.#catalogKnown = false
@@ -1388,6 +1377,7 @@ export class AcpRuntime implements AgentRuntime {
           if (typeof id !== 'string') throw new Error('Invalid option probe identity.')
           this.#storedProbeIds.add(makeSessionId(id))
         }
+        for (const [id, kept] of readKeptProbes(config.probeSessionsFile)) if (this.#storedProbeIds.has(id)) this.#keptProbes.set(id, kept)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
@@ -1471,8 +1461,14 @@ export class AcpRuntime implements AgentRuntime {
 
   readonly #workers = new Set<AcpConnection>()
   readonly #sessionConnections = new Map<SessionId, AcpConnection>()
+  // Releasing a handle doesn't confirm writer exit. Keep the writer's
+  // connection until its process has exited or its delete has succeeded.
+  readonly #trashOwners = new Map<AcpConnection, Set<SessionId>>()
+  readonly #deleting = new Set<SessionId>()
   readonly #pendingForks = new Map<AcpConnection, number>()
   readonly #closing = new Map<SessionId, Promise<void>>()
+  /** Kept probes being opened again: taken, though no session stands for them yet. */
+  readonly #reopening = new Set<SessionId>()
   #sharedReleasePending = false
   #idleStopping: Promise<void> | null = null
   readonly #readRest = new Map<SessionId, ReturnType<typeof setTimeout>>()
@@ -1484,17 +1480,16 @@ export class AcpRuntime implements AgentRuntime {
 
   #restReadLater(session: AcpSession): void {
     this.#cancelReadRest(session.id)
+    // Closed, it could not be opened again: a few stay until the process rests.
+    if (this.#keptProbes.has(session.id) && !this.#canReopenProbes &&
+      this.connectionFor(session.id) === this.#connection && this.#heldProbes <= HELD_PROBES_MAX) return
     const timer = setTimeout(() => {
       this.#readRest.delete(session.id)
       const id = session.id
       const probe = this.#isProbe(id)
-      // Registered before the close resolves its waiters, so a reader waiting
-      // on this close finds the spare instead of opening another session.
-      const draft = probe && this.#probe === session && this.#storedProbeIds.has(id)
-      if (draft) this.#spareProbes.set(id, session.settings().cwd)
       void session.close()
         .then(() => probe ? this.#eraseProbe(id) : undefined, (error) => {
-          this.#spareProbes.delete(id)
+          this.#keptProbes.delete(id)
           this.#config.logger?.warn?.('a read handle could not close', {
             agent: this.#config.id, error: describeAcp(error),
           })
@@ -1514,7 +1509,7 @@ export class AcpRuntime implements AgentRuntime {
   async #eraseProbe(id: SessionId): Promise<void> {
     if (!this.#canDelete || !this.#storedProbeIds.has(id) || this.#sessions.has(id)) return
     try {
-      await this.#connection.request<AcpSessionDeleted>(ACP_SESSION_DELETE, { sessionId: String(id) })
+      await this.#deleteStoredSession(id)
       this.#retireProbe(id)
     } catch (error) {
       this.#config.logger?.warn?.('the agent would not delete a probe session', {
@@ -1547,13 +1542,18 @@ export class AcpRuntime implements AgentRuntime {
 
   readonly #releasingWorkers = new WeakMap<AcpConnection, AgentSession>()
 
+  async #stopConnection(connection: AcpConnection): Promise<void> {
+    await connection.stop()
+    if (await connection.shutdownComplete() && !connection.alive) this.#trashOwners.delete(connection)
+  }
+
   /** Retire only the owners held by this exact dedicated worker after it stops. */
   async #stopWorker(connection: AcpConnection, released?: AgentSession): Promise<void> {
     const owners = [...this.#resumeOwners.entries()].filter(([, owner]) => owner.track?.connection === connection)
     // The worker exit callback and the requested close can join the same stop.
     if (released) this.#releasingWorkers.set(connection, released)
     try {
-      await connection.stop()
+      await this.#stopConnection(connection)
       this.#workers.delete(connection)
       this.#forgetResumeOwners(connection, owners, this.#releasingWorkers.get(connection))
     } finally {
@@ -1564,13 +1564,15 @@ export class AcpRuntime implements AgentRuntime {
   #stoppingConnections: Promise<void> | null = null
 
   async #stopConnections(): Promise<void> {
+    // The next process is given the secret as it is now.
+    this.#forgetSecretLook()
     for (const id of this.#readRest.keys()) this.#cancelReadRest(id)
     for (const timer of this.#acpLoginTimers.values()) clearTimeout(timer)
     this.#acpLoginTimers.clear()
     this.#stoppingConnections ??= (async () => {
       this.#controlProcessGeneration++
       for (const session of this.#sessions.values()) this.#retireBridge(session)
-      await Promise.all([this.#connection, ...this.#workers].map(connection => connection.stop()))
+      await Promise.all([this.#connection, ...this.#workers].map(connection => this.#stopConnection(connection)))
       this.#workers.clear()
       this.#sessionConnections.clear()
     })()
@@ -1595,8 +1597,27 @@ export class AcpRuntime implements AgentRuntime {
     return manager
   }
 
+  /** A key kept at the desk goes to the conversations and never to a manager session, so one that is kept answers no. */
+  async managerSharesAccount({ cwd }: { readonly id: SessionId; readonly cwd: string | null }): Promise<boolean> {
+    if (this.#handedKeys.size > 0 || this.#secrets.some(secret => typeof this.#config.resolveSecret?.(secret.env) === 'string')) return false
+    try { return await this.#config.signInOnly?.(cwd) === true } catch { return false }
+  }
+
   connectionFor(id: SessionId): AcpConnection {
     return this.#sessionConnections.get(id) ?? this.#connection
+  }
+
+  #bindSessionConnection(id: SessionId, connection: AcpConnection): void {
+    this.#sessionConnections.set(id, connection)
+    if (this.#canDelete !== 'trash') return
+    const sessions = this.#trashOwners.get(connection) ?? new Set<SessionId>()
+    sessions.add(id)
+    this.#trashOwners.set(connection, sessions)
+  }
+
+  /** Whether this agent's bridge says it can tell that its model has asked for nothing yet. */
+  get tellsFirstTool(): boolean {
+    return (this.#initialized?._meta?.['harnessdesk'] as Record<string, unknown> | undefined)?.[ACP_FIRST_TOOL_CAPABILITY] === true
   }
 
   get info(): RuntimeInfo {
@@ -1808,7 +1829,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#probeOptionsAt = null
     this.#folderOptions.clear()
     this.#folderDefaultModels.clear()
-    this.#draftDefaultRead.clear()
+    this.#checkProbes.clear()
     this.#catalogKnown = false
     this.#catalogRefusedAt = null
     this.#catalogDefault = null
@@ -1825,9 +1846,13 @@ export class AcpRuntime implements AgentRuntime {
     // either. Refusing here also leaves a disposed runtime's health as it
     // was, rather than reporting a runtime that is gone as `starting`.
     if (this.#disposed) throw shutDown(this.#name)
+    const signedOut = this.awaitsSignIn()
     this.#setHealth({ state: 'starting' })
     // A fresh process is a fresh question: what the last one showed about
-    // its sign-in may be the very thing that changed between the two.
+    // its sign-in may be the very thing that changed between the two. The
+    // question is whoever started it to ask, though: a probe beside their own
+    // sign-in or message would put a second sign-in page in front of them.
+    this.#startedSignedOut = signedOut
     this.#signIn = { state: 'unknown' }
     if (!(await this.#decideLaunch())) {
       throw new Error(`${this.#name} will not start: ${(this.#health as { message?: string }).message ?? 'blocked'}`)
@@ -1979,7 +2004,7 @@ export class AcpRuntime implements AgentRuntime {
    * tools and is only logged.
    */
   async #observeToolReach(): Promise<void> {
-    if (!this.#config.toolServer || this.#toolServerRefused) return
+    if (!this.#config.toolServer || this.#toolServerRefused || this.#waitsForSignIn) return
     try {
       await this.#useProbe(undefined, async () => {})
     } catch (error) {
@@ -2137,6 +2162,8 @@ export class AcpRuntime implements AgentRuntime {
     this.#opening = null
   }
 
+  markOptions(options: readonly ConfigOption[]): readonly ConfigOption[] { return markAcpOptions(options) }
+
   /** Stop only the helper process; the host keeps the session and catalogue records. */
   async stopForIdle(released?: AgentSession): Promise<boolean> {
     if (this.#health.state !== 'ready' || this.#acpLogins.size > 0 || this.#opening !== null || this.#optionReads > 0 || this.#sessionOpens > 0 || this.#resuming.size > 0 || this.#closing.size > 0) return false
@@ -2149,6 +2176,7 @@ export class AcpRuntime implements AgentRuntime {
     // Host callers then join start(), which waits for this stop to finish.
     const owners = [...this.#resumeOwners.entries()]
     const stopping = Promise.resolve().then(async () => {
+      await Promise.all([...this.#sessions.values()].map(session => this.#putAway(session)))
       await this.#stopConnections()
       this.#forgetResumeOwners(undefined, owners, released ?? 'idle')
       for (const session of this.#sessions.values()) session.released()
@@ -2170,19 +2198,19 @@ export class AcpRuntime implements AgentRuntime {
   /**
    * `AgentRuntime.refreshCatalog`, the ACP way. The protocol declares models
    * and modes in `session/new` and has no "list them again"; the only clean
-   * re-ask is a fresh process — opening probe sessions on a timer would leak
-   * one per tick into the agent. So: when nothing but the probe is open, the
+   * re-ask is a fresh process. So: when nothing but the probe is open, the
    * agent is stopped and started, which also re-resolves the CLI it drives;
    * with a session open, nothing happens and the next `session/new` declares
    * whatever the agent knows then.
    */
-  async refreshCatalog(): Promise<CatalogRefresh> {
+  async refreshCatalog(request?: { readonly background?: boolean; readonly anyway?: boolean }): Promise<CatalogRefresh> {
+    if (!request?.background) this.forgetNewSessionDefaults()
     if (this.#health.state === 'ready' && this.#config.accountDependsOnLaunch) {
       await this.#recheckLaunch()
       if (this.#transportChanged) return { refreshed: false, reason: TRANSPORT_RESTART }
     }
-    const done = await this.#restartIfIdle('refresh')
-    if (!done.restarted) return { refreshed: false, ...(done.reason ? { reason: done.reason } : {}) }
+    const done = await this.#restartIfIdle('refresh', !request?.background && request?.anyway === true)
+    if (!done.restarted) return { refreshed: false, ...(done.reason ? { reason: done.reason } : {}), ...(done.anyway ? { anyway: true } : {}) }
     this.emit({ type: 'catalog/changed', runtime: runtimeId(this.#config.id) })
     return { refreshed: true }
   }
@@ -2242,14 +2270,14 @@ export class AcpRuntime implements AgentRuntime {
    * Stops and starts the agent when that loses nothing, and says why when it
    * will not.
    *
-   * Idle means no turn in flight, not no session open — a window nearly
-   * always has a conversation open, and a rule that waited for none would
-   * never fire. Open sessions are dropped on the restart and resumed by the
+   * Idle means nothing at work (`#whatRuns`), not no session open — a window
+   * nearly always has a conversation open, and a rule that waited for none
+   * would never fire. Open sessions are dropped on the restart and resumed by the
    * host through `session/load` on their next use, so this is only allowed
    * for an agent that keeps its sessions; one that does not would lose the
    * conversation, and waits until nothing but the probe is open.
    */
-  async #restartIfIdle(why: string): Promise<{ restarted: boolean; reason?: string }> {
+  async #restartIfIdle(why: string, anyway = false): Promise<{ restarted: boolean; reason?: string; anyway?: true }> {
     // Every refusal carries the sentence that explains it. The boolean alone
     // was enough while the only caller was a background timer; the moment a
     // person presses a button that ends here, "no" without "because" is a
@@ -2276,20 +2304,11 @@ export class AcpRuntime implements AgentRuntime {
     const live = crashed
       ? []
       : [...this.#sessions.values()].filter((session) => !this.#isProbe(session.id))
-    const busy = live.filter((session) => session.busy)
-    if (busy.length > 0) {
-      this.#config.logger?.debug?.('agent restart deferred; a turn is in flight', {
-        agent: this.#config.id,
-        why,
-        busy: busy.length,
-      })
-      return {
-        restarted: false,
-        reason:
-          busy.length === 1
-            ? 'A turn is in flight; it will re-read once that finishes.'
-            : `${busy.length} turns are in flight; it will re-read once they finish.`,
-      }
+    const holds = this.#whatRuns(live, anyway)
+    if (holds) {
+      const reason = holds.until ? `${holds.what}; it will re-read once ${holds.until}.` : `${holds.what}.`
+      this.#config.logger?.debug?.('agent restart deferred; its work goes on', { agent: this.#config.id, why, holds: reason })
+      return { restarted: false, reason, ...(holds.outlasts && this.info.capabilities.resume ? { anyway: true } : {}) }
     }
     if (live.length > 0 && !this.info.capabilities.resume) {
       this.#config.logger?.debug?.('agent restart deferred; it keeps no sessions and some are open', {
@@ -2323,28 +2342,99 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   /**
+   * What a restart would cut off, as words a person reads, or null when it
+   * would lose nothing: a turn in flight, a background task or a sub-agent
+   * that outlasted its turn (`outlasts`, which a person may give up: `anyway`),
+   * or a question that waits for its answer. Every restart the desk makes of
+   * its own accord asks this one test.
+   */
+  #whatRuns(live: readonly AcpSession[], anyway = false): Held | null {
+    const busy = live.filter((session) => session.busy).length
+    if (busy > 0) {
+      return busy === 1
+        ? { what: 'A turn is in flight', until: 'that finishes' }
+        : { what: `${busy} turns are in flight`, until: 'they finish' }
+    }
+    const [first, ...more] = anyway ? [] : live.flatMap((session) => session.outlasting())
+    if (first !== undefined) {
+      const others = more.length === 0 ? '' : more.length === 1 ? ' and one more' : ` and ${more.length} more`
+      return { what: `${this.#name} still runs “${first.length > 60 ? `${first.slice(0, 59)}…` : first}”${others}`, until: more.length === 0 ? 'that finishes' : 'they finish', outlasts: true }
+    }
+    if (live.some((session) => session.waitsForAnswer)) return { what: `${this.#name} waits for your answer`, until: 'it has one' }
+    return live.some((session) => session.reopening) ? { what: 'A conversation is opening or closing' } : null
+  }
+
+  /** What a changed secret waits for: the same work, and whatever is only on its way. */
+  #secretHeld(): Held | null {
+    return this.#whatRuns([...this.#sessions.values()].filter((session) => !this.#isProbe(session.id))) ??
+      (this.#optionReads > 0 || this.#sessionOpens > 0 || this.#closing.size > 0 ? { what: 'A conversation is opening or closing' } : null)
+  }
+
+  secretWaitsFor(then: string): string | null {
+    const held = this.#secretHeld()
+    if (!held) return null
+    const until = held.until?.replace('that finishes', 'that ends or is stopped').replace('they finish', 'they end or are stopped')
+    return `${held.what}; ${then} once ${until ?? 'that is done'}.`
+  }
+
+  #secretLook: ReturnType<typeof setInterval> | null = null
+
+  /**
+   * A changed secret is taken up by itself when the last work ends: with a
+   * dead old key every turn fails, and the half-hourly question is far off. It
+   * wants two quiet looks in a row, because an agent goes back to work to
+   * answer the report of what has just ended.
+   */
+  #takeSecretWhenQuiet(): void {
+    if (this.#secretLook || this.#disposed) return
+    let quiet = false
+    this.#secretLook = setInterval(() => {
+      const before = quiet
+      quiet = this.#secretHeld() === null
+      if (!before || !quiet) return
+      this.#forgetSecretLook()
+      void this.reloadSecrets().then((applied) => {
+        if (applied === 'restarted') this.emit({ type: 'account/changed', runtime: runtimeId(this.#config.id) })
+      }).catch((error) => this.#config.logger?.warn?.('the agent could not be restarted for a changed secret', { agent: this.#config.id, error: describeAcp(error) }))
+    }, SECRET_LOOK_MS)
+    this.#secretLook.unref?.()
+  }
+
+  #forgetSecretLook(): void {
+    if (this.#secretLook) clearInterval(this.#secretLook)
+    this.#secretLook = null
+  }
+
+  /** The background tasks the agent last said still run in this conversation, by name. */
+  runningTasks(id: SessionId): readonly string[] {
+    return this.#tasks?.running(id) ?? []
+  }
+
+  /**
    * A declared secret changed. The agent read its environment when it
    * started, so the only way the new value reaches it is a new process.
    *
    * Unlike a catalogue refresh this restarts even when sessions are open and
    * the agent cannot resume them: an agent missing its key fails every turn,
    * so a conversation kept alive against it is worth nothing. A turn actually
-   * in flight is still never killed — the host says the key applies next
-   * start, and means it.
+   * in flight, or work that outlasted one, is still never killed: the change
+   * waits for it (`#takeSecretWhenQuiet`), and the host says for what.
    */
   async reloadSecrets(): Promise<SecretReload> {
     if (this.#secrets.length === 0) return 'unsupported'
     // Whatever happens below, the next handshake is the one that hands the
     // changed key over, so that is when the agent is told to use it.
     if (this.#secrets.some((secret) => secret.acpMethod)) this.#keyAuthPending = true
+    // Nor does what it said without the key stand, whenever that is.
+    this.#forgetRefusal()
     if (this.#health.state !== 'ready' || this.#transportChanged) return 'deferred'
-    const busy = [...this.#sessions.values()].some(
-      (session) => !this.#isProbe(session.id) && session.busy,
-    )
-    if (busy || this.#optionReads > 0 || this.#sessionOpens > 0 || this.#closing.size > 0) {
-      this.#config.logger?.info?.('secret changed but a turn is in flight; it applies next start', {
+    const holds = this.#secretHeld()
+    if (holds) {
+      this.#config.logger?.info?.('secret changed but its work goes on; it applies once that is over', {
         agent: this.#config.id,
+        holds: holds.what,
       })
+      this.#takeSecretWhenQuiet()
       return 'busy'
     }
     this.#config.logger?.info?.('restarting agent', { agent: this.#config.id, why: 'a secret changed' })
@@ -2481,7 +2571,7 @@ export class AcpRuntime implements AgentRuntime {
     if (this.#health.state !== 'ready' && this.#restored?.models) return this.#restored.models
     // One just waited for in vain is not waited for again: a seat check asks every agent, twice a form. One that
     // refuses at once costs nothing to ask, and is asked every time.
-    if (!this.#catalogKnown && this.#health.state === 'ready') {
+    if (!this.#catalogKnown && this.#health.state === 'ready' && !this.#waitsForSignIn) {
       if (this.#catalogRefusedAt === null) await this.#probeCatalog()
       else if (Date.now() - this.#catalogRefusedAt >= NO_MODELS_FRESH_MS) {
         // Asked again behind the answer: `catalog/changed` says when it has one.
@@ -3008,6 +3098,8 @@ export class AcpRuntime implements AgentRuntime {
     // signed in.
     const signedOut: SignInObservation = { state: 'required', message: 'Signed out.', signedOut: true }
     this.#signIn = signedOut
+    const beforeRefused = this.#refused
+    this.#refused = !this.#config.identityIsStatus
     this.#rememberRecordIdentity(null, signedOut.message)
     const signedOutGeneration = ++this.#refusalGeneration
     const rollback: LogoutRollback = { before, beforeAccount, beforeSignedOutIdentity, beforeGeneration, beforeObservation }
@@ -3050,6 +3142,7 @@ export class AcpRuntime implements AgentRuntime {
       }
       if (this.#signIn === signedOut) {
         this.#signIn = rollback.before
+        this.#refused = beforeRefused
         this.#signedOutIdentity = rollback.beforeSignedOutIdentity
         this.#lastAccount = rollback.beforeAccount
       }
@@ -3489,6 +3582,26 @@ export class AcpRuntime implements AgentRuntime {
     return this.cancelLeavesSubagents && this.#reopenVerb(session) !== null
   }
 
+  /** The sub-agents of this conversation its agent can end one by one: see `AcpTasks.helpers`. */
+  stoppableHelpers(id: SessionId): readonly BackgroundTask[] {
+    return this.#tasks?.helpers(id) ?? []
+  }
+
+  /**
+   * Ends them. One that ended by itself meanwhile is as good as stopped; one that still works is named, and so is one
+   * whose agent has not answered after as long as a cancelled turn is given to settle.
+   */
+  async stopHelpers(id: SessionId): Promise<void> {
+    const helpers = this.stoppableHelpers(id)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), this.cancelSettleMs) })
+    const stopped = await Promise.all(helpers.map((helper) => Promise.race([this.#tasks?.stop(id, helper.id), late])))
+    clearTimeout(timer)
+    const still = new Set(this.stoppableHelpers(id).map((helper) => helper.id))
+    const left = helpers.find((helper, index) => !stopped[index] && still.has(helper.id))
+    if (left) throw new Error(`${this.#name} could not stop “${left.label}”.`)
+  }
+
   #sharesConnection(id: SessionId, connection: AcpConnection): boolean {
     return connection === this.#connection || this.#pendingForks.has(connection) ||
       [...this.#sessionConnections].some(([other, owner]) => other !== id && owner === connection)
@@ -3519,6 +3632,7 @@ export class AcpRuntime implements AgentRuntime {
       if (this.#titleRetries.has(session.id)) this.#titleAsked.delete(session.id)
       this.#dropTitleRetry(session.id)
       const connection = this.connectionFor(session.id)
+      if (this.#probePicks.get(session.id)?.length) await this.#putAway(session)
       try {
         const hasSiblings = [...this.#sessionConnections].some(([id, sibling]) => id !== session.id && sibling === connection)
         if (connection === this.#connection || hasSiblings || this.#pendingForks.has(connection)) {
@@ -3588,14 +3702,19 @@ export class AcpRuntime implements AgentRuntime {
     if (!this.#canDelete) {
       throw new Error(`${this.#name} cannot delete a stored conversation.`)
     }
-    const live = this.#sessions.get(id)
-    if (live) {
-      await live.close()
-      this.#sessions.delete(id)
+    if (this.#deleting.has(id)) throw new Error('This conversation is already being moved to the Trash.')
+    this.#deleting.add(id)
+    let result: AcpSessionDeleted
+    try {
+      const live = this.#sessions.get(id)
+      if (live) {
+        await live.close()
+        this.#sessions.delete(id)
+      }
+      result = await this.#deleteStoredSession(id)
+    } finally {
+      this.#deleting.delete(id)
     }
-    const result = await this.#connection.request<AcpSessionDeleted>(ACP_SESSION_DELETE, {
-      sessionId: String(id),
-    })
     this.#tasks?.forget(id)
     this.#dropTitleRetry(id)
     this.#titleAsked.delete(id)
@@ -3608,6 +3727,32 @@ export class AcpRuntime implements AgentRuntime {
     const removed = result?.removed?.length ?? 0
     this.#config.logger?.debug?.('session deleted', { session: String(id), removed, disposition })
     return { disposition, removed }
+  }
+
+  async #deleteStoredSession(id: SessionId): Promise<AcpSessionDeleted> {
+    const params = { sessionId: String(id) }
+    if (this.#canDelete !== 'trash') return this.#connection.request(ACP_SESSION_DELETE, params)
+    const owners = [...this.#trashOwners].filter(([, sessions]) => sessions.has(id)).map(([connection]) => connection)
+    const reachable = owners.filter(connection => connection.alive)
+    const reaped = await Promise.all(owners.map(connection => connection.shutdownComplete()))
+    const stillStopping = 'The conversation is still stopping. Try deleting it again.'
+    if (reaped.includes(false)) throw new Error(stillStopping)
+    const owner = reachable.pop() ?? this.#connection
+    // A reopen can put the conversation on another bridge while the earlier
+    // bridge still has a live fork. Every earlier writer must answer too.
+    await Promise.all(reachable.map(async connection => {
+      const closed = await connection.request<{ _meta?: Record<string, unknown> }>('session/close', {
+        ...params, _meta: { [ACP_SESSION_WRITER_STOPPED]: true },
+      }, 10_000)
+      if (closed?._meta?.[ACP_SESSION_WRITER_STOPPED] !== true) throw new Error(stillStopping)
+    }))
+    if (!await owner.shutdownComplete()) throw new Error(stillStopping)
+    const result = await owner.request<AcpSessionDeleted>(ACP_SESSION_DELETE, params)
+    for (const [connection, sessions] of this.#trashOwners) {
+      sessions.delete(id)
+      if (sessions.size === 0) this.#trashOwners.delete(connection)
+    }
+    return result
   }
 
   /** Whether the agent declared `ACP_SESSION_DELETE` in the handshake. */
@@ -3635,10 +3780,12 @@ export class AcpRuntime implements AgentRuntime {
   async defaultSessionOptions(
     cwd?: string,
     values?: Readonly<Record<string, OptionValue>>,
-    request?: { readonly fresh: boolean },
+    request?: { readonly fresh?: boolean; readonly starting?: boolean },
   ): Promise<readonly ConfigOption[]> {
-    if (request?.fresh) return this.#freshSessionOptions(cwd, values)
-    return this.#sessionOptions(cwd, values)
+    if (request?.starting) this.#startsAsked++
+    try {
+      return await (request?.fresh ? this.#freshSessionOptions(cwd, values) : this.#sessionOptions(cwd, values))
+    } finally { if (request?.starting) this.#startsAsked-- }
   }
 
   #recommendOptions(options: readonly ConfigOption[], cwd?: string): readonly ConfigOption[] {
@@ -3652,9 +3799,14 @@ export class AcpRuntime implements AgentRuntime {
     return own
   }
 
-  /** A one-off probe in `cwd`, applying only `values`; the shared draft is left as it is. */
+  /**
+   * What a new conversation in `cwd` would offer with only `values` picked; the shared draft is left as it is. An agent
+   * that deletes a probe is given one for the question. Any other would keep each for good, so its folder's own is asked.
+   */
   async #freshSessionOptions(cwd?: string, values?: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> {
+    this.#refuseWhileSignedOut()
     if (this.#health.state === 'idle') throw new Error(`${this.#name}'s session options cannot be read while idle.`)
+    if (this.#keepsProbes) return this.#checkedSessionOptions(cwd ?? homedir(), values)
     this.#optionReads++
     let probe: AcpSession | undefined
     try {
@@ -3679,6 +3831,120 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
+  /** The same question put to the folder's kept probe, one at a time. */
+  async #checkedSessionOptions(where: string, values?: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> {
+    this.#optionReads++
+    const before = this.#checkTurns.get(where) ?? Promise.resolve()
+    const work = before.then(async () => {
+      const probe = await this.#openCheckProbe(where)
+      try {
+        return recommendAcpOptions(await this.#draftOptions(probe, values), this.#folderDefaultModels.get(where) ?? null)
+      } finally { this.#restReadLater(probe) }
+    })
+    const turn = before.then(() => settledWithin(work, CHECK_TURN_MS)).then(answered => {
+      if (!answered) this.#checkProbes.delete(where)
+      if (this.#checkTurns.get(where) === turn) this.#checkTurns.delete(where)
+    })
+    this.#checkTurns.set(where, turn)
+    try { return await work } finally {
+      this.#optionReads--
+      await this.#restSharedIfUnused()
+    }
+  }
+
+  /** The folder's probe with nothing picked on it, as a new conversation there starts. */
+  async #openCheckProbe(where: string): Promise<AcpSession> {
+    const open = this.#checkProbes.get(where)
+    if (open) {
+      this.#cancelReadRest(open.id)
+      await this.#closing.get(open.id)
+      const kept = this.#keptProbes.get(open.id)
+      if (this.#sessions.get(open.id) === open && kept && this.#keptStands(kept) && await this.#clearPicks(open, kept)) {
+        this.#folderDefaultModels.set(where, kept.model)
+        return open
+      }
+    }
+    const { probe } = await this.#openKeptProbe(where)
+    this.#sessions.set(probe.id, probe)
+    if (this.#keptProbes.has(probe.id)) this.#checkProbes.set(where, probe)
+    return probe
+  }
+
+  /**
+   * A probe in `where` that says what a new conversation there starts with: a kept one, opened again and put back to
+   * what it was first given, or else a new one. `opened` is what the agent declared; `isNew` is false for a kept one.
+   */
+  async #openKeptProbe(where: string): Promise<{ readonly probe: AcpSession; readonly opened: AcpNewSessionResult; readonly isNew: boolean }> {
+    const spare = this.#spareProbe(where)
+    if (spare) {
+      const kept = this.#keptProbes.get(spare)!
+      // The draft and a check can look for one at the same moment, and each needs a conversation of its own.
+      this.#reopening.add(spare)
+      const opened = await this.#reopenSpareProbe(spare, where).finally(() => this.#reopening.delete(spare))
+      if (opened) {
+        const probe = AcpSession.probe(this, opened, where)
+        this.#sessions.set(probe.id, probe)
+        this.#optionProbeIds.add(probe.id)
+        if (await this.#clearPicks(probe, kept)) {
+          this.#folderDefaultModels.set(where, kept.model)
+          return { probe, opened, isNew: false }
+        }
+        this.#restReadLater(probe)
+      }
+    }
+    const opened = await this.#openWithTools<AcpNewSessionResult>('session/new', { cwd: where }, undefined, true)
+    const probe = AcpSession.probe(this, opened, where)
+    const model = this.#rememberDefaultModel(where, probe)
+    this.#declaredByProbe.set(probe.id, opened)
+    this.#rememberProbe(probe.id, { cwd: where, at: Date.now(), build: this.#build, model, values: Object.fromEntries(
+      probe.options().filter(option => !option.disabled).map(option => [option.id, option.currentValue])) })
+    return { probe, opened, isNew: true }
+  }
+
+  /** Puts a kept probe back to what it was first given. False when that cannot be done, and it is not used again. */
+  async #clearPicks(probe: AcpSession, kept: KeptProbe): Promise<boolean> {
+    const asGiven = (): boolean => Object.entries(kept.values).every(([id, value]) => findOption(probe.options(), id)?.currentValue === value)
+    try {
+      await this.#takePicksBack(probe)
+      if (asGiven()) return true
+      // Its process ended before its picks were taken back. A control still there that it was not given came with them.
+      await this.#draftOptions(probe, kept.values)
+      this.#probePicks.delete(probe.id)
+      if (asGiven() && probe.options().filter(option => !option.disabled).length === Object.keys(kept.values).length) return true
+      throw new Error('It no longer starts as it did.')
+    } catch (error) {
+      this.#dropKept(probe.id, error)
+      return false
+    }
+  }
+
+  /**
+   * Takes back what was picked on a kept probe, newest first. Setting each control to its first value would not do: a
+   * control that a pick has shown can be reached only while that pick stands, and keeps its own value out of sight.
+   */
+  async #takePicksBack(probe: AcpSession): Promise<void> {
+    const picks = this.#probePicks.get(probe.id) ?? []
+    for (let pick = picks.at(-1); pick; pick = picks.at(-1)) {
+      if (findOption(probe.options(), pick.id)?.currentValue !== pick.was) await probe.setOption(pick.id, pick.was)
+      probe.withdrawControls(pick.shown)
+      picks.pop()
+    }
+  }
+
+  /** Before a kept probe is closed, so that it is opened again as it was first given. */
+  async #putAway(probe: AcpSession): Promise<void> {
+    if (!this.#probePicks.get(probe.id)?.length) return
+    const work = this.#takePicksBack(probe)
+    work.catch(error => this.#dropKept(probe.id, error))
+    if (!await settledWithin(work, 3_000)) this.#dropKept(probe.id, new Error('It did not answer.'))
+  }
+
+  #dropKept(id: SessionId, error: unknown): void {
+    this.#config.logger?.debug?.('a kept probe could not be put back', { agent: this.#config.id, error: describeAcp(error) })
+    this.#probePicks.delete(id)
+    this.#keptProbes.delete(id)
+  }
+
   async #sessionOptions(cwd?: string, values?: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> {
     const where = cwd ?? homedir()
     // Another folder's answer is not this folder's: an agent reads its own
@@ -3692,6 +3958,7 @@ export class AcpRuntime implements AgentRuntime {
     if (idle && !cached && cwd !== undefined && (this.#probeOptions !== null || this.#restored?.sessionOptions)) {
       throw new Error(`${this.#name}'s session options for this folder cannot be read while idle.`)
     }
+    if (!cached) this.#refuseWhileSignedOut()
     if (idle || this.#health.state !== 'ready' && restored) {
       let options = [...(cached ?? [])]
       const entries = Object.entries(values ?? {}).sort(([a], [b]) => rankOptionId(a) - rankOptionId(b))
@@ -3766,7 +4033,15 @@ export class AcpRuntime implements AgentRuntime {
       // the caller reads what actually landed off the returned list.
       const refusal = option ? refuseOptionValue(option, value) : `no option named ${JSON.stringify(id)}`
       if (!refusal) {
-        if (option && option.currentValue !== value) await probe.setOption(id, value)
+        if (option && option.currentValue !== value) {
+          const had = new Set(probe.controlIds()), was = option.currentValue
+          await probe.setOption(id, value)
+          if (this.#keptProbes.has(probe.id)) {
+            const picks = this.#probePicks.get(probe.id) ?? []
+            picks.push({ id, was, shown: probe.controlIds().filter(one => !had.has(one)) })
+            this.#probePicks.set(probe.id, picks)
+          }
+        }
         continue
       }
       if (rankOptionId(id) < 2) {
@@ -3828,6 +4103,7 @@ export class AcpRuntime implements AgentRuntime {
     // home folder is the same however it was, and holds the agent's own
     // settings, which are what a conversation has before a folder is chosen.
     const where = cwd ?? homedir()
+    this.#refuseWhileSignedOut()
     // Retry closed probes left by a transient deletion failure, including ids
     // restored from disk. Deletion is idempotent; live handles are excluded.
     if (this.#canDelete) {
@@ -3835,22 +4111,9 @@ export class AcpRuntime implements AgentRuntime {
     }
     // Without deletion or a spare, nothing is awaited: an extra turn of the event
     // loop here would let a conversation opened on the same tick overtake the probe.
-    // A reopened spare says what its stored session runs, not what this
-    // process's configuration would choose for a new one. Until this process
-    // has read the folder's default from an untouched probe (a restart clears
-    // it), the probe is a new session; later rests reopen that one. A one-off
-    // fresh read fills the recommendation but is not that reading: the
-    // catalogue learns its default only from a draft probe.
-    const spare = this.#draftDefaultRead.has(where) ? this.#spareProbe(where) : null
-    const opened = (spare ? await this.#reopenSpareProbe(spare, where) : null) ??
-      await this.#openWithTools<AcpNewSessionResult>('session/new', { cwd: where }, undefined, true)
-    const probe = AcpSession.probe(this, opened, where)
-    if (spare === null) {
-      this.#rememberDefaultModel(where, probe)
-      this.#draftDefaultRead.add(where)
-    }
-    this.#declaredByProbe.set(probe.id, opened)
-    this.#rememberProbe(probe.id)
+    // A kept probe says what its stored session runs, so what a new one would
+    // start with is taken from the day it was new (`KeptProbe`).
+    const { probe, opened, isNew } = await this.#openKeptProbe(where)
     // Registered so the agent's follow-up notifications (an agent may
     // re-declare its options after set_model) reach it — but silent, and
     // hidden from every listing.
@@ -3859,7 +4122,8 @@ export class AcpRuntime implements AgentRuntime {
     this.#probeId = probe.id
     this.#probeOptions = probe.options()
     this.#probeOptionsAt = where
-    this.#learnCatalog(opened, where === homedir() && spare === null)
+    if (!isNew && where === homedir()) this.#catalogDefault ??= this.#folderDefaultModels.get(where) ?? null
+    this.#learnCatalog(opened, where === homedir() && isNew)
     return probe
   }
 
@@ -3872,12 +4136,42 @@ export class AcpRuntime implements AgentRuntime {
    * has forgotten the id simply gets a new session.
    */
   #spareProbe(cwd: string): SessionId | null {
-    if (this.#canDelete) return null
     const capabilities = this.#initialized?.agentCapabilities
-    if (!capabilities?.loadSession && !capabilities?.sessionCapabilities?.resume) return null
+    if (!this.#keepsProbes || !capabilities?.loadSession && !capabilities?.sessionCapabilities?.resume) return null
     // Only under the folder it was opened in: the agent keeps that with the session.
-    return [...this.#spareProbes].reverse().find(([id, where]) =>
-      where === cwd && this.#storedProbeIds.has(id) && !this.#sessions.has(id) && !this.#closing.has(id))?.[0] ?? null
+    return [...this.#keptProbes].reverse().find(([id, kept]) =>
+      kept.cwd === cwd && this.#keptStands(kept) && !this.#sessions.has(id) && !this.#closing.has(id) && !this.#reopening.has(id))?.[0] ?? null
+  }
+
+  /** Whether what a kept probe was first given is still what a new conversation starts with, as far as anyone can tell. */
+  #keptStands(kept: KeptProbe): boolean {
+    return kept.build === this.#build && kept.at >= this.#readAgainSince && Date.now() - kept.at < KEPT_PROBE_MS
+  }
+
+  /** A probe cannot be thrown away: the agent stores it and offers no way to delete it, or cannot even close it. */
+  get #keepsProbes(): boolean {
+    return !this.#canDelete && (this.info.capabilities.resume || this.info.capabilities.listHistory ||
+      !this.#initialized?.agentCapabilities?.sessionCapabilities?.close)
+  }
+
+  /** Kept probes open in the agent's shared process now. */
+  get #heldProbes(): number {
+    return [...this.#sessions.keys()].filter(id => this.#keptProbes.has(id) && this.connectionFor(id) === this.#connection).length
+  }
+
+  /** A probe this process closed can be opened in it again. Without a close the process still has it, and may refuse. */
+  get #canReopenProbes(): boolean {
+    const capabilities = this.#initialized?.agentCapabilities
+    return Boolean(capabilities?.sessionCapabilities?.close && (capabilities.loadSession || capabilities.sessionCapabilities.resume))
+  }
+
+  get #build(): string | null {
+    return this.#initialized?.agentInfo?.version ?? null
+  }
+
+  forgetNewSessionDefaults(): void {
+    this.#readAgainSince = Date.now()
+    this.#forgetRefusal()
   }
 
   async #reopenSpareProbe(spare: SessionId, cwd: string): Promise<AcpNewSessionResult | null> {
@@ -3899,14 +4193,30 @@ export class AcpRuntime implements AgentRuntime {
   #probeId: SessionId | null = null
   /** Option probes in this helper generation, including agents with no stored history. */
   readonly #optionProbeIds = new Set<SessionId>()
-  /** Draft probes this process has closed, with the folder each was opened in, to reopen. */
-  readonly #spareProbes = new Map<SessionId, string>()
+  /**
+   * Probes an agent without deletion keeps for good, so each is opened again instead of opening one more: one for a
+   * folder, and a second where the draft and a check ask at the same moment. Kept over restarts of the desk too.
+   */
+  readonly #keptProbes = new Map<SessionId, KeptProbe>()
+  /** What was picked on a kept probe and not yet taken back, newest last: the value before, and the controls it showed. */
+  readonly #probePicks = new Map<SessionId, { readonly id: string; readonly was: OptionValue; readonly shown: readonly string[] }[]>()
+  /** Kept probes a check has open now, by folder. The draft's own is `#probe`. */
+  readonly #checkProbes = new Map<string, AcpSession>()
+  /** Checks of one folder take turns on its probe. */
+  readonly #checkTurns = new Map<string, Promise<unknown>>()
+  /** Nothing read before this moment says what a new conversation would start with. */
+  #readAgainSince = 0
   readonly #declaredByProbe = new Map<SessionId, AcpNewSessionResult>()
   /** Only agents that keep conversations can leave a probe in durable history. */
   readonly #storedProbeIds = new Set<SessionId>()
-  #rememberProbe(id: SessionId): void {
+  #rememberProbe(id: SessionId, kept?: KeptProbe): void {
     this.#optionProbeIds.add(id)
+    if (kept && this.#keepsProbes) {
+      for (const [old, one] of this.#keptProbes) if (one.cwd === kept.cwd && !this.#keptStands(one)) this.#keptProbes.delete(old)
+      this.#keptProbes.set(id, kept)
+    }
     if (!this.info.capabilities.resume && !this.info.capabilities.listHistory) return
+    if (this.#keptProbes.has(id)) this.#writeKeptProbes()
     if (this.#storedProbeIds.has(id)) return
     this.#storedProbeIds.add(id)
     const file = this.#config.probeSessionsFile
@@ -3919,8 +4229,9 @@ export class AcpRuntime implements AgentRuntime {
   }
   #retireProbe(id: SessionId): void {
     this.#optionProbeIds.delete(id)
-    this.#spareProbes.delete(id)
+    if (this.#keptProbes.delete(id)) this.#writeKeptProbes()
     this.#declaredByProbe.delete(id)
+    this.#probePicks.delete(id)
     if (this.#probeId === id) {
       this.#probe = null
       this.#probeId = null
@@ -3928,6 +4239,13 @@ export class AcpRuntime implements AgentRuntime {
     if (this.#storedProbeIds.delete(id) && this.#config.probeSessionsFile) {
       writeFileSync(this.#config.probeSessionsFile,
         [...this.#storedProbeIds].map((one) => `${JSON.stringify(String(one))}\n`).join(''), { mode: 0o600 })
+    }
+  }
+  /** The desk works without this record; it only asks an agent for a new probe it did not need. */
+  #writeKeptProbes(): void {
+    if (!this.#config.probeSessionsFile) return
+    try { writeKeptProbes(this.#config.probeSessionsFile, this.#keptProbes) } catch (error) {
+      this.#config.logger?.debug?.('the kept probes could not be written', { agent: this.#config.id, error: String(error) })
     }
   }
   #optionReads = 0
@@ -3950,8 +4268,6 @@ export class AcpRuntime implements AgentRuntime {
   #folderOptions = new Map<string, readonly ConfigOption[]>()
   /** Untouched session defaults, separate from the shared draft's changing picks. */
   readonly #folderDefaultModels = new Map<string, string | null>()
-  /** Folders whose draft probe this process opened new, so a spare there may be reopened. */
-  readonly #draftDefaultRead = new Set<string>()
   #draftValues: Readonly<Record<string, OptionValue>> = {}
   #idleInfo: RuntimeInfo | null = null
   #restored: RuntimeObservations | null = null
@@ -3997,6 +4313,16 @@ export class AcpRuntime implements AgentRuntime {
     // An open alone cannot lift a signed-out identity record, even when the
     // reply was held behind a logout that subsequently failed.
     if (receipt.kind === 'open' && this.#config.identityIsStatus && this.#signIn.state === 'required' && this.#signIn.signedOut) return
+    // The desk's own question, refused after the desk's own sign-out, tells nothing the sign-out did not. The agent is
+    // left alone from here (`awaitsSignIn`), while the sentence stays and the agent's record can still lift it.
+    if (receipt.kind === 'probe' && this.#signIn.state === 'required' && this.#signIn.signedOut) {
+      this.#acceptedAuthObservation = receipt.sequence
+      if (this.#refused) return
+      this.#refused = true
+      // Announced, so that the desk keeps the refusal across a restart.
+      this.emit({ type: 'account/changed', runtime: runtimeId(this.#config.id) })
+      return
+    }
     this.#noteSignIn(receipt.observation, receipt.sequence, silent ? 'silent' : undefined)
   }
 
@@ -4077,6 +4403,7 @@ export class AcpRuntime implements AgentRuntime {
       ...(this.#lastAccount ? { account: this.#lastAccount } : {}),
       ...(this.launchedVersion ? { launchedVersion: this.launchedVersion } : {}),
       info: { version: this.info.version, capabilities: this.info.capabilities },
+      signInRefused: this.#refused,
     }
   }
 
@@ -4097,8 +4424,54 @@ export class AcpRuntime implements AgentRuntime {
   restoreObservations(observations: RuntimeObservations): void {
     if (this.#health.state !== 'idle') return
     this.#restored = observations
+    this.#refused = observations.signInRefused === true
     this.#idleInfo = { ...this.info, ...observations.info }
   }
+  /** The process that runs now was started while the agent's last answer was that it needs a sign-in. */
+  #startedSignedOut = false
+
+  /**
+   * Whether the agent's last answer about a sign-in was a refusal: the one thing kept across a restart of the desk. An
+   * empty account is no refusal, since some agents open conversations with nobody signed in.
+   */
+  #refused = false
+
+  /** How many reads now under way are for a conversation somebody is starting. */
+  #startsAsked = 0
+
+  /** Started for a sign-in or a message of the person's own, which has not been answered yet: nothing is asked beside it. */
+  get #waitsForSignIn(): boolean {
+    return this.#startedSignedOut && this.#signIn.state === 'unknown'
+  }
+
+  /**
+   * `AgentRuntime.awaitsSignIn`. A refusal kept from before the desk restarted counts too, except where a command can say
+   * who is signed in: that one is asked instead, and shows nobody a page.
+   */
+  awaitsSignIn(): boolean {
+    // Where a record says who is signed in, the desk's own sign-out is no refusal: the agent may open conversations still,
+    // until it has refused one.
+    if (this.#signIn.state === 'required') return this.#refused || !(this.#signIn.signedOut && this.#config.identityIsStatus)
+    if (this.#signIn.state === 'observed' || this.#health.state === 'ready' || this.#health.state === 'starting' || this.#accountConfig?.status) return false
+    return this.#refused
+  }
+
+  /** A read nobody signed in for is answered with what the agent said last, not asked again. */
+  #refuseWhileSignedOut(): void {
+    if (this.#startsAsked > 0 || !this.awaitsSignIn()) return
+    const said = this.#signIn.state === 'required' ? this.#signIn.message : (this.#lastAccount ?? this.#restored?.account)?.refusal
+    throw asSignInRefusal(new AcpError(said ?? `${this.#name} needs you to sign in.`))
+  }
+
+  /** The person asked again, or gave it a key: what it refused before is asked anew. */
+  #forgetRefusal(): void {
+    this.#refused = false
+    if (this.#signIn.state === 'required') this.#signIn = { state: 'unknown' }
+    if (this.#lastAccount?.refusal === undefined) return
+    const { refusal: _said, ...account } = this.#lastAccount
+    this.#lastAccount = account
+  }
+
   /** What the agent's answers showed about its sign-in; see `SignInObservation`. */
   #signIn: SignInObservation = { state: 'unknown' }
   #logoutRollbacks = new Set<LogoutRollback>()
@@ -4201,7 +4574,7 @@ export class AcpRuntime implements AgentRuntime {
           throw new Error('The agent stopped or restarted before the conversation could open.')
         }
       }
-      return await this.#openSessionWithTools<T>(method, params, attachments, authGeneration, track, folder)
+      return await this.#openSessionWithTools<T>(method, params, attachments, authGeneration, track, folder, probe)
     } finally {
       if (!probe) this.#sessionOpens--
     }
@@ -4214,20 +4587,28 @@ export class AcpRuntime implements AgentRuntime {
     authGeneration = this.#authGeneration,
     track?: ReopenTrack,
     folder?: SessionReopenFolder,
+    probe = false,
   ): Promise<T> {
-    const canOpen = () => !track?.abandoned && (track?.isCurrent?.() ?? true)
+    // A probe nobody is starting a conversation for is the desk's own question.
+    const refusalKind = probe && this.#startsAsked === 0 ? 'probe' : 'refusal'
+    const existingId = typeof params['sessionId'] === 'string' ? makeSessionId(params['sessionId']) : undefined
+    const canOpen = () => !track?.abandoned && (track?.isCurrent?.() ?? true) && (!existingId || !this.#deleting.has(existingId))
     if (!canOpen()) throw new Error('The reopen was given up.')
     const caller = randomUUID()
     const steeringCaller = randomUUID()
     // A fork refers to live state in its source's process. It inherits that
     // process environment; another worker need not know the source id.
     const forking = method === 'session/fork'
-    const steering = !forking && typeof params['cwd'] === 'string' ? await this.#config.gitEnvironment?.(params['cwd'], steeringCaller, this.#programEnvironment(this.#launch)['PATH']) : undefined
+    // A probe is never prompted, so it runs no git, and the agent already running answers it: a process of its own would
+    // be one more start of the agent for each question. Only a few that cannot be closed are left with that process.
+    const alone = !this.#initialized?.agentCapabilities?.sessionCapabilities?.close && !this.#config.sharedSessionProcess &&
+      !(probe && this.#keepsProbes && this.#heldProbes < HELD_PROBES_MAX)
+    const steering = !forking && !probe && typeof params['cwd'] === 'string' ? await this.#config.gitEnvironment?.(params['cwd'], steeringCaller, this.#programEnvironment(this.#launch)['PATH']) : undefined
     if (!canOpen()) throw new Error('The reopen was given up.')
     this.assertTransportCurrent()
     let connection = forking ? this.connectionFor(makeSessionId(params['sessionId'] as string)) : this.#connection
     let ownsWorker = false
-    if (!forking && (steering || !this.#initialized?.agentCapabilities?.sessionCapabilities?.close && !this.#config.sharedSessionProcess)) {
+    if (!forking && (steering || alone)) {
       ownsWorker = true
       if (this.#disposed) throw shutDown(this.#name)
       connection = this.#makeConnection(true)
@@ -4248,8 +4629,7 @@ export class AcpRuntime implements AgentRuntime {
       }
     }
     if (track) { track.connection = connection; this.#trackOwnedReplay(track) }
-    const existingId = params['sessionId']
-    if (method !== 'session/fork' && typeof existingId === 'string') this.#sessionConnections.set(makeSessionId(existingId), connection)
+    if (!forking && existingId) this.#bindSessionConnection(existingId, connection)
     let opened = false
     const servers = this.#toolServerRefused ? [] : mcpServersOf(this.#config, caller)
     // The token's runtime is known now; its session only once the open answers.
@@ -4265,7 +4645,7 @@ export class AcpRuntime implements AgentRuntime {
       }
       const sessionId = (result as { sessionId?: unknown }).sessionId ?? params['sessionId']
       if (steering && typeof sessionId === 'string') this.#config.onGitSession?.(steeringCaller, sessionId)
-      if (typeof sessionId === 'string') this.#sessionConnections.set(makeSessionId(sessionId), connection)
+      if (typeof sessionId === 'string') this.#bindSessionConnection(makeSessionId(sessionId), connection)
       opened = true
       if (acceptedTools && servers.length > 0) {
         this.#openedBridgeTokens.set(result, caller)
@@ -4281,10 +4661,8 @@ export class AcpRuntime implements AgentRuntime {
     }
     const request = async (mcpServers: typeof servers): Promise<T> => {
       // A worker can take time to initialize, and a peer may ask us to retry without tools.
-      if (folder) {
-        await folder.verify()
-        if (!canOpen()) throw new Error('The reopen was given up.')
-      }
+      if (folder) await folder.verify()
+      if (!canOpen()) throw new Error('The reopen was given up.')
       this.assertTransportCurrent()
       if (track) { track.effectStarted = true; track.refused = false }
       try {
@@ -4323,7 +4701,7 @@ export class AcpRuntime implements AgentRuntime {
       // it says about the sign-in, so neither classification can hide the
       // other.
       if (servers.length === 0 || !REFUSES_TOOL_SERVER.test(message)) {
-        throw this.#sayAuth(error, authGeneration)
+        throw this.#sayAuth(error, authGeneration, refusalKind)
       }
       // Two opens can race into the same refusal — the eager probe and the
       // first real session — and the flag flips once, so the announcement
@@ -4347,7 +4725,7 @@ export class AcpRuntime implements AgentRuntime {
         return claim(result, false)
       } catch (again) {
         if (!canOpen()) throw new Error('The reopen was given up.')
-        throw this.#sayAuth(again, authGeneration)
+        throw this.#sayAuth(again, authGeneration, refusalKind)
       }
     } finally {
       if (forking) {
@@ -4359,8 +4737,8 @@ export class AcpRuntime implements AgentRuntime {
         }
       }
       if (!opened && ownsWorker) {
-        if (method !== 'session/fork' && typeof existingId === 'string' && this.#sessionConnections.get(makeSessionId(existingId)) === connection) {
-          this.#sessionConnections.delete(makeSessionId(existingId))
+        if (!forking && existingId && this.#sessionConnections.get(existingId) === connection) {
+          this.#sessionConnections.delete(existingId)
         }
         // A worker whose folder failed verification never owned the session.
         // Stopping it must not retire the caller or replace its folder refusal.
@@ -4403,9 +4781,9 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   /** A failed open, noted and marked when it was for want of a sign-in; any other comes back as it was. */
-  #sayAuth(error: unknown, authGeneration: AuthWorld): unknown {
+  #sayAuth(error: unknown, authGeneration: AuthWorld, kind: 'probe' | 'refusal'): unknown {
     if (!isAuthRefusal(error)) return error
-    this.#observeAuth(authGeneration, { state: 'required', message: describeAcp(error) }, 'refusal')
+    this.#observeAuth(authGeneration, { state: 'required', message: describeAcp(error) }, kind)
     return asSignInRefusal(error as Error)
   }
 
@@ -4422,6 +4800,7 @@ export class AcpRuntime implements AgentRuntime {
     const before = this.#signIn
     if (before.state === next.state && (next.state !== 'required' || before.state !== 'required' || before.message === next.message)) return
     this.#signIn = next
+    this.#refused = next.state === 'required'
     if (next.state === 'required') this.#rememberRecordIdentity(null, firstSentence(next.message))
     // `account` was false until the first observation, and a window may
     // already be drawn from that; and whoever holds the account surface
@@ -5346,6 +5725,7 @@ export class AcpRuntime implements AgentRuntime {
       // the first task redraws with the panel.
       const first = this.#tasks === null
       this.#adoptTasks().accept(changed.sessionId, changed.tasks)
+      this.#sessions.get(makeSessionId(changed.sessionId))?.tasksChanged()
       if (first) for (const listener of this.#infoListeners) listener()
       return
     }
@@ -5700,7 +6080,7 @@ const describeAcp = (error: unknown): string => {
 // retain old nodes, so find iteratively and compress paths as they are read.
 type AuthWorld = { parent?: AuthWorld; previous?: AuthWorld | undefined; pending?: boolean }
 
-type AuthReceipt = { observation: SignInObservation; kind: 'login' | 'cli' | 'open' | 'refusal'; sequence: number; process?: number | undefined }
+type AuthReceipt = { observation: SignInObservation; kind: 'login' | 'cli' | 'open' | 'probe' | 'refusal'; sequence: number; process?: number | undefined }
 type AuthModeReceipt = { mode: 'key' | 'other'; ordinal: number; process?: number | undefined }
 type AuthReceipts = { open?: AuthReceipt; strong?: AuthReceipt; strongAcp?: AuthReceipt; mode?: AuthModeReceipt; hostMode?: AuthModeReceipt }
 
@@ -5765,6 +6145,10 @@ async function boundedProgramLookup<T>(lookup: Promise<T>): Promise<T> {
   }
 }
 
+/** What a restart would cut off, in words, and when that is over; `outlasts` is work a person may give up. */
+interface Held { readonly what: string; readonly until?: string; readonly outlasts?: true }
+/** How often a changed secret that had to wait looks whether it still has to. */
+const SECRET_LOOK_MS = 5_000
 const TRANSPORT_RESTART = 'The installed agent now uses a different transport. Restart the runtime to use it. Close its conversations, then choose Recycle under Process resources.'
 /**
  * What a sign-in method id gets so the desk can tell an ACP method from a
@@ -5985,9 +6369,6 @@ const readLocalImageBlock = (
   return { type: 'resource_link', uri, name: fileName }
 }
 
-/** The longest command line a permission card shows; a longer one keeps the card's title and summary only. */
-const COMMAND_SHOWN_CHARS = 65_536
-
 const userContentOf = (block: AcpContentBlock): UserContent => {
   switch (block.type) {
     case 'image':
@@ -6172,6 +6553,20 @@ const noticeOf = (update: Extract<AcpSessionUpdate, { sessionUpdate: 'user_messa
   return text.length > 0 ? text : null
 }
 
+/** How long a pick waits for the agent's own word on it (`#ownWord`). */
+const OWN_WORD_MS = 500
+
+/** Whether `work` settled, either way, before `ms` had passed. */
+const settledWithin = async (work: Promise<unknown>, ms: number): Promise<boolean> => {
+  let timer: NodeJS.Timeout | undefined
+  try {
+    return await Promise.race([
+      work.then(() => true, () => true),
+      new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), ms); timer.unref() }),
+    ])
+  } finally { clearTimeout(timer) }
+}
+
 /** Whether a replayed notice is what a turn the agent started itself opened with. */
 const opensOwnTurn = (update: Extract<AcpSessionUpdate, { sessionUpdate: 'user_message_chunk' }>): boolean =>
   (update._meta?.['harnessdesk'] as { ownTurn?: unknown } | null | undefined)?.ownTurn === true
@@ -6261,6 +6656,12 @@ const modelIn = (options: readonly AcpConfigOption[]): string | null => {
   return typeof control?.currentValue === 'string' && control.currentValue.trim() ? control.currentValue : null
 }
 
+/** The bridge's answer to "has the model asked for a tool yet", and where it says it can give one. */
+const ACP_FIRST_TOOL = '_harnessdesk/before_first_tool'
+const ACP_FIRST_TOOL_CAPABILITY = 'firstTool'
+/** The bridge is a local process answering from memory: longer than this is no answer. */
+const FIRST_TOOL_WAIT_MS = 2000
+
 class AcpSession implements AgentSession {
   readonly id: SessionId
   readonly runtime
@@ -6306,6 +6707,12 @@ class AcpSession implements AgentSession {
    * value that was asked for (`setOption`).
    */
   readonly #announced = { options: 0, model: 0, mode: 0 }
+  /**
+   * Picks the agent took with an answer and nothing else. Some agents say where a pick landed only after that answer,
+   * so the word on one may arrive while the call for the next is open and read as the word on that.
+   */
+  readonly #unsaid = { model: 0, mode: 0 }
+  readonly #listening = new Set<() => void>()
   #turns: Turn[] = []
   #currentTurn: MutableTurn | null = null
   #turnCompletion: Promise<void> | null = null
@@ -6343,6 +6750,25 @@ class AcpSession implements AgentSession {
   get busy(): boolean {
     return this.#currentTurn !== null && !this.#replaying
   }
+
+  /** A question is open, inside a turn or after it: ended, the agent would never hear the answer. */
+  get waitsForAnswer(): boolean {
+    return this.#pendingPermissions.size > 0
+  }
+
+  /** A stop still closes this conversation and opens it again. */
+  get reopening(): boolean {
+    return this.#reopening !== null
+  }
+
+  /** The agent's lists, whole at each push: its background tasks, and the sub-agents they last called running. */
+  outlasting(): readonly string[] {
+    const children = [...this.#runningDelegations.keys()]
+    if (children.length === 0) return this.#host.runningTasks(this.id)
+    const names = new Map(this.#turns.flatMap((turn) => turn.items)
+      .flatMap((item) => (item.type === 'subagent' ? [[String(item.id), item.members[0]?.nickname] as const] : [])))
+    return [...this.#host.runningTasks(this.id), ...children.map((id) => names.get(id) ?? 'a sub-agent')]
+  }
   #counter = 0
   /** What answers each open approval: the person's decision, or `null` when nobody can answer any more. */
   readonly #pendingPermissions = new Map<
@@ -6352,7 +6778,9 @@ class AcpSession implements AgentSession {
   /** The open approvals that are forms (`elicitation/create`), which a stop answers with a cancel at once. */
   readonly #pendingForms = new Set<ApprovalId>()
   /** The original call can ask twice, first for a command and then for a site. */
-  readonly #permissionCalls = new Map<ApprovalId, { approval: Approval; toolCallId?: string }>()
+  readonly #permissionCalls = new Map<ApprovalId, { approval: Approval; toolCallId?: string; besideDeclineAt?: number }>()
+  /** Tool calls the agent dropped, unanswered, as the person declined the request beside them. */
+  readonly #droppedCalls = new Set<string>()
   /**
    * Tool calls the person refused. An agent answers a refusal with a failed tool call, the same as one that ran and
    * broke, and the turn then said "edited 1 file · 1 failed" for a file nobody wrote: a failure here is a decline.
@@ -6446,6 +6874,16 @@ class AcpSession implements AgentSession {
     const session = new AcpSession(host, opened, cwd)
     session.#replaying = true // never finished: the probe stays silent for life
     return session
+  }
+
+  /** The agent's own controls held now, by its names for them. */
+  controlIds(): readonly string[] {
+    return this.#configOptions.map(option => option.id)
+  }
+
+  /** Controls a pick had shown, once it is taken back: `overlaid` holds on to one an answer leaves out. */
+  withdrawControls(ids: readonly string[]): void {
+    if (ids.length > 0) this.#configOptions = this.#configOptions.filter(option => !ids.includes(option.id))
   }
 
   /**
@@ -6760,12 +7198,15 @@ class AcpSession implements AgentSession {
       (this.#host.isUnifiedGrok && id === 'effort' ? this.#configOptions.find(entry => entry.id === 'reasoning_effort') : undefined)
     const configId = declared?.id ?? id
     if (id === 'mode' && this.#modes && !declared) {
-      const before = this.#announced.mode
+      const before = this.#announced.mode, unsaid = this.#unsaid.mode
       await this.#host.connectionFor(this.id).request('session/set_mode', {
         sessionId: this.id,
         modeId: value,
       })
-      if (this.#announced.mode === before) this.#modes = { ...this.#modes, currentModeId: value as string }
+      if (this.#announced.mode === before) {
+        this.#modes = { ...this.#modes, currentModeId: value as string }
+        this.#unsaid.mode++
+      } else if (unsaid) await this.#ownWord(() => this.#modes?.currentModeId === value)
     } else if (id === 'model') {
       // Picking the model a session already runs is a no-op worth skipping:
       // Claude Code records every model change as a `/model` command in its
@@ -6773,7 +7214,7 @@ class AcpSession implements AgentSession {
       const modelOption = this.#configOptions.find((entry) => entry.id === 'model')
       const currentModel = modelOption ? modelIn(this.#configOptions) : this.#models?.currentModelId
       if (currentModel === value) return
-      const before = { ...this.#announced }
+      const before = { ...this.#announced }, unsaid = this.#unsaid.model
       const response = await this.#host.connectionFor(this.id).request<{
         configOptions?: readonly AcpConfigOption[] | null
         models?: AcpModelState | null
@@ -6792,6 +7233,8 @@ class AcpSession implements AgentSession {
          that is its claim, as for every other control. */
       const optionsSaid = response?.configOptions != null || this.#announced.options !== before.options
       const listSaid = response?.models != null || this.#announced.model !== before.model
+      if (!optionsSaid && !listSaid) this.#unsaid.model++
+      else if (unsaid && !optionsSaid && response?.models == null) await this.#ownWord(() => this.#models?.currentModelId === value)
       const announced =
         (this.#announced.options !== before.options ? modelIn(this.#configOptions) : null) ??
         (this.#announced.model !== before.model ? (this.#models?.currentModelId ?? null) : null)
@@ -6830,6 +7273,20 @@ class AcpSession implements AgentSession {
       }
     }
     this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
+  }
+
+  /**
+   * Gives the agent a moment to say where this pick landed, when what it said during the call was another value and an
+   * earlier pick had gone without a word. What it said last is kept either way: never the value asked for over its word.
+   */
+  async #ownWord(landed: () => boolean): Promise<void> {
+    if (landed()) return
+    await new Promise<void>((resolve) => {
+      const done = (): void => { clearTimeout(timer); this.#listening.delete(heard); resolve() }
+      const heard = (): void => { if (landed()) done() }
+      const timer = setTimeout(done, OWN_WORD_MS)
+      this.#listening.add(heard)
+    })
   }
 
   /**
@@ -7177,6 +7634,17 @@ class AcpSession implements AgentSession {
     return this.#steer(input, 'user', opts?.relayed === true, opts?.joinOnly === true)
   }
 
+  /** Asked of the process this conversation runs in. No answer, or none it can give, is false. */
+  async beforeFirstTool(caller: string): Promise<boolean> {
+    if (!this.#host.tellsFirstTool) return false
+    try {
+      const answer = await this.#host.connectionFor(this.id).request<{ beforeFirstTool?: unknown }>(ACP_FIRST_TOOL, { caller }, FIRST_TOOL_WAIT_MS)
+      return answer.beforeFirstTool === true
+    } catch {
+      return false
+    }
+  }
+
   /**
    * `relayed` rides on the steering request's `_meta.steering.synthetic`:
    * words no person typed into this conversation. An agent that tells the
@@ -7249,13 +7717,38 @@ class AcpSession implements AgentSession {
       if (!await this.#reopenAfterCancel(null)) this.cancelOnly()
       return
     }
+    // Sub-agents the agent keeps as tasks have a stop of their own. After the
+    // turn it is all there is to send, and it says whether they ended.
+    const helpers = this.#host.stoppableHelpers(this.id).length > 0
+    if (!turn && helpers) {
+      await this.#host.stopHelpers(this.id)
+      this.#cancelForms()
+      this.#closePermissionAsks(null)
+      return
+    }
     this.cancelOnly()
     if (turn && this.#host.cancelLeavesSubagents) await this.#reopenAfterCancel(turn)
+    // Beside a turn one that goes on all the same is no failed Stop, since the
+    // turn was stopped: it keeps the conversation at work, and Stop with it.
+    else if (helpers) await this.#host.stopHelpers(this.id).catch(() => {})
+  }
+
+  /** The agent's list of tasks changed, and with it perhaps what outlasts the turn. */
+  tasksChanged(): void {
+    if (!this.#replaying && this.#reopenPhase === null) this.#sayOutlasting()
   }
 
   /** The cancel, and nothing after it. */
   cancelOnly(): void {
-    if (this.busy && this.#currentTurn) this.#currentTurn.interruptRequested = true
+    const active = this.busy ? this.#currentTurn : null
+    if (active && !active.interruptRequested) {
+      active.interruptRequested = true
+      for (const item of active.items) {
+        const shell = item.type === 'command' || (item.type === 'toolCall' &&
+          (active.tools?.get(item.id)?.kind === 'execute' || toolCallVerb(item) === 'command'))
+        if (shell && item.status === 'inProgress') (active.stoppedSteps ??= new Set()).add(item.id)
+      }
+    }
     this.#host.connectionFor(this.id).notify('session/cancel', { sessionId: this.id })
     this.#cancelForms()
     this.#closePermissionAsks(null)
@@ -7270,8 +7763,8 @@ class AcpSession implements AgentSession {
     turn.own.timer.unref?.()
   }
 
-  /** A stopped question can still be answered on the desk. A finished operation cannot. */
-  #closePermissionAsks(turn: MutableTurn | null, toolCallId?: string): void {
+  /** A stopped question can still be answered on the desk. A finished operation cannot. `failed`: its own step did, not the turn. */
+  #closePermissionAsks(turn: MutableTurn | null, toolCallId?: string, failed = false): void {
     for (const [id, ask] of this.#permissionCalls) {
       if (turn && ask.approval.turnId !== turn.id) continue
       if (toolCallId !== undefined && ask.toolCallId !== toolCallId) continue
@@ -7282,11 +7775,13 @@ class AcpSession implements AgentSession {
       const resolve = this.#pendingPermissions.get(id)
       this.#pendingPermissions.delete(id)
       resolve?.(null)
+      const besideDecline = !stopped && failed && ask.besideDeclineAt !== undefined && Date.now() - ask.besideDeclineAt < BESIDE_DECLINE_MS
+      if (besideDecline && ask.toolCallId) this.#droppedCalls.add(ask.toolCallId)
       this.#host.emit({
         type: 'approval/resolved',
         sessionId: this.id,
         approvalId: id,
-        resolution: stopped ? { outcome: 'abandoned', reason: 'The turn was stopped before it was answered.' } : { outcome: 'expired' },
+        resolution: stopped ? { outcome: 'abandoned', reason: 'The turn was stopped before it was answered.' } : { outcome: 'expired', ...(besideDecline ? { besideDecline } : {}) },
       })
     }
   }
@@ -7343,6 +7838,8 @@ class AcpSession implements AgentSession {
         if (reopened) {
           for (const id of this.#runningDelegations.keys()) this.#endedByClose.add(id)
           this.#runningDelegations = new Map()
+          // A child whose end the closing session did not say has nobody left to say it.
+          this.#strandDelegations()
         } else {
           // Tool calls cannot tell us whether a failed Stop left children
           // alive. Do not keep offering an idle Stop that cannot reach them;
@@ -7364,17 +7861,21 @@ class AcpSession implements AgentSession {
     if (this.#reopenPhase === 'closing') this.#reopenPhase = 'opening'
   }
 
-  async respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void> {
+  async respondToApproval(id: ApprovalId, decision: ApprovalDecision, by?: { readonly person?: boolean }): Promise<void> {
     const resolve = this.#pendingPermissions.get(id)
     if (!resolve) return
     this.#pendingPermissions.delete(id)
     this.#pendingForms.delete(id)
     const asked = this.#permissionCalls.get(id)
     this.#permissionCalls.delete(id)
+    // Asked again and answered otherwise, a call is no longer one that was refused.
+    if (asked?.toolCallId) this.#refusedCalls.delete(asked.toolCallId)
     if (asked?.toolCallId && asked.approval.type === 'permission' && decision.type === 'option' &&
         asked.approval.options.some(option => option.id === decision.optionId && option.intent === 'deny')) {
       this.#refusedCalls.add(asked.toolCallId)
       if (this.#currentTurn) this.#currentTurn.declined = true
+      // What is said of the ones beside it is that the person declined, so only for theirs.
+      if (by?.person) for (const beside of this.#permissionCalls.values()) if (beside.approval.turnId === asked.approval.turnId) beside.besideDeclineAt = Date.now()
     }
     resolve(decision)
     // The agent has its answer to act on: how long it has been quiet counts from here.
@@ -7528,7 +8029,15 @@ class AcpSession implements AgentSession {
     if (turn?.own) this.#awaitQuiet(turn)
     if (turn && !this.#replaying && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
         (update.status === 'completed' || update.status === 'failed')) {
-      this.#closePermissionAsks(turn, update.toolCallId)
+      this.#closePermissionAsks(turn, update.toolCallId, update.status === 'failed')
+    }
+    // What the agent wrote there is for its model ("cancelled", "try again"): the step says why it never ran.
+    if (update.sessionUpdate === 'tool_call_update' && this.#droppedCalls.has(update.toolCallId)) {
+      update = { ...update, rawOutput: undefined, content: [{ type: 'content', content: { type: 'text', text: NOT_RUN_BESIDE_DECLINE } }] }
+    }
+    // The agent went on: a request it drops from here is not dropped for the decline.
+    if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk' || update.sessionUpdate === 'tool_call') {
+      for (const ask of this.#permissionCalls.values()) delete ask.besideDeclineAt
     }
     switch (update.sessionUpdate) {
       case 'user_message_chunk': {
@@ -7627,14 +8136,16 @@ class AcpSession implements AgentSession {
         const status =
           update.status === undefined ? previous.status :
             update.status === 'completed' ? 'completed'
-              : update.status === 'failed' ? (this.#refusedCalls.has(update.toolCallId) ? 'declined' : 'failed') : 'inProgress'
+              : update.status === 'failed' ? (this.#refusedCalls.has(update.toolCallId) || this.#droppedCalls.has(update.toolCallId) ? 'declined' : 'failed') : 'inProgress'
         // A call that fails once the person has pressed Stop was cut by the
         // stop, not refused or broken: its "failure" is the agent's own note
         // that the call was cancelled, written for the model ("the user
         // doesn't want to proceed…"). The step is recorded as stopped
         // (`interruptedItems` on the turn) and that note is not kept as its
         // output (#2370). A call the person refused stays declined.
-        const cutByStop = update.status === 'failed' && status === 'failed' && turn.interruptRequested === true && !this.#replaying
+        const cutByStop = update.status === 'failed' && status === 'failed' && turn.interruptRequested === true &&
+          !this.#replaying && shellResultExitCode(update.rawOutput) !== 0 &&
+          (previous.status === 'inProgress' || turn.stoppedSteps?.has(previous.id) === true)
         if (cutByStop) (turn.stoppedSteps ??= new Set()).add(previous.id)
         // An agent that reports output only as text blocks in `content` —
         // DeepSeek Harness's own server sends no rawOutput at all — has that
@@ -7749,6 +8260,8 @@ class AcpSession implements AgentSession {
         if (this.#models) {
           this.#models = { ...this.#models, currentModelId: update.currentModelId }
           this.#announced.model += 1
+          this.#unsaid.model = Math.max(0, this.#unsaid.model - 1)
+          for (const heard of this.#listening) heard()
           this.#emit({ type: 'session/settings', sessionId: this.id, settings: this.settings() })
           this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
         }
@@ -7758,6 +8271,8 @@ class AcpSession implements AgentSession {
         if (this.#modes) {
           this.#modes = { ...this.#modes, currentModeId: update.currentModeId }
           this.#announced.mode += 1
+          this.#unsaid.mode = Math.max(0, this.#unsaid.mode - 1)
+          for (const heard of this.#listening) heard()
           this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
         }
         return
@@ -7859,6 +8374,22 @@ class AcpSession implements AgentSession {
   }
 
   /** Tool-return status is not child status: only the root settling ends it. */
+  /**
+   * A call the person refused, left open by its agent as the turn ends: it never ran. Left as it is, its edit counts as
+   * one the turn made, right under the line that says it was declined.
+   */
+  #closeRefused(turn: MutableTurn): void {
+    for (const [id, state] of turn.tools ?? []) {
+      if (state.item.status !== 'inProgress' || !this.#refusedCalls.has(id)) continue
+      const item: typeof state.item = { ...state.item, status: 'declined' }
+      const at = turn.items.findIndex(one => one.id === id)
+      if (at === -1) continue
+      turn.items[at] = item
+      turn.tools?.set(id, { ...state, item })
+      this.#emit({ type: 'item/completed', sessionId: this.id, turnId: turn.id, item })
+    }
+  }
+
   #finishToolDelegations(turn: MutableTurn, reason: string): void {
     for (const [id, state] of turn.tools ?? []) {
       if (state.item.type !== 'subagent' || state.item.status !== 'inProgress') continue
@@ -8062,12 +8593,14 @@ class AcpSession implements AgentSession {
   /**
    * Closes every finished turn's row of a child still said to be running,
    * once nothing is left that could say how it ended: the agent exited, this
-   * handle was released, or history was replayed into a fresh one. A
+   * handle was released, a stop closed the session, or history was replayed
+   * into a fresh one. A
    * background child's row is the agent's live record of it and outlives its
    * turn; with the agent's word gone, a row left open would read as working
-   * for ever. `notFound` is an end nobody can name.
+   * for ever. `notFound` is an end nobody can name; with the agent's exit the
+   * child stopped.
    */
-  #strandDelegations(): void {
+  #strandDelegations(end: 'notFound' | 'stopped' = 'notFound'): void {
     this.#turns = this.#turns.map((turn) => {
       if (!turn.items.some((item) => item.type === 'subagent' && item.status === 'inProgress')) return turn
       const items = turn.items.map((item): AgentItem => {
@@ -8075,7 +8608,7 @@ class AcpSession implements AgentSession {
         const closed: AgentItem = {
           ...item,
           status: 'completed',
-          members: item.members.map((member) => (member.state === 'running' || !member.state ? { ...member, state: 'notFound' } : member)),
+          members: item.members.map((member) => (member.state === 'running' || !member.state ? { ...member, state: end } : member)),
         }
         this.#emit({ type: 'item/completed', sessionId: this.id, turnId: turn.id, item: closed })
         return closed
@@ -8158,15 +8691,26 @@ class AcpSession implements AgentSession {
     // card is titled as such, and shows the line as the agent sent it. It
     // carries no facts, so a Lead still reads it as a whole request, and
     // policy still reads the summary.
-    const command = !networkAccess && !flowBoardTool && !skillShell && !files.length ? permissionCommand(request.toolCall, pendingTool, earlier) : null
+    const bare = !networkAccess && !flowBoardTool && !skillShell && !files.length
+    const runs = bare ? permissionCommand(request.toolCall, pendingTool, earlier) : null, command = runs?.line && !runs.wider ? runs : null
     const rawCwd = (request.toolCall.rawInput as { cwd?: unknown } | undefined)?.cwd
-    const cwd = command ? commandFolder(command.input, this.#cwd) : typeof rawCwd === 'string' ? rawCwd : this.#cwd
+    const cwd = runs ? commandFolder(runs.input, this.#cwd) : typeof rawCwd === 'string' ? rawCwd : this.#cwd
     // Leaving plan mode with the plan the agent wrote is a review of that
     // plan, not a grant of access (#2383): the card is titled as such.
-    const plan = !networkAccess && !command && !flowBoardTool && !skillShell && !files.length && permissionSwitchesMode(request.toolCall, pendingTool)
-    const inputFacts = !networkAccess && !command && !plan && !flowBoardTool && !skillShell && !files.length
-      ? permissionInputFacts(request.toolCall.title ?? undefined, request.toolCall.rawInput ?? earlier?.rawInput)
-      : []
+    const plan = bare && !command && permissionSwitchesMode(request.toolCall, pendingTool)
+    const given = permissionInput(request.toolCall, pendingTool, earlier)
+    const inputFacts = bare && !command && !plan ? permissionInputFacts(request.toolCall.title ?? undefined, given, permissionKind(request.toolCall, pendingTool, earlier)) : []
+    // A run that asks for more keeps its sentence. The command is named under it where the sentence does not say it, and so is
+    // what it is given beside its command: what it asks for, and where it runs.
+    const title = request.toolCall.title?.trim() ?? ''
+    const beside = runs?.wider && !inputFacts.length
+      ? [...permissionBeside(request.toolCall, pendingTool, earlier, [], this.#cwd).filter(({ label, value }) => label === 'Command' && title !== value && !title.includes(`\`${value}\``)), ...permissionWider(runs.input)]
+      : inputFacts
+    // A command it does not carry, or an edit, a deletion or a move of no file it names: there is nothing on the card to say yes to.
+    // Nor is there all of it where the agent wrote that it left a part out, or where a run asks for more and does not say so, or not where.
+    const reason = permissionReason(request.toolCall)
+    const unsaid = runs && !runs.line ? 'command' : bare && !runs && EDIT_KIND.test(permissionKind(request.toolCall, pendingTool, earlier) ?? '') ||
+      (bare || files.length > 0) && (permissionInputOmitted(title, reason, given, files.length > 0) || runs?.wider && (cwd === undefined || !saysWider([title, reason ?? '', ...beside.flatMap(({ label, value, full = value }) => [label, full])]))) && 'input'
     const turn = this.#currentTurn
     const toolCallId = request.toolCall.toolCallId
     // Keep the command and its eventual output when the site shares its id.
@@ -8187,8 +8731,9 @@ class AcpSession implements AgentSession {
       // A skill's shell line, asked by the bridge's own hook before the skill
       // reaches the model: which skill, and the exact command it would run.
       ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
-      ...(files.length ? { facts: files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })), changes: permissionChanges(request.toolCall, pendingTool, this.#cwd, files) } : {}),
-      ...(inputFacts.length ? { facts: inputFacts } : {}),
+      ...(files.length ? { facts: [...files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })), ...permissionBeside(request.toolCall, pendingTool, earlier, files, this.#cwd)], changes: permissionChanges(request.toolCall, pendingTool, this.#cwd, files) } : {}),
+      ...(beside.length ? { facts: beside } : {}),
+      ...(unsaid ? { unsaid } : {}),
       ...(command ? { asks: 'command' as const, ...(command.line.length <= COMMAND_SHOWN_CHARS ? { command: command.line } : {}) } : plan ? { asks: 'plan' as const } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
       // request's own tool call, and reading only the title threw it away:
@@ -8310,7 +8855,7 @@ class AcpSession implements AgentSession {
     this.#next = []
     // Its children went with it, or are no longer this handle's to stop.
     this.#runningDelegations = new Map()
-    this.#strandDelegations()
+    this.#strandDelegations('stopped')
     const turn = this.#currentTurn
     if (turn) this.#failTurn(turn, `${this.#host.agentName} exited mid-turn.`, 'runtimeUnavailable')
     this.#abandonPermissions('The agent exited.')
@@ -8397,6 +8942,7 @@ class AcpSession implements AgentSession {
     this.#closePermissionAsks(turn)
     const completedAt = Date.now()
     const reason = typeof stopReason === 'string' ? stopReason : stopReason == null ? 'end_turn' : String(stopReason)
+    this.#closeRefused(turn)
     this.#finishToolDelegations(turn, reason)
     // A decline is sent to the agent as its own refusal option, never as a
     // cancel; an agent that answers one by ending the whole turn did so
@@ -8439,12 +8985,13 @@ class AcpSession implements AgentSession {
 
   /**
    * Whether sub-agents outlast the turn in a way Stop can end: one is counted
-   * running, and a close and reopen can run here. ACP leaves a cancel with
-   * no prompt to cancel undefined, so for any other agent the flag is never
-   * raised — Stop is not offered where it would do nothing known.
+   * running, and a close and reopen can run here, or the agent keeps it as a
+   * task it can stop. ACP leaves a cancel with no prompt to cancel undefined,
+   * so for any other agent the flag is never raised — Stop is not offered
+   * where it would do nothing known.
    */
   #outlasts(): boolean {
-    return this.#runningDelegations.size > 0 && this.#host.canStopOutlasting(this)
+    return (this.#runningDelegations.size > 0 && this.#host.canStopOutlasting(this)) || this.#host.stoppableHelpers(this.id).length > 0
   }
 
   /** Says the idle status again when what outlasts the turn changed while no turn ran. */
@@ -8458,6 +9005,7 @@ class AcpSession implements AgentSession {
     if (this.#currentTurn?.id !== turn.id) return
     this.#closePermissionAsks(turn)
     const completedAt = Date.now()
+    this.#closeRefused(turn)
     this.#finishToolDelegations(turn, 'failed')
     const finished: Turn = {
       id: turn.id,
@@ -8511,7 +9059,7 @@ interface MutableTurn {
   interruptRequested?: boolean
   /** The person declined one of this turn's requests (a refusal the agent was sent, never a stop). */
   declined?: true
-  /** Steps that failed after Stop was pressed: cut by it (`interruptedItems`). */
+  /** Commands running at Stop and other steps that reported cancellation (`interruptedItems`). */
   stoppedSteps?: Set<string>
   /**
    * Set while the turn is the agent's own doing and no prompt of ours will

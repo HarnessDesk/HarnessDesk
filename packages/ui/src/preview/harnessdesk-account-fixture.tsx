@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react'
-import { phoneAlertsOf, type HarnessDeskAccountStatus, type PhoneDeviceView } from '@harnessdesk/protocol'
+import { ACCOUNT_SIGN_IN_LOST, phoneAlertsOf, type HarnessDeskAccountStatus, type PhoneDeviceView } from '@harnessdesk/protocol'
 import { StoreProvider, useStore } from '../state/context'
 import { App } from '../app/App'
 import { previewStore } from './harness'
@@ -43,8 +43,8 @@ export const HarnessDeskAccountPreview = () => {
         ...(params.get('linked') === 'unknown' ? [{ deviceId: 'CCCCCCCCCCCCCCCCCCCCCC', name: 'Jane Doe’s old phone', lastSeenAt: null }] : []),
       ],
       ...(pending ? { pending: { userCode: 'ABCD-EFGH', verifyUrl: `https://${stage === 'pending-staging' ? 'staging.example.com' : 'app.harnessdesk.app'}/link#code=ABCD-EFGH`, expiresAt: Math.floor(Date.now() / 1000) + 600, ...(stage === 'pending-no-browser' ? { openFailed: true } : {}) } }
-        : stage === 'signed-out' || stage === 'settings-unreadable' ? {} : { account: { id: 'jane', name: 'Jane Doe', nickname: 'Jane at work', email: 'jane@example.com', pictureUrl: null } }),
-      ...(stage === 'settings-unreadable' ? { held: true as const, recoverableStorage: true as const, error: 'The saved account file cannot be read on this computer. It was kept.' } : {}),
+        : stage === 'signed-out' || stage === 'settings-unreadable' ? {} : { signInGeneration: 'preview-sign-in', account: { id: 'jane', name: 'Jane Doe', nickname: 'Jane at work', email: 'jane@example.com', pictureUrl: null } }),
+      ...(stage === 'settings-unreadable' ? { held: true as const, recoverableStorage: true as const, error: ACCOUNT_SIGN_IN_LOST } : {}),
       ...(stage === 'settings-offline' ? { error: 'Your account is unavailable. Retrying when connected.' } : {}),
     }
     const mobile = params.get('feature-mobile')

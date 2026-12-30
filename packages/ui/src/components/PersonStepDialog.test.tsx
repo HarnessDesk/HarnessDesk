@@ -580,7 +580,11 @@ it('offers another review only for an attempt whose branch moved after its appro
   expect(document.body.textContent).not.toContain('has moved')
   await r.choose()
   const body = document.body.textContent ?? ''
-  expect(body).toContain(`The review approved ${approved.slice(0, 7)}, but lane-2 has moved to ${SHAPE_REV[1]!.slice(0, 7)} since.`)
+  const short = SHAPE_REV[1]!.slice(0, 7)
+  const said = `The review approved ${approved.slice(0, 7)}, but this attempt has moved to ${short} since. No reviewer has read ${short}.`
+  expect(body).toContain(said)
+  // The branch's name is on hover, not in the sentence.
+  expect([...document.querySelectorAll('[title="lane-2"]')].some(one => one.textContent === said)).toBe(true)
   expect(body).not.toContain(approved)
   await act(async () => button('Review again').click())
   expect(reviewFlowAgain).toHaveBeenCalledWith('run-comparison', 6)

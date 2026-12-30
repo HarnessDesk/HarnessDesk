@@ -14,6 +14,11 @@ import type { AgentRuntime, InstallationCheck, RuntimeId } from '@harnessdesk/pr
  * `refreshCatalog`, unless the check already restarted the process (a fresh
  * process has already asked).
  *
+ * Nobody asks on the timer, so it leaves alone what nobody uses: an agent that
+ * is not running, one that runs with nothing open (its next start asks
+ * anyway), and one that waits for a sign-in (`automatic`). For some agents a
+ * start is a page opened in the person's browser.
+ *
  * Failures are per runtime and logged; one agent that cannot answer never
  * stops the others from being asked. The schedule is deliberately slow —
  * every thirty minutes — because each tick can mean a subprocess for a
@@ -26,6 +31,10 @@ export interface CatalogRefresherOptions {
   readonly intervalMs?: number
   readonly now?: () => number
   readonly log?: (message: string, details?: unknown) => void
+  /** Whether an agent may be asked with nobody asking: it is in use, and waits for no sign-in. Absent: any that runs. */
+  readonly automatic?: (runtime: RuntimeId) => boolean
+  /** Starts an idle agent. A new process has just been asked, so a person's refresh of one is this and nothing more. */
+  readonly start?: (runtime: AgentRuntime) => Promise<void>
   /** Told after every check, whether or not anything changed. */
   readonly onChecked?: (runtime: RuntimeId, result: RefreshResult) => void
 }
@@ -46,6 +55,8 @@ export interface RefreshResult {
   readonly refreshed: boolean
   /** Why it did not, when it did not. A sentence, from the runtime. */
   readonly reason?: string
+  /** See `CatalogRefresh.anyway`. */
+  readonly anyway?: true
 }
 
 export const DEFAULT_REFRESH_INTERVAL_MS = 30 * 60 * 1000
@@ -93,6 +104,11 @@ export class CatalogRefresher {
     this.#lastChecked.delete(id)
   }
 
+  /** A process that has just come up has just been asked. */
+  noteStarted(id: RuntimeId): void {
+    if (this.#runtimes.has(id)) this.#lastChecked.set(id, (this.options.now ?? Date.now)())
+  }
+
   start(): void {
     this.#stopped = false
     if (this.#timer) return
@@ -111,7 +127,13 @@ export class CatalogRefresher {
   }
 
   async refreshAll(): Promise<void> {
-    await Promise.all([...this.#runtimes.values()].filter(runtime => runtime.health().state === 'ready').map(runtime => this.refresh(runtime.info.id)))
+    await Promise.all([...this.#runtimes.keys()].map(id => this.refreshInUse(id)))
+  }
+
+  /** A check nobody asked for: the timer's, and the one of a window that comes back. Only an agent in use is asked. */
+  refreshInUse(id: RuntimeId): Promise<RefreshResult> {
+    if (this.#runtimes.get(id)?.health().state === 'ready' && this.options.automatic?.(id) !== false) return this.refresh(id, true)
+    return Promise.resolve({ checkedAt: this.#lastChecked.get(id) ?? (this.options.now ?? Date.now)(), installation: null, refreshed: false, reason: 'It is not in use.' })
   }
 
   /**
@@ -119,7 +141,7 @@ export class CatalogRefresher {
    * button and the timer firing together must not restart an agent twice.
    * Never throws: the result says what happened, the log says what failed.
    */
-  refresh(id: RuntimeId): Promise<RefreshResult> {
+  refresh(id: RuntimeId, background = false, anyway = false): Promise<RefreshResult> {
     // Nothing new begins after `stop()` — see `#stopped`. Answered rather
     // than thrown, because the one caller that can still arrive here is a
     // person's "Refresh models" landing as the window closes, and a refusal
@@ -139,19 +161,22 @@ export class CatalogRefresher {
       })
     }
     let pending = this.#inflight.get(id)
+    // A person's answer is never spent on a run that began without it.
+    if (pending && anyway) return pending.then(() => this.refresh(id, false, true))
     if (!pending) {
-      pending = this.#refreshOnce(id).finally(() => this.#inflight.delete(id))
+      pending = this.#refreshOnce(id, background, anyway).finally(() => this.#inflight.delete(id))
       this.#inflight.set(id, pending)
     }
     return pending
   }
 
-  async #refreshOnce(id: RuntimeId): Promise<RefreshResult> {
+  async #refreshOnce(id: RuntimeId, background: boolean, anyway: boolean): Promise<RefreshResult> {
     const runtime = this.#runtimes.get(id)
     const now = (this.options.now ?? Date.now)()
     let installation: InstallationCheck | null = null
     let refreshed = false
     let reason: string | undefined
+    let offer = false
     const health = runtime?.health()
     // A crashed runtime goes through: its own health says "select the
     // runtime again to restart it", a selection ends here, and the runtime's
@@ -162,6 +187,17 @@ export class CatalogRefresher {
       reason = 'It is not registered here.'
     } else if (health?.state !== 'ready' && health?.state !== 'idle' && !crashed) {
       reason = 'It is not running.'
+    } else if (health?.state === 'idle' && this.options.start) {
+      // Started and then refreshed, it would start twice: an agent that declares once for each process re-reads by
+      // restarting.
+      try {
+        runtime.forgetNewSessionDefaults?.()
+        await this.options.start(runtime)
+        refreshed = true
+      } catch (error) {
+        this.options.log?.('catalog refresh failed', { runtime: id, error: String(error) })
+        reason = error instanceof Error ? error.message : String(error)
+      }
     } else {
       // Both managed methods start the runtime on demand. For a crash, let
       // refresh own that attempt: a failed check followed by refresh would
@@ -178,9 +214,10 @@ export class CatalogRefresher {
         refreshed = true
       } else if (runtime.refreshCatalog) {
         try {
-          const verdict = await runtime.refreshCatalog()
+          const verdict = await (background ? runtime.refreshCatalog({ background }) : anyway ? runtime.refreshCatalog({ anyway }) : runtime.refreshCatalog())
           refreshed = verdict.refreshed
           reason = verdict.reason
+          offer = verdict.anyway === true
         } catch (error) {
           this.options.log?.('catalog refresh failed', { runtime: id, error: String(error) })
           reason = error instanceof Error ? error.message : String(error)
@@ -195,6 +232,7 @@ export class CatalogRefresher {
       installation,
       refreshed,
       ...(reason !== undefined ? { reason } : {}),
+      ...(offer ? { anyway: true } : {}),
     }
     this.options.onChecked?.(id, result)
     return result

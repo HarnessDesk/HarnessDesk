@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { SessionKey } from '@harnessdesk/protocol'
 
-import { Drafts, draftsOf, LEAD_DRAFT_KEY, UNSCOPED_RECOVERY_KEY } from './drafts'
+import { Drafts, draftsOf, LEAD_DRAFT_KEY, teamDraftKey, UNSCOPED_RECOVERY_KEY } from './drafts'
 
 const a = 'codex\u0000a' as SessionKey
 const b = 'claude\u0000b' as SessionKey
@@ -94,6 +94,14 @@ describe('draft reload storage', () => {
     expect(new Drafts().live(LEAD_DRAFT_KEY)).toBeNull()
   })
 
+  it('keeps a Team message and who it is for across a reload', () => {
+    const member = 'agent:one' as SessionKey, key = teamDraftKey('room-1')
+    new Drafts().setLive(key, { text: 'Only for you', attachments: [], to: [member] })
+    window.dispatchEvent(new Event('pagehide'))
+    expect(new Drafts().live(key)).toMatchObject({ text: 'Only for you', to: [member] })
+    expect(new Drafts().live(teamDraftKey('room-2'))).toBeNull()
+  })
+
   it('flushes the newest live and recoverable drafts on pagehide', () => {
     const drafts = new Drafts()
     drafts.setLive(a, { text: 'newest', attachments: [] })
@@ -154,6 +162,22 @@ describe('draft reload storage', () => {
     expect(reloaded.recoverable(UNSCOPED_RECOVERY_KEY)[0]?.attachments[0]?.name).toBe('new.md')
   })
 
+  it('keeps what is typed without a pause, a second behind at most, and writes no more often than that', async () => {
+    const told: string[] = [], drafts = new Drafts()
+    await drafts.connect({ read: async () => [], keep: async (_key, draft) => { told.push((draft?.['live'] as { text: string }).text); return true } })
+    const wrote = vi.spyOn(Object.getPrototypeOf(sessionStorage) as Storage, 'setItem')
+    let text = ''
+    for (let at = 100; at <= 5_000; at += 100) {
+      drafts.setLive(a, { text: text += 'x', attachments: [] })
+      vi.advanceTimersByTime(100)
+      const missing = [new Drafts().live(a)?.text ?? '', told.at(-1) ?? ''].map((kept) => text.length - kept.length)
+      expect(Math.max(...missing), `${at} ms`).toBeLessThanOrEqual(10)
+    }
+    expect(wrote.mock.calls.filter(([name]) => name === storageKey).length, 'the words; the short prints beside them go with each').toBeLessThanOrEqual(6)
+    vi.advanceTimersByTime(300)
+    expect([new Drafts().live(a)?.text, told.at(-1)]).toEqual([text, text])
+  })
+
   it('mirrors text and path chips but never image data URLs', () => {
     const drafts = new Drafts()
     const imagePath = `data:image/png;base64,${'A'.repeat(2 * 1024 * 1024)}`
@@ -197,12 +221,13 @@ describe('draft reload storage', () => {
     expect(afterReload.live(a)?.imagesWillBeLostOnReload).toBe(true)
   })
 
-  it('removes stale stored data and reports memory-only when storage still throws', () => {
-    const memory = new Map<string, string>([[storageKey, '{"stale":true}']])
+  it('keeps what was stored when a newer write does not fit, and says the new one is only in memory', () => {
+    const older = JSON.stringify({ [b]: { live: { text: 'older', attachments: [] }, recoverable: [] } })
+    const memory = new Map<string, string>([[storageKey, older]])
     const storage = {
       getItem: (key: string) => memory.get(key) ?? null,
       setItem: (key: string, value: string) => {
-        if (value.length > 40) throw new Error('quota')
+        if (value.length > older.length) throw new Error('quota')
         memory.set(key, value)
       },
       removeItem: (key: string) => { memory.delete(key) },
@@ -210,7 +235,8 @@ describe('draft reload storage', () => {
     const drafts = new Drafts(storage)
     drafts.addRecoverable(a, { text: 'a sufficiently large draft that cannot fit', attachments: [], detail: 'Restore it.' })
     window.dispatchEvent(new Event('pagehide'))
-    expect(memory.has(storageKey)).toBe(false)
+    expect(memory.get(storageKey)).toBe(older)
+    expect(new Drafts(storage).live(b)?.text).toBe('older')
     expect(drafts.recoverable(a)[0]?.detail).toContain('Not saved for a reload — it stays only while this window is open.')
   })
 
@@ -285,4 +311,20 @@ it('an empty flush still reports storage failure and advances the recoverable re
   expect(memoryOnly).toHaveBeenCalledOnce()
   expect(values.has('harnessdesk:drafts:v1')).toBe(false)
   expect(drafts.recoverable(a)[0]?.detail).toContain('Not saved for a reload')
+})
+
+it('keeps the reason a message was not sent with it, through a reload, a move and Restore', () => {
+  sessionStorage.clear()
+  const drafts = new Drafts(), refusal = 'Your message may have arrived.'
+  drafts.setLive(a, { text: 'Fix the parser', attachments: [], refusal })
+  window.dispatchEvent(new Event('pagehide'))
+  const after = new Drafts()
+  expect(after.live(a)?.refusal).toBe(refusal)
+  after.moveLive(a, b)
+  expect(after.live(b)?.refusal).toBe(refusal)
+  after.addRecoverable(b, { text: 'Newer words', attachments: [], detail: 'Restore it.' })
+  expect(after.restore(b, after.recoverable(b)[0]!.id)?.refusal).toBeUndefined()
+  expect(after.recoverable(b)).toMatchObject([{ text: 'Fix the parser', detail: refusal }])
+  expect(after.restore(b, after.recoverable(b)[0]!.id)?.refusal).toBe(refusal)
+  sessionStorage.clear()
 })

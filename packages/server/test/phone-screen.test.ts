@@ -834,10 +834,17 @@ test('a password manager or security prompt in front refuses the explicit raise 
   const viewport = { width: 480, height: 700, pixelScale: 2, textScale: 1 }
   const covered = (message: string) => (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === message
   const prompt = 'A password or security prompt is open on this computer. Answer it there first.'
+  // A tap or a key is told in the one form the phone reads a cover from; anything else becomes "Couldn't verify the window" there.
+  const promptOverTouch = 'Blocked by macOS\'s own prompt. Switch apps or move it on the Mac.'
   const protectedApp = 'Blocked by an app this phone cannot show. Switch apps or move it on the Mac.'
   await r.helper().request('simulate', { guarded: 'com.apple.SecurityAgent' })
   await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport, raise: true }), covered(prompt))
-  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'text', text: 'x' }] }), covered(prompt))
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'text', text: 'x' }] }), covered(promptOverTouch))
+  // System Settings is on every Mac: it is named, so the person knows what to close. Still nothing is raised over it.
+  const settings = 'Blocked by System Settings. Switch apps or move it on the Mac.'
+  await r.helper().request('simulate', { guarded: 'com.apple.systempreferences' })
+  await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport, raise: true }), covered(settings))
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'text', text: 'x' }] }), covered(settings))
   await r.helper().request('simulate', { guarded: 'com.1password.1password' })
   await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport, raise: true }), covered(protectedApp))
   await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'key', key: 'a', modifiers: [] }] }), covered(protectedApp))
@@ -1085,10 +1092,11 @@ test('the real helper, synthetic desk: another app over a point is raised over o
   // A security prompt in front (⌘P), over nothing of the pattern's: the explicit raise, a tap and a key are refused
   // as covered in the host's words, and nothing is raised over it; gone again (⌘P), all of them go through.
   const prompt = (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === 'A password or security prompt is open on this computer. Answer it there first.'
+  const overTouch = (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === 'Blocked by macOS\'s own prompt. Switch apps or move it on the Mac.'
   await r.screen.input({ device: ref(), stream: started.stream, events: [key('p')] })
   await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport: { width: 390, height: 700, pixelScale: 3, textScale: 1 }, raise: true }), prompt)
-  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.3, 0.4)] }), prompt)
-  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'text', text: 'x' }] }), prompt)
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.3, 0.4)] }), overTouch)
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'text', text: 'x' }] }), overTouch)
   await r.screen.input({ device: ref(), stream: started.stream, events: [key('p')] })
   await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { width: 390, height: 700, pixelScale: 3, textScale: 1 }, raise: true })
   await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.83)] })
@@ -1105,7 +1113,7 @@ test('the real helper, synthetic desk: a press that would bring the app forward 
   r.link.ack = (stream, seq) => r.screen.stats({ device: ref(), stream, seq })
   const started = await r.start({ window: 1 })
   const tap = (x: number, y: number) => ({ k: 'click' as const, x, y, button: 'left' as const, count: 1 as const })
-  const prompt = (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === 'A password or security prompt is open on this computer. Answer it there first.'
+  const prompt = (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === 'Blocked by macOS\'s own prompt. Switch apps or move it on the Mac.'
   // The other app in front (⌘K). One call: a tap over it raises the pattern (the one raise of the call), a security
   // prompt comes up (⌘P), and the next tap, on the pattern, would bring it forward all the same, over the prompt:
   // it is refused as covered, in the host's words.

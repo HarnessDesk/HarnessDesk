@@ -53,7 +53,7 @@ import {
 import { describeLimits, hostLimits, retainedLimits, formatReset } from '../lib/limits'
 import { describeHostReport, formatResetCountdown, pacingNote, usageAskedOf, workingAccount } from '../lib/usage'
 import { accountHasCompletedTurn } from '../lib/account-turn-proof'
-import { accountsOnRuntime, isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, unavailableReadiness, worstReadiness, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, isBlocking, namesItsAccount, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, unavailableReadiness, worstReadiness, type Readiness } from '../lib/readiness'
 import { splitHealth, type Unavailable } from '../lib/health'
 import { shortPath } from '../lib/paths'
 import { newestRead } from '../lib/newest-read'
@@ -155,7 +155,7 @@ export const agentReadiness = (
   interval?: HostTimeInterval | null,
   now: number = Date.now(),
 ): Readiness => {
-  const reading = signedInReadiness(siblings, view, interval)
+  const reading = signedInReadiness(siblings, view, interval, now)
   // A limit a failed turn stated, on a sibling with no usage reading, holds until its reset (#2317). It ranks
   // as `limit` does in `worstReadiness`: below a broken agent or a sign-in, above everything else.
   const stated = siblings.some((entry) =>
@@ -166,7 +166,8 @@ export const agentReadiness = (
 const signedInReadiness = (
   siblings: readonly RuntimeInfo[],
   view: AgentsView,
-  interval?: HostTimeInterval | null,
+  interval: HostTimeInterval | null | undefined,
+  now: number,
 ): Readiness => {
   const answered = siblings
     .map((entry): Readiness | null => {
@@ -180,7 +181,7 @@ const signedInReadiness = (
       const readiness = readinessOf({ registered: true, health, account: status, usage, completedTurn })
       const selected = workingAccount(usage)
       return interval !== undefined && selected
-        ? staleReading(readiness, describeHostReport(selected, interval).stale, completedTurn)
+        ? staleReading(readiness, describeHostReport(selected, interval).stale, completedTurn || namesItsAccount(view, entry.id, now))
         : readiness
     })
     .filter((state): state is Readiness => state !== null)
@@ -502,9 +503,10 @@ const accountStanding = (entry: RuntimeInfo, account: Account, snapshot: AppSnap
   const view = report ? describeHostReport(report, interval, { maxLanes: report.lanes.length, preference: snapshot.accountPrefs[key] }) : null
   // An old reading is never drawn as current, whatever the account has done.
   // What it says about the account is another matter: one that has completed
-  // a turn here signed a request and was answered, so it is not "Unverified".
+  // a turn here signed a request and was answered, and one the agent has just
+  // named is signed in, so neither is "Unverified".
   const stale = view?.stale === true
-  const unverified = stale && !accountHasCompletedTurn(snapshot, entry.id)
+  const unverified = stale && !accountHasCompletedTurn(snapshot, entry.id) && !namesItsAccount(snapshot, entry.id)
   const lane = binding ? view?.all.find(item => item.id === binding.id) : null
   return {
     key,
@@ -1159,6 +1161,8 @@ const AgentAccounts = ({
         >
           {removing.slot?.forgetUnknown
             ? 'Removes this account from HarnessDesk. Its agent or system credentials may remain. Conversations stay with the runtime.'
+            : removing.slot?.ownSessions
+            ? 'It may be signed in already. Its sign-in is forgotten. Its conversations are its own and go with it.'
             : removing.slot?.home
             ? `It may be signed in already. Its sign-in at ${shortPath(removing.slot.home, snapshot.home)} is forgotten; conversations stay with the runtime.`
             : 'It may be signed in already. Its sign-in is forgotten; conversations stay with the runtime.'}
@@ -1693,7 +1697,7 @@ const AccountDetail = ({
   // runtime the same single report (BLOCKING 3). The Plan card below never
   // reads `report.billing` at all; it reads its own stored entry.
   const report = snapshot.usage.find((entry) => entry.runtime === info.id && usageAccount(entry) === account.label.trim())
-  const state: Readiness = staleReading(report && isBlocked(report) ? 'limit' : 'ready', !!report && describeHostReport(report, store.hostTime?.() ?? null).stale, accountHasCompletedTurn(snapshot, info.id))
+  const state: Readiness = staleReading(report && isBlocked(report) ? 'limit' : 'ready', !!report && describeHostReport(report, store.hostTime?.() ?? null).stale, accountHasCompletedTurn(snapshot, info.id) || namesItsAccount(snapshot, info.id))
   const accountWide = report?.lanes.some((lane) => lane.placeholder !== true && !lane.scope) ?? false
   const usageOptions = [
     { value: '', label: 'Automatic' },
@@ -1868,6 +1872,8 @@ const AccountDetail = ({
           {info.slot?.removable
             ? info.slot.forgetUnknown
               ? 'Removes this account from HarnessDesk. Its agent or system credentials may remain. Conversations stay with the runtime.'
+              : info.slot.ownSessions
+              ? 'Its sign-in is forgotten. Its conversations are its own and go with it.'
               : 'Its sign-in is forgotten. Conversations stay with the runtime.'
             : `${info.presentation.name} forgets this sign-in. Signing in again is the only way back.`}
         </ConfirmDialog>

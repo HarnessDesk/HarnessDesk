@@ -6,6 +6,7 @@ import { GitWriteSettings } from './GitRecord'
 import { LeadSettingsSection } from './LeadSettings'
 import { MachinesSettings } from './MachinesSettings'
 import { PhoneSettingsSection } from './PhoneSettings'
+import SettingsChatNames from './SettingsChatNames'
 import SettingsChatsFolder from './SettingsChatsFolder'
 import { projectWorkspaces } from '../lib/chats'
 import SettingsNewConversations from './SettingsNewConversations'
@@ -16,13 +17,15 @@ import { Page, PageExplanation, PageControls, PageOptions, RowAction } from '../
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 
-import type {
-  ConfigOption,
-  RuntimeId,
-  Worktree,
+import {
+  sendBackupImport,
+  type ConfigOption,
+  type RuntimeId,
+  type Worktree,
 } from '@harnessdesk/protocol'
 
 import { withCount } from '../lib/with-count'
+import { worktreeRowNames } from '../lib/session-branches'
 import { desktop, hasInlineBrowser, openExternal } from '../lib/desktop'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
 
@@ -96,6 +99,8 @@ import type { PolicyRule, RouteInfo, StoredCredential } from '../state/store'
 import { HarnessDeskAccountSection } from './HarnessDeskAccount'
 import { GeneralSection, AppearanceSection, NotificationsSection, ShortcutsSection } from './SettingsYou'
 import { shortPath } from '../lib/paths'
+import { agentDefault, defaultsFolder, startKey } from '../lib/agent-default'
+import { useAskAgentStart } from '../lib/use-agent-start'
 import { NewSessionDefaults } from './SettingsAgents'
 import { ProjectPage } from './ProjectPage'
 import { useFolderWhereabouts } from './useFolderWhereabouts'
@@ -871,9 +876,13 @@ const ModelsSection = () => {
 
   const hidden = snapshot.hiddenModels[runtime.id] ?? []
   const needle = query.trim().toLowerCase()
+  const folder = defaultsFolder(snapshot, null)
+  useAskAgentStart(runtime.id, folder, useDestinationActive())
+  // No model is marked before the agent has said what it starts with.
+  const start = agentDefault(snapshot.startModels[startKey(runtime.id, folder)], snapshot.models)?.model
   const labels = new Map(snapshot.models.map(model => [model.id, model.displayName]))
   const models = snapshot.models.map(model => {
-    const label = model.aliasOf ? `Agent default (now ${labels.get(model.aliasOf) ?? model.displayName})` : model.displayName
+    const label = model.aliasOf ? `Recommended (now ${labels.get(model.aliasOf) ?? model.displayName})` : model.displayName
     const divider = model.aliasOf ? -1 : label.indexOf(' / ')
     return { model, label, provider: divider > 0 ? label.slice(0, divider) : '', name: divider > 0 ? label.slice(divider + 3) : label,
       effort: model.reasoningLevels.map(level => level.label.charAt(0).toUpperCase() + level.label.slice(1)).join(', ') }
@@ -928,7 +937,7 @@ const ModelsSection = () => {
               variant="outline"
               disabled={snapshot.catalogRefreshing}
               title="Ask the runtime for its models again"
-              onClick={() => void store.refreshCatalog()}
+              onClick={() => void store.refreshCatalog(undefined, { pressed: true })}
             >
               <RetryIcon size={13} />
               {snapshot.catalogRefreshing ? 'Refreshing…' : 'Refresh'}
@@ -967,9 +976,9 @@ const ModelsSection = () => {
             mark={<ModelMark model={`${model.id} ${model.displayName}`} agent={agentBrand} size={15} />}
             title={provider ? name : label}
             // No badge, no chip slot: an empty one still takes its gap from the title.
-            titleChip={model.isDefault || model.thinking ? (
+            titleChip={model.id === start || model.thinking ? (
               <>
-                {model.isDefault && <Chip tone="neutral" size="sm" >Default</Chip>}
+                {model.id === start && <Chip tone="neutral" size="sm" >Default</Chip>}
                 {model.thinking && <Chip tone="neutral" size="sm" >{model.thinking === 'always' ? 'Always thinks' : 'Thinking'}</Chip>}
               </>
             ) : undefined}
@@ -1311,6 +1320,7 @@ export const GeneralSectionRows = () => (
   <>
     <SettingsNewConversations />
     <Section title="Conversation folders"><SettingsChatsFolder /></Section>
+    <Section title="Conversation names"><SettingsChatNames /></Section>
     <PrivacyRows />
     <Section title="Backup"><BackupRows /></Section>
 
@@ -1392,7 +1402,7 @@ export const BackupRows = () => {
     setBusy('restore')
     try {
       const backup: unknown = JSON.parse(await file.text())
-      const report = await store.transport.request('backup/import', { backup })
+      const report = await sendBackupImport((method, params) => store.transport.request(method, params), backup)
       setOutcome(restoredSentence(report))
       // The host publishes no update for what a restore adds: the sidebar's
       // projects and the history's names are read again here (#2403).
@@ -1479,6 +1489,7 @@ const WorktreeRows = () => {
   const snapshot = useSnapshot()
   const [removing, setRemoving] = useState<Worktree | null>(null)
   const managed = snapshot.worktrees.filter((entry) => entry.managed)
+  const names = worktreeRowNames(snapshot, managed)
   useEffect(() => { if (!destinationActive) { setRemoving(null) } }, [destinationActive])
 
   useEffect(() => {
@@ -1500,10 +1511,10 @@ const WorktreeRows = () => {
             key={worktree.path}
             kind="record"
             mark={<BranchIcon size={16} />}
-            title={worktree.branch ?? '(detached)'}
+            title={names.label(worktree)} tooltip={worktree.branch ?? undefined}
             desc={<MiddleTruncate fit="line" title={worktree.path}>{shortPath(worktree.path, snapshot.home)}</MiddleTruncate>} truncateDesc
             control={
-              <SettingsRowMenu name={worktree.branch ?? 'Worktree'} location={shortPath(worktree.path, snapshot.home)} onRemove={() => setRemoving(worktree)} />
+              <SettingsRowMenu name={names.label(worktree) === '(detached)' ? 'Worktree' : names.label(worktree)} location={shortPath(worktree.path, snapshot.home)} onRemove={() => setRemoving(worktree)} />
             }
           />
         ))}
@@ -1587,7 +1598,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     {section === 'shortcuts' && <ShortcutsSection />}
     {section === 'workspaces' && <WorkspacesSection focus={focus} project={route.kind === 'project' ? route.root : null}
       onProject={root => root ? onRoute({ kind: 'project', root }) : sectionRoute('workspaces')} />}
-    {section === 'archive' && <ArchiveSection />}
+    {section === 'archive' && <ArchiveSection focus={focus} />}
     {section === 'storage' && <StorageSection />}
     {section === 'history' && <HistorySection focus={focus} onOpen={() => store.returnToWork()}
       onOpenAgent={id => onRoute({ kind: 'runtime', runtime: id as RuntimeId })} />}

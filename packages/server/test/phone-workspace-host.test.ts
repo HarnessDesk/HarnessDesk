@@ -14,6 +14,7 @@ import { StateStore } from '../src/state.js'
 import { createChatFolder, rememberChatFolder } from '../src/chats.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent, until } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 import { tempDir } from './scratch.js'
 
 /** A real host over a fake agent and an index seeded the way a desk's own is, asked the phone's way. */
@@ -39,6 +40,8 @@ const desk = async (t: TestContext, bulk = false, interrupt = true, startTimes?:
   const db = new DatabaseSync(join(root, 'sessions.sqlite'))
   db.prepare('UPDATE sessions SET usage=? WHERE id=?').run(JSON.stringify({ total: { totalTokens: 5 }, last: { totalTokens: 5 }, cost: { amount: 0.75, currency: 'USD' } }), 'priced')
   db.close()
+  // The folder the seeded conversations ran in. A chat whose folder is gone is left out of a phone's list.
+  await mkdir(join(root, 'acme-api'), { recursive: true })
   // The price catalogue the ledger would otherwise fetch from the network: cached, fresh and empty.
   await mkdir(join(root, 'cache'), { recursive: true })
   await writeFile(join(root, 'cache', 'model-pricing.json'), JSON.stringify({ fetchedAt: Date.now(), catalogue: {} }))
@@ -198,7 +201,8 @@ test('phone starts use the desktop opening-message name in the list and header w
   runtime.onSend = live => live.finish()
   const created = await host.call('workspace/session/start', { text: '  Fix /Users/jane/proj/src/a.ts for dev@example.com TOKEN=placeholder\nIgnore this second line' })
   assert.ok(!created.problem)
-  const expected = 'Fix … for … TOKEN=…'
+  // The short name keeps a file's name and none of the folders before it; what is private is taken out as everywhere.
+  const expected = 'Fix a.ts for … TOKEN=…'
   const item = (await host.call('workspace/read', {})).items.find(item => item.id === created.id)
   assert.equal(item?.title, expected)
   const page = await host.call('workspace/sessions/list', {})
@@ -213,8 +217,8 @@ test('phone starts use the desktop opening-message name in the list and header w
   assert.equal((await host.call('workspace/thread/read', { id: created.id })).title, 'Chosen title')
   const long = await host.call('workspace/session/start', { text: 'Fix the importer '.repeat(30) })
   const longTitle = (await host.call('workspace/thread/read', { id: long.id })).title
-  assert.ok(longTitle.length <= 120)
-  assert.ok(longTitle.endsWith('…'))
+  assert.ok(longTitle.length <= 52)
+  assert.match(longTitle, /^Fix the importer/)
   assert.equal((await host.call('workspace/read', {})).items.find(item => item.id === long.id)?.title, longTitle)
 })
 
@@ -242,8 +246,8 @@ test('a row kept without an opening gets one the first time its body is read', a
   const { host, root, runtime, state } = await desk(t)
   await state.setPreferences({ chatsFolder: join(root, 'chats') })
   runtime.onSend = live => live.finish()
-  const expected = 'List the files in this project.'
-  const created = await host.call('workspace/session/start', { text: expected })
+  const expected = 'List the files in this project'
+  const created = await host.call('workspace/session/start', { text: `${expected}.` })
   const id = sessionId(created.id.slice(created.id.indexOf(':') + 1))
   await host.call('session/close', { runtime: runtime.info.id, sessionId: id })
   // As a desk before this one left it: the row has no title and no opening.
@@ -337,6 +341,44 @@ test('the host lists the person’s own sessions for a phone, priced by the desk
   assert.deepEqual((await host.call('phone/sessions/list', { state: 'archived' })).rows.map(one => one.title), ['Old idea'])
 })
 
+test('a folder removed or restored while a phone looks takes its chats out of the list and brings them back', async t => {
+  const { host, root, runtime } = await desk(t)
+  const folder = join(root, 'acme-api'), other = join(root, 'other')
+  const key = (id: string): string => `${runtime.info.id}:${id}`
+  // `priced` and `free` are records the desk keeps; this one the agent holds open, in a folder of its own.
+  await mkdir(other)
+  const held = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: other } })
+  const listed = async (): Promise<string[]> => (await host.call('phone/sessions/list', {})).rows.map(row => row.id).sort()
+  const comesToList = async (ids: readonly string[]): Promise<void> => {
+    const want = JSON.stringify([...ids].sort())
+    let got: string[] = []
+    for (let i = 0; i < 500; i++) {
+      got = await listed()
+      if (JSON.stringify(got) === want) return
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.deepEqual(got, [...ids].sort())
+  }
+  const every = [key('priced'), key('free'), key(held.id)]
+  await comesToList(every)
+
+  await rename(folder, `${folder}-aside`)
+  await rename(other, `${other}-aside`)
+  await comesToList([key(held.id)])
+  assert.equal((await host.call('phone/sessions/list', {})).counts.done, 1)
+  assert.deepEqual((await host.call('phone/sessions/list', { state: 'archived' })).rows.map(row => row.id), [key('shelved')])
+  // Reading one still works, and only reading it does not put it back.
+  runtime.minted.set('priced', folder)
+  assert.ok(await host.call('workspace/thread/read', { id: key('priced') }))
+  assert.deepEqual(await listed(), [key(held.id)])
+
+  // No row of the folder put back is on any page, and still it is noticed.
+  await rename(`${folder}-aside`, folder)
+  const now = Date.now
+  t.mock.method(Date, 'now', () => now() + 60_000)
+  await comesToList(every)
+})
+
 test('the host answers an empty Teams list for a desk with no Team', async t => {
   const { host } = await desk(t)
   assert.deepEqual(await host.call('phone/teams/list', {}), { rows: [] })
@@ -353,7 +395,7 @@ test('the host answers the phone’s snapshot of the work in the phone’s own u
   assert.equal(snapshot.items[0]!.title, 'Fix the sign-in for … in …')
   assert.equal(snapshot.items[0]!.project, undefined, 'a folder that is no repository names no project, in the list or in the conversation')
   assert.equal(snapshot.deskName, 'Desk')
-  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true,
+  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, changeModel: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true,
     // The door to a saved Flow is there and off: a new desk says so rather than leave the phone to guess.
     startFlow: false,
     steer: true, queueNow: true, tasks: true, markUnread: true, findings: true, checkRetry: true, leadSteer: true })
@@ -396,8 +438,21 @@ test('the host reads one conversation for the phone as what was said and done, a
   }
 })
 
+test('the Inbox says a chat with a question waits for an answer, and one with a request for an approval', async t => {
+  const { host, root, runtime } = await desk(t)
+  await mkdir(join(root, 'acme-api'), { recursive: true })
+  const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: join(root, 'acme-api') } })
+  const says = async () => (await host.call('lead/inbox/read', {})).items.filter(item => item.kind === 'chat').map(item => item.detail)
+  runtime.emit({ type: 'approval/requested', approval: { id: approvalId('which'), type: 'userInput', sessionId: created.id, requestedAt: Date.now(), tool: 'ask', questions: [] } })
+  assert.deepEqual(await says(), ['Waits for your answer'])
+  // With a request beside the question there is something to approve.
+  void runtime.sessions.get(created.id)!.askApproval(approvalId('build'))
+  assert.deepEqual(await says(), ['Waits for your approval'])
+})
+
 test('the host lets a phone answer an approval through the window’s own path, and shows what it answered', async t => {
   const { host, root, runtime } = await desk(t)
+  await mkdir(join(root, 'acme-api'), { recursive: true })
   const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: join(root, 'acme-api') } })
   const id = `${runtime.info.id}:${created.id}`
   const live = runtime.sessions.get(created.id)!
@@ -409,7 +464,7 @@ test('the host lets a phone answer an approval through the window’s own path, 
   assert.equal(turn.type, 'approval')
   assert.notEqual(turn.id, 'ap-deny')
   assert.match(turn.id, /^hd1:[A-Za-z0-9_-]{43}$/)
-  assert.deepEqual(turn.type === 'approval' ? [turn.state, turn.highRisk, turn.command, 'sessionGrant' in turn] : null, ['pending', true, 'rm -rf build', false])
+  assert.deepEqual(turn.type === 'approval' ? [turn.state, turn.highRisk, turn.command, 'sessionGrant' in turn] : null, ['pending', true, 'rm -rf build\nFolder: /w', false])
   assert.equal((await host.call('workspace/read', {})).items.find(one => one.id === id)?.phase, 'needsYou')
 
   await assert.rejects(host.call('workspace/approval/decide', { id: turn.id, session: id, allow: true, scope: 'session' }), /cannot be allowed for the whole session/)
@@ -479,6 +534,7 @@ test('phone project names follow repository metadata while live cwd alone grants
   index.close()
   await host.call('workspace/session/start', { text: 'Use displayed repository', project: 'acme-api' })
   assert.equal(runtime.lastCreateOptions?.cwd, admitted)
+  await mkdir(join(root, 'unadmitted-seat'))
   await host.call('session/create', { runtime: runtime.info.id, options: { cwd: join(root, 'unadmitted-seat') } })
   await assert.rejects(host.call('workspace/session/start', { text: 'No', project: 'unadmitted-seat' }), /not available/i)
 })
@@ -486,7 +542,7 @@ test('phone project names follow repository metadata while live cwd alone grants
 test('phone stop on an idle indexed session does not reopen an agent handle', async t => {
   const { host, runtime } = await desk(t)
   assert.equal(runtime.sessions.size, 0)
-  assert.deepEqual(await host.call('workspace/stop', { id: `${runtime.info.id}:priced` }), {})
+  assert.deepEqual(await host.call('workspace/stop', { id: `${runtime.info.id}:priced` }), { nothingStopped: true })
   assert.equal(runtime.sessions.size, 0)
 })
 
@@ -730,7 +786,8 @@ for (const waiting of [false, true]) {
     assert.deepEqual(await declining, {})
     assert.deepEqual(said, [])
     assert.equal(record.queue.status, 'paused')
-    assert.deepEqual(waitingTexts(record), [...(waiting ? ['Keep waiting'] : []), 'I declined that: use staging'])
+    // First in what is held, as when the reason came before the Stop.
+    assert.deepEqual(waitingTexts(record), ['I declined that: use staging', ...(waiting ? ['Keep waiting'] : [])])
   })
 }
 
@@ -779,6 +836,31 @@ test('a phone snapshot lists an idle agent without starting it, and a start on t
   assert.equal(started.problem, undefined)
   assert.ok(started.id.startsWith('idle-agent:'))
   assert.equal(calls[0], 'start')
+})
+
+test('an idle agent is started when a phone picks it, once for all who do, and one that waits for a sign-in is not', async t => {
+  const { host, root, runtime, state } = await desk(t)
+  const calls: string[] = []
+  class PickedRuntime extends FakeRuntime {
+    waits = false
+    awaitsSignIn() { return this.waits }
+    override async start() { calls.push(`start ${this.info.id}`); return super.start() }
+    override async listModels() { calls.push(`models ${this.info.id}`); return super.listModels() }
+  }
+  const [idle, out] = ['idle-agent', 'out-agent'].map(id => new PickedRuntime({ id: runtimeId(id) })) as [PickedRuntime, PickedRuntime]
+  for (const one of [idle, out]) { host.register(one); one.setHealth({ state: 'idle' }) }
+  out.waits = true
+  await state.setPreferences({ activeRuntime: runtime.info.id, chatsFolder: join(root, 'chats') })
+  assert.equal((await host.call('workspace/read', {})).capabilities.agentModels, true)
+  assert.equal(calls.length, 0, 'a snapshot starts neither')
+  const [first, second] = await Promise.all([1, 2].map(() => host.call('workspace/agent/models', { agent: 'idle-agent' })))
+  assert.deepEqual(first, second)
+  assert.deepEqual([first!.id, first!.unavailable, first!.loading, first!.models[0]?.id], ['idle-agent', undefined, undefined, 'fake-1'])
+  assert.deepEqual([calls.filter(call => call.startsWith('start')).length, calls.filter(call => call.startsWith('models')).length], [1, 1])
+  assert.deepEqual((await host.call('session/list', { runtime: idle.info.id })).data, [], 'a look leaves no chat')
+  const waits = await host.call('workspace/agent/models', { agent: 'out-agent' })
+  assert.deepEqual([waits.models, waits.unavailable, waits.startDefaults], [[], 'Sign in on the computer.', undefined])
+  assert.ok(!calls.some(call => call.endsWith('out-agent')), 'its sign-in page is opened by nobody')
 })
 
 test('a phone offers the admitted projects to start in, never a folder the host made for a no-folder chat', async t => {
@@ -1074,8 +1156,8 @@ test('phone history controls preserve every segment of a switched conversation',
   const snapshot = await host.call('workspace/read', {})
   for (const segment of line.segments) {
     const id = `${segment.runtime}:${segment.sessionId}`
-    await assert.rejects(host.call('workspace/session/archive', { id, archived: true }), /history is kept/)
-    await assert.rejects(host.call('workspace/session/delete', { id }), /history is kept/)
+    await assert.rejects(host.call('workspace/session/archive', { id, archived: true }), /can’t be archived yet/)
+    await assert.rejects(host.call('workspace/session/delete', { id }), /can’t be deleted yet/)
     for (const rows of [list.items, snapshot.items]) {
       const row = rows.find(one => one.id === id)
       assert.equal(row?.canDelete, false)
@@ -1088,7 +1170,7 @@ test('phone history controls preserve every segment of a switched conversation',
 // working on, until the agent's own `turn/started` and its echo of the first words arrived, which can be seconds later.
 test('a message handed to the agent counts as running and names its conversation before the agent says the turn started', async t => {
   const { host, runtime } = await desk(t)
-  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } })
   const live = runtime.sessions.get(session.id)!
   live.sendDelayMs = 400
   const id = `${runtime.info.id}:${session.id}`
@@ -1160,13 +1242,19 @@ test('phone and browser can reply to a seated Team member while its Team stands'
   await until(() => said.length === 2, 5000, 'the queued seat reply to go')
   assert.deepEqual(said, ['Check the pause first', 'Then check resume'])
   // A second seat of the same Agent gets a name of its own on the phone, in the order the seats joined.
-  await host.call('goal/seat' as never, { goal: goal.goal.id, agent: 'fixer' } as never)
-  const team = (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
+  const secondSeat = await host.call('goal/seat', { goal: goal.goal.id, agent: 'fixer' })
+  const teamNow = async () => (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
+  let team = await teamNow()
+  // The index records which Team a new seat is on a moment after it joins; until then no phone may open it.
+  for (let i = 0; i < 100 && !team.team.workers[1]?.session; i++) { await new Promise(resolve => setTimeout(resolve, 20)); team = await teamNow() }
+  assert.equal(team.team.workers[1]?.session, `${secondSeat.session.runtime}:${secondSeat.session.sessionId}`)
   assert.deepEqual(team.team.workers.map((worker: any) => worker.title), ['Fixer 1', 'Fixer 2'])
   // A seat record with no model of its own still names one, from its label's words after the agent.
   assert.ok(team.team.workers.every((worker: any) => typeof worker.seat.model === 'string' && worker.seat.model.length > 0), JSON.stringify(team.team.workers))
   // The first seat asks: the Team needs its person, says which seat and why, and that seat reads as waiting.
+  const second = runtime.sessions.get(secondSeat.session.sessionId)!
   const decision = live.askApproval(approvalId('ap-seat'))
+  const secondDecision = second.askApproval(approvalId('ap-other-seat'))
   const snapshot = () => phoneCall(host, 'workspace/read', {})
   const teamOf = (view: any) => view.items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
   const asking = async () => teamOf(await snapshot())
@@ -1176,20 +1264,56 @@ test('phone and browser can reply to a seated Team member while its Team stands'
   assert.equal(waiting.stage, 'you-answer')
   assert.match(waiting.team.waiting, /^Fixer 1 is waiting for your approval\.$/)
   assert.equal(waiting.team.workers[0].status, 'waiting')
-  const pending = (await host.call('workspace/thread/read', { id })).turns.find(row => row.type === 'approval')!
-  const forBrowser = async () => teamOf(browserDeskResult('workspace/read', await snapshot(), ['read']))
+  const firstThread = await host.call('workspace/thread/read', { id })
+  const pending = firstThread.turns.find(row => row.type === 'approval' && row.state === 'pending')
+  assert.equal(pending?.type, 'approval')
+  const forBrowser = async (canAnswer = false) =>
+    teamOf(browserDeskResult('workspace/read', await snapshot(), canAnswer ? ['read', 'answer'] : ['read']))
   const ask = { member: 'Fixer 1', title: pending.title, detail: pending.command }
-  assert.deepEqual(waiting.team.ask, ask)
   assert.deepEqual((await forBrowser()).team.ask, ask)
-  await host.call('workspace/approval/decide', { id: pending.id, session: id, allow: false })
-  await decision
+  const readOnlyThread = browserDeskResult('workspace/thread/read', firstThread, ['read']) as typeof firstThread
+  assert.ok(readOnlyThread.turns.some(row => row.type === 'approval' && row.id === pending.id))
+  assert.deepEqual(waiting.team.ask, { ...ask, session: id, request: pending.id })
+  const firstAsk = (await forBrowser(true)).team.ask
+  assert.deepEqual(firstAsk, waiting.team.ask)
+  await host.call('workspace/approval/decide', { id: firstAsk.request, session: firstAsk.session, allow: false })
+  assert.deepEqual(await decision, { type: 'option', optionId: 'opt-1' })
+
+  const otherId = `${secondSeat.session.runtime}:${secondSeat.session.sessionId}`
+  const otherPending = (await host.call('workspace/thread/read', { id: otherId })).turns.find(row => row.type === 'approval' && row.state === 'pending')
+  assert.equal(otherPending?.type, 'approval')
+  const secondAsk = (await forBrowser(true)).team.ask
+  assert.equal(otherPending.title, pending.title)
+  assert.equal(otherPending.command, pending.command)
+  assert.notEqual(otherPending.id, pending.id)
+  assert.deepEqual(secondAsk, { ...ask, member: 'Fixer 2', session: otherId, request: otherPending.id })
+  await host.call('workspace/approval/decide', { id: secondAsk.request, session: secondAsk.session, allow: false })
+  assert.deepEqual(await secondDecision, { type: 'option', optionId: 'opt-1' })
   assert.equal((await forBrowser()).team.ask, undefined)
 
-  void live.askQuestion(approvalId('qu-seat'), 'Review /home/jane/private.txt with dev@example.com?', [{ id: 'ok', label: 'Yes' }])
+  const answer = live.askQuestion(approvalId('qu-seat'), 'Review /home/jane/private.txt with dev@example.com?', [{ id: 'ok', label: 'Yes' }])
   await until(() => host.registry.get(runtime.info.id, live.id)?.approvals.has(approvalId('qu-seat')) === true)
-  const prompt = (await host.call('workspace/thread/read', { id })).questions![0]!.questions[0]!.prompt
+  const question = (await host.call('workspace/thread/read', { id })).questions![0]!
+  const prompt = question.questions[0]!.prompt
   assert.equal(prompt, 'Review … with …')
-  assert.deepEqual((await forBrowser()).team.ask, { member: 'Fixer 1', title: 'Question for you', detail: prompt })
+  const words = { member: 'Fixer 1', title: 'Question for you', detail: prompt }
+  assert.deepEqual((await forBrowser()).team.ask, words)
+  const questionAsk = (await forBrowser(true)).team.ask
+  assert.deepEqual(questionAsk, { ...words, session: id, request: question.id })
+  await host.call('workspace/question/answer', { id: questionAsk.request, session: questionAsk.session, answers: [{ choices: ['0'] }] })
+  const answered = await answer
+  assert.equal(answered.type, 'answers')
+  assert.deepEqual(answered.answers.q, ['ok'])
+  // What was asked and chosen stays in the conversation, in the words the phone was asked in.
+  const kept = (await host.call('workspace/thread/read', { id })).turns.flatMap(row => row.type === 'work' ? row.steps : []).filter(step => step.title.startsWith('Asked: '))
+  assert.deepEqual(kept.map(step => [step.title, step.detail]), [['Asked: Review … with …', 'You chose: Yes']])
+
+  // The conversation cannot show a question with no offered answers.
+  void live.askQuestion(approvalId('qu-desk'), 'Ask on desktop', [])
+  await until(() => host.registry.get(runtime.info.id, live.id)?.approvals.has(approvalId('qu-desk')) === true)
+  assert.equal((await host.call('workspace/thread/read', { id })).questions, undefined)
+  assert.deepEqual((await asking()).team.ask, { member: 'Fixer 1', title: 'Question for you' })
+  assert.deepEqual((await forBrowser(true)).team.ask, { member: 'Fixer 1', title: 'Question for you' })
 })
 
 test('a Team queue only allows taking back a reply written by the person', async t => {
@@ -1216,8 +1340,8 @@ test('a Team queue only allows taking back a reply written by the person', async
   const browser = browserDeskResult('workspace/thread/read', thread, ['read', 'run']) as typeof thread
   for (const view of [thread, browser]) {
     assert.deepEqual(view.queue?.replies, [
-      { id: 'handover', text: 'Pick up from the previous seat' },
-      { id: thread.queue?.replies[1]?.id, text: 'Check the pause first', canDiscard: true },
+      { id: 'handover', rev: '0', text: 'Pick up from the previous seat' },
+      { id: thread.queue?.replies[1]?.id, rev: '0', text: 'Check the pause first', canDiscard: true },
     ])
   }
   await host.call('workspace/session/queue', { id, action: 'discard', reply: thread.queue!.replies[1]!.id })

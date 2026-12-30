@@ -1,3 +1,6 @@
+/** Somebody is at this window: it is in front and has the keyboard. */
+export const atWindow = (): boolean => document.visibilityState === 'visible' && document.hasFocus()
+
 /**
  * Calls `back` when the person comes back to this window: it was given the
  * keyboard again, or came out from behind another one. What they did meanwhile,

@@ -5,12 +5,15 @@ import { asksThePerson } from './switch-permissions.js'
 import {
   emptyQueue,
   isDueQueued,
+  revisedQueued,
+  queueAt,
   mergeRead,
   PendingConversationNotices,
   permissionOfCeiling,
   preserveNoticeItems,
   reduceSession,
   sessionKey,
+  subagentsOutlastTurn,
   type AgentEvent,
   type AgentSession,
   type Approval,
@@ -34,7 +37,7 @@ import {
   type UserContent,
 } from '@harnessdesk/protocol'
 
-const hasQueuedContent = (input: readonly UserContent[]): boolean =>
+export const hasQueuedContent = (input: readonly UserContent[]): boolean =>
   input.some((part) => part.type !== 'text' || part.text.trim().length > 0)
 
 /**
@@ -69,8 +72,12 @@ export interface SessionRecord {
    * n + 1 after knows the one attachment between was its own; more means somebody attached alongside.
    */
   readonly liveAttaches: number
+  /** Background tasks that ended with a process of the agent's, kept on the list as stopped until the person clears it. */
+  cutTasks?: readonly BackgroundTask[]
   /** Picks held across a host-initiated quiet release, until reopen succeeds. */
   restedOptions?: Readonly<Record<string, OptionValue>>
+  /** When the last turn ran, kept while the body is let go and `session.turns` is empty. */
+  lastRan?: Pick<Turn, 'startedAt' | 'completedAt'>
   /**
    * The handle was lost to the agent restarting under it, not to anybody
    * closing the conversation — so it can be remade on the next use, the way
@@ -291,6 +298,28 @@ export const seatedSession = (session: Session, seated: SeatedAs | null, judged:
 }
 
 /**
+ * Work goes on in a conversation though no turn of its runs: a background task,
+ * or a sub-agent. The one test for whatever would end it (a rest, a closed pane,
+ * an agent switch, a quit), so that none forgets a kind.
+ *
+ * What the agent itself runs is the handle's word (`AgentSession.outlasting`),
+ * asked only while there is one: the work was in that process, so nothing that
+ * said it runs for ever keeps an agent once its process has gone.
+ */
+export const workOutlastsTurn = (record: SessionRecord): boolean =>
+  record.tasks.some((task) => task.state === 'running') ||
+  (record.live !== null && (subagentsOutlastTurn(record.session) || (record.live.outlasting?.().length ?? 0) > 0))
+
+/** The agent's own tasks that still run, as they stand once its process has gone. What the desk runs itself goes on. */
+export const cutTasksOf = (tasks: readonly BackgroundTask[]): readonly BackgroundTask[] =>
+  tasks.filter((task) => task.state === 'running' && !task.server && !task.job)
+    .map((task) => ({ ...task, state: 'stopped', endedAt: Date.now(), stoppable: false }))
+
+/** An agent's list, and what ended with an earlier process of it, which that list no longer knows. */
+export const withCutTasks = (record: Pick<SessionRecord, 'cutTasks'>, tasks: readonly BackgroundTask[]): readonly BackgroundTask[] =>
+  record.cutTasks?.length ? [...tasks, ...record.cutTasks.filter((cut) => !tasks.some((task) => task.id === cut.id))] : tasks
+
+/**
  * Queue limits. Small enough that a runaway sender — a plugin, later an agent
  * (docs/multi-agent.md) — cannot fill memory or spend a fortune of turns, and
  * far larger than anything a person types by hand.
@@ -338,7 +367,7 @@ export class SessionRegistry {
   #deleted: ((record: SessionRecord) => void) | undefined
   #reconciled: ((record: SessionRecord, previous: Session) => void) | undefined
   #detached: ((record: SessionRecord, previous: Session) => void) | undefined
-  #handleRetired: ((record: SessionRecord, hadTasks: boolean) => void) | undefined
+  #handleRetired: ((record: SessionRecord, hadTasks: boolean, cut: readonly BackgroundTask[]) => void) | undefined
   #liveChanged: ((previous: AgentSession | null, next: AgentSession | null) => void) | undefined
 
   onBodyChanged(listener: (record: SessionRecord) => void): void { this.#bodyChanged = listener }
@@ -346,7 +375,8 @@ export class SessionRegistry {
   onDeleted(listener: (record: SessionRecord) => void): void { this.#deleted = listener }
   onReconciled(listener: (record: SessionRecord, previous: Session) => void): void { this.#reconciled = listener }
   onDetached(listener: (record: SessionRecord, previous: Session) => void): void { this.#detached = listener }
-  onHandleRetired(listener: (record: SessionRecord, hadTasks: boolean) => void): void { this.#handleRetired = listener }
+  /** `cut` is what the agent still ran in the background, which ended with its process. */
+  onHandleRetired(listener: (record: SessionRecord, hadTasks: boolean, cut: readonly BackgroundTask[]) => void): void { this.#handleRetired = listener }
   onLiveChanged(listener: (previous: AgentSession | null, next: AgentSession | null) => void): void {
     this.#liveChanged = listener
   }
@@ -474,6 +504,8 @@ export class SessionRegistry {
     const existing = this.#records.get(sessionKey(session.runtime, session.id))
     if (existing) {
       const previous = existing.session
+      // A read says how the agent keeps it, not that its earlier session is still ending: only the agent takes that back.
+      if (previous.status.type === 'idle' && previous.status.endingEarlier && session.status.type === 'idle' && !live) session = { ...session, status: previous.status }
       existing.session = this.#laid(
         existing,
         mergeRead(existing.session, this.#settle(existing, session), (turn) => existing.watched.has(turn.id)),
@@ -523,11 +555,14 @@ export class SessionRegistry {
         if (next) heldCacheClosed = false
         const retired = changed && previous !== null
         const hadTasks = heldTasks.length > 0
-        if (retired) heldTasks = []
+        // Only what was lost with its agent. A conversation closed here ends its own work, and keeps none of it on the list.
+        const cut = retired && heldDetached ? cutTasksOf(heldTasks) : []
+        if (cut.length > 0) record.cutTasks = withCutTasks(record, cut)
+        if (retired) heldTasks = record.cutTasks ?? []
         bodyRevision++
         if (changed && registry.get(record.runtime, record.session.id) === record) {
           registry.#liveChanged?.(previous, next)
-          if (retired) registry.#handleRetired?.(record, hadTasks)
+          if (retired) registry.#handleRetired?.(record, hadTasks, cut)
         }
         registry.#bodyChanged?.(record)
       },
@@ -538,11 +573,11 @@ export class SessionRegistry {
       approvals: new Map(),
       watched: new Set(),
       running: new Set(),
-      get queue() { return heldQueue },
+      get queue() { return queueAt(heldQueue, Date.now()) },
       set queue(next: SessionQueue) {
         if (heldQueue === next) return
         const previous = heldQueue
-        heldQueue = next
+        heldQueue = next.byReplies ? { messages: next.messages, status: 'waiting', reason: null } : next
         bodyRevision++
         registry.#bodyChanged?.(record)
         registry.#queueChanged?.(record, previous)
@@ -783,11 +818,14 @@ export class SessionRegistry {
       throw new Error('The queue for this conversation is full. Send or clear some of it first.')
     }
     admitLive?.assertDispatch?.()
+    const ahead = queue.messages.find(one => one.held && isDueQueued(one, Date.now()))
     const message: QueuedMessage = {
       id, input, queuedAt: Date.now(), state: 'queued',
       ...(person ? { person: true } : {}),
       ...(admitLive?.fixedQueueEntry ? { fixed: true } : {}),
       ...(sendAt === undefined ? {} : { sendAt }),
+      // Typed behind a held reply, it keeps its place there.
+      ...(ahead?.held && sendAt === undefined ? { held: ahead.held } : {}),
     }
     effectStarted?.()
     if (admitLive) {
@@ -810,7 +848,6 @@ export class SessionRegistry {
     const admission = this.#queuedAdmissions.get(record)?.get(id)
     this.#queuedAdmissions.get(record)?.delete(id)
     this.#queuedPersonSeats.get(record)?.delete(id)
-    this.releaseHolds(record, id)
     const messages = record.queue.messages.filter((message) => message.id !== id)
     // Emptying a paused queue resolves the pause: there is nothing left to hold.
     // So does leaving only messages timed for later: the pause was about what
@@ -819,6 +856,8 @@ export class SessionRegistry {
     const now = Date.now()
     const released = messages.length === 0 || (record.queue.status === 'paused' && !messages.some(message => isDueQueued(message, now)))
     record.queue = released && !record.queue.unconfirmedSend ? { messages, status: 'waiting', reason: null } : { ...record.queue, messages }
+    // After the message has gone: the queue is written at each change, and never with a device's message but not its check.
+    this.releaseHolds(record, id)
     admission?.queueRemoved?.()
   }
 
@@ -836,8 +875,19 @@ export class SessionRegistry {
     )
     if (size > QUEUE_CHAR_LIMIT) throw new Error('The queue for this conversation would be too large with these changes.')
     const messages = record.queue.messages.slice()
-    messages[index] = { ...message, input }
+    messages[index] = revisedQueued({ ...message, input })
     record.queue = { ...record.queue, messages }
+  }
+
+  /**
+   * A press on one waiting message is for what it said when it was shown (`QueuedMessage.rev`). Changed since, it is
+   * refused before anything is done with it. One that is gone has nothing to compare, and no `rev` compares nothing.
+   */
+  assertQueuedRevision(record: SessionRecord, id: string, rev: number | undefined, undone: 'sent' | 'removed'): void {
+    const message = rev === undefined ? undefined : record.queue.messages.find(one => one.id === id)
+    if (message && (message.rev ?? 0) !== rev) {
+      throw Object.assign(new Error(`That message was changed meanwhile. Nothing was ${undone}.`), { wireCode: 'replyChanged' })
+    }
   }
 
   /** Moves one message to `to`, clamped into range. Unknown ids do nothing. */
@@ -855,8 +905,8 @@ export class SessionRegistry {
     const admissions = [...this.#queuedAdmissions.get(record)?.values() ?? []]
     this.#queuedAdmissions.delete(record)
     this.#queuedPersonSeats.delete(record)
-    this.releaseHolds(record)
     record.queue = emptyQueue()
+    this.releaseHolds(record)
     for (const admission of admissions) admission.queueRemoved?.()
   }
 
@@ -871,11 +921,20 @@ export class SessionRegistry {
     // An unconfirmed delivery still needs a person after its message leaves the queue.
     const now = Date.now()
     if (!options?.afterUnconfirmedSend && (record.queue.unconfirmedSend || !record.queue.messages.some((message) => isDueQueued(message, now)))) return
-    record.queue = { ...record.queue, status: 'paused', reason, ...(options?.afterUnconfirmedSend ? { unconfirmedSend: true } : {}) }
+    record.queue = { messages: record.queue.messages, status: 'paused', reason, ...(options?.afterUnconfirmedSend ? { unconfirmedSend: true } : {}) }
   }
 
-  resumeQueue(record: SessionRecord): void {
-    record.queue = { messages: record.queue.messages, status: 'waiting', reason: null }
+  /** Ends a pause of the whole queue. A reply's own hold ends only for those the person `lets` go. */
+  resumeQueue(record: SessionRecord, lets: (message: QueuedMessage) => boolean = () => false): void {
+    record.queue = { messages: record.queue.messages.map(one => lets(one) ? { ...one, held: null } : one), status: 'waiting', reason: null }
+  }
+
+  /**
+   * The agent refused a message sent straight out: what is `behind` it waits, unless the person let it go. With
+   * `letGoToo` that is no exception: a later Stop is the newer word.
+   */
+  holdBehind(record: SessionRecord, behind: (id: string) => boolean, reason: string, letGoToo = false): void {
+    record.queue = { ...record.queue, messages: record.queue.messages.map(one => !behind(one.id) || (letGoToo ? one.held : one.held !== undefined) ? one : { ...one, held: reason || 'The agent refused the message before this one.' }) }
   }
 
   /**
@@ -886,7 +945,7 @@ export class SessionRegistry {
    */
   markSending(record: SessionRecord): QueuedMessage | null {
     const now = Date.now()
-    const index = record.queue.messages.findIndex((message) => isDueQueued(message, now))
+    const index = record.queue.messages.findIndex((message) => !message.held && isDueQueued(message, now))
     const head = record.queue.messages[index]
     // A head already going is not handed out twice: the drain holds a lock,
     // and this is the belt to that braces.
@@ -910,7 +969,7 @@ export class SessionRegistry {
    * record so callers can react without a second lookup.
    */
   apply(runtime: RuntimeId, event: AgentEvent, preservePendingClose = false): SessionRecord | undefined {
-    if (event.type === 'session/detached') this.detachAll(runtime, event.sessionId)
+    if (event.type === 'session/detached') this.detachAll(runtime, event.sessionId, undefined, event)
     if (event.type === 'session/closed' && !preservePendingClose) this.cancelPendingOpen(runtime, event.sessionId)
     if (event.type === 'session/started') {
       return this.upsert(event.session, this.get(runtime, event.session.id)?.live ?? null)
@@ -1037,11 +1096,11 @@ export class SessionRegistry {
 
   /**
    * Drops live handles without discarding transcripts, e.g. on runtime
-   * restart. Returns the conversations whose queue was held, which the host
-   * has to tell its clients about — a queue that quietly stopped looks to the
-   * user like a message that vanished.
+   * restart. Returns the conversations that lost one and whose queue is held,
+   * which the host has to tell its clients about — a queue that quietly stopped
+   * looks to the user like a message that vanished.
    */
-  detachAll(runtime: RuntimeId, session?: SessionId, preserveAdmissions: ReadonlySet<object> = new Set()): SessionRecord[] {
+  detachAll(runtime: RuntimeId, session?: SessionId, preserveAdmissions: ReadonlySet<object> = new Set(), told?: AgentEvent): SessionRecord[] {
     for (const [key, binding] of this.#coordinatedOwners) {
       if (binding.runtime === runtime && (session === undefined || key === sessionKey(runtime, session))) if (!preserveAdmissions.has(binding.owner)) this.#coordinated.detach(binding.owner, key)
     }
@@ -1050,6 +1109,7 @@ export class SessionRegistry {
       if (record.runtime !== runtime || (session !== undefined && record.session.id !== session)) continue
       // Only a handle that was there can be lost to a restart. A conversation
       // already closed by the user stays closed.
+      const lost = record.live !== null || record.running.size > 0
       record.detached = record.live !== null || record.detached
       record.reopenRefusals = 0
       record.live = null
@@ -1058,12 +1118,18 @@ export class SessionRegistry {
       // next read must not be believed when it says otherwise.
       record.running.clear()
       const previous = record.session
-      record.session = this.#settle(record, record.session)
+      // An agent that says it ended by itself has its own word for how the turn did; else it was stopped.
+      record.session = this.#settle(record, told ? reduceSession(record.session, told) : record.session)
       this.#detached?.(record, previous)
+      // An agent says that it is starting on every start, also on the one a waiting message asked for in a conversation
+      // that rested. Nothing stopped there: whoever opens it goes on with its queue, or holds it if the start fails.
+      if (!lost) continue
       // A detached session has no turn to wait for, so nothing would ever
       // drain the queue. Hold it rather than dropping it: the agent came back
-      // once already, and the user's words are the thing worth keeping.
-      this.pauseQueue(record, 'The agent stopped. Send this when it is back.')
+      // once already, and the user's words are the thing worth keeping. One
+      // held before keeps its reason: an agent says it is starting on every
+      // start, and that is not why a Stop or a quit held it.
+      if (record.queue.status === 'waiting') this.pauseQueue(record, 'The agent stopped. Send this when it is back.')
       if (record.queue.status === 'paused') held.push(record)
     }
     return held
@@ -1071,6 +1137,14 @@ export class SessionRegistry {
 
   approvalExpired(runtime: RuntimeId, id: SessionId, approval: ApprovalId): boolean {
     return this.#expiredApprovals.has(JSON.stringify([runtime, id, approval]))
+  }
+
+  /** The requests of a conversation that its agent stopped waiting on, of those remembered. */
+  expiredApprovals(runtime: RuntimeId, id: SessionId): readonly string[] {
+    return [...this.#expiredApprovals].flatMap(one => {
+      const [from, conversation, approval] = JSON.parse(one) as [string, string, string]
+      return from === String(runtime) && conversation === String(id) ? [approval] : []
+    })
   }
 
   hasApproval(runtime: RuntimeId, id: SessionId, approval: ApprovalId): boolean {

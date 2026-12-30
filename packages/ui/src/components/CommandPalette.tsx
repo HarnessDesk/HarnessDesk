@@ -15,7 +15,6 @@ import {
   CommandPaletteEmpty,
   CommandPaletteFooter,
   CommandPaletteKeyHint,
-  MiddleTruncate,
   AppMark,
 } from '../design'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -235,6 +234,19 @@ const score = (query: string, label: string, extra: string, fuzzy: boolean): num
   return pairs > 0 ? 5 + pairs : 0
 }
 
+/**
+ * Where an entry's title puts it among its own kind: 0 for the title typed in
+ * full, 1 for one that begins with the words, 2 for the rest. It outranks the
+ * score there, so nothing a transcript match adds can lift another chat over
+ * the one named. Slash commands all answer 2 and keep the order they have.
+ */
+const titleRank = (entry: { readonly group: string; readonly label: string }, needle: string): 0 | 1 | 2 => {
+  if (entry.group === 'Commands' || entry.group === 'Messages') return 2
+  const title = entry.label.trim().toLowerCase()
+  const words = needle.toLowerCase()
+  return title === words ? 0 : title.startsWith(words) ? 1 : 2
+}
+
 const highlightLabel = (text: string, spans: readonly HighlightSpan[], offset = 0) => {
   const visible = spans.filter(span => span.end > offset && span.start < offset + text.length)
   if (!visible.length) return text
@@ -265,9 +277,8 @@ const compose = (store: AppStore, snapshot: AppSnapshot, text: string): void => 
 /** An asynchronous search result and the search it answers. */
 type Answer<T> = { readonly search: string; readonly value: T }
 const NO_FILES: Answer<readonly FileMatch[]> = { search: '', value: [] }
-const NO_SESSIONS: Answer<readonly SessionSummary[]> = { search: '', value: [] }
-type ContentAnswer = Answer<ReadonlyMap<string, TranscriptHit>> & { readonly complete: boolean }
-const NO_CONTENT: ContentAnswer = { search: '', value: new Map(), complete: true }
+type ContentAnswer = Answer<ReadonlyMap<string, TranscriptHit>> & { readonly named: readonly SessionSummary[]; readonly complete: boolean }
+const NO_CONTENT: ContentAnswer = { search: '', value: new Map(), named: [], complete: true }
 /** Content search also answers to whether tool output was included. */
 const contentSearch = (needle: string, includeTools: boolean): string => `${includeTools ? 'tools' : 'text'}:${needle}`
 
@@ -288,7 +299,6 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   // away; an answer to an earlier search is not shown, or the palette ranks
   // rows that matched words no longer typed above the ones that match now.
   const [foundFiles, setFiles] = useState<Answer<readonly FileMatch[]>>(NO_FILES)
-  const [foundSessions, setSearchResults] = useState<Answer<readonly SessionSummary[]>>(NO_SESSIONS)
   // Transcript-content matches keyed by `${runtime}-${id}`: the backend's own
   // matching line, which beats re-deriving one from title and preview.
   const [foundContent, setContentHits] = useState<ContentAnswer>(NO_CONTENT)
@@ -300,7 +310,6 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   // a project by the same name the sidebar draws it under.
   const projects = useProjectList().groups
   const files = foundFiles.search === searched ? foundFiles.value : NO_FILES.value
-  const searchResults = foundSessions.search === searched ? foundSessions.value : NO_SESSIONS.value
   const content = foundContent.search === contentSearch(searched, includeTools) ? foundContent : NO_CONTENT
   const contentHits = content.value
   const contentNotice = !content.complete && (filter === 'All' || filter === 'Sessions')
@@ -316,35 +325,21 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     if (store.getSnapshot().agents === null) void store.loadAgents()
   }, [store])
 
-  // Content search, from both places content lives. The host's transcript
+  // Content search, of the desk's own conversations. The host's transcript
   // store covers every agent the same way — it is what the host watched — and
-  // runtimes that search their own history (Codex greps its rollouts) cover
-  // the conversations HarnessDesk never opened. Debounced the same way as
-  // file search; either side failing leaves the other's results standing.
+  // its reply also names conversations the loaded page does not reach, a
+  // Team's among them. No agent is asked for its own history: a chat only the
+  // agent keeps is found in Imported. Debounced the same way as file search.
   useEffect(() => {
     const needle = query.trim()
     if (needle.length < 2) {
-      setSearchResults(NO_SESSIONS)
       setContentHits(NO_CONTENT)
       return
     }
     let cancelled = false
     const timer = window.setTimeout(() => {
-      const runtimes = snapshot.runtimes.filter((entry) => entry.capabilities.searchHistory)
-      void Promise.all(
-        runtimes.map((entry) =>
-          store.transport
-            .request('session/search', { runtime: entry.id, query: needle })
-            .then((result) => Array.isArray(result?.data) ? result.data : [])
-            .catch(() => [] as SessionSummary[]),
-        ),
-      ).then((pages) => {
-        if (!cancelled) {
-          setSearchResults({ search: needle, value: pages.flat().sort((a, b) => b.updatedAt - a.updatedAt) })
-        }
-      })
       const params = { query: needle, ...(includeTools ? { includeTools: true } : {}) }
-      void store.transport.request('transcripts/searchPage', params)
+      void store.transport.request('transcripts/searchPage', { ...params, includeTeamSeats: true })
         .catch(async (error: unknown) => {
           // An older host only knows the array reply. These parameters are valid on both versions.
           if (cancelled || !(error instanceof Error && 'code' in error && error.code === 'badRequest')) throw error
@@ -356,6 +351,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           setContentHits({
             search: contentSearch(needle, includeTools),
             value: new Map(matches.map((hit) => [`${hit.summary.runtime}-${hit.summary.id}`, hit])),
+            // A host without the name search sends none, and the loaded rows stand as they did.
+            named: page && 'named' in page && Array.isArray(page.named) ? page.named : [],
             complete: page?.complete !== false,
           })
         })
@@ -367,7 +364,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [query, includeTools, snapshot.runtimes, store])
+  }, [query, includeTools, store])
 
   // Files only when there is something to look for; the runtime's search
   // is a round trip and an empty query would list the world.
@@ -506,6 +503,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         id: 'folder',
         group: 'Actions',
         label: 'Open a project folder…',
+        keywords: 'add project new project',
         hint: '⌘O',
         icon: <FolderOpenIcon size={14} />,
         run: () => {
@@ -700,7 +698,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       run: () => {
         close()
         void store.selectRuntime(runtime.id)
-        store.newDraft()
+        store.newProjectDraft()
       },
     }))
 
@@ -768,19 +766,20 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       run: () => {
         close()
         const openEntry = snapshot.workspaces.find(workspace => projectGroupRootOf(workspace) === project.root)
-        void store.openWorkspace(openEntry?.path ?? project.root)
+        void store.openWorkspace(openEntry?.path ?? project.root, { chosen: true })
       },
     }))
 
     const needle = query.trim()
-    // Merge local history and both content searches, deduplicating by id.
-    // History rows come last so a transcript hit for a listed session keeps
-    // the listing's fresher summary — the map above still supplies its line.
+    // Merge local history and the host's two answers, deduplicating by id.
+    // Transcript hits come last so one for a listed session keeps the
+    // listing's fresher summary — the map above still supplies its line.
     const seen = new Set<string>()
     const combined: SessionSummary[] = []
     for (const summary of [
-      ...searchResults,
       ...snapshot.history.slice(0, 400),
+      // Found by name on a page the window has not loaded.
+      ...content.named,
       ...[...contentHits.values()].map((hit) => hit.summary),
     ]) {
       const key = `${summary.runtime}-${summary.id}`
@@ -831,11 +830,12 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
             : {}),
         run: () => {
           close()
-          // A hit found by the words typed opens on those words.
+          // A hit found by the words typed opens on those words. A chat found
+          // by its title opens as it was left: its row names no line of it.
           void store.openSession(summary.id, {
             runtime: summary.runtime,
             browsing: true,
-            onTranscriptReady: content || hit
+            onTranscriptReady: labelMatches.length === 0 && (content || hit)
               ? pane => askFindIn(sessionKey(summary.runtime, summary.id), needle, pane)
               : undefined,
           })
@@ -865,7 +865,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       label: `/${command.name}`,
       hint: command.name === 'history' ? undefined : command.description,
       ...(command.name === 'history' ? { title: 'Commits, branches, and working tree.' } : {}),
-      ...(command.toAgent ? { title: `Puts /${command.name} in the message box, to send to the agent.` } : {}),
+      // The row shows one line of the description; hover has all of it.
+      ...(command.toAgent ? { title: [command.description, `Puts /${command.name} in the message box, to send to the agent.`].filter(Boolean).join('\n\n') } : {}),
       icon: <SlashIcon size={14} />,
       run: () => {
         close()
@@ -874,7 +875,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     }))
 
     return [...actions, ...projectEntries, ...teams, ...roster, ...runtimeEntries, ...sessions, ...fileEntries, ...commands]
-  }, [contentHits, files, host, projects, query, searchResults, snapshot, store])
+  }, [content, contentHits, files, host, projects, query, snapshot, store])
 
   const shown = useMemo(() => {
     const needle = query.trim()
@@ -896,8 +897,10 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     // Score everything and pick the best matches without per-group caps.
     // Sessions with a content match from the search backend get a boost.
     const scored = candidates
-      .map((entry) => ({
+      .map((entry, at) => ({
         entry,
+        at,
+        rank: titleRank(entry, needle),
         labelMatches: entry.labelMatches ?? highlightAll(needle, entry.label),
         score: score(needle, entry.label, `${entry.keywords ?? ''} ${entry.hint ?? ''} ${entry.group === 'Messages' ? '' : entry.title ?? ''}`, entry.group !== 'Messages')
           + (entry.matchLine || entry.contentMatch ? 20 : 0),
@@ -905,21 +908,25 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       .filter((item) => item.score > 0)
       .sort((a, b) => Number(b.labelMatches.length > 0) - Number(a.labelMatches.length > 0)
         || agentTier(a.entry, needle) - agentTier(b.entry, needle) || b.score - a.score)
-      .slice(0, 40)
 
     // Group results by group so headers are contiguous and never repeated,
-    // ordering groups by their best-matching entry.
-    const matchedGroups = new Set(scored.filter(item => item.labelMatches.length).map(item => item.entry.group))
-    const byGroup = new Map<string, Entry[]>()
-    for (const item of scored) {
-      const related = item.labelMatches.length === 0 && matchedGroups.has(item.entry.group)
-      const g = `${item.labelMatches.length > 0}:${item.entry.group}`
-      const entry = { ...item.entry, labelMatches: item.labelMatches, related }
-      const list = byGroup.get(g)
-      if (list) list.push(entry)
-      else byGroup.set(g, [entry])
-    }
-    return [...byGroup.values()].flat()
+    // ordering groups by their best-matching entry. The best 40 say which
+    // groups show and how many rows each gets; the title then says which of a
+    // group's entries take them, so an exact one is never cut off below them.
+    // Entries with the same exact title keep the order they came in, newest first.
+    const groupOf = (item: (typeof scored)[number]): string => `${item.labelMatches.length > 0}:${item.entry.group}`
+    const best = scored.slice(0, 40)
+    const matchedGroups = new Set(best.filter(item => item.labelMatches.length).map(item => item.entry.group))
+    return [...new Set(best.map(groupOf))].flatMap((group) =>
+      scored
+        .filter((item) => groupOf(item) === group)
+        .sort((a, b) => a.rank - b.rank || (a.rank === 0 ? a.at - b.at : 0))
+        .slice(0, best.filter((item) => groupOf(item) === group).length)
+        .map((item) => ({
+          ...item.entry,
+          labelMatches: item.labelMatches,
+          related: item.labelMatches.length === 0 && matchedGroups.has(item.entry.group),
+        })))
   }, [entries, filter, query])
 
   // A fresh query starts back at the top, and the highlight then locks to
@@ -1074,10 +1081,9 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
                   title={entry.disabled ?? entry.title ?? entry.where}
                   disabled={Boolean(entry.disabled)}
                   aria-disabled={entry.disabled ? true : undefined}
-                  label={entry.group === 'Messages' ? <MiddleTruncate at="word" renderPart={(part, offset) => highlightLabel(part, entry.labelMatches ?? [], offset)}>{entry.label}</MiddleTruncate>
-                    : highlightLabel(entry.label, entry.labelMatches ?? [])}
+                  label={highlightLabel(entry.label, entry.labelMatches ?? [])}
                   meta={entry.hint}
-                  wrapMeta={entry.filter === 'Commands'}
+                  described={entry.filter === 'Commands'}
                   shortcut={entry.shortcut}
                   metaInk={session ? 'secondary' : 'muted'}
                   match={entry.matchLine && (

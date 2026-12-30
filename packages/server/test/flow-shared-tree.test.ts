@@ -151,7 +151,7 @@ test('a plain round is never stopped by the review series, and a stall there nam
   assert.ok(stalled, 'the run budget still stops a plain round')
   assert.equal(
     stalled.reason,
-    'This run reached its limit of 1 round. To let it continue, open Findings and choose Authorise another round.',
+    'This run reached its limit of 1 round. To let it continue, choose Decide this run, then Authorise another round.',
     'the budget, in plain words — never a count of findings it did not read — with the way past it named',
   )
   assert.doesNotMatch(stalled.reason, /could not be read|findings/)
@@ -254,7 +254,7 @@ test('with no findings plane attached, a plain round at the budget still says th
   const stopped = rig.flows.findingRun(run.id)?.findings?.stopped
   assert.deepEqual(stopped, {
     round: 1,
-    reason: 'This run reached its limit of 1 round. To let it continue, open Findings and choose Authorise another round.',
+    reason: 'This run reached its limit of 1 round. To let it continue, choose Decide this run, then Authorise another round.',
     ceiling: true,
     budget: { which: 'rounds', used: 1 },
   })

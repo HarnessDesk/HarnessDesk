@@ -247,6 +247,21 @@ it('the explicit grid default keeps an unavailable recipient and reports its ref
   expect(trouble).toHaveBeenCalledWith('1 of 2 did not take it. The row in the channel says why.')
 })
 
+it('does not send words addressed to one member to everybody while the members are not known', () => {
+  const { store } = rig(null)
+  const draft: RoomComposerDraft = { text: 'Only for you', to: [OPUS.key] }
+  const show = (members: readonly RoomMember[] | null) => act(() => root.render(<StoreProvider store={store}><RoomComposer
+    room={ROOM} members={members} messaging onMessaging={async () => {}} onTrouble={() => {}} onPosted={() => {}}
+    draftState={{ value: draft, onChange: () => {} }}
+  /></StoreProvider>))
+  show(null)
+  expect(send().disabled).toBe(true)
+  act(() => press('Enter'))
+  expect(store.teamPost).not.toHaveBeenCalled()
+  show([OPUS, GPT])
+  expect(send().disabled).toBe(false)
+})
+
 it('keeps an explicit grid draft until its visible recipients are loaded', () => {
   const { store } = rig(null, true, [OPUS.key, GPT.key])
   act(() => type('Keep this until the Seats are known'))
@@ -559,19 +574,33 @@ it('a recipient that cannot reach the tools is said before the send — and hone
   expect(words?.textContent).toContain('cannot claim work')
 })
 
-it('board-only stops the agents, not the person', () => {
-  rig([OPUS, GPT], false)
-  act(() => type('carry on'))
+for (const layout of ['thread', 'side-by-side'] as const) {
+  it(`board-only stops the agents, not the person, in the ${layout} chat`, () => {
+    rig([OPUS, GPT], false, layout === 'side-by-side' ? [OPUS.key, GPT.key] : undefined,
+      snapshot, layout === 'side-by-side' ? tileLabels : undefined)
+    act(() => type('carry on'))
 
-  /* The switch holds agents' messages; `Team.post` has no messaging check at
-     all. This box used to disable itself over it and tell the one participant
-     who can always talk that messages were off. */
-  expect(box().disabled).toBe(false)
-  expect(send().disabled).toBe(false)
-  expect(container.textContent).toContain('Agents cannot message each other')
-  expect(container.textContent).not.toContain('Board-only is on')
-  expect(container.textContent).toContain('You still can')
-})
+    /* The switch holds agents' messages; `Team.post` has no messaging check at
+       all. This box used to disable itself over it and tell the one participant
+       who can always talk that messages were off. */
+    expect(box().disabled).toBe(false)
+    expect(send().disabled).toBe(false)
+
+    /* No standing line over the box (#2969), and nothing left where it stood:
+       the tail has no child, so neither layout draws a line or a gap. */
+    expect(container.querySelector('[data-slot="room-composer-notice"]')).toBeNull()
+    expect(container.textContent).not.toContain('cannot message each other')
+    expect(container.querySelector('[data-slot="composer-tail"]')?.childNodes).toHaveLength(0)
+
+    // The chip in the box and the switch in Send to still say it.
+    const chip = [...container.querySelectorAll('[data-slot="composer-chip"]')].find(one => one.textContent === 'Board-only')
+    expect(chip?.getAttribute('title')).toBe('Agents cannot message each other. Change Board-only in Send to.')
+    act(() => anchor().click())
+    const hold = audienceRow('Board-only')
+    expect(hold.getAttribute('aria-checked')).toBe('true')
+    expect(hold.title).toBe('Agents cannot message each other; claims and signals continue.')
+  })
+}
 
 it('counts towards the limit only near it, and refuses to send past it', () => {
   rig()
@@ -622,27 +651,85 @@ it('a room where nothing is open says so as the whole of the audience', () => {
   expect(container.textContent).toContain('sending opens those conversations and delivers')
 })
 
-it('an addressed member that leaves takes its chip with it', () => {
-  const { store } = rig([OPUS, GPT])
-  act(() => type('@op'))
-  act(() => press('Enter'))
-  expect(chips()).toEqual(['Opus'])
+/** The box with words already addressed, drawn over a roster that can change. */
+const addressed = (to: readonly SessionKey[]) => {
+  const { store } = rig([OPUS, GPT, GEMINI])
+  let draft: RoomComposerDraft = { text: 'Delete the old ledger', to, names: { [OPUS.key]: 'Opus' } }
+  const show = (members: readonly RoomMember[]) => act(() => root.render(<StoreProvider store={store}><RoomComposer
+    room={ROOM} members={members} messaging onMessaging={async () => {}} onTrouble={() => {}} onPosted={() => {}}
+    draftState={{ value: draft, onChange: next => { draft = typeof next === 'function' ? next(draft) : next; show(members) } }}
+  /></StoreProvider>))
+  const nothingSent = () => {
+    expect(send().disabled).toBe(true)
+    act(() => press('Enter'))
+    act(() => send().click())
+    expect(store.teamPost).not.toHaveBeenCalled()
+    expect(store.teamHandout).not.toHaveBeenCalled()
+  }
+  return { store, show, nothingSent }
+}
 
-  act(() => {
-    root.render(
-      <StoreProvider store={store}>
-        <RoomComposer
-          room={ROOM}
-          members={[GPT]}
-          messaging
-          onMessaging={() => Promise.resolve()}
-          onTrouble={vi.fn()}
-          onPosted={vi.fn()}
-        />
-      </StoreProvider>,
-    )
-  })
+it('keeps the name of the one member it was for when that member leaves, and waits for another choice', () => {
+  const { store, show, nothingSent } = addressed([OPUS.key])
+  show([OPUS, GPT])
+  expect(send().disabled).toBe(false)
+  show([GPT])
+  expect(chips()).toEqual(['Opus · left'])
+  expect(anchor().textContent).toContain('Opus')
+  expect(anchor().textContent).not.toContain('Everyone')
+  expect(container.textContent).toContain('Opus has left this Team. Choose who this message is for.')
+  nothingSent()
+  // Nothing takes the name away but a choice: the chip has no cross that would leave everybody.
+  expect(container.querySelector('[data-slot="composer-chip"] button')).toBeNull()
+  act(() => anchor().click())
+  act(() => audienceRow('Everyone in the Team').click())
   expect(chips()).toEqual([])
+  expect(send().disabled).toBe(false)
+  act(() => send().click())
+  expect(store.teamPost).toHaveBeenCalledWith(ROOM, 'Delete the old ledger')
+})
+
+it('takes another member in place of the one who left', () => {
+  const { store, show, nothingSent } = addressed([OPUS.key])
+  show([GPT])
+  nothingSent()
+  act(() => anchor().click())
+  act(() => audienceRow('GPT').click())
+  expect(chips()).toEqual(['GPT'])
+  act(() => send().click())
+  expect(store.teamPost).toHaveBeenCalledWith(ROOM, 'Delete the old ledger', { runtime: 'codex', sessionId: 'c1' })
+})
+
+it('goes to those who are left only after the one who has gone was taken off', () => {
+  const { store, show, nothingSent } = addressed([OPUS.key, GPT.key])
+  show([GPT, GEMINI])
+  expect(chips()).toEqual(['Opus · left', 'GPT'])
+  nothingSent()
+  // Taking off the one who is still here leaves the one who is not, never everybody.
+  const cross = (name: string) => [...container.querySelectorAll('[data-slot="composer-chip"]')].find(one => one.textContent!.includes(name))!.querySelector('button')!
+  act(() => cross('Opus').click())
+  expect(chips()).toEqual(['GPT'])
+  act(() => send().click())
+  expect(store.teamPost).toHaveBeenCalledWith(ROOM, 'Delete the old ledger', { runtime: 'codex', sessionId: 'c1' })
+})
+
+it('does not turn into a message for everybody when the last one still here is taken off', () => {
+  const { show, nothingSent } = addressed([OPUS.key, GPT.key])
+  show([GPT, GEMINI])
+  const cross = [...container.querySelectorAll('[data-slot="composer-chip"]')].find(one => one.textContent!.includes('GPT'))!.querySelector('button')!
+  act(() => cross.click())
+  expect(chips()).toEqual(['Opus · left'])
+  nothingSent()
+})
+
+it('goes to the member it was for when that member is back', () => {
+  const { store, show, nothingSent } = addressed([OPUS.key])
+  show([GPT])
+  nothingSent()
+  show([OPUS, GPT])
+  expect(chips()).toEqual(['Opus'])
+  act(() => send().click())
+  expect(store.teamPost).toHaveBeenCalledWith(ROOM, 'Delete the old ledger', { runtime: 'claude', sessionId: 'k1' })
 })
 
 it('a hand-out that was partly refused says how many, and keeps the trouble', async () => {
@@ -890,10 +977,12 @@ it('shows each latest shared copy as delivered, queued or refused with the host 
 })
 
 
-it('a wrapped Team disables the room composer with its reason', () => {
- Object.assign(snapshot,{goals:new Map([[ROOM,{goal:{id:ROOM,state:'wrapped'}} as never]])})
- try { rig();expect(box().disabled).toBe(true);expect(box().placeholder).toBe('This Team is wrapped') }
- finally {Object.assign(snapshot,{goals:new Map()})}
+it('a wrapped Team shows its disabled composer without a note about reopening Seats', () => {
+  const view = { ...snapshot, goals: new Map([[ROOM, { goal: { id: ROOM, state: 'wrapped' } } as never]]) }
+  rig([OPUS, member({ ...GPT.peer, here: false })], true, undefined, view)
+  expect(box().disabled).toBe(true)
+  expect(box().placeholder).toBe('This Team is wrapped')
+  expect(container.querySelector('[data-slot="room-composer-notice"]')).toBeNull()
 })
 
 const tileLabels = new Map([[OPUS.key, 'A'], [GPT.key, 'B']])
@@ -974,7 +1063,7 @@ for (const layout of ['thread', 'side-by-side'] as const) {
     expect(box().value).toBe('Check the retry budget')
     expect(box().disabled).toBe(false)
     expect(send().disabled).toBe(false)
-    expect(container.textContent).toContain('You still can')
+    expect(container.querySelector('[data-slot="room-composer-notice"]')).toBeNull()
     act(() => anchor().click())
     expect(audienceRow('Board-only').getAttribute('aria-checked')).toBe('true')
     act(() => anchor().click())

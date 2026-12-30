@@ -6,7 +6,7 @@ export type WorktreeGoneChoice = 'recreate' | 'copy' | 'archive'
 
 const CHOICES: readonly DecisionChoice[] = [
   { id: 'recreate', label: 'Recreate worktree', primary: true },
-  { id: 'copy', label: 'Open a copy in another folder' },
+  { id: 'copy', label: 'Open a copy in another folder', opens: true },
   { id: 'archive', label: 'Archive' },
 ]
 
@@ -17,24 +17,27 @@ const CHOICES: readonly DecisionChoice[] = [
  * it worked on is still there (#2443). Where `FolderGone` can only offer a
  * copy elsewhere, this one can put the folder back: the branch keeps every
  * commit, so recreating the worktree from it is carrying on, not starting
- * over. It sits where the composer would be, like every composer notice, and
+ * over. With the branch gone too (`branchGone`) there is nothing to put back,
+ * and Recreate is not offered. It sits where the composer would be, like every composer notice, and
  * fills in `DecisionNotice` with nothing of its own to draw.
  */
 export const WorktreeGoneCard = ({
   branch,
+  branchGone = false,
   busy = false,
   error = null,
   onChoose,
 }: {
   readonly branch: string
+  readonly branchGone?: boolean
   readonly busy?: boolean
   readonly error?: string | null
   readonly onChoose: (choice: WorktreeGoneChoice) => void
 }) => (
   <DecisionNotice
     message="This conversation's worktree was removed."
-    detail={<>Its branch <CodeText>{branch}</CodeText> still has every commit.</>}
-    choices={CHOICES}
+    detail={<>Its branch <CodeText>{branch}</CodeText> {branchGone ? 'is gone too.' : 'still has every commit.'}</>}
+    choices={branchGone ? CHOICES.filter(choice => choice.id !== 'recreate') : CHOICES}
     busy={busy}
     onChoose={(id) => onChoose(id as WorktreeGoneChoice)}
   >
@@ -45,11 +48,13 @@ export const WorktreeGoneCard = ({
 /** The card wired to the conversation: Recreate, a copy elsewhere, or Archive. */
 export const WorktreeGone = ({
   branch,
+  branchGone = false,
   onRecreate,
   onCopy,
   onArchive,
 }: {
   readonly branch: string
+  readonly branchGone?: boolean
   /** Resolves to the host's refusal in words, or null once the worktree is back. */
   readonly onRecreate: () => Promise<string | null>
   readonly onCopy: () => void
@@ -67,5 +72,5 @@ export const WorktreeGone = ({
       setBusy(false)
     })
   }
-  return <WorktreeGoneCard branch={branch} busy={busy} error={error} onChoose={choose} />
+  return <WorktreeGoneCard branch={branch} branchGone={branchGone} busy={busy} error={error} onChoose={choose} />
 }

@@ -2,7 +2,7 @@ import { sendAtProblem, type QueuedMessage, type UserContent } from '@harnessdes
 
 import { clockFormat } from './limits'
 
-import { splitContextContent, type ContextBlock } from './context-envelope'
+import { noteKey, splitContextContent, wrapContext, type ContextBlock } from './context-envelope'
 
 /**
  * Reading a queued message back.
@@ -59,6 +59,12 @@ export const describeQueued = (input: readonly UserContent[]): QueuedView => {
 
   return { text, attachments, context }
 }
+
+/** The chips that carry a message's attachments and context back into a composer. */
+export const queuedChips = ({ attachments, context }: QueuedView) => [
+  ...attachments.map(({ kind, name, path }) => ({ name, path, kind: kind === 'mention' ? 'file' as const : kind })),
+  ...context.map((block) => ({ name: block.label, path: noteKey(block.label, block.text), kind: 'note' as const, text: wrapContext(block.label, block.text) })),
+]
 
 /** One line for a list row: the first line of what was typed, or what it carries. */
 export const queuedLabel = (message: QueuedMessage): string => {

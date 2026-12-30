@@ -50,7 +50,8 @@ export { leadAutonomyMode, leadDeadlinePassed, leadWakeAutonomy } from './autono
 export { leadRulesAddendum, leadEpochState, type LeadEpochHeld, LEAD_RULES_OPEN, LEAD_RULES_CLOSE } from './context.js'
 export { LEAD_SETTINGS_STATUS_OPEN, LEAD_SETTINGS_STATUS_CLOSE, LEAD_SETTINGS_STATUS_BYTES, leadSettingsStatus, leadRulesHeld, type LeadRulesHeld } from './settings.js'
 export { LEAD_CLOCK_PREFIX, leadClockLine } from './clock.js'
-export { LEAD_WAKE_OPEN, LEAD_WAKE_REFERENCE, LEAD_SURFACE_LINES } from './messages.js'
-export { LEAD_CHAT_HANDLE, LEAD_CHAT_HANDLES, LEAD_PROJECT_UNKNOWN, LeadProjectUnknownError, LeadChatUnknownError, initialLeadChatHandles, leadChatHandleBase, leadChatHandleOf, leadChatHandleText, leadChatHandleValid, leadChatIdFor, leadChatIdShaped,
+export { LEAD_WAKE_OPEN, LEAD_WAKE_REFERENCE, LEAD_NEWEST_FIRST, LEAD_PERSON_REFERENCE, LEAD_SURFACE_LINES } from './messages.js'
+export { LEAD_CHAT_HANDLE, LEAD_CHAT_HANDLES, LeadChatUnknownError, initialLeadChatHandles, leadChatHandleBase, leadChatHandleOf, leadChatHandleText, leadChatHandleValid, leadChatIdFor, leadChatIdShaped,
   leadChatNamings, leadChatHandlesAfter, parseLeadChatHandles, resolveLeadChatCall, leadChatUnknownText } from './chat-handles.js'
+export { LEAD_PROJECT_REFUSALS, LeadProjectRefusedError, isLeadProjectRefusal, leadProjectRefusalOf, leadProjectRefusalText, type LeadProjectRefusal } from './project-refusals.js'
 export type { LeadChatHandles, LeadChatHandleEntry, LeadChatNaming } from './chat-handles.js'

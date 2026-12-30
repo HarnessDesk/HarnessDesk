@@ -267,6 +267,160 @@ it('lists a session worktree by its conversation, with the branch as the hover (
   expect(title.closest('[data-slot="row"]')?.querySelector('svg')).not.toBeNull()
 })
 
+it.each(['the only copy', 'already retained'] as const)('handles a detached commit that is %s in the removal question', async (retention) => {
+  const removalBlocked = retention === 'the only copy'
+    ? 'Create a branch at abcdef123456 to keep this worktree’s commits before removing it.'
+    : undefined
+  const request = vi.fn(async (method: string, _params: unknown) => {
+    if (method === 'git/worktrees') return [tree(MAIN, { branch: 'main', isMain: true, isCurrent: true }), tree(OTHER, { detached: true })]
+    if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'reviewed', removalBlocked }
+    if (method === 'git/worktreeRemove') return { branch: null }
+    throw new Error(`unexpected ${method}`)
+  })
+  const snapshot = { ...emptySnapshot(), status: 'open' } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, notice: vi.fn() } as unknown as AppStore
+  await act(async () => {
+    root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
+  })
+  const action = await openWorktreeActions(OTHER)
+  await act(async () => action('Remove…')!.click())
+
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  const confirm = button('Remove')!
+  if (removalBlocked) {
+    expect(dialog.textContent).toContain(removalBlocked)
+    expect(dialog.textContent).not.toContain('nothing in it to lose')
+    expect(confirm.disabled).toBe(true)
+    expect(request.mock.calls.some(([method]) => method === 'git/worktreeRemove')).toBe(false)
+  } else {
+    await act(async () => confirm.click())
+    expect(request.mock.calls.filter(([method]) => method === 'git/worktreeRemove')).toEqual([
+      ['git/worktreeRemove', { root: MAIN, path: OTHER, expect: 'reviewed' }],
+    ])
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  }
+})
+
+it('names a file Git has only in part, and asks again with the one that has come since', async () => {
+  const asked = [{ files: ['run.ipynb'], id: 'one' }, { files: ['more.ipynb', 'run.ipynb'], id: 'two' }]
+  let looks = 0
+  const request = vi.fn(async (method: string, params: { partlyInGit?: string }) => {
+    if (method === 'git/worktrees') return [tree(MAIN, { branch: 'main', isMain: true, isCurrent: true }), tree(OTHER, { branch: 'draft' })]
+    if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'reviewed', partlyInGit: asked[looks++] }
+    if (method === 'git/worktreeRemove') {
+      if (params.partlyInGit !== 'two') throw Object.assign(new Error('Git has more.ipynb, run.ipynb, but not all that is in them, so nothing was deleted.'), { code: 'worktreeChanged' })
+      return { branch: 'draft' }
+    }
+    throw new Error(`unexpected ${method}`)
+  })
+  const snapshot = { ...emptySnapshot(), status: 'open' } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, notice: vi.fn() } as unknown as AppStore
+  await act(async () => {
+    root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
+  })
+  const action = await openWorktreeActions(OTHER)
+  await act(async () => action('Remove…')!.click())
+  const question = () => document.querySelector('[role="alertdialog"]')
+  expect(question()?.textContent).toContain('Git has run.ipynb, but not all that is in it')
+  expect(question()?.textContent).not.toContain('nothing in it to lose')
+
+  await act(async () => button('Remove and lose that part')!.click())
+  expect(question()?.textContent).toContain('Git has these 2 files, but not all that is in them')
+  expect(question()?.textContent).toContain('so nothing was deleted')
+  await act(async () => button('Remove and lose that part')!.click())
+  expect(request.mock.calls.filter(([method]) => method === 'git/worktreeRemove').map(([, params]) => params.partlyInGit)).toEqual(['one', 'two'])
+  expect(question()).toBeNull()
+})
+
+it.each([
+  [{ commits: ['1a2b3c4d5e On draft: autostash', '2b3c4d5e6f index on draft'] }, ['This also deletes 2 commits that are on no branch', '1a2b3c4d5e On draft: autostash']],
+  [{ commits: ['1a2b3c4d5e On draft: autostash', '2b3c4d5e6f index on draft'], commitCount: 23 }, ['This also deletes 23 commits that are on no branch', '2b3c4d5e6f index on draft', 'and 21 more']],
+  [{ submoduleCommits: { named: ['1a2b3c4d5e in lib: Not pushed'], count: 1 } }, ['This also deletes 1 commit of a submodule that was not pushed', '1a2b3c4d5e in lib: Not pushed', 'Push it from the submodule first']],
+  [{ submoduleCommits: { named: ['1a2b3c4d5e in lib: Not pushed'], count: 23 } }, ['This also deletes 23 commits of submodules that were not pushed', 'and 22 more']],
+  [{ commitsUnread: 'the record is damaged' }, ['There may be commits here that are on no branch', 'because the record is damaged']],
+])('names the commits only the worktree has before it goes: %j', async (held, said) => {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'git/worktrees') return [tree(MAIN, { branch: 'main', isMain: true, isCurrent: true }), tree(OTHER, { branch: 'draft' })]
+    if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'reviewed', ...held }
+    if (method === 'git/worktreeRemove') return { branch: 'draft' }
+    throw new Error(`unexpected ${method}`)
+  })
+  const snapshot = { ...emptySnapshot(), status: 'open' } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, notice: vi.fn() } as unknown as AppStore
+  await act(async () => {
+    root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
+  })
+  const action = await openWorktreeActions(OTHER)
+  await act(async () => action('Remove…')!.click())
+  const question = document.querySelector('[role="alertdialog"]')!
+  for (const words of said) expect(question.textContent).toContain(words)
+  expect(question.textContent).not.toContain('nothing in it to lose')
+  await act(async () => button('Remove')!.click())
+  expect(request).toHaveBeenCalledWith('git/worktreeRemove', { root: MAIN, path: OTHER, force: true, expect: 'reviewed' })
+})
+
+it('names what was staged in a worktree whose folder is gone, since only Git’s record has it', async () => {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'git/worktrees') return [tree(MAIN, { branch: 'main', isMain: true, isCurrent: true }), tree(OTHER, { branch: 'draft', prunable: { reason: 'gone' } })]
+    if (method === 'git/worktreeInventory') return { changes: ['a.txt', 'b.txt', 'c.txt', 'd.txt'].map((path) => ({ path, status: 'M ' })), ignored: [], changeCount: 4, ignoredCount: 0, stateId: 'reviewed' }
+    if (method === 'git/worktreeRemove') return { branch: 'draft' }
+    throw new Error(`unexpected ${method}`)
+  })
+  const snapshot = { ...emptySnapshot(), status: 'open' } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, notice: vi.fn() } as unknown as AppStore
+  await act(async () => {
+    root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
+  })
+  const action = await openWorktreeActions(OTHER)
+  await act(async () => action('Remove…')!.click())
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('this drops git’s record of it, and with it what was staged there: a.txt, b.txt, c.txt and 1 more. The branch draft is kept either way.')
+  await act(async () => button('Remove and discard')!.click())
+  expect(request).toHaveBeenCalledWith('git/worktreeRemove', { root: MAIN, path: OTHER, force: true, expect: 'reviewed' })
+})
+
+it.each(['a failed prune', 'a partial prune'] as const)('shows the next checkout’s files after %s', async outcome => {
+  const stale = '/work/storefront-stale'
+  const safe = '/work/storefront-safe'
+  const warning = `Kept ${stale}. Search History for ${'a'.repeat(40)} and choose Create branch here…`
+  let pruned = false
+  const request = vi.fn(async (method: string) => {
+    if (method === 'git/worktrees') {
+      const missing = { prunable: { reason: 'Folder is gone' } }
+      return [
+        tree(MAIN, { branch: 'main', isMain: true }),
+        tree(OTHER, { branch: 'draft' }),
+        tree(stale, missing),
+        ...(pruned ? [] : [tree(safe, missing)]),
+      ]
+    }
+    if (method === 'git/worktreePrune') {
+      if (outcome === 'a failed prune') throw new Error(warning)
+      pruned = true
+      return { summary: 'Pruned 1 stale worktree record.', removed: [safe], warning }
+    }
+    if (method === 'git/worktreeInventory') return { changes: ['draft.txt'], ignored: [], changeCount: 1, ignoredCount: 0, stateId: 'reviewed' }
+    if (method === 'git/worktreeRemove') throw new Error('The checkout changed.')
+    throw new Error(`unexpected ${method}`)
+  })
+  const snapshot = { ...emptySnapshot(), status: 'open' } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, notice: vi.fn() } as unknown as AppStore
+  await act(async () => {
+    root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
+  })
+  await act(async () => button('Prune 2 stale')!.click())
+  expect(document.body.textContent).toContain(warning)
+  if (pruned) expect(button('Prune 1 stale')).toBeDefined()
+  const action = await openWorktreeActions(OTHER)
+  await act(async () => action('Remove…')!.click())
+
+  const question = document.querySelector('[role="alertdialog"]')!
+  expect(document.body.textContent).not.toContain(warning)
+  expect(question.textContent).toContain('1 uncommitted file would be deleted.')
+  await act(async () => button('Remove and discard')!.click())
+  expect(question.textContent).toContain('The checkout changed.')
+  expect(question.textContent).toContain('1 uncommitted file would be deleted.')
+})
+
 it('asks Remove over the Worktrees dialog, and Tab stays in the question: Keep, Remove, Close (mara-31)', async () => {
   const request = vi.fn(async (method: string) => {
     if (method === 'git/worktrees') return [tree(MAIN, { branch: 'main', isMain: true, isCurrent: true }), tree(SESSION, { branch: 'harnessdesk/session-1', managed: true })]

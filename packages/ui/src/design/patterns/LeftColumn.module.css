@@ -26,9 +26,6 @@
 :global([data-left-settings]) .row .button:not([data-active='true']):focus-visible:not(:hover) { background: transparent; }
 .row .button[data-active='true'] { background: var(--hd-left-selected); color: var(--hd-foreground); }
 .button [data-slot='sidebar-menu-label'] { padding-inline-end: var(--hd-icon-target); }
-/* Crop the shared beginning of a long conversation title. The name itself
-   keeps its own direction, including punctuation and numbers. */
-.labelEnd, .row:has(.labelEnd) .badge [data-slot='chip-words'] > span { display: block; direction: rtl; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .button [data-slot='sidebar-menu-icon'] { width: var(--hd-space-4); height: var(--hd-space-4); }
 .button [data-slot='sidebar-menu-icon'] svg { width: var(--hd-space-4); height: var(--hd-space-4); display: block; }
 /* A glyph inside an inline wrapper (the hover-card trigger, a label span) sits on the text baseline of a 20px line box, a few pixels above the row's centre line; as a block it fills its wrapper and the slot centres it. */

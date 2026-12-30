@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
-import { mkdir, mkdtemp, open, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -15,7 +15,7 @@ import { SessionIndex } from '../src/session-index.js'
 import { TranscriptStore } from '../src/transcripts.js'
 import { sessionMethods } from '../src/methods/sessions.js'
 import type { HostContext } from '../src/methods/context.js'
-import { DirtyTreeError, RevertError, applyTurn, checkout, listBranches, reapplyTurn, revertTurn, turnCommit } from '../src/git-ops.js'
+import { DirtyTreeError, RevertError, applyTurn, checkout, listBranches, reapplyTurn, revertTurn, turnCommit, turnCommits } from '../src/git-ops.js'
 import { ConfinedTree } from '../src/confined-tree.js'
 
 /**
@@ -681,6 +681,368 @@ test('turnCommit proves all edits in history without changing either index or wo
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
+/** Commits everything at a minute of its own, so what came before a turn is older than the turn. */
+const commitAt = async (dir: string, minute: number, message: string, ...more: string[]): Promise<{ sha: string; printed: string }> => {
+  const date = `2026-01-01T00:0${minute}:00Z`
+  await git(dir, 'add', '.')
+  const { stdout } = await run('git', ['-C', dir, 'commit', '-m', message, ...more], { env: { ...env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } })
+  return { sha: (await git(dir, 'rev-parse', 'HEAD')).trim(), printed: stdout }
+}
+const ran = (id: string, output: string): AgentItem =>
+  ({ id, type: 'command', command: 'sh record.sh', cwd: '/', origin: 'agent', status: 'completed', actions: [], output, exitCode: 0, durationMs: 1 }) as unknown as AgentItem
+
+test('a turn committed in parts names the commit that holds its edits and those Git printed in it', async () => {
+  const dir = await repo()
+  try {
+    await commitAt(dir, 0, 'init', '--amend')
+    // The commit just before the turn touched the same file, and is not the turn's.
+    await writeFile(join(dir, 'a.txt'), 'one\ntwo\nthree\nbefore\n')
+    await commitAt(dir, 1, 'before the turn')
+    const startedAt = Date.parse('2026-01-01T00:02:00Z')
+    const edits = fileChange(dir, [
+      { path: join(dir, 'a.txt'), kind: { type: 'update' }, diff: '@@ -1,4 +1,4 @@\n one\n-two\n+2\n three\n before\n' },
+      { path: join(dir, 'new.txt'), kind: { type: 'add' }, diff: 'fresh\n' },
+    ])
+    await writeFile(join(dir, 'a.txt'), 'one\n2\nthree\nbefore\n')
+    const first = await commitAt(dir, 3, 'the edit')
+    // Somebody else's commit between them holds none of the turn's files.
+    await writeFile(join(dir, 'theirs.txt'), 'theirs\n')
+    await commitAt(dir, 4, 'somebody else')
+    await writeFile(join(dir, 'new.txt'), 'fresh\n')
+    const second = await commitAt(dir, 5, 'the new file')
+    const alone = { sha: second.sha, commits: [second.sha], uncommitted: [] }
+    assert.deepEqual(await turnCommits(dir, { ...turnOf([edits]), startedAt }), alone)
+    assert.deepEqual(await turnCommits(dir, turnOf([edits])), alone)
+
+    // A commit of files a command wrote holds no recorded edit; what Git printed during the turn names it.
+    await writeFile(join(dir, 'a.test.txt'), 'checks\n')
+    const third = await commitAt(dir, 6, 'the tests')
+    await writeFile(join(dir, 'later.txt'), 'later\n')
+    await commitAt(dir, 7, 'after the turn')
+    const turn = { ...turnOf([edits, step('c1', 3, 'sh record.sh', first.printed), step('c2', 6, 'sh record.sh', third.printed)]), startedAt }
+    assert.deepEqual(await turnCommits(dir, turn), { sha: second.sha, commits: [first.sha, second.sha, third.sha], uncommitted: [] })
+    assert.equal(await turnCommit(dir, turn), second.sha)
+
+    // Amended, the commit Git printed is in the history no more, and is not named.
+    await git(dir, 'reset', '-q', '--hard', third.sha)
+    await commitAt(dir, 8, 'the tests, again', '--amend')
+    assert.deepEqual(await turnCommits(dir, turn), { sha: second.sha, commits: [first.sha, second.sha], uncommitted: [] })
+    // With the commit of its edits gone, a commit of other files claims nothing.
+    await git(dir, 'reset', '-q', '--hard', first.sha)
+    assert.equal(await turnCommits(dir, { ...turn, items: [edits, step('c2', 6, 'sh record.sh', third.printed)] }), null)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+const at = (minute: number, second = 0): number => Date.parse(`2026-01-01T00:0${minute}:00Z`) + second * 1000
+/** A step that ran a command at a minute of its own, and what it said. */
+const step = (id: string, minute: number, command: string, output = ''): AgentItem =>
+  ({ ...ran(id, output), command, startedAt: at(minute, -1), completedAt: at(minute, 2) }) as unknown as AgentItem
+
+test('two quiet commits hold the work of a turn whose new file a command changed before the first', async (t) => {
+  const dir = await repo()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await commitAt(dir, 0, 'init', '--amend')
+  const created = fileChange(dir, [{ path: join(dir, 'order.test.txt'), kind: { type: 'add' }, diff: 'as written\n' }])
+  // A formatter ran on it since, so the text the edit recorded is in no commit.
+  await writeFile(join(dir, 'order.test.txt'), 'as formatted\nand longer\n')
+  await writeFile(join(dir, 'a.txt'), 'by a command\n')
+  const first = await commitAt(dir, 3, 'Search puts the title first')
+  await writeFile(join(dir, 'gone.txt'), 'by a command\n')
+  const second = await commitAt(dir, 4, 'Read only what came back')
+  await writeFile(join(dir, 'later.txt'), 'the person\n')
+  await commitAt(dir, 6, 'the person, after the turn')
+  const turn = {
+    ...turnOf([created, step('c1', 3, 'git add . && git commit -q -F message.txt; git log --oneline -1', `${first.sha.slice(0, 9)} Search puts the title first\n`), step('c2', 4, 'git commit -qam "Read only what came back"')]),
+    startedAt: at(2), completedAt: at(5),
+  }
+  assert.deepEqual(await turnCommits(dir, turn), { sha: first.sha, commits: [first.sha, second.sha], uncommitted: [] })
+
+  // The same history without a step that commits proves nothing.
+  assert.equal(await turnCommits(dir, { ...turn, items: [created, step('c1', 3, 'npm test')] }), null)
+  // Nor does a commit of other files: the turn's own edit is not in it.
+  assert.equal(await turnCommits(dir, { ...turn, items: [created, step('c2', 4, 'git commit -qam "Read only what came back"')] }), null)
+  // An edit made after the commit that touched the file is not in that commit.
+  assert.equal(await turnCommits(dir, { ...turn, items: [step('c1', 3, 'git commit -qam "Search puts the title first"'), created] }), null)
+  // A conversation in a folder below the root, and an agent whose shell is a tool call, read the same.
+  await mkdir(join(dir, 'sub'))
+  const call = { id: 'c1', type: 'toolCall', tool: 'shell', source: { kind: 'builtin' }, status: 'completed', args: { command: 'git commit -qam "Search puts the title first"' }, startedAt: at(3), completedAt: at(3, 2) } as unknown as AgentItem
+  assert.deepEqual((await turnCommits(join(dir, 'sub'), { ...turn, items: [created, call] }))?.commits, [first.sha])
+})
+
+test('a step names only its own commit when somebody else commits in the same moment', async (t) => {
+  const dir = await repo()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await commitAt(dir, 0, 'init', '--amend')
+  await writeFile(join(dir, 'theirs.txt'), 'theirs\n')
+  await commitAt(dir, 3, 'somebody else')
+  await writeFile(join(dir, 'mine.txt'), 'formatted\n')
+  const mine = await commitAt(dir, 3, 'my own work')
+  const created = fileChange(dir, [{ path: join(dir, 'mine.txt'), kind: { type: 'add' }, diff: 'as written\n' }])
+  const turn = { ...turnOf([created, step('c1', 3, 'git commit -qam "my own work"')]), startedAt: at(2), completedAt: at(5) }
+  assert.deepEqual((await turnCommits(dir, turn))?.commits, [mine.sha])
+  // Showing both, it asked for one: neither is proven.
+  const log = (await git(dir, 'log', '--oneline', '-2'))
+  assert.equal(await turnCommits(dir, { ...turn, items: [created, step('c1', 3, 'git commit -q -F message.txt; git log --oneline -2', log)] }), null)
+})
+
+/** A step as an agent's own replay gives it back: the command, and no times. */
+const replayed = (id: string, command: string): AgentItem => ({ ...ran(id, ''), command }) as unknown as AgentItem
+/** A repository in which a turn's new file was formatted before it was committed, so only a step can prove the commit. */
+const formatted = async (t: { after: (fn: () => Promise<void>) => void }): Promise<{ dir: string; created: AgentItem }> => {
+  const dir = await repo()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await commitAt(dir, 0, 'init', '--amend')
+  await writeFile(join(dir, 'order.test.txt'), 'as formatted\nand longer\n')
+  return { dir, created: fileChange(dir, [{ path: join(dir, 'order.test.txt'), kind: { type: 'add' }, diff: 'as written\n' }]) }
+}
+
+test('a turn replayed without the times of its steps finds both commits by the subjects its commands name', async (t) => {
+  const { dir, created } = await formatted(t)
+  // The same subject before the turn is not the turn's.
+  await git(dir, 'reset', '-q')
+  await writeFile(join(dir, 'a.txt'), 'earlier\n')
+  await git(dir, 'add', 'a.txt')
+  await run('git', ['-C', dir, 'commit', '-qm', 'Read only what came back'], { env: { ...env, GIT_AUTHOR_DATE: '2026-01-01T00:01:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:01:00Z' } })
+  const first = await commitAt(dir, 3, 'Search puts the title first')
+  await writeFile(join(dir, 'gone.txt'), 'by a command\n')
+  const second = await commitAt(dir, 4, 'Read only what came back')
+  await writeFile(join(dir, 'later.txt'), 'the person\n')
+  await commitAt(dir, 6, 'the person, after the turn')
+  const heredoc = replayed('c1', "git add order.test.txt && git commit -q -F - <<'E'\nSearch puts the title first\n\nAn exact title and one that only begins with it scored the same.\nE\ngit status --short")
+  const quoted = replayed('c2', 'git add gone.txt && git commit -q -m "Read only what came back"')
+  const turn = { ...turnOf([created, heredoc, quoted]), startedAt: at(2), completedAt: at(5) }
+  assert.deepEqual(await turnCommits(dir, turn), { sha: first.sha, commits: [first.sha, second.sha], uncommitted: [] })
+  // A command that names no subject, or asks for no commit, proves nothing.
+  assert.equal(await turnCommits(dir, { ...turn, items: [created, replayed('c1', 'git commit -q --amend -F "$M"')] }), null)
+  assert.equal(await turnCommits(dir, { ...turn, items: [created, replayed('c1', 'echo "Search puts the title first"')] }), null)
+  // Nor does a commit made outside the turn's own time.
+  assert.equal(await turnCommits(dir, { ...turn, startedAt: at(4), completedAt: at(5) }), null)
+})
+
+test('a step that names its commit is not cost it by a log that shows an earlier one as well', async (t) => {
+  const { dir, created } = await formatted(t)
+  const first = await commitAt(dir, 3, 'Search puts the title first')
+  await writeFile(join(dir, 'gone.txt'), 'by a command\n')
+  const second = await commitAt(dir, 4, 'Read only what came back')
+  const log = `${second.sha.slice(0, 9)} Read only what came back\n${first.sha.slice(0, 9)} Search puts the title first\n`
+  const steps = [
+    { ...replayed('c1', 'git commit -qm "Search puts the title first"'), output: '' },
+    { ...replayed('c2', 'git commit -qm "Read only what came back" && git log --oneline -2'), output: log },
+  ] as AgentItem[]
+  const turn = { ...turnOf([created, ...steps]), startedAt: at(2), completedAt: at(5) }
+  assert.deepEqual(await turnCommits(dir, turn), { sha: first.sha, commits: [first.sha, second.sha], uncommitted: [] })
+  // With no subject named, two ids for one commit asked still prove nothing.
+  const unnamed = { ...steps[1], command: 'git commit -qF msg && git log --oneline -2' } as AgentItem
+  assert.equal(await turnCommits(dir, { ...turn, items: [created, unnamed] }), null)
+})
+
+test('a turn without any time finds its commit when one commit in the history has the subject', async (t) => {
+  const { dir, created } = await formatted(t)
+  const made = await commitAt(dir, 3, 'Search puts the title first')
+  const turn = turnOf([created, replayed('c1', "git commit -q -F - <<'E'\nSearch puts the title first\n\nWhy.\nE")])
+  assert.deepEqual(await turnCommits(dir, turn), { sha: made.sha, commits: [made.sha], uncommitted: [] })
+})
+
+test('a subject two commits share proves nothing for a turn without any time', async (t) => {
+  const { dir, created } = await formatted(t)
+  await commitAt(dir, 3, 'Update')
+  await writeFile(join(dir, 'a.txt'), 'other work\n')
+  await commitAt(dir, 4, 'Update')
+  assert.equal(await turnCommits(dir, turnOf([created, replayed('c1', 'git commit -qm "Update"')])), null)
+  // Not even when the command asks for two, nor when the other one came in on a merged branch.
+  assert.equal(await turnCommits(dir, turnOf([created, replayed('c1', 'git commit -qm "Update"; git commit -qm "Update"')])), null)
+  await git(dir, 'reset', '-q', '--hard', 'HEAD~1')
+  await git(dir, 'checkout', '-q', '-b', 'side', 'HEAD~1')
+  await writeFile(join(dir, 'side.txt'), 'side\n')
+  await commitAt(dir, 5, 'Update')
+  await git(dir, 'checkout', '-q', 'main')
+  await git(dir, 'merge', '-q', '--no-ff', '-m', 'Merge side', 'side')
+  assert.equal(await turnCommits(dir, turnOf([created, replayed('c1', 'git commit -qm "Update"')])), null)
+})
+
+test('a subject that is only part of a longer one proves nothing', async (t) => {
+  const { dir, created } = await formatted(t)
+  await commitAt(dir, 3, 'Fix')
+  const times = { startedAt: at(2), completedAt: at(5) }
+  for (const command of [
+    'git commit -qm "Fix the login"', "git commit -qm 'Login: Fix'", 'git commit -qm "Fix\' the login"',
+    "git commit -q -F - <<'E'\nFix the login\n\nThe Fix\nE", 'echo "Fix"; git commit -qm "Repair the login"',
+  ]) {
+    assert.equal(await turnCommits(dir, turnOf([created, replayed('c1', command)])), null, command)
+    assert.equal(await turnCommits(dir, { ...turnOf([created, replayed('c1', command)]), ...times }), null, command)
+  }
+  assert.notEqual(await turnCommits(dir, turnOf([created, replayed('c1', 'git commit -qm "Fix"')])), null)
+})
+
+test('a step without times never proves more commits than its command asks for', async (t) => {
+  const { dir, created } = await formatted(t)
+  await commitAt(dir, 3, 'Update')
+  await writeFile(join(dir, 'a.txt'), 'somebody else\n')
+  await commitAt(dir, 4, 'Update')
+  assert.equal(await turnCommits(dir, { ...turnOf([created, replayed('c1', 'git commit -qm "Update"')]), startedAt: at(2), completedAt: at(5) }), null)
+})
+
+test('what a partly committed turn left uncommitted is named, and Undo refuses to touch the commit', async (t) => {
+  const dir = await repo()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await commitAt(dir, 0, 'init', '--amend')
+  await writeFile(join(dir, 'a.txt'), 'one\n2\nthree\n')
+  const first = await commitAt(dir, 3, 'the edit')
+  await writeFile(join(dir, 'gone.txt'), 'edited, not committed\n')
+  const edit = (path: string, diff: string): AgentItem => fileChange(dir, [{ path, kind: { type: 'update' }, diff }])
+  const turn = {
+    ...turnOf([
+      edit(join(dir, 'a.txt'), '@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n'),
+      // Made and removed again before the commit: nothing of it is left to commit.
+      fileChange(dir, [{ path: join(dir, 'scratch.txt'), kind: { type: 'add' }, diff: 'scratch\n' }]),
+      step('c1', 3, 'git commit -qam "the edit"'),
+      edit(join(dir, 'gone.txt'), '@@ -1 +1 @@\n-bye\n+edited, not committed\n'),
+      edit('/elsewhere/notes.txt', '@@ -1 +1 @@\n-a\n+b\n'),
+    ]),
+    startedAt: at(2), completedAt: at(5),
+  }
+  const held = { sha: first.sha, commits: [first.sha], uncommitted: ['gone.txt', '/elsewhere/notes.txt'] }
+  assert.deepEqual(await turnCommits(dir, turn), held)
+  const runtime = runtimeId('demo')
+  const id = sessionId('partly')
+  const ctx = {
+    runtimes: { resolve: () => ({ info: { id: runtime } }) },
+    registry: { get: () => ({ runtime, session: { id, cwd: dir, turns: [turn] } }) },
+    sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
+  } as unknown as HostContext
+  const params = { runtime, sessionId: id, turnId: turn.id }
+  assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { ...held, reverted: false })
+  await assert.rejects(sessionMethods['session/revertTurn'](ctx, params), /Part of these edits is committed.*Changes/)
+  assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'one\n2\nthree\n')
+})
+
+/** A file long enough for two edits that leave each other alone, and the turn that changed its second line. */
+const shared = async (t: { after: (fn: () => Promise<void>) => void }) => {
+  const dir = await repo()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const lines = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+  const write = (changed: Record<number, string>) => writeFile(join(dir, 'a.txt'), lines.map((line, index) => `${changed[index + 1] ?? line}\n`).join(''))
+  await write({})
+  await commitAt(dir, 0, 'init', '--amend')
+  const edit = fileChange(dir, [{ path: join(dir, 'a.txt'), kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n 1\n-2\n+two\n 3\n' }])
+  return { dir, write, edit }
+}
+
+test("an older turn without a start never claims a later turn's commit of its file", async (t) => {
+  const { dir, write, edit } = await shared(t)
+  await write({ 2: 'two' })
+  const own = await commitAt(dir, 3, 'the turn')
+  await write({ 2: 'two', 9: 'nine' })
+  await commitAt(dir, 5, 'a later turn')
+  assert.deepEqual(await turnCommits(dir, turnOf([edit])), { sha: own.sha, commits: [own.sha], uncommitted: [] })
+})
+
+test("another agent's commit of the same file in the turn's time is not the turn's", async (t) => {
+  const { dir, write, edit } = await shared(t)
+  await write({ 9: 'nine' })
+  await commitAt(dir, 3, 'the other agent, before the edit')
+  await write({ 2: 'two', 9: 'nine' })
+  const own = await commitAt(dir, 4, 'the turn')
+  assert.deepEqual(await turnCommits(dir, { ...turnOf([edit]), startedAt: at(2), completedAt: at(5) }), { sha: own.sha, commits: [own.sha], uncommitted: [] })
+})
+
+test('a step that failed, or only reads the log, claims no commit somebody else made in its seconds', async (t) => {
+  const { dir, created } = await formatted(t)
+  const theirs = await commitAt(dir, 3, 'my work')
+  const shown = `${theirs.sha.slice(0, 7)} my work\n`
+  const times = { startedAt: at(2), completedAt: at(5) }
+  const committing = step('c1', 3, 'pnpm test && git commit -qm "my work"', shown)
+  for (const item of [
+    { ...committing, status: 'failed' }, { ...committing, exitCode: 1 }, { ...committing, status: 'inProgress' },
+    step('c1', 3, 'git log --oneline --grep commit', shown), step('c1', 3, 'echo "git commit"; git show --stat', shown),
+  ] as AgentItem[]) assert.equal(await turnCommits(dir, { ...turnOf([created, item]), ...times }), null)
+  // The verb is what follows git and its own options.
+  for (const git of ['git', 'git -C . ', 'git -c "user.name=Jane Doe" --no-pager', 'cd . && GIT_EDITOR=true /usr/bin/git']) {
+    assert.deepEqual((await turnCommits(dir, { ...turnOf([created, step('c1', 3, `${git} commit -qm "my work"`)]), ...times }))?.commits, [theirs.sha], git)
+  }
+})
+
+test('a long command on one line is looked through at once', async (t) => {
+  const { dir, created } = await formatted(t)
+  const own = await commitAt(dir, 3, 'my work')
+  const command = `printf %s '${';A=1;b=/git('.repeat(40_000)}' > lib.min.js; git commit -qm "my work"`
+  const began = performance.now()
+  const found = await turnCommits(dir, { ...turnOf([created, step('c1', 3, command)]), startedAt: at(2), completedAt: at(5) })
+  assert.deepEqual(found?.commits, [own.sha])
+  // Read again from every separator, half a megabyte takes far more than a minute.
+  assert.ok(performance.now() - began < 15_000)
+})
+
+test('a log a step printed claims none of the commits it holds', async (t) => {
+  const { dir, created } = await formatted(t)
+  const theirs = await commitAt(dir, 3, 'their work')
+  const times = { startedAt: at(2), completedAt: at(6) }
+  const reads = step('c1', 5, 'tail agent.log', theirs.printed)
+  assert.equal(await turnCommits(dir, { ...turnOf([created, reads]), ...times }), null)
+  // Without the times of its steps, one that does not ask for a commit proves none, and an id shown is only a log's.
+  const { startedAt: _start, completedAt: _end, ...untimed } = reads
+  assert.equal(await turnCommits(dir, { ...turnOf([created, untimed as AgentItem]), ...times }), null)
+  const nothing = { ...ran('c2', `${theirs.sha.slice(0, 7)} their work\n`), command: 'git commit -m "my work"; git log --oneline -1' } as AgentItem
+  assert.equal(await turnCommits(dir, { ...turnOf([created, nothing]), ...times }), null)
+  // What Git printed for a commit the step asked for does, also from two lines in a shell's quotes.
+  for (const command of ['git commit -F msg', "/bin/zsh -lc 'git add order.test.txt\ngit commit -F msg'"]) {
+    const own = { ...ran('c3', theirs.printed), command } as AgentItem
+    assert.deepEqual((await turnCommits(dir, { ...turnOf([created, own]), ...times }))?.commits, [theirs.sha], command)
+  }
+  // Without `git commit` printing anything, the subject does.
+  const quiet = replayed('c4', "/bin/zsh -lc 'git add order.test.txt\ngit commit -qm \"their work\"'")
+  assert.deepEqual((await turnCommits(dir, { ...turnOf([created, quiet]), ...times }))?.commits, [theirs.sha])
+})
+
+test('what the turn edited again after it was staged is not committed, and what came after the turn is not its own', async (t) => {
+  const { dir, created } = await formatted(t)
+  await commitAt(dir, 3, 'my work')
+  const file = join(dir, 'order.test.txt')
+  await writeFile(file, 'edited again, never staged\n')
+  const again = fileChange(dir, [{ path: file, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-as formatted\n+edited again, never staged\n' }])
+  const turn = { ...turnOf([created, again, step('c1', 3, 'git commit -qm "my work"')]), startedAt: at(2), completedAt: at(5) }
+  await utimes(file, at(2, 50) / 1000, at(2, 50) / 1000)
+  assert.deepEqual((await turnCommits(dir, turn))?.uncommitted, ['order.test.txt'])
+  await writeFile(file, 'the next day\n')
+  await utimes(file, at(9) / 1000, at(9) / 1000)
+  assert.deepEqual((await turnCommits(dir, turn))?.uncommitted, [])
+})
+
+test('a step that names no commit claims none of those made in its seconds', async (t) => {
+  const { dir, created } = await formatted(t)
+  await commitAt(dir, 3, 'from upstream')
+  const turn = { ...turnOf([created, step('c1', 3, 'git commit -q -F msg && git rebase -q up')]), startedAt: at(2), completedAt: at(5) }
+  assert.equal(await turnCommits(dir, turn), null)
+  // Without any time, an id shown can be of any older commit.
+  const { startedAt: _start, completedAt: _end, ...untimed } = turn
+  const sha = (await git(dir, 'rev-parse', 'HEAD')).trim()
+  assert.equal(await turnCommits(dir, { ...untimed, items: [created, { ...replayed('c1', 'git commit -q -F msg; git log --oneline -1'), output: `${sha.slice(0, 7)} from upstream\n` } as AgentItem] }), null)
+})
+
+test('a merge that brought the turn in proves it committed, and its files are not named as the turn\'s', async (t) => {
+  const { dir, write, edit } = await shared(t)
+  await git(dir, 'checkout', '-q', '-b', 'side')
+  await writeFile(join(dir, 'theirs.txt'), 'theirs\n')
+  await commitAt(dir, 3, 'other work of the branch')
+  await write({ 2: 'two' })
+  const own = await commitAt(dir, 4, 'the turn')
+  await git(dir, 'checkout', '-q', 'main')
+  await git(dir, 'merge', '-q', '--no-ff', '-m', 'Merge side', 'side')
+  const merge = (await git(dir, 'rev-parse', 'HEAD')).trim()
+  const turn = { ...turnOf([edit]), startedAt: at(2), completedAt: at(5) }
+  assert.deepEqual(await turnCommits(dir, turn), { sha: merge, commits: [], uncommitted: [] })
+  // The step that made the commit still names it, on the branch it was made on.
+  assert.deepEqual(await turnCommits(dir, { ...turn, items: [edit, step('c1', 4, 'git commit -qam "the turn"')] }), { sha: merge, commits: [own.sha], uncommitted: [] })
+  const runtime = runtimeId('demo')
+  const id = sessionId('merged')
+  const ctx = {
+    runtimes: { resolve: () => ({ info: { id: runtime } }) },
+    registry: { get: () => ({ runtime, session: { id, cwd: dir, turns: [turn] } }) },
+    sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
+  } as unknown as HostContext
+  assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, { runtime, sessionId: id, turnId: turn.id }), { sha: merge, reverted: false })
+})
+
 test('status distinguishes a repository before and after its first commit', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-unborn-'))
   try {
@@ -759,7 +1121,7 @@ test('the turn endpoint refuses committed Undo even from a card that has not ref
     const ctx = {
       runtimes: { resolve: () => ({ info: { id: runtime } }) },
       registry: { get: () => ({ runtime, session: { id, cwd: dir, turns: [turn] } }) },
-      sessionIndex: { turnReverted: () => false },
+      sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
       audit: { append: () => {} },
     } as unknown as HostContext
     const params = { runtime, sessionId: id, turnId: turn.id }
@@ -768,7 +1130,7 @@ test('the turn endpoint refuses committed Undo even from a card that has not ref
     await git(dir, 'add', '.')
     await git(dir, 'commit', '-qm', 'record turn')
     const sha = (await git(dir, 'rev-parse', 'HEAD')).trim()
-    assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha, reverted: false })
+    assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha, commits: [sha], reverted: false })
     await assert.rejects(sessionMethods['session/revertTurn'](ctx, params), /committed.*Repository/)
     assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'one\n2\nthree\n')
     assert.equal((await git(dir, 'status', '--porcelain')).trim(), '')
@@ -815,14 +1177,15 @@ for (const released of [false, true]) {
         runtimes: { resolve: () => ({ info: { id: runtime } }) },
         registry: { get: () => released ? undefined : { session: { cwd: dir, turns: [] } } },
         transcripts,
-        sessionIndex: { turnReverted: () => false },
+        sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
       } as unknown as HostContext
       const params = { runtime, sessionId: id, turnId: turn.id }
       await writeFile(join(dir, 'a.txt'), 'one\n2\nthree\n')
       assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: null, reverted: false })
       await git(dir, 'add', '.')
       await git(dir, 'commit', '-qm', 'record stored turn')
-      assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: (await git(dir, 'rev-parse', 'HEAD')).trim(), reverted: false })
+      const made = (await git(dir, 'rev-parse', 'HEAD')).trim()
+      assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: made, commits: [made], reverted: false })
       assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, { ...params, turnId: turnId('unknown') }), { sha: null, reverted: false })
     } finally {
       await transcripts.close()

@@ -18,8 +18,9 @@ for (const route of ['/v2/headers', 'GET /api/users', '/v1/orders/42', 'POST /v1
 for (const [name, source, baseline] of [
   ['temporary root', '`/tmp/g`', '`…`'],
   ['user root', '`/Users/jane/notes`', '`…`'],
-  ['project path', '`/checkout/demo/new/file`', '`…`'],
-  ['main checkout path', '`/repos/demo/new/file`', '`…`'],
+  ['home folder of a user', '`/Users/someone`', '`…`'],
+  ['project path', '`/checkout/demo/new/file`', '`new/file`'],
+  ['main checkout path', '`/repos/demo/new/file`', '`…/new/file`'],
   ['home path', '`/deskhome/jane/new/file`', '`…`'],
   ['non-ASCII segment', '`/ſtudio/jane/client-list`', '`…`'],
   ['query', '`/oauth/callback?state=x&code=y`', '`…`'],
@@ -28,17 +29,17 @@ for (const [name, source, baseline] of [
   ['assignment', '`/v2/headers=value`', '`…`'],
   ['bare prose path', 'Path: /v2/headers', 'Path: …'],
   ['bare method and path', 'GET /v2/headers', 'GET …'],
-  ['link containing a query', '[GET /oauth/callback?code=x](https://example.com/)', '[GET …](https://example.com/…)'],
-  ['fenced code', '```text\n`/v2/headers`\n```', '```text\n`…`\n```'],
+  ['link containing a query', '[GET /oauth/callback?code=x](https://example.com/)', '[GET …](https://example.com/)'],
+  ['fenced code', '```text\n`/v2/headers`\n```', '```text\n`‹hidden here›`\n```'],
   ['indented code', 'Code:\n\n    `/v2/headers`\n\nAfter.', 'Code:\n\n    `…`\n\nAfter.'],
-  ['nested fenced code', '> ~~~\n> `/v2/headers`\n> ~~~', '> ~~~\n> `…`\n> ~~~'],
+  ['nested fenced code', '> ~~~\n> `/v2/headers`\n> ~~~', '> ~~~\n> `‹hidden here›`\n> ~~~'],
   ['escaped opener', '\\`/v2/headers`', '\\`…`'],
   ['two-backtick span', '``/v2/headers``', '``…``'],
   ['legacy key shape', '`/v2/sk-abcdefghijklmnop`', '`…`'],
   // A scheme and its credential: the value may go on, so the rest of that line goes, the route after it included.
   ['a preceding secret removes the candidate’s Markdown context', '`GET /callback?authorization=Bearer placeholder` `/v2/headers`', '`GET /callback?authorization=…'],
   ['email redaction removes the closing delimiter', 'Path: `/v2/headers`@example.com', 'Path: `……'],
-  ['leading whitespace cleanup opens a fence', '    ```\n`/v2/headers`', '```\n`…`'],
+  ['leading whitespace cleanup opens a fence', '    ```\n`/v2/headers`', '```\n`‹hidden here›`'],
 ] as const) {
   test(`an answer keeps development redaction for ${name}`, () => {
     assert.equal(answer(source), baseline)
@@ -61,13 +62,13 @@ test('an answer redacts a path under an existing root', () => {
 test('a root blocked by a local folder is remembered after it disappears', () => {
   const source = '`/root-fixture/profile`'
   const lstat: AnswerLstat = path => path === '/root-fixture' ? {} : absent()
-  assert.equal(scrubAnswer(source, ['/root-fixture'], lstat).markdown, '`…`')
+  assert.equal(scrubAnswer(source, ['/root-fixture'], lstat).markdown, '`profile`')
   assert.equal(answer(source), '`…`')
 })
 
 test('inline routes in image alt text redact while inline routes in link labels survive', () => {
-  assert.equal(answer('![`/v2/headers`](https://example.com/diagram)'), '![`…`](https://example.com/…)')
-  assert.equal(answer('[`/v2/headers`](https://example.com/diagram)'), '[`/v2/headers`](https://example.com/…)')
+  assert.equal(answer('![`/v2/headers`](https://example.com/diagram)'), '![`…`](https://example.com/diagram)')
+  assert.equal(answer('[`/v2/headers`](https://example.com/diagram)'), '[`/v2/headers`](https://example.com/diagram)')
 })
 
 test('local link destinations are redacted in every phone text scrubber', () => {
@@ -177,7 +178,7 @@ test('the filesystem budget includes distinct root probes', () => {
 })
 
 test('answer shortening does not cut through a newly shown route span', () => {
-  const prefix = 'line '.repeat(798)
+  const prefix = 'line '.repeat(6_398)
   assert.equal(answer(`${prefix}\`/v2/headers\` then more`), `${prefix.trimEnd()}…`)
 })
 
@@ -285,6 +286,17 @@ test('OAT02 runner credentials are scrubbed without changing ordinary prefix wor
 test('camelCase secret key names are redacted without changing ordinary assignments', () => {
   for (const key of ['accessToken', 'refreshToken', 'clientSecret', 'dbPassword']) assert.equal(scrubProjectText(`{"${key}":"shortplaceholder"}`, cwd), `{"${key}":…}`)
   assert.equal(scrubProjectText('compass=north tokenizer=plain', cwd), 'compass=north tokenizer=plain')
+})
+
+test('pairing and sign-in fields stay on the desk even when their values are short', () => {
+  for (const key of ['pairingCode', 'invite_code', 'device-code', 'userCode', 'verificationCode', 'oneTimeCode', 'recovery_code', 'authCode', 'OTP', 'totp', 'code_verifier', 'pushKey']) {
+    const field = `${key}=123456`
+    assert.equal(scrubText(field), `${key}=…`)
+    assert.equal(scrubProjectText(`{"${key}":"123456","ok":true}`, cwd), `{"${key}":…,"ok":true}`)
+    assert.deepEqual(commandForApproval(`send --${field}`, cwd, null, () => false), { text: '', whole: false })
+  }
+  const ordinary = 'exitCode=1 status_code=OK publicKey=sample code=ok'
+  assert.equal(scrubText(ordinary), ordinary)
 })
 
 test('ordinary assignments cannot hide nested secret assignments or URL query tokens', () => {

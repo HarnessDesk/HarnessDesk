@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { realpath, stat } from 'node:fs/promises'
+import { lstat, realpath, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import type { Freshness, Sha } from '@harnessdesk/protocol'
@@ -91,9 +91,40 @@ export interface Revision {
    * nothing to diff against and must never refuse on its account.
    */
   readonly dirtyPaths: readonly string[] | null
+  /**
+   * `dirtyPaths` by the files' own names, for a person to read, and null when it is. `dirtyPaths` keeps the
+   * spelling claim snapshots on disk are compared in, which cuts a name that has ` -> ` in it.
+   */
+  readonly dirtyNames: readonly string[] | null
+  /**
+   * Beside each of `dirtyNames`, the name it was renamed from, which is not committed either; null for a file that
+   * was not renamed (a copy's source stays where it was). Null as a whole when `dirtyNames` is.
+   */
+  readonly dirtyFrom: readonly (string | null)[] | null
+  /** The renames among `dirtyPaths`, each as Git's own status line, which has both names whole. Null when `dirtyPaths` is. */
+  readonly renames: readonly string[] | null
+  /** Those of `dirtyPaths` with no file by that name any more, in the same spelling. Null when `dirtyPaths` is. */
+  readonly gonePaths: readonly string[] | null
   /** Whether a file git tracks is changed, staged or not, from that same read. True when the read failed: unknown is never clean. */
   readonly trackedDirty: boolean
 }
+
+/**
+ * What a claim keeps of a checkout as not its card's work (`IntentClaim.dirtyPaths`). A rename staged before the claim
+ * is two paths of it, and `dirtyPaths` names only the new one, so its status line is kept beside them (`renamesAtClaim`).
+ */
+export const dirtyAtClaim = (revision: Pick<Revision, 'dirtyPaths' | 'renames'>): readonly string[] | null =>
+  revision.dirtyPaths && [...revision.dirtyPaths, ...(revision.renames ?? [])]
+
+/**
+ * The renames in a claim's list, by both names as Git writes them. Unstaged later, the old name is a deletion and the
+ * new one a file of its own, both still somebody else's. A file written at the old name since is the card's work.
+ */
+export const renamesAtClaim = (before: readonly string[]): readonly { readonly from: string; readonly to: string }[] =>
+  before.flatMap((entry) => {
+    const pair = /^(?:R.|.R) /.test(entry) ? PAIR.exec(entry.slice(3)) : null
+    return pair ? [{ from: pair[1]!, to: pair[2]! }] : []
+  })
 
 /**
  * Past this many dirty paths, `revisionAt` drops the list to `null` rather
@@ -107,15 +138,59 @@ export interface Revision {
  */
 export const DIRTY_PATHS_CAP = 500
 
+/** A status line's names in the spelling `dirtyPaths` keeps: what follows the first ` -> `, though that may be inside a name. */
+const afterArrow = (shown: string): string => {
+  const arrow = shown.indexOf(' -> ')
+  return arrow === -1 ? shown : shown.slice(arrow + 4)
+}
+
 /**
  * One `git status --porcelain=v1` line's path — the part after its two
  * status letters and the space, and after a rename's ` -> ` when there is
  * one, since a rename's own new name is the path this checkout now holds.
  */
-const pathOfStatusLine = (line: string): string => {
+const pathOfStatusLine = (line: string): string => afterArrow(line.slice(3))
+
+const ESCAPES: Readonly<Record<string, string>> = { a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r' }
+
+/** A name as it is, out of Git's C-style quoting. Octal escapes are the bytes of its UTF-8 spelling. */
+const unquoted = (shown: string): string => !shown.startsWith('"') ? shown : shown.slice(1, -1).replace(
+  /((?:\\[0-7]{3})+)|\\(.)/g,
+  (_escape, octal: string | undefined, char: string) => octal === undefined
+    ? ESCAPES[char] ?? char
+    : Buffer.from(octal.split('\\').slice(1).map((byte) => parseInt(byte, 8))).toString('utf8'),
+)
+
+/**
+ * Two names on one status line. Git quotes a name with a space in it, so an old name is one quoted string or holds
+ * no space; any other blank in either name, a Unicode line separator too, is part of it.
+ */
+const PAIR = /^("(?:\\.|[^"\\])*"|[^ ]+) -> (.*)$/s
+
+/**
+ * The names on one status line: the file's own, and the old one of a rename. Only a rename's line, and a copy's,
+ * name two files: elsewhere ` -> ` is part of a name.
+ */
+const namesOfStatusLine = (line: string): { readonly name: string; readonly from: string | null } => {
+  const status = line.slice(0, 2)
   const rest = line.slice(3)
-  const arrow = rest.indexOf(' -> ')
-  return arrow === -1 ? rest : rest.slice(arrow + 4)
+  const pair = /[RC]/.test(status) ? PAIR.exec(rest) : null
+  return pair
+    ? { name: unquoted(pair[2]!), from: status.includes('R') ? unquoted(pair[1]!) : null }
+    : { name: unquoted(rest), from: null }
+}
+
+/**
+ * The paths with a deletion on their line, but for one that is back: as a new file beside its staged deletion, or as a
+ * folder, whose files Git does not name while the deletion is unstaged.
+ */
+const goneIn = async (cwd: string, lines: readonly string[]): Promise<readonly string[]> => {
+  const deleted = lines.filter((line) => line.slice(0, 2).includes('D'))
+  if (deleted.length === 0) return []
+  const there = new Set(lines.filter((line) => !line.slice(0, 2).includes('D')).map(pathOfStatusLine))
+  const top = (await gitOr(cwd, ['rev-parse', '--show-toplevel']))?.replace(/\n$/, '') ?? cwd
+  const folders = await Promise.all(deleted.map((line) => lstat(join(top, namesOfStatusLine(line).name)).then((at) => at.isDirectory(), () => false)))
+  return deleted.filter((_line, index) => !folders[index]).map(pathOfStatusLine).filter((path) => !there.has(path))
 }
 
 /**
@@ -125,11 +200,14 @@ const pathOfStatusLine = (line: string): string => {
  * is never blamed on a card that did not make it. A path already dirty in
  * `before` stays uncounted even if this card's own work touched it again:
  * the two reads cannot tell that apart, and this is that limit, stated
- * rather than hidden.
+ * rather than hidden. The old name of a rename staged before the claim is
+ * passed over only while no file is there (`gone`, `Revision.gonePaths`).
  */
-export const pathsAddedSince = (now: readonly string[], before: readonly string[]): readonly string[] => {
-  const seen = new Set(before)
-  return now.filter((path) => !seen.has(path))
+export const pathsAddedSince = (now: readonly string[], before: readonly string[], gone?: readonly string[] | null): readonly string[] => {
+  const renames = renamesAtClaim(before)
+  const seen = new Set([...before, ...renames.map(({ to }) => afterArrow(to))])
+  const left = new Set(renames.map(({ from }) => afterArrow(from)).filter((path) => gone?.includes(path)))
+  return now.filter((path) => !seen.has(path) && !left.has(path))
 }
 
 /**
@@ -141,10 +219,10 @@ export const pathsAddedSince = (now: readonly string[], before: readonly string[
  * snapshot, or no list to hold against it, dirty stays dirty.
  */
 export const committedSince = (
-  now: { readonly dirty: boolean; readonly dirtyPaths?: readonly string[] | null; readonly trackedDirty?: boolean },
+  now: { readonly dirty: boolean; readonly dirtyPaths?: readonly string[] | null; readonly gonePaths?: readonly string[] | null; readonly trackedDirty?: boolean },
   before: readonly string[] | null | undefined,
 ): boolean =>
-  !now.dirty || (now.trackedDirty === false && !!now.dirtyPaths && !!before && pathsAddedSince(now.dirtyPaths, before).length === 0)
+  !now.dirty || (now.trackedDirty === false && !!now.dirtyPaths && !!before && pathsAddedSince(now.dirtyPaths, before, now.gonePaths).length === 0)
 
 /**
  * The append-only Git logs whose unchanged identity proves a checkout did not
@@ -191,6 +269,7 @@ export const revisionAt = async (cwd: string, head: Sha): Promise<Revision> => {
   const status = await gitOr(cwd, ['status', '--porcelain=v1', '--untracked-files=normal'])
   const lines = status === null ? null : status.split('\n').filter((line) => line.trim() !== '')
   const paths = lines && lines.map(pathOfStatusLine)
+  const names = lines === null || lines.length > DIRTY_PATHS_CAP ? null : lines.map(namesOfStatusLine)
   return {
     head,
     branch,
@@ -198,6 +277,10 @@ export const revisionAt = async (cwd: string, head: Sha): Promise<Revision> => {
     dirtyFiles: paths?.length ?? null,
     // Past the cap, the count above stays real; only the list itself is dropped (DIRTY_PATHS_CAP).
     dirtyPaths: paths === null || paths.length > DIRTY_PATHS_CAP ? null : paths,
+    dirtyNames: names && names.map(({ name }) => name),
+    dirtyFrom: names && names.map(({ from }) => from),
+    renames: names && lines!.filter((line) => line.slice(0, 2).includes('R')),
+    gonePaths: names && await goneIn(cwd, lines!),
     trackedDirty: lines === null || lines.some((line) => !line.startsWith('??')),
   }
 }

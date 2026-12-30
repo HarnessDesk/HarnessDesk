@@ -323,6 +323,13 @@ test('an account-change model probe cannot restore an unchanged OpenCode record 
   await refresh
   assert.deepEqual((await runtime.getAccount()).accounts, [])
   assert.equal((await runtime.getAccount()).refusal, 'Signed out.')
+  assert.equal(runtime.awaitsSignIn(), true, 'the agent refused since: a read nobody signed in for does not ask it again')
+  // The agent clears its record, then somebody signs in again elsewhere, in a terminal say: the record says so.
+  writeFileSync(join(data, 'opencode', 'auth.json'), JSON.stringify({}))
+  assert.equal((await runtime.getAccount()).refusal, 'Signed out.')
+  writeFileSync(join(data, 'opencode', 'auth.json'), JSON.stringify({ provider: { type: 'api', key: 'fake-new' } }))
+  assert.equal((await runtime.getAccount()).accounts[0]?.label, 'provider', 'a changed record is a sign-in, after a refusal too')
+  assert.equal(runtime.awaitsSignIn(), false)
 })
 
 test('an unreadable OpenCode JSON record does not lift sign-out when the old record returns', async (t) => {

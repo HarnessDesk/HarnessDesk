@@ -597,3 +597,16 @@ it('shows only authoritative pending consent and never checks off a refusal', as
   expect(lineOf('ask').textContent).toContain('Refused')
   expect(stateOf('ask')!.dataset.state).toBe('failed')
 })
+
+it('a step whose review read an older version says so on its card, in the warning tone', async () => {
+  const model = flowModel(blueprint())
+  const waiting = { state: 'waiting' as const, runs: 1, durationMs: 1000, since: null, line: null, seats: [] }
+  const olderReview = { approved: 'a'.repeat(40), at: 'b'.repeat(40) }
+  const overlay = (step: object) => ({ steps: new Map([['you', step]]), rules: new Map() }) as never
+  await act(async () => root.render(<FlowGraph model={model} overlay={overlay(waiting)} />))
+  expect(container.textContent).not.toContain('Older version reviewed')
+  await act(async () => root.render(<FlowGraph model={model} overlay={overlay({ ...waiting, olderReview })} />))
+  const said = lineOf('you').querySelector<HTMLElement>('[data-slot="chip"]')!
+  expect([said.textContent, said.getAttribute('data-tone')]).toEqual(['Older version reviewed', 'warning'])
+  expect(said.closest('[title]')!.getAttribute('title')).toBe('The review approved aaaaaaa, and the change is at bbbbbbb now.')
+})

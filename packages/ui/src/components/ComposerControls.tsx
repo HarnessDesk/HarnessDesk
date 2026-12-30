@@ -12,20 +12,23 @@ import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { folderName } from '../lib/projects'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { startWords, useWorktreeStart } from '../lib/worktree-start'
-import { laneNames, lanesAwaitingRuns, sessionBranches, tellApart, type LaneName } from '../lib/session-branches'
+import { lanesAwaitingRuns, namedById, usePlaceName, worktreeRowNames } from '../lib/session-branches'
 import { isAutomaticWorktreeDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { withCarriedLevels } from '../lib/carried-levels'
 import { withDraftApprovals } from '../lib/folder-approvals'
 import { type Brand, brandForRuntime } from '../lib/brands'
 import { brandOf } from '../lib/identity'
 import { draftLastModel } from '../lib/last-models'
-import { compactModelLabels, defaultValues, levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
-import { matchPreset, presetsFor } from '../state/presets'
+import { agentDefault, defaultsFolder, effortRows, isDefaultModel, modelMarks, startKey } from '../lib/agent-default'
+import { useAskAgentStart } from '../lib/use-agent-start'
+import { compactModelLabels, currentLabel, levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
 import { describeChecked, describeUpdate, describeVersion } from '../lib/versions'
 import { openExternal } from '../lib/desktop'
-import { useActiveSession, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
+import { useActiveSession, usePane, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
+import { STARTING_PICK } from '../state/first-start'
+import { draftIdOf } from '../state/snapshot'
 import { useSeatAgent } from '../state/seat-agent'
-import { optionsBySlot, slotForCategory, speedInUse, type ComposerOptionSlot, type StaleDefault } from '../lib/composer-slots'
+import { namedPermission, optionsBySlot, slotForCategory, speedInUse, type ComposerOptionSlot, type StaleDefault } from '../lib/composer-slots'
 import {
   AlertIcon,
   AgentIcon,
@@ -468,6 +471,12 @@ const InToolbar = ({ refer, children }: { refer: (node: HTMLSpanElement | null) 
   </span>
 )
 
+/** Whether this pane's first message is on its way: what it starts with was settled when it was sent. */
+const useDraftStarting = (): boolean => {
+  const snapshot = useSnapshot(), pane = usePane()
+  return snapshot.draftsStarting?.has(draftIdOf(snapshot, pane?.paneId.split(':')[0])) === true
+}
+
 /**
  * The option list the composer's controls act on: the live session's, or —
  * before any session exists — the runtime's draft list for the next one.
@@ -477,10 +486,13 @@ const InToolbar = ({ refer, children }: { refer: (node: HTMLSpanElement | null) 
 const useComposerOptions = (): readonly ConfigOption[] | undefined => {
   const session = useActiveSession()
   const { draftOptions, draftApprovals, draftCarried } = useSnapshot()
+  const starting = useDraftStarting()
   // Approvals before a session exists is the project's remembered choice, and
   // a permission level may be carried from the project's last conversation.
-  const draft = useMemo(() => draftOptions ? withCarriedLevels(withDraftApprovals(draftOptions, draftApprovals), draftCarried) : undefined,
-    [draftOptions, draftApprovals, draftCarried])
+  const draft = useMemo(() => {
+    const options = draftOptions ? withCarriedLevels(withDraftApprovals(draftOptions, draftApprovals), draftCarried) : undefined
+    return starting ? options?.map((option) => ({ ...option, disabled: STARTING_PICK })) : options
+  }, [draftOptions, draftApprovals, draftCarried, starting])
   return session ? session.options : draft
 }
 
@@ -506,15 +518,35 @@ const StaleDefaultRows = ({ stale }: { stale: readonly StaleDefault[] }) => {
   </>
 }
 
+/**
+ * A draft whose controls never arrived, for a menu that can ask for them: `ask` reads them unless that is under
+ * way. Asking is the person's, so it may start an idle agent.
+ */
+const useDraftControls = () => {
+  const store = useStore()
+  const { draftOptions, draftsBeingRead } = useSnapshot()
+  const runtime = useRuntime()?.id
+  const session = useActiveSession()
+  const missing = !session && !draftOptions
+  const reading = runtime !== undefined && draftsBeingRead.has(runtime)
+  return { missing, reading, ask: () => { if (missing && !reading) void store.loadDraftOptions({ fresh: true }) } }
+}
+
 /** A removed setting keeps its warning reachable in the existing track. */
 const MissingOptionControl = ({ stale, label, reason, narrow, tight, children }: {
   stale: readonly StaleDefault[]; label: string; reason: string; narrow: boolean; tight: boolean; children: ReactNode
-}) => stale.length > 0 ? (
-  <Popover fullWidth tightTrigger={tight} title={`${label} — stale saved default`} drop="up"
-    label={<>{!tight && children}<DefaultWarning />{!narrow && <Text role="row">{label}</Text>}{!tight && <Chevron />}</>}>
-    {(close) => <Menu close={close}><StaleDefaultRows stale={stale} /><MenuNote>{reason}</MenuNote></Menu>}
-  </Popover>
-) : <RefusedComposerControl label={label} reason={reason} narrow={narrow} tight={tight}>{children}</RefusedComposerControl>
+}) => {
+  const { missing, reading, ask } = useDraftControls()
+  return stale.length > 0 ? (
+    <Popover fullWidth tightTrigger={tight} title={`${label} — stale saved default`} drop="up"
+      label={<>{!tight && children}<DefaultWarning />{!narrow && <Text role="row">{label}</Text>}{!tight && <Chevron />}</>}>
+      {/* A row rather than a read on opening: the answer replaces this control, and would close the menu unasked. */}
+      {(close) => <Menu close={close}><StaleDefaultRows stale={stale} /><MenuNote>{reason}</MenuNote>
+        {missing && !reading && <MenuItem label="Read its settings" onSelect={ask} />}
+      </Menu>}
+    </Popover>
+  ) : <RefusedComposerControl label={label} reason={reason} narrow={narrow} tight={tight}>{children}</RefusedComposerControl>
+}
 
 const UnavailableChoice = ({ option }: { option: ConfigOption }) => option.type === 'select' && !selectedChoice(option)
   ? <MenuItem icon={<ModelIcon size={14} />} label={currentLabel(option)} value={<IssueMark message="This current value is no longer offered." />} disabled onSelect={() => undefined} /> : null
@@ -611,8 +643,8 @@ const ChoiceRows = ({
 }: {
   option: SelectOption
   choices?: readonly OptionChoice[]
-  /** The values the agent marks as its default row, chipped "Default". */
-  marked?: ReadonlySet<string>
+  /** The word beside a row, by value: "Default" or "Recommended" (`lib/agent-default`). */
+  marked?: ReadonlyMap<string, string>
   refused?: ReadonlySet<string>
 }) => {
   const store = useStore()
@@ -637,8 +669,8 @@ const ChoiceRows = ({
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
               name={option.category === 'model' ? choice.label : undefined}
-              badge={refused?.has(choice.value) ? 'Refused' : marked?.has(choice.value) ? 'Default'
-                : option.category === '_permissions' && choice.risk === 'high' ? RISKY : undefined}
+              badge={refused?.has(choice.value) ? 'Refused' : marked?.get(choice.value)
+                ?? (option.category === '_permissions' && choice.risk === 'high' ? RISKY : undefined)}
               /* What a choice means is the hover's to say, and the row's accessible
                  description: a menu is a list of names (rule 9). With every permission
                  level's sentence under it, the menu ran past the window (2026-12-20), so a
@@ -687,21 +719,26 @@ const OptionRows = ({ option }: { option: ConfigOption }) => {
   )
 }
 
-const ModelMenu = ({ option, close, children }: {
+const ModelMenu = ({ option, marked, refused, folder, close, children }: {
   option: SelectOption | null
+  marked?: ReadonlyMap<string, string>
+  refused?: ReadonlySet<string>
+  /** The project whose default the rows name: asked for when the menu opens, where it is not known. */
+  folder: string | undefined
   close: () => void
   children: ReactNode
 }) => {
   const store = useStore()
   const key = useSessionKey()
   const [query, setQuery] = useState('')
+  useAskAgentStart(useRuntime()?.id, folder)
   if (!option || option.choices.length < FOLD_FROM) return <Menu close={close}>{children}</Menu>
   const needle = query.trim().toLocaleLowerCase()
   const matches = needle ? option.choices.filter(choice =>
     choice.label.toLocaleLowerCase().includes(needle) || choice.value.toLocaleLowerCase().includes(needle),
   ) : option.choices
   const results = matches.length > 0
-    ? <ChoiceRows option={option} choices={matches} />
+    ? <ChoiceRows option={option} choices={matches} marked={marked} refused={refused} />
     : <MenuNote>Nothing matches “{query}”.</MenuNote>
   return <Menu close={close}>
     <MenuSearch label="Search models" autoFocus value={query} onChange={setQuery} onKeyDown={event => {
@@ -721,9 +758,6 @@ const ModelMenu = ({ option, close, children }: {
   </Menu>
 }
 
-const currentLabel = (option: SelectOption): string =>
-  selectedChoice(option)?.label ?? `${option.currentValue} — Unavailable`
-
 /** Said where a new chat starts on a level kept from the project's last conversation. */
 const CARRIED_NOTE = 'From your last chat in this project.'
 
@@ -733,6 +767,7 @@ export const PermissionControl = () => {
   const key = useSessionKey()
   const runtime = useRuntime()?.id
   const snapshot = useSnapshot()
+  const lastOn = useActiveSession()?.lastOn
   const { ref, folded, tight, fitted } = useNarrowToolbar('permissions')
   const all = useComposerOptions()
   const slots = optionsBySlot(all)
@@ -745,7 +780,7 @@ export const PermissionControl = () => {
     return (
       <OptionTrack name="permissions" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label="Permissions" reason={all ? 'This runtime has no permission setting' : NOT_REPORTED} narrow={folded} tight={tight}>
+          <MissingOptionControl stale={stale} label={lastOn?.permission ?? 'Permissions'} reason={all ? 'This runtime has no permission setting' : NOT_REPORTED} narrow={folded} tight={tight}>
             <ShieldIcon size={13} />
           </MissingOptionControl>
         </InToolbar>
@@ -753,16 +788,8 @@ export const PermissionControl = () => {
     )
   }
 
-  const presets = presetsFor(runtime, snapshot.customPresets)
-  const preset = matchPreset(runtime ?? '', all, presets)
   const tone = riskTone(options)
-  // The chip names the setting the person moved: a runtime with several
-  // permission options (sandbox, approvals, reviewer) shows the first one
-  // that is off its recommendation, so "Ask for everything" is what reads
-  // after choosing it rather than the sandbox that did not change.
-  const moved = options.find((option) => option.type === 'select' && option.recommendedValue !== undefined && option.currentValue !== option.recommendedValue)
-  const first = moved ?? options[0]
-  const current = preset?.name ?? (first?.type === 'select' ? (selectedChoice(first)?.label ?? (first.currentValue === first.collaboration?.planValue ? 'Permissions' : currentLabel(first))) : first?.label)
+  const { presets, preset, first, word: current } = namedPermission(all, runtime, snapshot.customPresets)
   // What the chosen mode does, on hover: a chip reading "Auto" said nothing
   // about what Auto lets through until the menu was opened (blind test round
   // 6, G5). The runtime's own words, in `title` rather than a second line.
@@ -926,6 +953,8 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   // (blind test round 26). The loaded menu is there the next time it opens.
   const [waitingOpen, setWaitingOpen] = useState(false)
   const where = `${runtime ?? ''}\n${snapshot.workspace?.path ?? ''}`
+  const draft = useDraftControls()
+  const sending = useDraftStarting() && !session
   const earlyPick = picked?.where === where ? picked.id : null
   const models = slots.model.filter((option) => option.category === 'model')
   const levels = slots.model.filter((option) => option.category === 'thought_level')
@@ -955,9 +984,14 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   // One model, one row and one name: a runtime that offers it under two
   // values names both the same, and the trigger and the menu then agree.
   const model = offered?.type === 'select' ? withoutRepeatedNames(offered) : offered
-  // The agent's default, marked where the person picks: by the agent's own
-  // alias marker, on whichever row of the pair is listed.
-  const defaults = offered?.type === 'select' ? defaultValues(offered) : undefined
+  // What the agent starts with here when nobody chooses, and what its
+  // maker recommends: two facts, each with its own word. The first is
+  // not said before the agent has said it.
+  const folder = defaultsFolder(snapshot, session)
+  const byDefault = runtime ? agentDefault(snapshot.startModels?.[startKey(runtime, folder)], snapshot.models ?? []) : null
+  const marks = offered?.type === 'select' && model?.type === 'select' ? modelMarks(byDefault, offered.choices, model.choices) : undefined
+  // An effort belongs to its model, so the default one is named only beside the default model.
+  const effortDefault = offered?.type === 'select' && isDefaultModel(byDefault, offered.currentValue, offered.choices) ? byDefault : null
   // A new conversation's agent can take seconds to say what it offers — one
   // that has only just been picked is still starting. A greyed control read
   // as broken; this one opens, and says what it is waiting for. It names a
@@ -998,12 +1032,20 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
         label={one.label}
         name={one.label}
         title="Applied when the model list for this folder is ready."
-        onSelect={() => { setEarlyPick({ where, id: one.value }); void store.setOption('model', one.value) }}
+        disabled={sending ? STARTING_PICK : false}
+        onSelect={() => {
+          const pick = { where, id: one.value }
+          setEarlyPick(pick)
+          // Once the agent has answered, the draft's own picks name it, or it was refused and is not named at all.
+          void Promise.resolve(store.setOption('model', one.value)).finally(() => setEarlyPick(current => current === pick ? null : current))
+        }}
       />
     )
-    const waitingFor = noModels ? noModels : !snapshot.health || snapshot.health.state === 'starting'
+    const starting = !snapshot.health || snapshot.health.state === 'starting'
+    const waitingFor = noModels ? noModels : starting
       ? `${agentName ?? 'The runtime'} is starting. Its models appear here when it is ready.`
-      : `Reading the models ${agentName ?? 'the runtime'} offers…`
+      : draft.reading ? `Reading the models ${agentName ?? 'the runtime'} offers…`
+        : `${agentName ?? 'The runtime'} has not listed its models.`
     return (
       <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight} fitted={fitted}>
         <InToolbar refer={ref}>
@@ -1022,7 +1064,10 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
               </>
             }
             panelWidth="wide" icons="none"
-            onOpenChange={setWaitingOpen}>
+            onOpenChange={(open) => {
+              setWaitingOpen(open)
+              if (open) draft.ask()
+            }}>
             {(close) => (
               <Menu close={close}>
                 {early.length > 0 && <MenuNote>{DRAFT_MODEL_SCOPE}</MenuNote>}
@@ -1035,6 +1080,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
                   </Submenu>
                 )}
                 <MenuNote>{waitingFor}</MenuNote>
+                {draft.missing && !draft.reading && !starting && !noModels && <MenuItem label="Try again" keepOpen onSelect={draft.ask} />}
                 {runtime && (
                   <MenuItem
                     icon={<SlidersIcon size={14} />}
@@ -1054,7 +1100,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
     return (
       <OptionTrack name="model" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label={session?.settings?.model || 'Model'} reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={false} tight={false}>
+          <MissingOptionControl stale={stale} label={session?.lastOn?.model ? [session.lastOn.model, session.lastOn.effort].filter(Boolean).join(' ') : session?.settings?.model || 'Model'} reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={false} tight={false}>
             {!folded && <ModelIcon size={13} />}
           </MissingOptionControl>
         </InToolbar>
@@ -1064,6 +1110,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   const levelSelects = levels.filter((option): option is SelectOption => option.type === 'select')
   const levelToggles = levels.filter((option) => option.type === 'boolean')
   const firstLevel = levelSelects[0]
+  const firstEfforts = effortRows(firstLevel?.choices ?? [], effortDefault)
 
   // Routes are a start-time decision: they appear before a session exists and
   // ride `session/create`; a live session keeps whatever it started on.
@@ -1119,7 +1166,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
           }
          panelWidth="wide" icons="none">
           {(close) => (
-            <ModelMenu close={close} option={model.type === 'select' ? model : null}>
+            <ModelMenu close={close} option={model.type === 'select' ? model : null} marked={marks} refused={refused} folder={folder}>
               <StaleDefaultRows stale={stale} />
               {statuses.length > 0 && <MenuLabel>{name} {statuses.map((status) =>
                 <Chip key={status} tone="neutral">{status}</Chip>)}</MenuLabel>}
@@ -1129,7 +1176,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
                   <UnavailableChoice option={model} />
                   <MenuGroup refusal={model.disabled}>
                     {provider && <MenuLabel>{provider}</MenuLabel>}
-                    <ChoiceRows option={model} choices={featured} marked={defaults} refused={refused} />
+                    <ChoiceRows option={model} choices={featured} marked={marks} refused={refused} />
                   </MenuGroup>
                 </>
               ) : (
@@ -1153,7 +1200,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
 
                  wide icons="none">
                   <UnavailableChoice option={option} />
-                  <ChoiceRows option={option} />
+                  {index === 0 ? <ChoiceRows option={option} choices={firstEfforts.choices} marked={firstEfforts.marks} /> : <ChoiceRows option={option} />}
                   {/* Switches about thinking ride with the first effort select. */}
                   {index === 0 && levelToggles.length > 0 && <MenuSeparator />}
                   {index === 0 &&
@@ -1216,7 +1263,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">
                   <MenuGroup refusal={model.disabled}>
                     {provider && <MenuLabel>{provider}</MenuLabel>}
-                    <ChoiceRows option={model} choices={rest} marked={defaults} refused={refused} />
+                    <ChoiceRows option={model} choices={rest} marked={marks} refused={refused} />
                   </MenuGroup>
                 </Submenu>
               )}
@@ -1291,7 +1338,7 @@ const RuntimeBuildNote = () => {
         label={refreshing ? 'Refreshing models…' : 'Refresh models'}
         title={['Ask the runtime again what it offers; picks up models added since.', build].filter(Boolean).join('\n')}
         busy={refreshing}
-        onSelect={() => void store.refreshCatalog()}
+        onSelect={() => void store.refreshCatalog(undefined, { pressed: true })}
       />
       {update && <MenuItem
         label={`Update ${runtime.presentation.name} to ${runtime.update?.version ?? ''}`}
@@ -1491,10 +1538,7 @@ const InstalledOfferRows = () => {
             void installed.add(offer.key).then((added) => {
               if (!added || store.getSnapshot().activeRuntime === added) return
               // For this chat alone, as choosing it under Switch agent (#2421).
-              void store.selectRuntime(added, { thisChat: true }).then(() => {
-                // As choosing it under Switch agent: an idle agent loads its draft controls.
-                if (store.getSnapshot().activeRuntime === added && store.getSnapshot().health?.state === 'idle') void store.loadDraftOptions()
-              })
+              void store.selectRuntime(added, { thisChat: true })
             }).catch(() => {
               // The add says why it failed where adding an agent always does;
               // the row goes back to Add and the draft keeps its agent.
@@ -1780,10 +1824,8 @@ export const AgentControl = () => {
                       onSelect={() => {
                         warm(entry.id)
                         // For this chat alone: the default for new sessions stays (#2421).
-                        if (entry.id !== owner.id) void store.selectRuntime(entry.id, { thisChat: true }).then(() => {
-                          // A cheap idle agent stays idle; no ready event will load its cached draft controls.
-                          if (store.getSnapshot().activeRuntime === entry.id && store.getSnapshot().health?.state === 'idle') void store.loadDraftOptions()
-                        })
+                        // Picking the one already shown asks it too, if nothing has arrived from it.
+                        if (entry.id !== owner.id || !down) void store.selectRuntime(entry.id, { thisChat: true })
                       }}
                     />
                   )
@@ -1927,6 +1969,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const snapshot = useSnapshot()
   const session = useActiveSession()
   const { ref } = useNarrowToolbar('work-in')
+  const placeName = usePlaceName()
   /* A place picked here is a step on the way to sending, not a destination:
      the menu hands the keyboard back to the text, as Choose folder… and New
      worktree… do through their own dialogs, so Enter sends rather than
@@ -1959,7 +2002,13 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
     .map(project => [project.path, project] as const))
   const pickedFolder = carried ?? source
   const folderPath = pickedFolder ?? workspace?.path
-  const folderLabel = pickedFolder ? folderName(pickedFolder) : workspace?.name ?? 'No folder'
+  // A worktree named by an id is no folder a person knows: the chip says the project it is of, and the place chip beside it says whose it is.
+  const project = (path: string): string => {
+    if (!namedById(path)) return pickedFolder ? folderName(path) : workspace?.name ?? folderName(path)
+    const root = path === workspace?.path ? workspace.repo?.root : snapshot.history.find((row) => row.cwd === path)?.repo?.root
+    return folderName(root ?? snapshot.worktrees.find((entry) => entry.isMain)?.path ?? path)
+  }
+  const folderLabel = folderPath ? project(folderPath) : 'No folder'
   const folderPicker = <Popover title={folderPath ?? `Starts in ${snapshot.chatsFolder}`} aria-label={folderLabel} drop="up" align="left"
     label={<><FolderOpenIcon size={13} /><Text role="row" truncate data-composer-folder-name data-composer-yields className={sheet.word}>{folderLabel}</Text></>}>
     {close => <Menu close={close}>
@@ -1967,7 +2016,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
       {projects.size > 0 && <MenuSeparator />}
       {[...projects.values()].map(project => <MenuItem key={project.path} label={project.name} title={project.path}
         selected={project.path === (carried ?? workspace?.path)}
-        onSelect={() => chooseProjectForDraft(store, options => store.openWorkspace(project.path, options))} />)}
+        onSelect={() => chooseProjectForDraft(store, options => store.openWorkspace(project.path, { ...options, chosen: true }))} />)}
       {onChooseProject && <MenuItem label="Choose folder…" icon={<FolderOpenIcon size={14} />} onSelect={onChooseProject} />}
     </Menu>}
   </Popover>
@@ -1980,7 +2029,6 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   }
 
   const place = snapshot.draftPlace
-  const sessions = sessionBranches(snapshot.history, snapshot.activeSessionKey)
   const checking = place === null && !carried && workspace.repo !== null && workspace.git == null && !keepsWorkspacePlace(workspace)
   const automatic = isAutomaticWorktreeDraft(snapshot)
   const folder = folderName(workspace.path)
@@ -1999,37 +2047,13 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   // started in from here and from the sidebar alike. The folder already open
   // is the first row, not one of these.
   const others = snapshot.worktrees.filter((entry) => entry.managed && entry.path !== workspace.path)
-  // A race's worktrees share one title; each says what tells it apart, on its own label line.
-  // A Team's lane is named for its Team and attempt, not its `harnessdesk/lane-…` id.
-  const lanes = laneNames(snapshot.history, snapshot.teams, snapshot.flowExecutions, snapshot.goals)
-  const laneOf = (entry: { readonly path: string; readonly branch: string | null }): LaneName | undefined =>
-    lanes.get(entry.path) ?? (entry.branch ? lanes.get(entry.branch) : undefined)
+  // Each is named for its Team's attempt or for the chat it was made for, and two that read the same say what tells them apart.
+  const names = worktreeRowNames(snapshot, others)
   // A finished race's run is not read until something shows it, and it holds which lane was which attempt.
   const readLaneRuns = (): void => {
     const now = store.getSnapshot()
     const unread = lanesAwaitingRuns(now.worktrees.filter((entry) => entry.managed), now.goals, now.flowExecutions)
     if (unread.length > 0) void store.loadTeamRunsBatch(unread)
-  }
-  const worktreeLabel = (entry: { readonly path: string; readonly branch: string | null }): string =>
-    laneOf(entry)?.label ?? (entry.branch ? sessions.label(entry.branch) : '(detached)')
-  const worktreeAgent = (entry: { readonly path: string; readonly branch: string | null }): RuntimeId | null =>
-    laneOf(entry)?.agent ?? (entry.branch ? sessions.agent(entry.branch) : null)
-  const apart = new Map([...tellApart(others.map((entry) => {
-    const agent = worktreeAgent(entry)
-    return {
-      path: entry.path,
-      label: worktreeLabel(entry),
-      agent: agent ? snapshot.runtimes.find((runtime) => runtime.id === agent)?.presentation.name ?? null : null,
-      branch: entry.branch,
-    }
-  }))].map(([row, word]) => [row.path, word] as const))
-  // A lane says what works in it, on the label's own line: its model, as the attempt is named where one is chosen, else its agent.
-  for (const entry of others) {
-    const lane = laneOf(entry)
-    if (!lane) continue
-    const maker = (lane.model ? snapshot.models.find((one) => one.id === lane.model)?.displayName ?? lane.model : null)
-      ?? snapshot.runtimes.find((runtime) => runtime.id === lane.agent)?.presentation.name
-    if (maker) apart.set(entry.path, maker)
   }
   /**
    * The main checkout, offered only from a worktree of it.
@@ -2084,7 +2108,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
         : linked
           ? `Starts in this worktree${branch ? `, on ${branch}` : ''}`
           : `Starts in ${folder}${branch ? `, on ${branch}` : ''}`
-  // A branch by its last segment: the prefix is a namespace a person's
+  // A chat's worktree by its chat; any other branch by its last segment: the prefix is a namespace a person's
   // worktrees share (`claude/…`, `harnessdesk/…`) and the end is what tells
   // them apart. Written whole, a long one squeezed the agent and the model
   // off the row, and the ellipsis cut the very end that differs. The whole
@@ -2100,7 +2124,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const leaf = (name: string | null, fallback: string): string =>
     name?.split('/').filter(Boolean).at(-1) ?? fallback
   const word = testing ? `Test ${testing.commit}` : carried
-    ? carried.split('/').filter(Boolean).at(-1) ?? carried
+    ? placeName({ path: carried }) ?? folderName(carried)
     : checking
     ? 'Checking Git…'
     : armed || automatic
@@ -2112,9 +2136,9 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
       // says the place the menu calls it.
       ? onChooseProject ? 'Local' : folder
     : chosen
-      ? leaf(chosen.branch, chosenMain ? 'Local' : 'Worktree')
+      ? (chosenMain ? null : placeName(chosen)) ?? leaf(chosen.branch, chosenMain ? 'Local' : 'Worktree')
       : linked
-        ? leaf(branch, 'Worktree')
+        ? placeName({ path: workspace.path, branch }) ?? leaf(branch, 'Worktree')
         : folder
   // "Local" alone did not say it means the folder itself rather than a copy
   // of it (blind test round 21, G2). Said on hover, chip and row alike, so
@@ -2160,7 +2184,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
               <MenuItem
                 icon={linked ? <BranchIcon size={14} /> : <LocalIcon size={14} />}
                 label={linked ? 'This worktree' : 'Local'}
-                value={branch ?? undefined}
+                value={(linked ? placeName({ path: workspace.path, branch }) : null) ?? branch ?? undefined}
                 title={`${linked ? '' : `${LOCAL_ROW} — `}${branch ? `${branch} — ${workspace.path}` : workspace.path}`}
                 selected={!checking && !automatic && place === null && (!carried || carried === workspace.path) || chosen?.path === workspace.path}
                 onSelect={() => pickPlace(null)}
@@ -2201,13 +2225,13 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
               <>
                 <MenuLabel>Continue earlier work</MenuLabel>
                 {others.map((entry) => {
-                  const label = worktreeLabel(entry)
+                  const label = names.label(entry)
                   return <MenuItem
                     key={entry.path}
                     icon={<BranchIcon size={14} />}
                     label={label}
-                    {...(laneOf(entry) ? { name: label, truncateNameFrom: 'end' } : {})}
-                    {...(apart.get(entry.path) ? { badge: apart.get(entry.path) } : {})}
+                    {...(names.lane(entry) ? { name: label, truncateNameFrom: 'end' } : {})}
+                    {...(names.apart.get(entry.path) ? { badge: names.apart.get(entry.path) } : {})}
                     title={`${entry.branch ?? '(detached)'} — ${entry.path}`}
                     selected={chosen?.path === entry.path}
                     disabled={gone(entry.path)}

@@ -82,6 +82,18 @@ export interface GoalCitation {
   readonly at: Sha
 }
 
+/** One kind of thing a wrap leaves in the project, and why: one line of the receipt. */
+export interface GoalKept {
+  readonly what: 'branch' | 'worktree'
+  readonly names: readonly string[]
+  /** The Seats whose lanes these are. Absent where none is known, and on receipts from before it was recorded. */
+  readonly seats?: readonly SeatId[]
+  /** The desk's own words for the reason, the same for one and for many. */
+  readonly why: string
+  /** What the person can do about it, in one sentence. Absent where there is nothing to do. */
+  readonly todo?: string
+}
+
 export interface GoalReceipt {
   /** Wrap archives idle member conversations; working or refused members stay. */
   readonly conversations?: { readonly archived: number; readonly stayed: number }
@@ -134,6 +146,12 @@ export interface GoalReceipt {
     dirty: boolean | null
     retained: true
   }[]
+  /**
+   * What the Team's lanes leave in the project. A preview says what will stay, and
+   * the finished receipt what did. Empty: nothing stays. Absent: the version that
+   * wrapped it did not look, and `lanes` is all it recorded.
+   */
+  readonly kept?: readonly GoalKept[]
   readonly revisions: readonly {
     cwd: string
     head: Sha | null
@@ -240,6 +258,8 @@ export interface WrapChoices {
 export interface WrapPreview {
   stamp: string
   receipt: Omit<GoalReceipt, 'id' | 'wrappedAt'>
+  /** How many of the lanes' branches go with the wrap. Absent: the desk did not look. */
+  branchesGo?: number
 }
 
 export const membersOf = (goal: Goal, seats: readonly SeatRecord[]): SeatRecord[] =>

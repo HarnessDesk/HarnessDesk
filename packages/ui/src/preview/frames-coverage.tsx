@@ -16,7 +16,8 @@ import { HandoffSheet, ModeControl, MoreControl, PermissionControl } from '../co
 import { ContextReferencePicker } from '../components/ContextReferencePicker'
 import { FlowStart } from '../components/FlowStart'
 import { TroubleNote } from '../components/GitAskAgent'
-import { ConfirmDialog } from '../components/GitDialogs'
+import { ConfirmDialog, KeepCommitsDialog } from '../components/GitDialogs'
+import { RefreshHeldDialog } from '../components/RefreshHeldDialog'
 import { AddWorktreeDialog } from '../components/GitWorktrees'
 import { SessionBranchesDialog } from '../components/SessionBranches'
 import { AdjacentTranscript } from '../components/AdjacentTranscript'
@@ -66,6 +67,8 @@ const waitingStore = previewStore({
   } as never]]),
   approvals: [{ key: PREVIEW_SESSION_KEY, approval: { id: 'coverage-held-approval', sessionId: active.id, itemId: 'coverage-held', requestedAt: Date.now(), type: 'permission', summary: 'curl -s https://example.com', options: [] } }] as never,
 })
+// A pressed refresh met work that may never say it is over.
+const restartHeldStore = previewStore({ ...base, refreshHeld: { runtime: base.activeRuntime, reason: 'A command it left running still works.' } } as never)
 // An agent that handed the browser to the person: the pane carries the bar.
 const handoffStore = previewStore({
   ...base,
@@ -237,7 +240,7 @@ const NoticeLayoutFrame = ({ id, title, options }: { readonly id: string; readon
     </div>
   </Frame>
 }
-const DIALOGS = ['off', 'edit agent', 'prefer agent', 'handoff', 'confirm', 'worktree', 'session branches', 'issue picker', 'import', 'resolve', 'plan', 'library flow', 'add agents'] as const
+const DIALOGS = ['off', 'edit agent', 'prefer agent', 'handoff', 'confirm', 'worktree', 'session branches', 'issue picker', 'import', 'resolve', 'plan', 'library flow', 'add agents', 'keep commits', 'restart held'] as const
 type Dialog = (typeof DIALOGS)[number]
 
 const issueReferences = async (query: string) => [
@@ -354,6 +357,8 @@ export const CoverageFrames = () => {
         {dialog === 'plan' && <PlanDialog title="Preview library change" intents={[]} columns={COLUMNS} cwd={PREVIEW_ROOT} onClose={() => setDialog('off')} onApplied={() => setDialog('off')} />}
         {dialog === 'library flow' && <LibraryFlows flow={{ type: 'import' }} setFlow={() => setDialog('off')} library={LIBRARY as never} columns={COLUMNS} cwd={PREVIEW_ROOT} onApplied={() => setDialog('off')} />}
         {dialog === 'add agents' && <SettingsPreviewScope><AddAgents onBack={() => setDialog('off')} onDone={() => setDialog('off')} /></SettingsPreviewScope>}
+        {dialog === 'keep commits' && <KeepCommitsDialog root={PREVIEW_ROOT} left={{ count: 2, at: '3f9a1c2', leave: 'preview-leave' }} go={async () => 'Switched to main.'} onDone={() => setDialog('off')} />}
+        {dialog === 'restart held' && <StoreProvider store={restartHeldStore}><RefreshHeldDialog /></StoreProvider>}
       </Boundary>
       <Frame id="coverage-field-density" title="Fields — comfortable density">
         <div data-hd-density="comfortable" className="flex flex-col gap-3 p-4">

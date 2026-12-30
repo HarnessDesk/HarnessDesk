@@ -1,8 +1,11 @@
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { BigIntStats } from 'node:fs'
-import { lstat, mkdir, open, readFile, readlink, rename, rm, rmdir, type FileHandle } from 'node:fs/promises'
+import { link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, type FileHandle } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as wait } from 'node:timers/promises'
 
 import { syncDirectory } from './store.js'
 import { MAC_TICK, macStart, onMacDisk } from './writer-lease-mac.js'
@@ -23,7 +26,7 @@ interface Writer {
   start?: { readonly [part in keyof Start | 'localDisk']?: unknown } | null
 }
 
-const ownerOf = (text: string): Writer => {
+const ownerOf = (text: string, repair?: string): Writer => {
   try {
     const value = JSON.parse(text) as Partial<Writer> | null
     if (!value || value.version !== 1 || !Number.isSafeInteger(value.pid) || Number(value.pid) < 1 ||
@@ -32,7 +35,17 @@ const ownerOf = (text: string): Writer => {
     }
     return value as Writer
   } catch {
-    throw new Error('The desk writer lock is unreadable. Repair desk-writer.lock before opening this desk.')
+    throw new Error(`The desk writer lock is unreadable. ${repair ?? 'Repair desk-writer.lock before opening this desk.'}`)
+  }
+}
+
+const readOwner = async (lock: FileHandle, repair: string): Promise<Writer> => {
+  const deadline = performance.now() + 2000
+  for (;;) {
+    const text = await lock.readFile('utf8')
+    const remaining = deadline - performance.now()
+    if (text !== '' || remaining <= 0) return ownerOf(text, repair)
+    await wait(Math.min(40, remaining))
   }
 }
 
@@ -144,26 +157,35 @@ const ended = async (
   owner: Writer,
   startOf: (pid: number) => Promise<Start | null>,
   localDisk: () => Promise<boolean>,
-): Promise<false | 'free' | 'another'> => {
+): Promise<'held' | 'unknown' | 'free' | 'another'> => {
   if (dead(owner.pid)) return 'free'
+  if (owner.start === null) return 'held'
   const { space, boot, tick, localDisk: ownersDisk } = owner.start ?? {}
   const here = await startOf(process.pid)
-  if (!here || space !== here.space || typeof boot !== 'string' || typeof tick !== 'string') return false
+  if (!here || space !== here.space || typeof boot !== 'string' || typeof tick !== 'string') return 'unknown'
   // Only the local probe decides which format to trust. A Mac reports UUIDs in upper case and has no start tick.
   const mac = here.tick === MAC_TICK
   const before = mac ? boot.toLowerCase() : boot
   const current = mac ? here.boot.toLowerCase() : here.boot
-  if (!BOOT.test(before) || !BOOT.test(current)) return false
-  if (mac ? tick !== MAC_TICK : !TICK.test(tick) || !TICK.test(here.tick)) return false
+  if (!BOOT.test(before) || !BOOT.test(current)) return 'unknown'
+  if (mac ? tick !== MAC_TICK : !TICK.test(tick) || !TICK.test(here.tick)) return 'unknown'
   // Two machines made from one image can have the same id, and their boots differ while both run. So another boot is an
   // earlier one only where both had this lock on a disk of their own: one that is local here can be shared from here.
-  if (before !== current) return ownersDisk === true && await localDisk() && 'another'
-  if (mac) return false
+  if (before !== current) return ownersDisk === true && await localDisk() ? 'another' : 'unknown'
+  if (mac) return 'held'
   const now = await startOf(owner.pid)
-  return now !== null && now.space === space && now.boot === boot && TICK.test(now.tick) && now.tick !== tick && 'another'
+  if (!now || now.space !== space || now.boot !== boot || !TICK.test(now.tick)) return 'unknown'
+  return now.tick === tick ? 'held' : 'another'
 }
 
 const CHANGED = 'The desk writer changed during recovery. Close the other desk and retry.'
+const LINK_UNAVAILABLE = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK'])
+
+export interface DeskWriter {
+  release(): Promise<void>
+}
+
+export class DeskWriterHeld extends Error {}
 
 /** A folder mounted over the original can contain a copy with the very same token. */
 const sameFile = async (path: string, opened: BigIntStats): Promise<boolean> => {
@@ -176,6 +198,16 @@ const sameFile = async (path: string, opened: BigIntStats): Promise<boolean> => 
   }
 }
 
+const missing = (error: NodeJS.ErrnoException): null => {
+  if (error.code === 'ENOENT') return null
+  throw error
+}
+
+const clearOwnerFolder = async (path: string): Promise<void> => {
+  await rm(join(path, 'owner'), { force: true })
+  await rmdir(path)
+}
+
 export async function acquireDeskWriter(
   home: string,
   write: (handle: FileHandle, text: string) => Promise<void> = async (handle, text) => {
@@ -184,86 +216,170 @@ export async function acquireDeskWriter(
   },
   startOf: (pid: number) => Promise<Start | null> = processStart,
   localDisk: (lock: FileHandle) => Promise<boolean> = onLocalDisk,
-): Promise<{ release(): Promise<void> }> {
+): Promise<DeskWriter> {
   await mkdir(home, { recursive: true })
   const file = join(home, 'desk-writer.lock')
-  const held = `Another desk holds this state directory. Close it before opening this desk. If you are sure no desk uses this directory on any machine, move ${file} out of the directory and try again.`
+  const repair = `If you are sure no desk uses this directory on any machine, move ${file} out of the directory and try again.`
+  const held = `Another desk holds this state directory. Close it before opening this desk. ${repair}`
   const recovery = join(home, 'desk-writer-recovery')
   const start = await startOf(process.pid)
-  const mine = { version: 1, pid: process.pid, token: randomUUID(), startedAt: Date.now() } satisfies Writer
-  const create = async (at: string): Promise<BigIntStats> => {
-    const handle = await open(at, 'wx', 0o600)
+  const mine = { version: 1, pid: process.pid, token: randomUUID(), startedAt: Date.now(), start } satisfies Writer
+  const space = createHash('sha256').update(start?.space ?? hostname()).digest('hex')
+  const pendingPrefix = `.desk-writer-pending-${space}-`
+  const next = join(home, `${pendingPrefix}${mine.pid}-${mine.token}`)
+  const stagedFolder = `${next}-dir`
+  const folderOwner = join(file, 'owner')
+  const create = async (path: string, prepared?: string) => {
+    const handle = await open(path, 'wx', 0o600)
     try {
-      const said: Writer = start ? { ...mine, start: { ...start, ...(await inTime(localDisk(handle)) ? { localDisk: true } : {}) } } : mine
-      await write(handle, JSON.stringify(said))
-      return await handle.stat({ bigint: true })
+      const text = prepared ?? JSON.stringify(start
+        ? { ...mine, start: await inTime(localDisk(handle)) ? { ...start, localDisk: true } : start }
+        : mine)
+      await write(handle, text)
+      return { identity: await handle.stat({ bigint: true }), text }
     } catch (error) {
-      if (await sameFile(at, await handle.stat({ bigint: true }))) await rm(at, { force: true })
+      if (await sameFile(path, await handle.stat({ bigint: true }))) await rm(path, { force: true })
       throw error
     } finally {
       await handle.close()
     }
   }
-  let owned: BigIntStats
-  try {
-    owned = await create(file)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    const lock = await open(file, 'r')
-    let observed: Writer, identity: BigIntStats, number: Awaited<ReturnType<typeof ended>>
+  type Published = { path: string; identity: BigIntStats }
+  let owned: Published | undefined
+  const release = async () => {
+    if (!owned || !await sameFile(owned.path, owned.identity)) return
+    const text = await readFile(owned.path, 'utf8').catch(missing)
+    if (text === null || ownerOf(text).token !== mine.token || !await sameFile(owned.path, owned.identity)) return
+    if (owned.path === folderOwner) {
+      // The published directory is always nonempty. Retire it in one move so
+      // a cut while deleting its contents cannot leave an empty writer lock.
+      await rename(file, stagedFolder)
+      await clearOwnerFolder(stagedFolder)
+    } else await rm(file)
+    await syncDirectory(home)
+  }
+  const publish = async () => {
+    const pending = await create(next)
     try {
-      observed = ownerOf(await lock.readFile('utf8'))
-      identity = await lock.stat({ bigint: true })
-      number = await ended(observed, startOf, () => inTime(localDisk(lock)))
-      if (!number) throw new Error(held)
+      if (!await sameFile(next, pending.identity)) throw new Error(CHANGED)
+      try {
+        await link(next, file)
+        owned = { path: file, identity: pending.identity }
+        return
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'EEXIST') {
+          if (await sameFile(file, pending.identity)) owned = { path: file, identity: pending.identity }
+          return
+        }
+        // Windows translates ERROR_INVALID_FUNCTION (including exFAT) to EISDIR.
+        if (!LINK_UNAVAILABLE.has(code ?? '') && !(process.platform === 'win32' && code === 'EISDIR')) throw error
+      }
+
+      // A nonempty directory can be published by rename even without links.
+      // It cannot replace an earlier version's regular file or another desk's
+      // nonempty directory. The owner is complete before the name is visible.
+      await mkdir(stagedFolder, { mode: 0o700 })
+      const guard = await lstat(stagedFolder, { bigint: true })
+      try {
+        const member = join(stagedFolder, 'owner')
+        const { identity } = await create(member, pending.text)
+        await syncDirectory(stagedFolder)
+        if (!await sameFile(member, identity) || !await sameFile(stagedFolder, guard)) throw new Error(CHANGED)
+        try { await rename(stagedFolder, file) }
+        catch (error) {
+          if (await lstat(file).catch(missing)) return
+          throw error
+        }
+        owned = { path: folderOwner, identity }
+      } finally {
+        if (await sameFile(stagedFolder, guard)) await clearOwnerFolder(stagedFolder)
+      }
     } finally {
-      await lock.close()
-    }
-    try {
-      await mkdir(recovery)
-    } catch {
-      throw new Error('Desk writer recovery is already held. Repair desk-writer-recovery before retrying.')
-    }
-    const guard = await lstat(recovery, { bigint: true })
-    // Named by this attempt's own token, so no other folder has it.
-    const next = join(recovery, mine.token)
-    let pending: BigIntStats | undefined
-    try {
-      pending = await create(next)
-      // Check the file behind the disk probe and the owner again after preparing the replacement.
-      if (!await sameFile(file, identity)) throw new Error(CHANGED)
-      const current = ownerOf(await readFile(file, 'utf8'))
-      if (current.token !== observed.token) throw new Error(CHANGED)
-      // A number that was free was all there was to go by, so it has to be free still.
-      if (number === 'free' && !dead(observed.pid)) throw new Error(held)
-      // In one step, and only in the folder that was looked at: another one mounted over it since has no `next` in it,
-      // so the lock that is there stays.
-      await rename(next, file).catch((error: NodeJS.ErrnoException) => {
-        throw error.code === 'ENOENT' || error.code === 'EXDEV' ? new Error(CHANGED, { cause: error }) : error
-      })
-      owned = pending
-      pending = undefined
-    } finally {
-      // A failed write can also leave us looking at another desk's recovery directory, even an empty one.
-      if (pending && await sameFile(next, pending)) await rm(next)
-      if (await sameFile(recovery, guard)) await rmdir(recovery)
+      await sameFile(next, pending.identity).then(ours => ours ? rm(next, { force: true }) : undefined).catch(() => {})
     }
   }
-  await syncDirectory(home)
-  if (!await sameFile(file, owned)) throw new Error(CHANGED)
-  return {
-    async release(): Promise<void> {
-      if (!await sameFile(file, owned)) return
-      let current: Writer
-      try {
-        current = ownerOf(await readFile(file, 'utf8'))
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+
+  const recover = async () => {
+    const entry = await lstat(file)
+    const path = entry.isDirectory() ? folderOwner : file
+    const lock = await open(path, 'r')
+    let observed: Writer, identity: BigIntStats, number: Awaited<ReturnType<typeof ended>>
+    try {
+      observed = await readOwner(lock, repair)
+      identity = await lock.stat({ bigint: true })
+      number = await ended(observed, startOf, () => inTime(localDisk(lock)))
+      if (number === 'unknown') {
+        throw new Error(`Another desk holds this state directory, or the owner of its writer lock cannot be verified. ${repair}`)
+      }
+      if (number === 'held') throw new DeskWriterHeld(held)
+    } finally { await lock.close() }
+
+    if (!await sameFile(path, identity) || ownerOf(await readFile(path, 'utf8')).token !== observed.token) {
+      throw new Error(CHANGED)
+    }
+
+    // Keep this database's name stable. The OS drops its exclusive lock if a
+    // recovering process dies, so the next process can reuse its fence.
+    const gate = new DatabaseSync(join(home, '.desk-writer-recovery.sqlite'))
+    try {
+      try { gate.exec('BEGIN EXCLUSIVE') }
+      catch (error) {
+        if ((error as { errcode?: number }).errcode === 5) throw new DeskWriterHeld(held)
         throw error
       }
-      if (current.token !== mine.token) return
-      await rm(file)
-      await syncDirectory(home)
-    },
+
+      // Older recoveries use mkdir at this name. A regular file keeps them
+      // out while we replace the owner and can only belong to a recovery that
+      // held the SQLite lock. An older directory has no such proof.
+      const fence = await open(recovery, 'wx', 0o600).catch(async (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EEXIST') throw error
+        if (!(await lstat(recovery)).isFile()) {
+          throw new Error(`Desk writer recovery is already held. Repair desk-writer-recovery before retrying. ${repair}`)
+        }
+        return open(recovery, 'r')
+      })
+      const guard = await fence.stat({ bigint: true })
+      await fence.close()
+      let pending: BigIntStats | undefined
+      try {
+        pending = (await create(next)).identity
+        if (!await sameFile(recovery, guard) || !await sameFile(path, identity)) throw new Error(CHANGED)
+        if (ownerOf(await readFile(path, 'utf8')).token !== observed.token) throw new Error(CHANGED)
+        if (number === 'free' && !dead(observed.pid)) throw new DeskWriterHeld(held)
+        if (!await sameFile(next, pending)) throw new Error(CHANGED)
+        await rename(next, path).catch((error: NodeJS.ErrnoException) => {
+          throw error.code === 'ENOENT' || error.code === 'EXDEV' ? new Error(CHANGED, { cause: error }) : error
+        })
+        owned = { path, identity: pending }
+      } finally {
+        if (pending && await sameFile(next, pending)) await rm(next)
+        if (await sameFile(recovery, guard)) await rm(recovery)
+      }
+    } finally { gate.close() }
+  }
+
+  try {
+    if (!await lstat(file).catch(missing)) await publish()
+    if (!owned) await recover()
+    if (!owned || !await sameFile(owned.path, owned.identity)) throw new Error(CHANGED)
+    // A cut can leave private staging entries. Only collect our own naming
+    // scope and only once the starting process is gone.
+    const staged = await readdir(home, { withFileTypes: true }).catch(() => [])
+    for (const entry of staged) {
+      if (!entry.name.startsWith(pendingPrefix)) continue
+      const prior = /^([1-9]\d{0,9})-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(-dir)?$/.exec(entry.name.slice(pendingPrefix.length))
+      if (!prior || (prior[2] ? !entry.isDirectory() : !entry.isFile())) continue
+      const pid = Number(prior[1])
+      if (pid > 2147483647 || !dead(pid)) continue
+      const path = join(home, entry.name)
+      await (prior[2] ? clearOwnerFolder(path) : rm(path, { force: true })).catch(() => {})
+    }
+    await syncDirectory(home)
+    if (!await sameFile(owned.path, owned.identity)) throw new Error(CHANGED)
+    return { release }
+  } catch (error) {
+    await release().catch(() => {}) // Report the acquisition failure even if cleanup cannot be flushed.
+    throw error
   }
 }

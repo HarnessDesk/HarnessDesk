@@ -39,6 +39,8 @@ export interface RunResult {
 export interface RunOptions {
   readonly timeoutMs?: number
   readonly env?: Readonly<Record<string, string>>
+  /** What `env` is laid over; this process's own environment when not given. */
+  readonly baseEnv?: Readonly<Record<string, string>>
   /** Output beyond this is dropped; a probe wants a line, not a log. */
   readonly maxBytes?: number
 }
@@ -60,7 +62,7 @@ export const runForOutput = (
     const maxBytes = options.maxBytes ?? 1 << 20
     let child: ReturnType<typeof spawn>
     try {
-      const env = { ...process.env, ...options.env }
+      const env = { ...(options.baseEnv ?? process.env), ...options.env }
       // A `.cmd` launcher on Windows runs through `cmd.exe` (`launch.ts`).
       const launch = launchFor(command, args, { env })
       child = spawn(launch.command, [...launch.args], {

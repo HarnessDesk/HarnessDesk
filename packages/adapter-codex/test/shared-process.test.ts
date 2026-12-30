@@ -41,6 +41,7 @@ const account = async (
   t: TestContext,
   env: Readonly<Record<string, string>> = {},
   gates: readonly ('unload' | 'close' | 'delegate-list' | 'delegate-read' | 'interrupt' | 'start')[] = [],
+  options: { readonly afreshMs?: number } = {},
 ) => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-codex-shared-'))
   const helpers = join(dir, 'helpers.ndjson')
@@ -52,7 +53,7 @@ const account = async (
   const gateFile = (name: string) => join(dir, `${name}.gate`)
   await Promise.all(gates.map((name) => writeFile(gateFile(name), '')))
   const runtime = new CodexRuntime({
-    binaryPath: FAKE, codexHome: dir, clientName: 'harnessdesk-test',
+    binaryPath: FAKE, codexHome: dir, clientName: 'harnessdesk-test', ...options,
     env: { HARNESSDESK_CODEX_PROCESS_GROUP: randomUUID(), HARNESSDESK_CODEX_GENERATION: '0', FAKE_CODEX_MODE: 'hold',
       FAKE_CODEX_MCP_CHILDREN: helpers, FAKE_CODEX_CLAIMS: claims, FAKE_CODEX_THREADS: opened,
       FAKE_CODEX_PROCESS_CALLS: calls,
@@ -369,6 +370,64 @@ test('a seat reopened while Codex is closing its thread waits for the close and 
   assert.ok(running(helpers[1]!.pid))
   assert.ok(!d.events.some((event) => event.type === 'session/closed' && event.sessionId === seat.id))
   assert.equal((await d.servers()).length, 1)
+})
+
+test('a conversation that has to open afresh waits for Codex to close the thread it still holds', async (t) => {
+  const d = await account(t, { FAKE_CODEX_UNLOAD_MS: '1' }, ['unload'])
+  const seat = await d.seat('seat')
+  const [own] = await d.helpers()
+  d.runtime.openAfresh(seat.id)
+  await seat.close()
+  let reopened: AgentSession | null = null
+  const reopening = d.runtime.resumeSession(seat.id, { cwd: join(d.dir, 'seat') }).then((session) => { reopened = session })
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(reopened, null, 'it does not join the loaded thread again')
+  await d.release('unload')
+  await reopening
+  const helpers = await d.helpers()
+  assert.equal(helpers.length, 2, 'the thread was loaded a second time')
+  assert.ok(!running(own!.pid), 'and nothing of the first is left')
+  // Once is enough: after that a reopen in the window joins the loaded thread as it always has.
+  await writeFile(join(d.dir, 'unload.gate'), '')
+  await reopened!.close()
+  await d.runtime.resumeSession(seat.id, { cwd: join(d.dir, 'seat') })
+  assert.equal((await d.helpers()).length, 2)
+})
+
+test('an open that waits for the thread from before says so, and takes it back however the wait ends', async (t) => {
+  for (const end of ['closed', 'out of time', 'Codex gone'] as const) await t.test(end, async (t) => {
+    const d = await account(t, { FAKE_CODEX_UNLOAD_MS: '1' }, ['unload'], end === 'out of time' ? { afreshMs: 200 } : {})
+    const session = await d.seat('seat')
+    await d.turn(session)
+    await ownStop(session).interruptTurn()
+    await until(() => d.ended(session), 'the turn to end')
+    d.runtime.openAfresh(session.id)
+    await session.close()
+    const from = d.events.length
+    const said = () => d.events.slice(from).flatMap((event) => event.type === 'session/status' && event.sessionId === session.id && event.status.type === 'idle' ? [event.status.endingEarlier === true] : [])
+    const reopened = d.runtime.resumeSession(session.id, { cwd: join(d.dir, 'seat') }).then(() => 'opened', (error: Error) => error.message)
+    await until(() => said().length > 0, 'the wait to be said')
+    if (end === 'closed') await d.release('unload')
+    if (end === 'Codex gone') process.kill((await d.servers())[0]!, 'SIGKILL')
+    const outcome = await reopened
+    if (end === 'closed') assert.equal(outcome, 'opened')
+    if (end === 'out of time') assert.match(outcome, /has not ended yet/)
+    assert.deepEqual([said().filter(Boolean).length, said()[0], said().at(-1)], [1, true, false], 'said once, and not left standing')
+  })
+})
+
+test('where Codex never closes the thread the reopen is refused in plain words, and works once it has', async (t) => {
+  const d = await account(t, { FAKE_CODEX_UNLOAD_MS: '1' }, ['unload'], { afreshMs: 200 })
+  const seat = await d.seat('seat')
+  await seat.close()
+  d.runtime.openAfresh(seat.id)
+  const reopen = () => d.runtime.resumeSession(seat.id, { cwd: join(d.dir, 'seat') })
+  await assert.rejects(reopen(), /has not ended yet\. Try again in a minute, or restart HarnessDesk\./)
+  assert.equal((await d.opened()).filter((row) => row.method === 'thread/resume').length, 0)
+  await d.release('unload')
+  await until(async () => !running((await d.helpers())[0]!.pid), 'Codex closed the thread')
+  assert.equal((await reopen()).id, seat.id)
+  assert.equal((await d.helpers()).length, 2)
 })
 
 test('a close Codex makes on its own, of a thread the desk still holds, is still announced', async (t) => {

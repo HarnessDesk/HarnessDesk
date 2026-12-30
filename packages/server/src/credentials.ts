@@ -1,8 +1,7 @@
 import { signInSite, type NewSignIn, type PluginSecretDeclaration, type PluginSecretKind, type PluginSecretOwner, type PluginSecretStatus, type PluginSecretValue, type PluginSecretsView, type SavedSignIn, type SignInsView } from '@harnessdesk/protocol'
 import { decodeSeed } from './time-code.js'
 import { randomUUID, randomBytes } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readSavedFile, readSavedFileSync, savedRecord, writeHomeFile } from './home-file.js'
 
 /**
  * The credential broker.
@@ -46,6 +45,45 @@ export const unavailableCipher: CredentialCipher = {
   decrypt: () => { throw new Error('Encrypted credential storage is not available on this machine.') },
 }
 
+/** What a store is asked to seal and open again. Fixed, harmless and written nowhere. */
+const STORE_WORD = 'keystore check'
+/**
+ * A keystore that takes this long over one answer is waiting for something: a prompt, or a bus that does not reply. The
+ * keystore is asked synchronously, so nothing can cut an answer short. What the desk asks by itself gets no second
+ * question after a slow one; a person who pressed waits for the answer, however long it takes.
+ */
+const STORE_SLOW_MS = 500
+
+/** Whether the store can seal a word and give the same word back now: it is open, whatever it says of one old blob. */
+const askStore = (cipher: CredentialCipher, pressed: boolean): 'open' | 'closed' | 'slow' => {
+  if (cipher.unavailable !== undefined) return 'closed'
+  const began = performance.now()
+  try {
+    const sealed = cipher.encrypt(STORE_WORD)
+    if (!pressed && performance.now() - began >= STORE_SLOW_MS) return 'slow'
+    return cipher.decrypt(sealed) === STORE_WORD ? 'open' : 'closed'
+  } catch { return 'closed' }
+}
+
+/**
+ * Why a sealed blob gave no value. `locked`: the store does not open a word of its own either, which may pass. `lost`:
+ * the store is open and this blob alone stays closed, sealed with a key it no longer has. `slow`: the store took too
+ * long to be asked which of the two it is; only a press asks on.
+ */
+export type SealedProblem = 'lost' | 'locked' | 'slow'
+/** `pressed`: the person asked for this and waits. A blob is tried once more before it is called lost, since the store may have been unlocked in between. */
+export const openSealed = (cipher: CredentialCipher, blob: Buffer, pressed = false): { readonly value: string } | { readonly problem: SealedProblem } => {
+  const open = () => { try { return cipher.decrypt(blob) } catch { return '' } }
+  const began = performance.now()
+  let value = open()
+  if (value) return { value }
+  if (!pressed && performance.now() - began >= STORE_SLOW_MS) return { problem: 'slow' }
+  const store = askStore(cipher, pressed)
+  if (store !== 'open') return { problem: store === 'slow' ? 'slow' : 'locked' }
+  value = open()
+  return value ? { value } : { problem: 'lost' }
+}
+
 /**
  * Who is writing a secret, said by the writer at the moment it writes.
  *
@@ -69,20 +107,22 @@ export interface LeadCredentialStatus {
   readonly configured: boolean
   readonly protection: string
   /**
-   * False only when a key is stored under another protection than this host's cipher: a blob one cipher wrote means
-   * nothing to another, so entering the key again is the one fix. True whenever there is no key; a status without the
+   * False only when the stored key cannot be read here again: it is under another protection than this host's cipher,
+   * or the keystore is open and this key alone stays closed (sealed with a key the keystore no longer has). Entering
+   * it again is the one fix. True whenever there is no key; a status without the
    * field (a test's stand-in broker) is read as readable.
    */
   readonly readable?: boolean
   /**
-   * The cipher threw when asked for the key just now: a locked keystore, or one that allows no interaction after
-   * sleep. Nothing is known about the key itself, so this is never remembered: the next call asks again.
+   * The cipher threw when asked for the key just now, and does not answer otherwise either: a locked keystore, or one
+   * that allows no interaction after sleep. Nothing is known about the key itself, so this is never remembered: the next call asks again.
    */
   readonly locked?: true
 }
 /**
  * Why `resolveLead` has no key to give. `missing`: none is stored. `unreadable`: it was stored under another
- * protection, which is final. `locked`: the cipher would not decrypt it this time, which may pass. A code, never a value.
+ * protection, or sealed with a key the open keystore no longer has, which is final. `locked`: the cipher would not
+ * decrypt it this time, which may pass. A code, never a value.
  */
 export type LeadKeyProblem = 'missing' | 'unreadable' | 'locked'
 const leadKeyError = (problem: LeadKeyProblem, message: string) => Object.assign(new Error(message), { leadKey: problem })
@@ -154,8 +194,12 @@ export class CredentialBroker {
   readonly #path: string
   readonly #cipher: CredentialCipher
   #entries: Map<string, StoredEntry> | null = null
+  /** Entries of a shape this build does not know. Saved back as they were read. */
+  #others: Record<string, unknown> = {}
   #loading: Promise<Map<string, StoredEntry>> | null = null
   #writes: Promise<void> = Promise.resolve()
+  /** The save asked for last. The ones before it are the past: it carries their changes too. */
+  #latest = 0
 
   constructor(path: string, cipher: CredentialCipher = plainCipher) {
     this.#path = path
@@ -319,11 +363,13 @@ export class CredentialBroker {
     if (!this.#canSaveSignIns) throw this.#cannotSeal(this.protection)
     const entries = await this.#load()
     const { entry, record } = this.#signIn(entries, id)
-    const password = this.#read(entry)
-    const code = record.codeRef && entries.get(record.codeRef)
-    const seed = code && code.writer === 'signIn' && !code.signIn ? this.#read(code) : undefined
-    if (!password || (record.codeRef && !seed)) throw new Error('Secure storage could not unlock this sign-in.')
-    return { password, seed }
+    const code = record.codeRef ? entries.get(record.codeRef) : undefined
+    const password = this.#open(entry), seed = code && code.writer === 'signIn' && !code.signIn ? this.#open(code) : undefined
+    // Replacing the password leaves a one-time-code key as it is, so the way out that always works is to add it again.
+    if ('problem' in password && password.problem === 'lost' || seed && 'problem' in seed && seed.problem === 'lost')
+      throw new Error('This saved sign-in can no longer be read on this computer. Ask the person to remove it in Settings › Browser › Saved sign-ins and add it again, or use browser_handoff.')
+    if ('problem' in password || (record.codeRef && (!seed || 'problem' in seed))) throw new Error('Secure storage could not unlock this sign-in.')
+    return { password: password.value, seed: seed && 'value' in seed ? seed.value : undefined }
   }
 
   // --------------------------------------------------------- plugin secrets
@@ -448,28 +494,32 @@ export class CredentialBroker {
     if (this.#cipher.protection === plainCipher.protection) throw new Error('Lead key protection is unavailable. Configure the credential cipher.')
   }
 
-  /** Renderer-safe projection: no key, reference, name, or decrypted value. */
-  async leadStatus(provider: LeadCredentialProvider): Promise<LeadCredentialStatus> {
+  /** Renderer-safe projection: no key, reference, name, or decrypted value. `pressed`: the person asked, and waits for a slow keystore. */
+  async leadStatus(provider: LeadCredentialProvider, pressed = false): Promise<LeadCredentialStatus> {
     this.#leadProvider(provider)
     const entry = [...(await this.#load()).values()].find(one => one.writer === 'lead' && one.provider === provider)
-    const problem = entry === undefined ? null : this.#leadProblem(entry)
+    const problem = entry === undefined ? null : this.#leadProblem(entry, pressed)
     return { configured: entry !== undefined, protection: entry?.protection ?? this.#cipher.protection, readable: problem !== 'unreadable', ...(problem === 'locked' ? { locked: true as const } : {}) }
   }
 
   /** Entries this host has decrypted. Only success is remembered: a failure is asked about again on the next call. */
   readonly #leadDecrypted = new WeakSet<StoredEntry>()
-  /** A stored Lead key as its value, or why it cannot be had: written under another protection, or not released now. */
-  #leadValue(entry: StoredEntry): { readonly value: string } | { readonly problem: 'unreadable' | 'locked' } {
-    if ((entry.protection ?? plainCipher.protection) !== this.#cipher.protection) { this.#read(entry); return { problem: 'unreadable' } }
-    let value: string
-    try { value = this.#cipher.decrypt(Buffer.from(entry.blob, 'base64')) } catch { return { problem: 'locked' } }
-    if (!value) return { problem: 'locked' }
-    this.#leadDecrypted.add(entry)
-    return { value }
+  /** Entries the open keystore was found to have lost. It answers only for a store too slow to be asked again. */
+  readonly #leadLost = new WeakSet<StoredEntry>()
+  /**
+   * A stored Lead key as its value, or why it cannot be had: lost to this host, or not released now. A key this host
+   * has decrypted once is never called lost.
+   */
+  #leadValue(entry: StoredEntry, pressed = false): { readonly value: string } | { readonly problem: 'unreadable' | 'locked' } {
+    const opened = this.#open(entry, pressed)
+    if ('value' in opened) { this.#leadDecrypted.add(entry); this.#leadLost.delete(entry); return opened }
+    if (opened.problem === 'lost' && !this.#leadDecrypted.has(entry)) this.#leadLost.add(entry)
+    else if (opened.problem !== 'slow') this.#leadLost.delete(entry)
+    return { problem: this.#leadLost.has(entry) ? 'unreadable' : 'locked' }
   }
-  #leadProblem(entry: StoredEntry): 'unreadable' | 'locked' | null {
+  #leadProblem(entry: StoredEntry, pressed: boolean): 'unreadable' | 'locked' | null {
     if (this.#leadDecrypted.has(entry)) return null
-    const read = this.#leadValue(entry)
+    const read = this.#leadValue(entry, pressed)
     return 'problem' in read ? read.problem : null
   }
 
@@ -589,6 +639,12 @@ export class CredentialBroker {
     }
   }
 
+  /** The same blob with the reason when there is no value. One another protection wrote is lost to this host. */
+  #open(entry: StoredEntry, pressed = false): ReturnType<typeof openSealed> {
+    if ((entry.protection ?? plainCipher.protection) !== this.#cipher.protection) { this.#read(entry); return { problem: 'lost' } }
+    return openSealed(this.#cipher, Buffer.from(entry.blob, 'base64'), pressed)
+  }
+
   readonly #warned = new Set<string>()
   #onUnreadable: ((name: string, wrote: string, reader: string) => void) | undefined
 
@@ -648,47 +704,43 @@ export class CredentialBroker {
     return value
   }
 
+  /** The stored keys. A file that cannot be read throws and is asked again next time: no key is called gone for it. */
   async #load(): Promise<Map<string, StoredEntry>> {
     if (this.#entries) return this.#entries
-    if (this.#loading) return this.#loading
-    this.#loading = (async () => {
-      try {
-        const raw = JSON.parse(await readFile(this.#path, 'utf8')) as unknown
-        const entries = new Map<string, StoredEntry>()
-        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-          for (const [ref, entry] of Object.entries(raw)) {
-            if (
-              entry &&
-              typeof entry === 'object' &&
-              typeof (entry as StoredEntry).name === 'string' &&
-              typeof (entry as StoredEntry).blob === 'string'
-            ) {
-              entries.set(ref, entry as StoredEntry)
-            }
-          }
-        }
-        this.#entries = entries
-      } catch {
-        this.#entries = new Map()
-      } finally {
-        this.#loading = null
-      }
-      return this.#entries
-    })()
+    this.#loading ??= readSavedFile(this.#path, text => this.#parse(text))
+      .then(read => this.#keep(read)).finally(() => { this.#loading = null })
     return this.#loading
   }
 
+  #parse(text: string): { entries: Map<string, StoredEntry>; others: Record<string, unknown> } {
+    const entries = new Map<string, StoredEntry>(), others: Record<string, unknown> = {}
+    for (const [ref, entry] of Object.entries(savedRecord(this.#path, text)) as [string, Partial<StoredEntry> | null][]) {
+      if (typeof entry?.name === 'string' && typeof entry.blob === 'string') entries.set(ref, entry as StoredEntry)
+      else others[ref] = entry
+    }
+    // An empty list is one whose last key was deleted, and a named entry this build cannot use is a newer one's. Anything else is damage.
+    const unusable = Object.values(others) as (Partial<StoredEntry> | null)[]
+    if (entries.size === 0 && unusable.length > 0 && !unusable.some(entry => typeof entry?.name === 'string')) throw new TypeError('Not a list of keys')
+    return { entries, others }
+  }
+
+  #keep(read: { entries: Map<string, StoredEntry>; others: Record<string, unknown> } | undefined): Map<string, StoredEntry> {
+    this.#others = read?.others ?? {}
+    return this.#entries = read?.entries ?? new Map<string, StoredEntry>()
+  }
+
+  /** Rejects when the disk did not take it. The list is then read again, so it never shows what is not saved. */
   async #persist(entries: Map<string, StoredEntry>): Promise<void> {
-    const snapshot = JSON.stringify(Object.fromEntries(entries), null, 2)
-    const previous = this.#writes
-    const current = (async () => {
-      await previous.catch(() => {})
-      await mkdir(dirname(this.#path), { recursive: true })
-      const temp = `${this.#path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
-      await writeFile(temp, snapshot, { mode: 0o600 })
-      await chmod(temp, 0o600)
-      await rename(temp, this.#path)
-    })()
+    const snapshot = JSON.stringify({ ...this.#others, ...Object.fromEntries(entries) }, null, 2)
+    const mine = this.#latest += 1
+    const current = this.#writes.then(() => writeHomeFile(this.#path, snapshot, 0o600)).catch((error: unknown) => {
+      // At once and in one step: a key can be asked for without a wait (`peek`).
+      if (mine === this.#latest) {
+        this.#entries = null
+        try { this.#keep(readSavedFileSync(this.#path, text => this.#parse(text))) } catch { /* The next use reads it, and says why it cannot. */ }
+      }
+      throw error
+    })
     this.#writes = current.catch(() => {})
     await current
   }

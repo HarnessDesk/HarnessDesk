@@ -12,7 +12,7 @@ import type {
   PhoneDashboard, PhoneLinkState, PhonePairing, PhoneRange, PhoneSessionsList, PhoneSessionState, PhoneTeamsList, PhoneTier,
   PhoneWorkItem, PhoneWorkSnapshot, PhoneSessionChanges, PhoneWorkThread,
 } from './phone.js'
-import type { LeadChatControlList, LeadRepeatControl, LeadBudgetRaise, LeadSpendLimitSet, LeadWakeLog, LeadActionInput, LeadCardDecision, LeadWindowProjection, LeadNameReceipt, LeadSettingsUpdate, LeadThreadSend, LeadSendReceipt, LeadChanged, LeadSchedule, LeadMemory, LeadContextFacts, LeadContextUse } from './lead.js'
+import type { LeadChatControlList, LeadRepeatControl, LeadBudgetRaise, LeadSpendLimitSet, LeadWakeLog, LeadActionInput, LeadCardDecision, LeadWindowProjection, LeadNameReceipt, LeadSettingsUpdate, LeadThreadSend, LeadSendReceipt, LeadWaitingChange, LeadChanged, LeadSchedule, LeadMemory, LeadContextFacts, LeadContextUse } from './lead.js'
 import type { ConversationLoadouts } from './loadout.js'
 import type { RuntimeInboxEntry } from './notices.js'
 import type { SeatDoing, SeatActivityState } from './tool-activity.js'
@@ -21,7 +21,7 @@ import type { ClientAgent, ClientAgentDetail, ClientProject, ClientRunChanges } 
 import type { ClientPlugin, ClientPluginAnswer, ClientPluginDetail } from './client-plugins.js'
 import type { ClientTier, ClientTopic, FlowExecutionSummary, McpStartsView } from './client-surface.js'
 import type { AgentEntry, AgentEntrySelection, AgentOrigin, CeilingUpdate, MachineSeating, SeatPlan } from './agent.js'
-import type { ApprovalDecision } from './approval.js'
+import type { ApprovalDecision, ApprovalType } from './approval.js'
 import type { CapabilityGrant, GrantView } from './grant.js'
 import type {
   AgentFieldEdit,
@@ -146,6 +146,7 @@ import type {
   SessionQueue,
   SessionSettings,
   SessionSummary,
+  WorktreeChat,
 } from './session.js'
 import type { Intent, PersonNotice, Plan, TeamInbound, TeamPeerInfo, TeamState } from './team.js'
 import type { TriggerDecision, TriggerDecisionsPage, TriggerMode, TriggerUnconfirmedStop } from './intake.js'
@@ -294,6 +295,11 @@ export interface BackupFile {
    * Absent in a backup from before the projects list travelled with it.
    */
   readonly projects?: readonly { readonly path: string; readonly name: string; readonly lastOpenedAt: number }[]
+  /**
+   * What this desk keeps and could not put in the file, with the reason and what to do, in words a person reads:
+   * a backup made while a file could not be read is not whole. Absent when nothing was left out. A restore says it again.
+   */
+  readonly missing?: readonly { readonly what: string; readonly why: string }[]
 }
 
 /**
@@ -380,6 +386,8 @@ export interface BackupReport {
   readonly names?: { readonly restored: number; readonly skipped: number }
   /** Projects added to the list; `skipped` is a project already listed, a path that is not absolute, or one past the list's cap. */
   readonly projects?: { readonly restored: number; readonly skipped: number }
+  /** What the backup itself was made without (`BackupFile.missing`), as it says. Absent for a whole one. */
+  readonly missing?: BackupFile['missing']
 }
 
 /**
@@ -513,11 +521,19 @@ export interface FlowBranchWork {
   readonly base: string
 }
 
+/** A merge that is on its branch. */
+export interface LandedMerge {
+  readonly branch: string
+  readonly commit: string
+  /** Said beside the success: the person's own uncommitted changes did not go back, where they are kept, and how to get them. */
+  readonly note?: string
+}
+
 export interface GitMergeOutcome {
   readonly summary: string
   readonly conflicts: readonly string[]
   /** The destination and commit observed by the completed merge itself. */
-  readonly merged?: { readonly branch: string; readonly commit: string }
+  readonly merged?: LandedMerge
   /**
    * A merge that stopped on its conflicts, as it stopped: the branch it was
    * made on and its `MERGE_HEAD`. An abort names it, so a stale button cannot
@@ -600,7 +616,21 @@ export interface GitWorktreeInventory {
   readonly ignored: readonly string[]
   readonly changeCount: number
   readonly ignoredCount: number
+  /** The commits only the worktree names, which go with it: each an id and its first line, at most twenty. Absent when there are none. */
+  readonly commits?: readonly string[]
+  /** How many those are, when `commits` does not name them all. */
+  readonly commitCount?: number
+  /** Why those could not be looked for, as the end of "because …". */
+  readonly commitsUnread?: string
+  /** Those in the repositories of its submodules that no branch has which was fetched, the first twenty by id, submodule and first line. */
+  readonly submoduleCommits?: { readonly named: readonly string[]; readonly count: number }
+  /** An initialized submodule or another repository was found inside, when discarding a kept worktree looked for one. */
+  readonly holdsRepository?: boolean
   readonly stateId: string
+  /** Why this checkout cannot be removed, even after confirming its files. */
+  readonly removalBlocked?: string
+  /** Files Git calls clean though it does not have all that is in them. The removal needs its `id` back. */
+  readonly partlyInGit?: PartlyInGit
 }
 
 /** What a new worktree checks out: a fresh branch, an existing one, or a commit. */
@@ -652,14 +682,28 @@ export interface Worktree {
   readonly head: string | null
   readonly isMain: boolean
   readonly managed: boolean
+  /** The conversation it was made for, archived or not. Absent when none is recorded. */
+  readonly chat?: WorktreeChat
 }
 
 /** Storage reads never start an agent. Counts are logical bytes on disk. */
 export interface StorageUsage {
-  readonly database: { readonly bytes: number; readonly computing: boolean; readonly error?: string }
-  readonly snapshots: { readonly count: number; readonly bytes: number; readonly computing: boolean; readonly error?: string }
+  readonly database: { readonly bytes: number; readonly error?: string }
+  /** The daily copies of the database, newest first. */
+  readonly snapshots: { readonly count: number; readonly bytes: number; readonly files: readonly { readonly name: string; readonly bytes: number }[]; readonly error?: string }
   readonly cachedPreviews: { readonly count: number; readonly bytes: number }
-  readonly worktrees: { readonly count: number; readonly bytes: number; readonly kept: number; readonly computing: boolean; readonly error?: string }
+  readonly worktrees: {
+    readonly count: number
+    readonly kept: number
+    /** What the measured ones take together. `unmeasured` says how many are missing from it. */
+    readonly bytes: number
+    readonly unmeasured: number
+    /** The missing ones are being measured; each one is told with `storage/usageChanged`. */
+    readonly computing: boolean
+    /** Each kept worktree whose size is known. */
+    readonly sizes: readonly { readonly path: string; readonly bytes: number }[]
+    readonly error?: string
+  }
 }
 export interface StorageConversation { readonly runtime: RuntimeId; readonly sessionId: SessionId }
 export interface StorageCandidate extends StorageConversation {
@@ -671,14 +715,23 @@ export interface StorageCandidate extends StorageConversation {
 }
 export interface StorageCleanupPreview {
   readonly candidates: readonly StorageCandidate[]
+  /** Those that cannot be offered, each with the reason in a sentence. A desk from before 0.8.0 names none. */
+  readonly kept?: readonly (StorageConversation & { readonly title: string | null; readonly path: string; readonly reason: string })[]
   readonly cleanBytes: number
   readonly inventoryToken: string
 }
+/** A conversation that keeps a kept worktree in use. */
+export interface KeptWorktreeUser {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly title: string | null
+  readonly archived: boolean
+  readonly runs?: RunsUnseen
+}
+/** A kept worktree, by a conversation it was kept for. One that several used is there for each. */
 export interface StorageKeptWorktree extends StorageConversation {
   readonly title: string | null
   readonly path: string
-  readonly changes?: WorktreeChanges
-  readonly reason?: string
 }
 export interface StorageCleanupResult {
   readonly removed: number
@@ -690,6 +743,9 @@ export interface StorageCleanupParams {
   readonly olderThanDays: 30 | 60 | 90
   readonly exclude: readonly StorageConversation[]
 }
+
+/** What a conversation nobody sees does: it works, it waits for the person's answer, or it has a message that goes out at `at`. */
+export interface RunsUnseen { readonly kind: 'working' | 'waits' | 'later'; readonly at?: number }
 
 /** What removing a worktree would lose. */
 export interface WorktreeChanges {
@@ -710,6 +766,58 @@ export interface WorktreeChanges {
    */
   readonly ignored: readonly string[]
   readonly ignoredCount: number
+  /**
+   * For the questions before a removal: which of `ignored` are packages or build output, where the host found nothing of
+   * the person's own. It does not see everything: of `node_modules` it reads the top only. Absent when it could not
+   * tell, and then nothing may be said to be made again.
+   */
+  readonly rebuildable?: readonly string[]
+  /** How many of all `ignoredCount` those are. */
+  readonly rebuildableCount?: number
+  /** With `rebuildable`: files of the person's own it found inside folders of `ignored`, capped as that is. */
+  readonly ownInside?: readonly string[]
+  readonly ownInsideCount?: number
+  /** For the questions before a removal: the commits that go with the folder, because no branch, tag or remote has them. Each is its short id and first line, at most twenty. */
+  readonly commits?: readonly string[]
+  /** How many those are, when `commits` does not name them all. */
+  readonly commitCount?: number
+  /** Why it cannot be told whether such commits go, as the end of "because …". */
+  readonly commitsUnread?: string
+  /** Those in the repositories of its submodules that no branch has which was fetched, the first twenty by id, submodule and first line. */
+  readonly submoduleCommits?: { readonly named: readonly string[]; readonly count: number }
+  /** For the questions before a removal: files Git calls clean though it does not have all that is in them. */
+  readonly partlyInGit?: PartlyInGit
+}
+
+/**
+ * Files Git has, but not all that is in them: a checkout would write them
+ * another way (a filter that keeps a notebook's results out of the commits, a
+ * rule for line ends). They cannot be committed or stashed, so a removal names
+ * them and takes a yes of its own.
+ */
+export interface PartlyInGit {
+  readonly files: readonly string[]
+  /** Stands for these files as they are now. Sent back, it is the person's yes to losing that part of them, and of no other. */
+  readonly id: string
+}
+
+/** The commit that a worktree on no branch is at. */
+export interface WorktreeCommit {
+  /** Its first ten letters. */
+  readonly id: string
+  /** The branch of the project that has it too, or the tag. Absent when none has. */
+  readonly on?: string
+  readonly tag?: true
+}
+
+export interface SessionWorktreePreview {
+  /** Present when it is on no branch. It cannot be discarded while nothing else has this commit. */
+  readonly commit?: WorktreeCommit
+  readonly changes: WorktreeChanges
+  readonly stamp: string
+  readonly holdsRepository: boolean
+  /** Its folder is gone already. To discard it only takes it off the list. */
+  readonly gone?: true
 }
 
 /**
@@ -726,11 +834,16 @@ export interface WorktreeMergeState {
   readonly base: string | null
   /** The worktree's own branch; null when it is detached. */
   readonly branch: string | null
+  /** The commit `branch` is at, and `base`'s: what all of this was read for (`WorktreeMergeSeen`). Null without one. */
+  readonly tip: string | null
+  readonly baseTip: string | null
   /** Commits on the worktree's branch that `base` does not have. */
   readonly ahead: number
+  /** What the newest of those say in their first line, five at most. An agent can have written them. Absent with none. */
+  readonly commits?: readonly string[]
   /** Commits on `base` that the worktree's branch does not have. */
   readonly behind: number
-  /** Files git would report as changed or new in the worktree, conflicted ones included. */
+  /** Files git would report as changed or new in the worktree, conflicted ones included, a renamed one under both its names. */
   readonly uncommitted: readonly string[]
   /** A merge is underway in the worktree — `base` brought in — and a commit concludes it. */
   readonly merging: boolean
@@ -740,6 +853,36 @@ export interface WorktreeMergeState {
   readonly mergeAttempt?: string | null
   /** The files that merge left in conflict; empty once they are all resolved. */
   readonly conflicts: readonly string[]
+  /** What Git would say of the merge underway, for the commit that concludes it. Absent with none. */
+  readonly mergeMessage?: string
+  /**
+   * What the person's own `git commit` would do here and the desk's commit does not: run the project's commit
+   * hooks, sign. The desk runs nothing an agent could have written. Absent when that makes no difference.
+   */
+  readonly leavesOut?: readonly ('hooks' | 'signature')[]
+  /**
+   * The project's own Git hooks this work changes, where the project keeps them among its files: Git would run them,
+   * as they are in this work, at the merge. The merge is refused until a person merges it themselves. Absent with none.
+   */
+  readonly changesHooks?: readonly string[]
+  /**
+   * Where the worktree's project was, when it is not there any more: moved, deleted, on a disk that is away.
+   * Git can say nothing here then, so every other field is empty and nothing can be merged; the worktree's files are as they were.
+   */
+  readonly projectGone?: string
+}
+
+/**
+ * What a merge-back notice was read for, sent with its press. Work that came from anywhere else since was shown to
+ * nobody, so a worktree that is not at this any more is neither committed nor merged.
+ */
+export interface WorktreeMergeSeen {
+  readonly branch: string
+  readonly tip: string
+  /** The merge underway that the commit would conclude; null with none. */
+  readonly mergeHead: string | null
+  /** Sent when the notice counted commits against `base`. */
+  readonly baseTip?: string
 }
 
 /**
@@ -784,6 +927,8 @@ export type WorktreeMergeBack =
       /** False when `base` is not the branch `root` has checked out, so pushing it from there is not offered. */
       readonly pushable?: boolean
       readonly summary: string
+      /** As in `LandedMerge`. */
+      readonly note?: string
     }
   | { readonly kind: 'conflicts'; readonly base: string; readonly conflicts: readonly string[]; readonly summary: string }
 
@@ -833,6 +978,8 @@ export interface WorkspaceEntry {
   readonly folderIdentity?: string
   /** A historical folder whose directory identity is unknown needs an explicit open before project actions. */
   readonly requiresOpen?: true
+  /** The person added it as a project, with Open Folder. Opening a chat or starting a Team saves its folder too, without this. */
+  readonly added?: true
 }
 
 /**
@@ -843,12 +990,15 @@ export interface WorkspaceEntry {
  * Mac account). Neither is a Git answer, and neither is said as one. `message`
  * is the sentence to show; `found` is a folder that is plausibly the same one
  * now: the folder the desk recorded, moved to another known place, or a folder
- * at the same place under the current home. `unknown` is a disk that did not
- * answer in time, which says nothing.
+ * at the same place under the current home. `changed` is a folder that is there
+ * and is not the one that was opened (another disk, a copy put in its place):
+ * nothing acts in it until the person opens it again, and `found` is what to
+ * open. `unknown` is a disk that did not answer in time, which says nothing.
  */
 export type FolderWhereabouts =
   | { readonly path: string; readonly state: 'present' | 'unknown' }
   | { readonly path: string; readonly state: 'missing' | 'unreachable'; readonly message: string; readonly found: string | null }
+  | { readonly path: string; readonly state: 'changed'; readonly message: string; readonly found: string }
 
 /**
  * One agent the host knows how to register without the user writing JSON.
@@ -1002,6 +1152,8 @@ export interface HarnessDeskPhone {
 export interface HarnessDeskAccountStatus {
   readonly status: 'signedOut' | 'pending' | 'signedIn'
   readonly account?: { readonly id?: string; readonly nickname?: string | null; readonly name: string | null; readonly email: string | null; readonly pictureUrl: string | null; readonly pictureDataUrl?: string }
+  /** On signed-in status. Changes across sign-ins and host restarts. Older hosts omit it. */
+  readonly signInGeneration?: string
   readonly desk: { readonly name: string; readonly reachable: boolean }
   /** `openFailed`: the desk could not open the page in a browser, so the page has to be opened another way (its link, on another device). */
   readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number; readonly openFailed?: boolean }
@@ -1090,10 +1242,25 @@ export interface BriefRunSummary {
   readonly startedAt: number
 }
 
+/** One open request of a task's turn, as whoever reads the task is told of it. Answering it stays the person's. */
+export interface BriefRequest {
+  /** The desk's own name for this one asking: handed back in `seen`, so that a wait does not end on it again. */
+  readonly id: string
+  readonly kind: ApprovalType
+  /**
+   * Only what the desk can vouch for, cut short: the program name of a single command, the paths of the files and how
+   * many are not shown, the name of a tool server and its tool, or a question the agent asks itself with its choices.
+   * Absent when the kind is all that is told. The person reads the details in the app.
+   */
+  readonly text?: string
+}
+
 export interface BriefResult extends BriefRun {
   readonly findings: readonly import('./findings.js').PlayFinding[]
   /** Null only for an observation of a turn still in progress. */
   readonly outcome: 'finished' | 'blocked' | 'asked' | 'failed' | 'timedOut' | 'stopped' | null
+  /** What the turn is asking the person for while it has not ended. Absent when it asks for nothing. */
+  readonly requests?: readonly BriefRequest[]
   readonly lastMessage: string | null
   readonly filesChanged: readonly string[]
   readonly servers: readonly NonNullable<BackgroundTask['server']>[]
@@ -1110,6 +1277,19 @@ export interface PhoneCaller {
   readonly phone?: string
 }
 
+/**
+ * What a Stop that did not come from the window answers. With neither `nothingStopped` nor `stillWorks`, what worked was
+ * stopped and nothing goes on.
+ */
+export interface ChatStopResult {
+  /** Replies wait in the queue. */
+  readonly queued?: boolean
+  /** There was nothing for this Stop to end: whoever asked must not say that it stopped something. */
+  readonly nothingStopped?: true
+  /** What still works and why, as sentences to show: a background command, a sub-agent its agent cannot stop or that has not stopped yet. */
+  readonly stillWorks?: string
+}
+
 export interface HostMethods {
   'brief/start': {
     params: { readonly brief: string; readonly cwd?: string; readonly seat?: FlowSeat; readonly mode?: BriefMode
@@ -1117,16 +1297,21 @@ export interface HostMethods {
     result: BriefRun
   }
   'brief/list': { params: { readonly project?: string; readonly active?: boolean }; result: readonly BriefRunSummary[] }
-  'brief/stop': { params: { readonly run: string }; result: BriefResult }
+  /** `nothingStopped` when the brief's turn was over and no sub-agent of its own was left to stop. */
+  'brief/stop': { params: { readonly run: string }; result: BriefResult & { readonly nothingStopped?: true } }
   /** What changed in the brief's folder since it began, cut to a size a program can read. */
   'brief/changes': { params: { readonly run: string }; result: ClientRunChanges }
-  'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number }; result: BriefResult }
+  /**
+   * With `wait`, a request named in `seen` does not end the wait: it ends for one that is not, or when the turn
+   * ends. The desk keeps nothing about who was told what, so one caller's `seen` hides nothing from another.
+   */
+  'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number; readonly seen?: readonly string[] }; result: BriefResult }
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/recoverStorage': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/openSignIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/cancel': { params: Record<string, never>; result: HarnessDeskAccountStatus }
-  'account/delete': { params: Record<string, never>; result: HarnessDeskAccountStatus }
+  'account/delete': { params: { readonly accountId?: string; readonly signInGeneration: string }; result: HarnessDeskAccountStatus }
   'account/signOut': { params: { readonly localOnly?: boolean }; result: HarnessDeskAccountStatus }
   'account/unlinkPhone': { params: { readonly deviceId: string }; result: HarnessDeskAccountStatus }
   'account/updateProfile': { params: { readonly nickname: string | null }; result: HarnessDeskAccountStatus }
@@ -1218,8 +1403,9 @@ export interface HostMethods {
   }
   /**
    * Start with the desk's ordinary runtime and settings; a project is a displayed, admitted name. `permissions` sets
-   * one or more of the permission controls the snapshot's `startDefaults.permissions` lists (option id to a listed
-   * choice's value), for a start on the default agent only. A high-risk choice is never accepted from a phone.
+   * one or more of the permission controls `startDefaults.permissions` lists for the agent (option id to a listed
+   * choice's value): the snapshot's for the default one, `workspace/agent/models`' for another. A high-risk choice is
+   * never accepted from a phone, and from a browser none wider than the session would open on.
    */
   /**
    * `flow: 'plan'` and no `key`: an isolated Goal the person plans at the desk, as before. Any other `flow` is a saved
@@ -1242,10 +1428,11 @@ export interface HostMethods {
   'workspace/team/receipt': { params: { readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneStartReceipt }
   /**
    * A Team's latest Flow run as a phone reads it (`id` is the Team's): what it needs, its steps, and its checks and
-   * reviews with the commit each was made of. Every state is derived by the host from what it recorded. Read tier.
+   * reviews with the commit each was made of. Every state is derived by the host from what it recorded, and what may be
+   * done to it is said for the paired device the link names. Read tier.
    * A paired browser is answered with less, cut by name: `BrowserTeamRun`.
    */
-  'workspace/team/run/read': { params: { readonly id: string }; result: import('./phone.js').PhoneTeamRun }
+  'workspace/team/run/read': { params: { readonly id: string } & PhoneCaller; result: import('./phone.js').PhoneTeamRun }
   /** The writing seat's change against where it began, in the shape `workspace/session/changes` answers. Read tier. */
   'workspace/team/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
   /**
@@ -1259,6 +1446,13 @@ export interface HostMethods {
    * browser always sends one, since its link can drop with the answer on the way.
    */
   'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly worktree?: boolean; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>>; readonly key?: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
+  /**
+   * What one agent of the snapshot's `agents` offers, asked when the person picks it: its models, and what a start on
+   * it begins with, in `project` or with none. Run tier: the agent is started for it, as the window starts one that is
+   * picked, once at a time, and never one that waits for a sign-in. While that takes longer than a moment the answer
+   * is `loading`; the same ask again joins the read under way. No snapshot asks this.
+   */
+  'workspace/agent/models': { params: { readonly agent: string; readonly project?: string }; result: import('./phone.js').PhoneAgentModels }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   /** Forks a listed conversation and sends its first reply, once per paired device and key. */
   'workspace/session/continueInCopy': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[]; readonly key: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
@@ -1271,24 +1465,39 @@ export interface HostMethods {
    * switched conversation refuse it as they do on the desk. Answers `{}`; the new value arrives with the next thread read.
    */
   'workspace/session/option': { params: { readonly id: string; readonly optionId: string; readonly value: string }; result: Record<string, never> }
+  /**
+   * Changes a session's model, its effort, or both, to what its thread's `model` lists. Run tier; at least one of the
+   * two is given. It holds from the next message, through the desk's own `session/options/set`, and both take or
+   * neither does. A change of model never lets the agent do more without asking: what it loosened is put back, and
+   * where that cannot be done the call is refused and the earlier model stands. The same pick again is a yes.
+   */
+  'workspace/session/model': { params: { readonly id: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra' } & PhoneCaller; result: Record<string, never> }
   'workspace/session/rename': { params: { readonly id: string; readonly title: string }; result: HostMethods['session/setTitle']['result'] }
   'workspace/session/archive': { params: { readonly id: string; readonly archived: boolean }; result: HostMethods['session/archive']['result'] }
   'workspace/session/pin': { params: { readonly id: string; readonly pinned: boolean }; result: null }
   'workspace/session/delete': { params: { readonly id: string }; result: HostMethods['session/delete']['result'] }
-  'workspace/stop': { params: { readonly id: string }; result: { readonly queued?: boolean } }
+  /**
+   * Stops the turn that runs in a session, or the sub-agents still at work after it. `turn` is the one its thread named
+   * (`PhoneWorkThread.turn` or `helpersOf`): when that turn is over by the time the desk would stop it, nothing is
+   * stopped or held and the answer is `ended`, unless its own sub-agents still work and nothing newer has begun: then
+   * they are stopped.
+   */
+  'workspace/stop': { params: { readonly id: string; readonly turn?: string }; result: ChatStopResult & { readonly ended?: true } }
   /**
    * The replies waiting in a session's queue, the ones its thread lists in `queue`: `continue` releases a held queue
    * (the head goes once nothing runs), `discard` with `reply` takes that one back, and without it throws all of them
    * away. Run tier, as a reply is; `capabilities.queue` says a desk takes it. Answers `{}`; the queue as it now stands
-   * arrives with the next thread read.
+   * arrives with the next thread read. `rev` is the one the reply was listed with: when the reply was changed since,
+   * the answer is `replyChanged` and it is neither sent nor removed.
    */
-  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string } & PhoneCaller; result: Record<string, never> | import('./phone.js').PhoneActProblem }
+  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string; readonly rev?: string } & PhoneCaller; result: Record<string, never> | import('./phone.js').PhoneActProblem }
   /**
    * A phone's later actions on what it is already shown (docs/phone-actions.md). `steer` adds the person's words to
-   * the turn that is running, once per key, and never starts or stops one. `unread` is the opposite of `opened`.
+   * the turn that is running, once per key, and never starts or stops one; with `turn` only to the one the thread
+   * named, refused as `notRunning` when that one is over. `unread` is the opposite of `opened`.
    * `tasks` lists a session's background tasks by name, and `task/stop` stops the one that was listed.
    */
-  'workspace/session/steer': { params: { readonly id: string; readonly text: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneSteerResult }
+  'workspace/session/steer': { params: { readonly id: string; readonly text: string; readonly key: string; readonly turn?: string } & PhoneCaller; result: import('./phone.js').PhoneSteerResult }
   'workspace/session/unread': { params: { readonly id: string }; result: null }
   'workspace/session/tasks': { params: { readonly id: string }; result: import('./phone.js').PhoneTasksResult }
   'workspace/session/task/stop': { params: { readonly id: string; readonly task: string; readonly token: string }; result: import('./phone.js').PhoneTaskStopResult }
@@ -1317,12 +1526,15 @@ export interface HostMethods {
   }
   /**
    * A phone's answer to one waiting approval. A deny may carry `reason`, which the desk sends after the refusal as the
-   * person's next message (`declinedWithReason`); `capabilities.denyWithReason` says a desk takes one. `unsentReason`
+   * person's next message (`declinedWithReason`); `capabilities.denyWithReason` says a desk takes one, and
+   * `cancelWithReason` that it takes one where the request can only be turned down by cancelling the turn. `unsentReason`
    * means the refusal went but the reason did not, so the phone keeps the words for the person to send (#2702).
+   * `expired` means the agent had stopped waiting: it was told nothing, so the request was neither allowed nor
+   * declined. A reason that came with that answer went nowhere either, and `unsentReason` is there beside it.
    */
   'workspace/approval/decide': {
     params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string; readonly reason?: string } & PhoneCaller
-    result: { readonly unsentReason?: true }
+    result: { readonly unsentReason?: true; readonly expired?: true }
   }
   /**
    * Wraps one Team a Lead started, once the person has accepted its result and every card is finished or dropped.
@@ -1358,10 +1570,11 @@ export interface HostMethods {
   'lead/chat/takeOver': { params: { id: string }; result: LeadChatControlList }
   'lead/chat/handBack': { params: { id: string }; result: LeadChatControlList }
 
-  'lead/chat/stop': { params: { readonly id: string; readonly effectId?: string }; result: { readonly queued?: boolean } }
+  'lead/chat/stop': { params: { readonly id: string; readonly effectId?: string }; result: ChatStopResult }
   'lead/wakes/read': { params: Record<string, never>; result: LeadWakeLog }
   'lead/thread/read': { params: Record<string, never>; result: LeadWindowProjection }
   'lead/thread/send': { params: LeadThreadSend; result: LeadSendReceipt }
+  'lead/thread/waiting': { params: LeadWaitingChange; result: LeadWindowProjection }
   'lead/card/decide': { params: LeadCardDecision; result: LeadWindowProjection }
   'lead/approval/revoke': { params: { readonly id: string; readonly contractDigest: string }; result: LeadWindowProjection }
   'lead/action/perform': { params: LeadActionInput; result: LeadWindowProjection }
@@ -1410,7 +1623,7 @@ export interface HostMethods {
   /** The agents on this desk as another program may see them: never an account's address. */
   'client/agents': { params: Record<string, never>; result: readonly ClientAgent[] }
   /** One agent, with the options new work starts with and which of them an assistant may change. */
-  'client/agent': { params: { readonly runtime: RuntimeId }; result: ClientAgentDetail }
+  'client/agent': { params: { readonly runtime: RuntimeId; readonly cwd?: string }; result: ClientAgentDetail }
   /** What new work starts with. Refused whole when any part of it is the person's to choose. */
   'client/agent/set': { params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }; result: ClientAgentDetail }
   'client/agent/signIn': { params: { readonly runtime: RuntimeId }; result: { readonly opened: true } }
@@ -1722,7 +1935,13 @@ export interface HostMethods {
    * arrive through `catalog/changed`, not in this result.
    */
   'runtime/refreshCatalog': {
-    params: { readonly runtime: RuntimeId }
+    params: {
+      readonly runtime: RuntimeId
+      /** Nobody pressed anything, as when a window comes back: only an agent in use is asked, and none is started. */
+      readonly background?: boolean
+      /** The person's answer to `anyway` in an earlier result: restart it though something runs in the background. */
+      readonly anyway?: boolean
+    }
     result: {
       readonly checkedAt: number
       readonly installation: InstallationCheck | null
@@ -1736,6 +1955,8 @@ export interface HostMethods {
       readonly refreshed: boolean
       /** Why it did not, when it did not. A sentence to show a person. */
       readonly reason?: string
+      /** Only background work stood in the way: ask the person, and send `anyway` if they say so. */
+      readonly anyway?: true
     }
   }
   /**
@@ -1760,6 +1981,12 @@ export interface HostMethods {
        * display of what a session started with no picks would begin with.
        */
       readonly fresh?: boolean
+      /**
+       * Read for a conversation the person is starting now. An agent that
+       * last said it needs a sign-in is asked again: they may have signed in
+       * somewhere else since.
+       */
+      readonly starting?: boolean
     }
     result: readonly ConfigOption[]
   }
@@ -1973,11 +2200,12 @@ export interface HostMethods {
    */
   'runtime/apiKey/store': {
     params: { readonly runtime: RuntimeId; readonly methodId: string; readonly value: string }
-    result: { readonly applied: SecretReload }
+    /** `waits` comes with `busy`: what the change waits for and when it holds, as a sentence. */
+    result: { readonly applied: SecretReload; readonly waits?: string }
   }
   'runtime/apiKey/clear': {
     params: { readonly runtime: RuntimeId; readonly methodId: string }
-    result: { readonly applied: SecretReload }
+    result: { readonly applied: SecretReload; readonly waits?: string }
   }
 
   /**
@@ -2078,7 +2306,10 @@ export interface HostMethods {
   'history/status': { params: { readonly runtime: RuntimeId }; result: HistoryImportState | null }
   'history/removeImported': { params: { readonly runtime: RuntimeId }; result: { readonly removed: number } }
   'storage/usage': { params: Record<string, never>; result: StorageUsage }
+  /** Every kept worktree `storage/usage` counts, also of a conversation that is gone or of an agent that is not on the desk now. */
   'storage/kept': { params: Record<string, never>; result: readonly StorageKeptWorktree[] }
+  /** How many folders of worktrees that are gone still have files to delete. */
+  'storage/deletionsWaiting': { params: Record<string, never>; result: number }
   'storage/cleanupPreview': { params: StorageCleanupParams; result: StorageCleanupPreview }
   'storage/cleanup': { params: StorageCleanupParams & { readonly includeDirty: boolean; readonly inventoryToken: string }; result: StorageCleanupResult }
   'history/clearCached': { params: Record<string, never>; result: { readonly count: number; readonly bytes: number } }
@@ -2089,7 +2320,7 @@ export interface HostMethods {
   }
   /** The desk's sidebar metadata, without starting or consulting an agent. */
   'session/index': {
-    params: { readonly cursor?: string; readonly pageSize?: number; readonly archived?: 'exclude' | 'only'; readonly runtimes?: readonly RuntimeId[] }
+    params: { readonly cursor?: string; readonly pageSize?: number; readonly archived?: 'exclude' | 'only'; readonly runtimes?: readonly RuntimeId[]; readonly includeTeamSeats?: boolean }
     result: Page<SessionSummary>
   }
   /**
@@ -2112,17 +2343,28 @@ export interface HostMethods {
    * Content search across every agent's stored transcripts at once — the
    * host's record of what it watched, not any runtime's own history search.
    * A session never opened in HarnessDesk has no transcript here and cannot
-   * match; `session/search` on a runtime that searches its own history is the
-   * complement, and the palette runs both.
+   * match, which is what the palette wants: a chat only its agent keeps is
+   * found in Imported. `session/search` asks one runtime for those as well, and
+   * only older windows still call it.
    */
   'transcripts/search': {
     params: { readonly query: string; readonly includeTools?: boolean }
     result: readonly TranscriptHit[]
   }
-  /** The same search, with a flag when the deadline or result limit leaves more to look through. */
+  /**
+   * The same search, with a flag when the deadline or result limit leaves more to look through, and the
+   * conversations whose name matches, however far down `session/index` they are. `named` lists what that
+   * index would — nothing archived or removed, nor in a Team unless asked — an exact name first. A host
+   * without it sends none.
+   */
   'transcripts/searchPage': {
-    params: HostMethods['transcripts/search']['params']
-    result: { readonly hits: readonly TranscriptHit[]; readonly complete: boolean }
+    params: HostMethods['transcripts/search']['params'] & {
+      /** Match names alone and read no text, as the sidebar's filter does. */
+      readonly namesOnly?: boolean
+      /** Name a Team's conversations too, each with its `teamId`. An older host leaves them out. */
+      readonly includeTeamSeats?: boolean
+    }
+    result: { readonly hits: readonly TranscriptHit[]; readonly named?: readonly SessionSummary[]; readonly complete: boolean }
   }
   /** The backup file, assembled host-side. See `BackupFile` for what is in it. */
   'backup/export': {
@@ -2137,6 +2379,11 @@ export interface HostMethods {
   'backup/import': {
     params: { readonly backup: unknown }
     result: BackupReport
+  }
+  /** One ordered piece of a large backup. Only the last piece returns a restore report. */
+  'backup/importChunk': {
+    params: { readonly upload: string; readonly offset: number; readonly length: number; readonly text: string }
+    result: BackupReport | null
   }
   'session/loadout': {
     params: { readonly session: string; readonly runtime?: RuntimeId }
@@ -2177,7 +2424,8 @@ export interface HostMethods {
   /**
    * A conversation's messages. Reading takes nothing out of the archive. With
    * `reopen`, a person went back to it: an archived one is listed again, with
-   * the worktree its archive removed. `keptArchived` says it is still archived.
+   * the worktree its archive removed. `keptArchived` says it is still archived,
+   * as one is whose worktree cannot come back; `worktreeWarning` then says why.
    */
   'session/read': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly reopen?: true }
@@ -2185,17 +2433,28 @@ export interface HostMethods {
   }
   /** With no cwd, the host creates a fresh directory inside its configured chats folder. */
   'session/create': {
-    params: { readonly mode?: 'test'; readonly commit?: string; readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string }; readonly expectedFolder?: WorkspaceFolderBinding }
+    params: { readonly mode?: 'test'; readonly commit?: string; readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string }; readonly expectedFolder?: WorkspaceFolderBinding; readonly start?: FirstMessageId }
     result: Session
   }
-  /** Unsent first messages waiting for the person on the desk. */
+  /** Unsent first messages waiting for the person on the desk: none that is on its way for the first time. */
   'session/startRecovery/list': { params: Record<string, never>; result: readonly import('./failed-start.js').FailedStart[] }
+  /**
+   * Send was pressed in a new chat. From here the desk keeps the message, and counts it as work, for as long as the
+   * asking window is connected or until it is handed over, saved or removed. It is shown to nobody meanwhile. The
+   * requests made for it name it (`FirstMessageId`), and the desk notes what each of them made before it answers.
+   */
+  'session/startRecovery/begin': { params: import('./failed-start.js').FailedStart; result: null }
+  /** The message did not start: it waits for the person, in every window. */
   'session/startRecovery/save': { params: import('./failed-start.js').FailedStart; result: null }
   'session/startRecovery/send': {
     params: { readonly id: string; readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: import('./failed-start.js').FailedStartDelivery
   }
   'session/startRecovery/remove': { params: { readonly id: string }; result: null }
+  /** Asked before a window makes anything for a saved message, which is that window's while it is connected. */
+  'session/startRecovery/claim': { params: { readonly id: string }; result: import('./failed-start.js').FailedStartClaim }
+  /** Takes away what a stopped start made, and nothing that anybody else has used since: checked and removed in one go. */
+  'session/startRecovery/takeBack': { params: import('./failed-start.js').StartMade; result: import('./failed-start.js').StartTakenBack }
   /**
    * `reading` says the conversation is opened to be read and nothing is asked
    * of its agent yet: a handle opened only for that is let go soon (`Host`'s
@@ -2226,8 +2485,22 @@ export interface HostMethods {
   'session/pins': { params: Record<string, never>; result: readonly string[] }
   'session/pin': { params: { readonly runtime: RuntimeId; readonly sessionId: string; readonly pinned: boolean }; result: null }
   'session/archive': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly archived: boolean }
-    result: { readonly warning?: string } | null
+    /** `stop`: end what still runs for it, then do with its worktree what Archive does. It never archives: one that is out of the archive by then is only stopped. */
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly archived: boolean; readonly stop?: boolean }
+    /**
+     * Sentences for the notice. `warning`: why its worktree stays, or why it is not back. `went`: what went with its worktree. `running`: what
+     * goes on unseen, which Stop ends, and `runs` what kind of thing that is. `aside`: where its folder stands, when it
+     * could not be put back.
+     */
+    result: { readonly warning?: string; readonly went?: string; readonly running?: string; readonly runs?: RunsUnseen; readonly aside?: string } | null
+  }
+  /**
+   * Archived conversations that still work, or whose background tasks or terminals still run something. Nothing else on
+   * screen shows them. `title` is what the list calls it. `detail`: what there is to say of one besides its kind.
+   */
+  'session/archivedRunning': {
+    params: Record<string, never>
+    result: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly running: string; readonly runs: RunsUnseen; readonly detail?: string }[]
   }
   /** Remove the desk's copy, or Undo during the body retention window. */
   'session/remove': {
@@ -2236,15 +2509,71 @@ export interface HostMethods {
   }
   'session/worktreePreview': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
-    result: { readonly changes: WorktreeChanges; readonly stamp: string }
+    result: SessionWorktreePreview
+  }
+  'session/keptWorktreeReview': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: {
+      readonly modified: boolean
+      /** What only this folder has, by name: at most twenty of `ownCount`. */
+      readonly own: readonly string[]
+      readonly ownCount: number
+      /** Why it cannot be told what the folder holds. */
+      readonly unread?: string
+      /** `unread`, because another disk is mounted in the folder. */
+      readonly otherDisk?: true
+      /** Where the folder stands instead, when it could not be put back at its own path. */
+      readonly aside?: string
+      /** Its folder is not there. `own` names what only Git's record of it has (commits, staged files, both also of a submodule); without any, its stamp takes it off the list. */
+      readonly gone?: true
+      readonly holdsRepository: boolean
+      readonly detached: boolean
+      /** With `detached`. */
+      readonly commit?: WorktreeCommit
+      /**
+       * The conversations that keep it in use, by the name the list has for them. One on the lists can be opened; what
+       * an `archived` one still runs can be stopped. `runs` is absent while one is only open on it.
+       */
+      readonly usedBy: readonly KeptWorktreeUser[]
+      /** Nothing uses it but terminals that wait at their prompt. `goes`: closing them takes the folder away too, as Archive would. */
+      readonly terminal?: { readonly goes: boolean }
+      /** Present only when the folder is eligible for batch discard. It says what was seen, and holds until that has changed on the disk. */
+      readonly stamp: string | null
+    }
+  }
+  /** The kept worktrees that are in use right now, by the rule of the review. It reads no folder and waits for nothing. */
+  'session/keptWorktreesInUse': {
+    params: Record<string, never>
+    result: readonly { readonly path: string; readonly usedBy: readonly KeptWorktreeUser[] }[]
+  }
+  /** The conversations' worktrees whose folder could not be put back at `path`, and where each stands. */
+  'session/worktreesAside': {
+    params: Record<string, never>
+    result: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly path: string; readonly folder: string }[]
+  }
+  /** Shows a conversation's worktree in the file browser, wherever its folder stands. */
+  'session/revealWorktree': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: null
+  }
+  /** Discards one the batch may take, or takes one whose folder is gone off the list. One that is off it already is answered as done. */
+  'session/discardIgnoredWorktree': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
+    result: null
+  }
+  /** Read the outcome after the connection dropped during a discard. */
+  'session/discardWorktreeStatus': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly path: string }
+    result: 'removed' | 'kept' | 'unknown'
   }
   /**
    * Puts back a conversation's own worktree that was removed while the
    * conversation stayed — History › Worktrees › Remove, or a merged
    * worktree's Remove — from the branch git kept, at the same path. Only on
    * the person's word: reading or reopening such a conversation does not
-   * recreate it. Refused, in words, when the worktree is still there or its
-   * branch is gone, and while the conversation is working.
+   * recreate it. Refused, in words, when the worktree is still there, when its
+   * branch is gone or the main checkout has it, as after Bring it back, and
+   * while the conversation is working.
    */
   'session/restoreWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
@@ -2252,7 +2581,7 @@ export interface HostMethods {
   }
   'session/discardWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
-    result: { readonly discarded: boolean; readonly preview?: { readonly changes: WorktreeChanges; readonly stamp: string } }
+    result: { readonly discarded: boolean; readonly preview?: SessionWorktreePreview }
   }
   'session/delete': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
@@ -2307,10 +2636,20 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turns: number }
     result: null
   }
-  /** Commit evidence and, on hosts that keep it, whether the desk undid this turn's edits. */
+  /**
+   * Where the turn's edits are committed and, on hosts that keep it, whether the desk undid them. `sha` is the
+   * commit that proves it, null while none of them is in one. `commits`, oldest first, is there whenever their files
+   * are the ones to list (`git/commit` answers those); without it only a merge proves the edits, or the host is older,
+   * and the turn's own edits are. `uncommitted` names the edited files the turn left uncommitted, or partly.
+   */
   'session/turnCommit': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turnId: string }
-    result: { readonly sha: string | null; readonly reverted?: boolean }
+    result: {
+      readonly sha: string | null
+      readonly commits?: readonly string[]
+      readonly uncommitted?: readonly string[]
+      readonly reverted?: boolean
+    }
   }
   /**
    * Puts back the files one turn changed — that turn's diff reversed, nothing
@@ -2379,10 +2718,17 @@ export interface HostMethods {
        * `AgentSession.steer`. A window never sets it.
        */
       readonly relayed?: boolean
+      /** The turn the words are for. Refused as `notRunning` when it is over, and never added to another. */
+      readonly turn?: string
     }
     result: null
   }
-  'turn/interrupt': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
+  /**
+   * Stops the turn that runs, or the sub-agents still at work after it (`isStoppable`). `turn` is the one the person
+   * saw: when it is over by the time the agent would be told, nothing is stopped or held, whatever runs now, and the
+   * answer is `ended`, unless its own sub-agents still work and nothing newer has begun: then they are stopped.
+   */
+  'turn/interrupt': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turn?: string }; result: null | { readonly ended: true } }
 
   /**
    * Holds a message until the running turn ends, then sends it.
@@ -2412,12 +2758,16 @@ export interface HostMethods {
       readonly input: readonly UserContent[]
       readonly sendAt?: number
       readonly afterDeny?: true
+      readonly start?: FirstMessageId
     }
     result: { readonly queuedId: string | null; readonly sent: boolean }
   }
-  /** Drops one waiting message. An id that has already gone is not an error. */
+  /**
+   * Drops one waiting message. An id that has already gone is not an error. With `rev`, only the message as it was
+   * shown: one that was changed since is refused as `replyChanged`, and stays.
+   */
   'turn/queue/cancel': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string }
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string; readonly rev?: number }
     result: null
   }
   /** Replaces one waiting message's content without changing its place in the queue. */
@@ -2453,10 +2803,10 @@ export interface HostMethods {
    * Sends one waiting message now, whatever is running. Idle, it goes first.
    * Mid-turn, a runtime that can be steered takes it into the running turn;
    * one that cannot has its turn stopped, and the message opens the next.
-   * An id that has already gone is not an error.
+   * An id that has already gone is not an error. `rev` as in `turn/queue/cancel`.
    */
   'turn/queue/now': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string }
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string; readonly rev?: number }
     result: null
   }
   /** Throws the whole queue away, or dismisses an unconfirmed send when no reply is due, keeping later replies scheduled. */
@@ -2642,9 +2992,13 @@ export interface HostMethods {
   'workspace/repositories/pick': { params: { readonly root: string }; result: { readonly path: string } | null }
   /**
    * Opening a folder adds it as a project. With `listed`, a folder that is no longer open or has changed is refused.
-   * With `restore`, a project removed since the host started returns its former entry without opening it.
+   * With `restore`, a project removed since the host started returns its former entry without opening it. `added` is the
+   * person adding it as a project, and not a chat or a page opening the folder it is in.
    */
-  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly listed?: true; readonly restore?: true }; result: WorkspaceEntry }
+  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly listed?: true; readonly restore?: true
+    /** The person chose this folder in the window: their word that it is the project. Every other door drops it. */
+    readonly chosen?: true
+    readonly added?: true }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
   'workspace/forget': { params: { readonly path: string }; result: null }
@@ -2775,7 +3129,7 @@ export interface HostMethods {
   'worktree/list': { params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: readonly Worktree[] }
   'worktree/create': {
     /** `base` wins; otherwise `fromDefault` uses the known default branch, or HEAD for a local repository without one. */
-    params: { readonly root: string; readonly name: string; readonly base?: string; readonly fromDefault?: boolean; readonly expectedFolder?: WorkspaceFolderBinding }
+    params: { readonly root: string; readonly name: string; readonly base?: string; readonly fromDefault?: boolean; readonly expectedFolder?: WorkspaceFolderBinding; readonly start?: FirstMessageId }
     result: Worktree
   }
   /**
@@ -2788,34 +3142,48 @@ export interface HostMethods {
     params: { readonly root: string; readonly base?: string; readonly fromDefault?: boolean }
     result: { readonly name: string; readonly sha: string } | null
   }
-  'worktree/changes': { params: { readonly path: string }; result: WorktreeChanges }
+  'worktree/changes': {
+    params: { readonly path: string; readonly forRemoval?: boolean }
+    /** `ignoredUnread`: not every folder Git ignores could be looked through for settings, keys and databases. Without `forRemoval` only. */
+    result: WorktreeChanges & { readonly stateId?: string; readonly removalBlocked?: string; readonly branch?: string | null; readonly ignoredUnread?: true }
+  }
   /**
-   * Refused with the list of what would be lost unless `force` is set. The
-   * interface shows that list and asks before it ever sends `force`. Only for
-   * a worktree HarnessDesk made, of a repository opened here.
+   * Send the removal preview's stateId as `expect`. Any changed inventory
+   * calls for a fresh review, including after a clean preview. `force`
+   * authorizes discarding tracked and untracked changes, and `partlyInGit`
+   * (the `id` the preview gave) losing what Git does not have of the files it
+   * calls clean; with others there it is refused. Only for a worktree
+   * HarnessDesk made, of a repository opened here. A detached commit must
+   * remain reachable after removal.
    */
   'worktree/remove': {
-    params: { readonly path: string; readonly force?: boolean }
+    params: { readonly path: string; readonly force?: boolean; readonly expect?: string; readonly partlyInGit?: string }
     result: { readonly branch: string | null }
   }
   /**
    * The other direction: the worktree's branch is checked out in the main
    * checkout and the side checkout goes, with anything git ignores in it.
    * Only for a worktree HarnessDesk made, of a repository opened here,
-   * and not while a conversation in it is working. Refused — with the same list `worktree/remove` refuses on — while
-   * anything there is uncommitted, and refused in git's own words when the
-   * main tree will not take the switch; the worktree is then put back from its
-   * branch, the refusal naming what git ignored there, or, when git will not
-   * allow even that, the refusal says the folder is gone.
+   * and not while a conversation in it is working. Send the `stateId` of
+   * `worktree/changes` (without `forRemoval`) as `expect`: it stands for the
+   * `branch` in that answer, its commit and what git ignores there by name,
+   * and any other, or none, calls for a fresh review. An answer without one
+   * says that this could not be read. Refused — with the same list `worktree/remove` refuses on — while
+   * anything there is uncommitted, or a file is only partly in Git and
+   * `partlyInGit` is not the `id` that `worktree/changes` gave for it, and refused in git's own words when the
+   * main tree will not take the switch; the worktree is then as it was, with
+   * what git ignores there. Where something else has taken its place
+   * meanwhile, the refusal says where the folder stands.
    *
    * `from` is the branch the main checkout was on, so the interface can say
    * what was left behind. `root` is the main checkout itself. `warning` is
    * what git reported after a switch it did make: a failing post-checkout
-   * hook exits non-zero once the branch is already out.
+   * hook exits non-zero once the branch is already out. `stays` is set when the
+   * worktree is still there after the switch, on no branch, and `warning` says why.
    */
   'worktree/bringHome': {
-    params: { readonly path: string }
-    result: { readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }
+    params: { readonly path: string; readonly expect?: string; readonly partlyInGit?: string }
+    result: { readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string; readonly stays?: true }
   }
   /** Where the worktree's work stands against the branch it merges into. Only for a worktree HarnessDesk made. */
   'worktree/mergeState': { params: { readonly path: string }; result: WorktreeMergeState }
@@ -2838,8 +3206,22 @@ export interface HostMethods {
    * conflicts there: the worktree is where the agent that made the work runs,
    * and where `git/mergeAbort` puts things back.
    */
-  /** `base` is the branch the person was offered; a main checkout on another branch now is refused. */
-  'worktree/mergeBack': { params: { readonly path: string; readonly base?: string }; result: WorktreeMergeBack }
+  /**
+   * `base` is the branch the person was offered; a main checkout on another branch now is refused.
+   *
+   * With `commit`, the desk first commits the worktree's changes itself, on the worktree's branch, since an agent
+   * held to its folder cannot: exactly `files`, which has to be every changed file there (`WorktreeMergeState.uncommitted`
+   * as it was shown), under `message`. It may conclude a merge underway. No hook and no filter runs. When it cannot
+   * commit, or what would refuse the merge is known before, nothing has changed; a merge refused after the commit says so,
+   * and the commit stays on the worktree's branch.
+   *
+   * `seen` is what the notice was read for. Without it, or with the worktree somewhere else now, nothing is committed or
+   * merged. The merge takes the commit it names, or the one this press made right on top of it.
+   */
+  'worktree/mergeBack': {
+    params: { readonly path: string; readonly base?: string; readonly commit?: { readonly files: readonly string[]; readonly message: string }; readonly seen?: WorktreeMergeSeen }
+    result: WorktreeMergeBack
+  }
   /**
    * The branches conversations' own worktrees were cut on that no worktree
    * has checked out, in a repository opened here. A branch counts only when
@@ -3071,7 +3453,7 @@ export interface HostMethods {
   /** The person confirmed the revision and destination shown on the finished Run. */
   'flow/branch-work/merge': {
     params: FlowBranchWork & { readonly run: string }
-    result: { readonly branch: string; readonly commit: string }
+    result: LandedMerge
   }
   /** The frozen outcomes and observed evidence that opened a person card. */
   'flow/person-card': {
@@ -3533,9 +3915,15 @@ export interface HostMethods {
     params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly withBase?: boolean }
     result: readonly { readonly name: string; readonly current: boolean; readonly committedAt: number; readonly aheadOfBase?: number | null }[]
   }
-  /** Checks a branch out (creating it when `create`); refuses on a dirty tree. */
+  /**
+   * Checks a branch out (creating it when `create`); refuses on a dirty tree.
+   * Also refuses, with the code `commitsLeft` and `{ count, at, leave }`, when
+   * the checkout is on no branch and has commits no branch, tag or remote has.
+   * `at` is the newest. Sent back, `leave` is the person's yes to leaving
+   * exactly those: with others there, it is refused again.
+   */
   'git/checkout': {
-    params: { readonly root: string; readonly branch: string; readonly create?: boolean }
+    params: { readonly root: string; readonly branch: string; readonly create?: boolean; readonly leave?: string }
     result: { readonly branch: string }
   }
   /** The host's current comparison and the originating conversation's saved explanation. */
@@ -3588,6 +3976,8 @@ export interface HostMethods {
       readonly name: string
       readonly at: string
       readonly checkout?: boolean
+      /** With `checkout`, as in `git/checkout`. */
+      readonly leave?: string
     }
     result: { readonly branch: string }
   }
@@ -3600,7 +3990,8 @@ export interface HostMethods {
    */
   'git/commitAll': {
     params: { readonly root: string; readonly message: string; readonly paths?: readonly string[] }
-    result: { readonly sha: string }
+    /** `note` says where edits are that Git set aside for the merge and could not put back. */
+    result: { readonly sha: string; readonly note?: string }
   }
   /** Stages the named files — a new file, an edit or a deletion — and nothing else. Paths are repository-relative. */
   'git/stage': { params: { readonly root: string; readonly paths: readonly string[] }; result: null }
@@ -3643,8 +4034,8 @@ export interface HostMethods {
     params: { readonly root: string; readonly onto: string }
     result: { readonly summary: string }
   }
-  /** Checks a commit out detached; refuses on a dirty tree. */
-  'git/checkoutCommit': { params: { readonly root: string; readonly sha: string }; result: null }
+  /** Checks a commit out detached; refuses on a dirty tree. `leave` as in `git/checkout`. */
+  'git/checkoutCommit': { params: { readonly root: string; readonly sha: string; readonly leave?: string }; result: null }
   'git/renameBranch': {
     params: { readonly root: string; readonly from: string; readonly to: string }
     result: null
@@ -3662,10 +4053,14 @@ export interface HostMethods {
   'git/deleteTag': { params: { readonly root: string; readonly name: string }; result: null }
   /**
    * Moves the current branch to a commit. `hard` erases uncommitted work;
-   * the dialog that sends it says so in red and asks again.
+   * the dialog that sends it says so in red and asks again. A hard reset that
+   * would replace files Git does not track is refused with
+   * `ignoredFilesInTheWay`: `data.files` names every one, and `data.seen` sent
+   * back as `overwriteIgnored` is the person's yes to exactly those as they
+   * were. One that is new or has changed asks again.
    */
   'git/reset': {
-    params: { readonly root: string; readonly to: string; readonly mode: GitResetMode }
+    params: { readonly root: string; readonly to: string; readonly mode: GitResetMode; readonly overwriteIgnored?: string }
     result: null
   }
   /** Reverts one commit (a merge against its first parent); conflicts stay, named. */
@@ -3674,12 +4069,18 @@ export interface HostMethods {
   'git/cherryPick': { params: { readonly root: string; readonly sha: string }; result: GitMergeOutcome }
   /** Sets the working tree aside, untracked files included. */
   'git/stashSave': { params: { readonly root: string; readonly message?: string }; result: null }
-  /** Applies a stash (`pop` drops it too); on conflict the entry is kept. */
+  /**
+   * Applies a stash (`pop` drops it too); on conflict the entry is kept.
+   * `sha` is the stash that was shown: its place in the list, `ref`, moves
+   * whenever any worktree of the repository makes or drops one. Gone from the
+   * list is a refusal. Without it the place alone counts, as from an older caller.
+   */
   'git/stashApply': {
-    params: { readonly root: string; readonly ref: string; readonly pop?: boolean }
+    params: { readonly root: string; readonly ref: string; readonly sha?: string; readonly pop?: boolean }
     result: GitMergeOutcome
   }
-  'git/stashDrop': { params: { readonly root: string; readonly ref: string }; result: null }
+  /** Drops a stash for good; `sha` as in `git/stashApply`. */
+  'git/stashDrop': { params: { readonly root: string; readonly ref: string; readonly sha?: string }; result: null }
   /** One commit as a mail-format patch, the text `git am` takes. */
   'git/patch': {
     params: { readonly root: string; readonly sha: string }
@@ -3738,13 +4139,14 @@ export interface HostMethods {
   /**
    * Removes a worktree. Refuses the main checkout always, and one holding
    * uncommitted work unless `force` — the dialog names the files first. The
-   * branch is kept either way; a branch is cheap to keep, expensive to lose.
+   * branch is kept either way. A detached commit must remain reachable after
+   * removal.
    *
    * A worktree with anything to lose — uncommitted *or* ignored, since git
    * deletes both — must carry `expect`, the `stateId` of the inventory the
    * caller was shown. A stale one is refused rather than obeyed: `force` is
    * authority over work someone saw, not over whatever is there by the time
-   * the call lands.
+   * the call lands. `partlyInGit` is the same for that part of the inventory.
    */
   'git/worktreeRemove': {
     params: {
@@ -3752,13 +4154,14 @@ export interface HostMethods {
       readonly path: string
       readonly force?: boolean
       readonly expect?: string
+      readonly partlyInGit?: string
     }
     result: { readonly branch: string | null }
   }
   /** Drops the administrative records of worktrees whose directories are gone. */
   'git/worktreePrune': {
     params: { readonly root: string }
-    result: { readonly summary: string; readonly removed: readonly string[] }
+    result: { readonly summary: string; readonly removed: readonly string[]; readonly warning?: string }
   }
   /** Locks a worktree against pruning, or unlocks it. */
   'git/worktreeLock': {
@@ -4063,6 +4466,17 @@ export interface HostMethods {
     params: { readonly patch: Readonly<Record<string, unknown>>; readonly noticeBase?: Readonly<Record<string, unknown>> }
     result: Readonly<Record<string, unknown>>
   }
+  /** Window only. The words written in a message box and not sent, which the desk keeps over a quit. */
+  'app/unsent/get': { params: Record<string, never>; result: readonly import('./unsent.js').UnsentMessage[] }
+  /**
+   * Window only. What one box holds now, or null once it was sent or cleared. `kept` is false for one too long to keep.
+   * `over` are the prints (`unsentPrint`) of what the window knows the desk can hold there: first what it last
+   * confirmed, '' for nothing, then what it was told since. `again` marks what nobody just wrote: told as the
+   * window connects, or after a send or a change under Restore. It is refused, with `gone`, over words that `over`
+   * does not name, since another window wrote those, and for the confirmed words in a box that was sent or cleared meanwhile.
+   * A null clears only words that `over` names: others stay, with `gone`, and without `over` whatever is there stays.
+   */
+  'app/unsent/keep': { params: { readonly key: string; readonly draft: import('./unsent.js').UnsentMessage['draft'] | null; readonly again?: true; readonly over?: readonly string[] }; result: { readonly kept: boolean; readonly gone?: true } }
   /**
    * Window only. Remembers Allow without asking (`allow`) or Ask me for one
    * saved project's next conversations, read and changed on the host in one
@@ -4260,10 +4674,20 @@ export interface ChatRootsSnapshot {
   readonly roots: readonly string[]
 }
 
+/** The first message a request is made for (`session/startRecovery/begin` or `claim`). */
+export type FirstMessageId = string
+
 export type WireNotification =
+  /** The window that was sending a first message has gone: the message waits for the person now. */
+  | { readonly method: 'session/startRecovery/changed'; readonly params: Record<string, never> }
   | { readonly method: 'app/features/changed'; readonly params: DeskFeatureState }
   | { readonly method: 'chats/rootsChanged'; readonly params: ChatRootsSnapshot }
   | { readonly method: 'app/approvals/changed'; readonly params: ApprovalsFoldersSnapshot }
+  /**
+   * The host kept something in the Inbox itself: a damaged file it put aside, with where it is. The row is already in
+   * the saved Inbox; this shows it in the windows that are open.
+   */
+  | { readonly method: 'app/inbox/kept'; readonly params: { readonly entry: RuntimeInboxEntry } }
   | {
       /** The window's current Lead chat holders, verification keys and control-read problem. */
       readonly method: 'lead/chats/controlChanged'
@@ -4416,7 +4840,8 @@ export type WireNotification =
       readonly method: 'session/indexChanged'
       readonly params: {
         readonly upserted: readonly SessionSummary[]
-        readonly removed: readonly { readonly runtime: RuntimeId; readonly id: SessionId }[]
+        /** No row of the list. `archived` where the index still keeps one, as for a Team's member, and knows it. */
+        readonly removed: readonly { readonly runtime: RuntimeId; readonly id: SessionId; readonly archived?: boolean }[]
         /** Ordered host-owned pins shared by every window and phone. */
         readonly pinnedSessions?: readonly string[]
         /** Continues the current first page while an upgrade fills an initially empty index. */
@@ -4470,9 +4895,10 @@ export type WireNotification =
       /**
        * One conversation's carry-on incident changed state. Sent whole on
        * every change; `incident: null` means it is over and its card goes.
+       * A reply can clear the card without acknowledging its inbox copy.
        */
       readonly method: 'carryOn/changed'
-      readonly params: { readonly incident: CarryOnIncidentView | null; readonly key: CarryOnKey }
+      readonly params: { readonly incident: CarryOnIncidentView | null; readonly key: CarryOnKey; readonly resolvedByReply?: true }
     }
   | {
       /**
@@ -4533,9 +4959,12 @@ export type WireNotification =
       readonly params: { readonly room: string; readonly evidence: BoardEvidence }
     }
   | {
-      /** A deferred Remove sweep kept the conversation's worktree. */
+      /**
+       * What was done with the conversation's worktree while nobody waited for an answer: a deferred Remove sweep kept it, or
+       * removed it with its packages; it was put back, and a hook of the project failed after that.
+       */
       readonly method: 'session/worktreeKept'
-      readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly message: string }
+      readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly message: string; readonly aside?: string }
     }
   | {
       /**

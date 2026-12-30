@@ -74,6 +74,9 @@ import {
   type TeamState,
   type BrowserSitesChange,
   signInSite, type NewSignIn, type SavedSignIn,
+  type GoalReceipt,
+  type WrapChoices,
+  type WrapPreview,
 } from '@harnessdesk/protocol'
 
 import { SignInMode } from '../components/SignInMode'
@@ -122,7 +125,7 @@ import {
 import { gitCommit, gitLog, gitRefs, gitStatus, gitWorktreeRemove, gitWorktreesFrom } from './git-fixture'
 import { EVIDENCE_BOARD, EVIDENCE_ROOM, EVIDENCE_TEAM, PREVIEW_CHECKS, PREVIEW_SEAT, PREVIEW_UNSEEN } from './evidence-fixture'
 import { terminalAttach } from './terminal-fixture'
-import { PREVIEW_GOAL, PREVIEW_GOALS, PREVIEW_TRIGGER_GOAL } from './goal-fixture'
+import { PREVIEW_GOAL, PREVIEW_GOALS, PREVIEW_KEPT, PREVIEW_KEPT_MEMBERS, PREVIEW_TRIGGER_GOAL, PREVIEW_WRAPPED } from './goal-fixture'
 import { FIX_PREVIEW, PREVIEW_FLOW_CUSTOMIZE, PREVIEW_FLOW_SOURCE, PREVIEW_FLOW_UPDATE, PREVIEW_FLOWS, previewFlowPreviewFor } from './flow-fixture'
 import { frontDoorPreviewFor } from './front-door-fixture'
 import { createBrowserSitesFixture } from './browser-work-fixture'
@@ -1349,6 +1352,12 @@ class PreviewStore {
 
   /** The rig keeps all of its Team records in memory, including empty history. */
   async loadGoals(): Promise<void> {}
+  async previewGoalWrap(goal: string, choices: WrapChoices): Promise<WrapPreview> {
+    const { id: _id, wrappedAt: _at, ...receipt } = PREVIEW_WRAPPED
+    return { stamp: 'preview', branchesGo: 2, receipt: { ...receipt, goal, summary: choices.summary, members: PREVIEW_KEPT_MEMBERS, kept: PREVIEW_KEPT } }
+  }
+  /** Never answered, so the page can show a wrap at work. */
+  wrapGoal(): Promise<GoalReceipt> { return new Promise(() => {}) }
 
   /** The rig has no host to ask which limits a conversation is held to: a screen that wants to show one announces it in the session's settings. */
   async grantView(): Promise<GrantView | null> { return null }
@@ -1890,6 +1899,9 @@ class PreviewStore {
   private jobWake = true
   loadJobWake = async (): Promise<boolean> => this.jobWake
   setJobWake = async (value: boolean): Promise<boolean> => { this.jobWake = value; return true }
+  private nameChats = true
+  loadNameChats = async (): Promise<boolean> => this.nameChats
+  setNameChats = async (value: boolean): Promise<boolean> => { this.nameChats = value; return true }
   loadUnattendedCeilings = async (): Promise<'seat' | 'refuse'> => 'refuse'
   setUnattendedCeilings = async (): Promise<void> => {}
   /* A pasted sign-in code goes nowhere here, and — unlike the fallback below,
@@ -2036,6 +2048,10 @@ class PreviewStore {
     const pinned = this.#snapshot.listPrefs.pinned.filter((entry) => entry !== root)
     if (toIndex < 0 || toIndex > pinned.length) return this.setListPrefs({ pinned })
     this.setListPrefs({ pinned: [...pinned.slice(0, toIndex), root, ...pinned.slice(toIndex)] })
+  }
+  setProjectExpanded = (folders: readonly string[], expanded: boolean): void => {
+    const rest = (this.#snapshot.listPrefs.expandedProjects ?? []).filter((entry) => !folders.includes(entry))
+    this.setListPrefs({ expandedProjects: expanded ? [...rest, folders[0]!] : rest })
   }
   setOthersOpen = (othersOpen: boolean): void => this.setListPrefs({ othersOpen })
   forgetFolders = async (folders: readonly string[]): Promise<void> =>
@@ -2293,6 +2309,9 @@ class PreviewStore {
       thinking: 'optional',
     },
   ]
+  // Nobody has said what a new conversation starts on, which the real store answers with an empty record: New Team
+  // reads it, and the nothing an unwritten method answers here stopped the form halfway with an error of its own.
+  startsFor = async (): Promise<Awaited<ReturnType<AppStore['startsFor']>>> => ({})
   loadSeating = async (): Promise<void> => {}
   setSeating = async (id: string, seats: readonly FlowSeat[] | null): Promise<void> => {
     const seating = this.#snapshot.seating
@@ -2540,14 +2559,26 @@ class PreviewStore {
           ...(index === 0 ? { worktree: { path: '/synthetic/worktrees/storefront/review-settings', branch: 'harnessdesk/review-settings', state: 'kept' } } : {}),
         })), nextCursor: null }
       }
-      if (method === 'session/worktreePreview') return { changes: {
+      if (method === 'storage/usage') return { database: { bytes: 0 }, snapshots: { count: 0, bytes: 0, files: [] }, cachedPreviews: { count: 0, bytes: 0 },
+        worktrees: { count: 1, kept: 1, bytes: 3_854_732, unmeasured: 0, computing: false, sizes: [{ path: '/synthetic/worktrees/storefront/review-settings', bytes: 3_854_732 }] } }
+      if (method === 'storage/kept') return []
+      if (method === 'session/keptWorktreesInUse') return []
+      const folderGone = new URLSearchParams(location.search).has('gone')
+      const goneHolds = new URLSearchParams(location.search).get('gone') === 'holds' ? ['commit 3929aa7e28 in lib', 'staged notes.md'] : []
+      if (method === 'session/keptWorktreeReview') return folderGone ? { modified: false, own: goneHolds, ownCount: goneHolds.length, holdsRepository: false, detached: false, usedBy: [], gone: true, stamp: goneHolds.length ? null : 'gone' } : {
+        modified: true, own: ['src/settings.ts', 'notes.txt', '.env'], ownCount: 3, holdsRepository: true, detached: false, usedBy: [], stamp: null,
+      }
+      // `?lost-commits`: commits only the worktree's own history has.
+      const lostCommits = new URLSearchParams(location.search).has('lost-commits') ? { commits: ['3929aa7e28 Keep the older settings beside the new ones'] } : {}
+      if (method === 'session/worktreePreview') return folderGone ? { changes: { modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0 }, stamp: 'gone', holdsRepository: false, gone: true } : { changes: {
+        ...(new URLSearchParams(location.search).has('partly') ? { partlyInGit: { files: ['analysis/run.ipynb'], id: 'preview' } } : {}), ...lostCommits,
         modified: 1, untracked: 1, unpushedCommits: 2, files: ['src/settings.ts', 'notes.txt'],
         ignored: ['.env', 'build/'], ignoredCount: 2,
-      }, stamp: 'synthetic-confirmation' }
+      }, stamp: 'synthetic-confirmation', holdsRepository: true }
       if (method === 'session/discardWorktree') return { discarded: true }
       if (method === 'worktree/changes') return {
         modified: 1, untracked: 1, unpushedCommits: 2, files: ['src/settings.ts', 'notes.txt'],
-        ignored: ['.env', 'build/'], ignoredCount: 2,
+        ignored: ['.env', 'build/'], ignoredCount: 2, stateId: 'synthetic-confirmation',
       }
       if (method === 'session/list') {
         const runtime = (params as { runtime: string }).runtime
@@ -2661,7 +2692,8 @@ class PreviewStore {
       // remote that is not one answers `{ url: null }` and greys the row.
       if (method === 'git/pullRequestUrl') return { url: `https://github.com/acme/app/compare/${(params as { branch: string }).branch}?expand=1` }
       if (method === 'git/worktrees') return gitWorktreesFrom((params as { root?: string } | undefined)?.root)
-      if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'preview' }
+      if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'preview',
+        ...(new URLSearchParams(location.search).has('partly') ? { partlyInGit: { files: ['analysis/run.ipynb'], id: 'preview' } } : {}) }
       if (method === 'worktree/sessionBranches') return sessionBranchesFixture((params as { root: string }).root)
       if (method === 'git/worktreeRemove') return gitWorktreeRemove((params as { path: string }).path)
       if (method === 'git/commit') return gitCommit((params as { sha?: string } | undefined)?.sha ?? '')

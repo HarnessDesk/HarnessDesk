@@ -26,7 +26,7 @@ const rig = (made: Made[], options: { starting?: () => Promise<void>; key?: bool
     // Only the desk knows that a runtime is one more account of another: the runtime itself never says so.
     accountOf: runtime => infos.find(info => info.id === String(runtime.info.id))?.slot ?? null,
     start: async runtime => { const one = infos.find(info => info.id === String(runtime.info.id))!; started.push(one.id); await options.starting?.(); one.health = 'ready'; if (one.learns) one.manager = one.learns },
-    usage: runtime => options.usage?.[String(runtime.info.id)] ?? null, keyStored: async () => state.key, here: async () => state.here })
+    usage: runtime => options.usage?.[String(runtime.info.id)] ?? null, keyStored: async () => state.key, keyUnreadable: async () => false, here: async () => state.here })
   return { home, manager, started, opened, state }
 }
 
@@ -133,6 +133,19 @@ test('a change between the key and an agent restarts the Lead; one agent for ano
   await r.manager.choose({ use: { kind: 'agent', agent: 'two' } }, restart('agent to agent'))
   await r.manager.choose({ use: { kind: 'key' } }, restart('agent to key'))
   assert.deepEqual(restarts, ['key to agent', 'agent to key'])
+})
+
+test('a choice says whether another one runs the Lead now', async () => {
+  const r = rig([{ id: 'one', manager: 'ask' }, { id: 'two', manager: 'ask' }], { key: true })
+  const choose = (use: LeadBrainUse) => r.manager.choose({ use })
+  assert.equal(await choose({ kind: 'key' }), false, 'the key ran it already')
+  assert.equal(await choose({ kind: 'agent', agent: 'one' }), true)
+  assert.equal(await choose({ kind: 'agent', agent: 'one', model: 'large' }), false, 'another model is the same agent')
+  assert.equal(await r.manager.choose({ next: { kind: 'agent', agent: 'two' } }), false, 'who takes over is not who runs it')
+  assert.equal(await choose({ kind: 'agent', agent: 'two' }), true)
+  assert.equal(await choose({ kind: 'key' }), true)
+  const open = rig([{ id: 'one', manager: 'ask' }])
+  assert.equal(await open.manager.choose({ use: { kind: 'agent', agent: 'one' } }), true, 'nobody was chosen before')
 })
 
 test('with nobody there only an agent switched on for it may work or wake the Lead, and the key goes on as before', async () => {

@@ -39,8 +39,8 @@ export const LeadProofCard = ({ card, onAsk }: { readonly card: LeadWorkCard; /*
   })
   const chat = leadWorkChat(card), pr = card.links.prs.at(-1)?.match(LEAD_PULL_REQUEST_REF)
   const folder = chat ? snapshot.sessions.get(sessionKey(chat.runtime, chat.session))?.cwd : undefined
-  const open = folder ? <Button variant="outline" onClick={() => store.openDestination({ kind: 'changes-review', root: folder, returnTo: { kind: 'conversation', session: null } })}>Open changes</Button>
-    : chat && <Button variant="outline" onClick={() => { void store.openSession(chat.session, { runtime: chat.runtime }) }}>Open chat</Button>
+  const open = folder ? <Button data-free="" variant="outline" onClick={() => store.openDestination({ kind: 'changes-review', root: folder, returnTo: { kind: 'conversation', session: null } })}>Open changes</Button>
+    : chat && <Button data-free="" variant="outline" onClick={() => { void store.openSession(chat.session, { runtime: chat.runtime }) }}>Open chat</Button>
   // Finished, and nobody wrote down what it was to show: that is said, with the way to have it looked at.
   if (!proof) return <LeadProof id={card.id} title={sanitizeText(card.title)}
     actions={<>{onAsk && <Button onClick={() => onAsk(`Check “${card.title}” against what I asked for, line by line.`)}>{`Ask ${called} to check it`}</Button>}{open}</>} />
@@ -54,7 +54,7 @@ export const LeadProofCard = ({ card, onAsk }: { readonly card: LeadWorkCard; /*
     onNotNeeded={line => void settle(line, () => store.lead.judgeWork(card.id, line, 'not-needed', proof.version))}
     actions={<>
       {open}
-      {pr && <Button variant="outline" title={`${pr[1]}/${pr[2]}#${pr[3]}`} onClick={() => openExternal(`https://github.com/${pr[1]}/${pr[2]}/pull/${pr[3]}`)}>Open pull request</Button>}
+      {pr && <Button data-free="" variant="outline" title={`${pr[1]}/${pr[2]}#${pr[3]}`} onClick={() => openExternal(`https://github.com/${pr[1]}/${pr[2]}/pull/${pr[3]}`)}>Open pull request</Button>}
     </>}>
     {asking && <RunCheck unseen={asking.unseen} busy={busy !== null} record={false} onCancel={() => setAsking(null)}
       onRun={() => void settle(asking.line, () => approve(asking.line, { seen: asking.unseen.check.run, digest: asking.unseen.digest, folder: asking.unseen.cwd }))} />}

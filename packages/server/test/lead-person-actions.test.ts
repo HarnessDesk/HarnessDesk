@@ -84,6 +84,48 @@ test('undisplayed permission scope and oversized file content cannot receive an 
   }
 })
 
+test('a worker’s request that leaves out what it does offers only No, and a move says both its ends', async () => {
+  const change = (over: object = {}) => ({ path: 'demo.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b', ...over })
+  const read = async (details: object) => {
+    const s = rig(); Object.assign(s.approval, details)
+    const [action] = await s.actions.read()
+    assert.ok(action?.kind === 'worker-approval')
+    return action
+  }
+  const run = { asks: 'command', summary: 'Tidy the folder', command: 'rm -rf build', cwd: '/workspace/demo' }
+  for (const details of [{ type: 'command', command: '(unknown command)', unsaid: true, cwd: '/workspace/demo', actions: [] }, { type: 'fileChange', changes: [] }, { type: 'fileChange', changes: [change({ diff: '' })] }, { type: 'fileChange', changes: [change({ diff: '@@ -1 +1 @@\n' })] },
+    { type: 'command', command: 'pnpm test', actions: [] }, { ...run, command: undefined }, { ...run, cwd: undefined }, { ...run, command: `echo ${'x'.repeat(8001)}` }, { ...run, command: 'echo synthetic-secret' },
+    { unsaid: 'input' }, { facts: [{ label: 'Also', value: '3 more inputs are not shown here', full: 'Step 13: a' }] }]) {
+    const action = await read(details)
+    assert.deepEqual(action.choices, ['no'])
+    assert.match(action.request, /full request is on the desk/)
+  }
+  // A command asked as a permission is a command: its line and its folder are under its sentence.
+  const tidy = await read(run)
+  assert.deepEqual([tidy.request, tidy.details, tidy.choices], ['Tidy the folder', 'Command: rm -rf build\nWorking folder: /workspace/demo', ['yes-once', 'no']])
+  // So is what a tool is given. One that is cut, or a secret, leaves only No.
+  const fetched = { summary: 'Fetch https://example.com/docs', facts: [{ label: 'Prompt', value: 'What changed?\nName the version.' }, { label: 'Filter', value: '(none)' }] }
+  const fetch = await read(fetched)
+  assert.deepEqual([fetch.request, fetch.details, fetch.choices], ['Fetch https://example.com/docs', 'Prompt: "What changed?\\nName the version."\nFilter: (none)', ['yes-once', 'no']])
+  for (const [label, value, full = undefined] of [['Prompt', 'What…', 'What changed?'], ['Password', 'kite-blue'], ['Prompt', 'synthetic-secret'], ['Prompt', `Use ghp_${'a'.repeat(36)}`], ['Command', 'rm -rf build'], ['Prompt', 'a\u202eb']] as const) {
+    const action = await read({ ...fetched, facts: [...fetched.facts, { label, value, ...(full ? { full } : {}) }] })
+    assert.deepEqual([action.choices, action.details], [['no'], undefined], label)
+    assert.match(action.request, /full request is on the desk/)
+  }
+  // A change to a file asked as a permission: its lines are not on this card, so there is no Yes, with them in the request or not.
+  for (const details of [{ facts: [{ label: 'File', value: 'demo.ts' }] }, { facts: [{ label: 'File 1', value: 'demo.ts' }, { label: 'File 2', value: 'other.ts' }] }, { facts: [{ label: 'File', value: 'demo.ts' }], changes: [change()] }, { changes: [change()] }, { summary: 'Save an issue', facts: [{ label: 'Body', value: 'Notes:\nPIN: 481516' }] }]) {
+    const action = await read({ summary: 'Edit demo.ts', ...details })
+    assert.deepEqual([action.choices, action.details], [['no'], undefined], JSON.stringify(details))
+  }
+  for (const [kind, diff, request] of [['delete', '', 'delete demo.ts'], ['delete', 'old\n', 'delete demo.ts'], ['add', 'new\n', 'create demo.ts'], ['add', '', 'create demo.ts'], ['update', '@@ -1 +1 @@\n-a\n+b', 'change demo.ts']] as const) {
+    const one = await read({ type: 'fileChange', changes: [change({ kind: { type: kind }, diff })] })
+    assert.deepEqual([one.request, one.details, one.choices], [request, diff || undefined, ['yes-once', 'no']], request)
+  }
+  const moved = await read({ type: 'fileChange', changes: [change({ kind: { type: 'update', movePath: 'other.ts' } })] })
+  assert.deepEqual([moved.request, moved.choices], ['change demo.ts and move it to other.ts', ['yes-once', 'no']])
+  assert.equal((await read({ type: 'fileChange', changes: [change()], grantRoot: '/workspace/other' })).request, 'change demo.ts, and write anywhere in /workspace/other for this session')
+})
+
 test('credential-bearing check commands never reach the person action projection', async () => {
   const repo = await makeRepo('lead-check-screen-')
   await mkdir(join(repo.dir, '.harnessdesk'))

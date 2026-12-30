@@ -28,7 +28,7 @@ export const TeamFrame = () => {
   const store = useMemo(() => {
   const scene = new URLSearchParams(location.search).get('team-frame')
   const emptyFindings = scene === 'empty-findings'
-  const own = scene === 'trigger-runs' ? triggerRunsStore() : scene === 'mcp-runs' ? mcpRunsStore() : overviewTeamStore(scene === 'ready' ? 'done' : scene === 'running' || scene === 'member-chat' || scene === 'chat' || scene === 'board' || emptyFindings ? 'running' : scene === 'no-run' || scene === 'seat-models' ? 'no-run' : 'needs-you')
+  const own = scene === 'trigger-runs' ? triggerRunsStore() : scene === 'mcp-runs' ? mcpRunsStore() : overviewTeamStore(scene === 'ready' || scene === 'stopped' ? 'done' : scene === 'running' || scene === 'member-chat' || scene === 'chat' || scene === 'board' || emptyFindings ? 'running' : scene === 'no-run' || scene === 'seat-models' ? 'no-run' : 'needs-you')
   const main = {root:{kind:'pane' as const,id:'frame-team',view:{kind:'room' as const,room:'overview-team',...(scene === 'chat' ? {framePage:'room' as const} : scene === 'board' ? {framePage:'board' as const} : scene === 'mcp-runs' ? {framePage:'runs' as const} : emptyFindings ? {framePage:'findings' as const} : {})}},focused:'frame-team',expanded:null}
   const snapshot = own.getSnapshot()
   if (scene === 'seat-models') {
@@ -70,6 +70,11 @@ export const TeamFrame = () => {
   }
   const base = emptyWorkbench()
   const navigation = { ...base.navigation, current: destinationOf(main.root.view), back: [...base.navigation.back, base.navigation.current], forward: [] }
+
+  // A Run the person stopped: its page says so once, on the card beside Run again….
+  if (scene === 'stopped') Object.assign(snapshot, { flowExecutions: new Map([...snapshot.flowExecutions].map(([id, one]) => [id, { ...one,
+    state: 'stopped' as const, reason: 'You stopped this Run. No further step starts.', end: { kind: 'stopped' as const, by: 'person' as const },
+    rounds: one.rounds.map(round => ({ ...round, state: 'closed' as const })) }])) })
 
   const run = [...snapshot.flowExecutions.values()].at(-1)!
   Object.assign(snapshot, {flowExecutions:scene === 'trigger-runs' || !run ? snapshot.flowExecutions : new Map([[run.id,{...run,target:{kind:'branch',label:'team/checkout',base:null,head:'a1b2c3d4e5f6',pr:null,dirty:false}}]]),boardEvidence:emptyFindings ? new Map() : new Map([['overview-team',{room:'overview-team',stamp:1,checks:[],refused:[],unreadable:null,cards:[{card:1,running:[],facts:[{freshness:{state:'fresh'},by:null,record:{id:'frame-pr',observedAt:1,fact:{kind:'pr',number:7,head:'a1b2c3d4e5f6',state:'open',url:'https://github.com/acme/storefront/pull/7'}}}]}]}]]),workbench:{...base,main,navigation},layout:main,navCanBack:true,sidebarCollapsed:false,sidebarFloating:false,activeSessionKey:null})

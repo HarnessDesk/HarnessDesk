@@ -495,6 +495,57 @@ test('an agent that declares it but cannot be closed here does not offer Stop, a
     'the close could not run, so the cancel is sent rather than nothing')
 })
 
+/** One agent that keeps its background sub-agents as tasks it can end one by one, its turn over. */
+async function idleOverHelpers(t: TestContext, ...names: string[]) {
+  const r = await rig(t, { flag: false, resumeOnly: false, env: { FAKE_ACP_TASKS: '1' } })
+  const session = await r.runtime.createSession({ cwd: r.dir })
+  for (const [n, name] of names.entries()) {
+    await session.send([{ type: 'text', text: name }])
+    await completedTimes(r, n + 1)
+  }
+  const running = async () => (await r.runtime.tasks!.list(session.id)).filter((task) => task.state === 'running').map((task) => task.label).sort()
+  return { r, session, id: String(session.id), running }
+}
+
+test('a sub-agent kept as a task of its own offers Stop once the turn is over, and Stop ends it by that task', async (t) => {
+  const { r, session, id, running } = await idleOverHelpers(t, 'bg npm run dev', 'bghelper Explore', 'bghelper Review')
+  await r.until(() => outlasting(r, id))
+  const before = (await lines(r.files.sequence)).length
+
+  await session.interrupt()
+
+  assert.deepEqual(await running(), ['Run npm run dev'], 'both sub-agents ended; the command the conversation started itself goes on')
+  await r.until(() => !outlasting(r, id))
+  assert.deepEqual(await sequenceGrows(r, before), [], 'no cancel without a prompt, no close and no reopen')
+})
+
+test('a background command alone never offers Stop', async (t) => {
+  const { r, id, running } = await idleOverHelpers(t, 'bg npm run dev')
+  await pause(100)
+  assert.deepEqual([await running(), everOutlasting(r, id)], [['Run npm run dev'], false])
+})
+
+test('a sub-agent that does not end when it is told to is named, and Stop stays', async (t) => {
+  const { r, session, id, running } = await idleOverHelpers(t, 'bghelper Explore', 'bghelper stubborn')
+  await r.until(() => outlasting(r, id))
+  await assert.rejects(session.interrupt(), /Stop Children could not stop “stubborn”/)
+  assert.deepEqual([await running(), outlasting(r, id)], [['stubborn'], true])
+})
+
+test('a sub-agent whose agent never answers the stop holds it up for a moment only', async (t) => {
+  const r = await rig(t, { flag: false, resumeOnly: false, env: { FAKE_ACP_TASKS: '1' }, config: QUICK })
+  const session = await r.runtime.createSession({ cwd: r.dir })
+  await session.send([{ type: 'text', text: 'bghelper silent' }])
+  await completedTimes(r, 1)
+  await r.until(() => outlasting(r, String(session.id)))
+  await assert.rejects(session.interrupt(), /could not stop “silent”/)
+  await session.send([{ type: 'text', text: 'slow' }])
+  await r.until(() => r.events.filter((event) => event.type === 'turn/started').length === 2)
+  await session.interrupt()
+  await completedTimes(r, 2)
+  assert.equal(completions(r.events)[1]?.turn.status, 'interrupted')
+})
+
 test('a list the closing session or the reopened one replays does not say the stopped sub-agent runs again; a new one does', async (t) => {
   const r = await rig(t, { flag: true, resumeOnly: true, env: { FAKE_ACP_DELEGATION_REPLAY: '1' } })
   const session = await idleOverDelegation(r)

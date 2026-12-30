@@ -88,7 +88,7 @@ export const accountMethods = {
   'acp/remove': async (ctx, params) => {
     const agents = ctx.options.agents
     const runtime = ctx.runtimes.resolve(params)
-    if (!agents?.owns(runtime.info.id)) {
+    if (!agents?.owns(runtime.info.id, true)) {
       throw new Error(
         `${runtime.info.presentation.name} is not in the agent registry, so there is nothing to unregister.`,
       )
@@ -102,7 +102,7 @@ export const accountMethods = {
       ctx.logger.info('account removed from the interface', { runtime: runtime.info.id })
       return null
     }
-    if (agents.entries().some((row) => row['accountOf'] === runtime.info.id)) {
+    if (agents.entries(true).some((row) => row['accountOf'] === runtime.info.id)) {
       throw new Error('Remove its other accounts first.')
     }
     await ctx.runtimes.unregister(runtime.info.id, () => agents.remove(runtime.info.id))
@@ -122,7 +122,7 @@ export const accountMethods = {
   'runtime/installs/use': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     const installs = ctx.options.installs
-    if (!installs || !ctx.options.agents?.owns(runtime.info.id)) {
+    if (!installs || !ctx.options.agents?.owns(runtime.info.id, true)) {
       throw new Error(
         `${runtime.info.presentation.name} is not an agent whose install HarnessDesk chooses.`,
       )
@@ -152,7 +152,7 @@ export const accountMethods = {
   'acp/update': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     const agents = ctx.options.agents
-    if (!agents?.owns(runtime.info.id)) {
+    if (!agents?.owns(runtime.info.id, true)) {
       throw new Error(
         `${runtime.info.presentation.name} was not installed by HarnessDesk, so its package manager updates it.`,
       )
@@ -169,7 +169,7 @@ export const accountMethods = {
       restarted = check.changed && check.restarted
       collectable = restarted
     }
-    for (const row of agents.entries()) {
+    for (const row of agents.entries(true)) {
       if (row['accountOf'] !== runtime.info.id || typeof row['id'] !== 'string') continue
       const extra = ctx.runtimes.get(row['id'])
       if (!extra?.checkInstallation) continue
@@ -201,8 +201,9 @@ export const accountMethods = {
     // up. Without this a user stored a key and the very next turn failed
     // saying there was none.
     const applied = await ctx.accounts.reloadSecrets(params.runtime)
+    const waits = applied === 'busy' ? ctx.runtimes.resolve(params).secretWaitsFor?.('the new key is used') : null
     await ctx.accounts.announce(params.runtime)
-    return { applied }
+    return { applied, ...(waits ? { waits } : {}) }
   },
 
   'runtime/apiKey/clear': async (ctx, params) => {
@@ -211,7 +212,8 @@ export const accountMethods = {
     await ctx.usage().forgetHistory(params.runtime)
     await ctx.usage().refreshLocalBilling(params.runtime)
     const applied = await ctx.accounts.reloadSecrets(params.runtime)
+    const waits = applied === 'busy' ? ctx.runtimes.resolve(params).secretWaitsFor?.('the old key is dropped') : null
     await ctx.accounts.announce(params.runtime)
-    return { applied }
+    return { applied, ...(waits ? { waits } : {}) }
   },
 } satisfies MethodsUnder<'acp/' | AccountRuntimePrefix | InstallRuntimePrefix>

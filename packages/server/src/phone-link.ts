@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -22,6 +21,7 @@ import { folderName, scrub } from './phone-redact.js'
 import { LEAD_AGENT_REFUSAL_TEXT, phoneAlertsOf } from '@harnessdesk/protocol'
 import type { Approval, LeadCard, LeadProject, LeadSchedule, LeadWindowProjection, LeadWorkBoard, LeadWorkCard, LeadWorkProved, PhoneTeamRun } from '@harnessdesk/protocol'
 import { phoneTeamRunLight } from './phone-team-run.js'
+import { readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
 
 /** What the wire methods under `phone/` reach: the window decides, the service obeys. */
 export interface PhoneLinkControl {
@@ -108,10 +108,14 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/team/changes': 'read',
     'workspace/team/stop': 'run',
     'workspace/session/start': 'run',
+    // What the agent being picked for a new session offers. It starts that agent, so it is Run, as the start itself is.
+    'workspace/agent/models': 'run',
     'workspace/session/send': 'run',
     'workspace/session/continueInCopy': 'run',
     // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).
     'workspace/session/option': 'run',
+    // Its model and effort. What the agent may do without asking never grows by it (`CarefulChanges`).
+    'workspace/session/model': 'run',
     'workspace/stop': 'run',
     // Continue or discard the replies waiting in a session's queue: Run, as sending one is.
     'workspace/session/queue': 'run',
@@ -294,10 +298,11 @@ const WORKSPACE_EVENTS = new Set([
 /**
  * What moves inside a conversation without moving the snapshot: a step starting or ending, a command printing, an
  * answer being written, the plan, the turn's diff. None of these rebuilt anything for a phone, so one reading a
- * working conversation saw it stand still between the turn's start and its end (or its next approval). They say only
+ * working conversation saw it stand still between the turn's start and its end (or its next approval). A model or a
+ * permission changed at the desk is one of them too, since the open conversation shows both. They say only
  * that the conversation moved, at most once per `threadIntervalMs` for each: the phone that has it open reads it again.
  */
-const THREAD_EVENTS = new Set(['item/started', 'item/delta', 'item/completed', 'turn/plan', 'turn/diff', 'session/queue'])
+const THREAD_EVENTS = new Set(['item/started', 'item/delta', 'item/completed', 'turn/plan', 'turn/diff', 'session/queue', 'session/options'])
 const THREAD_INTERVAL_MS = 1000
 export const changesPhoneUsage = (event: WireNotification): boolean =>
   event.method === 'usage/updated' || event.method === 'usage/removed' ||
@@ -325,6 +330,8 @@ const PHONE_DEVICE_METHODS = new Set([
   // A saved Flow is started by a phone the link proved, under that phone's own key: the origin is never the phone's word.
   // Listing them names the device too: whether an assistant may start one is its own permission.
   'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
+  // A Run's page says what the device that asks may do to it.
+  'workspace/team/run/read',
   // A once-only action is remembered under the key of the phone the link proved, never one the phone names.
   'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   // A sign-in belongs to the phone that started it.
@@ -332,12 +339,14 @@ const PHONE_DEVICE_METHODS = new Set([
   'workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy',
   // Releasing a waiting reply sends it, so what the asking device may do is looked at.
   'workspace/session/queue',
+  // Asked again right before the change whether the browser may still start work.
+  'workspace/session/model',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel',
   'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
-const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
-  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy', 'workspace/session/queue', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
+const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop', 'workspace/team/run/read',
+  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy', 'workspace/session/queue', 'workspace/session/model', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,
@@ -363,7 +372,7 @@ const phoneLeadCard = (card: LeadCard): LeadCard => card.type === 'plan' ? { ...
  * the file or folder they are about: that is what the person says yes to.
  */
 const phoneWindow = (view: LeadWindowProjection): LeadWindowProjection => {
-  const { recordedStepInFlight: _desktopOnly, ...phone } = view, { thread } = view
+  const { recordedStepInFlight: _desktopOnly, waiting: _waiting, ...phone } = view, { thread } = view
   return !thread ? phone : { ...phone, thread: { ...thread, project: phoneProject(thread.project),
     ...(thread.contract === undefined ? {} : { contract: phoneContract(thread.contract) }),
     ...(thread.cards && { cards: thread.cards.map(phoneLeadCard) }),
@@ -382,7 +391,7 @@ const answers = <T>(as: (result: T) => T, methods: Record<Answering<T>, true>): 
  */
 const PHONE_RESULTS = new Map<string, (result: never) => unknown>([
   ...answers<LeadAutonomyView>(phoneAutonomy, { 'lead/autonomy/read': true, 'lead/autonomy/set': true, 'lead/deadline/set': true, 'lead/settings/decide': true }),
-  ...answers<LeadWindowProjection>(phoneWindow, { 'lead/thread/read': true, 'lead/settings/read': true, 'lead/settings/update': true, 'lead/card/decide': true, 'lead/action/perform': true, 'lead/approval/revoke': true, 'lead/stop': true, 'lead/resume': true, 'lead/steer': true, 'lead/budget/raise': true, 'lead/spendLimit/set': true }),
+  ...answers<LeadWindowProjection>(phoneWindow, { 'lead/thread/read': true, 'lead/thread/waiting': true, 'lead/settings/read': true, 'lead/settings/update': true, 'lead/card/decide': true, 'lead/action/perform': true, 'lead/approval/revoke': true, 'lead/stop': true, 'lead/resume': true, 'lead/steer': true, 'lead/budget/raise': true, 'lead/spendLimit/set': true }),
   ...answers<LeadSchedule>(phoneSchedule, { 'lead/schedule/read': true, 'lead/schedule/update': true, 'lead/repeat/control': true }),
   ...answers<LeadWorkBoard>(phoneWorkBoard, { 'lead/work/list': true, 'lead/work/close': true, 'lead/reminder/cancel': true, 'lead/reminder/clear': true }),
   ...answers<LeadWorkCard>(phoneWorkCard, { 'lead/work/read': true, 'lead/work/note': true, 'lead/work/judge': true }),
@@ -411,7 +420,7 @@ export const phoneActionRefusal = (method: string, params: unknown): string | nu
 }
 
 /** Starts the LAN listener against a running host and hands the window its controls. */
-export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' | 'attachPhoneLink' | 'assistantProjects'> & Partial<Pick<Host, 'accountNames'>>, logger: Logger, options: PhoneLinkOptions): Promise<RunningPhoneLink> {
+export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' | 'attachPhoneLink' | 'assistantProjects'> & Partial<Pick<Host, 'accountNames' | 'earlierAnswer'>>, logger: Logger, options: PhoneLinkOptions): Promise<RunningPhoneLink> {
   const log = logger.child('phone-link')
   let closed = false
   const controls = new Set<Promise<unknown>>()
@@ -449,6 +458,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
         params = choice
       } else params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(PHONE_OWN_METHODS.has(method) ? { phone: device.id } : {}) }
     }
+    // Words wait only where the list of them is shown, which is no device but the computer.
+    if (method === 'lead/thread/send') { const { queue: _waits, ...said } = params as Record<string, unknown>; params = said }
     // A browser asks with what its table allows and no more: an option that makes the desk work for a part of the
     // answer a browser is never sent is not passed on.
     if (browser) params = browserParams(method, params)
@@ -510,8 +521,23 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       throw new PhoneCallError(code, browser ? browserRefusalWords(said, host.accountNames?.() ?? []) : said)
     }
   }
+  /**
+   * What a request came to that this device sent while Start work was on, when it asks again with the key after it went
+   * off. Who asks is the device the link proved, whatever the request says. A phone and a browser that reads
+   * conversations are told; an assistant is not, whose requests are kept elsewhere. A request the call would not take
+   * is not looked for. The answer is cut for a browser as that call's always is.
+   */
+  const earlier = async (method: string, params: unknown, device: Device): Promise<{ readonly answer: unknown } | null> => {
+    const kind = kindOf(device)
+    if (closed || options.available?.() === false || !host.earlierAnswer) return null
+    if (kind !== 'phone' && !(kind === 'browser' && readsConversations(device))) return null
+    let asked: unknown
+    try { asked = parseClientMessage({ id: 0, method, params: params ?? {} }).params } catch { return null }
+    const came = await host.earlierAnswer(device.id, device.createdAt, method, asked)
+    return came && kind === 'browser' ? { answer: browserDeskResult(method, came.answer, grantsNow(device), host.accountNames?.()) } : came
+  }
   const service = await PhoneLinkService.start({
-    dir: join(options.home, 'phone-link'), policy: PHONE_POLICY, surfaces: { browser: browserSurface, assistant: ASSISTANT_SURFACE }, call, port: options.port, host: options.host,
+    dir: join(options.home, 'phone-link'), policy: PHONE_POLICY, surfaces: { browser: browserSurface, assistant: ASSISTANT_SURFACE }, call, earlier, port: options.port, host: options.host,
     name: options.name ?? hostname(), includeLoopback: options.includeLoopback, now: options.now,
     log: (message, fields) => log.info(message, fields),
   })
@@ -916,7 +942,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       ...(unusedOff?.length ? { unusedOff } : {}),
       // A phone's alone: no other kind is ever sent a notification.
       ...(kind && kind !== 'phone' ? {} : { alerts: alertsOf(id) }) })),
-    pending: service.pending().map(({ id, kind, name, deviceId, requestedAt, code }) => ({ id, ...(kind !== 'phone' ? { kind } : {}), name, deviceId, requestedAt, code })),
+    pending: service.pending().map(({ id, kind, name, deviceId, requestedAt, code, left }) => ({ id, ...(kind !== 'phone' ? { kind } : {}), name, deviceId, requestedAt, code, ...(left ? { left } : {}) })),
     usedCodes: [...service.usedCodes()],
     replacedCodes: [...service.replacedCodes()],
     refusals: service.refusals().map(({ reason, at, name }) => ({ reason, at, name })),
@@ -962,8 +988,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     allow: (id, tiers) => { admitted(); service.allow(id, tiers); return state() },
     deny: id => { admitted(); service.deny(id); return state() },
     revoke: device => controlWork(async () => {
-      // The unlink is on disk before the phone goes, so a removal that cannot be recorded fails as a whole rather than
-      // leaving an account link nothing will remove. The account link follows, now or once the account can be reached.
+      // The unlink is on disk before the phone goes, where the disk takes it. A phone that is lost is removed whatever
+      // the disk answers: that is what keeps it out of this desk. The account link follows, now or once it can be reached.
       // Only a phone this desk has paired can have an account link to remove.
       const recorded = service.devices().some(known => known.id === device) ? await unlinks?.record(device) : false
       reports.delete(device)
@@ -1070,36 +1096,43 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
  * removed; this only stops the account handing it new tickets for the relay, so it waits for the account when that
  * cannot be reached, and survives a restart.
  */
-class UnlinkOutbox {
-  #ids: Set<string>
+export class UnlinkOutbox {
+  readonly #ids = new Set<string>()
+  /** False while the file cannot be read: nothing is written over it, and the next use reads it again. */
+  #read = false
   #flushing: Promise<void> = Promise.resolve()
   /** Every replacement of the file, in order; each writes the list as it is when its turn comes. */
   #writing: Promise<void> = Promise.resolve()
 
-  private constructor(private readonly file: string, private readonly account: PhoneRelayAccount, private readonly log: Logger, ids: readonly string[]) {
-    this.#ids = new Set(ids)
-  }
+  private constructor(private readonly file: string, private readonly account: PhoneRelayAccount, private readonly log: Logger) {}
 
   static async open(file: string, account: PhoneRelayAccount, log: Logger): Promise<UnlinkOutbox> {
-    const ids = await readFile(file, 'utf8').then(text => {
+    const outbox = new UnlinkOutbox(file, account, log)
+    await outbox.#load().catch(error => log.warn('phones waiting to be unlinked could not be read', { error: String(error) }))
+    return outbox
+  }
+
+  async #load(): Promise<void> {
+    if (this.#read) return
+    const ids = await readSavedFile(this.file, text => {
       const value: unknown = JSON.parse(text)
-      return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string').slice(0, MAX_UNLINKS) : []
-    }).catch(() => [])
-    return new UnlinkOutbox(file, account, log, ids)
+      // This build's list is a bare array; a later one that says its version is refused as every newer file is.
+      if (!Array.isArray(value)) { savedRecord(this.file, text); throw new TypeError('Not a list of phones') }
+      return value.filter((id): id is string => typeof id === 'string').slice(0, MAX_UNLINKS)
+    })
+    for (const id of ids ?? []) this.#ids.add(id)
+    this.#read = true
   }
 
   /**
-   * Saved before anything goes out, so Remove phone never waits on the account's network. Throws when it cannot be
-   * saved; true when this call added the id, so only that call takes it back.
+   * Saved before anything goes out, so Remove phone never waits on the account's network. A list that cannot be saved
+   * does not keep a lost phone here: the id is held in memory, the account is asked at once and as long as the desk
+   * runs, and a later save takes it along. True when this call added the id, so only that call takes it back.
    */
   async record(id: string): Promise<boolean> {
     if (this.#ids.has(id)) return false
-    if (this.#ids.size >= MAX_UNLINKS) throw new Error('Too many phone removals are waiting for the account.')
     this.#ids.add(id)
-    try { await this.#write() } catch (error) {
-      this.#ids.delete(id)
-      throw error
-    }
+    await this.#write().catch(error => this.log.warn('a removed phone is not in the saved list of phones to unlink', { error: String(error) }))
     return true
   }
 
@@ -1108,7 +1141,8 @@ class UnlinkOutbox {
     if (this.#ids.delete(id)) await this.#write()
   }
 
-  async idle(): Promise<void> { await this.#flushing; await this.#writing }
+  /** Resolves once nothing is under way. A save that failed was said where it was asked for, and never stops a close. */
+  async idle(): Promise<void> { await this.#flushing; await this.#writing.catch(() => {}) }
 
   flush(): Promise<void> {
     this.#flushing = this.#flushing.then(() => this.#flush(), () => this.#flush())
@@ -1116,6 +1150,7 @@ class UnlinkOutbox {
   }
 
   async #flush(): Promise<void> {
+    await this.#load().catch(() => {})
     if (this.#ids.size === 0) return
     let status: HarnessDeskAccountStatus
     try { status = await this.account.status() } catch { return }
@@ -1145,14 +1180,8 @@ class UnlinkOutbox {
   }
 
   async #replace(): Promise<void> {
-    const temporary = `${this.file}.${process.pid}.${randomUUID()}.tmp`
-    try {
-      await writeFile(temporary, JSON.stringify([...this.#ids]), { mode: 0o600 })
-      await rename(temporary, this.file)
-    } catch (error) {
-      await unlink(temporary).catch(() => {})
-      throw error
-    }
+    await this.#load()
+    await writeHomeFile(this.file, JSON.stringify([...this.#ids]), 0o600)
   }
 }
 

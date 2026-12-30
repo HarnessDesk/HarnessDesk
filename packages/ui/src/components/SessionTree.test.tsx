@@ -1,7 +1,7 @@
 import { ROW_STATE_TITLE } from '../design'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { describe, afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   runtimeId,
@@ -44,7 +44,17 @@ afterEach(() => {
   container.remove()
 })
 
+/** Rows as wide as twenty-six letters, a letter being one pixel. */
+const narrowRows = () => {
+  const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return { width: this.dataset.part === 'ruler' ? this.textContent!.length : this.dataset.slot === 'name-truncate' ? 26 : 0 } as DOMRect
+  })
+  onTestFinished(() => box.mockRestore())
+}
+const drawnName = (name: HTMLElement): string => name.dataset.cut ?? name.firstChild!.textContent!
+
 it('shows the beginning unless a displayed conversation in the same project shares it', async () => {
+  narrowRows()
   const store = new AppStore('ws://localhost:0/')
   const runtime = runtimeId('demo')
   const titles = [
@@ -55,6 +65,7 @@ it('shows the beginning unless a displayed conversation in the same project shar
     'Check the latest export',
     'Build the release for the store',
     'Write the migration notes for the library',
+    'Name the export after its day',
   ]
   const history = titles.map((title, index) => ({
     id: sessionId(`chat-${index}`), runtime, title, preview: null,
@@ -65,15 +76,21 @@ it('shows the beginning unless a displayed conversation in the same project shar
   await act(async () => root.render(<StoreProvider store={store}><SessionTree now={20} /></StoreProvider>))
   const row = (index: number) => [...container.querySelectorAll<HTMLButtonElement>('button[title]')]
     .find(button => button.title.startsWith(`${titles[index]} · `))
-  expect(row(0)?.querySelector('bdi')?.textContent).toBe(titles[0])
-  expect(row(1)?.querySelector('bdi')?.textContent).toBe(titles[1])
-  expect(row(2)?.querySelector('bdi')).toBeNull()
-  expect(row(3)?.querySelector('bdi')).toBeNull()
-  expect(row(6)?.querySelector('bdi')).toBeNull()
+  const names = () => new Map([...container.querySelectorAll<HTMLElement>('[data-slot="name-truncate"]')]
+    .map(name => [name.firstChild!.textContent, drawnName(name)]))
+  expect(names().get(titles[0]!)).toBe('Make a 12 … notes app')
+  expect(names().get(titles[1]!)).toBe('MAKE A 12 … calendar app')
+  // Its namesake is in another project, or not shown: the beginning is enough.
+  expect(names().get(titles[2]!)).toBe('Write the migration notes…')
+  expect(names().get(titles[3]!)).toBe('Build the release for the…')
   expect(row(5)).toBeUndefined()
-  act(() => [...container.querySelectorAll('button')].find(button => button.textContent === 'Show more')!.click())
-  expect(row(3)?.querySelector('bdi')?.textContent).toBe(titles[3])
-  expect(row(5)?.querySelector('bdi')?.textContent).toBe(titles[5])
+  await act(async () => {
+    [...container.querySelectorAll('button')].find(button => button.textContent === 'Show more')!.click()
+    // The store tells the screen once a frame.
+    await new Promise(done => setTimeout(done, 30))
+  })
+  expect(names().get(titles[3]!)).toBe('Build the release … demo')
+  expect(names().get(titles[5]!)).toBe('Build the release … store')
   expect(row(2)?.title).toContain(titles[2])
 })
 
@@ -95,6 +112,37 @@ it('opens the selected sidebar conversation beside the current subject', async (
   expect(store.getSnapshot().sessions.get(sessionKey(runtime, id))?.turns[0]?.items[0]).toMatchObject({ text: 'Unique secondary answer' })
   expect(store.getSnapshot().activeSessionKey).toBe(before)
   expect(request.mock.calls.some(([method]) => method === 'session/close')).toBe(false)
+})
+
+it('leaves out the open conversations the host says are archived on every connection, and lists a restored one once', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const runtime = runtimeId('demo')
+  const info = { id: runtime, presentation: { name: 'Demo' }, capabilities: {} } as RuntimeInfo
+  const row = (id: string, archived = false) =>
+    ({ id: sessionId(id), runtime, title: `session-${id}`, preview: null, cwd: '/project', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived }) as SessionSummary
+  // The host says so only where it is: an open conversation carries no word about it.
+  const open = (id: string, archived?: true) => {
+    const { archived: _row, ...facts } = row(id)
+    return { ...facts, ...(archived ? { archived } : {}), itemsLoaded: false, turns: [] } as unknown as Session
+  }
+  Object.assign(store.getSnapshot(), { status: 'open', activeRuntime: runtime, workspace: { path: '/project', name: 'project' } })
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) =>
+    method === 'session/index' ? { data: [row('kept')], nextCursor: null } : null) as never)
+  const notify = (store.transport as unknown as { handlers: TransportEvents }).handlers.onNotification
+  const connect = (sessions: readonly Session[]) => act(async () => {
+    notify({ method: 'sync', params: { runtimes: [info], sessions } } as unknown as WireNotification)
+    await store.loadHistory({ reset: true })
+  })
+  // The store wakes the list once a frame.
+  const shows = (...titles: string[]) => vi.waitFor(() => expect(rowTitles(container).sort()).toEqual(titles))
+  await act(async () => root.render(<StoreProvider store={store}><SessionTree now={10} /></StoreProvider>))
+  await connect([open('kept'), open('one', true), open('two')])
+  await shows('session-kept', 'session-two')
+  // Archived in another window while this one was away.
+  await connect([open('kept'), open('one', true), open('two', true)])
+  await shows('session-kept')
+  await act(async () => notify({ method: 'session/indexChanged', params: { upserted: [row('one')], removed: [] } } as unknown as WireNotification))
+  await shows('session-kept', 'session-one')
 })
 
 it('shows a host pin spelled runtime:id as pinned and first, and unpins it from the row menu', async () => {
@@ -317,13 +365,10 @@ it('uses the rendered room and indexed session names for virtual type-ahead', ()
     workspaces: [{ path: '/repo', name: 'repo', lastOpenedAt: 1 }], history: [renamed, ...rest],
     sessions: new Map([[sessionKey(renamed.runtime, renamed.id), { ...renamed, title: 'Stale runtime title' }]]),
     teams: new Map([[board.id, board]]), goals: new Map([[board.id, goal]]),
+    listPrefs: { ...emptySnapshot().listPrefs, expandedProjects: ['/repo'] },
   } as unknown as AppSnapshot
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
-  for (let page = 0; page < 1; page += 1) {
-    const more = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')].find((one) => /more$/.test(one.textContent?.trim() ?? ''))!
-    act(() => more.click())
-  }
   const project = container.querySelector<HTMLElement>('[data-virtual-project="true"][data-virtual-labels]')!
   const labels = JSON.parse(project.dataset.virtualLabels ?? '[]') as string[]
   expect(labels).toContain('Chosen conversation name')
@@ -354,9 +399,17 @@ it('moves into an unmounted windowed conversation and mounts it before focusing'
     id: `session-${index}`, runtime: runtime.id, title: `Session${index}`, preview: null, cwd: '/repo',
     status: { type: 'notLoaded' }, createdAt: 1, updatedAt: index, archived: false,
   }) as unknown as SessionSummary
-  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id,
+  let snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id,
     runtimes: [runtime], history: Array.from({ length: 60 }, (_, index) => summary(index)) } as unknown as AppSnapshot
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  const listeners = new Set<() => void>()
+  const store = {
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => snapshot,
+    loadWorktrees: async () => {},
+    setProjectExpanded: (folders: readonly string[]) => {
+      snapshot = { ...snapshot, listPrefs: { ...snapshot.listPrefs, expandedProjects: folders } }
+      listeners.forEach((listener) => listener())
+    },
+  } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
 
   const more = () => [...container.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')]
@@ -658,6 +711,11 @@ const treeWith = (
     getSnapshot: () => snapshot,
     toggleCollapsed: vi.fn(),
     setOthersOpen: vi.fn(),
+    loadWorktrees: async () => {},
+    setProjectExpanded: (folders: readonly string[], expanded: boolean) => {
+      snapshot = { ...snapshot, listPrefs: { ...snapshot.listPrefs, expandedProjects: expanded ? [...folders] : [] } }
+      listeners.forEach((listener) => listener())
+    },
     openTeamRoom: vi.fn(),
     setTeamFramePage: vi.fn(),
     openSession: vi.fn(),
@@ -838,6 +896,7 @@ it('draws a pinned conversation once in Pinned, preserving pin order and hiding 
 })
 
 it('compares visible pinned and unpinned titles in their own project', () => {
+  narrowRows()
   const first = summary({ id: 'notes', title: 'Prepare the launch notes for the web app' })
   const second = summary({ id: 'desktop', title: 'Prepare the launch notes for the desktop app' })
   const unrelated = summary({ id: 'mobile', title: 'Prepare the launch notes for the mobile app', cwd: '/other' })
@@ -845,14 +904,15 @@ it('compares visible pinned and unpinned titles in their own project', () => {
   const pin = (...rows: SessionSummary[]) => update({
     listPrefs: { ...store.getSnapshot().listPrefs, pinnedSessions: rows.map(row => sessionKey(row.runtime, row.id)) },
   })
-  const endings = () => [...container.querySelectorAll('[data-region="session-row"] bdi')].map(row => row.textContent)
-  expect(endings()).toEqual([first.title, second.title])
+  const endings = () => [...container.querySelectorAll<HTMLElement>('[data-region="session-row"] [data-slot="name-truncate"]')].map(drawnName).filter(name => name.includes(' … '))
+  const web = 'Prepare the … web app', desktop = 'Prepare the … desktop app'
+  expect(endings()).toEqual([web, desktop])
   pin(first, unrelated)
   const pinned = container.querySelector('[data-sidebar-band="pinned"]')!
-  expect(pinned.querySelector('bdi')?.textContent).toBe(first.title)
-  expect(endings()).toEqual([first.title, second.title])
+  expect(drawnName(pinned.querySelector('[data-slot="name-truncate"]')!)).toBe(web)
+  expect(endings()).toEqual([web, desktop])
   pin(first, second, unrelated)
-  expect(endings()).toEqual([first.title, second.title])
+  expect(endings()).toEqual([web, desktop])
   update({ listPrefs: { ...store.getSnapshot().listPrefs, collapsed: ['/repo'], pinnedSessions: [sessionKey(first.runtime, first.id)] } })
   expect(endings()).toEqual([])
 })
@@ -1481,15 +1541,16 @@ it('keeps an open project menu when only the conversation’s original alias dis
   const chosen = { path: link, realPath: real, name: 'desk', lastOpenedAt: 1 }
   const other = { path: '/other', name: 'other', lastOpenedAt: 2 }
   const chat = summary({ id: 'notes', cwd: link })
-  const openTerminal = vi.fn(), archiveSessions = vi.fn(), forgetWorkspace = vi.fn()
-  const view = treeWith([], [chat], [], { othersOpen: true }, other, null, new Map(), { openTerminal, archiveSessions, forgetWorkspace })
+  const openTerminal = vi.fn(), archiveSessions = vi.fn(async () => true), forgetWorkspace = vi.fn()
+  const missing = { ...chat, folderGone: true, availableProjectFolder: real }
+  const readProjectSessions = vi.fn(async () => [missing])
+  const view = treeWith([], [chat], [], { othersOpen: true }, other, null, new Map(), { openTerminal, archiveSessions, forgetWorkspace, readProjectSessions })
   view.update({ workspaces: [other, chosen], historyIdentity: [chat], health: { state: 'ready' } as AppSnapshot['health'] })
   const selector = `[data-project-root="${real}"]`
   const project = view.container.querySelector<HTMLElement>(selector)!
   act(() => project.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal')!
   expect(terminal).toBeTruthy()
-  const missing = { ...chat, folderGone: true, availableProjectFolder: real }
   view.update({ history: [missing], historyIdentity: [missing], foldersGone: new Map([[link, 'Folder no longer exists.']]) })
   expect(view.container.querySelector(selector)).toBe(project)
   expect(project.querySelector('[data-region="session-row"]')).toBeNull()
@@ -1498,11 +1559,11 @@ it('keeps an open project menu when only the conversation’s original alias dis
   expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
   act(() => project.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Remove project…')!
-  act(() => remove.click())
+  await act(async () => remove.click())
   const confirm = document.querySelector<HTMLElement>('[aria-label="Remove project"]')!
   expect(confirm.textContent).toContain('1 session')
   await act(async () => [...confirm.querySelectorAll('button')].find(button => button.textContent === 'Remove')!.click())
-  expect(archiveSessions).toHaveBeenCalledExactlyOnceWith([missing])
+  expect(archiveSessions).toHaveBeenCalledExactlyOnceWith([missing], expect.any(Function))
   expect(forgetWorkspace).toHaveBeenCalledExactlyOnceWith(link)
   // The history still identifies this project after the recent workspace rolls off.
   view.update({ workspaces: [other] })
@@ -1576,7 +1637,7 @@ it.each([
   }
   expect(startSessionIn).toHaveBeenCalledExactlyOnceWith(real)
   expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
-  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith(real)
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith(real, { chosen: true })
 })
 
 it('two rooms of one name in a project outside the tree are two rows', () => {
@@ -1989,8 +2050,19 @@ it('uses the first ask while the history row still has no title or preview', () 
   const { container: tree } = treeWith([], [indexed], [live], {}, undefined, key)
 
   const row = tree.querySelector<HTMLButtonElement>('button[data-active]')
-  expect(row?.textContent).toContain(firstAsk)
+  // The row says a short name; the whole of what was asked is on its hover.
+  expect(row?.textContent).toContain('List the storefront files')
+  expect(row?.textContent).not.toContain('product cards')
+  expect(row?.title.split('\n')[0]).toContain(firstAsk)
   expect(row?.textContent).not.toContain('Untitled session')
+})
+
+it('says nothing but its name on the hover of a chat somebody named', () => {
+  const named = summary({ id: 'named', title: 'Storefront map', preview: 'List the storefront files and tell me where the product cards are implemented.' })
+  const { container: tree } = treeWith([], [named], [])
+  const row = [...tree.querySelectorAll<HTMLElement>('button[title]')].find(one => one.textContent?.includes('Storefront map'))
+  expect(row?.title).toContain('Storefront map')
+  expect(row?.title).not.toContain('product cards')
 })
 
 it('reads the ask past the context blocks the composer puts before it', () => {
@@ -2331,6 +2403,18 @@ it('starts Rename with the name the row shows, selected, even when that name is 
   expect(renameSession).not.toHaveBeenCalled()
 })
 
+it('starts Rename with the shown name where an agent lists the chat by the message itself', () => {
+  const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
+  const asked = 'can you please fix the footer?'
+  const row = { id: 'session-m', runtime: runtime.id, title: asked, preview: asked, cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived: false } as unknown as SessionSummary
+  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], history: [row] } as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openSession: vi.fn(), renameSession: vi.fn() } as unknown as AppStore
+  act(() => { root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>) })
+  act(() => [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find(button => button.getAttribute('aria-label') === 'Actions for Fix the footer')!.click())
+  act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Rename'))!.click())
+  expect(container.querySelector<HTMLInputElement>('[data-left-rename] input')!.value).toBe('Fix the footer')
+})
+
 it('starts Rename on a numbered row with the name alone, never its (2)', () => {
   const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
   const asked = (id: string, createdAt: number) => ({
@@ -2556,9 +2640,13 @@ it('mounts the owning Team for an activated Seat beyond the virtual project wind
     const first = roomRow(view.container, 'Team 0')
     act(() => first.focus())
     first.blur()
+    const shown: Element[] = []
+    const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) { shown.push(this) })
+    onTestFinished(() => scrolled.mockRestore())
     view.update({ activeSessionKey: sessionKey(seat.runtime, seat.id) })
     expect(roomRow(view.container, 'Last Team')).toBeTruthy()
     expect(view.container.querySelector('[data-nested="true"]')).not.toBeNull()
+    expect(shown.map(row => row.closest('[data-region="seat-row"]') !== null)).toEqual([true])
   } finally { rect.mockRestore() }
 })
 
@@ -2837,16 +2925,30 @@ it('gives a linked conversation\'s refused rows their reason, never the conseque
   const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { deleteHistory: 'trash', listHistory: true } } as unknown as RuntimeInfo
   const summary = { runtime: owner, id: sessionId('linked-row'), title: 'Linked task', cwd: '/repo', createdAt: 1, updatedAt: 2,
     status: { type: 'notLoaded' }, conversation: { conversationId: 'c1', segments: [] } } as unknown as SessionSummary
-  const snapshot = { ...emptySnapshot(), history: [summary], runtimes: [runtime] }
+  // No folder is saved here, so the project waits under "Other projects".
+  const snapshot = { ...emptySnapshot(), history: [summary], runtimes: [runtime], listPrefs: { ...emptySnapshot().listPrefs, othersOpen: true } }
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Linked task"]')!.click())
   const menu = document.querySelector('[role="menu"]')!
   const item = (label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
-  for (const label of ['Archive', 'Remove from HarnessDesk', 'Delete everywhere…']) {
+  for (const [label, verb] of [['Archive', 'archived'], ['Remove from HarnessDesk', 'removed'], ['Delete everywhere…', 'deleted']] as const) {
     expect(item(label).getAttribute('aria-disabled')).toBe('true')
-    expect(item(label).querySelector('[data-menu-hint]')?.textContent).toBe('Linked sessions are kept together.')
+    expect(item(label).querySelector('[data-menu-hint]')?.textContent).toBe(`A chat that changed agents can’t be ${verb} yet.`)
   }
+})
+
+it('says of several selected chats that a chosen one changed agents', () => {
+  const rows = ['plain', 'linked'].map(id => summary({ id }))
+  const conversation = { conversationId: 'c1', segments: [{ runtime: rows[1]!.runtime, sessionId: rows[1]!.id }] }
+  const { container: tree } = treeWith([], [rows[0]!, { ...rows[1]!, conversation }])
+  for (const id of ['plain', 'linked']) act(() => tree.querySelector<HTMLButtonElement>(`button[aria-label="${id}"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
+  const archive = [...tree.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')].find(one => one.textContent === 'Archive')!
+  expect(archive.disabled).toBe(true)
+  expect(archive.title).toBe('A chosen chat changed agents and can’t be archived yet.')
+  const remove = [...tree.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')].find(one => one.textContent === 'Delete')!
+  expect(remove.disabled).toBe(true)
+  expect(remove.title).toBe('A chosen chat changed agents and can’t be deleted yet.')
 })
 
 it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, readableHistory: false }, { listHistory: false, deskCopy: true }])('warns when the desk holds the only readable body: %s', patch => {
@@ -3602,7 +3704,7 @@ it('marks unread completions with the Team news dot, below working and failures'
 
 it('bulk pins only unpinned rows, archives all selected rows and confirms an allowed delete', async () => {
   const rows = ['one', 'two'].map(id => summary({ id }))
-  const pin = vi.fn(), archive = vi.fn(async () => {}), remove = vi.fn(async () => ({ disposition: 'trash' as const }))
+  const pin = vi.fn(), archive = vi.fn(async () => true), remove = vi.fn(async () => ({ disposition: 'trash' as const }))
   const view = treeWith([], rows, [], { pinnedSessions: [String(sessionKey(rows[0]!.runtime, rows[0]!.id))] }, undefined, null, new Map(), {
     toggleSessionPinned: pin, archiveSessions: archive, deleteSession: remove,
   })
@@ -3667,7 +3769,7 @@ it('reports one kept-worktree notice after bulk deletion', async () => {
 
 it('unpins an entirely pinned selection and exposes its menu on a selected row', async () => {
   const rows = ['one', 'two'].map(id => summary({ id }))
-  const pin = vi.fn(), archive = vi.fn(async () => {})
+  const pin = vi.fn(), archive = vi.fn(async () => true)
   const view = treeWith([], rows, [], { pinnedSessions: rows.map(row => String(sessionKey(row.runtime, row.id))) }, undefined, null, new Map(), { toggleSessionPinned: pin, archiveSessions: archive })
   for (const id of ['one', 'two']) act(() => view.container.querySelector<HTMLButtonElement>(`button[aria-label="${id}"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
   expect(view.container.querySelector('[role="toolbar"]')?.textContent).toContain('Unpin')
@@ -3916,4 +4018,60 @@ it('shows the live clear even when a sidebar result still carries a quiet timest
   expect(quiet()).not.toBeNull()
   view.update({ sessions: new Map([[key, { ...row, quietSince: undefined, turns: [] } as unknown as Session]]) })
   expect(quiet()).toBeNull()
+})
+
+describe('a project that only chats that changed agents still hold', () => {
+  const changed = (id: string, cwd: string) => ({
+    ...summary({ id, cwd }),
+    conversation: { conversationId: id, segments: [{ runtime: runtimeId('codex'), sessionId: sessionId(`${id}-earlier`) }, { runtime: runtimeId('codex'), sessionId: sessionId(id) }] },
+  })
+  const projects = (tree: HTMLElement): string[] => [...tree.querySelectorAll<HTMLElement>('[data-project-root]')].map(one => one.dataset.projectRoot!)
+  const otherRow = (tree: HTMLElement) => [...tree.querySelectorAll('button')].find(one => one.textContent?.startsWith('Other projects'))
+  /* What the sidebar holds after Remove, and after a restart: the history, and no saved folder that names the project. */
+  const draw = (rows: readonly SessionSummary[], saved: readonly string[] = [], prefs: Partial<AppSnapshot['listPrefs']> = {}) => {
+    const view = treeWith([], rows, [], prefs)
+    view.update({ workspace: null, workspaces: saved.map(path => ({ path, name: path, lastOpenedAt: 1 })) })
+    return view
+  }
+
+  it('waits under Other projects even when it is the only one', () => {
+    const shut = draw([changed('kept', '/work/removed')])
+    expect(otherRow(shut.container)).toBeDefined()
+    expect(projects(shut.container)).toEqual([])
+    const open = draw([changed('kept', '/work/removed')], [], { othersOpen: true })
+    expect(projects(open.container)).toEqual(['/work/removed'])
+    expect(open.container.querySelector('[data-session-key]')).not.toBeNull()
+  })
+
+  it('does not count toward the two that are always shown', () => {
+    const view = draw([changed('kept', '/work/removed'), summary({ id: 'a', cwd: '/work/a' }), summary({ id: 'b', cwd: '/work/b' })])
+    expect([...projects(view.container)].sort()).toEqual(['/work/a', '/work/b'])
+    expect(otherRow(view.container)).toBeDefined()
+  })
+
+  it.each([
+    { case: 'three or more projects are listed', rows: [changed('kept', '/work/removed'), ...['a', 'b', 'c'].map(id => summary({ id, cwd: `/work/${id}` }))], saved: [] },
+  ])('stays there when $case', ({ rows, saved }) => {
+    expect(projects(draw(rows, saved).container)).not.toContain('/work/removed')
+  })
+
+  it.each([
+    { case: 'a saved folder names it again', rows: [changed('kept', '/work/removed')], saved: ['/work/removed'], prefs: {} },
+    { case: 'an ordinary chat is beside it', rows: [changed('kept', '/work/removed'), summary({ id: 'plain', cwd: '/work/removed' })], saved: [], prefs: {} },
+    { case: 'the person pins it again', rows: [changed('kept', '/work/removed')], saved: [], prefs: { pinned: ['/work/removed'] } },
+  ])('is shown as any project when $case', ({ rows, saved, prefs }) => {
+    const view = draw(rows, saved, prefs)
+    expect(projects(view.container)).toEqual(['/work/removed'])
+    expect(otherRow(view.container)).toBeUndefined()
+  })
+
+  it('opens Other projects for the chat of it that is on screen', () => {
+    const kept = changed('kept', '/work/removed')
+    const view = treeWith([], [kept], [], {}, undefined, sessionKey(kept.runtime, kept.id))
+    view.update({ workspace: null, workspaces: [] })
+    view.update({ activeSessionKey: null })
+    vi.mocked(view.store.setOthersOpen).mockClear()
+    view.update({ activeSessionKey: sessionKey(kept.runtime, kept.id) })
+    expect(view.store.setOthersOpen).toHaveBeenCalledWith(true)
+  })
 })

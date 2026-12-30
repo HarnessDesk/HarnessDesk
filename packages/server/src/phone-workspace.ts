@@ -1,6 +1,7 @@
-import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, periodSpendSaid, todaySpendSaid } from '@harnessdesk/protocol'
+import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, workWaitWords, isSilentUsage, periodSpendSaid, todaySpendSaid } from '@harnessdesk/protocol'
 import { teamLeadStage } from './work-stage.js'
 import {
+  repeatedLabelNumbers,
   sessionLabel,
   type LeadUsageSummary, type LeadUsageWindow, type LeadDeskSummary, type LeadDeskItem, type LeadStage,
   type GoalView, type LedgerQuery, type LedgerReport, type PhoneDashboard, type PhoneProjectShare, type PhoneRange, type PhoneSeatUsage,
@@ -31,8 +32,12 @@ export interface PhoneLiveSession {
   readonly running: boolean
   /** An approval or a question is waiting on the person. */
   readonly waiting: boolean
+  /** Everything it waits with is a question: there is nothing to approve. */
+  readonly asking?: boolean
   /** The latest turn was interrupted: stopped, not finished. */
   readonly stopped?: boolean
+  /** The desk holds its transcript and no agent has it open, as when somebody only read it. */
+  readonly unheld?: boolean
   readonly cost: number | null
   /** Live opening, while the runtime's preview has not reached the index yet. */
   readonly preview?: string | null
@@ -82,10 +87,14 @@ export interface PhoneWorkspacePorts {
   readonly openedFolder?: (cwd: string) => boolean
   readonly now: () => number
   readonly sessions: {
-    page(options: { archived: boolean; cursor?: string; pageSize: number }): { rows: { summary: SessionSummary; cost: number | null }[]; nextCursor: string | null }
+    /**
+     * The open list and its counts leave out a chat whose folder is gone, unless it is pinned or `keep` names it
+     * (`runtime:session`). The archive leaves nothing out, and neither do the figures of what was finished or spent.
+     */
+    page(options: { archived: boolean; cursor?: string; pageSize: number; keep: readonly string[] }): { rows: { summary: SessionSummary; cost: number | null }[]; nextCursor: string | null }
     isOwn(runtime: RuntimeId, id: SessionId): boolean
     /** `byRuntime` lets a count leave out agents the desk cannot show, as the list does. */
-    counts(): { active: number; archived: number; byRuntime?: readonly { runtime: RuntimeId; active: number; archived: number }[] }
+    counts(keep: readonly string[]): { active: number; archived: number; byRuntime?: readonly { runtime: RuntimeId; active: number; archived: number }[] }
     touchedSince(since: number): number
     isTouchedSince(runtime: RuntimeId, id: SessionId, since: number): boolean
     coldStoppedSince(since: number, live: readonly PhoneLiveSession[]): number
@@ -118,7 +127,7 @@ export interface PhoneWorkspacePorts {
   readonly teams: () => Promise<readonly PhoneTeamInput[]>
   /** Why a Team needs its person, in one sentence (who is asking, or why its run stopped); null when nothing says. */
   readonly teamWaiting?: (goal: string, nameOf?: (runtime: string, sessionId: string) => string | undefined) => string | null
-  readonly teamMemberAsk?: (runtime: RuntimeId, id: SessionId) => Omit<PhoneTeamAsk, 'member'> | undefined
+  readonly teamMemberAsk?: (runtime: RuntimeId, id: SessionId) => Omit<PhoneTeamAsk, 'member' | 'session'> | undefined
   readonly reports: () => Promise<readonly UsageReport[]>
   readonly ledger: (query: LedgerQuery) => Promise<LedgerReport>
   /** The Lead's name and the chats it directs (`runtime:session`); null while no Lead runs here. */
@@ -225,6 +234,19 @@ export class PhoneWorkspace {
     return one?.waiting ? 'needs-you' : one?.running || this.#ports.leadChats?.()?.retrying?.has(`${summary.runtime}:${summary.id}`) ? 'running' : 'done'
   }
 
+  /** The name a chat's row carries, before a number tells it from its namesakes. */
+  #labelOf(summary: SessionSummary, one: PhoneLiveSession | undefined): string {
+    return scrub(sessionLabel(summary.title, one?.preview ?? summary.preview, ''))
+  }
+
+  /** The numbers of chats named alike in one project, by id: the sidebar's, for the same chats. */
+  #numbers(chats: readonly SessionSummary[], live: ReadonlyMap<string, PhoneLiveSession>): ReadonlyMap<string, number> {
+    return repeatedLabelNumbers(chats.map(summary => {
+      const label = this.#labelOf(summary, live.get(keyOf(summary.runtime, summary.id)))
+      return { key: `${summary.runtime}:${summary.id}`, label: label && `${summary.repo?.root ?? summary.cwd}\n${label}`, createdAt: summary.createdAt }
+    }))
+  }
+
   #sessionRow(entry: { summary: SessionSummary; cost: number | null }, live: ReadonlyMap<string, PhoneLiveSession>,
     lead: LeadChats | null): PhoneSessionRow | null {
     const { summary } = entry
@@ -241,7 +263,7 @@ export class PhoneWorkspace {
       ...(summary.fromPhone ? { fromPhone: true as const } : {}),
       canDelete: !linked && this.#ports.canDelete?.(summary.runtime) === true,
       ...(linked && { canArchive: false as const }),
-      title: scrub(sessionLabel(summary.title, one?.preview ?? summary.preview, '')) || 'Untitled',
+      title: this.#labelOf(summary, one) || 'Untitled',
       project: this.#projectOf(summary),
       state: this.#stateOf(summary, live),
       // The desk lists the person's own conversations; a Team's seats are listed under their Team. A chat the
@@ -265,13 +287,27 @@ export class PhoneWorkspace {
   }
 
   /**
+   * The chats listed although their folder is gone, beside the pinned ones the index knows itself: those an agent has
+   * open, those at work or waiting for the person, and those the Lead is trying again. Every list and count takes the
+   * same, so none names a chat another leaves out.
+   */
+  #keep(live: readonly PhoneLiveSession[]): readonly string[] {
+    const current = live.filter(one => {
+      if (!one.unheld) return true
+      const { stage } = this.#sessionStage(one)
+      return stage === 'working' || stage === 'queued' || isWaitingOnYou(stage)
+    })
+    return [...current.map(one => `${one.runtime}:${one.id}`), ...this.#ports.leadChats?.()?.retrying ?? []]
+  }
+
+  /**
    * The person's own sessions by state. Live ones are filtered to their own, as `deskSummary` filters them: a Team's
    * seat waiting on the person is the Team's, and counted here it moved one of their sessions from done to needs-you,
    * so the phone and the Lead said different numbers for the same desk (#2150).
    */
-  #counts(all: readonly PhoneLiveSession[]): PhoneSessionsList['counts'] {
+  #counts(all: readonly PhoneLiveSession[], keep: readonly string[]): PhoneSessionsList['counts'] {
     const live = all.filter(one => this.#ports.sessions.isOwn(one.runtime, one.id))
-    const { active, archived } = this.#ownCounts()
+    const { active, archived } = this.#ownCounts(keep)
     const running = live.filter(one => this.#sessionStage(one).stage === 'working').length
     const queued = live.filter(one => this.#sessionStage(one).stage === 'queued').length
     const needsYou = live.filter(one => isWaitingOnYou(this.#sessionStage(one).stage)).length
@@ -283,17 +319,19 @@ export class PhoneWorkspace {
     const liveSessions = this.#ports.live()
     const live = new Map(liveSessions.map(one => [keyOf(one.runtime, one.id), one]))
     const lead = this.#ports.leadChats?.() ?? null
+    const keep = this.#keep(liveSessions)
     const archived = params.state === 'archived'
-    const rows: PhoneSessionRow[] = []
+    const rows: PhoneSessionRow[] = [], seen: SessionSummary[] = []
     let cursor = params.cursor
     let next: string | null = null
     let scanned = 0
     while (rows.length < limit && next === null) {
-      const page = this.#ports.sessions.page({ archived, cursor, pageSize: params.state === undefined || archived ? limit : 200 })
+      const page = this.#ports.sessions.page({ archived, cursor, pageSize: params.state === undefined || archived ? limit : 200, keep })
       let last: SessionSummary | null = null
       for (const [index, entry] of page.rows.entries()) {
         scanned++
         last = entry.summary
+        if (this.#ports.seatName(entry.summary.runtime) !== null) seen.push(entry.summary)
         const row = this.#sessionRow(entry, live, lead)
         if (row && (params.state === undefined || row.state === params.state)) rows.push(row)
         if (rows.length === limit) {
@@ -307,24 +345,27 @@ export class PhoneWorkspace {
       if (scanned >= SCAN_LIMIT && last) { next = phoneCursorOf(last, archived); break }
       cursor = page.nextCursor
     }
-    return { rows, counts: this.#counts(liveSessions), next }
+    // A page is part of the list: a chat keeps its number whichever page, filter or length it is read by.
+    const whole = archived || params.cursor === undefined && next === null ? seen : this.#summarySessions(keep).rows
+    const numbers = this.#numbers(whole, live)
+    return { rows: rows.map(row => numbers.has(row.id) ? { ...row, title: `${row.title} (${numbers.get(row.id)})` } : row), counts: this.#counts(liveSessions, keep), next }
   }
 
-  /** Same 200-row pages and 2,000-session ceiling as filtered Sessions reads; also bound empty pages. */
   /** The person's own conversations by one definition everywhere: those the list can show, so an agent the desk no
    * longer knows is in no count, as it is in no list. */
-  #ownCounts(): { active: number; archived: number } {
-    const counts = this.#ports.sessions.counts()
+  #ownCounts(keep: readonly string[]): { active: number; archived: number } {
+    const counts = this.#ports.sessions.counts(keep)
     if (!counts.byRuntime) return counts
     const shown = counts.byRuntime.filter(one => this.#ports.seatName(one.runtime) !== null)
     return { active: shown.reduce((sum, one) => sum + one.active, 0), archived: shown.reduce((sum, one) => sum + one.archived, 0) }
   }
 
-  #summarySessions(): { rows: SessionSummary[]; partial: boolean } {
+  /** Same 200-row pages and 2,000-session ceiling as filtered Sessions reads; also bound empty pages. */
+  #summarySessions(keep: readonly string[]): { rows: SessionSummary[]; partial: boolean } {
     const rows: SessionSummary[] = []
     let cursor: string | undefined
     for (let pages = 0; pages < SCAN_LIMIT / 200; pages++) {
-      const page = this.#ports.sessions.page({ archived: false, cursor, pageSize: 200 })
+      const page = this.#ports.sessions.page({ archived: false, cursor, pageSize: 200, keep })
       rows.push(...page.rows.slice(0, 200).map(entry => entry.summary).filter(summary => this.#ports.seatName(summary.runtime) !== null))
       if (page.nextCursor === null) return { rows, partial: false }
       cursor = page.nextCursor
@@ -342,17 +383,19 @@ export class PhoneWorkspace {
     const items: LeadDeskItem[] = []
     const stateOf = (stage: LeadStage): LeadDeskItem['state'] => isWaitingOnYou(stage) ? 'needs-you'
       : stage === 'working' ? 'running' : 'idle'
-    const scan = this.#summarySessions()
+    const keep = this.#keep(liveSessions)
+    const scan = this.#summarySessions(keep), numbers = this.#numbers(scan.rows, live)
     for (const summary of scan.rows) {
       const one = live.get(keyOf(summary.runtime, summary.id))
       const { stage, reason } = this.#sessionStage(one)
       // Named as the Sessions list names it: an untitled chat by what it was asked, else by its agent.
-      const title = scrub(sessionLabel(summary.title, one?.preview ?? summary.preview, '')) ||
-        `${this.#ports.seatName(summary.runtime) ?? 'Agent'} conversation`
+      const label = this.#labelOf(summary, one), id = `${summary.runtime}:${summary.id}`, number = numbers.get(id)
+      const title = label ? `${label}${number ? ` (${number})` : ''}` : `${this.#ports.seatName(summary.runtime) ?? 'Agent'} conversation`
       items.push({
-        id: `${summary.runtime}:${summary.id}`, title,
+        id, title,
         project: this.#projectOf(summary), kind: 'chat', updatedAt: summary.updatedAt,
         state: stateOf(stage), ...(isWaitingOnYou(stage) ? { reason } : {}),
+        ...(reason === 'worker-approval' && one?.asking ? { detail: workWaitWords('needs-you') } : {}),
       })
     }
     for (const input of inputs) {
@@ -376,7 +419,7 @@ export class PhoneWorkspace {
       for (const counts of [totals[kind], project[kind]]) counts[state]++
     }
     // The index already has an exact aggregate. Live membership is checked without walking old session rows.
-    const active = this.#ownCounts().active
+    const active = this.#ownCounts(keep).active
     totals.chats.running = liveSessions.filter(one => this.#sessionStage(one).stage === 'working').length
     totals.chats.needsYou = liveSessions.filter(one => isWaitingOnYou(this.#sessionStage(one).stage)).length
     totals.chats.idle = Math.max(0, active - totals.chats.running - totals.chats.needsYou)
@@ -416,7 +459,7 @@ export class PhoneWorkspace {
       if (!running.has(name)) running.set(name, 0)
       return name
     }
-    const scan = this.#summarySessions()
+    const scan = this.#summarySessions(this.#keep([...live.values()]))
     for (const summary of scan.rows) {
       const name = nameOf(summary.runtime)
       if (this.#sessionStage(live.get(keyOf(summary.runtime, summary.id))).stage === 'working')
@@ -610,12 +653,13 @@ export class PhoneWorkspace {
     const lead = row.startedBy === 'lead' ? leadName : undefined
     const { stage, reason } = this.#sessionStage(live, row.state === 'archived')
     const stageReason = stage === 'idle' && reason !== 'stopped' && live?.unanswered ? 'no-reply' : reason
+    // A message left in its queue gives the stage another reason than the stop. The line still says how the chat ended.
     return {
       ...(intervals ? { intervals } : {}),
       stage, stageReason, id: row.id, kind: 'session', title: row.title, ...(row.project ? { project: row.project } : {}),
       canDelete: row.canDelete, ...(row.canArchive === false && { canArchive: false as const }), pinned: row.pinned, archived: row.archived === true, unread: row.unread,
       phase: row.state === 'needs-you' ? 'needsYou' : row.state === 'running' ? 'running' : 'done',
-      line: row.state === 'archived' ? 'Archived' : stageReason === 'failed' ? 'Failed' : row.state === 'needs-you' ? 'Waiting on you' : row.state === 'running' ? 'Working' : stageReason === 'stopped' ? 'Stopped' : stageReason === 'no-reply' ? 'No reply' : 'Done',
+      line: row.state === 'archived' ? 'Archived' : stageReason === 'failed' ? 'Failed' : row.state === 'needs-you' ? 'Waiting on you' : row.state === 'running' ? 'Working' : stageReason === 'stopped' || live?.stopped ? 'Stopped' : stageReason === 'no-reply' ? 'No reply' : 'Done',
       agent: { name: row.seat, ...(split > 0 && this.#ports.agentName ? { agent: this.#ports.agentName(row.id.slice(0, split) as RuntimeId) } : {}), ...(row.brand ? { brand: row.brand } : {}) }, ...(lead ? { by: lead } : {}),
       ...(row.fromPhone ? { fromPhone: true as const } : {}),
       updatedAt: row.lastActivityAt, ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
@@ -691,6 +735,7 @@ export class PhoneWorkspace {
     const waiting = stageReason === 'flow-consent' ? 'Review a Flow step. Continue on desktop.' : row.status === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id, nameOf) ?? cardAsk(input.view) ?? '', 160) : ''
     const asking = row.status === 'needs-you' ? members.find(member => member.waiting && member.readable !== false) : undefined
     const ask = asking && this.#ports.teamMemberAsk?.(asking.session.runtime, asking.session.id)
+    const session = asking && ask?.request ? `${asking.session.runtime}:${asking.session.id}` : undefined
     return {
       stage, stageReason, id: row.id, kind: 'team', title: row.title, ...(row.project ? { project: row.project } : {}), phase, line,
       ...(inactive ? { phase: 'done' as const, line: 'Idle' } : {}),
@@ -705,7 +750,7 @@ export class PhoneWorkspace {
         spent: micros(row.cost ?? 0),
         ...(step ? { step } : {}),
         ...(waiting ? { waiting } : {}),
-        ...(asking && ask ? { ask: { member: scrub(asking.name ?? asking.title, 60) || 'Team member', ...ask } } : {}),
+        ...(asking && ask ? { ask: { member: scrub(asking.name ?? asking.title, 60) || 'Team member', ...ask, ...(session ? { session } : {}) } } : {}),
         ...(owned?.accepted && row.status === 'ready' && !lead?.wrapsOnDesk?.(input.view.goal.id) ? { canWrap: true as const } : {}),
         ...(owned && lead?.relayed?.has(input.view.goal.id) ? { relayed: true as const } : {}),
       },
@@ -952,6 +997,8 @@ const stageOf = (view: GoalView, execution: PhoneTeamInput['execution']): PhoneT
 
 const statusOf = (view: GoalView, execution: PhoneTeamInput['execution']): PhoneTeamStatus => {
   if (view.goal.state === 'wrapped' || view.activity === null) return 'done'
+  // The person stopped its Run and nobody asks for anything: the desk's own stage says so, whatever the board has left.
+  if (view.stage === 'idle' && view.stageReason === 'stopped') return 'stopped'
   if (view.activity === 'needs-you') return 'needs-you'
   if (view.activity === 'ready-to-wrap') return 'ready'
   return execution && (execution.state === 'stopped' || execution.state === 'stalled') ? 'stopped' : 'working'

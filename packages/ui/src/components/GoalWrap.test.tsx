@@ -278,3 +278,97 @@ it('prefills the person’s alternate merge and keeps edits when that receipt ar
   expect(disposition(1).value).toBe('dropped')
   expect(disposition(2).value).toBe('finished')
 })
+
+it('answers for every undecided card with one choice and one reason, and leaves the others alone', async () => {
+  const intents = [1, 2, 3, 4].map(id => ({ id, title: `Card ${id}`, state: id === 1 ? 'done' : 'open', files: [], dependsOn: [], updatedAt: 1 }))
+  const live = { ...view, board: { ...view.board, intents } } as unknown as GoalView
+  const previewGoalWrap = vi.fn(() => new Promise<WrapPreview>(() => {}))
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, previewGoalWrap } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><GoalWrap view={live} onClose={vi.fn()} /></StoreProvider>))
+  act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Stopped early'))
+  // What is missing stands beside the button it keeps grey.
+  const review = [...document.querySelectorAll('button')].find(one => one.textContent === 'Review receipt')!
+  expect(review.closest('[data-slot="dialog-footer"]')?.textContent).toContain('Still to choose: #2, #3, #4.')
+  const choose = (label: string, value: string) => { const select = document.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!; act(() => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })) }); return select }
+  const all = choose('Disposition for 3 cards', 'dropped')
+  expect([1, 2, 3, 4].map(id => document.querySelector<HTMLSelectElement>(`[aria-label="Disposition for #${id} · Card ${id}"]`)!.value)).toEqual(['finished', 'dropped', 'dropped', 'dropped'])
+  act(() => type(document.querySelector<HTMLInputElement>('[aria-label="Reason for 3 cards"]')!, 'Not needed any more'))
+  expect(review.disabled).toBe(false)
+  // One card changed by itself: the shared row says that they no longer agree.
+  choose('Disposition for #3 · Card 3', 'finished')
+  expect(all.value).toBe('')
+  act(() => type(document.querySelector<HTMLInputElement>('[aria-label="Reason for marking Card 3 finished"]')!, 'Read it'))
+  act(() => review.click())
+  expect(previewGoalWrap).toHaveBeenCalledWith('g1', { summary: 'Stopped early', cards: [
+    { id: 1, resolution: 'finished', reason: null },
+    { id: 2, resolution: 'dropped', reason: 'Not needed any more' },
+    { id: 3, resolution: 'finished', reason: 'Read it' },
+    { id: 4, resolution: 'dropped', reason: 'Not needed any more' },
+  ] })
+})
+
+it('counts the cards still to choose where their numbers would not fit beside the buttons', () => {
+  const intents = Array.from({ length: 7 }, (_, index) => ({ id: index + 1, title: `Card ${index + 1}`, state: 'open', files: [], dependsOn: [], updatedAt: 1 }))
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><GoalWrap view={{ ...view, board: { ...view.board, intents } } as unknown as GoalView} onClose={vi.fn()} /></StoreProvider>))
+  act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Stopped early'))
+  expect(document.querySelector('[data-slot="dialog-footer"]')?.textContent).toContain('Still to choose: 7 cards.')
+})
+
+it('says a refused wrap above the question, where the person is', async () => {
+  const done = { ...view, board: { ...view.board, intents: view.board.intents.map(card => ({ ...card, state: 'done' as const })) } }
+  const preview = { stamp: 'old', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, previewGoalWrap: vi.fn(async () => preview),
+    wrapGoal: vi.fn(async () => { throw new Error('This Goal changed while you reviewed its receipt.') }) } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><GoalWrap view={done} onClose={vi.fn()} /></StoreProvider>))
+  const press = async (name: string) => { act(() => [...document.querySelectorAll('button')].find(one => one.textContent === name)!.click()); await act(async () => {}) }
+  act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Finished'))
+  await press('Review receipt'); await press('Wrap Team')
+  const said = [...document.querySelectorAll('[role="dialog"] *')].find(one => one.children.length === 0 && one.textContent?.includes('changed while you reviewed'))!
+  expect(said.compareDocumentPosition(document.querySelector('[aria-label="What finished"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+it('says how many branches go before the press, and keeps the dialog’s own gaps', async () => {
+  const show = async (branchesGo?: number): Promise<string> => {
+    const preview = { stamp: 's1', ...(branchesGo === undefined ? {} : { branchesGo }), receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [{ id: 1, resolution: 'finished', reason: null }], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: ['One'], kept: [] } } as WrapPreview
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, previewGoalWrap: vi.fn(async () => preview), wrapGoal: vi.fn() } as unknown as AppStore
+    act(() => root.render(<StoreProvider key={String(branchesGo)} store={store}><GoalWrap view={view} onClose={vi.fn()} /></StoreProvider>))
+    act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Finished'))
+    finishCard(2, 'Open')
+    await act(async () => [...document.querySelectorAll('button')].find(one => one.textContent === 'Review receipt')!.click())
+    return document.querySelector('[data-slot="dialog-footer"]')!.textContent!
+  }
+  expect(await show(2)).toContain('2 merged branches are deleted with it.')
+  expect(await show(1)).toContain('1 merged branch is deleted with it.')
+  expect(await show(0)).not.toContain('deleted')
+  expect(await show()).not.toContain('deleted')
+  // Its headings stand in the dialog's own stack, which spaces them; a wrapper of its own would take them out of it.
+  for (const name of ['Work', 'Gaps']) {
+    const head = [...document.querySelectorAll('[data-slot="goal-receipt"] *')].find(one => one.children.length === 0 && one.textContent === name)!
+    expect(head.closest('[data-slot="form-stack"]')?.contains(head)).toBe(true)
+    expect([...head.closest('[data-slot="form-stack"]')!.children].some(child => child.contains(head) && !child.textContent!.includes('One'))).toBe(true)
+  }
+})
+
+/* Both steps read or change the project and take seconds: a grey button with its old words reads as a dead one. */
+it('says on the button that it reads the receipt, and then that it wraps', async () => {
+  const preview = { stamp: 's1', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview
+  let read!: () => void, refuse!: () => void
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot,
+    previewGoalWrap: vi.fn(() => new Promise<WrapPreview>(resolve => { read = () => resolve(preview) })),
+    wrapGoal: vi.fn(() => new Promise<never>((_resolve, reject) => { refuse = () => reject(new Error('Stop the running work first.')) })) } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><GoalWrap view={view} onClose={vi.fn()} /></StoreProvider>))
+  const button = (text: string) => [...document.querySelectorAll('button')].find(one => one.textContent === text)
+  act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Finished'))
+  finishCard(2, 'Open')
+  act(() => button('Review receipt')!.click())
+  expect(button('Reading receipt…')?.disabled).toBe(true)
+  expect(button('Review receipt')).toBeUndefined()
+  await act(async () => read())
+  act(() => button('Wrap Team')!.click())
+  expect(button('Wrapping…')?.disabled).toBe(true)
+  expect(button('Wrap Team')).toBeUndefined()
+  await act(async () => refuse())
+  expect(document.body.textContent).toContain('Stop the running work first.')
+  expect(button('Review receipt')?.disabled).toBe(false)
+})

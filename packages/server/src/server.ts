@@ -1,3 +1,4 @@
+import { constants as bufferLimits } from 'node:buffer'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -5,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, resolve, sep } from 'node:path'
 
 import {
+  BACKUP_CHUNK_CHARS,
   ValidationError,
   openedNone,
   parseClientMessage,
@@ -12,12 +14,14 @@ import {
   wireDataOf,
   wireError,
   type HostMethodName,
+  type HostParams,
   type HostToClient,
   type WireNotification,
   type WireResponse,
 } from '@harnessdesk/protocol'
 import { WebSocketServer, type WebSocket } from 'ws'
 
+import { isForFirstMessage } from './failed-starts.js'
 import { PreviewFileTooLargeError, type Host } from './host.js'
 import type { Logger } from './log.js'
 import type { ManagedDoor } from './managed-host.js'
@@ -181,6 +185,31 @@ const attach = (socket: WebSocket, host: Host, logger: Logger): void => {
   }
 
   const detach = host.addBroadcaster((notification: WireNotification) => send(notification))
+  let upload: { id: string; length: number; received: number; pieces: string[] } | undefined
+  const appendBackup = ({ upload: id, offset, length, text }: HostParams<'backup/importChunk'>): string | null => {
+    if (length > bufferLimits.MAX_STRING_LENGTH || offset >= length ||
+        text.length !== Math.min(BACKUP_CHUNK_CHARS, length - offset)) {
+      throw new Error('The backup transfer could not be read.')
+    }
+    // One upload belongs to this connection. A retry can start a new one,
+    // and an old upload can never append to it or finish on a new socket.
+    if (offset === 0) upload = { id, length, received: 0, pieces: [] }
+    const current = upload
+    if (!current || current.id !== id || current.length !== length || current.received !== offset) {
+      throw new Error('The backup transfer was interrupted. Choose the backup file again.')
+    }
+    current.pieces.push(text)
+    current.received += text.length
+    if (current.received !== current.length) return null
+    upload = undefined
+    return current.pieces.join('')
+  }
+  const connection = new AbortController()
+  const disconnect = () => {
+    connection.abort()
+    upload = undefined
+    detach()
+  }
 
   // A client that reconnects mid-turn must be able to render immediately, and
   // must get back any approval that is still blocking the agent.
@@ -196,13 +225,13 @@ const attach = (socket: WebSocket, host: Host, logger: Logger): void => {
   for (const replay of host.pendingApprovalEvents()) send(replay)
 
   socket.on('message', (raw) => {
-    void handleMessage(raw.toString(), host, send, logger)
+    void handleMessage(raw.toString(), host, send, logger, appendBackup, connection.signal)
   })
 
-  socket.on('close', () => detach())
+  socket.on('close', disconnect)
   socket.on('error', (error) => {
     logger.warn('socket error', { error: String(error) })
-    detach()
+    disconnect()
   })
 }
 
@@ -211,6 +240,8 @@ const handleMessage = async (
   host: Host,
   send: (message: HostToClient) => void,
   logger: Logger,
+  appendBackup: Parameters<Host['importBackupChunk']>[1],
+  connection: AbortSignal,
 ): Promise<void> => {
   let parsed
   try {
@@ -230,7 +261,10 @@ const handleMessage = async (
   }
 
   try {
-    const result = await host.call(parsed.method as HostMethodName, parsed.params as never)
+    const result = parsed.method === 'backup/importChunk'
+      ? await host.importBackupChunk(parsed.params as HostParams<'backup/importChunk'>, appendBackup)
+      // A first message is in the hands of the window that sends it, for as long as that one is connected.
+      : await host.call(parsed.method as HostMethodName, parsed.params as never, isForFirstMessage(parsed.method, parsed.params) ? connection : undefined)
     send({ id: parsed.id, ok: true, result })
   } catch (error) {
     const details = detailsOf(error)

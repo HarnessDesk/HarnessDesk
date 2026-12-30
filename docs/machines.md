@@ -113,7 +113,7 @@ with `phone allow <id>`.
 | `phone on`, `phone off` | Listens for phones, or stops. Off ends every connection and keeps the pairings |
 | `phone pair` | Shows a pairing code and asks before the phone is let in |
 | `phone list` | Paired phones, what each may do, and phones waiting for an answer |
-| `phone allow <id>`, `phone deny <id>` | Answers a waiting phone |
+| `phone allow <id>`, `phone deny <id>` | Answers a waiting phone. One that is not connected at that moment is not allowed |
 | `phone remove <id>` | Forgets a phone and ends the connection it holds. It needs a new code to return |
 | `phone sign-ins <id> on`, `off` | Lets that phone sign this machine's agents in, or stops it |
 | `phone flows on`, `off` | Lets paired phones start a saved Flow as a new Team in a project that is open on the host, or stops it. Off until you turn it on. `harnessdesk open <folder>` opens a project |
@@ -252,17 +252,16 @@ open the app or start the host again. On local APFS and HFS+ volumes it can
 also recognise a lock from an earlier boot, even if another process has the
 old host's number.
 
-On a network folder, with an older lock, or if the power went while the host
-was starting, the lock can still keep it down.
-`harnessdesk-host start` then says "The host did not start", and the host's log,
-`~/.harnessdesk-host/logs/host.ndjson`, says "Another desk holds this state directory",
-"The desk writer lock is unreadable" or "Desk writer recovery is already held".
+Using one home from two machines at once is unsupported, and an older lock
+that predates process identity is judged by its process number alone.
+If the owner cannot be verified or the lock cannot be read,
+`harnessdesk-host start` prints the reason and the lock recovery instructions.
 
 Check `harnessdesk-host status` first. A host started in a terminal can still be
 running. Check that `pgrep -f server/dist/src/bin.js` prints nothing, the desktop
 app is closed and no other machine or container uses this directory. **If you
 are unsure, leave the lock in place.** Two hosts could write the same data.
-Once you are sure, move `desk-writer.lock` and any `desk-writer-recovery` folder
+Once you are sure, move `desk-writer.lock` and any `desk-writer-recovery` entry
 out of the data directory and start the host again.
 
 ## Replace it with a newer version

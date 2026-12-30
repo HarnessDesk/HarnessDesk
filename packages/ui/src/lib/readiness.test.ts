@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { runtimeId, type AccountStatus, type RuntimeHealth, type RuntimeId, type RuntimeInfo, type UsageLane, type UsageReport } from '@harnessdesk/protocol'
 
-import { accountsOnRuntime, hasCompletedTurn, isBlocking, readinessOf, readyInsteadOf, staleReading, statedLimitUntil, worstReadiness, type Readiness } from './readiness'
+import { accountsOnRuntime, hasCompletedTurn, isBlocking, readinessOf, readinessOfRuntime, readyInsteadOf, staleReading, statedLimitUntil, worstReadiness, type Readiness } from './readiness'
 
 // Keys of a full record, so a state added later is a compile error here.
 const STATES = Object.keys({
@@ -377,5 +377,70 @@ describe('a limit a failed turn stated (#2317)', () => {
     expect(readinessOf({ registered: true, health: { state: 'ready' }, account: null, accounts: false, statedLimitUntil: RESET })).toBe('limit')
     expect(readinessOf({ registered: true, health: { state: 'ready' }, account: null, accounts: false, statedLimitUntil: null })).toBe('ready')
     expect(readinessOf({ registered: true, health: { state: 'ready' }, account: noAccount, statedLimitUntil: RESET })).toBe('signin')
+  })
+})
+
+/* The age of a plan reading says nothing about whether the agent works. An
+   agent that is up and has just named its one signed-in account was "Not checked
+   yet" for good, when its usage figures were read from a file of any age. */
+describe('an agent that has just named its signed-in account', () => {
+  const now = 1_000_000_000
+  const alpha = runtimeId('alpha')
+  const info = { id: alpha, capabilities: { account: true } } as unknown as RuntimeInfo
+  const old = (over: Partial<UsageReport> = {}) =>
+    report(null, { runtime: alpha, account: 'olivia@acme.dev', lanes: [lane({ id: 'weekly', usedPercent: 10 })], fetchedAt: now - 600_000, staleAfterMs: 120_000, ...over })
+  const read = (over: { health?: RuntimeHealth; account?: AccountStatus; usage?: UsageReport[]; sessions?: never } = {}) =>
+    readinessOfRuntime(info, {
+      healthByRuntime: { alpha: over.health ?? { state: 'ready' } },
+      accountsByRuntime: { [alpha]: over.account ?? account },
+      usage: over.usage ?? [old()],
+      ...(over.sessions ? { sessions: over.sessions } : {}),
+    }, now)
+
+  it('is ready, however old its usage reading is', () => {
+    expect(read()).toBe('ready')
+  })
+
+  it('never draws a limit from that old reading as current', () => {
+    expect(read({ usage: [old({ lanes: [lane({ id: 'weekly', usedPercent: 100 })] })] })).toBe('unknown')
+  })
+
+  it('does not speak over a signed-out answer, or an agent that did not start', () => {
+    expect(read({ account: noAccount })).toBe('signin')
+    expect(read({ health: { state: 'unavailable', reason: 'notInstalled', message: 'no binary' } })).toBe('missing')
+  })
+
+  it('is no proof when the answer is not this one: last known, or from an agent that is not up', () => {
+    expect(read({ account: { ...account, lastKnown: true } })).toBe('unknown')
+    expect(read({ health: { state: 'idle' } })).toBe('unknown')
+  })
+
+  it('stands for one account only (#2490)', () => {
+    expect(read({ usage: [old(), old({ account: 'dev@example.com' })] })).toBe('unknown')
+    expect(read({ account: { ...account, accounts: [...account.accounts, { kind: 'apiKey', label: 'API key' }] } })).toBe('unknown')
+  })
+
+  it('does not stand once the service has refused the sign-in the usage was read with', () => {
+    expect(read({ usage: [old({ error: { message: 'The key was refused.', needsSignIn: true } })] })).toBe('unknown')
+  })
+
+  const failed = (code: string, over: Record<string, unknown> = {}) =>
+    new Map([['k', { runtime: alpha, turns: [{ id: 't1', items: [], status: 'failed', completedAt: now - 1, error: { message: 'refused', code, ...over } }] }]]) as never
+
+  it.each([
+    ['for its sign-in', 'auth', {}],
+    ['for its credit, with no reset said', 'credits', {}],
+    ['for a rate limit, with no reset said', 'rateLimit', {}],
+    ['for a limit that still holds', 'rateLimit', { resetsAt: now + 60_000 }],
+  ])('does not stand after the latest turn was refused %s', (_, code, over) => {
+    expect(read({ sessions: failed(code, over) })).toBe('unknown')
+  })
+
+  it.each(['credits', 'rateLimit'])('stands again once the reset a %s refusal stated has passed', (code) => {
+    expect(read({ sessions: failed(code, { resetsAt: now - 1 }) })).toBe('ready')
+  })
+
+  it('still stands after a turn that failed for a reason that says nothing about the account', () => {
+    expect(read({ sessions: failed('network') })).toBe('ready')
   })
 })

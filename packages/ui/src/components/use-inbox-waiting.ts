@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { isLeadReasonSlug, runtimeId, sessionId, sessionKey, splitSessionKey, workWaitWords, type LeadInbox, type LeadInboxItem } from '@harnessdesk/protocol'
-import type { InboxWaiting } from '../design'
+import type { InboxRunning, InboxWaiting } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot, AppStore } from '../state/store'
 import { sanitizeText } from '../lib/sanitize'
-import { indexedSessionLabel } from '../lib/sessions'
+import { runsSaid } from '../lib/runs-unseen'
+import { indexedSessionLabel, labelInWindow, sessionLabel } from '../lib/sessions'
 import { backgroundFailureLabel } from '../lib/tasks'
 
 type Opens = {
@@ -14,8 +15,11 @@ type Opens = {
   readonly chat: (runtime: string, session: string) => void
 }
 
-/** The desk's needs-you rows as the bell lists them. Titles are the desk's, drawn as plain text. */
-export const inboxWaiting = (inbox: LeadInbox | null, open: Opens): readonly InboxWaiting[] =>
+/**
+ * The desk's needs-you rows as the bell lists them, drawn as plain text. The desk's titles go to a phone and a browser
+ * too, with anything that looks like a path taken out; `nameOf` is what this window itself calls a chat.
+ */
+export const inboxWaiting = (inbox: LeadInbox | null, open: Opens, nameOf?: (runtime: string, session: string) => string | undefined): readonly InboxWaiting[] =>
   (inbox?.items ?? []).filter(item => item.needsYou).map((item: LeadInboxItem) => {
     const target = item.target ?? ''
     const at = target.indexOf(':')
@@ -24,12 +28,13 @@ export const inboxWaiting = (inbox: LeadInbox | null, open: Opens): readonly Inb
       : item.kind === 'team' ? () => open.team(target)
       : item.kind === 'chat' && at > 0 ? () => open.chat(target.slice(0, at), target.slice(at + 1))
       : undefined
+    const title = (item.kind === 'chat' && at > 0 && nameOf?.(target.slice(0, at), target.slice(at + 1))) || item.title
     const place = item.project ? sanitizeText(item.project) : undefined
     // The host says why a chat or a Team waits in words. An older host sent a chat's stage reason instead: that is
     // read through the same words, and a reason with none says nothing.
     const detail = (item.kind === 'chat' || item.kind === 'team') && item.detail
       ? workWaitWords(item.detail) ?? (isLeadReasonSlug(item.detail) ? undefined : sanitizeText(item.detail)) : undefined
-    return { id: item.id, title: sanitizeText(item.title), ...(place ? { place } : {}), ...(detail ? { detail } : {}), ...(onOpen ? { onOpen } : {}) }
+    return { id: item.id, title: sanitizeText(title), ...(place ? { place } : {}), ...(detail ? { detail } : {}), ...(onOpen ? { onOpen } : {}) }
   })
 
 export const backgroundFailures = (snapshot: Pick<AppSnapshot, 'tasks' | 'sessions' | 'history' | 'historyIdentity'>, open: Opens['chat']): readonly InboxWaiting[] => {
@@ -88,9 +93,12 @@ export const useLeadInbox = (): LeadInbox | null => {
       if (!one.users) { one.generation++; clearInterval(one.every); clearTimeout(one.soon) }
     }
   }, [store, one])
+  // A paused queue and a failed turn are in the inbox too. Every line an agent
+  // writes changes the sessions, so they are told apart by which ones failed.
+  const failed = useMemo(() => [...snapshot.sessions ?? []].flatMap(([key, session]) => session.turns?.at(-1)?.status === 'failed' ? [key] : []).join('\n'), [snapshot.sessions])
   // An approval can leave while its conversation keeps running. The resolution
   // event changes the approval list even if the optimistic answer removed the card.
-  const changed = [lead?.revision, lead?.stage, lead?.personActions?.length, lead?.away?.asks, snapshot.goals, snapshot.teams, snapshot.sessions?.size, snapshot.approvals, snapshot.inbox, snapshot.pendingConsent] as const
+  const changed = [lead?.revision, lead?.stage, lead?.personActions?.length, lead?.away?.asks, snapshot.goals, snapshot.teams, snapshot.sessions?.size, snapshot.queues, failed, snapshot.approvals, snapshot.inbox, snapshot.pendingConsent] as const
   useEffect(() => {
     clearTimeout(one.soon)
     one.soon = setTimeout(() => read(store, one), SETTLE_MS)
@@ -99,14 +107,17 @@ export const useLeadInbox = (): LeadInbox | null => {
 }
 
 /** The bell's needs-you rows, including any first messages that wait on this desk. */
-export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (id: string) => void): { readonly rows: readonly InboxWaiting[]; readonly needs: number; readonly failures: readonly InboxWaiting[] } => {
+export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (id: string) => void): { readonly rows: readonly InboxWaiting[]; readonly needs: number; readonly failures: readonly InboxWaiting[]; readonly running: readonly InboxRunning[] } => {
   const store = useStore(), inbox = useLeadInbox()
-  const { tasks, sessions, history, historyIdentity, failedStarts, pendingFailedStarts } = useSnapshot()
+  const { tasks, sessions, history, historyIdentity, conversationLineages, failedStarts, pendingFailedStarts, archivedRunning } = useSnapshot()
   const failures = useMemo(() => backgroundFailures({ tasks, sessions, history, historyIdentity }, (runtime, session) => {
     void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }).then(() => {
       if (store.getSnapshot().activeSessionKey === sessionKey(runtime, session)) store.openDetailsTab('tasks')
     })
   }), [tasks, sessions, history, historyIdentity, store])
+  const running = useMemo(() => (archivedRunning ?? []).map(row => ({ id: `${row.runtime}:${row.sessionId}`, title: sessionLabel(row.title, null),
+    state: runsSaid(row.runs), ...(row.detail ? { detail: row.detail } : {}), stopping: row.stopping === true,
+    onOpen: () => void store.openSession(row.sessionId, { runtime: row.runtime }), onStop: () => void store.stopArchived(row) })), [archivedRunning, store])
   return useMemo(() => {
     const starts = reviewStart ? failedStarts.map(start => ({
       id: `failed-start:${start.id}`,
@@ -123,7 +134,7 @@ export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (i
       // A Team waiting on a decision opens that decision, not only the Team (sam-45).
       team: id => { void store.openTeamWaiting(id) },
       chat: (runtime, session) => { void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }) },
-    })
-    return { rows: [...starts, ...waiting], needs: (inbox?.needsYou ?? 0) + starts.length, failures }
-  }, [inbox, store, failures, consent, failedStarts, pendingFailedStarts, reviewStart])
+    }, (runtime, session) => labelInWindow({ history, historyIdentity, sessions, conversationLineages }, runtime, session))
+    return { rows: [...starts, ...waiting], needs: (inbox?.needsYou ?? 0) + starts.length, failures, running }
+  }, [inbox, store, failures, running, consent, failedStarts, pendingFailedStarts, reviewStart, history, historyIdentity, sessions, conversationLineages])
 }

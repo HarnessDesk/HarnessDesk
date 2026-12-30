@@ -789,8 +789,105 @@ it('a stash row applies through the menu and reports the outcome', async () => {
   )!
   await rightClick(row)
   await act(async () => button('Apply').click())
-  expect(request).toHaveBeenCalledWith('git/stashApply', { root: '/repo/app', ref: 'stash@{0}' })
+  expect(request).toHaveBeenCalledWith('git/stashApply', { root: '/repo/app', ref: 'stash@{0}', sha: 'eeee555' })
   expect(notice).toHaveBeenCalledWith('info', 'Applied the stash.')
+})
+
+it('names the stash that is on screen by its commit, and reads the list again when it is refused', async () => {
+  const refused = new Error('The stash list changed. Look again.')
+  const { request, notice } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    refs: { ...REFS, stashes: [{ ref: 'stash@{0}', sha: 'eeee555', at: 1, message: 'work in flight' }] },
+    on: { 'git/stashApply': refused, 'git/stashDrop': refused },
+  })
+  const open = (): Promise<void> => rightClick([...document.body.querySelectorAll('button')].find((node) => node.textContent?.includes('work in flight'))!)
+  const reads = (): number => request.mock.calls.filter(([method]) => method === 'git/refs').length
+  const stash = { root: '/repo/app', ref: 'stash@{0}', sha: 'eeee555' }
+
+  await open()
+  let before = reads()
+  await act(async () => button('Apply and drop').click())
+  expect(request).toHaveBeenCalledWith('git/stashApply', { ...stash, pop: true })
+  expect(notice).toHaveBeenCalledWith('error', refused.message)
+  expect(reads()).toBe(before + 1)
+
+  await open()
+  await act(async () => button('Drop…').click())
+  before = reads()
+  await act(async () => button('Drop stash').click())
+  expect(request).toHaveBeenCalledWith('git/stashDrop', stash)
+  // The question named a stash that is not there any more: it goes, and the list it covered has the answer.
+  expect(document.body.textContent).not.toContain('Drop this stash')
+  expect(notice.mock.calls.filter(([, said]) => said === refused.message)).toHaveLength(2)
+  expect(reads()).toBe(before + 1)
+})
+
+// ------------------------------------------------- commits on no branch
+
+/** The host's refusal over commits a switch would leave, until they are named or left. */
+const leaving = (count: number, at: string, leave = at) => Object.assign(new Error('Refused.'), { code: 'commitsLeft', data: { count, at, leave } })
+
+const typeName = async (value: string): Promise<void> => {
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Branch name"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+const askedAtCommit = async (answers: Record<string, unknown>) => {
+  const mounted = await mount({ log: [commit('aaaa1111111', 'tip')], on: answers })
+  await rightClick([...document.body.querySelectorAll('[role="row"][aria-selected]')].find((node) => node.textContent?.includes('tip'))!)
+  await act(async () => button('Check out this commit…').click())
+  await act(async () => [...document.querySelectorAll('button')].find((node) => node.textContent === 'Check out')!.click())
+  return mounted
+}
+
+it('asks for a branch before a checkout leaves commits that are on none, and makes it first', async () => {
+  let named = false
+  const { request, notice } = await askedAtCommit({
+    'git/checkoutCommit': () => { if (!named) throw leaving(2, 'cccc333'); return null },
+    'git/createBranch': () => { named = true; return { branch: 'kept' } },
+  })
+  expect(document.body.textContent).toContain('2 commits here are on no branch. Name a branch to keep them.')
+  expect(button('Keep and switch').disabled).toBe(true)
+
+  await typeName('kept')
+  await act(async () => button('Keep and switch').click())
+  expect(request).toHaveBeenCalledWith('git/createBranch', { root: '/repo/app', name: 'kept', at: 'cccc333' })
+  expect(request.mock.calls.filter(([method]) => method === 'git/checkoutCommit').at(-1)![1]).toEqual({ root: '/repo/app', sha: 'aaaa1111111' })
+  expect(notice).toHaveBeenCalledWith('info', expect.stringMatching(/^Checked out /))
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it('leaves the commits it counted when told to, and counts again when there are more', async () => {
+  let head = 'one'
+  const { request } = await askedAtCommit({
+    // The same commit can be the newest of more, when a branch that had the others is gone.
+    'git/checkoutCommit': (params: { leave?: string }) => { if (params.leave !== head) throw leaving(head === 'one' ? 1 : 2, 'cccc333', head); return null },
+  })
+  expect(document.body.textContent).toContain('1 commit here is on no branch. Name a branch to keep it.')
+  head = 'both'
+  await act(async () => button('Leave it').click())
+  expect(document.body.textContent).toContain('2 commits here are on no branch.')
+  await act(async () => button('Leave them').click())
+  expect(request.mock.calls.filter(([method]) => method === 'git/checkoutCommit').at(-1)![1]).toEqual({ root: '/repo/app', sha: 'aaaa1111111', leave: 'both' })
+  expect(request).not.toHaveBeenCalledWith('git/createBranch', expect.anything())
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it('asks the same before a switch from the list of branches', async () => {
+  const { request, store } = await mount({ log: [commit('aaaa1111111', 'tip')], on: { 'git/checkout': { branch: 'feat/graph' } } })
+  vi.mocked(store.checkoutBranch).mockImplementation(async (_root, _branch, options) => {
+    options?.onLeft?.({ count: 3, at: 'cccc333', leave: 'those three' }, 'Refused.')
+    return false
+  })
+  await rightClick([...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!)
+  await act(async () => button('Check out feat/graph').click())
+  expect(document.body.textContent).toContain('3 commits here are on no branch.')
+  expect(document.body.textContent).not.toContain('Could not switch')
+  await act(async () => button('Leave them').click())
+  expect(request).toHaveBeenCalledWith('git/checkout', { root: '/repo/app', branch: 'feat/graph', leave: 'those three' })
 })
 
 // ------------------------------------------------------------- worktrees
@@ -1907,4 +2004,34 @@ it('the refs filter matches a session branch by its conversation title (#2444)',
   const rail = container.querySelector('aside[aria-label^="Branches"]')!
   expect(rail.querySelector('[data-git-ref="harnessdesk/session-abc"]')).not.toBeNull()
   expect(rail.querySelector('[data-git-ref="main"]')).toBeNull()
+})
+
+it('keeps the commits already scrolled through when the window comes back', async () => {
+  const all = Array.from({ length: 700 }, (_, index) => commit(`sha${index}`, `Commit ${index}`))
+  let hold: ((value: unknown) => void) | null = null, wait = false, fail = false
+  const { request } = await mount({ on: { 'git/log': async ({ skip = 0, limit = 400 }: { skip?: number; limit?: number }) => {
+    if (wait) await new Promise(resolve => { hold = resolve })
+    if (fail) throw new Error('synthetic refusal')
+    return { commits: all.slice(skip, skip + limit), hasMore: all.length > skip + limit }
+  } } })
+  const list = container.querySelector<HTMLElement>('[role="grid"][aria-label="Commits"] [role="rowgroup"]')!
+  const comeBack = () => act(async () => { window.dispatchEvent(new Event('focus')) })
+  Object.defineProperties(list, { clientHeight: { configurable: true, value: 400 }, scrollHeight: { configurable: true, value: 9000 } })
+  list.scrollTop = 8900
+  await act(async () => list.dispatchEvent(new Event('scroll', { bubbles: true })))
+  expect(container.textContent).toContain('700 commits')
+
+  wait = true
+  await comeBack()
+  expect(container.textContent).toContain('700 commits')
+  expect(container.textContent).not.toContain('Reading…')
+  wait = false
+  await act(async () => hold!(null))
+  expect(container.textContent).toContain('700 commits')
+  expect(request.mock.calls.filter(([method]) => method === 'git/log').at(-1)?.[1]).toMatchObject({ limit: 700 })
+
+  // A read that fails says nothing about the history: what is shown stays.
+  fail = true
+  await comeBack()
+  expect(container.textContent).toContain('700 commits')
 })

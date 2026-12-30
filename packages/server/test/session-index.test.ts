@@ -121,8 +121,28 @@ test('keyset pages tied timestamps without duplicates and filters imported, Team
       cursor = page.nextCursor ?? undefined
     } while (cursor)
     assert.deepEqual(keys, ['fake:a', 'fake:b', 'fake:c', 'other:a'])
+    const projectPage = index.list({ pageSize: 3, includeTeamSeats: true })
+    const lastPage = index.list({ cursor: projectPage.nextCursor!, includeTeamSeats: true })
+    assert.deepEqual(lastPage.data.map(({ id, teamId }) => [id, teamId]), [['team', 'team-one'], ['a', undefined]])
     assert.deepEqual(index.list({ archived: 'only' }).data.map((item) => item.id), ['archived'])
     assert.throws(() => index.list({ cursor: 'broken' }), /cursor/i)
+  } finally { index.close() }
+})
+
+test('project pages mark only the rows whose folders have not been measured', () => {
+  const index = new SessionIndex(':memory:')
+  try {
+    const project = '/demo/project', nested = project + '/nested'
+    index.upsert(row('root', 2, project))
+    index.upsert(row('nested', 1, nested))
+    index.putRepo(project, { repo: null, exists: true, checkedAt: 1 })
+    const projectRows = () => index.list({ includeTeamSeats: true }).data
+    const pending = () => projectRows().filter(row => row.folderPending).map(row => row.id)
+    assert.deepEqual(pending(), ['nested'])
+    assert.ok(index.list().data.every(row => !row.folderPending))
+    index.putRepo(nested, { repo: { root: project, worktree: false }, exists: true, checkedAt: 2 })
+    assert.deepEqual(pending(), [])
+    assert.equal(projectRows().find(row => row.id === 'nested')?.repo?.root, project)
   } finally { index.close() }
 })
 
@@ -761,6 +781,28 @@ test('simulator claims survive restart, reject competing claims, and release on 
     claims(b.id).hold(device)
     index.deleted(runtime, b.id)
     assert.deepEqual(claims(b.id).held(), [])
+  } finally { index.close() }
+})
+
+test('what a person answered is kept with its conversation over a restart, and goes when the conversation is deleted', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'hd-answers-')), 'sessions.sqlite')
+  let index = new SessionIndex(file)
+  const a = row('a'), b = row('b')
+  const answer = (at: number) => ({ itemId: `call-${at}`, requestedAt: at, decidedAt: at + 1, asked: [{ question: 'Which color?', answer: 'You chose: Blue' }] })
+  index.upsert(a)
+  index.upsert(b)
+  index.addAnswer(runtime, a.id, answer(1))
+  index.addAnswer(runtime, a.id, answer(2))
+  index.close()
+  index = new SessionIndex(file)
+  try {
+    assert.deepEqual(index.answers(runtime, a.id), [answer(1), answer(2)])
+    assert.deepEqual(index.answers(runtime, b.id), [])
+    for (let at = 3; at < 120; at++) index.addAnswer(runtime, a.id, answer(at))
+    assert.equal(index.answers(runtime, a.id).length, 100)
+    assert.equal(index.answers(runtime, a.id).at(-1)?.requestedAt, 119)
+    index.deleted(runtime, a.id)
+    assert.deepEqual(index.answers(runtime, a.id), [])
   } finally { index.close() }
 })
 

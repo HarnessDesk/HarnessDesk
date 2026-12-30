@@ -22,6 +22,7 @@ import {
 import {
   laneEnvironmentOf,
   isNativeServerName,
+  agentClosedMessage,
   sessionId as makeSessionId,
   type AccountStatus,
   findOption,
@@ -94,6 +95,7 @@ import {
   featureNameOf,
   overlayDraftValues,
   runtimeOptions,
+  markCodexOptions,
   sessionOptions,
   settingsFromState,
   splitStartOptions,
@@ -188,6 +190,8 @@ export interface CodexRuntimeOptions {
    * `CodexSession.setOption`.
    */
   readonly settleMs?: number
+  /** How long a reopen that has to be a new session waits for Codex to close the one it still holds; see `openAfresh`. */
+  readonly afreshMs?: number
 }
 
 /**
@@ -203,6 +207,8 @@ const OPT_OUT_NOTIFICATIONS = [
 /** How often, and for how long each time, a resume that Codex refused as closing is asked again. */
 const CLOSING_ATTEMPTS = 6
 const CLOSING_WAIT_MS = 2_000
+/** Codex closes a thread nobody listens to after a minute; a reopen that needs it closed waits that long and a little more. */
+const AFRESH_MS = 75_000
 
 const CAPABILITIES = {
   sourceTranscript: true,
@@ -428,6 +434,7 @@ export class CodexRuntime implements AgentRuntime {
   readonly #unverifiedIdleAccount: boolean
   /** How long a thread's settings change waits for Codex's word on it; see `CodexSession.setOption`. */
   readonly #settleMs: number | undefined
+  readonly #afreshMs: number
   /** Source paths observed on native reads, creates and resumes. */
   readonly #sourcePaths = new Map<SessionId, string>()
   /** Where this instance's Codex keeps its rollouts, for `salvageSession`. */
@@ -453,6 +460,7 @@ export class CodexRuntime implements AgentRuntime {
     this.#sharesHistory = options.sharesHistory ?? false
     this.#unverifiedIdleAccount = options.unverifiedIdleAccount ?? false
     this.#settleMs = options.settleMs
+    this.#afreshMs = options.afreshMs ?? AFRESH_MS
     this.#codexHome = options.codexHome ?? null
     this.#sessionStore = sessionStoreOf(this.#codexHome)
     this.#launch = { env: { ...(options.baseEnv ? options.baseEnv() : process.env), ...options.env }, overrides: options.configOverrides ?? [] }
@@ -514,9 +522,17 @@ export class CodexRuntime implements AgentRuntime {
         // A review's turn is told as any other turn is before anything reads
         // it; see `ReviewTurns`.
         for (const seen of this.#reviewTurns.see(notification)) {
-          this.#track(seen)
+          const stoppedCommands = seen.method === 'turn/completed' && seen.params.turn.status === 'interrupted'
+            ? this.#sessions.get(seen.params.threadId)?.commandsAtInterrupt(seen.params.turn.id)
+            : undefined
+          this.#track(seen, stoppedCommands)
           const childrenMoved = this.#noteChildWork(seen)
-          for (const event of mapNotification(seen, this.#id)) this.#emit(this.#withSubagents(this.#deSpeak(this.#withObservedCap(event))))
+          for (const event of mapNotification(seen, this.#id)) {
+            const ended = event.type === 'turn/completed' && stoppedCommands?.length
+              ? { ...event, turn: { ...event.turn, interruptedItems: stoppedCommands } }
+              : event
+            this.#emit(this.#withSubagents(this.#deSpeak(this.#withObservedCap(ended))))
+          }
           if (childrenMoved || (seen.method === 'turn/completed' && this.#sessions.has(seen.params.threadId))) this.#reconsiderSubagents()
         }
       }),
@@ -695,6 +711,9 @@ export class CodexRuntime implements AgentRuntime {
     this.#disposeServer = []
     this.#approvals.abandonAll('The Codex runtime is shutting down.')
     this.#sessions.clear()
+    // An open that waits for a thread to be closed waits for nothing any more.
+    this.#afresh.clear()
+    this.#releases.clear()
     this.tasks.dispose()
     await Promise.all([this.#server.stop(), ...[...this.#managers].map(manager => manager.close())])
     this.#forgetResumeOwners()
@@ -710,6 +729,8 @@ export class CodexRuntime implements AgentRuntime {
   canStopForIdle(): boolean {
     return !(this.#disposed || this.#server.state.type !== 'ready' || this.#sessions.size > 0 || this.#opening > 0 || this.#reloadingMcp !== null || this.processes.busy || this.files.busy)
   }
+
+  markOptions(options: readonly ConfigOption[]): readonly ConfigOption[] { return markCodexOptions(options) }
 
   async stopForIdle(): Promise<boolean> {
     if (!this.canStopForIdle()) return false
@@ -1436,11 +1457,28 @@ export class CodexRuntime implements AgentRuntime {
   async openManager(options: ManagerSessionOptions): Promise<ManagerSession> {
     if (this.#disposed) throw new ManagerError('failed', 'The agent has stopped.')
     if (!this.info.manager) throw new ManagerError('not-held', 'This version of the agent cannot be held to managing only.')
-    const manager = await CodexManager.open(this.#managerServer, options)
+    const manager = await CodexManager.open(this.#managerServer, options, async () => (await this.#server.request('account/read', {})).account)
     this.#managers.add(manager)
     manager.onEnd(() => this.#managers.delete(manager))
     if (this.#disposed) { await manager.close(); throw new ManagerError('failed', 'The agent has stopped.') }
     return manager
+  }
+
+  /**
+   * Both read the sign-in in Codex's own folder, so they part only over what the conversations' process is given beside
+   * it, a token or a key by variable, or over another provider. Codex takes `OPENAI_API_KEY` only where nobody signed in
+   * with ChatGPT, and says itself which of the two it is on. On a key it is not the person's sign-in but their money.
+   */
+  async managerSharesAccount({ id, cwd }: { readonly id: SessionId; readonly cwd: string | null }): Promise<boolean> {
+    if (this.#sessions.get(String(id))?.modelProvider !== 'openai') return false
+    const given = Object.entries(this.#launch.env).filter(([name, value]) => value?.trim() && /^(?:OPENAI|CODEX)_/.test(name) && /KEY|TOKEN|SECRET|AUTH/.test(name)).map(([name]) => name)
+    if (given.some(name => name !== 'OPENAI_API_KEY')) return false
+    try {
+      await this.#providerRead
+      if (this.#provider !== 'openai' || await this.#resolveProvider(cwd ?? undefined) !== 'openai') return false
+      const { account } = await this.#server.request('account/read', {})
+      return account?.type === 'chatgpt'
+    } catch { return false }
   }
 
   createSession(options: SessionOptions): Promise<AgentSession> {
@@ -1533,6 +1571,42 @@ export class CodexRuntime implements AgentRuntime {
     return session
   }
 
+  /** Conversations whose next open must not join the thread Codex may still have loaded; a new process has none. */
+  readonly #afresh = new Set<string>()
+
+  openAfresh(id: SessionId): void {
+    if (this.#server.state.type === 'ready') this.#afresh.add(id)
+  }
+
+  /**
+   * Waits until Codex no longer has the thread loaded. An unsubscribe says whether it does, and `thread/closed` when it
+   * stops; one that is still loaded at the end is refused rather than joined, with every yes it was given.
+   */
+  async #closedForGood(id: SessionId, check: () => void): Promise<void> {
+    const until = Date.now() + this.#afreshMs
+    let said = false
+    try {
+      while (this.#afresh.has(id)) {
+        await this.#sessions.get(id)?.close()
+        if (await this.#unsubscribe(id) === 'notLoaded') return
+        check()
+        const left = until - Date.now()
+        if (left <= 0) throw new Error('its earlier session has not ended yet. Try again in a minute, or restart HarnessDesk.')
+        // Codex takes up to its minute: whoever has a message waiting is told what for.
+        if (!said) { said = true; this.#emit({ type: 'session/status', sessionId: id, status: { type: 'idle', endingEarlier: true } }) }
+        // Without an answer nothing says the close will be announced, so it is asked again soon.
+        const closed = this.#releases.closed(id)
+        await new Promise<void>((resolve) => {
+          const later = setTimeout(resolve, closed ? left : Math.min(left, CLOSING_WAIT_MS))
+          void closed?.then(() => { clearTimeout(later); resolve() })
+        })
+        check()
+      }
+    } finally {
+      if (said) this.#emit({ type: 'session/status', sessionId: id, status: { type: 'idle' } })
+    }
+  }
+
   resumeSession(id: SessionId, options: Partial<SessionOptions> = {}): Promise<AgentSession> {
     return this.#opened(() => this.#resumeSession(id, options))
   }
@@ -1560,6 +1634,8 @@ export class CodexRuntime implements AgentRuntime {
       throw new Error('An already-open session cannot acquire a lane environment.')
     }
     if (held && !options.environment) options = { ...options, environment: held }
+    await this.#closedForGood(id, check)
+    check()
     const existing = this.#sessions.get(id)
     if (existing) return existing
     options = await this.#nativeSelectionFolder(id, options)
@@ -1593,6 +1669,7 @@ export class CodexRuntime implements AgentRuntime {
     check()
     // Subscribed again: a thread that was waiting out its minute stays loaded.
     this.#releases.cancel(id)
+    this.#afresh.delete(id)
     // An older close no longer owns this root's descendants, even while registering.
     this.#delegateSweeps.delete(id)
     // `dynamicTools` is only accepted on thread/start, so a resumed thread keeps
@@ -1874,6 +1951,7 @@ export class CodexRuntime implements AgentRuntime {
       interruptible: (threadId, turnId) => this.#reviewTurns.interruptible(threadId, turnId),
       stopDescendants: (threadId) => this.#stopDescendants(threadId),
       subagentsRunning: (threadId) => this.#subagentsRunning(threadId),
+      outlasting: (threadId) => [...this.tasks.running(threadId), ...(this.#subagentsRunning(threadId) ? ['a sub-agent'] : [])],
       startSettled: () => this.#reconsiderSubagents(),
       ...(this.#settleMs !== undefined ? { settleMs: this.#settleMs } : {}),
       ...(this.#capabilities ? { capabilities: this.#capabilities } : {}),
@@ -1959,10 +2037,10 @@ export class CodexRuntime implements AgentRuntime {
 
   /**
    * `AgentRuntime.checkInstallation`: runs discovery again and, when it lands
-   * on a different build than the one running and no turn is in flight,
-   * stops the app-server and starts it on the new one. Live sessions are
-   * dropped as on any restart — Codex keeps the threads, and the host resumes
-   * them — which is why a turn in flight makes this wait for the next call.
+   * on a different build than the one running and nothing is at work
+   * (`#busy`), stops the app-server and starts it on the new one. Live sessions
+   * are dropped as on any restart — Codex keeps the threads, and the host
+   * resumes them — which is why work in flight makes this wait for the next call.
    */
   async checkInstallation(): Promise<InstallationCheck> {
     const running = this.#server.installation
@@ -1993,12 +2071,14 @@ export class CodexRuntime implements AgentRuntime {
     return { ...report, restarted: true }
   }
 
-  /** True while any live session has a turn in flight. */
+  /**
+   * True while stopping the app-server would cut something off: a turn in
+   * flight or being started, what outlasted one, a question that waits, a
+   * conversation being opened, or a program in the integrated terminal.
+   */
   #busy(): boolean {
-    for (const session of this.#sessions.values()) {
-      if (session.activeTurnId !== null) return true
-    }
-    return false
+    if (this.#opening > 0 || this.#approvals.size > 0 || this.tasks.busy || this.processes.busy) return true
+    return [...this.#sessions.values()].some((session) => session.activeTurnId !== null || session.starting > 0 || session.outlasting().length > 0)
   }
 
   /** The live session handle, if this runtime currently owns one. */
@@ -2013,7 +2093,7 @@ export class CodexRuntime implements AgentRuntime {
    * which turn is live (needed by steer and interrupt), and which diffs belong
    * to which file-change item (needed when an approval for it arrives later).
    */
-  #track(notification: CodexProtocol.ServerNotification): void {
+  #track(notification: CodexProtocol.ServerNotification, stoppedCommands?: readonly string[]): void {
     switch (notification.method) {
       case 'thread/started': {
         const { id, parentThreadId } = notification.params.thread
@@ -2063,7 +2143,7 @@ export class CodexRuntime implements AgentRuntime {
           if (call.thread === notification.params.threadId && call.turn === notification.params.turn.id) call.controller.abort()
         }
         this.#sessions.get(notification.params.threadId)?.noteTurnEnded(notification.params.turn.id)
-        this.tasks.noteTurnEnded(notification.params.threadId)
+        this.tasks.noteTurnEnded(notification.params.threadId, stoppedCommands)
         // A stopped turn's open permission requests close with it, before the turn's own end is told; its questions stay.
         this.#approvals.endTurn(notification.params.threadId, notification.params.turn.id)
         return
@@ -2101,7 +2181,7 @@ export class CodexRuntime implements AgentRuntime {
         }
         if (item.type === 'commandExecution') {
           const session = this.#sessions.get(notification.params.threadId)
-          session?.recordCommand(item.id, item.command)
+          session?.recordCommand(item.id, { command: item.command, cwd: item.cwd })
           // What Stop ends with the turn: a command it started that Codex still runs.
           session?.noteCommandItem(item.id, notification.params.turnId, item.processId ?? null,
             notification.method === 'item/started' && item.status === 'inProgress')
@@ -2698,7 +2778,8 @@ export class CodexRuntime implements AgentRuntime {
     this.#identityActionEpoch++
     // `restarting` is emitted only by app-server's exit handler after the exact child exited.
     // `stopped` alone is not proof: stop() reports it before awaiting process exit.
-    if (state.type === 'restarting' || state.type === 'failed' && state.error.code === 'crashed') this.#forgetResumeOwners()
+    const died = state.type === 'restarting' || state.type === 'failed' && state.error.code === 'crashed'
+    if (died) this.#forgetResumeOwners()
     const resting = state.type === 'stopped' && this.#idleStopped
     if (state.type !== 'stopped') {
       this.#idleStopped = false
@@ -2717,6 +2798,7 @@ export class CodexRuntime implements AgentRuntime {
       // differently — or be a different binary.
       const lost = [...this.#sessions.keys()]
       this.#sessions.clear()
+      this.#afresh.clear()
       this.#releases.clear()
       this.#delegateSweeps.clear()
       // A child id can be reused by the next app-server. Its parent came from
@@ -2738,7 +2820,8 @@ export class CodexRuntime implements AgentRuntime {
       this.#reviewTurns.clear()
       this.tasks.dispose()
       this.#approvals.abandonAll('The Codex runtime restarted.')
-      if (!this.#disposed) for (const id of lost) this.#emit({ type: 'session/detached', sessionId: makeSessionId(id) })
+      const ended = died ? { ended: { message: agentClosedMessage(this.info.presentation.name), at: Date.now() } } : {}
+      if (!this.#disposed) for (const id of lost) this.#emit({ type: 'session/detached', sessionId: makeSessionId(id), ...ended })
       if (!resting) {
         this.#catalog.invalidate()
         this.#catalog.forgetWarning()

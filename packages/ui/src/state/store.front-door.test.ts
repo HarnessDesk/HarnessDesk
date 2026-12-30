@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import type { FrontDoorPreview, HostMethodName, StartContext } from '@harnessdesk/protocol'
+import { runtimeId, type ConfigOption, type FrontDoorPreview, type FrontDoorPreviewInput, type HostMethodName, type StartContext } from '@harnessdesk/protocol'
 
 import { AppStore } from './store'
 
@@ -155,4 +155,148 @@ it('carries a confirmed independent role into every later dialog dry run until t
   store.openFrontDoor(CONTEXT)
   await store.previewFrontDoor({ context: CONTEXT, source: 'c', vars: {} })
   expect(request.mock.lastCall?.[1]).toHaveProperty('independent', [])
+})
+
+/*
+ * A role nobody chose a model for starts on what a new conversation with that
+ * agent would start on: the person's last pick there, or the agent's own
+ * default as it reports it — never whatever the agent's configuration holds
+ * underneath them (#2979).
+ */
+const agentDesk = (given: { readonly effortId?: string; readonly silent?: readonly string[]; readonly failing?: Set<string> } = {}) => {
+  const offered = ['strongest', 'usual', 'picked'].map(value => ({ value, label: value }))
+  const effortId = given.effortId ?? 'effort'
+  const options = (values: Record<string, unknown> = {}): ConfigOption[] => [
+    // The agent's configuration holds the strongest model at its highest effort; a new conversation does not start there.
+    { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: String(values['model'] ?? 'strongest'), recommendedValue: 'usual', choices: offered },
+    { id: effortId, label: 'Effort', category: 'thought_level', type: 'select', currentValue: String(values[effortId] ?? 'max'), recommendedValue: 'medium',
+      choices: ['medium', 'high', 'max'].map(value => ({ value, label: value })) },
+  ]
+  const seat = (role: string, spec: { runtime: string; model?: string; thinking?: boolean }) => ({
+    role, index: 0, agent: role, isolate: false, reviews: false,
+    plan: { candidates: [{ seat: spec, label: spec.runtime, state: 'taken' }], winner: 0, from: 'prefer', ceiling: null, blocked: null },
+  })
+  const desk = {
+    asked: [] as FrontDoorPreviewInput[],
+    /** How many times each agent was asked what a new conversation would offer. */
+    reads: {} as Record<string, number>,
+    seats: [seat('writer', { runtime: 'alpha' }), seat('reviewer', { runtime: 'beta', model: 'named' })],
+    seat,
+  }
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: unknown) => {
+    if (method === 'runtime/sessionDefaults') {
+      const { runtime, values } = params as { runtime: string; values?: Record<string, unknown> }
+      desk.reads[runtime] = (desk.reads[runtime] ?? 0) + 1
+      if (given.silent?.includes(runtime)) return new Promise(() => {})
+      if (given.failing?.has(runtime)) throw new Error('Sign in first.')
+      return options(values)
+    }
+    if (method === 'authoring/start/preview') {
+      desk.asked.push(params as FrontDoorPreviewInput)
+      const preview = previewOf(`t${desk.asked.length}`)
+      return { ...preview, flow: { ...preview.flow, seats: desk.seats } }
+    }
+    return {}
+  }) as never)
+  return desk
+}
+
+const dryRun = (task = '') => store.previewFrontDoor({ context: CONTEXT, source: 'version: 2\n', vars: { task } })
+
+it.each([
+  ['nothing was ever chosen', null, { model: 'usual', effort: 'medium' }],
+  ['the person last chose a model', 'picked', { model: 'picked', effort: 'medium' }],
+] as const)('New Team starts a role nobody chose a model for on what a new conversation would: %s', async (_name, pick, expected) => {
+  const desk = agentDesk()
+  if (pick) await store.setNewSessionDefault(runtimeId('alpha'), 'model', pick)
+  store.openFrontDoor(CONTEXT)
+
+  await dryRun()
+
+  // Only the agent a seat names no model for is read; the role whose model is named stays as it is.
+  expect(desk.asked.at(-1)?.starts).toEqual({ alpha: expected })
+  expect(desk.reads['beta']).toBeUndefined()
+  expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe(`t${desk.asked.length}`)
+})
+
+it('sends no effort for an agent whose effort control the desk cannot set by name', async () => {
+  const desk = agentDesk({ effortId: 'thinking_level' })
+  store.openFrontDoor(CONTEXT)
+  await dryRun()
+  expect(desk.asked.at(-1)?.starts).toEqual({ alpha: { model: 'usual' } })
+})
+
+it('waits a few seconds for an agent that never answers, once, and not at all for one no seat uses', async () => {
+  vi.useFakeTimers()
+  try {
+    const desk = agentDesk({ silent: ['alpha'] })
+    store.openFrontDoor(CONTEXT)
+    let done = false
+    const settled = async (work: Promise<unknown>, after: number) => {
+      done = false
+      void work.then(() => { done = true })
+      await vi.advanceTimersByTimeAsync(after)
+      return done
+    }
+
+    // The dry run goes ahead without the value: nothing is sent for that agent, and Start has its token.
+    expect(await settled(dryRun(), 8_000)).toBe(true)
+    expect(desk.asked.at(-1)?.starts).toBeUndefined()
+    expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe(`t${desk.asked.length}`)
+    const asked = desk.reads['alpha']
+
+    expect(await settled(dryRun('a'), 0)).toBe(true)
+    desk.seats = [desk.seat('writer', { runtime: 'gamma' })]
+    expect(await settled(dryRun('ab'), 0)).toBe(true)
+    expect(desk.reads['alpha']).toBe(asked)
+    expect(desk.asked.at(-1)?.starts?.['gamma']).toEqual({ model: 'usual', effort: 'medium' })
+  } finally { vi.useRealTimers() }
+})
+
+it('reads an agent once while the dialog is open, and again after a new pick in the composer', async () => {
+  const desk = agentDesk()
+  store.openFrontDoor(CONTEXT)
+  await dryRun()
+  const first = desk.reads['alpha']
+
+  for (const task of ['F', 'Fi', 'Fix']) await dryRun(task)
+  expect(desk.reads['alpha']).toBe(first)
+  expect(desk.asked.at(-1)?.starts).toEqual({ alpha: { model: 'usual', effort: 'medium' } })
+
+  await store.setNewSessionDefault(runtimeId('alpha'), 'model', 'picked')
+  const picked = desk.reads['alpha']!
+  await dryRun('Fix it')
+  expect(desk.reads['alpha']).toBeGreaterThan(picked)
+  expect(desk.asked.at(-1)?.starts).toEqual({ alpha: { model: 'picked', effort: 'medium' } })
+})
+
+it('keeps no failure: a failing agent is asked again, a few seconds later and not once per letter', async () => {
+  vi.useFakeTimers()
+  try {
+    const failing = new Set(['alpha'])
+    const desk = agentDesk({ failing })
+    store.openFrontDoor(CONTEXT)
+    await dryRun()
+    expect(desk.asked.at(-1)?.starts).toBeUndefined()
+    const asked = desk.reads['alpha']!
+
+    for (const task of ['F', 'Fi', 'Fix']) await dryRun(task)
+    expect(desk.reads['alpha']).toBe(asked)
+
+    // It has signed in since. The next dry run after a moment hears it, without the dialog being closed.
+    failing.clear()
+    await vi.advanceTimersByTimeAsync(6_000)
+    await dryRun('Fix it')
+    expect(desk.reads['alpha']).toBeGreaterThan(asked)
+    expect(desk.asked.at(-1)?.starts).toEqual({ alpha: { model: 'usual', effort: 'medium' } })
+  } finally { vi.useRealTimers() }
+})
+
+it('reads no agent for a seat that says something of thinking: it opens as listed', async () => {
+  const desk = agentDesk()
+  desk.seats = [desk.seat('writer', { runtime: 'alpha', thinking: true }), desk.seat('reviewer', { runtime: 'beta', thinking: false })]
+  store.openFrontDoor(CONTEXT)
+  await dryRun()
+  expect(desk.reads).toEqual({})
+  expect(desk.asked.at(-1)?.starts).toBeUndefined()
 })

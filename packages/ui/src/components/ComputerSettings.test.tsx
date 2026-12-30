@@ -2,6 +2,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { StoreProvider } from '../state/context'
+import { ACCESSIBILITY_ELSEWHERE } from '../lib/mac-permissions'
 import { previewStore } from '../preview/harness'
 import { ComputerSettingsSection } from './ComputerSettings'
 
@@ -25,6 +26,7 @@ it('starts off, displays permission states and explains the access tiers', async
   expect(document.body.textContent).toContain('Accessibility')
   expect(document.body.textContent).toContain('Not granted')
   expect(document.body.textContent).toContain('Granted')
+  expect(document.body.textContent!.includes(ACCESSIBILITY_ELSEWHERE)).toBe(!state.permissions.accessibility)
   expect(document.body.textContent).toContain('View only')
   expect(document.body.textContent).toContain('Click only')
   expect(document.body.textContent).toContain('Full')

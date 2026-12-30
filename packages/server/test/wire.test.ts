@@ -35,6 +35,7 @@ import { Host, Logger, StateStore, serve } from '../src/index.js'
 import { readWorkspaceFolder } from '../src/workspace.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, silent, start, stop } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * End-to-end over a real WebSocket against a fake runtime.
@@ -150,7 +151,7 @@ test('a full turn streams to the client and folds into session state', async (t)
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
 
   await client.call('turn/send', {
@@ -178,7 +179,7 @@ test('a review on a side thread answers with its conversation, which the host al
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   const review = (delivery?: 'detached') =>
     client.call('session/review', {
       runtime: FAKE_RUNTIME_ID,
@@ -189,7 +190,7 @@ test('a review on a side thread answers with its conversation, which the host al
   assert.equal(await review(), null, 'a review that runs here answers with no other conversation')
   const side = await review('detached')
   assert.ok(side && side.id !== session.id, 'a review on a side thread answers with the conversation it runs in')
-  assert.equal(side.cwd, '/w')
+  assert.equal(side.cwd, WORK)
 
   // Held from the first word: the window that opens it sends straight to it.
   const resumes = harness.runtime.resumes
@@ -215,7 +216,7 @@ test('a working conversation is still working, and still itself, when it is open
 
   const working = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('turn/send', {
     runtime: FAKE_RUNTIME_ID,
@@ -227,7 +228,7 @@ test('a working conversation is still working, and still itself, when it is open
   // The user opens another conversation; this one is left running.
   const other = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('session/read', { runtime: FAKE_RUNTIME_ID, sessionId: other.id })
   await client.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: other.id })
@@ -281,7 +282,7 @@ test('a turn the store has not caught up with is not deleted by reading it', asy
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('turn/send', {
     runtime: FAKE_RUNTIME_ID,
@@ -312,7 +313,7 @@ test('a held live transcript is served when the backend refuses to read it', asy
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('turn/send', {
     runtime: FAKE_RUNTIME_ID,
@@ -370,7 +371,7 @@ test('a reconnecting client is handed state and any waiting approval', async (t)
   const first = await Client.connect(harness.server)
   const session = (await first.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await first.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'hi' }] })
 
@@ -405,8 +406,8 @@ test('two conversations asking at once are answered independently, and events sa
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
 
-  const a = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
-  const b = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const a = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
+  const b = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   const liveA = harness.runtime.sessions.get(a.id) as FakeSession
   const liveB = harness.runtime.sessions.get(b.id) as FakeSession
   const answeredA = liveA.askApproval(approvalId('ap-a'))
@@ -466,7 +467,7 @@ test('two clients both see the same event stream', async (t) => {
 
   const session = (await a.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await a.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'hey' }] })
 
@@ -523,7 +524,7 @@ test('a conversation whose agent restarted is reopened by the next thing said in
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('turn/send', {
     runtime: FAKE_RUNTIME_ID,
@@ -561,7 +562,7 @@ test('everything arriving at once after a restart reopens the conversation once'
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   harness.runtime.setHealth({ state: 'unavailable', reason: 'unknown', message: 'restarting' })
   await client.until(() =>
@@ -604,7 +605,7 @@ test('an agent that cannot reopen a conversation says so, plainly', async (t) =>
 
   const session = (await client.call('session/create', {
     runtime: forgetful.info.id,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   forgetful.setHealth({ state: 'unavailable', reason: 'unknown', message: 'restarting' })
   await client.until(() =>
@@ -631,7 +632,7 @@ test('a reopen that fails reports why, rather than a resume nobody can perform',
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   harness.runtime.setHealth({ state: 'unavailable', reason: 'unknown', message: 'restarting' })
   await client.until(() =>
@@ -661,7 +662,7 @@ test('a runtime going unhealthy detaches its sessions and tells the client', asy
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
 
   const startAgain = harness.runtime.start.bind(harness.runtime)
@@ -690,7 +691,7 @@ test('an agent that was stopped, rather than one whose program ended, is not sta
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   let starts = 0
   harness.runtime.start = async () => { starts += 1 }
   harness.runtime.setHealth({ state: 'unavailable', reason: 'unknown', message: 'stopped' })
@@ -707,7 +708,7 @@ for (const coordinated of [true, false]) test(`a message sent after a close goes
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
   if (!coordinated) { harness.runtime.resumeOwner = undefined as never; harness.runtime.beginResumeAttempt = undefined as never }
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
   const send = (text: string) => client.call('turn/send', { ...at, input: [{ type: 'text', text }] })
   let starts = 0
@@ -801,6 +802,7 @@ test('saved first messages and their attachments survive a host restart and can 
     id: '56f3096a-7ed6-4e92-9a29-960c25149567', text: 'Fix the parser',
     input: [{ type: 'text', text: 'Fix the parser' }, { type: 'image', name: 'Parser output', url: 'data:image/png;base64,iVBORw0KGgo=' }],
     runtime: FAKE_RUNTIME_ID, routeId: null, place: { cwd: join(first.stateDir, 'parser-fix') }, detail: 'Agent is unavailable',
+    values: { model: 'small', thinking: true },
   }
   const writer = await Client.connect(first.server)
   try {
@@ -1166,7 +1168,7 @@ test('interrupt and steer route to the live session', async (t) => {
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'go' }] })
   await client.call('turn/steer', {
@@ -1188,7 +1190,7 @@ test('turn/steer passes the relayed mark through, and a window\'s steer stays th
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   await client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'go' }] })
   await client.call('turn/steer', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'mine' }] })
   await client.call('turn/steer', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'passed on' }], relayed: true })
@@ -1205,7 +1207,7 @@ test('resuming a session carries its settings, not just its transcript', async (
 
   const created = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('session/close', { runtime: FAKE_RUNTIME_ID, sessionId: created.id })
 
@@ -1228,7 +1230,7 @@ test('an option change is checked against the declared choices before the runtim
   t.after(() => client.close())
   const created = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
 
   await client.call('session/options/set', { runtime: FAKE_RUNTIME_ID, sessionId: created.id, optionId: 'tone', value: 'cheerful' })
@@ -1367,7 +1369,7 @@ test('routes: credentials stay one-way, compatibility greys with a reason, and c
     () =>
       client.call('session/create', {
         runtime: FAKE_RUNTIME_ID,
-        options: { cwd: '/w', routeId: wrong.id },
+        options: { cwd: WORK, routeId: wrong.id },
       }),
     /speaks fakewire/,
   )
@@ -1376,7 +1378,7 @@ test('routes: credentials stay one-way, compatibility greys with a reason, and c
   // loopback, tokenised, and carrying neither the credential nor its ref.
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w', routeId: rightId },
+    options: { cwd: WORK, routeId: rightId },
   })) as Session
   const handed = harness.runtime.lastCreateOptions
   assert.ok(handed?.route, 'the adapter received a resolved route')
@@ -1387,7 +1389,7 @@ test('routes: credentials stay one-way, compatibility greys with a reason, and c
   // A client trying to hand-roll a route is ignored; only routeId counts.
   await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w', route: { id: 'x', name: 'x', endpoint: 'http://evil', wireProtocol: 'fakewire', token: 't' } },
+    options: { cwd: WORK, route: { id: 'x', name: 'x', endpoint: 'http://evil', wireProtocol: 'fakewire', token: 't' } },
   })
   assert.equal(harness.runtime.lastCreateOptions?.route, undefined)
 
@@ -1488,7 +1490,7 @@ test('a policy rule answers an approval before any human sees it, and the audit 
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('turn/send', {
     runtime: FAKE_RUNTIME_ID,
@@ -1513,7 +1515,7 @@ test('a policy rule answers an approval before any human sees it, and the audit 
   )
 
   // The audit log holds the whole story, queryable by repository.
-  const audit = (await client.call('audit/query', { root: '/w' })) as {
+  const audit = (await client.call('audit/query', { root: WORK })) as {
     kind: string
     rule?: string
   }[]
@@ -1551,7 +1553,7 @@ test('policy auto-decision failure falls back to surfacing approval to client wi
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
 
   const live = harness.runtime.sessions.get(session.id) as FakeSession
@@ -1601,7 +1603,7 @@ test('permissionPolicy with null or malformed entries does not crash approval ha
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('turn/send', {
     runtime: FAKE_RUNTIME_ID,
@@ -2541,6 +2543,7 @@ type FolderMethod = {
  */
 const RELATIVE_FOLDER_ASKS: { readonly [M in FolderMethod]: (cwd: string) => HostParams<M> } = {
   'brief/start': cwd => ({ cwd, brief: 'Check' }),
+  'client/agent': cwd => ({ runtime: FAKE_RUNTIME_ID, cwd }),
   'goal/create': (cwd) => ({ root: cwd, sentence: 'Finish the probe' }),
   'session/list': (cwd) => ({ runtime: FAKE_RUNTIME_ID, cwd }),
   'runtime/sessionDefaults': (cwd) => ({ runtime: FAKE_RUNTIME_ID, cwd }),
@@ -2564,6 +2567,7 @@ const RELATIVE_FOLDER_ASKS: { readonly [M in FolderMethod]: (cwd: string) => Hos
  */
 const EMPTY_CWD_SHAPE_REFUSALS: { readonly [M in FolderMethod]?: string } = {
   'brief/start': 'message.params.cwd: expected a non-empty string',
+  'client/agent': 'message.params.cwd: expected a non-empty string',
   'goal/create': 'message.params.root: expected a non-empty string',
   'agent/seat': 'message.params.cwd: expected a non-empty string',
 }

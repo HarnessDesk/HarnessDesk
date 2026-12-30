@@ -2,16 +2,20 @@ import { useDestinationActive } from '../panels/destination-page'
 import { PageExplanation, PageControls } from '../design'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { sessionKey, type RuntimeId, type RuntimeInfo, type SessionId, type SessionSummary, type WorktreeChanges } from '@harnessdesk/protocol'
+import { sessionKey, type HostResult, type RuntimeId, type RuntimeInfo, type SessionId, type SessionSummary } from '@harnessdesk/protocol'
 
 import { groupByProject, projectNamer, seatProjectsOf } from '../lib/projects'
-import { sessionLabel } from '../lib/sessions'
+import { sessionLabel, sessionOpening } from '../lib/sessions'
 import { useSnapshot, useStore } from '../state/context'
+import type { KeptFor } from '../state/kept-worktrees'
 import { DeleteSession } from './DeleteSession'
 import { FolderIcon, SearchIcon, UndoIcon } from './Icons'
 import { BoardMenuButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, Button, EmptyState, Note, Row, Rows, Search, Section, Chip } from '../design'
 import { DiscardWorktree } from './DiscardWorktree'
 import { ArchiveWorktreeSection } from './SettingsArchiveWorktree'
+import { ArchiveKeptWorktrees } from './ArchiveKeptWorktrees'
+
+const NONE: readonly KeptFor[] = []
 
 /**
  * The archive: everything taken out of the session list, and the two things
@@ -39,56 +43,88 @@ import { ArchiveWorktreeSection } from './SettingsArchiveWorktree'
  * Restore is one click and needs no confirmation; Delete has a dialog and is
  * greyed for agents that cannot do it. Same pairing as the session row.
  */
-export const ArchiveSection = () => {
+export const ArchiveSection = ({ focus = null }: { readonly focus?: string | null }) => {
   const destinationActive = useDestinationActive()
 
   const store = useStore()
   const snapshot = useSnapshot()
   const [sessions, setSessions] = useState<readonly SessionSummary[]>([])
-  const [unreachable, setUnreachable] = useState<readonly string[]>([])
+  const [unreachable, setUnreachable] = useState(false)
   const [query, setQuery] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [discarding, setDiscarding] = useState<SessionSummary | null>(null)
+  /** It was read once. From then on the rows stay until the new ones are there. */
+  const [loaded, setLoaded] = useState(false)
+  /** Every kept worktree that Storage counts. Null until it was asked. */
+  const [counted, setCounted] = useState<HostResult<'storage/kept'> | null>(null)
+  const [discarding, setDiscarding] = useState<KeptFor | null>(null)
   const [deleting, setDeleting] = useState<SessionSummary | null>(null)
 
   const runtimes = snapshot.runtimes
 
   /** Read every local page; native archive reconciliation runs in the host. */
-  const generation=useRef(0)
+  const reading = useRef<{ again: boolean } | null>(null)
   const activeRead=useRef(destinationActive)
   activeRead.current=destinationActive
-  const load = useCallback(async () => {
+  const asked = useRef(runtimes)
+  asked.current = runtimes
+  const load = useCallback(async (): Promise<void> => {
     if (!activeRead.current) return
-    const epoch=++generation.current
-    setLoading(true)
+    // The index changes every second or so while an agent works. A change during a read waits for its end,
+    // or a long archive would never be read to the end.
+    if (reading.current) { reading.current.again = true; return }
+    const mine = { again: false }
+    reading.current = mine
+    const current = (): boolean => activeRead.current && reading.current === mine
     try {
       const rows: SessionSummary[] = []
       let cursor: string | undefined
       do {
         const page = await store.transport.request('session/index', {
-          runtimes: runtimes.map(runtime => runtime.id), archived: 'only', pageSize: 500,
+          runtimes: asked.current.map(runtime => runtime.id), archived: 'only', pageSize: 500,
           ...(cursor ? { cursor } : {}),
         })
-        if (!activeRead.current || generation.current!==epoch) return
+        if (!current()) return
         rows.push(...page.data)
         cursor = page.nextCursor ?? undefined
       } while (cursor)
       setSessions(rows)
-      setUnreachable([])
+      setUnreachable(false)
+      setLoaded(true)
     } catch {
-      if (activeRead.current && generation.current===epoch) setUnreachable(['The archive'])
-
+      if (current()) setUnreachable(true)
     } finally {
-      if (activeRead.current && generation.current===epoch) setLoading(false)
+      if (reading.current === mine) {
+        reading.current = null
+        if (mine.again) void load()
+      }
     }
-  }, [runtimes, store])
+  }, [store])
+  /** After something the person did here: a read from before it would put the old rows back. */
+  const reload = useCallback((): void => { reading.current = null; void load() }, [load])
+
+  useEffect(() => destinationActive ? () => { reading.current = null } : undefined, [destinationActive])
+  useEffect(() => { if (destinationActive) void load() }, [destinationActive, load, runtimes, snapshot.historyIdentity])
 
   useEffect(() => {
-    if (!destinationActive) return
+    if (!destinationActive || !loaded) return
+    let live = true
+    void store.transport.request('storage/kept', {}).then(rows => { if (live) setCounted(was => JSON.stringify(was) === JSON.stringify(rows) ? was : rows) }, () => { if (live) setUnreachable(true) })
+    return () => { live = false }
+  }, [destinationActive, loaded, sessions, store])
+  /** Those of conversations the archive does not list: deleted since, or of an agent that is not on the desk now. */
+  const unlisted = useMemo((): readonly KeptFor[] => {
+    const listed = new Set(sessions.map(row => sessionKey(row.runtime, row.id)))
+    const rows = (counted ?? []).filter(row => !listed.has(sessionKey(row.runtime, row.sessionId)))
+    return rows.length ? rows.map(({ runtime, sessionId, title, path }) => ({ runtime, id: sessionId, title, preview: null, worktree: { path, branch: null, state: 'kept' } })) : NONE
+  }, [counted, sessions])
+  const keptFor = useMemo(() => [...sessions, ...unlisted], [sessions, unlisted])
 
-    void load()
-    return () => { generation.current++ }
-  }, [destinationActive, load, snapshot.historyIdentity])
+  const onDiscarded = useCallback((paths: ReadonlySet<string>) => {
+    setSessions(current => current.map(row => row.worktree && paths.has(row.worktree.path)
+      ? { ...row, worktree: { ...row.worktree, state: 'removed' } }
+      : row))
+    setCounted(current => current && current.filter(row => !paths.has(row.path)))
+    reload()
+  }, [reload])
 
   // Live indexed projects keep the sidebar's home. An archive-only project's
   // full history elects its oldest checkout, regardless of archive page order.
@@ -131,6 +167,7 @@ export const ArchiveSection = () => {
   const restore = async (summary: SessionSummary): Promise<void> => {
     if (await store.unarchiveSession(summary.id as SessionId, summary.runtime as RuntimeId) === false) return
     setSessions(current => current.filter(row => row.id !== summary.id || row.runtime !== summary.runtime))
+    reload()
   }
   useEffect(() => { if (!destinationActive) { setDiscarding(null); setDeleting(null) } }, [destinationActive])
 
@@ -140,22 +177,23 @@ export const ArchiveSection = () => {
 
       <ArchiveWorktreeSection />
 
-      {unreachable.length > 0 && (
+      {unreachable && (
         <Note>
-          The archive could not be read. <Button variant="outline" size="sm" onClick={() => void load()}>Try again</Button>
+          The archive could not be read. <Button variant="outline" size="sm" onClick={() => { setUnreachable(false); reload() }}>Try again</Button>
         </Note>
       )}
 
-      {loading && <Note>Reading the archive…</Note>}
+      {!loaded && !unreachable && <Note>Reading the archive…</Note>}
 
-      {!loading && sessions.length > 0 && (
+      <ArchiveKeptWorktrees sessions={keptFor} active={destinationActive} arrive={focus === 'kept-worktrees'} onReview={setDiscarding} onDiscarded={onDiscarded} />
+
+      {sessions.length > 0 && (
         <PageControls search={{label:"Search archived conversations",placeholder:"Search the archive",value:query,change:setQuery}}/>
       )}
 
-      {!loading && unreachable.length === 0 && shown.length === 0 && <Empty query={query.trim()} />}
+      {loaded && !unreachable && shown.length === 0 && (needle !== '' || counted !== null && !unlisted.length) && <Empty query={query.trim()} />}
 
-      {!loading &&
-        groups.map(({ runtime, rows }) => (
+      {groups.map(({ runtime, rows }) => (
           <Section key={runtime.id} title={`${runtime.presentation.name} · ${rows.length}`}>
             <Note ink="muted" >{blurbFor(runtime)}</Note>
             <Rows>
@@ -166,8 +204,8 @@ export const ArchiveSection = () => {
                     key={`${summary.runtime}-${summary.id}`}
                     kind="record"
                     mark={<FolderIcon size={16} />}
-                    title={sessionLabel(summary.title, summary.preview)}
-                    titleChip={summary.worktree?.state === 'kept' ? <KeptChip summary={summary} /> : undefined}
+                    title={<span title={sessionOpening(summary.title, summary.preview) ?? undefined}>{sessionLabel(summary.title, summary.preview)}</span>}
+                    titleChip={summary.worktree?.state === 'kept' ? <Chip size="sm" tone="warning">Worktree kept</Chip> : undefined}
                     desc={<><span title={`Folder: ${summary.cwd}`}>{projectOf(summary)}</span>{` · last active ${new Date(
                       summary.updatedAt,
                     ).toLocaleDateString(undefined, {
@@ -198,7 +236,7 @@ export const ArchiveSection = () => {
           </Section>
         ))}
 
-      {destinationActive && discarding && <DiscardWorktree summary={discarding} onClose={() => { setDiscarding(null); void load() }} />}
+      {destinationActive && discarding && <DiscardWorktree summary={discarding} onClose={() => { setDiscarding(null); reload() }} />}
       {destinationActive && deleting && (
         <DeleteSession
           summary={deleting}
@@ -207,7 +245,7 @@ export const ArchiveSection = () => {
             // The dialog closes on success and on cancel alike, so the row is
             // re-read rather than assumed gone: a cancelled delete must leave
             // the archive exactly as it was.
-            void load()
+            reload()
           }}
         />
       )}
@@ -261,22 +299,3 @@ const blurbFor = (runtime: RuntimeInfo): string =>
   runtime.capabilities.archiveHistory
     ? `${runtime.presentation.name} keeps this archive itself, so a conversation archived here is archived in its own window too.`
     : `HarnessDesk keeps this archive. The conversation is untouched and still listed in ${runtime.presentation.name}’s own window.`
-
-const inventoryTitle = (changes: WorktreeChanges): string =>
-  `${changes.modified} modified, ${changes.untracked} untracked files; ${changes.ignoredCount} ignored entries`
-
-const KeptChip = ({ summary }: { summary: SessionSummary }) => {
-  const destinationActive = useDestinationActive()
-
-  const store = useStore()
-  const [title, setTitle] = useState('The worktree stayed. Review it before discarding.')
-  useEffect(() => {
-    if (!destinationActive) return
-
-    let cancelled = false
-    void store.transport.request('worktree/changes', { path: summary.worktree!.path })
-      .then(changes => { if (!cancelled) setTitle(inventoryTitle(changes)) }).catch(() => {})
-    return () => { cancelled = true }
-  }, [destinationActive, store, summary.worktree?.path])
-  return <Chip tone="warning" size="sm" title={title}>Worktree kept</Chip>
-}

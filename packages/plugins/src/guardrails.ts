@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
-import type { HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
-import { bareToolName, DESK_TOOL_CEILINGS } from '@harnessdesk/protocol'
+import type { DeskHookInvocation, HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
+import { DESK_TOOL_INSPECTION } from '@harnessdesk/protocol'
 
 import { PerSession } from './session-state.js'
 
@@ -37,17 +37,6 @@ export const callSignature = (tool: string, args: unknown): string => {
   }
   return `${tool}::${JSON.stringify(normalise(args))}`
 }
-
-// Some tools are available to readers but still advance work, record an outcome or ask someone to act.
-const READ_CEILING_ACTIONS = new Set([
-  'claim_work', 'claim_next', 'complete_claim', 'release_claim', 'run_check',
-  'record_review', 'raise_finding', 'repair_finding', 'decide_finding',
-  'ask_agent', 'report_play_finding', 'browser_handoff', 'deliver_files',
-])
-
-const inspectionTools = new Set(Object.values(DESK_TOOL_CEILINGS).flatMap(tools =>
-  Object.keys(tools).filter(name => tools[name] === 'read' && !READ_CEILING_ACTIONS.has(name)),
-))
 
 export const guardrailsPlugin: HarnessPlugin = {
   manifest: {
@@ -101,7 +90,7 @@ export const guardrailsPlugin: HarnessPlugin = {
       ctx.hooks.register({
         event: 'preToolUse',
         priority: 50,
-        handle: (invocation) => {
+        handle: (invocation: DeskHookInvocation) => {
           const state = sessions.get(invocation.scope)
           state.callsThisTurn += 1
           const previous = state.last
@@ -115,7 +104,7 @@ export const guardrailsPlugin: HarnessPlugin = {
             }
           }
 
-          if (!invocation.toolName) return
+          if (!invocation.toolName || invocation[DESK_TOOL_INSPECTION]) return
           let key: string
           try {
             key = callSignature(invocation.toolName, invocation.arguments)
@@ -125,11 +114,8 @@ export const guardrailsPlugin: HarnessPlugin = {
           }
           state.streak = key === previous ? state.streak + 1 : 1
           state.last = key
-          // An observation made after other work checks what changed. Only
-          // actions accumulate repeats across intervening calls.
-          const inspection = inspectionTools.has(bareToolName(invocation.toolName))
           const repeat = state.counts.get(key) ?? { count: 0 }
-          if (!inspection) repeat.count += 1
+          repeat.count += 1
           state.counts.set(key, repeat)
           const seen = repeat.count
 
@@ -148,8 +134,8 @@ export const guardrailsPlugin: HarnessPlugin = {
 
       ctx.hooks.register({
         event: 'postToolUse',
-        handle: ({ toolName, arguments: args, result, scope }) => {
-          if (!toolName || !result) return
+        handle: ({ toolName, arguments: args, result, scope, [DESK_TOOL_INSPECTION]: inspection }: DeskHookInvocation) => {
+          if (!toolName || !result || inspection) return
           const state = sessions.get(scope)
           try {
             const key = callSignature(toolName, args)

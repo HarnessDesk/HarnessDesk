@@ -41,6 +41,26 @@ const pressed = new WeakMap<Element, Set<number>>()
 /** How long after a gesture a scroll still counts as the person's. */
 const GESTURE_MS = 1000
 const PERSON_SCROLLS = ['wheel', 'touchmove', 'keydown'] as const
+/**
+ * A card in the thread that waits for an answer, while the pointer is on it: one that names what it asks, not one whose
+ * buttons only open something. Following the end would carry it on under the pointer with every line, and the answers
+ * after it into its place; and an answer that moves takes no press.
+ * A finger is on it only while it presses, so the card it touched is held until it touches something else.
+ * `top` is where the card stands: a thread that has only just grown past its height is not kept still by the browser.
+ */
+const pointedAt = new WeakMap<Element, { readonly card: Element; top: number }>()
+const WAITING = ':is([data-slot="decision-card"], [data-slot="approval-card"]):has([data-asks] [data-part="decision-actions"])'
+const standsForPointer = (thread: HTMLElement): boolean => {
+  const card = pointedAt.get(thread)?.card
+  return card !== undefined && thread.contains(card) && card.matches(WAITING)
+}
+/** Puts the card back where it stood when something above it grew. */
+const keepUnderPointer = (thread: HTMLElement): void => {
+  const held = pointedAt.get(thread)
+  if (!held) return
+  const moved = held.card.getBoundingClientRect().top - held.top
+  if (moved > 0) thread.scrollTop += moved
+}
 /** Moves a thread to its end and keeps it following there, as when the person sends a message. */
 export const scrollThreadToEnd = (element: HTMLElement): void => {
   element.scrollTop = element.scrollHeight
@@ -50,7 +70,7 @@ export const scrollThreadToEnd = (element: HTMLElement): void => {
 export const threadFollowsEnd = (element: HTMLElement): boolean => {
   const gesture = gestures.get(element)
   if (pressed.get(element)?.size || gesture !== undefined && performance.now() - gesture <= GESTURE_MS) readScroll(element)
-  return ends.get(element)?.atEnd ?? true
+  return (ends.get(element)?.atEnd ?? true) && !standsForPointer(element)
 }
 const readScroll = (element: HTMLElement): void => {
   const last = ends.get(element), top = element.scrollTop
@@ -97,17 +117,40 @@ export const ConversationThread = forwardRef<HTMLDivElement, ComponentProps<'div
   useLayoutEffect(() => {
     const element = node.current
     if (!keepEnd || !element) return
-    const follow = (): void => { if (threadFollowsEnd(element)) scrollThreadToEnd(element) }
+    const follow = (): void => {
+      if (threadFollowsEnd(element)) scrollThreadToEnd(element)
+      else if (standsForPointer(element)) keepUnderPointer(element)
+    }
     const resize = new ResizeObserver(follow)
     const watch = (): void => { resize.disconnect(); resize.observe(element); for (const child of element.children) resize.observe(child) }
     watch()
     const children = new MutationObserver(() => { watch(); follow() })
     children.observe(element, { childList: true })
+    // Off the card again, the thread goes on to where its end is now.
+    const point = (event: PointerEvent): void => {
+      if (event.type === 'pointerleave' && event.pointerType === 'touch') return
+      const card = event.type === 'pointerover' ? (event.target as Element).closest?.(WAITING) : null
+      if (card && element.contains(card)) {
+        // The same card again may have moved already: a line above it moves other words under the pointer first.
+        if (pointedAt.get(element)?.card !== card) pointedAt.set(element, { card, top: card.getBoundingClientRect().top })
+      } else if (pointedAt.delete(element)) follow()
+    }
+    const document = element.ownerDocument
+    document.addEventListener('pointerover', point, { passive: true, capture: true })
+    element.addEventListener('pointerleave', point, { passive: true })
     follow()
-    return () => { resize.disconnect(); children.disconnect() }
+    return () => {
+      resize.disconnect(); children.disconnect(); pointedAt.delete(element)
+      document.removeEventListener('pointerover', point, true); element.removeEventListener('pointerleave', point)
+    }
   }, [keepEnd])
   return <PaneColumn inset="reading" clearComposer ref={node} data-slot="conversation-thread" className={`${styles.thread} ${className ?? ''}`}
-    onScroll={event => { readScroll(event.currentTarget); onScroll?.(event) }} {...props} />
+    onScroll={event => {
+      readScroll(event.currentTarget)
+      const held = pointedAt.get(event.currentTarget)
+      if (held) held.top = held.card.getBoundingClientRect().top
+      onScroll?.(event)
+    }} {...props} />
 })
 /**
  * The shared composer and approval dock. `ConversationShell` can put it in

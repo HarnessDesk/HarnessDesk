@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { expectCutName } from './cut-name'
 
 const preview = '/src/preview/project-entry.html'
 
@@ -87,9 +88,16 @@ test('plugin panels scroll below a usable Projects list', async ({ page }) => {
   const lastRow = (await conversations.last().boundingBox())!
   const list = (await projects.boundingBox())!
   expect(lastRow.y + lastRow.height).toBeLessThanOrEqual(list.y + list.height)
-  await expect(conversations.nth(0).locator('bdi')).toHaveText('Prepare the launch notes for the web app')
-  await expect(conversations.nth(1).locator('bdi')).toHaveText('Prepare the launch notes for the desktop app')
-  await expect(conversations.nth(2).locator('bdi')).toHaveCount(0)
+  // Two names that start alike keep their beginning and the part that differs; one like no other ends in its dots.
+  for (const [at, name, drawn] of [
+    [0, 'Prepare the launch notes for the web app', /^Prepare [^…]*… (?:[^…]* )?web app$/],
+    [1, 'Prepare the launch notes for the desktop app', /^Prepare [^…]*… (?:[^…]* )?desktop app$/],
+    [2, 'Review the screenshots for the store listing', /^Review the [^…]*…$/],
+  ] as const) {
+    await expect(conversations.nth(at).locator('[data-slot="name-truncate"]')).toHaveText(name)
+    await expect(conversations.nth(at).locator('[data-slot="name-truncate"]')).toHaveAttribute('data-cut', drawn)
+    await expectCutName(conversations.nth(at))
+  }
   await header.click()
   await expect(panels.getByRole('button', { name: 'Deployment', exact: true })).toBeInViewport()
 })

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test, type TestContext } from 'node:test'
 
-import { ExtensionKernel, setTeamEngine, type HarnessContext, type HarnessPlugin, type TeamEngine } from '@harnessdesk/cordis-host'
+import { DESK_TOOL_INSPECTION, ExtensionKernel, setTeamEngine, type DeskHookInvocation, type HarnessContext, type HarnessPlugin, type TeamEngine } from '@harnessdesk/cordis-host'
 import { runtimeId, type ContributionId, type SessionId, type ToolResult } from '@harnessdesk/protocol'
 
 import {
@@ -208,7 +208,7 @@ test('repeated identical calls escalate to the user, once', async (t) => {
   const call = () =>
     kernel.runHooks({
       event: 'preToolUse',
-      toolName: 'read_file',
+      toolName: 'write_file',
       arguments: { path: 'a.ts' },
       scope: {},
     })
@@ -223,13 +223,13 @@ test('repeated identical calls escalate to the user, once', async (t) => {
   assert.equal((await call()).decision, 'allow')
 })
 
-test('repeated screenshots ask only after the picture stops changing', async (t) => {
+test('repeated browser actions ask only after their picture stops changing', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())
   await kernel.load(guardrailsPlugin)
   await settle()
 
-  const call = { toolName: 'browser_screenshot', arguments: {}, scope: {} }
+  const call = { toolName: 'browser_key', arguments: { key: 'ArrowDown' }, scope: {} }
   const before = () => kernel.runHooks({ ...call, event: 'preToolUse' })
   const after = (frame: number) => kernel.runHooks({
     ...call,
@@ -252,26 +252,25 @@ test('repeated screenshots ask only after the picture stops changing', async (t)
   assert.equal((await before()).decision, 'allow', 'the same loop asks once')
 })
 
-test('observations separated by other tool calls only trip the consecutive limit', async (t) => {
+test('desk observations do not build a repeat streak and break an action streak', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())
   await kernel.load(guardrailsPlugin)
   await settle()
-  const call = (toolName: string, args: unknown) => kernel.runHooks({ event: 'preToolUse', toolName, arguments: args, scope: {} })
-
-  for (const tool of ['browser_screenshot', 'mcp__harnessdesk__browser_screenshot', 'server_list', 'read_file']) {
-    await kernel.runHooks({ event: 'preTurn', scope: {} })
-    for (let round = 1; round <= 12; round += 1) {
-      assert.equal((await call(tool, {})).decision, 'allow', `${tool} after other work, call ${round}`)
-      assert.equal((await call('browser_click', { x: round, y: 1 })).decision, 'allow')
-    }
-    assert.equal((await call(tool, {})).decision, 'allow')
-    assert.equal((await call(tool, {})).decision, 'allow')
-    const third = await call(tool, {})
-    assert.equal(third.decision, 'ask')
-    if (third.decision === 'ask') assert.match(third.reason, /3 times in a row/)
-    assert.equal((await call(tool, {})).decision, 'allow', 'asked once for this streak')
+  const observe: DeskHookInvocation = {
+    event: 'preToolUse', toolName: 'browser_screenshot', arguments: {}, scope: {},
+    [DESK_TOOL_INSPECTION]: true,
   }
+  const act = () => kernel.runHooks({ event: 'preToolUse', toolName: 'browser_click', arguments: { x: 1, y: 1 }, scope: {} })
+
+  assert.equal((await act()).decision, 'allow')
+  assert.equal((await act()).decision, 'allow')
+  for (let round = 1; round <= 12; round += 1) {
+    assert.equal((await kernel.runHooks(observe)).decision, 'allow', `observation ${round}`)
+  }
+  assert.equal((await act()).decision, 'allow', 'the action starts a new streak after observing')
+  assert.equal((await act()).decision, 'allow')
+  assert.equal((await act()).decision, 'ask')
 })
 
 test('Guardrails still catches identical actions that recur with other calls in between', async (t) => {
@@ -301,7 +300,13 @@ test('Guardrails asks at 300 tool calls by default, once per turn', async (t) =>
   t.after(() => kernel.dispose())
   await kernel.load(guardrailsPlugin)
   await settle()
-  const call = (n: number) => kernel.runHooks({ event: 'preToolUse', toolName: 'read_file', arguments: { n }, scope: {} })
+  const call = (n: number) => {
+    const invocation: DeskHookInvocation = {
+      event: 'preToolUse', toolName: 'read_file', arguments: { n }, scope: {},
+      [DESK_TOOL_INSPECTION]: true,
+    }
+    return kernel.runHooks(invocation)
+  }
 
   for (let n = 1; n < 300; n++) assert.equal((await call(n)).decision, 'allow', `call ${n}`)
   const question = await call(300)

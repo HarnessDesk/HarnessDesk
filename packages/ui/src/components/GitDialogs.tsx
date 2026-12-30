@@ -32,7 +32,9 @@ import {
   TagIcon,
   TrashIcon,
 } from './Icons'
+import { commitsLeft, type CommitsLeft } from '../lib/commits-left'
 import { shortSha } from '../lib/git-refs'
+import { useMeantPress } from '../lib/meant-press'
 import { TroubleNote } from './GitAskAgent'
 import type { GitTrouble } from '../lib/git-trouble'
 import styles from './GitDialogs.module.css'
@@ -53,6 +55,16 @@ export { MergeDialog, DiffRangeDialog } from '../design'
  */
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** Files a hard reset would replace, and what is sent back as the person's yes to exactly those. */
+type InTheWay = { readonly seen: string; readonly files: readonly string[] }
+/** What the host's refusal over them names; null for any other refusal. */
+const inTheWay = (error: unknown): InTheWay | null => {
+  const { code, data } = error as { code?: unknown; data?: Partial<InTheWay> | null }
+  return code === 'ignoredFilesInTheWay' && typeof data?.seen === 'string' ? { seen: data.seen, files: data.files ?? [] } : null
+}
+/** How many the refusal's own sentence names before it only counts. */
+const NAMED = 5
 
 /**
  * One row of the commit dialog: a path and what committing it records. Every
@@ -205,12 +217,12 @@ export const CommitDialog = ({ root, onDone }: { root: string; onDone: (done: bo
     setBusy(true)
     setError(null)
     try {
-      const { sha } = await store.transport.request('git/commitAll', {
+      const { sha, note } = await store.transport.request('git/commitAll', {
         root,
         message: message.trim(),
         ...(wholeTree ? {} : { paths: chosen.map((file) => file.path) }),
       })
-      store.notice('info', `Committed ${shortSha(sha)}.`)
+      store.notice('info', `Committed ${shortSha(sha)}.${note ? ` ${note}` : ''}`)
       onDone(true)
     } catch (raised) {
       busyRef.current = false
@@ -591,16 +603,21 @@ export const ResetDialog = ({
   const [mode, setMode] = useState<GitResetMode>('mixed')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The files the last refusal named: pressing again says yes to those.
+  const [overwrite, setOverwrite] = useState<InTheWay | null>(null)
+  // It comes up on the button just pressed, so a double click or a held Enter is no yes to files nobody has read.
+  const { meant, onKeyDown } = useMeantPress(overwrite, { sameButton: true })
 
   const reset = async (): Promise<void> => {
     setBusy(true)
     setError(null)
     try {
-      await store.transport.request('git/reset', { root, to, mode })
+      await store.transport.request('git/reset', { root, to, mode, ...(overwrite ? { overwriteIgnored: overwrite.seen } : {}) })
       store.notice('info', `Reset ${branch} to ${shortSha(to)} (${mode}).`)
       onDone(true)
     } catch (raised) {
       setError(reason(raised))
+      setOverwrite(inTheWay(raised))
       setBusy(false)
     }
   }
@@ -613,8 +630,8 @@ export const ResetDialog = ({
       onClose={() => onDone(false)}
       footer={
         <>
-          <Button variant={mode === 'hard' ? 'danger' : 'default'} onClick={() => void reset()} disabled={busy}>
-            {busy ? 'Resetting…' : mode === 'hard' ? 'Reset and discard' : 'Reset'}
+          <Button variant={mode === 'hard' ? 'danger' : 'default'} onKeyDown={onKeyDown} onClick={(event) => { if (!overwrite || meant(event)) void reset() }} disabled={busy}>
+            {busy ? 'Resetting…' : overwrite ? 'Overwrite and reset' : mode === 'hard' ? 'Reset and discard' : 'Reset'}
           </Button>
           <Button variant="secondary" onClick={() => onDone(false)} disabled={busy}>
             Cancel
@@ -637,7 +654,11 @@ export const ResetDialog = ({
               variant="choice" size="row" className={styles.mode}
               {...(mode === choice.mode ? { 'data-on': '' } : {})}
               {...(choice.mode === 'hard' ? { 'data-hard': '' } : {})}
-              onClick={() => setMode(choice.mode)}
+              onClick={() => {
+                setMode(choice.mode)
+                setError(null)
+                setOverwrite(null)
+              }}
             >
               <Text role="row" {...(choice.mode === 'hard' ? { tone: 'danger' as const } : {})}>{choice.label}</Text>
               <Text role="muted">{choice.what}</Text>
@@ -646,6 +667,15 @@ export const ResetDialog = ({
         </div>
         {error && (
           <ActionError>{error}</ActionError>
+        )}
+        {overwrite && overwrite.files.length > NAMED && (
+          <Textarea
+            variant="editor" controlSize="compact"
+            readOnly
+            rows={6}
+            value={overwrite.files.join('\n')}
+            aria-label="Files that would be overwritten"
+          />
         )}
       </div>
     </Dialog>
@@ -715,6 +745,94 @@ export const StashDialog = ({ root, onDone }: { root: string; onDone: (done: boo
   )
 }
 
+// ----------------------------------------------------- commits on no branch
+
+/**
+ * Asked instead of a switch that would leave commits no branch has: a name
+ * keeps them, and then the switch is made. `go` makes it; `leave` is the
+ * person's yes to leaving the commits that were counted.
+ */
+export const KeepCommitsDialog = ({
+  root,
+  left: found,
+  go,
+  onDone,
+}: {
+  root: string
+  left: CommitsLeft
+  go: (leave?: string) => Promise<string>
+  onDone: (done: boolean) => void
+}) => {
+  const store = useStore()
+  const [left, setLeft] = useState(found)
+  const [name, setName] = useState('')
+  const [kept, setKept] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const one = left.count === 1
+  const branch = name.trim()
+
+  const run = async (keep: boolean): Promise<void> => {
+    if (busy || (keep && !branch)) return
+    setBusy(true)
+    setError(null)
+    try {
+      // Made already when only the switch after it failed.
+      if (keep && kept !== `${branch} ${left.at}`) {
+        await store.transport.request('git/createBranch', { root, name: branch, at: left.at })
+        setKept(`${branch} ${left.at}`)
+      }
+      store.notice('info', await go(keep ? undefined : left.leave))
+      onDone(true)
+    } catch (raised) {
+      // An agent may have committed there since, or a branch that had some is gone: those are counted too.
+      const more = commitsLeft(raised)
+      if (more) setLeft(more)
+      else setError(reason(raised))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog
+      title={one ? 'Keep this commit?' : 'Keep these commits?'}
+      icon={<BranchIcon size={16} />}
+      onClose={() => onDone(false)}
+      footer={
+        <>
+          <Button variant="default" onClick={() => void run(true)} disabled={busy || !branch}>
+            {busy ? '…' : 'Keep and switch'}
+          </Button>
+          <Button variant="secondary" onClick={() => void run(false)} disabled={busy}>
+            {one ? 'Leave it' : 'Leave them'}
+          </Button>
+          <Button variant="secondary" onClick={() => onDone(false)} disabled={busy}>
+            Cancel
+          </Button>
+        </>
+      }
+    >
+      <div className={styles.body}>
+        <Note>{one ? '1 commit here is on no branch. Name a branch to keep it.' : `${left.count} commits here are on no branch. Name a branch to keep them.`}</Note>
+        <Input
+          value={name}
+          placeholder="branch-name"
+          autoFocus
+          spellCheck={false}
+          aria-label="Branch name"
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') void run(true)
+          }}
+        />
+        {error && (
+          <ActionError>{error}</ActionError>
+        )}
+      </div>
+    </Dialog>
+  )
+}
+
 // ----------------------------------------------------------------- confirm
 
 /**
@@ -730,6 +848,7 @@ export const ConfirmDialog = ({
   icon,
   act,
   trouble,
+  instead,
   onAsk,
   onDone,
 }: {
@@ -745,6 +864,8 @@ export const ConfirmDialog = ({
    * really cannot be removed, and offering to have that "fixed" is a lie.
    */
   trouble?: (said: string) => GitTrouble
+  /** Takes a refusal that is asked or said somewhere else; true when this dialog is gone. */
+  instead?: (raised: unknown) => boolean
   onAsk?: (trouble: GitTrouble) => void
   onDone: (done: boolean) => void
 }) => {
@@ -760,6 +881,7 @@ export const ConfirmDialog = ({
       if (summary) store.notice('info', summary)
       onDone(true)
     } catch (raised) {
+      if (instead?.(raised)) return
       setError(reason(raised))
       setBusy(false)
     }

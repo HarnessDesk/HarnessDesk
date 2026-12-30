@@ -6,6 +6,7 @@ import { sessionKey, type Approval, type RuntimeId, type RuntimeInfo } from '@ha
 
 import { PaneProvider, StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { settled } from '../test/press-layout'
 import { Approvals } from './Approvals'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -117,28 +118,14 @@ describe('Approvals elicitation (#384)', () => {
     })
   })
 
-  it('submits a content decision when pressing Send\'s shortcut, numbered in the order drawn (#2388)', () => {
+  it('answers nothing when pressing Escape', async () => {
     const store = mount(elicitationApproval)
-
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: '2' }))
-    })
-
-    expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'elicitation-1', {
-      type: 'content',
-      value: {},
-    })
-  })
-
-  it('submits a cancel decision when pressing Escape', () => {
-    const store = mount(elicitationApproval)
+    await settled()
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     })
 
-    expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'elicitation-1', {
-      type: 'cancel',
-    })
+    expect(store.respondToApproval).not.toHaveBeenCalled()
   })
 })

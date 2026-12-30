@@ -15,10 +15,13 @@ test('the New mark documentation belongs to markUnread', () => {
 test('the sidebar index needs no runtime and accepts bounded page requests', () => {
   assert.equal(request({}).method, 'session/index')
   assert.deepEqual(request({ cursor: 'page', pageSize: 50, archived: 'only', runtimes: undefined }).params,
-    { cursor: 'page', pageSize: 50, archived: 'only', runtimes: undefined })
+    { cursor: 'page', pageSize: 50, archived: 'only', runtimes: undefined, includeTeamSeats: undefined })
+  assert.deepEqual(request({ includeTeamSeats: true }).params,
+    { cursor: undefined, pageSize: undefined, archived: undefined, runtimes: undefined, includeTeamSeats: true })
   for (const pageSize of [0, -1, 1.5, 501, Infinity]) assert.throws(() => request({ pageSize }), ValidationError)
   assert.throws(() => request({ archived: 'both' }), ValidationError)
   assert.throws(() => request({ cursor: 3 }), ValidationError)
+  assert.throws(() => request({ includeTeamSeats: 'true' }), ValidationError)
 })
 
 test('a retained row names the next boundary without losing Unicode identities', () => {

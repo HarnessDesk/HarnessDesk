@@ -4,10 +4,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { StoreProvider } from '../state/context'
-import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
-import type { ProjectGroup } from '../lib/projects'
-import { runtimeId, sessionId, sessionKey, type CaptureHealth, type SessionSummary, type WorkspaceEntry } from '@harnessdesk/protocol'
+import { emptySnapshot, type AppSnapshot, AppStore } from '../state/store'
+import { groupByProject, type ProjectGroup } from '../lib/projects'
+import { runtimeId, sessionId, sessionKey, type CaptureHealth, type HostMethodName, type HostParams, type SessionSummary, type WorkspaceEntry } from '@harnessdesk/protocol'
 import { captureHealth } from '../preview/provenance-fixture'
+import { ShellProvider } from '../panels/views'
+import { SessionTree } from './SessionTree'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { ChevronIcon, MoveFolderIcon } from './Icons'
 
@@ -44,6 +46,7 @@ const mount = (pinned: string[], subject: ProjectGroup, overrides: Partial<AppSn
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => snapshot,
     askCommit: vi.fn(),
+    readProjectSessions: vi.fn(async (project: ProjectGroup) => [...project.sessions, ...(project.hiddenSessions ?? [])]),
     openWorkspace: vi.fn(),
     moveProject: vi.fn((root: string, to: number) => {
       const rest = snapshot.listPrefs.pinned.filter((entry) => entry !== root)
@@ -96,7 +99,7 @@ it('keeps folder actions unavailable on an unresolved recent even when an earlie
   expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('History')
   expect(row('Copy path').getAttribute('aria-disabled')).not.toBe('true')
   await act(async () => row('Open workspace').click())
-  expect(store.openWorkspace).toHaveBeenCalledExactlyOnceWith(path)
+  expect(store.openWorkspace).toHaveBeenCalledExactlyOnceWith(path, { chosen: true })
 })
 
 describe('Open workspace on a recent project', () => {
@@ -128,7 +131,7 @@ describe('Open workspace on a recent project', () => {
   ])('opens the expected folder for $scenario', async ({ workspaces, target }) => {
     const store = mount([], group(main, 'alpha'), { workspaces })
     await act(async () => row('Open workspace').click())
-    expect(store.openWorkspace).toHaveBeenCalledExactlyOnceWith(target)
+    expect(store.openWorkspace).toHaveBeenCalledExactlyOnceWith(target, { chosen: true })
   })
 })
 
@@ -184,7 +187,7 @@ it('groups project choices by task and puts movement in the Move flyout', async 
     'New session', 'New worktree…',
     'Open workspace', 'Open terminal', 'History', 'Copy path', 'Project settings',
     'Unpin', 'Move',
-    'Archive 1 session…', 'Remove project…',
+    'Archive sessions…', 'Remove project…',
   ])
   expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(3)
   const move = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === 'Move')!
@@ -230,6 +233,78 @@ it('shows a one-line path hint, exposes its full value as a title, and copies th
   expect(shown?.className).toContain('whitespace-nowrap')
   act(() => path.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   expect(writeText).toHaveBeenCalledWith(absolute)
+})
+
+describe('Copy path from a project’s row in the sidebar', () => {
+  const main = '/projects/alpha'
+  const checkout = '/checkouts/alpha-fix'
+  const moved = '/moved/alpha'
+  const link = '/shortcut/alpha'
+  const entry = (path: string, realPath: string, root: string): WorkspaceEntry =>
+    ({ path, realPath, checkoutRoot: realPath, repo: { root, worktree: realPath !== root }, name: 'alpha', lastOpenedAt: 1 })
+  const chat = (id: string, cwd: string, root = cwd): SessionSummary => ({ id: sessionId(id), runtime: runtimeId('agent'), title: id,
+    preview: null, cwd, git: null, repo: { root, worktree: cwd !== root }, status: { type: 'notLoaded' }, createdAt: 1, updatedAt: 1,
+    archived: false }) as unknown as SessionSummary
+
+  /** The project's one row in the sidebar, its menu opened, over a disk where `gone` answers as given. */
+  const openProjectMenu = async (opened: WorkspaceEntry, history: SessionSummary[], gone: string | null,
+    answer: { state: 'missing' | 'unreachable'; found: string | null } = { state: 'missing', found: moved }) => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const store = new AppStore('ws://localhost:0/')
+    Object.assign(store.getSnapshot(), { ...emptySnapshot(), status: 'open', workspace: opened, workspaces: [opened], history })
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: unknown) => {
+      if (method !== 'workspace/locate') return method.endsWith('/list') ? [] : null
+      return (params as HostParams<'workspace/locate'>).paths.map((path) => path === gone
+        ? { path, message: 'alpha has moved.', ...answer }
+        : { path, state: 'present' })
+    }) as never)
+    await act(async () => root.render(
+      <StoreProvider store={store}>
+        <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}>
+          <SessionTree now={2} />
+        </ShellProvider>
+      </StoreProvider>,
+    ))
+    const heads = [...container.querySelectorAll<HTMLElement>('[draggable="true"]')]
+    expect(heads).toHaveLength(1)
+    act(() => heads[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })))
+    // The host says where a folder is now a few turns after it is asked.
+    for (let turn = 0; turn < 4; turn += 1) await act(async () => {})
+    return { path: row('Copy path'), writeText }
+  }
+
+  it.each([
+    { scenario: 'a chat’s worktree is open', opened: entry(checkout, checkout, main),
+      history: [chat('main', main), chat('fix', checkout, main)], gone: null, folder: main },
+    { scenario: 'the project was opened again through a link', opened: entry(link, moved, moved),
+      history: [chat('before', link)], gone: null, folder: moved },
+    { scenario: 'the project’s folder moved', opened: entry(main, main, main),
+      history: [chat('main', main)], gone: main, folder: moved },
+    { scenario: 'the project moved while a chat’s worktree is open', opened: entry(checkout, checkout, main),
+      history: [chat('main', main), chat('fix', checkout, main)], gone: main, folder: moved },
+  ])('shows and copies a folder that exists when $scenario', async ({ opened, history, gone, folder }) => {
+    const { path, writeText } = await openProjectMenu(opened, history, gone)
+    expect(path.getAttribute('title')).toBe(folder)
+    expect(path.querySelector('[data-menu-hint] [data-slot="middle-truncate"] .sr-only')?.textContent).toBe(folder)
+    act(() => path.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(folder)
+  })
+
+  it.each([
+    { scenario: 'gone', state: 'missing' as const, opened: entry(main, main, main), history: [chat('main', main)] },
+    { scenario: 'gone while a chat’s worktree is open', state: 'missing' as const, opened: entry(checkout, checkout, main),
+      history: [chat('main', main), chat('fix', checkout, main)] },
+    { scenario: 'not this account’s to enter', state: 'unreachable' as const, opened: entry(main, main, main),
+      history: [chat('main', main)] },
+  ])('offers no path when the project’s folder is $scenario and nowhere else is known', async ({ state, opened, history }) => {
+    const { path, writeText } = await openProjectMenu(opened, history, main, { state, found: null })
+    expect(path.hasAttribute('disabled') || path.getAttribute('aria-disabled') === 'true').toBe(true)
+    expect(path.textContent).toBe('Copy path')
+    expect(path.getAttribute('title')).toBeNull()
+    act(() => path.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(writeText).not.toHaveBeenCalled()
+  })
 })
 
 /**
@@ -355,17 +430,33 @@ it('archives the sessions its question named, though they leave the list one by 
   }
   const store = mount([], group('/projects/alpha', 'alpha'))
   let finish = (): void => {}
-  store.archiveSessions = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
+  store.archiveSessions = vi.fn(() => new Promise<boolean>((resolve) => { finish = () => resolve(true) }))
   show(rows)
-  act(() => row('Archive 2 sessions').click())
+  await act(async () => row('Archive sessions…').click())
   const question = (): string => document.querySelector('[aria-label="Archive sessions"]')?.textContent ?? ''
   expect(question()).toContain('Archive 2 sessions?')
   expect(question()).toContain('They move to Archive. Their worktrees go as Settings › Archive says.')
   await act(async () => [...document.querySelectorAll<HTMLElement>('[aria-label="Archive sessions"] button')].find((one) => one.textContent === 'Archive')!.click())
   show([])
   expect(question()).toContain('Archive 2 sessions?')
-  expect(store.archiveSessions).toHaveBeenCalledExactlyOnceWith(rows)
+  expect(store.archiveSessions).toHaveBeenCalledExactlyOnceWith(rows, expect.any(Function))
   await act(async () => finish())
+})
+
+it('says how many of the sessions it would archive are pinned', async () => {
+  const sessions = ['one', 'two', 'three'].map((id, index) => ({ id, runtime: 'agent', cwd: '/projects/alpha', updatedAt: index, status: { type: 'notLoaded' } }) as unknown as SessionSummary)
+  const store = mount([], group('/projects/alpha', 'alpha'))
+  const ask = async (pinnedSessions: readonly string[]): Promise<string> => {
+    Object.assign(store.getSnapshot(), { listPrefs: { ...store.getSnapshot().listPrefs, pinnedSessions } })
+    act(() => root.render(<StoreProvider store={store}><WorkspaceMenu key={pinnedSessions.length} group={{ ...group('/projects/alpha', 'alpha'), sessions }} current={false}
+      actualRoot="/projects/alpha" at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} /></StoreProvider>))
+    await act(async () => row('Archive sessions…').click())
+    return document.querySelector('[aria-label="Archive sessions"]')?.textContent ?? ''
+  }
+  const pin = (id: string) => sessionKey(runtimeId('agent'), sessionId(id))
+  expect(await ask([])).not.toContain('pinned')
+  expect(await ask([pin('one')])).toContain('They move to Archive. 1 of them is pinned.')
+  expect(await ask([pin('one'), pin('three')])).toContain('2 of them are pinned.')
 })
 
 it('leaves a Team’s conversations and one that is working out of archiving a project, and says so', async () => {
@@ -374,41 +465,319 @@ it('leaves a Team’s conversations and one that is working out of archiving a p
   const team = { id: 'g', name: 'Fix the retry', members: [sessionKey(runtimeId('agent'), sessionId('seat'))] }
   const at = (state: string) => ({ teams: new Map([['g', team]]), goals: new Map([['g', { goal: { id: 'g', state, sentence: 'Fix the retry' }, seats: [] }]]) }) as unknown as Partial<AppSnapshot>
   const store = mount([], { ...group('/projects/alpha', 'alpha'), sessions: rows }, at('open'))
-  store.archiveSessions = vi.fn(async () => {})
-  expect(row('Remove project').getAttribute('aria-disabled')).toBe('true')
-  expect(row('Remove project').textContent).toContain('Wrap its Team first.')
-  act(() => row('Archive 1 session…').click())
+  store.archiveSessions = vi.fn(async () => true)
+  await act(async () => row('Remove project').click())
+  const removal = document.querySelector('[aria-label="Remove project"]')!
+  expect(removal.textContent).toContain('2 in a Team or still working stay.')
+  expect([...removal.querySelectorAll('button')].find(one => one.textContent === 'Remove')!.disabled).toBe(true)
+  act(() => [...removal.querySelectorAll('button')].find(one => one.textContent === 'Cancel')!.click())
+  await act(async () => row('Archive sessions…').click())
   expect(document.querySelector('[aria-label="Archive sessions"]')?.textContent).toContain('It moves to Archive. 2 in a Team or still working stay.')
   await act(async () => [...document.querySelectorAll<HTMLElement>('[aria-label="Archive sessions"] button')].find((one) => one.textContent === 'Archive')!.click())
-  expect(store.archiveSessions).toHaveBeenCalledExactlyOnceWith([rows[0]])
+  expect(store.archiveSessions).toHaveBeenCalledExactlyOnceWith([rows[0]], expect.any(Function))
 })
 
-it('removes no project while one of its conversations began to work after the question', () => {
+it('removes no project while one of its conversations began to work after the question', async () => {
   const one = { id: 'one', runtime: 'agent', cwd: '/projects/alpha', updatedAt: 1, status: { type: 'notLoaded' } } as unknown as SessionSummary
   const show = (sessions: SessionSummary[]) => act(() => root.render(<StoreProvider store={store}><WorkspaceMenu group={{ ...group('/projects/alpha', 'alpha'), sessions }} current={false}
     actualRoot="/projects/alpha" at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} /></StoreProvider>))
   const store = mount([], group('/projects/alpha', 'alpha'))
   const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="group"] button')].find((found) => found.textContent === name)!
   show([one])
-  act(() => row('Remove project').click())
+  await act(async () => row('Remove project').click())
   expect(button('Remove').disabled).toBe(false)
-  show([{ ...one, status: { type: 'active' } } as unknown as SessionSummary])
+  Object.assign(store.getSnapshot(), {
+    sessions: new Map([[sessionKey(one.runtime, one.id), { ...one, status: { type: 'active' }, turns: [] }]]),
+  })
+  show([one])
   expect(button('Remove').disabled).toBe(true)
 })
 
-it('archives what a wrapped Team left behind', () => {
+it('archives what a wrapped Team left behind', async () => {
   const seat = { id: 'seat', runtime: 'agent', cwd: '/projects/alpha', updatedAt: 1, status: { type: 'notLoaded' } } as unknown as SessionSummary
   mount([], { ...group('/projects/alpha', 'alpha'), sessions: [seat] }, {
     teams: new Map([['g', { id: 'g', name: 'Done', members: [sessionKey(runtimeId('agent'), sessionId('seat'))] }]]),
     goals: new Map([['g', { goal: { id: 'g', state: 'wrapped', sentence: 'Done' }, seats: [] }]]),
   } as unknown as Partial<AppSnapshot>)
-  expect(row('Archive 1 session…').getAttribute('aria-disabled')).not.toBe('true')
-  expect(row('Remove project').getAttribute('aria-disabled')).not.toBe('true')
+  await act(async () => row('Archive sessions…').click())
+  expect(document.querySelector('[aria-label="Archive sessions"]')?.textContent).toContain('Archive 1 session?')
 })
 
-it('says what removing a project does with its files, and nothing of worktrees when it has none', () => {
+it('says what removing a project does with its files, and nothing of worktrees when it has none', async () => {
   mount([], group('/projects/alpha', 'alpha'))
-  act(() => row('Remove project').click())
+  await act(async () => row('Remove project').click())
   expect(document.querySelector('[aria-label="Remove project"]')?.textContent).toContain('The folder leaves this list. Its files stay.')
   expect(document.body.textContent).not.toContain('worktrees')
+  expect(document.body.textContent).not.toContain('Approvals')
+})
+
+it('says that removing a project forgets its Approvals choice, where it has one', async () => {
+  const saved = { path: '/projects/alpha', name: 'alpha', lastOpenedAt: 1 } as AppSnapshot['workspaces'][number]
+  mount([], group('/projects/alpha', 'alpha'), { workspaces: [saved], approvalsAllowFolders: new Set(['/projects/alpha']) })
+  await act(async () => row('Remove project').click())
+  expect(document.querySelector('[aria-label="Remove project"]')?.textContent).toContain('The folder leaves this list. Its files stay. Its Approvals choice goes too.')
+})
+
+it.each([
+  { action: 'Archive', partial: false },
+  { action: 'Remove', partial: false },
+  { action: 'Remove', partial: true },
+] as const)('$action covers a second page of project sessions (partial failure: $partial)', async ({ action, partial }) => {
+  const project = '/projects/alpha'
+  const rows: SessionSummary[] = Array.from({ length: 53 }, (_, index) => ({
+    id: sessionId(`session-${index}`), runtime: runtimeId(index < 50 ? 'agent' : 'other-agent'),
+    cwd: index === 50 ? '/checkouts/alpha-fix' : project, title: `Session ${index}`,
+    repo: { root: project, worktree: index === 50 },
+    preview: null, createdAt: 1, updatedAt: 100 - index, status: { type: 'notLoaded' },
+  }))
+  const unrelated = { ...rows[0]!, id: sessionId('elsewhere'), cwd: '/projects/other', repo: null }
+  const workspace = { path: project, name: 'alpha', lastOpenedAt: 1 }
+  const store = new AppStore('ws://localhost:0/')
+  const failed = rows[51]!
+  let forgotten = false
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: Record<string, unknown>) => {
+    if (method === 'session/index') return params.cursor
+      ? { data: [...rows.slice(50), unrelated], nextCursor: null }
+      : { data: rows.slice(0, 50), nextCursor: 'next' }
+    if (method === 'workspace/forget') forgotten = true
+    if (method === 'workspace/recent') return forgotten ? [] : [workspace]
+    if (method === 'session/archive' && partial && params.sessionId === failed.id && params.archived) throw new Error('Fixture archive failed')
+    return undefined
+  }) as never)
+  await store.loadWorkspaces()
+  await store.loadHistory()
+  expect(store.getSnapshot().history).toHaveLength(50)
+  await act(() => root.render(<StoreProvider store={store}>
+    <WorkspaceMenu group={{ ...group(project, 'alpha'), sessions: [...store.getSnapshot().history] }} current={false}
+      actualRoot={project} at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} />
+  </StoreProvider>))
+  await act(async () => row(action).click())
+  const question = document.querySelector('[aria-label="Archive sessions"], [aria-label="Remove project"]')!
+  expect(question.textContent).toContain('53 sessions')
+  await act(async () => [...question.querySelectorAll('button')].find(one => one.textContent === action)!.click())
+  const requests = (archived: boolean) => request.mock.calls
+    .filter(([method]) => method === 'session/archive')
+    .map(([, params]) => params as HostParams<'session/archive'>)
+    .filter(params => params.archived === archived)
+    .map(({ runtime, sessionId }) => sessionKey(runtime, sessionId)).sort()
+  const keys = (sessions: SessionSummary[]) => sessions.map(one => sessionKey(one.runtime, one.id)).sort()
+  expect(requests(true)).toEqual(keys(rows))
+  expect(request.mock.calls.filter(([method]) => method === 'workspace/forget')).toEqual(action === 'Remove' && !partial
+    ? [['workspace/forget', { path: project }]] : [])
+  expect(store.getSnapshot().workspace?.path ?? null).toBe(action === 'Remove' && !partial ? null : project)
+  const notice = store.getSnapshot().notices.find(one => one.action?.label === 'Undo')!
+  expect(notice.message).toBe(partial ? 'Archived 52 sessions. 1 could not be archived.' : 'Archived 53 sessions.')
+  await act(async () => notice.action!.run())
+  expect(requests(false)).toEqual(keys(partial ? rows.filter(one => one !== failed) : rows))
+})
+
+it('keeps a failed or pending count out of the question and lets the person retry', async () => {
+  const store = mount([], group('/projects/alpha', 'alpha'))
+  const read = vi.mocked(store.readProjectSessions)
+  let fail!: (reason: Error) => void
+  read.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+  act(() => row('Archive sessions…').click())
+  const question = document.querySelector('[aria-label="Archive sessions"]')!
+  const button = (label: string) => [...question.querySelectorAll('button')].find(one => one.textContent === label)!
+  expect(question.textContent).toContain('Counting project sessions…')
+  expect(question.textContent).not.toContain('Archive 0 sessions?')
+  expect(button('Archive').disabled).toBe(true)
+  await act(async () => fail(new Error('Fixture index read failed')))
+  expect(question.textContent).toContain('The project’s sessions could not be counted.')
+  await act(async () => button('Retry').click())
+  expect(question.textContent).toContain('No sessions are available to archive.')
+  expect(button('Archive').disabled).toBe(true)
+})
+
+const reviewProject = '/projects/alpha'
+const reviewRow = (id: string, fields: Partial<SessionSummary> = {}): SessionSummary => ({
+  id: sessionId(id), runtime: runtimeId('agent'), cwd: reviewProject, title: id,
+  status: { type: 'notLoaded' }, createdAt: 1, updatedAt: 2, ...fields,
+})
+const reviewMenu = (shown: SessionSummary[], read: (cursor?: string) => unknown) => {
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: HostParams<'session/index'>) =>
+    method === 'session/index' ? read(params.cursor) : null) as never)
+  act(() => root.render(<StoreProvider store={store}>
+    <WorkspaceMenu group={{ ...group(reviewProject, 'alpha'), sessions: shown }} current={false}
+      actualRoot={reviewProject} at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} />
+  </StoreProvider>))
+  return request
+}
+const archiveQuestion = () => document.querySelector('[aria-label="Archive sessions"]')!
+const questionButton = (label: string, question = archiveQuestion()) =>
+  [...question.querySelectorAll('button')].find(one => one.textContent === label)!
+
+it('counts a switched conversation once as staying and archives only the ordinary session', async () => {
+  const original = reviewRow('original')
+  const newest = reviewRow('newest', { runtime: runtimeId('other-agent') })
+  const conversation = { conversationId: 'switched', segments: [original, newest].map(({ runtime, id }) => ({ runtime, sessionId: id })) }
+  const loose = reviewRow('loose')
+  const request = reviewMenu([{ ...original, conversation }, loose], cursor => cursor
+    ? { data: [{ ...newest, conversation }], nextCursor: null }
+    : { data: [{ ...original, conversation }, loose], nextCursor: 'next' })
+  await act(async () => row('Remove project…').click())
+  const removal = document.querySelector('[aria-label="Remove project"]')!
+  expect(removal.textContent).toContain('Files stay. 1 session moves to Archive. 1 chat that changed agents stays, under Other projects.')
+  expect(questionButton('Remove', removal).disabled).toBe(false)
+  act(() => questionButton('Cancel', removal).click())
+  await act(async () => row('Archive sessions…').click())
+  expect(archiveQuestion().textContent).toContain('Archive 1 session?')
+  expect(archiveQuestion().textContent).toContain('1 chat that changed agents stays.')
+  await act(async () => questionButton('Archive').click())
+  expect(request.mock.calls.filter(([method]) => method === 'session/archive'))
+    .toEqual([['session/archive', { sessionId: loose.id, runtime: loose.runtime, archived: true }]])
+})
+
+it('includes a search result already under the project even when it is absent from the desk index', async () => {
+  const indexed = reviewRow('indexed')
+  const found = reviewRow('search-result', { cwd: '/checkouts/alpha-search', repo: { root: reviewProject, worktree: true } })
+  const request = reviewMenu([indexed, found], () => ({ data: [indexed], nextCursor: null }))
+  await act(async () => row('Archive sessions…').click())
+  expect(archiveQuestion().textContent).toContain('Archive 2 sessions?')
+  await act(async () => questionButton('Archive').click())
+  expect(request.mock.calls.filter(([method]) => method === 'session/archive').map(([, params]) => (params as HostParams<'session/archive'>).sessionId))
+    .toEqual([indexed.id, found.id])
+})
+
+it('confirms without waiting for an unmeasured folder in another project', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    const indexed = reviewRow('indexed')
+    const elsewhere = { ...reviewRow('elsewhere', { cwd: reviewProject + '-remote/nested' }), folderPending: true }
+    const request = reviewMenu([indexed], cursor => cursor
+      ? { data: [indexed] }
+      : { data: [elsewhere], nextCursor: 'next' })
+    await act(async () => row('Archive sessions…').click())
+    expect(archiveQuestion().textContent).toContain('Archive 1 session?')
+    await act(async () => questionButton('Archive').click())
+    expect(request.mock.calls.filter(([method]) => method === 'session/archive'))
+      .toEqual([['session/archive', { sessionId: indexed.id, runtime: indexed.runtime, archived: true }]])
+  } finally { vi.useRealTimers() }
+})
+
+it.each([true, false])('waits for subfolder metadata before counting (settles: %s)', async settles => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    const indexed = reviewRow('indexed')
+    const nested = reviewRow('nested', { cwd: reviewProject + '/nested' })
+    let pending = true
+    const request = reviewMenu([indexed], cursor => cursor
+      ? { data: [pending ? { ...nested, folderPending: true } : { ...nested, repo: { root: reviewProject, worktree: false } }] }
+      : { data: [indexed], nextCursor: 'next' })
+    await act(async () => row('Archive sessions…').click())
+    expect(archiveQuestion().textContent).toContain('Counting project sessions…')
+    expect(questionButton('Archive').disabled).toBe(true)
+    pending = !settles
+    if (!settles) {
+      await act(async () => vi.advanceTimersByTimeAsync(1_499))
+      expect(questionButton('Archive').disabled).toBe(true)
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(settles ? 100 : 1))
+    expect(archiveQuestion().textContent).toContain('Archive 2 sessions?')
+    await act(async () => questionButton('Archive').click())
+    expect(request.mock.calls.filter(([method]) => method === 'session/archive').map(([, params]) => (params as HostParams<'session/archive'>).sessionId))
+      .toEqual([indexed.id, nested.id])
+  } finally { vi.useRealTimers() }
+})
+
+describe('Remove project where a chat changed agents', () => {
+  const project = '/projects/alpha'
+  const repo = { root: project, worktree: false }
+  const chat = (name: string) => {
+    const before = reviewRow(`${name}-before`, { repo, title: name })
+    const now = reviewRow(`${name}-now`, { repo, runtime: runtimeId('other-agent'), title: name })
+    const conversation = { conversationId: name, segments: [before, now].map(({ runtime, id }) => ({ runtime, sessionId: id })) }
+    return { before: { ...before, conversation }, now: { ...now, conversation } }
+  }
+  const first = chat('first')
+  const saved = (path: string): WorkspaceEntry => ({ path, name: path.split('/').at(-1)!, lastOpenedAt: 1, repo: { root: path.startsWith(project) ? project : path, worktree: false } })
+
+  const remove = async ({ rows = [first.before, first.now], folders = [saved(project)], pinned = [] as string[],
+    pinnedSessions = [] as string[], live = [] as SessionSummary[], teamHere = false } = {}) => {
+    const store = new AppStore('ws://localhost:0/')
+    const forgotten = new Set<string>()
+    const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { path: string }) => {
+      if (method === 'session/index') return { data: rows, nextCursor: null }
+      if (method === 'workspace/recent') return folders.filter(folder => !forgotten.has(folder.path))
+      if (method === 'workspace/forget') forgotten.add(params.path)
+      if (method === 'workspace/open') { forgotten.delete(params.path); return folders.find(folder => folder.path === params.path) }
+      return undefined
+    }) as never)
+    await store.loadWorkspaces()
+    await store.loadHistory()
+    store.setListPrefs({ pinned })
+    Object.assign(store.getSnapshot(), {
+      listPrefs: { ...store.getSnapshot().listPrefs, pinnedSessions },
+      sessions: new Map(live.map(one => [sessionKey(one.runtime, one.id), { ...one, turns: [] }])),
+    })
+    const current = store.getSnapshot().workspace
+    const subject = groupByProject(rows.filter(row => row.id === row.conversation?.segments[0]?.sessionId || !row.conversation),
+      folders, current)[0]!
+    await act(async () => root.render(<StoreProvider store={store}>
+      <WorkspaceMenu group={subject} current actualRoot={project} teamHere={teamHere} at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} />
+    </StoreProvider>))
+    await act(async () => row('Remove project…').click())
+    const question = () => document.querySelector('[aria-label="Remove project"]')!
+    const called = (name: HostMethodName) => request.mock.calls.filter(([method]) => method === name).map(([, params]) => params)
+    return { store, question, called, button: () => questionButton('Remove', question()) }
+  }
+
+  it('forgets the folder of a project whose only row is such a chat, and leaves the chat', async () => {
+    const { store, question, called, button } = await remove()
+    expect(store.getSnapshot().workspace?.path).toBe(project)
+    expect(question().textContent).toContain('Files stay. 1 chat that changed agents stays, under Other projects.')
+    expect(button().disabled).toBe(false)
+    await act(async () => button().click())
+    expect(called('workspace/forget')).toEqual([{ path: project }])
+    for (const method of ['session/archive', 'session/delete', 'session/remove'] as const) expect(called(method)).toEqual([])
+    expect(store.getSnapshot().history.map(one => one.id)).toEqual(expect.arrayContaining([first.before.id, first.now.id]))
+    // It was the project in front: now no folder is.
+    expect(store.getSnapshot().workspace).toBeNull()
+  })
+
+  it('has the folder back once the kept chat is opened', async () => {
+    const { store, called, button } = await remove()
+    await act(async () => button().click())
+    await act(async () => { void store.openSession(first.before.id, { runtime: first.before.runtime }) })
+    expect(called('workspace/open')[0]).toMatchObject({ path: project })
+  })
+
+  it.each([
+    { where: 'in the desk’s index', rows: [first.before, { ...first.now, status: { type: 'active' as const } }], live: [] },
+    { where: 'in this window', rows: [first.before, first.now], live: [{ ...first.now, status: { type: 'active' as const } }] },
+  ])('waits while the newest part of such a chat is working, as said $where', async ({ rows, live }) => {
+    const { question, button } = await remove({ rows, live })
+    expect(question().textContent).toContain('Finish the work in this project before removing it. 1 in a Team or still working stays.')
+    expect(question().textContent).not.toContain('Other projects')
+    expect(button().disabled).toBe(true)
+  })
+
+  it('forgets every saved folder that names the project, and takes its pin off', async () => {
+    const inside = `${project}/packages/app`, other = '/projects/other'
+    const { store, called, button } = await remove({ folders: [saved(project), saved(inside), saved(other)], pinned: [other, project] })
+    await act(async () => button().click())
+    expect(called('workspace/forget')).toEqual([{ path: project }, { path: inside }])
+    expect(store.getSnapshot().workspaces.map(one => one.path)).toEqual([other])
+    expect(store.getSnapshot().listPrefs.pinned).toEqual([other])
+  })
+
+  const second = chat('second')
+  it.each([
+    { case: 'it is pinned', rows: [first.before, first.now], pins: [first.before], words: '1 chat that changed agents stays, under Pinned.' },
+    { case: 'one of two is pinned', rows: [first.before, first.now, second.before, second.now], pins: [second.before],
+      words: '2 chats that changed agents stay, under Pinned and Other projects.' },
+    { case: 'its folder is gone', rows: [{ ...first.before, folderGone: true }, { ...first.now, folderGone: true }], pins: [],
+      words: '1 chat that changed agents stays; search finds it.' },
+  ])('says where the chat is found when $case', async ({ rows, pins, words }) => {
+    const { question, button } = await remove({ rows, pinnedSessions: pins.map(one => String(sessionKey(one.runtime, one.id))) })
+    expect(question().textContent).toContain(`Files stay. ${words}`)
+    expect(button().disabled).toBe(false)
+  })
+
+  it('waits while an open Team draws a row in the project', async () => {
+    const { question, button } = await remove({ teamHere: true })
+    expect(question().textContent).toContain('Finish the work in this project before removing it.')
+    expect(button().disabled).toBe(true)
+  })
 })

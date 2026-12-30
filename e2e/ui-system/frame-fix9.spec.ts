@@ -47,7 +47,7 @@ test('FIX9 stopped Team keeps its Researcher and explains round counts', async (
   await page.getByRole('alertdialog').getByRole('button', { name: 'Stop run', exact: true }).click()
   await selectFrameTab(page, 'overview')
   const run = page.locator('[data-slot="run-view"]')
-  await expect(run).toContainText('The person stopped this run.')
+  await expect(run).toContainText('Stopped by you')
   await expect(run.locator('[data-step-row="researcher"][data-presentation="activity"]')).toHaveAttribute('data-flow-state', 'stopped')
   const seats = await teamSeats(page.locator('body'))
   await expect(seats).not.toContainText('No agents')

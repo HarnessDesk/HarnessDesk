@@ -28,7 +28,7 @@ const cliPlan = (paths, event = 'pull_request', env = {}) => {
 }
 
 const serverSpecs = [
-  'conversation-switch', 'front-door-edit', 'lead-hidden', 'lead', 'notices-inbox',
+  'agent-pick', 'conversation-switch', 'front-door-edit', 'lead-hidden', 'lead', 'notices-inbox',
   'plugin-release', 'project-composer-terminal', 'run-ending', 'template-contest-journey', 'template-journeys',
 ].map(name => `e2e/ui-system/${name}.spec.ts`)
 

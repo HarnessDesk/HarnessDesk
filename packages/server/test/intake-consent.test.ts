@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { copyFile, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -201,7 +201,9 @@ test('copied or corrupt consent is not authority', async () => {
   await writeFile(join(r.home, 'triggers-machine.json'), '{not json')
   await armed(r)
   assert.ok(await r.consent.binding(r.world.project, 'review'))
-  assert.equal(await readFile(join(r.home, 'triggers-machine.json.unreadable'), 'utf8'), '{not json', 'the unreadable file is kept aside, not silently lost')
+  const aside = (await readdir(r.home)).filter((name) => name.startsWith('triggers-machine.json.damaged-'))
+  assert.equal(aside.length, 1)
+  assert.equal(await readFile(join(r.home, aside[0]!), 'utf8'), '{not json', 'the unreadable file is kept aside, not silently lost')
   // A replaced project and a changed sign-in are refusals with the rearm fix, too.
   r.world.incarnation = 'clone-9'
   assert.equal((await state())?.state, 'changed')

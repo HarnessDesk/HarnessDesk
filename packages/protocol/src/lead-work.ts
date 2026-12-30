@@ -130,6 +130,18 @@ export interface LeadWorkBoard {
    * `lead/presence/read`'s `asks`. Left out when none is open.
    */
   readonly ask?: LeadWorkAsk
+  /**
+   * The chats the Lead directs that work right now, started by it or only written to, also one whose item is closed or
+   * waits on the person: read from the conversations themselves, never from an item's stage. One works while its own turn
+   * runs or its sub-agents do. A chat the person took over is theirs and is not listed. Left out when none is.
+   */
+  readonly running?: readonly LeadWorkChat[]
+}
+/** A chat of the Lead's that works now, `runtime:session`, by the name the desk lists it under. */
+export interface LeadWorkChat {
+  readonly id: string; readonly title: string
+  /** A stop of the Lead left it at work, and the Lead has not written to it since: said until it ends. */
+  readonly left?: true
 }
 /** The open question as the Lead is told it: the message that carries it, its words, when the desk first saw it. */
 export interface LeadWorkAsk {
@@ -214,14 +226,21 @@ const card = (source: Record<string, unknown>, path: string): LeadWorkCard => {
 }
 export const parseLeadWorkCard: Validator<LeadWorkCard> = (value, path = '') => card(only(cardFields)(value, path), path)
 export const parseLeadWorkBoard: Validator<LeadWorkBoard> = (value, path = '') => {
-  const source = only(['version', 'items', 'more', 'reminders', 'ask'])(value, path), at = (key: string) => path ? `${path}.${key}` : key
+  const source = only(['version', 'items', 'more', 'reminders', 'ask', 'running'])(value, path), at = (key: string) => path ? `${path}.${key}` : key
   if (source.version !== 1) fail(at('version'), 'unsupported work board version')
   const ask = source.ask === undefined ? undefined : parseLeadWorkAsk(source.ask, at('ask'))
   const items = arrayOf(parseLeadWorkCard)(source.items, at('items'))
   if (items.length > LEAD_WORK_LIMITS.items) fail(at('items'), 'too many work items')
   const reminders = source.reminders === undefined ? undefined : arrayOf(parseLeadReminder)(source.reminders, at('reminders'))
   if (reminders && reminders.length > LEAD_WORK_LIMITS.remindersSet * 2) fail(at('reminders'), 'too many reminders')
-  return { version: 1, items, more: time(source.more, at('more')), ...(reminders?.length ? { reminders } : {}), ...(ask ? { ask } : {}) }
+  const running = source.running === undefined ? undefined : arrayOf(parseLeadWorkChat)(source.running, at('running'))
+  if (running && running.length > LEAD_WORK_LIMITS.items) fail(at('running'), 'too many running chats')
+  return { version: 1, items, more: time(source.more, at('more')), ...(reminders?.length ? { reminders } : {}), ...(ask ? { ask } : {}), ...(running?.length ? { running } : {}) }
+}
+const parseLeadWorkChat: Validator<LeadWorkChat> = (value, path = '') => {
+  const source = only(['id', 'title', 'left'])(value, path), at = (key: string) => path ? `${path}.${key}` : key
+  if (source.left !== undefined && source.left !== true) fail(at('left'), 'expected true')
+  return { id: text(300)(source.id, at('id')), title: text(LEAD_WORK_LIMITS.titleChars)(source.title, at('title')), ...(source.left ? { left: true as const } : {}) }
 }
 const parseLeadWorkAsk: Validator<LeadWorkAsk> = (value, path = '') => {
   const source = only(['id', 'question', 'at', 'expiresAt'])(value, path), at = (key: string) => `${path}.${key}`
@@ -345,13 +364,15 @@ export interface LeadReminder {
   readonly delivery?: 'said' | 'missed'
   /** When `delivery` was settled. */
   readonly deliveredAt?: number
+  /** The Lead's own, already due, and kept back by a stop until the person is back. Read as the board is drawn. */
+  readonly held?: true
 }
 const reminderId: Validator<string> = (value, path = '') => {
   const out = isString(value, path)
   return /^remind-[1-9][0-9]{0,8}$/.test(out) ? out : fail(path, 'expected a reminder id such as remind-3')
 }
 export const parseLeadReminder: Validator<LeadReminder> = (value, path = '') => {
-  const source = only(['id', 'text', 'for', 'item', 'dueAt', 'createdAt', 'state', 'firedAt', 'cancelledAt', 'why', 'kind', 'delivery', 'deliveredAt'])(value, path)
+  const source = only(['id', 'text', 'for', 'item', 'dueAt', 'createdAt', 'state', 'firedAt', 'cancelledAt', 'why', 'kind', 'delivery', 'deliveredAt', 'held'])(value, path)
   const at = (key: string) => path ? `${path}.${key}` : key
   const out: Record<string, unknown> = {
     id: reminderId(source.id, at('id')), text: text(LEAD_WORK_LIMITS.reminderChars)(source.text, at('text')),
@@ -361,6 +382,7 @@ export const parseLeadReminder: Validator<LeadReminder> = (value, path = '') => 
     firedAt: optional(time)(source.firedAt, at('firedAt')), cancelledAt: optional(time)(source.cancelledAt, at('cancelledAt')),
     why: optional(text(200))(source.why, at('why')), kind: optional(literalUnion('check-back'))(source.kind, at('kind')),
     delivery: optional(literalUnion('said', 'missed'))(source.delivery, at('delivery')), deliveredAt: optional(time)(source.deliveredAt, at('deliveredAt')),
+    held: source.held === undefined ? undefined : source.held === true ? true : fail(at('held'), 'expected true'),
   }
   for (const key of Object.keys(out)) if (out[key] === undefined) delete out[key]
   return out as unknown as LeadReminder

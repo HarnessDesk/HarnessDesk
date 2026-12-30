@@ -28,6 +28,7 @@ import {
   type BrowserPageSize,
   type RuntimeInfo,
   type SessionKey,
+  type TurnId,
 } from '@harnessdesk/protocol'
 
 import {
@@ -116,6 +117,7 @@ import {
   ToolPaneTabIcon,
   ToolPaneToolGroup,
   ToolbarGap,
+  useAnswerPress,
   useContextMenu,
   useSortable,
 } from '../design'
@@ -774,6 +776,8 @@ interface Driving {
    * at. When it cannot be said, it is not said.
    */
   readonly key: SessionKey | null
+  /** The turn whose step it is: the one Stop is for. */
+  readonly turn?: TurnId
   readonly info: RuntimeInfo | null
   /** How many conversations are working the page right now. */
   readonly count: number
@@ -813,6 +817,7 @@ const useDriving = (): Driving | null => {
           who: info?.presentation.name ?? 'Runtime',
           step: index + 1,
           key,
+          turn: turn.id,
           info,
           count: 1,
         }
@@ -904,6 +909,7 @@ const useHandoff = (profile: string | null): Handoff | null => {
 export const BrowserHandoffBar = ({ handoff }: { handoff: Handoff }) => {
   const store = useStore()
   const [answering, setAnswering] = useState(false)
+  const press = useAnswerPress(`${handoff.key} ${handoff.approval.id}`)
   const answer = (optionId: string): void => {
     setAnswering(true)
     void store
@@ -913,24 +919,26 @@ export const BrowserHandoffBar = ({ handoff }: { handoff: Handoff }) => {
   const reason = handoff.approval.browser?.kind === 'handoff' ? handoff.approval.browser.reason : handoff.approval.reason ?? ''
   return (
     <NoticeHost size="compact" inset>
-      <Banner
-        tone="info"
-        role="status"
-        measure="container"
-        title={sanitizeText(handoff.approval.summary)}
-        actions={
-          <>
-            <BannerAction disabled={answering} onClick={() => answer(BROWSER_RETURNED)}>
-              Return control
-            </BannerAction>
-            <BannerAction variant="secondary" disabled={answering} onClick={() => answer(BROWSER_CANCELLED)}>
-              Cancel
-            </BannerAction>
-          </>
-        }
-      >
-        {sanitizeText(reason)}
-      </Banner>
+      <div ref={press.ref} {...press.guard}>
+        <Banner
+          tone="info"
+          role="status"
+          measure="container"
+          title={sanitizeText(handoff.approval.summary)}
+          actions={
+            <>
+              <BannerAction data-answer="" disabled={answering} onClick={() => answer(BROWSER_RETURNED)}>
+                Return control
+              </BannerAction>
+              <BannerAction data-answer="" variant="secondary" disabled={answering} onClick={() => answer(BROWSER_CANCELLED)}>
+                Cancel
+              </BannerAction>
+            </>
+          }
+        >
+          {sanitizeText(reason)}
+        </Banner>
+      </div>
     </NoticeHost>
   )
 }
@@ -2330,7 +2338,7 @@ const BrowserPaneContent = () => {
               <Button
                 type="button"
                 variant="action" size="sm" className={styles.doingStop}
-                onClick={() => void store.interrupt(driving.key as SessionKey)}
+                onClick={() => void store.interrupt(driving.key as SessionKey, driving.turn)}
               >
                 Stop
               </Button>

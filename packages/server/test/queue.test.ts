@@ -9,6 +9,7 @@ import { approvalId, sessionId, splitContext, turnId, type Session, type Session
 import { QUEUE_LIMIT } from '../src/registry.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, start, stop } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * Typing while the agent works.
@@ -39,7 +40,7 @@ const busySession = async (
 ): Promise<{ session: Session; live: FakeSession }> => {
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('turn/send', {
     runtime: FAKE_RUNTIME_ID,
@@ -210,7 +211,7 @@ test('Dismiss publishes the held queue and explains why a newly due reply stays 
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const session = await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } }) as Session
+  const session = await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } }) as Session
   const target = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
   const record = harness.host.registry.get(target.runtime, target.sessionId)!
   const now = Date.now(), sendAt = now + 60_000
@@ -392,7 +393,7 @@ test('queueing on an idle conversation sends at once', async (t) => {
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   const result = (await client.call('turn/queue', {
     runtime: FAKE_RUNTIME_ID,
@@ -572,7 +573,7 @@ test('turn/queue does not send two immediate turns when send resolves before tur
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
 
   const live = harness.runtime.sessions.get(session.id) as FakeSession
@@ -857,12 +858,54 @@ test('stopping a task holds a waiting message that “Send now” was adding to 
 
   const sending = client.call('turn/queue/now', { runtime: FAKE_RUNTIME_ID, sessionId: id, id: third! }).catch(() => null)
   await reached
-  await client.call('brief/stop', { run })
+  assert.equal('nothingStopped' in (await client.call('brief/stop', { run }) as object), false)
   refuse(new Error('No active turn.'))
   await sending
   assert.equal(queueOf(client)?.status, 'paused')
   assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
   assert.deepEqual(prompts(harness, id), started)
+  assert.equal((await client.call('brief/stop', { run }) as { nothingStopped?: true }).nothingStopped, true, 'its turn is over, so a second stop has nothing to end')
+})
+
+for (const how of ['turn/queue/cancel', 'turn/queue/clear'] as const) test(`a message taken back on its way into the turn never reaches the agent (${how})`, async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const [second] = await queueTwo(client, session.id)
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const record = harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!
+  // The folder is looked at before it goes; taken back in that moment.
+  const sending = harness.host.call('turn/queue/now', { ...at, id: second! } as never)
+  assert.equal(record.queue.messages[0]?.state, 'sending', 'it is on its way')
+  await harness.host.call(how, { ...at, ...(how === 'turn/queue/cancel' ? { id: second! } : {}) } as never)
+  await sending
+  assert.equal(live.steers.length, 0)
+  assert.deepEqual(record.queue.messages.map(text), how === 'turn/queue/cancel' ? ['third'] : [])
+})
+
+test('a message Send now was pressed for goes as it stood: no edit reaches it while the turn stops', async (t) => {
+  const harness = await start({}, undefined, new FakeRuntime({ capabilities: { steer: false } }))
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const [second, third] = await queueTwo(client, session.id)
+  const interrupt = live.interrupt.bind(live)
+  let go = (): void => {}
+  const asked = new Promise<void>(resolve => {
+    live.interrupt = async () => { await new Promise<void>(done => { go = done; resolve() }); await interrupt() }
+  })
+  const sending = client.call('turn/queue/now', { ...at, id: second! })
+  await asked
+  await assert.rejects(client.call('turn/queue/update', { ...at, id: second!, input: [{ type: 'text', text: 'something else' }] }), /being delivered and can no longer be updated/)
+  await client.call('turn/queue/update', { ...at, id: third!, input: [{ type: 'text', text: 'third, changed' }] })
+  go()
+  await sending
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'second'])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['third, changed'])
 })
 
 test('a second Send now cannot replace one waiting for the turn to end', async (t) => {
@@ -1077,6 +1120,26 @@ test('Send now keeps its choice while reopening a conversation', async t => {
   assert.deepEqual(queueOf(client)?.messages.map(text), ['Second choice'])
 })
 
+// The composer's send button says this before the press: how many wait before it, and that nothing goes yet.
+test('a message sent from the window to a held queue waits behind the others, and lets none of them go', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  await live.interrupt()
+  await client.until(() => queueOf(client)?.status === 'paused')
+
+  const answer = await client.call('turn/queue', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'fourth' }] }) as { sent: boolean }
+  assert.equal(answer.sent, false)
+  await client.until(() => queueOf(client)?.messages.length === 3)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(queueOf(client)?.status, 'paused')
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third', 'fourth'])
+  assert.deepEqual(prompts(harness, session.id), ['the first thing'])
+})
+
 test('“Send now” on a held queue sends that message first and lets the rest follow', async (t) => {
   const harness = await start()
   t.after(() => stop(harness))
@@ -1254,13 +1317,54 @@ test('a desktop decline receipt that arrives after Stop keeps its reason held', 
       await new Promise<void>(done => { receipt = done; resolve() })
     }
   })
+  await queueTwo(client, session.id)
   const declining = client.call('approval/respond', { ...at, approvalId: ask, decision: { type: 'option', optionId: 'opt-1' }, reason: 'use staging' })
   await answered
   try { await client.call('turn/interrupt', at) } finally { receipt() }
   assert.equal(await declining, null)
   assert.equal(queueOf(client)?.status, 'paused')
-  assert.deepEqual(queueOf(client)?.messages.map(text), ['I declined that: use staging'])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['I declined that: use staging', 'second', 'third'], 'first, as when it came before the Stop')
   assert.deepEqual(prompts(harness, session.id), ['the first thing'])
+})
+
+test('a reason given while cancelling the turn waits for the turn to end and goes next, never into the turn it cancels', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  const steered: unknown[] = []
+  live.steer = async (input) => { steered.push(input) }
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const ask = approvalId('cancel-only')
+  const answered = live.askApproval(ask, { label: 'Cancel turn', intent: 'cancel' })
+  await client.until(() => client.events.some(event => event.type === 'approval/requested'))
+  await assert.rejects(client.call('approval/respond', { ...at, approvalId: ask, decision: { type: 'option', optionId: 'opt-0' }, reason: 'use staging' }), /A reason goes with a deny only/)
+
+  const decision = { type: 'option', optionId: 'opt-1' }
+  assert.equal(await client.call('approval/respond', { ...at, approvalId: ask, decision, reason: 'use staging' }), null)
+  assert.deepEqual(await answered, decision)
+  assert.deepEqual(steered, [], 'the turn is on its way out, and would take the words with it')
+  await client.until(() => queueOf(client)?.messages.length === 3)
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['I declined that: use staging', 'second', 'third'])
+
+  // The same choice as the window spells it. Two reasons go in the order they were given.
+  const again = approvalId('cancel-again'), second = live.askApproval(again, { label: 'Cancel turn', intent: 'cancel' })
+  await client.until(() => client.events.filter(event => event.type === 'approval/requested').length === 2)
+  assert.equal(await client.call('approval/respond', { ...at, approvalId: again, decision: { type: 'cancel' }, reason: 'and ask first' }), null)
+  await second
+  await client.until(() => queueOf(client)?.messages.length === 4)
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['I declined that: use staging', 'I declined that: and ask first', 'second', 'third'])
+  await client.call('turn/queue/cancel', { ...at, id: queueOf(client)!.messages[1]!.id })
+  await client.until(() => queueOf(client)?.messages.length === 3)
+
+  // The agent ends the turn it was told to cancel.
+  await live.interrupt()
+  await client.until(() => prompts(harness, session.id).length === 2 && queueOf(client)?.messages.length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'I declined that: use staging'])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+  assert.equal(queueOf(client)?.status, 'paused', 'what was typed before the cancel waits for the person')
 })
 
 test('a refusal’s reason joins the turn that asked, where the agent can take a message during one (#2832)', async (t) => {

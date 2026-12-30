@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import fsPromises from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import test from 'node:test'
 
 import { tempDir } from './scratch.js'
 
-import { knownMethods, runtimeId, sessionId, type AgentRuntime, type RuntimeHealth } from '@harnessdesk/protocol'
+import { emptyQueue, knownMethods, parseClientMessage, runtimeId, sessionId, type AgentRuntime, type RuntimeHealth } from '@harnessdesk/protocol'
 
 import { dispatch, hostMethods, methodDomains, type HostContext } from '../src/methods/index.js'
 import { StateStore } from '../src/state.js'
+import { StillRunning } from '../src/still-running.js'
+import { Worktrees } from '../src/worktree.js'
 import * as terminalModule from '../src/methods/terminals.js'
 
 /**
@@ -59,7 +63,7 @@ test('opening in a folder without runtime board tools sends a session-linked not
   const ctx = contextWith({
     loadouts: { observe: () => {} },
     sessionIndex: { archived: () => false, refreshMissingFolder: async () => {}, reopen: () => {}, record: (session: unknown) => indexed.push(session) },
-    sessionWorktrees: { test: () => undefined, prepare: async () => ({}) },
+    sessionWorktrees: { test: () => undefined, prepare: async () => ({}), inMain: () => undefined },
     runtimes: { resolve: () => runtime, get: () => runtime, ensureStarted: async () => {} },
     laneEnvironment: { forCheckout: () => undefined, forSession: async () => undefined },
     sessions: {
@@ -70,6 +74,7 @@ test('opening in a folder without runtime board tools sends a session-linked not
       prepareReopenTranscript: async () => {},
     },
     registry: {
+      get: () => ({ session }),
       forReopen: () => null,
       opening: () => () => {},
       upsert: (opened: unknown) => ({ session: opened }),
@@ -113,9 +118,15 @@ const fakeRuntime = (id: string, options: { processes?: boolean; ready?: boolean
     ...(options.processes ? { processes: { tag: id } } : {}),
   }) as unknown as AgentRuntime
 
+/** What still runs, for conversations given as far as a test is about them. */
+const runningIn = (sessions: readonly unknown[], more: object = {}): StillRunning => new StillRunning(
+  () => sessions.map(session => ({ runtime: 'fake', session: { turns: [], ...session as object }, running: new Set(), approvals: new Map(), tasks: [], queue: emptyQueue(), ...more })) as never,
+  { openedIn: () => [], activity: async () => ({ ids: [] }) })
+
 const contextWith = (overrides: object): HostContext => ({
-  logger: { warn: () => {} }, conversations: { project: (session: unknown) => session }, grants: { view: () => null, hold: async () => {} },
-  briefs: { readOnly: () => false }, ...overrides,
+  state: { directory: tempDir('hd-methods-state-') },
+  logger: { warn: () => {} }, conversations: { project: (session: unknown) => session }, sessionIndex: { repo: () => null }, grants: { view: () => null, hold: async () => {} },
+  stillRunning: runningIn([]), briefs: { readOnly: () => false }, sessionWorktrees: { namesAt: async () => [], removedByHand: async () => {}, inMain: () => undefined }, ...overrides,
 }) as unknown as HostContext
 
 test('client methods belong only to the client door', async () => {
@@ -620,6 +631,272 @@ test('a repository inside an open folder counts as open for the worktree verbs',
   assert.equal(asked, 1)
 })
 
+const worktreeRemoval = async (prepare?: (repo: string, git: (...args: string[]) => Buffer) => void) => {
+  const repo = tempDir('hd-methods-removal-repo-')
+  const env = { ...process.env, GIT_AUTHOR_NAME: 'Jane Doe', GIT_AUTHOR_EMAIL: 'dev@example.com', GIT_COMMITTER_NAME: 'Jane Doe', GIT_COMMITTER_EMAIL: 'dev@example.com' }
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { env })
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, '.gitignore'), '*.local\n.env\nnode_modules/\ndist/\n')
+  writeFileSync(join(repo, 'draft.txt'), 'original\n')
+  git('add', '.')
+  git('commit', '-q', '-m', 'initial')
+  prepare?.(repo, git)
+  const directory = tempDir('hd-methods-removal-state-')
+  const worktrees = new Worktrees(directory)
+  const { path } = await worktrees.create(repo, { name: 'draft' })
+  const ctx = contextWith({
+    workspaces: { openRoots: () => [repo] },
+    registry: { snapshot: () => [] },
+    worktrees,
+    state: { directory },
+  })
+  const review = () => dispatch(ctx, 'worktree/changes', { path, forRemoval: true })
+  const remove = (force: boolean, expect?: string) =>
+    dispatch(ctx, 'worktree/remove', { path, force, ...(expect === undefined ? {} : { expect }) })
+  return { path, review, remove }
+}
+
+test('the wire carries a worktree removal review request and its confirmation', () => {
+  const path = tempDir('hd-methods-removal-wire-')
+  const ask = { path, forRemoval: true }
+  assert.deepEqual(parseClientMessage({ id: 1, method: 'worktree/changes', params: ask }).params, ask)
+  const confirmed = { path, force: true, expect: 'reviewed-state', partlyInGit: 'the-named-files' }
+  assert.deepEqual(parseClientMessage({ id: 2, method: 'worktree/remove', params: confirmed }).params, confirmed)
+  assert.deepEqual(parseClientMessage({ id: 3, method: 'worktree/remove', params: { path, force: false } }).params,
+    { path, force: false, expect: undefined, partlyInGit: undefined })
+})
+
+for (const force of [true, false]) {
+  test(force ? 'discarding a worktree keeps documents saved after review' : 'removing a clean worktree keeps ignored documents saved after review', async () => {
+    const { path, review, remove } = await worktreeRemoval()
+    if (force) writeFileSync(join(path, 'draft.txt'), 'working draft\n')
+    const preview = await review()
+    assert.deepEqual(preview.files, force ? ['draft.txt'] : [])
+    assert.equal(preview.ignoredCount, 0)
+    const added = force ? 'notes.txt' : 'notes.local'
+    writeFileSync(join(path, added), 'new notes\n')
+    const outcome = await remove(force, preview.stateId).catch((error: unknown) => error)
+    assert.ok(existsSync(join(path, added)), 'removal deleted the newly saved document')
+    assert.equal(readFileSync(join(path, added), 'utf8'), 'new notes\n')
+    assert.equal(readFileSync(join(path, 'draft.txt'), 'utf8'), force ? 'working draft\n' : 'original\n')
+    assert.ok(outcome instanceof Error)
+    assert.match(outcome.message, /changed.*review it again/i)
+
+    await assert.rejects(() => remove(force), /Reload the window and try again/)
+    for (const dir of ['node_modules', 'dist']) {
+      mkdirSync(join(path, dir))
+      writeFileSync(join(path, dir, 'generated.js'), 'v1\n')
+    }
+    const fresh = await review()
+    assert.ok((force ? fresh.files : fresh.ignored).includes(added))
+    for (const dir of ['node_modules', 'dist']) {
+      assert.ok(fresh.ignored.includes(`${dir}/`))
+      writeFileSync(join(path, dir, 'generated.js'), 'v2\n')
+    }
+    await remove(force, fresh.stateId)
+    assert.equal(existsSync(path), false)
+  })
+}
+
+for (const added of ['notes.txt', 'notes.local', 'draft.txt', '.env', 'staged draft']) {
+  test(`removal keeps ${added} saved during the final review`, async (t) => {
+    const { path, review, remove } = await worktreeRemoval()
+    const output = join(path, 'dist', 'output.js')
+    mkdirSync(join(path, 'dist'))
+    writeFileSync(output, 'output\n')
+    writeFileSync(join(path, 'draft.txt'), 'working draft\n')
+    const staged = added === 'staged draft'
+    const git = (...args: string[]) => execFileSync('git', ['-C', path, ...args], { input: 'updated stage\n' })
+    const nextBlob = staged ? git('hash-object', '-w', '--stdin').toString().trim() : ''
+    if (staged) git('add', 'draft.txt')
+    if (added === '.env') writeFileSync(join(path, added), 'value=1\n')
+    if (staged) writeFileSync(join(path, 'draft.txt'), 'edited draft\n')
+    const preview = await review()
+    const saved = join(path, staged ? 'draft.txt' : added)
+    const contents = staged ? 'edited draft\n' : added === 'draft.txt' ? 'updated draft\n' : added === '.env' ? 'value=2\n' : 'saved during review\n'
+    const lstat = fsPromises.lstat
+    let wrote = false
+    t.mock.method(fsPromises, 'lstat', (async (...args: Parameters<typeof lstat>) => {
+      if (args[0] === output && !wrote) {
+        wrote = true
+        if (staged) git('update-index', '--cacheinfo', `100644,${nextBlob},draft.txt`)
+        else await fsPromises.writeFile(saved, contents)
+      }
+      return lstat(...args)
+    }) as typeof lstat)
+    syncBuiltinESMExports()
+    let outcome
+    try {
+      outcome = await remove(true, preview.stateId).catch((error: unknown) => error)
+    } finally {
+      t.mock.restoreAll()
+      syncBuiltinESMExports()
+    }
+    assert.ok(wrote)
+    assert.ok(existsSync(saved), 'removal deleted the document saved during the walk')
+    assert.equal(readFileSync(saved, 'utf8'), contents)
+    if (staged) assert.equal(git('show', ':draft.txt').toString(), 'updated stage\n')
+    else if (added !== 'draft.txt') assert.equal(readFileSync(join(path, 'draft.txt'), 'utf8'), 'working draft\n')
+    assert.equal((outcome as { wireCode?: string }).wireCode, 'worktreeChanged')
+  })
+}
+
+test('removal names ignored documents in a folder before and after a fresh review', async () => {
+  const { path, review, remove } = await worktreeRemoval()
+  mkdirSync(join(path, 'config'))
+  writeFileSync(join(path, 'config', 'first.local'), 'first\n')
+  const before = await review()
+  assert.deepEqual(before.ignored, ['config/first.local'])
+  writeFileSync(join(path, 'config', 'second.local'), 'second\n')
+  await assert.rejects(remove(false, before.stateId), { wireCode: 'worktreeChanged' })
+  const after = await review()
+  assert.deepEqual(after.ignored, ['config/first.local', 'config/second.local'])
+  await remove(false, after.stateId)
+  assert.equal(existsSync(path), false)
+})
+
+const author = { ...process.env, GIT_AUTHOR_NAME: 'Jane Doe', GIT_AUTHOR_EMAIL: 'dev@example.com', GIT_COMMITTER_NAME: 'Jane Doe', GIT_COMMITTER_EMAIL: 'dev@example.com' }
+const removalGitAt = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, '-c', 'protocol.file.allow=always', ...args], { env: author })
+const seedRemovalModule = (prefix: string) => {
+  const repo = tempDir(prefix)
+  removalGitAt(repo, 'init', '-q', '-b', 'main')
+  writeFileSync(join(repo, '.gitignore'), '*.local\ndist/\n')
+  writeFileSync(join(repo, 'tracked.txt'), 'original\n')
+  removalGitAt(repo, 'add', '.')
+  removalGitAt(repo, 'commit', '-qm', 'initial')
+  return repo
+}
+
+test('discarding a worktree keeps new files in nested submodules until they are reviewed', async () => {
+  const leaf = seedRemovalModule('hd-removal-leaf-')
+  const module = seedRemovalModule('hd-removal-module-')
+  removalGitAt(module, 'submodule', 'add', '-q', leaf, 'inner')
+  removalGitAt(module, 'commit', '-qam', 'nested module')
+  const { path, review, remove } = await worktreeRemoval((repo, git) => {
+    removalGitAt(repo, 'submodule', 'add', '-q', module, 'outer')
+    git('commit', '-qam', 'submodule')
+  })
+  removalGitAt(path, 'submodule', 'update', '--init', '--recursive', '-q')
+  writeFileSync(join(path, 'draft.txt'), 'working draft\n')
+  const before = await review()
+  assert.deepEqual(before.files, ['draft.txt'])
+  assert.deepEqual(before.ignored, [])
+  for (const file of ['outer/inner/notes.local', 'outer/inner/notes.txt']) {
+    writeFileSync(join(path, file), 'notes\n')
+    const outcome = await remove(true, before.stateId).catch((error: unknown) => error)
+    assert.ok(existsSync(join(path, file)), 'removal deleted an unreviewed submodule document')
+    assert.equal(readFileSync(join(path, file), 'utf8'), 'notes\n')
+    assert.equal((outcome as { wireCode?: string }).wireCode, 'worktreeChanged')
+    unlinkSync(join(path, file))
+  }
+  writeFileSync(join(path, 'outer/inner/notes.local'), 'notes\n')
+  writeFileSync(join(path, 'outer/inner/notes.txt'), 'notes\n')
+  writeFileSync(join(path, 'outer/inner/tracked.txt'), 'working notes\n')
+  const after = await review()
+  assert.deepEqual(after.files, ['draft.txt', 'outer/inner/tracked.txt', 'outer/inner/notes.txt'])
+  assert.deepEqual(after.ignored, ['outer/inner/notes.local'])
+  await remove(true, after.stateId)
+  assert.equal(existsSync(path), false)
+})
+
+test('discarding a worktree keeps new files in an uninitialized submodule until they are reviewed', async () => {
+  const module = seedRemovalModule('hd-removal-module-')
+  const { path, review, remove } = await worktreeRemoval((repo, git) => {
+    removalGitAt(repo, 'submodule', 'add', '-q', module, 'outer')
+    git('commit', '-qam', 'submodule')
+  })
+  writeFileSync(join(path, 'draft.txt'), 'working draft\n')
+  const before = await review()
+  assert.deepEqual(before.files, ['draft.txt'])
+  assert.equal(existsSync(join(path, 'outer', '.git')), false)
+  mkdirSync(join(path, 'outer', 'notes'))
+  const document = join(path, 'outer', 'notes', 'draft.local')
+  writeFileSync(document, 'first draft\n')
+
+  const outcome = await remove(true, before.stateId).catch((error: unknown) => error)
+  assert.ok(existsSync(document), 'removal deleted the document in an uninitialized submodule')
+  assert.equal((outcome as { wireCode?: string }).wireCode, 'worktreeChanged')
+  const after = await review()
+  assert.deepEqual(after.files, ['draft.txt', 'outer/notes/draft.local'])
+  assert.equal(after.untracked, 1)
+  assert.deepEqual(after.ignored, [])
+  await remove(true, after.stateId)
+  assert.equal(existsSync(path), false)
+})
+
+test('removal keeps a document saved in one submodule while rechecking another', async (t) => {
+  const module = seedRemovalModule('hd-removal-module-')
+  const { path, review, remove } = await worktreeRemoval((repo, git) => {
+    for (const name of ['first', 'second']) removalGitAt(repo, 'submodule', 'add', '-q', module, name)
+    git('commit', '-qam', 'submodules')
+  })
+  removalGitAt(path, 'submodule', 'update', '--init', '-q')
+  writeFileSync(join(path, 'draft.txt'), 'working draft\n')
+  const preview = await review()
+  const document = join(path, 'first', 'notes.txt')
+  const marker = join(path, 'second', '.git')
+  const lstat = fsPromises.lstat
+  let markerReads = 0
+  t.mock.method(fsPromises, 'lstat', (async (...args: Parameters<typeof lstat>) => {
+    // The inventory's own reads of it, one for each look; Git's view of the module reads the same file for itself.
+    if (args[0] === marker && (args[1] as { bigint?: boolean } | undefined)?.bigint && ++markerReads === 2) await fsPromises.writeFile(document, 'saved during review\n')
+    return lstat(...args)
+  }) as typeof lstat)
+  syncBuiltinESMExports()
+  let outcome
+  try {
+    outcome = await remove(true, preview.stateId).catch((error: unknown) => error)
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+  assert.equal(markerReads, 2)
+  assert.ok(existsSync(document), 'removal deleted the document saved in the first submodule')
+  assert.equal((outcome as { wireCode?: string }).wireCode, 'worktreeChanged')
+})
+
+test('a moved submodule keeps its revision under review and allows same-size cache writes', async () => {
+  const module = seedRemovalModule('hd-removal-module-')
+  const { path, review, remove } = await worktreeRemoval((repo, git) => {
+    removalGitAt(repo, 'submodule', 'add', '-q', module, 'outer')
+    git('commit', '-qam', 'submodule')
+  })
+  removalGitAt(path, 'submodule', 'update', '--init', '-q')
+  const child = join(path, 'outer')
+  removalGitAt(child, 'commit', '-q', '--allow-empty', '-m', 'second revision')
+  mkdirSync(join(child, 'dist'))
+  const cache = join(child, 'dist', 'output.js')
+  writeFileSync(cache, 'v1\n')
+  const before = await review()
+  assert.deepEqual(before.files, ['outer'])
+  assert.deepEqual(before.ignored, ['outer/dist/'])
+  removalGitAt(child, 'commit', '-q', '--allow-empty', '-m', 'third revision')
+  const after = await review()
+  assert.deepEqual(after.files, before.files)
+  // The cache and working files stayed the same between the two revisions.
+  writeFileSync(cache, 'v2\n')
+  utimesSync(cache, 1, 1)
+  await remove(true, after.stateId)
+  assert.equal(existsSync(path), false)
+  assert.notEqual(after.stateId, before.stateId)
+})
+
+test('removing a worktree keeps an individually ignored file edited after review', async () => {
+  const { path, review, remove } = await worktreeRemoval()
+  const file = join(path, '.env')
+  writeFileSync(file, 'value=1\n')
+  const before = await review()
+  assert.deepEqual(before.ignored, ['.env'])
+  writeFileSync(file, 'value=2\n')
+  utimesSync(file, 1, 1)
+  const outcome = await remove(false, before.stateId).catch((error: unknown) => error)
+  assert.ok(existsSync(file), 'removal deleted the updated ignored file')
+  assert.equal(readFileSync(file, 'utf8'), 'value=2\n')
+  assert.equal((outcome as { wireCode?: string }).wireCode, 'worktreeChanged')
+  await remove(false, (await review()).stateId)
+  assert.equal(existsSync(path), false)
+})
+
 test('worktree removal is refused while a conversation in the worktree is still working', async () => {
   const quiet = { env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' } }
   const repo = tempDir('hd-methods-repo-busy-')
@@ -631,14 +908,7 @@ test('worktree removal is refused while a conversation in the worktree is still 
   let removed = false
   const ctx = contextWith({
     workspaces: { openRoots: () => [repo] },
-    registry: {
-      snapshot: () => [
-        {
-          cwd: tree,
-          status: { type: 'active' },
-        },
-      ],
-    },
+    stillRunning: runningIn([{ cwd: tree, status: { type: 'active' } }]),
     worktrees: {
       remove: async () => {
         removed = true
@@ -654,6 +924,21 @@ test('worktree removal is refused while a conversation in the worktree is still 
   assert.equal(removed, false)
 })
 
+test('a worktree is not removed or brought back while a background task runs in it', async () => {
+  const repo = tempDir('hd-methods-repo-task-')
+  execFileSync('git', ['init', '-q', '-b', 'main', repo])
+  let asked = 0
+  const ctx = contextWith({
+    workspaces: { openRoots: () => [repo] },
+    sessionWorktrees: { namesAt: async () => [] },
+    stillRunning: runningIn([{ cwd: repo, status: { type: 'idle' } }], { tasks: [{ id: 't1', kind: 'command', label: 'npm run dev', state: 'running' }] }),
+    worktrees: { remove: async () => { asked++; return { branch: null } }, bringHome: async () => { asked++ } },
+  })
+  await assert.rejects(dispatch(ctx, 'worktree/remove', { path: repo }), /A background task still runs in .*\. Remove it once it is stopped\./)
+  await assert.rejects(dispatch(ctx, 'worktree/bringHome', { path: repo }), /A background task still runs in .*\. Bring it back once it is stopped\./)
+  assert.equal(asked, 0)
+})
+
 test('worktree removal rechecks a turn admitted during Git reads', async () => {
   const repo = tempDir('hd-methods-repo-busy-')
   execFileSync('git', ['init', '-q', '-b', 'main', repo])
@@ -663,7 +948,7 @@ test('worktree removal rechecks a turn admitted during Git reads', async () => {
   const running = new Set()
   const ctx = contextWith({
     workspaces: { openRoots: () => [repo] },
-    registry: { snapshot: () => [{ cwd: repo, runtime, id, status, turns: [] }], get: () => ({ running }) },
+    stillRunning: runningIn([{ cwd: repo, runtime, id, status }], { running }),
     worktrees: {
       remove: async (path: string, options: { assertUnused?: (target: string) => void }) => {
         running.add('new-turn')
@@ -914,7 +1199,7 @@ test('a worktree is not brought home while a conversation in it is working', asy
   const ctx = (sessions: readonly unknown[]): HostContext =>
     contextWith({
       workspaces: { openRoots: () => [repo] },
-      registry: { snapshot: () => sessions },
+      stillRunning: runningIn(sessions),
       worktrees: {
         bringHome: async () => {
           asked += 1
@@ -940,6 +1225,7 @@ test('a worktree is not merged back while a conversation in it is working', asyn
   const working = { id: 's-1', runtime: 'fake', cwd: join(tree, 'src'), status: { type: 'active' }, turns: [] }
   const nested = join(repo, '.worktrees', 'other')
   let asked = 0
+  let committed: unknown
   const ctx = (sessions: readonly unknown[]): HostContext =>
     contextWith({
       workspaces: { openRoots: () => [repo] },
@@ -950,8 +1236,9 @@ test('a worktree is not merged back while a conversation in it is working', asyn
           { path: tree, branch: 'wt', head: 'b', isMain: false, managed: true },
           { path: nested, branch: 'other', head: 'c', isMain: false, managed: false },
         ],
-        mergeBack: async () => {
+        mergeBack: async (_path: string, _base?: string, commit?: unknown) => {
           asked += 1
+          committed = commit
           return { kind: 'merged', base: 'main', commit: 'a'.repeat(40), root: repo, upToDate: false, summary: 'Merged.' }
         },
       },
@@ -967,6 +1254,12 @@ test('a worktree is not merged back while a conversation in it is working', asyn
 
   await dispatch(ctx([{ ...working, cwd: join(nested, 'src') }, { ...working, id: 's-2', status: { type: 'idle' } }]), 'worktree/mergeBack', { path: tree })
   assert.equal(asked, 1, 'and it goes once the turn is over')
+
+  // What the person was shown goes along as it was sent, and is not committed under a turn either.
+  const commit = { files: ['a.ts'], message: 'Change a' }
+  await assert.rejects(dispatch(ctx([working]), 'worktree/mergeBack', { path: tree, base: 'main', commit }), /still working/)
+  await dispatch(ctx([]), 'worktree/mergeBack', { path: tree, base: 'main', commit })
+  assert.deepEqual(committed, commit)
 })
 
 test('a legacy recent workspace keeps its opened spelling when the missing real path cannot be read', { timeout: 5_000 }, async (t) => {

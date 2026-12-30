@@ -34,6 +34,7 @@ import type {
   RuntimeHealth,
   RuntimeId,
   RuntimeInfo,
+  RunsUnseen,
   SeatCandidate,
   SeatFix,
   SeatPlan,
@@ -41,6 +42,7 @@ import type {
   SessionQueue,
   SkillInfo,
   SessionId,
+  TurnId,
   SessionKey,
   SessionSummary,
   TeamState,
@@ -221,6 +223,8 @@ export interface Notice {
    * toast expires.
    */
   readonly action?: NoticeAction
+  /** Ends what the message says still runs, beside the action: the one second button a toast may have. */
+  readonly stop?: NoticeAction
   /** Where what it reports went: a sentence, then a link to that place, after the message. */
   readonly place?: { readonly text: string; readonly label: string; readonly run: () => void }
   /**
@@ -228,6 +232,21 @@ export interface Notice {
    * screen rather than stacking beside it (archive, Undo, archive again leaves one toast, not two).
    */
   readonly subject?: string
+  /** Under way: it stays on screen until a second notice about the same subject says how it ended. */
+  readonly working?: true
+}
+
+/** An archived conversation that works, waits for an answer or has a message set for later. `stopping`: Stop was pressed in this window. */
+export interface ArchivedRunning {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly title: string | null
+  /** The desk's sentence about what runs. */
+  readonly running: string
+  readonly runs: RunsUnseen
+  /** What there is to say of it besides its kind. */
+  readonly detail?: string
+  readonly stopping?: boolean
 }
 
 export interface NoticeAction {
@@ -307,6 +326,10 @@ export interface BrowserRunFailure {
 export interface FirstSend {
   readonly text: string
   readonly attached?: readonly UserContent[]
+  /** Sent, while what goes with it is still being read: the words are in the composer until then. */
+  readonly preparing?: true
+  /** Its worktree has been in the making for more than a moment: the files are what takes long. */
+  readonly writingWorktree?: true
 }
 
 export interface AppSnapshot {
@@ -370,6 +393,8 @@ export interface AppSnapshot {
   readonly healthByRuntime: Readonly<Record<string, RuntimeHealth>>
   /** True while "Refresh models" is in flight, so the row can say so. */
   readonly catalogRefreshing: boolean
+  /** A refresh the person pressed that only background work stood in the way of: whether to restart the agent all the same. */
+  readonly refreshHeld: { readonly runtime: RuntimeId; readonly reason: string } | null
   readonly account: AccountStatus | null
   /**
    * How this host protects a secret at rest, in the host's own words. The
@@ -447,6 +472,8 @@ export interface AppSnapshot {
    * model picker before any session exists. Null when the runtime cannot say.
    */
   readonly draftOptions: readonly ConfigOption[] | null
+  /** The runtimes whose draft controls are being read now: what a menu may call "Reading". */
+  readonly draftsBeingRead: ReadonlySet<RuntimeId>
   /** The user's picks for the next session; sent as start options on create. */
   readonly draftValues: Readonly<Record<string, OptionValue>>
   /** Rejected saved picks, retained until the person clears or replaces them. */
@@ -469,6 +496,10 @@ export interface AppSnapshot {
   readonly carriedLevels: import('../lib/carried-levels').CarriedLevels
   /** The model each agent last said a project's new conversation starts on (`lib/last-models`). */
   readonly lastModels: import('../lib/last-models').LastModels
+  /** What each agent said it starts with when nobody chooses, by agent and folder; this window's only (`lib/agent-default`). */
+  readonly startModels: import('../lib/agent-default').StartModels
+  /** How often an agent's answers in `startModels` were forgotten, for an open menu or page to ask again. */
+  readonly startModelsForgotten: Readonly<Record<string, number>>
   /**
    * The kept levels the draft's controls show and the next conversation from
    * the composer starts on, or null. Derived on every change (`draftCarriedOf`).
@@ -491,6 +522,11 @@ export interface AppSnapshot {
 
   /** Every conversation the host told us about, keyed by `(runtime, id)`. */
   readonly conversationLineages: ReadonlyMap<SessionKey, ConversationLineage>
+  /**
+   * Chats shown as the host has them though part of what this window had is not in there. `words`: what was heard here
+   * of it, or nothing. `after`: the last turn there was when the chat was opened.
+   */
+  readonly missingFromCopy: ReadonlyMap<SessionKey, { readonly words: string; readonly after: TurnId }>
   readonly switchingConversations: ReadonlySet<SessionKey>
   readonly sessions: ReadonlyMap<SessionKey, Session>
   /** Import progress read on demand and kept current by host notifications. */
@@ -511,6 +547,8 @@ export interface AppSnapshot {
    */
   readonly deskWorked: boolean | null
   readonly historyCursor: string | null
+  /** How many times the person had the list read on: at the start, for older conversations, for one agent's. Not a reread on reconnect. */
+  readonly historyPages: number
   /**
    * Where everything is: the sidebar's stack, the split tree, the right and
    * bottom panels, and which area has been given the room. One model for every
@@ -544,6 +582,7 @@ export interface AppSnapshot {
   /** Drafts the host refused, kept by conversation and for this window's lifetime. */
   readonly recoverableDrafts: ReadonlyMap<SessionKey, readonly RecoverableDraft[]>
   readonly failedStarts: readonly FailedStart[]
+  readonly archivedRunning: readonly ArchivedRunning[]
   readonly pendingFailedStarts: ReadonlyMap<string, 'local' | 'window'>
   /**
    * What each conversation has running in the background, keyed like the
@@ -590,6 +629,8 @@ export interface AppSnapshot {
   readonly boundFolderStates: ReadonlyMap<string, ReadonlyMap<string, string | null>>
   /** Worktrees of the open workspace's repository, refreshed with git status. */
   readonly worktrees: readonly Worktree[]
+  /** Conversations an Undo put back, until the list has opened what holds each one. */
+  readonly broughtBack: readonly SessionKey[]
   /**
    * Each room's team surface — the board and the channel — keyed by the
    * **room's own id**, not by the workspace root. It was keyed by root while a
@@ -660,6 +701,13 @@ export interface AppSnapshot {
    * message as sent meanwhile, never the welcome that reads as if it was lost.
    */
   readonly firstSends: ReadonlyMap<SessionKey, FirstSend>
+  /**
+   * A message to a conversation whose agent is still ending the session from
+   * before its folder was replaced (`endingEarlier`), by conversation. That
+   * takes up to a minute; the message is shown as sent meanwhile, until it is
+   * on the transcript. `after` is the turns that were there when it was sent.
+   */
+  readonly waitingSends: ReadonlyMap<SessionKey, FirstSend & { readonly after: ReadonlySet<string> }>
   /**
    * Which draft each pane holds, by pane id. A pane gets a new id whenever a
    * fresh draft is shown in it — "New session", closing its conversation, a
@@ -950,6 +998,8 @@ export interface AppSnapshot {
      */
     readonly panelsCollapsed: readonly string[]
     readonly panelsExpanded: readonly string[]
+    /** Projects showing every conversation ("Show more"), until "Show less". Persisted for the same reason. */
+    readonly expandedProjects?: readonly string[]
     /** Whether the "Other projects" fold is open. */
     readonly othersOpen: boolean
     /**
@@ -1120,6 +1170,7 @@ const EMPTY: AppSnapshot = {
   status: 'connecting',
   runtimes: [],
   catalogRefreshing: false,
+  refreshHeld: null,
   activeRuntime: null,
   defaultRuntime: null,
   health: null,
@@ -1147,6 +1198,7 @@ const EMPTY: AppSnapshot = {
   models: [],
   runtimeOptions: [],
   draftOptions: null,
+  draftsBeingRead: new Set(),
   draftValues: {},
   staleDraftDefaults: {},
   approvalsAllowFolders: new Set(),
@@ -1154,17 +1206,21 @@ const EMPTY: AppSnapshot = {
   draftApprovals: null,
   carriedLevels: {},
   lastModels: {},
+  startModels: {},
+  startModelsForgotten: {},
   draftCarried: null,
   teamsPrefs: { hidden: {} },
   hiddenModels: {},
   routes: [],
   draftRouteId: null,
   conversationLineages: new Map(),
+  missingFromCopy: new Map(),
   switchingConversations: new Set(),
   sessions: new Map(),
   queues: new Map(),
   recoverableDrafts: new Map(),
   failedStarts: [],
+  archivedRunning: [],
   pendingFailedStarts: new Map(),
   tasks: new Map(),
   flowCatalogEpoch: 0,
@@ -1179,6 +1235,7 @@ const EMPTY: AppSnapshot = {
   historyLoaded: false,
   deskWorked: null,
   historyCursor: null,
+  historyPages: 0,
   usage: [],
   scan: null,
   scanRefresh: 0,
@@ -1197,6 +1254,7 @@ const EMPTY: AppSnapshot = {
   retainedFolderSessions: new Set(),
   browserRunFailures: new Map(),
   worktrees: [],
+  broughtBack: [],
   teams: new Map(),
   seatActivities: new Map(),
   goals: new Map(),
@@ -1214,6 +1272,7 @@ const EMPTY: AppSnapshot = {
   raceStart: null,
   draftsStarting: new Map(),
   firstSends: new Map(),
+  waitingSends: new Map(),
   draftIds: new Map(),
   draftContextPicker: null,
   boardEvidence: new Map(),
@@ -1323,11 +1382,13 @@ export const emptySnapshot = (): AppSnapshot => ({
   triggerRevisions: {},
   triggerAttention: {},
   conversationLineages: new Map(),
+  missingFromCopy: new Map(),
   switchingConversations: new Set(),
   sessions: new Map(),
   queues: new Map(),
   recoverableDrafts: new Map(),
   failedStarts: [],
+  archivedRunning: [],
   pendingFailedStarts: new Map(),
   tasks: new Map(),
   pluginJobs: null,

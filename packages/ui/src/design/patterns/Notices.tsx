@@ -8,12 +8,13 @@ import { inlineNoticeTitle } from '../primitives/Notice'
 import { NoticeHost, type BannerTone } from '../primitives/Banner'
 import { cn } from '@/lib/utils'
 import { Card } from '../ui/card'
+import { useAnswerPress } from '../ui/answer-press'
 import { DecisionActionGroup, DecisionCard } from './DecisionCard'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
 import { revealMotion } from '../ui/motion'
 import { toast } from '../ui/toast'
-import { Chip, Text } from './Settings'
+import { Chip, CodeText, Text } from './Settings'
 import styles from './Notices.module.css'
 
 /** How many lines a box's text takes, read from where its text lands; undefined where nothing is laid out. */
@@ -118,6 +119,12 @@ export type NoticeMessage = {
    * toast draws it.
    */
   readonly place?: NoticeAct
+  /**
+   * Ends what the message says still runs ("Archived. It is still working."),
+   * beside the action. The one second button a toast may have: what it ends goes
+   * on unseen, and nothing else on the screen reaches it. Only a toast draws it.
+   */
+  readonly stop?: NoticeAct
   /** When it was raised, for the inbox's time column. */
   readonly at?: number
   /** Only the inbox keeps read state. */
@@ -342,16 +349,22 @@ export const ComposerNotice = ({
   secondaryAction,
   onDismiss,
   onMute,
+  request,
 }: {
   message: NoticeMessage
   secondaryAction?: NoticeAct
   onDismiss?: () => void
   onMute?: (() => void) | undefined
-}) => (
-  <div className={styles.composerFrame}>
-    <ComposerNoticeRow message={message} secondaryAction={secondaryAction} onDismiss={onDismiss} onMute={onMute} />
-  </div>
-)
+  /** Names the question, for a line that comes up by itself and whose buttons act at once (`useAnswerPress`). */
+  request?: string
+}) => {
+  const press = useAnswerPress(request)
+  return (
+    <div ref={press.ref} {...press.guard} className={styles.composerFrame} {...(request === undefined ? {} : { 'data-answers': '' })}>
+      <ComposerNoticeRow message={message} secondaryAction={secondaryAction} onDismiss={onDismiss} onMute={onMute} />
+    </div>
+  )
+}
 
 const ComposerNoticeRow = ({ message, secondaryAction, onDismiss, onMute }: { message: NoticeMessage; secondaryAction?: NoticeAct | undefined; onDismiss?: () => void; onMute?: (() => void) | undefined }) => {
   const { messageRef, lineRef, actionRef, wrappedAttribute } = useMessageLine(message, secondaryAction?.label)
@@ -389,6 +402,8 @@ export interface DecisionChoice {
    * with no `hint` keeps it, for a reason the card's detail already says.
    */
   readonly title?: string
+  /** It only opens something to read or a question of its own, so it takes a press at once. */
+  readonly opens?: boolean
 }
 
 /** One more place the answer could go, listed behind the card's "other" link. */
@@ -443,11 +458,17 @@ export const DecisionNotice = ({
   alternatives,
   busy = false,
   onChoose,
+  names,
+  beforeActions,
   children,
 }: {
   message: ReactNode
   /** A fact that varies, said once after the sentence: a reset time, or that there is none. */
   detail?: ReactNode
+  /** What the first answer is about, each by its whole name, such as the files it commits: all of them, scrolled when there are many. */
+  names?: { readonly label: string; readonly items: readonly string[] }
+  /** What the answer takes with it and the person may change first, such as a commit's message. */
+  beforeActions?: ReactNode
   tone?: NoticeTone
   /** Who the question is about, in place of the tone's icon. */
   mark?: ReactNode
@@ -482,6 +503,7 @@ export const DecisionNotice = ({
       disabled={busy || choice.disabled}
       title={choice.disabled ? choice.hint ?? choice.title : choice.title}
       {...(choice.disabled && choice.hint ? { 'aria-describedby': `${hintId}-${choice.id}` } : {})}
+      {...(choice.opens ? { 'data-free': '' } : {})}
       onClick={() => onChoose(choice.id, remember)}
     >
       {choice.label}
@@ -490,9 +512,11 @@ export const DecisionNotice = ({
   const pairSecondary = actions.length === 3 && choices.some(choice => choice.primary) && !alternatives?.items.length
   return (
     <div className={styles.composerFrame}>
+      {/* It comes up by itself, so its answers take no press until they have stood (`useAnswerPress`). */}
       <DecisionCard data-slot="decision-notice" data-surface="" data-tone={tone} role="group" aria-busy={busy || undefined}
+        request={typeof message === 'string' ? message : 'decision'}
         heading={<span data-part="notice-title">{message}</span>} mark={<Lead message={lead} />}
-        choicesSlot="decision-choices" actions={<>
+        beforeActions={beforeActions} choicesSlot="decision-choices" actions={<>
           {pairSecondary ? <>{actions[0]}<DecisionActionGroup>{actions.slice(1)}</DecisionActionGroup></> : actions}
           {alternatives && alternatives.items.length > 0 ? (
             <Button
@@ -502,6 +526,7 @@ export const DecisionNotice = ({
               disabled={busy}
               aria-haspopup="menu"
               aria-expanded={menuAt !== null}
+              data-free=""
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect()
                 setMenuAt({ x: rect.left, y: rect.bottom + 4 })
@@ -523,10 +548,14 @@ export const DecisionNotice = ({
           {children}
         </>}>
         {detail && <Text as="p" role="muted" data-part="notice-detail">{detail}</Text>}
+        {names && names.items.length > 0 && <ul aria-label={names.label} className="mt-1 max-h-28 overflow-y-auto">
+          {names.items.map(name => <li key={name}><CodeText>{name}</CodeText></li>)}
+        </ul>}
         {hints.map(choice => <Text as="p" role="meta" key={choice.id} id={`${hintId}-${choice.id}`}>{choice.label} · {choice.hint}</Text>)}
       </DecisionCard>
+        {/* It opens over the link that was pressed, and a row sends the work at once. */}
         {alternatives ? (
-          <ContextMenu at={menuAt} label={alternatives.label} onClose={() => setMenuAt(null)} icons={alternatives.items.some(item => item.mark) ? 'all' : 'none'}>
+          <ContextMenu at={menuAt} label={alternatives.label} request={alternatives.label} onClose={() => setMenuAt(null)} icons={alternatives.items.some(item => item.mark) ? 'all' : 'none'}>
             {groupsOf(alternatives.items).map(([group, items]) => {
               const rows = items.map(item => (
                 <MenuAccountRow
@@ -654,6 +683,19 @@ export interface InboxWaiting {
   readonly onOpen?: () => void
 }
 
+/** An archived conversation that is not finished. The inbox shows what it does, and the ways on. */
+export interface InboxRunning {
+  readonly id: string
+  readonly title: string
+  /** What it does, in two or three words: it runs, it waits for an answer, or when its message goes out. */
+  readonly state: string
+  /** What there is to say besides that. */
+  readonly detail?: string
+  readonly stopping: boolean
+  readonly onOpen: () => void
+  readonly onStop: () => void
+}
+
 /**
  * The inbox: messages kept until they are cleared, newest first, under
  * day headings. A compact title row expands into details and actions,
@@ -772,18 +814,19 @@ export const InboxList = ({
 }
 
 /**
- * The bell and the inbox behind it. The bell carries the unread count in its
- * own tint; the wide menu keeps complete message facts and their actions.
+ * The bell and the inbox behind it. The bell draws how many things need the
+ * person, in the colour every waiting row has, and a dot for what is only
+ * unread; the wide menu keeps complete message facts and their actions.
  */
 export const InboxPanel = ({
   side = 'right',
   size = 'icon-sm',
   ...list
-}: Parameters<typeof InboxList>[0] & { side?: 'top' | 'right' | 'bottom' | 'left'; size?: 'icon-sm' | 'icon-xs'; waiting?: readonly InboxWaiting[]; failures?: readonly InboxWaiting[]
+}: Parameters<typeof InboxList>[0] & { side?: 'top' | 'right' | 'bottom' | 'left'; size?: 'icon-sm' | 'icon-xs'; waiting?: readonly InboxWaiting[]; failures?: readonly InboxWaiting[]; running?: readonly InboxRunning[]
   /** How many things need the person, as the desk counts them; a row can stand for more than one. Defaults to the rows. */
   needs?: number }) => {
   const unread = list.messages.filter((message) => !message.read).length, needs = list.needs ?? list.waiting?.length ?? 0
-  const said = [needs ? `${needs} need${needs === 1 ? 's' : ''} you` : '', unread ? `${unread} unread` : '', list.failures?.length ? `${list.failures.length} with failed background tasks` : ''].filter(Boolean).join(', ')
+  const said = [needs ? `${needs} need${needs === 1 ? 's' : ''} you` : '', unread ? `${unread} unread` : '', list.failures?.length ? `${list.failures.length} with failed background tasks` : '', list.running?.length ? `${list.running.length} archived and not finished` : ''].filter(Boolean).join(', ')
   const name = said ? `Inbox, ${said}` : 'Inbox'
   return (
     <Popover
@@ -794,7 +837,8 @@ export const InboxPanel = ({
       label={
         <span className={styles.bell} data-slot="inbox-button" data-size={size} {...(unread + needs > 0 ? { 'data-unread': '' } : {})}>
           <span className="sr-only">{name}</span><BellIcon />
-          {unread + needs > 0 ? <span className={styles.bellCount} data-slot="inbox-dot" aria-hidden /> : null}
+          {needs > 0 ? <span className={styles.bellNeeds} data-slot="inbox-count" aria-hidden>{needs > 99 ? '99+' : needs}</span>
+            : unread > 0 ? <span className={styles.bellCount} data-slot="inbox-dot" aria-hidden /> : null}
         </span>
       }
       panelWidth="wide" icons="none">
@@ -845,6 +889,7 @@ export const showToast = (
     ...(how.persist ? { duration: how.stay ? Number.POSITIVE_INFINITY : FAILURE_TOAST_MS, closeButton: true } : {}),
     ...(body ? { description: body } : {}),
     ...(message.action ? { action: { label: message.action.label, onClick: message.action.onSelect } } : {}),
+    ...(message.stop ? { cancel: { label: message.stop.label, onClick: message.stop.onSelect } } : {}),
   }
   const id = message.tone === 'danger' ? toast.error(message.title, options)
     : message.tone === 'warning' ? toast.warning(message.title, options)

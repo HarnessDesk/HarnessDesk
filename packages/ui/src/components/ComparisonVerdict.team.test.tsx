@@ -242,6 +242,20 @@ it('refreshes the branch when a stale merge question closes', async () => {
   await click('Merge A into release')
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Merge into release')
 })
+it('records a merge that landed, with where the person’s own edits are beside it', async () => {
+  const note = 'Your own uncommitted changes conflicted on coming back. They are kept in stash@{0}.'
+  const {store} = await mount('picked')
+  const original = store.transport.request.bind(store.transport)
+  vi.spyOn(store.transport, 'request').mockImplementation(((method: string, params: never) => method === 'git/merge'
+    ? Promise.resolve({summary:`Merged A. ${note}`, conflicts:['src/client.ts'], merged:{branch:'main', commit:'c'.repeat(40), note}})
+    : original(method as never, params)) as typeof store.transport.request)
+  const answer = vi.spyOn(store, 'teamIntent')
+  await click('Merge A into main')
+  await confirmMerge()
+  expect(JSON.parse(answer.mock.lastCall![5]!).comparisonMerge).toMatchObject({commit:'c'.repeat(40), note})
+  expect(box.querySelector('[data-slot="comparison-summary"]')?.textContent).toContain(note)
+  expect(box.textContent).toContain('A is in main')
+})
 it('leaves a conflicted merge awaiting the person without recording completion', async () => {
   const {store} = await mount('picked')
   const intent = vi.spyOn(store, 'teamIntent').mockResolvedValue()

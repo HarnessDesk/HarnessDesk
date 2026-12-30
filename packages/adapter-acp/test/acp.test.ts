@@ -776,6 +776,25 @@ test('ACP modes and config options land on the capability surface unchanged', as
   }
 })
 
+test('a pick reads back as itself while the agent’s word on the pick before it is still coming', async () => {
+  const runtime = make({ FAKE_ACP_LATE_WORD: '1' })
+  await runtime.start()
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    const held = (id: string) => session.options().find((option) => option.id === id)?.currentValue
+    for (const [id, first, second] of [['mode', 'terse', 'chatty'], ['model', 'large', 'small']] as const) {
+      await session.setOption(id, first)
+      assert.equal(held(id), first)
+      await session.setOption(id, second)
+      assert.equal(held(id), second, `the ${id}`)
+      await session.setOption(id, first)
+      assert.equal(held(id), first, `the ${id}, a third time`)
+    }
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('an ACP config mode option is written through config options when native modes share its id', async () => {
   const runtime = make({ FAKE_ACP_CONFIG_MODE: '1' })
   await runtime.start()
@@ -1389,6 +1408,21 @@ test('a permission request becomes an approval; the decision reaches the agent',
   }
 })
 
+test('a request that runs a command beside its change names the command', async t => {
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = record(runtime)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'approve edits: request only, with a command' }])
+  const event = await tape.until(e => e.type === 'approval/requested')
+  assert.ok(event.type === 'approval/requested' && event.approval.type === 'permission')
+  assert.equal(event.approval.summary, 'Edit src/data.js')
+  assert.deepEqual(event.approval.facts?.at(-1), { label: 'Command', value: 'node tool.js' })
+  await session.respondToApproval(event.approval.id, { type: 'option', optionId: 'edit/decline' })
+  await tape.until(e => e.type === 'turn/completed')
+})
+
 for (const source of ['earlier tool call', 'request only']) {
   test(`an edit permission names its file targets from the ${source} and keeps the peer's decision`, async t => {
     const runtime = make()
@@ -1440,6 +1474,30 @@ test('an edit the person declined stays declined when the agent then reports it 
   assert.equal((edit as { status?: string }).status, 'declined')
 })
 
+test('an edit the person declined is declined too when its agent never says how it ended', async t => {
+  // Left open, it counted as made: "3 files changed" stood under "Denied" for files nobody wrote.
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = record(runtime)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  for (const [option, status] of [['edit/decline', 'declined'], ['edit/allow-once', 'inProgress']] as const) {
+    const from = tape.events.length
+    await session.send([{ type: 'text', text: 'approve edits' }])
+    const event = await tape.until(e => e.type === 'approval/requested' && tape.events.indexOf(e) >= from)
+    assert.equal(event.type, 'approval/requested')
+    if (event.type !== 'approval/requested') return
+    await session.respondToApproval(event.approval.id, { type: 'option', optionId: option })
+    const end = await tape.until(e => e.type === 'turn/completed' && tape.events.indexOf(e) >= from)
+    assert.equal(end.type, 'turn/completed')
+    if (end.type !== 'turn/completed') return
+    const states = Object.fromEntries(end.turn.items.flatMap(item => item.type === 'fileChange' ? [[String(item.id), item.status]] : []))
+    // The one it was not asked about is as it was: nobody refused it.
+    assert.deepEqual(states, { 'edit-call-17': status, unrelated: 'inProgress' })
+    assert.equal(tape.events.slice(from).some(e => e.type === 'item/completed' && String(e.item.id) === 'edit-call-17'), status === 'declined')
+  }
+})
+
 test('a tool titled by its wire name shows its input, and a decline that ends the turn is not read as the person\'s Stop', async t => {
   // Blind test K28: an external browser request read as its identifier alone,
   // and declining it ended the turn under a line that said the person stopped it.
@@ -1458,6 +1516,7 @@ test('a tool titled by its wire name shows its input, and a decline that ends th
     { label: 'Address', value: 'http://127.0.0.1:5173/' },
     { label: 'Isolated context', value: 'preview' },
     { label: 'Timeout', value: '5000' },
+    { label: 'Pages', value: '["a"]' },
   ])
   await session.respondToApproval(event.approval.id, { type: 'option', optionId: 'deny' })
   const end = await tape.until(e => e.type === 'turn/completed')
@@ -1547,6 +1606,8 @@ test('a bridge-proven desk tool permission keeps its structured provenance on th
     const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
     assert.equal(approval.type, 'permission')
     assert.deepEqual(approval.flowBoardTool, { server: 'harnessdesk', tool: 'mcp__harnessdesk__claim_next' })
+    // A Lead's standing rule reads such a request only without facts.
+    assert.equal(approval.facts, undefined)
     await session.respondToApproval(approval.id, { type: 'option', optionId: 'yes' })
     await tape.until((event) => event.type === 'turn/completed')
   } finally {
@@ -1592,14 +1653,14 @@ test('a skill shell claim from a peer that is not a shipped bridge earns no fact
   }
 })
 
-for (const [label, toolCall, asks] of [
+for (const [label, toolCall, asks, more] of [
   ['a shell command', { toolCallId: 'tc-run', title: '`npm test`', kind: 'execute', rawInput: { command: 'npm test' } }, 'command'],
   ['a wider sandbox', { toolCallId: 'tc-wide', title: 'Write outside the workspace', kind: 'other' }, undefined],
   // A command that asks to escalate is a wider grant, whatever its kind says:
   // "Run this command?" would understate it.
   ['a command that escalates', { toolCallId: 'tc-escalate', title: 'Escalate to run `npm publish`', kind: 'execute', rawInput: { command: 'npm publish' } }, undefined],
-  ['a command outside the sandbox', { toolCallId: 'tc-unsandboxed', title: '`curl example.com`', kind: 'execute', rawInput: { command: ['curl', 'example.com'], sandbox_permissions: 'require_escalated', justification: 'needs the network' } }, undefined],
-  ['a command with full access', { toolCallId: 'tc-full', title: '`rm -rf build`', kind: 'execute', rawInput: { command: 'rm -rf build', reason: 'Needs full access to the disk' } }, undefined],
+  ['a command outside the sandbox', { toolCallId: 'tc-unsandboxed', title: '`curl example.com`', kind: 'execute', rawInput: { command: ['curl', 'example.com'], sandbox_permissions: 'require_escalated', justification: 'needs the network' } }, undefined, ['Sandbox permissions: require_escalated', 'Justification: needs the network']],
+  ['a command with full access', { toolCallId: 'tc-full', title: '`rm -rf build`', kind: 'execute', rawInput: { command: 'rm -rf build', reason: 'Needs full access to the disk' } }, undefined, ['Reason: Needs full access to the disk']],
   ['an execute call with no command', { toolCallId: 'tc-empty', title: 'Run something', kind: 'execute', rawInput: {} }, undefined],
   // Leaving plan mode is a review of the plan, titled as one (#2383).
   ['a plan to approve', { toolCallId: 'tc-plan', title: 'Approve Plan', kind: 'switch_mode', rawInput: { plan: '1. Add a cart page' } }, 'plan'],
@@ -1619,7 +1680,8 @@ for (const [label, toolCall, asks] of [
       // widens what the agent may do keeps "Grant additional access?".
       assert.equal(approval.asks, asks)
       assert.equal(approval.summary, toolCall.title)
-      assert.equal(approval.facts, undefined)
+      // One that asks for more says what it asks for, where its sentence does not.
+      assert.deepEqual(approval.facts?.map(({ label, value }) => `${label}: ${value}`), more)
       await session.respondToApproval(approval.id, { type: 'option', optionId: 'yes' })
       await tape.until((event) => event.type === 'turn/completed')
     } finally {
@@ -1664,6 +1726,155 @@ test('a command permission carries the line as the agent sent it, line breaks an
   assert.equal(approval!.cwd, '/tmp/w')
 })
 
+test('a request to edit, delete or move that names no file says that it does not', async () => {
+  const [bare, later, named, board, other, gone, moved, goneLater, goneNamed, movedNamed, issue] = await permissionsFor([
+    { toolCallId: 'tc-bare', title: 'Edit a file', kind: 'edit' },
+    { notice: { toolCallId: 'tc-later', title: 'Edit', kind: 'edit' } }, { toolCallId: 'tc-later', title: 'Edit a file' },
+    { toolCallId: 'tc-named', title: 'Edit a file', kind: 'edit', rawInput: { file_path: 'a.ts', old_string: 'a', new_string: 'b' } },
+    { toolCallId: 'tc-board', title: 'notes__edit_page', kind: 'edit', rawInput: { page: 'Plan' } },
+    { toolCallId: 'tc-other', title: 'Write outside the workspace', kind: 'other' },
+    { toolCallId: 'tc-gone', title: 'Delete a file', kind: 'delete' }, { toolCallId: 'tc-moved', title: 'Move a file', kind: 'move' },
+    { notice: { toolCallId: 'tc-gone-later', title: 'Delete', kind: 'delete' } }, { toolCallId: 'tc-gone-later', title: 'Delete a file' },
+    { toolCallId: 'tc-gone-named', title: 'Delete a file', kind: 'delete', locations: [{ path: 'old.ts' }] },
+    { toolCallId: 'tc-moved-named', title: 'Move a file', kind: 'move', locations: [{ path: 'old.ts' }, { path: 'new.ts' }] },
+    { toolCallId: 'tc-issue', title: 'tracker__delete_issue', kind: 'delete', rawInput: { issue: '12' } },
+  ])
+  // Another input beside it names no file either.
+  assert.deepEqual([bare, later, named, board, other].map(one => one!.unsaid), [true, true, undefined, true, undefined])
+  assert.deepEqual([gone, moved, goneLater, goneNamed, movedNamed, issue].map(one => one!.unsaid), [true, true, true, undefined, undefined, true])
+  assert.deepEqual(board!.facts, [{ label: 'Page', value: 'Plan' }])
+  // A repeat by its ID alone is still the same edit.
+  const [, again] = await permissionsFor([{ toolCallId: 'tc-again', title: 'Edit a file', kind: 'edit' }, { toolCallId: 'tc-again', title: 'Edit a file' }])
+  assert.equal(again!.unsaid, true)
+})
+
+test('a request to run a command that does not carry it says that it does not', async () => {
+  const [bare, quoted, again, server, wider, widerSaid, widerBare] = await permissionsFor([
+    { toolCallId: 'tc-run', title: 'Run the deploy script', kind: 'execute' },
+    { toolCallId: 'tc-quoted', title: '`npm run dev`', kind: 'execute', rawInput: { description: 'Start it' } },
+    { toolCallId: 'tc-run', title: 'Run the deploy script' },
+    { toolCallId: 'tc-server', title: 'shell__run_script', kind: 'execute', rawInput: { script: 'deploy' } },
+    { toolCallId: 'tc-wider', title: 'Escalate to publish', kind: 'execute', rawInput: { command: 'npm publish' } },
+    { toolCallId: 'tc-wider-said', title: 'Escalate to run `npm publish`', kind: 'execute', rawInput: { command: 'npm publish' } },
+    { toolCallId: 'tc-wider-bare', title: 'Escalate to publish', kind: 'execute' },
+  ])
+  assert.deepEqual([bare, quoted, again, server, widerBare].map(one => [one!.unsaid, one!.asks, one!.command]), Array(5).fill(['command', undefined, undefined]))
+  // A wider one that does carry its command stays a grant of access, and its card names the command where its sentence does not.
+  assert.deepEqual([wider, widerSaid].map(one => [one!.unsaid, one!.asks, one!.facts]), [[undefined, undefined, [{ label: 'Command', value: 'npm publish' }]], [undefined, undefined, undefined]])
+})
+
+test('a command that asks for more says that it does and where it runs, or that it does not', async () => {
+  const run = { command: 'pnpm test', sandbox_permissions: 'require_escalated' }
+  const [bash, home, both, own, first, bare, notice] = await permissionsFor([
+    { toolCallId: 'tc-more', title: 'Bash', kind: 'execute', rawInput: { ...run, workdir: 'packages/web' } },
+    { toolCallId: 'tc-more-home', title: '`pnpm test`', kind: 'execute', rawInput: { ...run, workdir: '~/web' } },
+    { toolCallId: 'tc-more-both', title: 'Bash', kind: 'execute', rawInput: { ...run, workdir: '/tmp/a', cwd: '/tmp/b' } },
+    { toolCallId: 'tc-more-own', title: 'Bash', kind: 'execute', rawInput: run },
+    // Said only in the title of an earlier request, or of the call's own notice.
+    { toolCallId: 'tc-more-title', title: 'Escalate to run `pnpm test`', kind: 'execute', rawInput: { command: 'pnpm test' } }, { toolCallId: 'tc-more-title', title: '`pnpm test`' },
+    { notice: { toolCallId: 'tc-more-notice', title: 'Escalate to run it', kind: 'execute', rawInput: { command: 'pnpm test' } } }, { toolCallId: 'tc-more-notice', title: 'Bash' },
+  ])
+  const said = (one: typeof bash) => [one!.facts?.map(({ label, value }) => `${label}: ${value}`), one!.cwd, one!.unsaid]
+  assert.deepEqual(said(bash), [['Command: pnpm test', 'Sandbox permissions: require_escalated', 'Workdir: packages/web'], '/tmp/w/packages/web', undefined])
+  // A folder this desk cannot place is not said, as with any other command.
+  assert.deepEqual(said(home), [['Sandbox permissions: require_escalated', 'Workdir: ~/web'], undefined, 'input'])
+  assert.deepEqual(said(both), [['Command: pnpm test', 'Sandbox permissions: require_escalated', 'Workdir: /tmp/a', 'Cwd: /tmp/b'], undefined, 'input'])
+  assert.deepEqual(said(own), [['Command: pnpm test', 'Sandbox permissions: require_escalated'], '/tmp/w', undefined])
+  assert.deepEqual([first, bare, notice].map(said), [[undefined, '/tmp/w', undefined], [undefined, '/tmp/w', 'input'], [['Command: pnpm test'], '/tmp/w', 'input']])
+})
+
+test('a server’s tool shows everything it is given, and says what its card leaves out', async () => {
+  const inputs = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, at) => [`step_${at + 1}`, `do ${at + 1}`]))
+  const long = 'word '.repeat(300).trim()
+  const ask = (at: number, rawInput: unknown, over: object = {}) => ({ toolCallId: `tc-server-${at}`, title: 'tracker__save_issue', kind: 'other', rawInput, ...over })
+  const [plain, parts, seven, twelve, thirteen, fifteen, cut, listed] = await permissionsFor([
+    ask(1, { title: 'Fix the cart', priority: 2, notify: false }),
+    ask(2, { filter: { state: 'open', labels: ['bug', 'p1'] }, assignee: null, labels: [], options: {}, body: ' ' }),
+    ask(3, inputs(7)), ask(4, inputs(12)), ask(5, inputs(13)), ask(6, inputs(15)),
+    ask(7, { body: long, rows: [long] }), ask(8, ['a', 'b']),
+  ])
+  assert.deepEqual(plain!.facts, [{ label: 'Title', value: 'Fix the cart' }, { label: 'Priority', value: '2' }, { label: 'Notify', value: 'false' }])
+  assert.deepEqual(parts!.facts, [{ label: 'Filter', value: '{"state":"open","labels":["bug","p1"]}' }, { label: 'Assignee', value: '(none)' }, { label: 'Labels', value: '(empty)' }, { label: 'Options', value: '(empty)' }, { label: 'Body', value: '(empty)' }])
+  assert.deepEqual([seven, twelve].map(one => [one!.facts!.length, one!.facts!.at(-1)]), [[7, { label: 'Step 7', value: 'do 7' }], [12, { label: 'Step 12', value: 'do 12' }]])
+  assert.deepEqual([thirteen, fifteen].map(one => [one!.facts!.length, one!.facts!.at(-1)]), [
+    [13, { label: 'Also', value: '1 more input is not shown here', full: 'Step 13: do 13' }],
+    [13, { label: 'Also', value: '3 more inputs are not shown here', full: 'Step 13: do 13\nStep 14: do 14\nStep 15: do 15' }],
+  ])
+  // A long value is cut on the card, and whole behind it.
+  assert.deepEqual(cut!.facts, [{ label: 'Body', value: `${long.slice(0, 500)}…`, full: long }, { label: 'Rows', value: `${JSON.stringify([long]).slice(0, 500)}…`, full: JSON.stringify([long]) }])
+  assert.deepEqual(listed!.facts, [{ label: 'Input', value: '["a","b"]' }])
+  // The spaces a value begins and ends with are a part of it.
+  const [spaced] = await permissionsFor([ask(9, { body: '    first\n    second\n' })])
+  assert.deepEqual(spaced!.facts, [{ label: 'Body', value: '    first\n    second\n' }])
+  assert.deepEqual([plain, parts, seven, fifteen, cut, listed].map(one => one!.unsaid), Array(6).fill(undefined))
+  // Titled as its server and its name, whatever kind it calls itself. A sentence with a colon in it is none.
+  const titled = await permissionsFor(['tracker: save_issue', 'plugin_shop_tracker: save-issue', 'save_issue (tracker MCP Server)', 'mcp__tracker__save_issue', 'Fetch: the page', 'Save the issue'].map((title, at) => ask(20 + at, { title: 'Fix the cart' }, { title, kind: 'read' })))
+  assert.deepEqual(titled.map(one => one.facts?.length), [1, 1, 1, 1, undefined, undefined])
+  // A file it is given is not one it asks to change: limits decline a request by its `File` facts.
+  const [file] = await permissionsFor([ask(30, { file: 'a.md', file_2: 'b.md' })])
+  assert.deepEqual(file!.facts, [{ label: 'Input file', value: 'a.md' }, { label: 'Input file 2', value: 'b.md' }])
+  // Said on the call before the request for it, or on an earlier request, and not only on this one.
+  const [noticed, again] = await permissionsFor([
+    { notice: { toolCallId: 'tc-noticed', title: 'tracker__save_issue', kind: 'other', rawInput: { title: 'Fix the cart', priority: 2 } } },
+    ask(0, undefined, { toolCallId: 'tc-noticed' }), ask(0, { priority: 1 }, { toolCallId: 'tc-noticed' }),
+  ])
+  assert.deepEqual([noticed, again].map(one => one!.facts), [[{ label: 'Title', value: 'Fix the cart' }, { label: 'Priority', value: '2' }], [{ label: 'Title', value: 'Fix the cart' }, { label: 'Priority', value: '1' }]])
+})
+
+test('a tool titled in words shows what it is given, under its sentence', async () => {
+  let at = 0
+  const words = (title: string | undefined, rawInput: unknown, kind = 'other') => ({ toolCallId: `tc-words-${at++}`, ...(title === undefined ? {} : { title }), ...(kind ? { kind } : {}), rawInput })
+  const factsOf = async (...asked: object[]) => (await permissionsFor(asked)).map(one => one.facts?.map(fact => `${fact.label}: ${fact.value}`))
+  const input = { title: 'Fix the cart', labels: ['bug'], assignee: null }, shown = ['Title: Fix the cart', 'Labels: ["bug"]', 'Assignee: (none)']
+  assert.deepEqual(await factsOf(words('Save an issue', input), words('Save an issue', input, ''), words(undefined, input)), [shown, shown, shown])
+  const [other, many] = await permissionsFor([words('Save an issue', input), words('Save an issue', Object.fromEntries(Array.from({ length: 14 }, (_, step) => [`step_${step + 1}`, step])))])
+  assert.deepEqual([other!.summary, other!.asks, other!.unsaid], ['Save an issue', undefined, undefined])
+  assert.deepEqual([many!.facts?.length, many!.facts?.at(-1)?.value], [13, '2 more inputs are not shown here'])
+  // What the sentence ends in is not said twice.
+  const page = 'https://example.com/a?b=1'
+  assert.deepEqual(await factsOf(
+    words(`Fetch ${page}`, { url: page, prompt: 'List the prices' }, 'fetch'), words('Search "red carts"', { query: 'red carts' }, 'fetch'), words('Search "red carts"', { query: 'red carts', allowed_domains: ['example.com'] }, 'fetch'),
+    words('Load skill: deploy', { skill: 'deploy', args: '--now' }), words('Fix the cart', { title: 'Fix the cart' }), words(`Open ${page}?`, { url: page }),
+  ), [['Prompt: List the prices'], undefined, ['Allowed domains: ["example.com"]'], ['Args: --now'], undefined, undefined])
+  // Anything it may mean something else by stays: a part of a longer one, a plain word, a name that says what is done with it, and what stands earlier in it.
+  assert.deepEqual(await factsOf(
+    words(`Fetch ${page}2`, { url: page }, 'fetch'), words('Delete the issue', { name: 'issue' }), words('Send to: jane', { remove: 'jane' }), words('Go to step: 2', { step: 2 }), words('Rename "b" to "a"', { path: 'b', title: 'c' }), words('Do not fix the cart', { title: 'fix the cart' }),
+  ), [[`Address: ${page}`], ['Name: issue'], ['Remove: jane'], ['Step: 2'], ['Path: b', 'Title: c'], ['Title: fix the cart']])
+  // Its kind may stand on the call's own notice. One that reads, searches or thinks says it in its sentence.
+  const noticed = await permissionsFor([
+    { notice: { toolCallId: 'tc-page', title: `Fetch ${page}`, kind: 'fetch' } }, { toolCallId: 'tc-page', title: `Fetch ${page}`, rawInput: { url: page, prompt: 'List the prices' } },
+    { notice: { toolCallId: 'tc-read', title: 'Read a.ts', kind: 'read' } }, { toolCallId: 'tc-read', title: 'Read a.ts', rawInput: { file_path: '/tmp/w/a.ts' } },
+    words('Find `*.ts`', { pattern: '*.ts' }, 'search'), words('Look around', { prompt: 'Look around the code' }, 'think'), words('Run it', { command: 'npm test' }, 'execute'), words('Edit a file', { file_path: 'a.ts' }, 'edit'),
+  ])
+  assert.deepEqual(noticed.map(one => one.facts?.map(fact => fact.label)), [['Prompt'], undefined, undefined, undefined, undefined, ['File']])
+  // One word is the tool's name, not a sentence: a phone offers no Allow for it.
+  assert.deepEqual(await factsOf(words('Monitor', { command: 'npm test' }), words('Look at the picture', { file: '/tmp/a.png' })), [undefined, ['Input file: /tmp/a.png']])
+})
+
+test('an agent that writes that it left out a part of an input has not said it', async () => {
+  const omitted = '[Payload omitted due to length with parameters: command, body]'
+  const [inText, inInput, deep, inTitle, words] = await permissionsFor([
+    { toolCallId: 'tc-omitted-1', title: 'publish the notes', kind: 'other', content: [{ type: 'content', content: { type: 'text', text: omitted } }] },
+    { toolCallId: 'tc-omitted-2', title: 'tracker__save_issue', kind: 'other', rawInput: { body: omitted } },
+    { toolCallId: 'tc-omitted-3', title: 'tracker__save_issue', kind: 'other', rawInput: { issue: { body: ['[content truncated]'] } } },
+    { toolCallId: 'tc-omitted-4', title: `save_issue(body: ${omitted})`, kind: 'other' },
+    { toolCallId: 'tc-omitted-5', title: 'tracker__save_issue', kind: 'other', rawInput: { body: 'The list is truncated [see below], and the total was omitted.' } },
+  ])
+  assert.deepEqual([inText, inInput, deep, inTitle, words].map(one => one!.unsaid), ['input', 'input', 'input', 'input', undefined])
+  assert.equal(inText!.reason, omitted)
+  // A command and a change say so as well. The words of a change itself can hold such a mark, and are on its card.
+  const edit = { toolCallId: 'tc-omitted-10', title: 'Edit a.ts', kind: 'edit' }
+  const more = await permissionsFor([
+    { toolCallId: 'tc-omitted-6', title: 'Bash', kind: 'execute', rawInput: { command: 'npm test', env: omitted } }, { toolCallId: 'tc-omitted-7', title: 'Bash', kind: 'execute', rawInput: { command: `npm test ${omitted}` } },
+    { toolCallId: 'tc-omitted-8', title: 'Escalate to run it', kind: 'execute', rawInput: { command: 'npm test', env: omitted } }, { toolCallId: 'tc-omitted-9', title: 'Bash', kind: 'execute', rawInput: { env: omitted } },
+    { ...edit, rawInput: { file_path: 'a.ts', old_string: 'a', new_string: 'b', note: omitted } }, { ...edit, toolCallId: 'tc-omitted-11', rawInput: { file_path: 'a.ts', content: omitted } }, { ...edit, toolCallId: 'tc-omitted-12', rawInput: { file_path: 'a.ts', edits: [{ old_string: 'a', new_string: omitted }] } },
+    { ...edit, toolCallId: 'tc-omitted-13', rawInput: { file_path: 'a.ts', old_string: 'a', new_string: "say('[output truncated]')" } }, { ...edit, toolCallId: 'tc-omitted-14', content: [{ type: 'content', content: { type: 'text', text: omitted } }], rawInput: { file_path: 'a.ts' } },
+    // The mark is all there is of the command, or stands in the reason.
+    { toolCallId: 'tc-omitted-15', title: 'Run a command', kind: 'execute', rawInput: { command: '[Payload omitted due to length]' } }, { toolCallId: 'tc-omitted-16', title: 'Bash', kind: 'execute', content: [{ type: 'content', content: { type: 'text', text: omitted } }], rawInput: { command: 'npm test' } },
+  ])
+  assert.deepEqual(more.map(one => one.unsaid), ['input', 'input', 'input', 'command', 'input', 'input', 'input', undefined, 'input', 'input', 'input'])
+})
+
 test('a permission that is not only a command carries no line', async () => {
   const [approval] = await permissionsFor([{ toolCallId: 'tc-escalate', title: 'Escalate to run `npm publish`', kind: 'execute', rawInput: { command: 'npm publish' } }])
   assert.equal(approval!.asks, undefined)
@@ -1677,6 +1888,9 @@ for (const [label, rawInput, cwd] of [
   ['a workdir under the agent\'s own home', { command: 'git status', workdir: '~/elsewhere' }, undefined],
   ['a workdir and a cwd that disagree', { command: 'git status', workdir: '/tmp/sibling', cwd: '/tmp/w' }, undefined],
   ['a cwd and no workdir', { command: 'git status', cwd: '/tmp/other' }, '/tmp/other'],
+  ['a relative cwd, from the session folder', { command: 'git status', cwd: 'packages/web' }, '/tmp/w/packages/web'],
+  ['a cwd under the agent\'s own home', { command: 'git status', cwd: '~/elsewhere' }, undefined],
+  ['an empty cwd', { command: 'git status', cwd: '' }, '/tmp/w'],
 ] as const) {
   test(`a command permission runs where the agent says: ${label}`, async () => {
     const [approval] = await permissionsFor([{ toolCallId: 'tc-folder', title: 'git status', kind: 'execute', rawInput }])

@@ -1,7 +1,7 @@
 import { independentProviderReason } from '../src/flow-provider.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { parseClientMessage, ValidationError, contributionId, GLOBAL_SCOPE, NO_PERMISSIONS, pluginInstanceId, type JobContribution, type PluginInstance } from '@harnessdesk/protocol'
@@ -10,11 +10,13 @@ import type { AgentEntry, AttachmentDeclaration, CeilingLevel, FlowSeat, SeatPla
 import { checkFlowJobSchema } from '../src/flow-step-inputs.js'
 import { FlowCatalog } from '../src/flow-catalog.js'
 import { PluginFlows } from '../src/plugin-flows.js'
-import { CHANGED_PREVIEW, FlowPreviews, FlowStepValidation, LEGACY_START, agentOnSteps, independenceQuestion, stepNamesOf, stepsPhrase, type FlowPreviewPort } from '../src/flow-preview.js'
+import { CHANGED_CHECKOUT, CHANGED_PREVIEW, FlowPreviews, FlowStepValidation, LEGACY_START, agentOnSteps, independenceQuestion, stepNamesOf, stepsPhrase, type FlowPreviewPort } from '../src/flow-preview.js'
 import { rig as consentRig } from './fixtures/intake-consent.js'
 import { AttachmentsPlane } from '../src/attachments/plane.js'
 import { bundleDigest } from '../src/attachments/catalog.js'
 import { tempDir } from './scratch.js'
+import { revisionOf } from '../src/evidence/revision.js'
+import { makeRepo } from './fixtures/evidence-desk.js'
 import { builtinFlowRoot } from '../src/host.js'
 
 /*
@@ -1153,7 +1155,7 @@ test('a first step that commits in the project checkout says before Start which 
   const state = rig()
   state.port.seatProjectProblem = async () => null
   let branch: string | null | undefined = 'main'
-  state.port.checkoutBranch = async () => branch
+  state.port.checkoutState = async () => branch === undefined ? null : { branch, dirtyFiles: 0, dirtyNames: [], dirtyFrom: [] }
   const granted = FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit }')
   const onMain = await new FlowPreviews(state.port).preview('/repo', granted)
   const said = onMain.problems.filter(one => /branch checked out in this project/.test(one.text))
@@ -1169,6 +1171,171 @@ test('a first step that commits in the project checkout says before Start which 
   branch = 'main'
   assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: read }'))).problems.some(one => /branch checked out in this project/.test(one.text)))
   assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit, isolate: true }'))).problems.some(one => /branch checked out in this project/.test(one.text)))
+})
+
+test('a first step that commits in the project checkout says before Start which files its commits leave out', async () => {
+  const state = rig()
+  state.port.seatProjectProblem = async () => null
+  let paths: readonly string[] | null = []
+  let files: number | null = 0
+  state.port.checkoutState = async () => ({ branch: 'main', dirtyFiles: files, dirtyNames: paths, dirtyFrom: [] })
+  const granted = FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit }')
+  const dirty = (...names: string[]) => { paths = names; files = names.length }
+  const said = async (flow = granted) => {
+    const preview = await new FlowPreviews(state.port).preview('/repo', flow)
+    assert.ok(preview.token, 'it warns; the start still goes ahead')
+    return preview.problems.filter(one => /not committed/.test(one.text))
+  }
+  assert.deepEqual(await said(), [], 'a clean checkout says nothing')
+  dirty('notes.md')
+  assert.deepEqual(await said(), [{ level: 'warning', at: 'roles.author', text: '1 file here is not committed: notes.md. The run’s commits leave it out, even if the run changes it. Commit it before Start if the work should build on it.' }])
+  dirty('src/a.ts', 'src/b.ts', 'notes.md')
+  assert.equal((await said())[0]!.text, '3 files here are not committed: src/a.ts, src/b.ts, notes.md. The run’s commits leave them out, even if the run changes them. Commit them before Start if the work should build on them.')
+  dirty('a', 'b', 'c', 'd')
+  assert.equal((await said())[0]!.text, '4 files here are not committed. The run’s commits leave them out, even if the run changes them. Commit them before Start if the work should build on them.')
+  // Git lists a new folder as one entry, so the count is not called a count of files.
+  dirty('drafts/', 'notes.md')
+  assert.match((await said())[0]!.text, /^2 files or folders here are not committed: drafts\/, notes\.md\./)
+  // Past the cap the desk keeps no list, and commit_work then commits nothing at all.
+  paths = null
+  files = 600
+  assert.equal((await said())[0]!.text, '600 files or folders here are not committed, too many for the desk to keep track of, so it cannot commit the first step’s work. Commit them before Start.')
+  files = null
+  assert.deepEqual(await said(), [], 'nothing is said when git cannot say')
+  dirty('notes.md')
+  assert.deepEqual(await said(FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: read }')), [])
+  assert.deepEqual(await said(FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit, isolate: true }')), [])
+  state.port.checkoutState = async () => null
+  assert.deepEqual(await said(), [], 'a failed read holds up nothing')
+})
+
+test('a writer seated beside a read-only first seat is still told of the branch and the uncommitted files', async () => {
+  const state = rig()
+  state.port.seatProjectProblem = async () => null
+  state.port.checkoutState = async () => ({ branch: 'main', dirtyFiles: 1, dirtyNames: ['notes.md'], dirtyFrom: [] })
+  state.agentsRoster = [{ ...AGENT('reader'), definition: { ...AGENT('reader').definition!, ceiling: 'read' } }, AGENT('writer')]
+  const preview = await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: [reader, writer], grant: edit }'))
+  assert.equal(preview.problems.filter(one => /branch checked out in this project/.test(one.text)).length, 1)
+  assert.equal(preview.problems.filter(one => /not committed/.test(one.text)).length, 1)
+})
+
+test('a later route into a lane does not hide what the first round does in the project checkout', async () => {
+  const state = rig()
+  state.port.seatProjectProblem = async () => null
+  state.port.checkoutState = async () => ({ branch: 'main', dirtyFiles: 1, dirtyNames: ['notes.md'], dirtyFrom: [] })
+  const source = FLOW
+    .replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit }\n  apart: { kind: agent, uses: writer, grant: edit, isolate: true }')
+    .replace('rules:\n', 'rules:\n  - { id: aside, on: author, when: { every: [done] }, then: { role: apart, title: Try it apart } }\n  - { id: back, on: apart, when: { every: [done] }, then: { role: author, title: Take it back } }\n')
+  const preview = await new FlowPreviews(state.port).preview('/repo', source)
+  assert.equal(preview.seats.find(one => one.role === 'author')?.atPredecessor, 'may', 'the return route opens a lane')
+  assert.equal(preview.problems.filter(one => /branch checked out in this project/.test(one.text)).length, 1)
+  assert.equal(preview.problems.filter(one => /not committed/.test(one.text)).length, 1)
+})
+
+test('Start asks again when the checkout holds uncommitted files the dry run did not say', async () => {
+  const state = rig()
+  state.port.seatProjectProblem = async () => null
+  let paths: readonly string[] | null = []
+  let files: number | null = 0
+  const holds = (next: readonly string[] | number | null) => {
+    // A number is a checkout past the cap: git counts the files and the desk keeps no list.
+    paths = typeof next === 'number' ? null : next
+    files = typeof next === 'number' ? next : next?.length ?? null
+  }
+  state.port.checkoutState = async () => ({ branch: 'main', dirtyFiles: files, dirtyNames: paths, dirtyFrom: [] })
+  const granted = FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit }')
+  const previews = new FlowPreviews(state.port)
+  const start = async (before: readonly string[] | number | null, after: readonly string[] | number | null) => {
+    holds(before)
+    const { token } = await previews.preview('/repo', granted)
+    holds(after)
+    return previews.redeem(token!, '/repo', granted, {})
+  }
+  // Only the checkout moved, so the refusal does not say the Flow or its seating did.
+  const refused = (error: Error & { wireCode?: string }) => error.message === CHANGED_CHECKOUT && error.wireCode === 'refused'
+  await assert.rejects(start([], ['notes.md']), refused, 'clean at the dry run, dirty at Start')
+  await assert.rejects(start(['notes.md'], ['other.md']), refused, 'another file is named')
+  await assert.rejects(start(['notes.md'], ['notes.md', 'other.md']), refused, 'there are more of them')
+  await assert.rejects(start(['a', 'b', 'c', 'd'], ['a', 'b', 'c', 'e']), refused, 'as many as were counted, one of them another')
+  await assert.rejects(start(['notes.md'], 600), refused, 'now more than the desk can commit beside')
+  await assert.rejects(start([], 600), refused)
+  assert.ok(await start(['notes.md'], ['notes.md']), 'what was said still holds')
+  assert.ok(await start(['a', 'b', 'c', 'd'], ['d', 'c', 'b']), 'fewer of the same are left out')
+  assert.ok(await start(['notes.md'], []), 'nothing is left out any more')
+  assert.ok(await start(600, 700), 'it was already said that nothing can be committed')
+  assert.ok(await start(600, ['notes.md']), 'less is left out than was said')
+  assert.ok(await start([], null), 'a failed read holds up nothing')
+  // A new folder is one entry, so staging in it lists files the dry run had already covered.
+  assert.ok(await start(['drafts/'], ['drafts/a.md', 'drafts/b/']), 'the folder was said')
+  await assert.rejects(start(['drafts/'], ['drafts.md']), refused, 'a name beside the folder is not in it')
+  await assert.rejects(start(['drafts'], ['drafts/a.md']), refused, 'a file is not a folder')
+})
+
+test('the warning names a renamed file with its old name, which is not committed either', async () => {
+  const state = rig()
+  state.port.seatProjectProblem = async () => null
+  const { dir, git } = await makeRepo()
+  await writeFile(join(dir, 'old.md'), 'the same lines\n')
+  await git('add', '-A')
+  await git('commit', '-q', '-m', 'old')
+  await git('mv', 'old.md', 'new.md')
+  await writeFile(join(dir, 'notes.md'), 'x\n')
+  state.port.checkoutState = async () => revisionOf(dir)
+  const granted = FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit }')
+  const preview = await new FlowPreviews(state.port).preview('/repo', granted)
+  assert.match(preview.problems.find(one => /not committed/.test(one.text))!.text, /^2 files here are not committed: new\.md \(renamed from old\.md\), notes\.md\./)
+})
+
+test('a Team pinned to a commit seats nobody in the project checkout, so nothing is said of it', async () => {
+  const state = rig()
+  state.port.seatProjectProblem = async () => null
+  let paths: readonly string[] = ['notes.md']
+  state.port.checkoutState = async () => ({ branch: 'main', dirtyFiles: paths.length, dirtyNames: paths, dirtyFrom: [] })
+  state.port.resolveTarget = async () => 'facts'
+  let pinned = true
+  state.port.continuation = async () => ({ team: 'team', cwd: '/repo', ...(pinned ? { pinned: true as const } : {}) })
+  const granted = FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit }')
+  const previews = new FlowPreviews(state.port)
+  const checkout = /branch checked out in this project|not committed/
+  const said = (problems: readonly { readonly text: string }[]) => problems.filter(one => checkout.test(one.text)).length
+  const target = (head: string | null) => ({ requireHeld: true as const, goal: null, target: {
+    context: { kind: 'project' as const, root: '/repo' }, facts: 'facts',
+    resolved: { kind: head ? 'branch' as const : 'working-diff' as const, label: 'work', base: 'a'.repeat(40), head, pr: null, dirty: head === null },
+  } })
+  const onCommit = await previews.preview('/repo', granted, {}, undefined, target('b'.repeat(40)))
+  assert.ok(onCommit.token, JSON.stringify(onCommit.problems))
+  assert.equal(said(onCommit.problems), 0, 'a review of a commit opens worktrees cut from it')
+  const again = await previews.preview('/repo', granted, {}, undefined, undefined, { continues: 'earlier' })
+  assert.equal(said(again.problems), 0, 'Run again on that Team does too')
+  paths = ['notes.md', 'other.md']
+  assert.ok(await previews.redeem(onCommit.token!, '/repo', granted, {}), 'so a file changed there holds up nothing')
+  assert.ok(await previews.redeem(again.token!, '/repo', granted, {}, { continues: 'earlier' }))
+  // The uncommitted changes themselves are reviewed where they are, and a Team that is not pinned works there.
+  assert.equal(said((await previews.preview('/repo', granted, {}, undefined, target(null))).problems), 2)
+  pinned = false
+  assert.equal(said((await previews.preview('/repo', granted, {}, undefined, undefined, { continues: 'earlier' })).problems), 2)
+})
+
+test('Start asks again when a file said as new has since become the new name of a rename', async () => {
+  const state = rig()
+  state.port.seatProjectProblem = async () => null
+  const { dir, git } = await makeRepo()
+  await writeFile(join(dir, 'old.md'), 'the same lines\n')
+  await git('add', '-A')
+  await git('commit', '-q', '-m', 'old')
+  await writeFile(join(dir, 'new.md'), 'the same lines\n')
+  await git('add', 'new.md')
+  state.port.checkoutState = async () => revisionOf(dir)
+  const granted = FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit }')
+  const previews = new FlowPreviews(state.port)
+  const { token } = await previews.preview('/repo', granted)
+  // Git now lists one rename under the name the dry run said; the deletion it did not say is left out too.
+  await git('rm', '-q', 'old.md')
+  await assert.rejects(previews.redeem(token!, '/repo', granted, {}), (error: Error) => error.message === CHANGED_CHECKOUT)
+  // Said as a rename, both names are known: unstaging it leaves out nothing more.
+  const again = await previews.preview('/repo', granted)
+  await git('reset', '-q')
+  assert.ok(await previews.redeem(again.token!, '/repo', granted, {}))
 })
 
 // Tester, 2026-12-11: an unchanged Start was refused because the winner's label read differently at redemption.

@@ -51,7 +51,7 @@ test('New Team starts an edit-only writer automatically and asks the person to m
     await configureWriter.click()
     await writer.click()
     const refused = page.getByRole('menuitemradio', { name: /^Scripted reviewer/ })
-    await expect(refused).toContainText('Cannot enforce local-only editing and commits')
+    await expect(refused).toContainText('Can’t write here: HarnessDesk can’t keep its changes inside this project')
     await expect(refused).toHaveAttribute('aria-disabled', 'true')
     await photograph('refused-edit')
     await page.keyboard.press('Escape')

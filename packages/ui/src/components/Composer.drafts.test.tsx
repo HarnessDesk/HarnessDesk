@@ -6,12 +6,15 @@ import { contributionId, pluginInstanceId, deskContextContent, itemId, runtimeId
 
 import { PaneProvider, StoreProvider, useSnapshot } from '../state/context'
 import { draftsOf, newSessionDraftKey, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
+import { FirstStart } from '../state/first-start'
 import { only, panes, sessionOf } from '../state/layout'
 import { emptyWorkbench, focusedMount } from '../state/workbench'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
 import { destinationOf, visitDestination } from '../state/destinations'
 import { CommandPalette } from './CommandPalette'
 import { Composer } from './Composer'
+import { FrontDoor } from './FrontDoor'
+import { RaceStart } from './RaceStart'
 import { RoomMessagesHeld } from './RoomMessaging'
 
 /**
@@ -708,7 +711,7 @@ describe('folderless drafts (#1727)', () => {
     expect(send().disabled).toBe(false)
     act(() => { send().click(); send().click() })
     expect(choose).not.toHaveBeenCalled()
-    expect(store.queue).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Build the task' }], null, undefined, undefined, expect.any(Function), expect.any(Function))
+    expect(store.queue).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Build the task' }], null, undefined, expect.any(Function), expect.any(Function), expect.any(Function))
     await act(async () => settle(true))
     expect(textarea().value).toBe('')
   })
@@ -751,14 +754,14 @@ describe('folderless drafts (#1727)', () => {
     drawNewSessionDraft()
     expect(textarea().value).toBe('Keep the next task')
   })
-  it('keeps the text recoverable when creation fails', async () => {
+  it('keeps the text in the box when creation fails', async () => {
     currentSnapshot = { ...snapshot, workspace: null }
     drawNewSessionDraft()
     type('Keep this task')
     act(() => send().click())
     await act(async () => settle(false))
     drawNewSessionDraft()
-    restoreMessage('Keep this task')
+    expect(textarea().value).toBe('Keep this task')
   })
 
   it('offers a refused first message only when back in its project', async () => {
@@ -789,7 +792,7 @@ describe('folderless drafts (#1727)', () => {
     restoreMessage('Start with the parser')
   })
 
-  it('keeps a task in its project if the composer changes projects while preparing its first send', async () => {
+  it('sends a task from the project it was sent in if the composer changes projects while it is prepared', async () => {
     currentSnapshot = { ...snapshot, contributions: [{
       kind: 'context', id: contributionId('issue-picker'), owner: pluginInstanceId('fixture'), revision: 0, scope: { kind: 'global' },
       form: 'resource', label: 'Issues', chip: { icon: 'issue', prompt: 'Find a reference', suggests: true },
@@ -799,6 +802,8 @@ describe('folderless drafts (#1727)', () => {
       attachments: [{ id: 'ref', name: 'Reference', path: 'reference', kind: 'context', contextId: 'issue-picker', ref: 'issue:1' }],
     })
     drawNewSessionDraft()
+    // As the store does it: the page is taken down as it is at the call.
+    Object.assign(store, { pressStart: () => new FirstStart({ place: { workspace: currentSnapshot.workspace } } as never), endStart: () => {} })
     let finish!: (context: { text: string; label: string }) => void
     const pending = new Promise(resolve => { finish = resolve })
     vi.mocked(store.transport.request).mockImplementationOnce(() => pending as never)
@@ -808,12 +813,17 @@ describe('folderless drafts (#1727)', () => {
     currentSnapshot = { ...currentSnapshot, workspace: { path: '/other', name: 'other', lastOpenedAt: 1 } }
     drawNewSessionDraft()
     await act(async () => finish({ text: 'Issue details', label: 'Issues' }))
-    expect(store.queue).not.toHaveBeenCalled()
+    // Where it starts was settled by the press (`pressStart`), so nothing more is asked of the person.
+    expect(store.queue).toHaveBeenCalledOnce()
+    const start = vi.mocked(store.queue).mock.calls[0]![6]
+    expect(start?.page.place.workspace?.path, 'the project it was sent in').toBe(snapshot.workspace?.path)
+    expect(JSON.stringify(vi.mocked(store.queue).mock.calls[0]![0])).toContain('Issue details')
     expect(textarea().value).toBe('')
+    await act(async () => settle(true))
 
     currentSnapshot = { ...currentSnapshot, workspace: snapshot.workspace }
     drawNewSessionDraft()
-    expect(textarea().value).toBe('Use the reference from this project')
+    expect(textarea().value).toBe('')
   })
 })
 
@@ -1013,4 +1023,96 @@ describe('reaching for the composer', () => {
     })
     expect(reachFor).toHaveBeenCalledWith(one)
   })
+})
+
+it('shows a New Team task after what was already typed in the new-session box behind it', async () => {
+  store = new AppStore('ws://localhost:0/')
+  vi.spyOn(store.transport, 'request').mockImplementation((async () => []) as never)
+  Object.assign(store.getSnapshot(), {
+    workspace: { path: '/w', name: 'Project', lastOpenedAt: 1 }, runtimes: [runtime], activeRuntime: runtime.id, health: snapshot.health,
+  })
+  const Page = ({ team }: { readonly team: boolean }) => {
+    const state = useSnapshot()
+    const pane = panes(state.layout.root)[0]!
+    return <>
+      <PaneProvider scope={{ paneId: pane.id, view: pane.view, sessionKey: sessionOf(pane) }}>
+        <Composer onChooseProject={() => {}} />
+      </PaneProvider>
+      {team && <FrontDoor context={{ kind: 'project', root: '/w' }} onClose={() => {}} onStarted={() => {}} />}
+    </>
+  }
+  const show = (team: boolean) => act(async () => root.render(<StoreProvider store={store}><Page team={team} /></StoreProvider>))
+  await show(false)
+  type('Half a thought')
+  await show(true)
+  const task = document.querySelector<HTMLTextAreaElement>('[aria-label="What should they do?"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(task, 'Fix the cart')
+    task.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    [...document.body.querySelectorAll('button')].find(one => one.textContent === 'New session ⌘N')!.click()
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  })
+  await show(false)
+  expect(textarea().value).toBe('Half a thought\n\nFix the cart')
+})
+
+const NEW_SESSION = 'New session ⌘N'
+it.each([
+  { case: 'typed in the new-session box, left as it was', from: 'new-session', task: 'Fix the cart', written: null, press: NEW_SESSION, box: '/race Fix the cart' },
+  { case: 'typed in a worktree chat, left as it was', from: 'chat', task: 'Fix the cart', written: null, press: NEW_SESSION, box: '/race Fix the cart' },
+  { case: 'whose task was changed, then New session', from: 'chat', task: 'Fix the cart', written: 'Fix the cart and the tax', press: NEW_SESSION, box: 'Fix the cart and the tax' },
+  { case: 'whose task was changed, then Cancel', from: 'new-session', task: 'Fix the cart', written: 'Fix the cart and the tax', press: 'Cancel', box: 'Fix the cart and the tax' },
+  { case: 'with no task, first written in the dialog', from: 'new-session', task: '', written: 'Fix the cart', press: NEW_SESSION, box: 'Fix the cart' },
+])('gives back what a /race $case leaves, once', async ({ from, task, written, press, box }) => {
+  store = new AppStore('ws://localhost:0/')
+  const project = { path: '/w', name: 'Project', lastOpenedAt: 1 }
+  const tree = { path: '/trees/w/fix', name: 'fix', lastOpenedAt: 2, repo: { root: project.path, origin: 'example.com/acme/w', worktree: true } }
+  const here = from === 'chat' ? tree : project
+  const command = task ? `/race ${task}` : '/race'
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params?: { path: string }) => {
+    if (method === 'workspace/open') return params?.path === project.path ? project : tree
+    if (method === 'session/read' || method === 'session/resume') return { ...session('s-1'), cwd: tree.path }
+    if (method === 'app/state/get') return { layouts: {} }
+    return []
+  }) as never)
+  Object.assign(store.getSnapshot(), {
+    workspace: here, workspaces: [here, project], runtimes: [runtime], activeRuntime: runtime.id, health: snapshot.health,
+  })
+  if (from === 'chat') await store.openSession(sessionId('s-1'), { runtime: runtime.id })
+  const Page = () => {
+    const state = useSnapshot()
+    const pane = panes(state.layout.root)[0]!
+    return <>
+      <PaneProvider scope={{ paneId: pane.id, view: pane.view, sessionKey: sessionOf(pane) }}>
+        <Composer onChooseProject={() => {}} />
+      </PaneProvider>
+      {state.raceStart && <RaceStart root={project.path} task={state.raceStart.task}
+        onClose={(cancelled, words) => store.closeRaceStart(cancelled, words)} />}
+    </>
+  }
+  await act(async () => root.render(<StoreProvider store={store}><Page /></StoreProvider>))
+  const frame = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  await act(async () => { await store.raceAgents(task, command) })
+  await frame()
+  if (written !== null) await act(async () => {
+    const field = document.querySelector<HTMLTextAreaElement>('[aria-label="What should both try?"], [aria-label="What should they do?"]')!
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, written)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    [...document.body.querySelectorAll('button')].find(one => one.textContent === press)!.click()
+  })
+  // The hand-over asks again each frame until the box in front takes it.
+  await frame()
+  await frame()
+  expect(store.getSnapshot().raceStart).toBeNull()
+  expect(textarea().value).toBe(box)
+  // The command's dialog leaves New Team nothing of its own to take along a second time.
+  expect(store.keptTeamDrafts.size).toBe(0)
+  if (press === NEW_SESSION) {
+    expect(store.getSnapshot().workspace?.path).toBe(project.path)
+    if (from === 'chat') expect(store.drafts.live(one)?.text ?? '').toBe('')
+  }
 })

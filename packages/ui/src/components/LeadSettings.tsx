@@ -7,7 +7,7 @@ import { Banner, Button, Chip, ConfirmDialog, FormStack, InlineParts, Input, Nat
 
 import { useStore } from '../state/context'
 import { useDestinationActive } from '../panels/destination-page'
-import { leadRefusalText } from './lead-refusals'
+import { REFUSALS, leadRefusalText } from './lead-refusals'
 import { formatLeadConsentTime } from './lead-consent-time'
 import { PERMISSION_LABELS } from './lead-permission-labels'
 import { LeadTriggerSettings } from './LeadTriggerSettings'
@@ -96,9 +96,11 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
     void submit({ credential: { provider: 'anthropic', key: value } }, () => setEditingKey(false))
   }
   // A key another build's keystore item encrypted is stored and useless here; the row says so instead of Configured.
-  // Running on an agent, the Lead's status says a key is configured though none may be stored, so the agents' own view says which it is.
+  // Running on an agent, the Lead's status says a key is configured and reads, though none may be stored, so the agents' own view says which it is.
   const keyStored = brain ? brain.keyStored : settings.key.configured, keyMissing = brain?.use.kind === 'key' && !keyStored
-  const keyUnreadable = keyStored && settings.key.unreadable === true
+  const keyUnreadable = keyStored && (settings.key.unreadable === true || brain?.keyUnreadable === true)
+  // Only a key in use holds anything up: on an agent the Lead goes on without it.
+  const keyHolds = keyUnreadable && brain?.runs !== 'agent'
   const waiting = (type: LeadCard['type']) => { const card = cards.find(card => card.type === type); return card ? <Row title="Waiting for your approval in the conversation" control={<Button variant="outline" onClick={() => onOpen(card.id)}>Open</Button>} /> : null }
   const allowed = settings.policy.rules.filter(rule => rule.effect === 'allow')
   const notice = error && <Banner role="alert" tone="warning">{error}</Banner>
@@ -151,7 +153,7 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
       <Rows>
         <Row title="Key" titleChip={<Chip tone={keyUnreadable ? 'warning' : 'neutral'}>{keyUnreadable ? "Can't be read on this computer" : keyStored ? 'Configured' : 'Not set'}</Chip>}
           // A consequence the chip cannot carry: nothing is sent until the key is entered again.
-          desc={keyUnreadable ? 'Another build saved this key. Nothing is sent until you enter it again.' : undefined} control={<InlineParts>
+          desc={keyHolds ? 'Nothing is sent until you enter it again.' : undefined} control={<InlineParts>
           {editingKey ? <><Input ref={key} aria-label="Provider key" type="password" autoComplete="new-password" disabled={pending} /><Button disabled={pending || settings.key.protection !== 'encrypted'} aria-busy={pending} onClick={credential}>Save</Button><Button variant="quiet" disabled={pending} onClick={() => { if (key.current) key.current.value = ''; setEditingKey(false) }}>Cancel</Button></>
             : <Button variant="outline" disabled={pending} onClick={() => setEditingKey(true)}>{keyUnreadable ? 'Enter again…' : keyStored ? 'Replace…' : 'Add…'}</Button>}
           {keyStored && <Button variant="destructive" disabled={pending} onClick={() => setRemove(true)}>Remove</Button>}
@@ -204,7 +206,12 @@ const EnabledLeadSettingsSection = ({ focus, nonce }: { readonly focus?: string 
   const store = useStore(), active = useDestinationActive()
   const state = useSyncExternalStore(store.lead.subscribe, () => store.lead.state)
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => { if (active) void store.lead.readSettings().catch(error => setError(leadRefusalText(error))) }, [active, store])
+  // A locked key is the store's state, so what is said of it goes once the Lead can be read.
+  const read = () => void store.lead.readSettings().catch(error => {
+    const said = leadRefusalText(error)
+    if (!(store.lead.state.keyLocked && said === REFUSALS['lead-key-locked'])) setError(said)
+  })
+  useEffect(() => { if (active) read() }, [active, store])
   // A door into a row on one of the inner pages opens that page first; the row is then waited for as any other.
   const [page, setPage] = useState<LeadSettingsPage | null>(() => pageOf(focus)), top = useRef<HTMLDivElement>(null)
   useEffect(() => { if (focus) setPage(pageOf(focus)) }, [focus, nonce])
@@ -218,7 +225,12 @@ const EnabledLeadSettingsSection = ({ focus, nonce }: { readonly focus?: string 
       memory: <LeadMemorySection label={label} cards={state.thread?.cards} />,
       repeat: <><LeadPlanSettingsSection focus={focus} label={label} /><LeadTriggerSettings root={state.thread?.project?.path ?? null} /></>,
       words: <><LeadRulesSection /><LeadSettingsChanges /></>,
-    }} /></> : error ? <Banner role="alert" tone="warning">{error}</Banner> : null
+    }} /></> : <>
+      {state.keyLocked && <Banner role="alert" tone="warning">{REFUSALS['lead-key-locked']}</Banner>}
+      {error && <Banner role="alert" tone="warning">{error}</Banner>}
+      {/* Who runs it needs neither the key nor the conversation. A key removed meanwhile is read again, not asked for here. */}
+      {state.keyLocked && <LeadBrainSettings onKey={read} />}
+    </>
 }
 
 export const LeadSettingsSection = (props: { readonly focus?: string | null; readonly nonce?: number }) => {

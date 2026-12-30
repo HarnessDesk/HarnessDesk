@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 
-import type { GoalCitation, GoalReceipt as GoalReceiptRecord } from '@harnessdesk/protocol'
+import type { GoalCitation, GoalKept, GoalReceipt as GoalReceiptRecord } from '@harnessdesk/protocol'
 
-import { Dialog, Note, Row, RowButton, Rows, SectionHead, StateMark, SummaryItem, SummaryList, Text } from '../design'
+import { Dialog, FormStack, Note, Row, RowButton, Rows, SectionHead, StateMark, SummaryItem, SummaryList, Text } from '../design'
 import { SeatFace, type SeatFaceIdentity } from './AgentCards'
 import { shortSha } from '../lib/evidence'
 import { findingState } from '../lib/findings'
@@ -14,6 +14,8 @@ import { MemoryCitation } from './MemoryCitation'
 export interface GoalReceiptProps {
   readonly receipt: GoalReceiptRecord | Omit<GoalReceiptRecord, 'id' | 'wrappedAt'>
   readonly root: string
+  /** In a dialog, whose own gaps its parts then take; on a page they keep the page's. */
+  readonly inDialog?: boolean
   /** Read from the same runtime/account facts as the Agents rail, keyed by Seat rather than conversation. */
   readonly faces?: ReadonlyMap<string, SeatFaceIdentity>
   /** Supplied by the receipt owner after an explicit Insight read; omitted by previews and isolated renderers. */
@@ -38,10 +40,29 @@ const nameOf = (members: GoalReceiptRecord['members'], seat: string): string | n
   return `${member.agent} · ${member.seatLabel}`
 }
 
-export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding }: GoalReceiptProps) => {
+/**
+ * What stays, whose it was and why, in one line: "Writer’s and Reviewer’s branches: commits that were not merged". The
+ * count stands where the names do not give it: two lanes of one Agent, more than three Seats, or a Seat nobody knows.
+ */
+const keptLine = ({ what, names, seats = [], why }: GoalKept, members: GoalReceiptRecord['members']): string => {
+  const things = what === 'branch' ? (names.length === 1 ? 'branch' : 'branches') : names.length === 1 ? 'worktree' : 'worktrees'
+  // The Agent's name alone, where the Team had it once.
+  const short = (seat: string): string | null => {
+    const agent = members?.find(one => one.seat === seat)?.agent
+    return agent && members!.filter(one => one.agent === agent).length === 1 ? agent : nameOf(members, seat)
+  }
+  const known = seats.map(short), owners = [...new Set(known)]
+  if (!owners.length || owners.length > 3 || known.includes(null)) return `${names.length} ${things}: ${why}`
+  const whose = owners.map(name => `${name}’s`)
+  const all = whose.length > 1 ? `${whose.slice(0, -1).join(', ')} and ${whose.at(-1)}` : whose[0]
+  return `${all} ${owners.length === names.length ? '' : `${names.length} `}${things}: ${why}`
+}
+
+export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding, inDialog = false }: GoalReceiptProps) => {
   const [opened, setOpened] = useState<GoalCitation | null>(null)
+  const Stack = inDialog ? FormStack : Fragment
   return (
-  <div data-slot="goal-receipt">
+  <div data-slot="goal-receipt"><Stack>
     {receipt.intake && <Note>{`Opened ${receipt.intake.label}.`}</Note>}
     {receipt.intake?.stop && (
       <Note tone="warn">{`${intakeStopWords(receipt.intake.stop.reason)} ${receipt.intake.stop.detail}`}</Note>
@@ -76,6 +97,7 @@ export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding }: GoalRece
         ) : null}
       </>
     ) : null}
+    {receipt.cards.length > 0 ? <>
     <SectionHead name="Work" />
     <Rows>
       {receipt.cards.map((card) => {
@@ -93,6 +115,7 @@ export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding }: GoalRece
         />
       })}
     </Rows>
+    </> : null}
     {receipt.answers.length > 0 ? (
       <>
         <SectionHead name="Answers" />
@@ -136,7 +159,14 @@ export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding }: GoalRece
         <Rows>{receipt.revisions.map((revision) => <Row key={revision.cwd} title={revision.cwd} desc={revision.head ?? 'Revision was not recorded'} />)}</Rows>
       </>
     ) : null}
-    {receipt.lanes.length > 0 ? (
+    {receipt.kept && receipt.kept.length > 0 ? (
+      <>
+        <SectionHead name="Kept" />
+        <Rows>{receipt.kept.map((one) => <Row key={`${one.what}:${one.why}`} title={keptLine(one, receipt.members)} desc={`${one.todo ? `${one.todo} ` : ''}${one.names.join(', ')}`} />)}</Rows>
+      </>
+    ) : null}
+    {/* A Team wrapped before the desk looked at what stays says what was recorded then. */}
+    {!receipt.kept && receipt.lanes.length > 0 ? (
       <>
         <SectionHead name="Retained lanes" />
         <Rows>{receipt.lanes.map((lane) => <Row key={lane.lane} title={lane.cwd} desc={lane.dirty === true ? 'Dirty checkout retained' : lane.dirty === false ? 'Clean checkout retained' : 'Checkout state was not recorded'} />)}</Rows>
@@ -176,6 +206,6 @@ export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding }: GoalRece
         <MemoryCitation root={opened.project} goal={null} citation={opened} />
       </Dialog>
     )}
-  </div>
+  </Stack></div>
   )
 }

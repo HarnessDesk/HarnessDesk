@@ -1011,7 +1011,7 @@ test('setting a title round-trips through the runtime', async (t) => {
   )
 })
 
-test('a thread name is the person\'s words, cut on a word', () => {
+test('a thread name is the person\'s words, short, cut on a word', () => {
   assert.equal(
     nameFromMessage(`${wrapContext('Git', 'on branch x')}\n\nAdd a New game button`),
     'Add a New game button',
@@ -1020,7 +1020,7 @@ test('a thread name is the person\'s words, cut on a word', () => {
   assert.equal(nameFromMessage('Fix the grouping\nand then commit it'), 'Fix the grouping')
   assert.equal(
     nameFromMessage(`Rewrite ${'the sidebar grouping logic '.repeat(4)}today`),
-    'Rewrite the sidebar grouping logic the sidebar grouping…',
+    'Rewrite the sidebar grouping logic the sidebar',
   )
   // Nothing but envelope is nothing to call it.
   assert.equal(nameFromMessage(wrapContext('Git', 'on branch x')), null)
@@ -1690,7 +1690,7 @@ test('a thread whose head was compacted into a summary is not named after the su
   // What a person said after it still names the thread.
   assert.equal(mapSummary(storedThread(`${summary}\n\nNow add the jitter`)).preview, 'Now add the jitter')
   assert.equal(nameFromMessage(summary), null)
-  assert.equal(nameFromMessage(`${summary}\n\nNow add the jitter`), 'Now add the jitter')
+  assert.equal(nameFromMessage(`${summary}\n\nNow add the jitter`), 'Add the jitter')
 })
 
 test('a hand-off to Codex is called by the hand-off, not by the block the adapter puts in front of it (review of #231)', async (t) => {

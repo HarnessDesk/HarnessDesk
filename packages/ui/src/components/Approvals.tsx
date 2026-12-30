@@ -1,6 +1,6 @@
 import { escapeControls, terminalInputShown } from '../lib/escape-controls'
-import { TYPED_THROUGH_MS, TYPING, useApprovalKeys } from './use-approval-keys'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useApprovalKeys } from './use-approval-keys'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 
 import { declinedWithReason, networkDestination, splitSessionKey, TYPED_ANSWER_MAX, type ActionSentencePart, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
 
@@ -8,10 +8,12 @@ import type { AppSnapshot } from '../state/snapshot'
 import { useAnswersApprovalKeys, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { wholeFileOf, DiffView } from '../editor'
 import { boardToolPhrase, toolSentences } from '../lib/tool-names'
-import { approvalChoiceOrder } from '../lib/approval-order'
+import { answerKeys, approvalChoiceOrder } from '../lib/approval-order'
 import { boardToolLabel, boardToolNamedBy, boardToolNote, boardToolPlacement, offersPermanentGrant, permissionSummary } from '../lib/board-tool-note'
 import { folderShown } from '../lib/projects'
 import { relativeTo } from '../lib/paths'
+import { ALSO_WRITES, changedFileSaid, OUTSIDE, requestReach, type RequestReach } from '../lib/request-reach'
+import { useProjectCheckouts } from '../state/project-checkouts'
 import { AlertIcon, CheckAllIcon, CheckIcon, CrossIcon, FileIcon, PaperclipIcon } from './Icons'
 import {
   ApprovalChoiceHint,
@@ -24,6 +26,7 @@ import {
   ApprovalReason,
   Button,
   CodeText,
+  FaultBoundary,
   ComposerChip,
   ComposerChips,
   DisclosureChevron,
@@ -78,10 +81,28 @@ const commandTitle = (approval: Extract<Approval, { type: 'command' }>): string 
  * hover away. In the interface's own type — a folder is a place, and only
  * the command itself is set as code.
  */
-const FolderMeta = ({ cwd, home, project }: { cwd: string; home: string | null; project: string | null }) => (
-  <ApprovalMeta label="in" kind="folder" title={escapeControls(cwd, { keepLayout: false })}>
+const FolderMeta = ({ cwd, home, project, outside }: { cwd: string; home: string | null; project: string | null; outside: boolean }) => (
+  <ApprovalMeta label={outside ? `${OUTSIDE.toLowerCase()}, in` : 'in'} kind="folder" title={escapeControls(cwd, { keepLayout: false })}>
     {escapeControls(folderShown(cwd, home, project), { keepLayout: false })}
   </ApprovalMeta>
+)
+
+/** One of the card's labelled lists: paths or hosts the request covers, every one of them. Nothing for an empty one. */
+const ReachList = ({ label, entries }: { label: string; entries: readonly string[] }) => entries.length === 0 ? null : (
+  <>
+    <Text role="muted" as="div">{label}</Text>
+    <ApprovalPermissionList>
+      {entries.map((entry, at) => <li key={`${at} ${entry}`}>{entry}</li>)}
+    </ApprovalPermissionList>
+  </>
+)
+
+/** What the request names outside the project and on the network. An absent list says nothing. */
+const ReachRows = ({ reach }: { reach: RequestReach }) => (
+  <>
+    <ReachList label={OUTSIDE} entries={reach.outside} />
+    <ReachList label="Network" entries={reach.network} />
+  </>
 )
 
 /** The line a permission asks to run, as code, with anything invisible in it made visible. */
@@ -121,10 +142,11 @@ const permissionTitle = (
 const repeatsLine = (summary: string, line: string): boolean =>
   summary.trim().replace(/^`([\s\S]*)`$/, '$1').trim() === line.trim()
 
-const CommandBody = ({ approval, home, project }: {
+const CommandBody = ({ approval, home, project, reach }: {
   approval: Extract<Approval, { type: 'command' }>
   home: string | null
   project: string | null
+  reach: RequestReach
 }) =>
   approval.kind === 'stdin' ? (
     // Input to a program that is already running: the text goes first,
@@ -135,25 +157,30 @@ const CommandBody = ({ approval, home, project }: {
       {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
       <ApprovalCode className={styles.command}>{terminalInputShown(approval.input ?? '')}</ApprovalCode>
       <ApprovalMeta label="to">{approval.command}</ApprovalMeta>
-      {approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
+      {approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} outside={reach.runsOutside} />}
+      <ReachRows reach={reach} />
     </>
   ) : (
     <>
       {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
       <ApprovalCode className={styles.command}>{approval.command}</ApprovalCode>
-      {approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
+      {approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} outside={reach.runsOutside} />}
+      <ReachRows reach={reach} />
     </>
   )
 
-const FileChangeBody = ({ approval }: { approval: Extract<Approval, { type: 'fileChange' }> }) => (
+const FileChangeBody = ({ approval, reach }: { approval: Extract<Approval, { type: 'fileChange' }>; reach: RequestReach }) => (
   <>
     {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
+    {/* Above the diffs, where a long one cannot push it out of view. */}
+    <ReachRows reach={reach} />
+    <ReachList label={ALSO_WRITES} entries={approval.grantRoot ? [escapeControls(approval.grantRoot, { keepLayout: false })] : []} />
     {approval.changes.length === 0 && (
       <ApprovalReason className={styles.reason}>The runtime wants to write changes to disk.</ApprovalReason>
     )}
     {approval.changes.map((change) => (
       <div key={change.path} className={styles.fileBlock}>
-        <ApprovalFilePath className={styles.filePath}>{change.path}</ApprovalFilePath>
+        <ApprovalFilePath className={styles.filePath}>{changedFileSaid(change)}</ApprovalFilePath>
         <DiffView diff={change.diff} wholeFile={wholeFileOf(change.kind.type)} />
       </div>
     ))}
@@ -188,13 +215,14 @@ const ExpandableFact = ({ label, value, full, subject = 'value' }: { label: stri
   </div>
 }
 
-const PermissionBody = ({ approval, hideSummary = false, sentences, home, project }: {
+const PermissionBody = ({ approval, hideSummary = false, sentences, home, project, reach }: {
   approval: Extract<Approval, { type: 'permission' }>
   hideSummary?: boolean
   /** The desk tools' own titles, so a desk tool is named the way its transcript row names it. */
   sentences: ReadonlyMap<string, string>
   home: string | null
   project: string | null
+  reach: RequestReach
 }) => {
   if (approval.networkAccess) return (
     <ApprovalReason className={styles.reason}>The agent’s command wants to reach this site, but the sandbox blocked it.</ApprovalReason>
@@ -211,7 +239,9 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
     {!hideSummary && approval.asks !== 'action' && !approval.facts?.length && !approval.browser && !(line !== undefined && repeatsLine(approval.summary, line)) &&
       <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary, sentences)}</ApprovalReason>}
     {line !== undefined && <PermissionCommand line={line} />}
-    {line !== undefined && approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
+    {/* A folder outside is said also where the line itself was too long to be carried. */}
+    {approval.asks === 'command' && approval.cwd && (line !== undefined || reach.runsOutside) &&
+      <FolderMeta cwd={approval.cwd} home={home} project={project} outside={reach.runsOutside} />}
     {/* Why the agent is asking, when it said. The summary is the tool it wants
         to run; a decision needs the sentence under it — "the file is outside
         the workspace" is the part that answers allow or reject. */}
@@ -219,7 +249,7 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
       const value = sanitizeText(fact.value), label = sanitizeText(fact.label)
       // A plugin step's fact is keyed by its argument's own name: two that read alike are still two.
       const key = fact.key ? `key:${fact.key}` : `label:${fact.label}`
-      if (approval.asks !== 'action' && fact.label === 'Command') return <ApprovalCode key={key}>{value}</ApprovalCode>
+      if (approval.asks !== 'action' && fact.label === 'Command' && fact.full === undefined) return <ApprovalCode key={key}>{value}</ApprovalCode>
       if (fact.label === 'Expression' && approval.browser?.kind === 'browser') {
         return <div key={key}><ApprovalReason>{label}</ApprovalReason><ApprovalCode>{value}</ApprovalCode></div>
       }
@@ -228,22 +258,8 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
       return <ApprovalMeta key={key} label={label} title={value} wrap>{value}</ApprovalMeta>
     })}
     {approval.reason && <ApprovalReason className={styles.reason}>{sanitizeText(approval.reason)}</ApprovalReason>}
-    {(approval.filesystem?.length ?? 0) > 0 && (
-      <>
-        <Text role="muted" as="div">Filesystem</Text>
-        <ApprovalPermissionList>
-          {approval.filesystem?.map((path) => <li key={path}>{path}</li>)}
-        </ApprovalPermissionList>
-      </>
-    )}
-    {(approval.network?.length ?? 0) > 0 && (
-      <>
-        <Text role="muted" as="div">Network</Text>
-        <ApprovalPermissionList>
-          {approval.network?.map((host) => <li key={host}>{host}</li>)}
-        </ApprovalPermissionList>
-      </>
-    )}
+    <ReachList label="Filesystem" entries={reach.filesystem} />
+    <ReachRows reach={reach} />
   </>
 }
 
@@ -255,9 +271,8 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
  *
  * Enter in a field sends the card when it holds only that one question, and
  * something is typed; with several questions, Enter would send the others
- * unanswered, so it does nothing. Escape in a field with words in it only
- * leaves the field, so a slip of the key never throws the words away: a
- * second Escape, or one in an empty field, dismisses as anywhere else.
+ * unanswered, so it does nothing. Escape leaves the field for the card and
+ * keeps the words.
  */
 const UserInputBody = ({
   approval,
@@ -306,10 +321,9 @@ const UserInputBody = ({
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return
                 const field = event.currentTarget
-                if (event.key === 'Escape' && field.value !== '') {
+                if (event.key === 'Escape') {
                   event.preventDefault()
                   field.blur()
-                  // Back to the card, so the next Escape is the card's.
                   field.closest<HTMLElement>('[role="dialog"], [data-slot="approval-card"]')?.focus()
                 } else if (event.key === 'Enter' && !event.repeat && approval.questions.length === 1 && field.value.trim() !== '') {
                   event.preventDefault()
@@ -327,12 +341,23 @@ const UserInputBody = ({
 /** The reason typed for a deny still on its way, by request: a request that comes back brings its words with it. */
 const unsentReasons = new WeakMap<AppSnapshot['approvals'][number], string>()
 
+interface ApprovalsProps {
+  requester?: { name: string; mark?: ReactNode; open: () => void }
+  /** Told when the request in front cannot be drawn, and when it can again. */
+  onFault?: (held: boolean) => void
+  /** Gateway questions are rendered in the conversation's existing dock. */
+  gatewayOnly?: boolean
+  placement?: 'overlay' | 'docked'
+  /** Docked only: explicitly transfer focus when replacing a focused control. Inline chat leaves this false. */
+  takeFocus?: boolean
+}
+
 /**
  * Rendered inside a pane, for that pane's conversation only: an approval
  * belongs to the agent that asked, and the dialog sits over its transcript so
  * there is never a question of which conversation is asking. Keyboard
  * shortcuts answer only in the focused pane — two agents asking at once must
- * not share one Escape key.
+ * not share one key.
  *
  * `placement="docked"` draws the same question as an inline card rather than
  * over the pane — the room's own use, where the thread belongs to everyone
@@ -340,21 +365,11 @@ const unsentReasons = new WeakMap<AppSnapshot['approvals'][number], string>()
  * docked card traps nothing, so its keys are its own: they answer only from
  * inside the card, never from a field anywhere else in the window. It takes
  * focus only with an explicit `takeFocus`; the room keeps its composer
- * visible and leaves that false. For a caller replacing a focused composer,
- * a key already on its way from that sentence is not an answer (`TYPED_THROUGH_MS`).
+ * visible and leaves that false. In either placement what a person is writing
+ * stays theirs (`useApprovalKeys`).
  */
-export const Approvals = ({ placement = 'overlay', takeFocus = false, requester, gatewayOnly = false }: {
-  requester?: { name: string; mark?: ReactNode; open: () => void }
-  /** Gateway questions are rendered in the conversation's existing dock. */
-  gatewayOnly?: boolean
-  placement?: 'overlay' | 'docked'
-  /** Docked only: explicitly transfer focus when replacing a focused control. Inline chat leaves this false. */
-  takeFocus?: boolean
-} = {}) => {
-  const store = useStore()
-  const { approvals, contributions, home, sessions, workspace } = useSnapshot()
-  const sentences = useMemo(() => toolSentences(contributions), [contributions])
-  const runtime = useRuntime()
+export const Approvals = ({ placement = 'overlay', takeFocus = false, requester, onFault, gatewayOnly = false }: ApprovalsProps = {}) => {
+  const { approvals } = useSnapshot()
   const key = useSessionKey()
   /* The focused pane, or the main area's while a side panel holds the focus (#2382). */
   const focused = useAnswersApprovalKeys()
@@ -371,6 +386,52 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     [approvals, key, gatewayOnly, placement, handoffsShown],
   )
   const request = mine[0]
+  /* A request that cannot be drawn is still a request: it keeps its turn in
+     the queue, and nothing on it answers. Since it cannot be refused either,
+     the composer's Stop is the one way on, so the card keeps clear of it. */
+  return (
+    <FaultBoundary part="approval" subject={request && `${key}:${request.approval.id}`} content={request} onFault={onFault} fallback={({ label, again }) => request && (
+      <Undrawn
+        title="This request couldn’t be shown."
+        icon={<AlertIcon />}
+        queue={mine.length > 1 ? `1 of ${mine.length}` : undefined}
+        focused={placement === 'docked' ? takeFocus : focused}
+        focusKey={request.approval.id}
+        actions={[{ id: 'again', label, placement: 'safe', onSelect: again }]}
+        placement={placement}
+        clearComposer
+      >{requester && <Requester {...requester} />}</Undrawn>
+    )}>
+      <ApprovalCard placement={placement} takeFocus={takeFocus} requester={requester} mine={mine} focused={focused} />
+    </FaultBoundary>
+  )
+}
+
+const NO_ANSWERS: readonly never[] = []
+
+/** The card in place of one that could not be drawn: it answers nothing, and what is typed on it is not lost either. */
+const Undrawn = (props: Omit<ComponentProps<typeof ApprovalDialog>, 'ref'>) => {
+  const scope = useRef<HTMLDivElement>(null)
+  useApprovalKeys(scope, true, NO_ANSWERS, props.placement !== 'docked' && props.focused)
+  return <ApprovalDialog ref={scope} {...props} />
+}
+
+/** Who asks, where the card stands among several agents. */
+const Requester = ({ name, mark, open }: NonNullable<ApprovalsProps['requester']>) => (
+  <ApprovalMeta label={mark ? <>{mark}<span className="sr-only">From</span></> : 'From'} kind="person"><Text>{sanitizeText(name)}</Text><Button variant="link" size="inline-link" onClick={open}>Open conversation</Button></ApprovalMeta>
+)
+
+const ApprovalCard = ({ placement, takeFocus, requester, mine, focused }: Required<Pick<ApprovalsProps, 'placement' | 'takeFocus'>> & Pick<ApprovalsProps, 'requester'> & {
+  readonly mine: AppSnapshot['approvals']
+  readonly focused: boolean
+}) => {
+  const store = useStore()
+  const snapshot = useSnapshot()
+  const { contributions, home, sessions, workspace } = snapshot
+  const sentences = useMemo(() => toolSentences(contributions), [contributions])
+  const runtime = useRuntime()
+  const key = useSessionKey()
+  const request = mine[0]
   const approval = request?.approval
   const TITLES = titles(runtime.presentation.name)
   const folder = (key && sessions.get(key)?.cwd) || workspace?.path || null
@@ -383,6 +444,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     : approval?.type === 'permission' && approval.asks === 'action' ? 'Approve this step?'
     : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? permissionTitle(approval, folder, sentences)
     : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
+  const checkoutsOf = useProjectCheckouts(snapshot, request ? [request] : [])
+  const reach = request ? requestReach(snapshot, request.key, request.approval, checkoutsOf(request)) : null
   const [answerDraft, pendingAnswer] = useAnswerDraft(request)
   const { answers, typed, attachments, reading, submitting } = pendingAnswer
   const isQuestion = approval?.type === 'userInput'
@@ -411,41 +474,6 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const sendBlocked = isQuestion && answerSendBlocked(approval, pendingAnswer, imageInput)
   const scope = useRef<HTMLDivElement>(null)
   const docked = placement === 'docked'
-  /* Until when a key reaching a card that took the focus mid-sentence is
-     still the sentence's. Focus alone cannot tell the two apart — the
-     keystroke in flight lands on the card exactly as a deliberate one does —
-     so this is the one window it cannot close; a press on the card itself
-     is deliberate and closes it at once. */
-  const typedThrough = useRef(0)
-  /* When the person last typed into a field: a dialog can open in the middle of
-     any sentence, not only the composer's. */
-  const lastTyped = useRef(0)
-  useEffect(() => {
-    const typing = (event: KeyboardEvent): void => {
-      if (event.key.length !== 1) return
-      const now = Date.now()
-      if (event.target instanceof Element && event.target.closest(TYPING)) lastTyped.current = now
-      // The sentence goes on in the moment between one card and the next, where no card is up to see its keys.
-      if (now < typedThrough.current) typedThrough.current = now + TYPED_THROUGH_MS
-    }
-    window.addEventListener('keydown', typing, true)
-    return () => window.removeEventListener('keydown', typing, true)
-  }, [])
-  useLayoutEffect(() => {
-    // With no card up the time stands, for one that opens in the same breath.
-    if (!approval) return
-    // A page in the Browser pane has its own keys, and says nothing of them here.
-    // A card that takes the place of one the sentence had already run on into is met by the same sentence.
-    const midSentence = Date.now() < typedThrough.current || Date.now() - lastTyped.current < 2 * TYPED_THROUGH_MS || document.activeElement?.tagName === 'WEBVIEW'
-    typedThrough.current = (docked ? takeFocus : midSentence) ? Date.now() + TYPED_THROUGH_MS : 0
-  }, [docked, takeFocus, approval?.id])
-  useEffect(() => {
-    const node = scope.current
-    if (!node) return
-    const deliberate = (): void => { typedThrough.current = 0 }
-    node.addEventListener('pointerdown', deliberate)
-    return () => node.removeEventListener('pointerdown', deliberate)
-  }, [docked, approval?.id])
 
   /* Deny with a reason: the field that is open, and what is typed in it. */
   const [reasoning, setReasoning] = useState(false)
@@ -521,22 +549,19 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     [approval, key, store, request, answerDraft, imageInput, steerAnswer],
   )
 
-  /* The choices are numbered in the order they are drawn (#2388): the card puts
-     refusals first and the plain yes last, so a number the runtime gave in its
-     own order would read 5, 2, 3, 4, 1 across the row. */
   const placementOf = useCallback((option: ApprovalOption): ApprovalDialogAction['placement'] =>
     // When the card explains a board-tool request, a permanent grant is shown quiet and apart from the plain
     // "Allow", so granting it is a deliberate click and never the filled, default-looking choice.
     explainBoardTool
       ? boardToolPlacement(option)
       : option.intent === 'deny' || option.intent === 'cancel' ? 'safe' : 'proceed', [explainBoardTool])
-  /* The dialog draws its safe choices before its proceeding ones, so that is the order the numbers follow too. */
+  /* The dialog draws its safe choices before its proceeding ones; this is that order. */
   const actionOptions = useMemo(() => {
     const ordered = approvalChoiceOrder(options)
     return [...ordered.filter(option => placementOf(option) === 'safe'), ...ordered.filter(option => placementOf(option) === 'proceed')]
   }, [options, placementOf])
-  /* A refusal can carry words where the approval offers one: the same deny
-     the Escape key gives, then the reason in the person's own words: in this turn where the agent takes one, else next. */
+  /* A refusal can carry words where the approval offers one: the same plain
+     deny, then the reason in the person's own words: in this turn where the agent takes one, else next. */
   const denyOption = approval && (approval.type === 'command' || approval.type === 'fileChange' || approval.type === 'permission')
     ? options.find(option => option.intent === 'deny' && option.wantsReason) ?? options.find(option => option.intent === 'deny')
     : undefined
@@ -579,15 +604,15 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     else choose(option)
   }, [asksReason, denyOption, choose, reasoning, submitReason])
 
+  // Send and Cancel are not a yes and a no, so a question and a form have no digits.
+  const keys = useMemo(() => answerKeys(approval && 'options' in approval ? actionOptions : []), [approval, actionOptions])
   const keyActions = useMemo(
-    () => actionOptions.map((option, index) => ({ shortcut: index + 1, onSelect: () => pick(option) })),
-    [actionOptions, pick],
+    () => actionOptions.flatMap(option => keys.has(option.id) ? [{ shortcut: keys.get(option.id), onSelect: () => pick(option) }] : []),
+    [actionOptions, keys, pick],
   )
-  useApprovalKeys(scope, Boolean(approval) && attachmentModal === null, docked, keyActions,
-    () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny && deny === denyOption && reasoning) void submitReason(); else if (deny) choose(deny) }, typedThrough,
-    !docked && focused)
+  useApprovalKeys(scope, Boolean(approval) && attachmentModal === null, keyActions, !docked && focused)
 
-  if (!approval) return null
+  if (!approval || !reach) return null
 
   const actions: ApprovalDialogAction[] = actionOptions.flatMap((option): ApprovalDialogAction[] => [{
     id: option.id,
@@ -599,7 +624,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       : option.label,
     description: option.description,
     icon: INTENT_ICON[option.intent],
-    shortcut: actionOptions.indexOf(option) + 1,
+    shortcut: keys.get(option.id),
     placement: placementOf(option),
     disabled: isQuestion && (submitting || (option.intent !== 'cancel' && sendBlocked)),
     onSelect: () => pick(option),
@@ -619,7 +644,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       icon={<AlertIcon />}
       queue={mine.length > 1 ? `1 of ${mine.length}` : undefined}
       focused={docked ? takeFocus : focused}
-      focusKey={approval.id}
+      focusKey={`${request.key} ${approval.id}`}
       actions={actions}
       placement={placement}
       beforeActions={reasoning && (
@@ -635,7 +660,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return
             if (event.key === 'Escape') {
-              // Back to the buttons, and nothing is answered: the card's own Escape is a deny.
+              // Back to the buttons, and nothing is answered.
               event.preventDefault()
               if (request) unsentReasons.delete(request)
               setReasoning(false)
@@ -643,7 +668,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
               scope.current?.closest<HTMLElement>('[data-slot="approval-card"]')?.focus()
             } else if (event.key === 'Enter') {
               event.preventDefault()
-              void submitReason()
+              // Held down since it opened the field, it says nothing yet.
+              if (!event.repeat) void submitReason()
             }
           }}
         />
@@ -652,16 +678,17 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       /* A grant of browser access has no default answer: every answer is drawn alike (blind test K13). */
       emphasis={approval.type === 'permission' && approval.browser && approval.browser.kind !== 'handoff' ? 'even' : 'primary'}
     >
-          {requester && <ApprovalMeta label={requester.mark ? <>{requester.mark}<span className="sr-only">From</span></> : 'From'} kind="person"><Text>{sanitizeText(requester.name)}</Text><Button variant="link" size="inline-link" onClick={requester.open}>Open conversation</Button></ApprovalMeta>}
+          {requester && <Requester {...requester} />}
           {approval.extraGrants?.map((fact, index) => <div key={`grant-${index}`}><ApprovalReason>{sanitizeText(fact.label)}</ApprovalReason><ApprovalCode>{sanitizeText(fact.value)}</ApprovalCode></div>)}
           {approval.type === 'command' && (
             <CommandBody
               approval={approval}
               home={home ?? null}
               project={folder}
+              reach={reach}
             />
           )}
-          {approval.type === 'fileChange' && <FileChangeBody approval={approval} />}
+          {approval.type === 'fileChange' && <FileChangeBody approval={approval} reach={reach} />}
           {approval.type === 'permission' && <>
             <PermissionBody
               approval={approval}
@@ -669,6 +696,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
               sentences={sentences}
               home={home ?? null}
               project={folder}
+              reach={reach}
             />
             {approvalNote && <ApprovalReason className={styles.reason} title={approvalNote.title}>{approvalNote.text}</ApprovalReason>}
           </>}

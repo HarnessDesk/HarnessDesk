@@ -264,6 +264,8 @@ export interface PluginHostOptions {
   readonly plugin?: BoundPlugin
   /** How long a single request may take. A wedged child is killed and restarted. */
   readonly invokeTimeoutMs?: number
+  /** Time for the child to load and answer host/hello. Defaults to the ordinary request deadline. */
+  readonly handshakeTimeoutMs?: number
   /** How long a stopped job's code may run on before the process is ended with it. Ten seconds unless set. */
   readonly jobStopGraceMs?: number
   /**
@@ -1269,7 +1271,7 @@ export class PluginHostProcess {
               },
             }
           : {}),
-      })
+      }, undefined, undefined, this.#options.handshakeTimeoutMs)
       if (hello?.protocolVersion !== EXTENSION_PROTOCOL_VERSION) {
         throw new Error(`Expected extension protocol ${EXTENSION_PROTOCOL_VERSION}; the plugin host replied with ${hello?.protocolVersion ?? 'no version'}.`)
       }
@@ -3227,6 +3229,8 @@ export class PluginHostProcess {
 export interface SupervisedExtensionHostOptions {
   readonly logger?: KernelLogger
   readonly invokeTimeoutMs?: number
+  /** See `PluginHostOptions.handshakeTimeoutMs`. */
+  readonly handshakeTimeoutMs?: number
   /** See `PluginHostOptions`. */
   readonly jobStopGraceMs?: number
   /** See `PluginHostOptions.appCallGraceMs`. */
@@ -3347,6 +3351,7 @@ export class SupervisedExtensionHost {
     this.#installer = new PluginHostProcess({
       ...(options.logger ? { logger: options.logger } : {}),
       ...(options.invokeTimeoutMs ? { invokeTimeoutMs: options.invokeTimeoutMs } : {}),
+      ...(options.handshakeTimeoutMs ? { handshakeTimeoutMs: options.handshakeTimeoutMs } : {}),
       ...(options.requestTimeoutScale !== undefined ? { requestTimeoutScale: options.requestTimeoutScale } : {}),
       ...(options.env ? { env: options.env } : {}),
       onEvent: (event) => this.#emit(event),
@@ -3539,6 +3544,7 @@ export class SupervisedExtensionHost {
         },
         ...(this.#options.logger ? { logger: this.#options.logger } : {}),
         ...(this.#options.invokeTimeoutMs ? { invokeTimeoutMs: this.#options.invokeTimeoutMs } : {}),
+        ...(this.#options.handshakeTimeoutMs ? { handshakeTimeoutMs: this.#options.handshakeTimeoutMs } : {}),
         ...(this.#options.jobStopGraceMs !== undefined ? { jobStopGraceMs: this.#options.jobStopGraceMs } : {}),
         ...(this.#options.appCallGraceMs ? { appCallGraceMs: this.#options.appCallGraceMs } : {}),
         ...(this.#options.appCallRestarts ? { appCallRestarts: this.#options.appCallRestarts } : {}),

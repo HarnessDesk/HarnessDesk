@@ -44,6 +44,8 @@
   container: hd-approval / inline-size;
 }
 
+.viewport[data-clear-composer] { place-items: start center; }
+
 .dialog {
   grid-row: 2;
   padding: var(--approval-edge-inset);
@@ -136,7 +138,9 @@
   }
 }
 
-.docked:not(:focus-within) .shortcut { visibility: hidden; }
+/* The same over a pane: while a sentence is being finished elsewhere, no digit answers. */
+.docked:not(:focus-within) .shortcut,
+.dialog:not(:focus-within) .shortcut { visibility: hidden; }
 
 .queue {
   flex: none;
@@ -222,6 +226,8 @@
 }
 
 .permissionList {
+  /* A folder or a host is part of the decision: it wraps, never runs past the card. */
+  overflow-wrap: anywhere;
   margin: 0 0 var(--hd-space-3);
   padding-left: var(--hd-space-5);
   font-size: var(--hd-text-sm);

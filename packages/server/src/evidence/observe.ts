@@ -160,7 +160,7 @@ export class Observer {
       ? revision.dirty
       : revision.dirtyPaths === null
         ? true
-        : pathsAddedSince(revision.dirtyPaths, look.sinceDirtyPaths).length > 0
+        : pathsAddedSince(revision.dirtyPaths, look.sinceDirtyPaths, revision.gonePaths).length > 0
     if (diff) facts.push({ kind: 'diff', ...diff, dirty })
     const forge = look.skipForge?.() ? null : await readPullRequest(look.cwd, this.#gh)
     if (wait && !wait.current()) return false

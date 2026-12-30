@@ -296,11 +296,11 @@ export type TeamActor =
 export type TeamDelivery =
   /** In the receiver's context now. */
   | 'delivered'
-  /** Waiting for the receiver's turn to end. */
+  /** Waiting for the receiver's turn to end, or for the send to be confirmed. */
   | 'queued'
   /** The receiver holds inbound messages; the user releases each one. */
   | 'held'
-  /** Not sent, and the sender was told why. */
+  /** Terminal with a reason. `deliveryStarted: true` marks an unconfirmed send. */
   | 'refused'
   /**
    * In the room, and nowhere else.
@@ -329,6 +329,11 @@ export interface TeamMessage {
   } | null
   readonly text: string
   readonly state: TeamDelivery
+  /**
+   * On queued mail, false means still waiting and true means a send may have started.
+   * Older rows lack this receipt. A recovered refusal with true has unconfirmed delivery.
+   */
+  readonly deliveryStarted?: boolean
   readonly reason?: string | null
   /** The exact envelope the receiver saw — trust comes from being able to check it, once. */
   readonly envelope?: string | null
@@ -342,6 +347,15 @@ export interface TeamMessage {
     readonly size: number
     readonly template: string
   } | null
+}
+
+/** Delivery wording for clients that understand the recorded attempt. */
+export function teamDeliveryStatus(message: TeamMessage): TeamDelivery | 'sending' | 'unconfirmed' {
+  if (message.deliveryStarted === true) {
+    if (message.state === 'queued') return 'sending'
+    if (message.state === 'refused') return 'unconfirmed'
+  }
+  return message.state
 }
 
 export type TeamSignalKind =

@@ -20,6 +20,7 @@ export { LocalFiles, asText, browseDirectories, confine, describeWorkspace, fuzz
 export * as git from './git.js'
 export * as worktree from './worktree.js'
 export { createDefaultHost, loadBuiltinPlugins } from './bootstrap.js'
+export { acquireDeskWriter } from './goals/writer-lease.js'
 export { PRODUCTION_CLOUD_URL, STAGING_CLOUD_URL, accountCloudUrl, accountStayCloudUrl } from './cloud-origin.js'
 export { recordCrash } from './crash.js'
 export { TEMPLATE_BRIDGES, packagedPath } from './agent-registry.js'
@@ -33,4 +34,4 @@ export { startPhoneLink, type RunningPhoneLink } from './phone-link.js'
 export { openClientDoor, type ClientDoor, type ClientDoorOptions } from './client-door.js'
 export { LeadFileJournal, openLeadFileJournal, type LeadJournalReport } from './lead/journal.js'
 
-export { PROTOCOL_VERSION } from '@harnessdesk/protocol'
+export { PROTOCOL_VERSION, sessionLabel } from '@harnessdesk/protocol'

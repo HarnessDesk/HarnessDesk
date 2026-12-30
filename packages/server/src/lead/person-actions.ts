@@ -1,8 +1,9 @@
 import { lstatSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import { hasPendingLeadPlan, leadPlanRuns, type LeadJournal } from '@harnessdesk/lead'
-import { LEAD_APPROVAL_DETAIL_CHARS, leadWorkerApprovalAsciiPath, leadWorkerApprovalKey, leadWorkerApprovalTarget, type LeadWorkerApprovalKey } from '@harnessdesk/protocol'
+import { changeUnsaid, LEAD_APPROVAL_DETAIL_CHARS, leadWorkerApprovalAsciiPath, leadWorkerApprovalKey, leadWorkerApprovalTarget, type LeadWorkerApprovalKey } from '@harnessdesk/protocol'
 import type { Approval, HostParams, HostResult, LeadAction, LeadActionInput, Sha } from '@harnessdesk/protocol'
 import type { EvidencePlane } from '../evidence/plane.js'
 import type { Host } from '../host.js'
@@ -10,6 +11,7 @@ import { readChecksAt } from '../evidence/checks-file.js'
 import { leadContainsSecret } from './secrets.js'
 import { leadRefusal } from './controls.js'
 import { leadCheckWaitKey } from '../flow-execution.js'
+import { inputsWhole } from '../phone-thread.js'
 
 type Target = { readonly runtime?: string; readonly sessionId?: string; readonly approvalId?: string; readonly key?: LeadWorkerApprovalKey; readonly diff?: string; readonly pending?: () => boolean; readonly action: LeadAction; readonly answer: (choice: LeadActionInput['choice']) => Promise<void | HostResult<'approval/respond'>> }
 const identity = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -19,7 +21,7 @@ const requestOf = (approval: Approval): string => {
   switch (approval.type) {
     case 'command': return approval.kind === 'stdin' ? `send input to ${approval.command}: ${approval.input ?? ''}` : `run ${approval.command}`
     case 'permission': return approval.summary
-    case 'fileChange': return `change ${approval.changes.map(change => change.path).join(', ')}`
+    case 'fileChange': return `${approval.changes.map(({ path, kind }) => `${kind.type === 'add' ? 'create' : kind.type === 'delete' ? 'delete' : 'change'} ${path}${kind.type === 'update' && kind.movePath ? ` and move it to ${kind.movePath}` : ''}`).join(', ')}${approval.grantRoot ? `, and write anywhere in ${approval.grantRoot} for this session` : ''}`
     case 'userInput': return `answer ${approval.tool}`
     case 'elicitation': return approval.message
   }
@@ -59,18 +61,24 @@ export class LeadPersonActions {
       const owned = seat && state.runs.find(run => run.teamId === seat.board)
       if (!owned) continue
       for (const approval of record.approvals.values()) {
-        let raw = requestOf(approval)
+        const raw = requestOf(approval)
         let request = wellFormed(raw.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' '))
         // Grants need the complete scope: exact command/folder, tool, or a path with its whole diff.
         let key = !hasPendingLeadPlan(state) && contract.project && leadPlanRuns(state).some(run => run.runId === owned.runId) && state.steps.some(step => step.attemptId === owned.correlationId && step.contractDigest === contract.digest) ? leadWorkerApprovalKey(approval, contract.project.path) : null
         if (key && !pathSafe(key, contract.project.path)) key = null
         const rawDiff = approval.type === 'fileChange' && approval.changes.length === 1 ? approval.changes[0]!.diff : undefined
         const scope = [approval.reason, ...(approval.extraGrants ?? []).map(fact => `${fact.label}: ${fact.value}`)].filter(Boolean).join('\n')
-        const content = approval.type === 'command' ? `Command: ${approval.command}\nWorking folder: ${approval.cwd}${approval.kind === 'stdin' ? `\nInput: ${approval.input ?? ''}` : ''}` : rawDiff
-        const details = [content, scope].filter(value => value !== undefined && value !== '').join('\n') || undefined
-        const whole = (approval.type === 'command' || rawDiff !== undefined || approval.type === 'permission' && !approval.filesystem?.length && !approval.network?.length && !approval.facts?.length) &&
+        // An agent can ask to run a command as a permission. Without its line or its folder nobody can say yes to it.
+        const runs = approval.type === 'command' || approval.type === 'permission' && approval.asks === 'command' ? approval : undefined
+        const content = runs ? `Command: ${runs.command}\nWorking folder: ${runs.cwd}${runs.type === 'command' && runs.kind === 'stdin' ? `\nInput: ${runs.input ?? ''}` : ''}` : rawDiff
+        // What a tool is given stands under its sentence, as on a phone. A part that cannot be said leaves only No, and so
+        // does a change to a file, whose lines are not on this card.
+        const changesFile = approval.type === 'permission' && (!!approval.changes?.length || !!approval.facts?.some(fact => /^File(?: \d+)?$/.test(fact.label)))
+        const inputs = approval.type === 'permission' && approval.asks === undefined && !changesFile && approval.facts?.length ? inputsWhole(approval.facts, record.session.cwd, homedir(), text => leadContainsSecret([text])) : undefined
+        const details = [content, inputs ?? undefined, scope].filter(value => value !== undefined && value !== '').join('\n') || undefined
+        const whole = !approval.unsaid && !(approval.type === 'fileChange' && approval.changes.some(changeUnsaid)) && (!runs || !!runs.command?.trim() && !!runs.cwd) && (approval.type === 'command' || rawDiff !== undefined || approval.type === 'permission' && !approval.filesystem?.length && !approval.network?.length && !changesFile && (!approval.facts?.length || !!inputs)) &&
           (!details || details.length <= LEAD_APPROVAL_DETAIL_CHARS)
-        if (key) request = raw = key.kind === 'fileChange' ? `change ${key.path}` : approval.type === 'permission' ? approval.summary : raw
+        if (key) request = raw
         let safe = whole && request === raw && request.length <= 240 && !leadContainsSecret([raw, details ?? '']) &&
           (!details || !/[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Cc}\t\r\n]/u.test(details))
         try { await this.assertPublic([raw, details ?? '']) } catch { safe = false }

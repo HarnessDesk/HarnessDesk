@@ -1,4 +1,4 @@
-import { HOST_APPROVALS_OPTION_ID, refuseOptionValue, type ConfigOption, type RepoInfo, type SessionSummary, type WorkspaceEntry, type Worktree } from '@harnessdesk/protocol'
+import { HOST_APPROVALS_OPTION_ID, refuseOptionValue, type ConfigOption, type RepoInfo, type Session, type SessionSummary, type WorkspaceEntry, type Worktree } from '@harnessdesk/protocol'
 
 import { isChatFolder } from './chats'
 
@@ -40,6 +40,16 @@ export const approvalsProjectOf = (
   const read = own?.repo ?? repo
   if (read?.worktree) return saved(read.root)?.path ?? null
   return own?.path ?? null
+}
+
+/** The saved project a conversation's choices are kept for (`approvalsProjectOf`), or null. */
+export const sessionProjectOf = (
+  state: Pick<DraftApprovalsState, 'workspace' | 'workspaces' | 'history' | 'chatsFolderRoots'>,
+  session: Pick<Session, 'runtime' | 'id' | 'cwd'>,
+): string | null => {
+  const summary = state.history.find((one) => one.runtime === session.runtime && one.id === session.id)
+  const repo = summary?.repo ?? (state.workspace?.path === session.cwd ? state.workspace.repo : undefined)
+  return approvalsProjectOf(session.cwd, repo, state.workspaces, state.chatsFolderRoots)
 }
 
 /** The value a folder's memory says a new conversation there starts on. */

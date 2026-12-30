@@ -36,15 +36,34 @@ checkout can read the log. Tool results enter the conversation like other
 command output. Clearing finished tasks, replacing an exited server, archiving
 or deleting its conversation, or quitting the host releases that buffer.
 
-## Failed first messages
+## First messages
 
-When a session fails to start after its draft is left, the desk keeps its
-message, attachments, and retry location in `failed-starts/` in the local host
-state folder. A local browser copy waits for the host's save acknowledgement.
+From the press of Send in a new chat, the desk keeps its message, attachments,
+and start location in `failed-starts/` in the local host state folder. The file
+is deleted when the agent has the message or it is back in its message box. One
+whose session did not start stays there until it is sent or discarded. A local
+browser copy waits only while the host has not acknowledged a change. A desk
+ended in the middle of writing the file can leave a temporary copy beside it.
 Retry sends the saved input to the chosen agent through the ordinary message
-queue. Sending or discarding removes the words and attachments and leaves a
-receipt so a repeated request cannot deliver the same message again.
+queue. Sending or discarding it then removes the words and attachments and
+leaves a receipt so a repeated request cannot deliver the same message again.
 The host's start failure log records the operation and failure category.
+
+## Messages not sent yet
+
+What is written in a message box and not sent stays in `unsent.json` in the
+local host state folder, so it is there again after a quit: a chat's box, a
+project's New session, the Lead's and a Team's box, what New Team asks for, and
+a message that came back unsent. The words can hold a secret, so only their
+owner can read the file, and they are out of it as soon as they are sent or
+cleared, or their chat is deleted. File and context chips stay with the words;
+of a pasted image only the note that it was there. One box is kept up to
+200,000 characters and all together up to 2,000,000, the ones left alone longest
+going first, and nothing longer than 30 days after its last change. One that
+grows too long is not kept at all, its older version included. The file is
+in no backup the desk makes and is sent nowhere. A phone, a paired browser, the
+command line and an assistant cannot ask for it, and the log never quotes it. A
+desk ended in the middle of writing it can leave a temporary copy beside it.
 
 ## Plugin jobs and artifacts
 
@@ -144,6 +163,15 @@ then goes to that agent's vendor (see [Vendor clouds](#vendor-clouds--already-ha
 this is on by default and is turned off with **Use other agents too** in
 Settings › Permissions.
 
+Messages that wait in a conversation (behind a turn, held, or set for later) are
+kept in `sessions.sqlite` in the desk's home from the moment they are queued:
+their words and what they carry, a pasted picture whole, the time they are set
+for, why they are held, and the id of the paired device a message came from.
+Nothing typed and not yet sent is in it. A message leaves the file as it goes to
+the agent, or is removed or discarded, and with its conversation when that is
+removed. The three daily copies of that file hold what waited when each was made,
+until newer copies take their place. None of it leaves the computer by this.
+
 `harnessdesk mcp` speaks only to the assistant that started it, over standard
 input and output, and to the desk's local socket. It makes no network request.
 What you allow is what it can hand that assistant, and what an assistant reads
@@ -157,7 +185,15 @@ is for is shown only for one in an open project, and how a tool server is
 started is not shown at all. What HarnessDesk's own plugins read for an
 assistant, what a task changed and what a skill says leave out files, lines and
 changes that look like they hold a password, a key or a token; a plugin you
-installed answers for itself. With Start work, that includes what a plugin's
+installed answers for itself. A task that is waiting for you also hands the
+assistant the kind of each request and, where the desk can vouch for it, a few
+words: the program name of a single command and no argument, the paths of the
+files, the name of a tool server and its tool, or a question the agent asks itself with its
+choices, cut to 500 characters and left out when it looks like it holds one of
+those. Nothing typed into a running command, no tool server's message and no
+saved sign-in's card is passed on. A text check cannot find a bare password, so
+a password the agent writes into its own question as plain words would pass, as
+it would in its last message. With Start work, that includes what a plugin's
 tool answers, and the tool may use the network as far as you let that plugin.
 Which assistants you have answered, and what each may do, is kept in
 `assistants.json` in the desk's state folder: the name each gave, your answer,
@@ -352,7 +388,16 @@ the paired phone and this desk. The desk keeps, in memory only, a random id for
 each code, the ids of the last eight codes spent and the ids of the last eight
 that a newer code replaced (making a code ends every other live one), so its own
 window can say why a code no longer works; neither the id nor those lists are in
-the code or ever sent to a phone. It also keeps, in memory only, up to five
+the code or ever sent to a phone. While the desk asks about a phone, it also
+keeps a digest of the code's secret with that phone's device id, in memory only,
+and the name it gave first, so the same phone can come back to the question if its
+link drops; it goes when the question is answered or its time ends, and nothing
+more is sent to the phone. If the time ends while the phone is away, the question
+stays on the desk to say that the phone has gone: its name, public key and device
+id stay in memory until the question is closed, a new code is made or Mobile
+stops. The device id also stays with that spent code's digest, among the last
+spent codes the desk remembers, so that only this phone is told it came too late.
+It also keeps, in memory only, up to five
 connection attempts it refused in the last ten minutes: when, one of seven reasons
 (not paired, removed, code expired or replaced, code used, code not matched, key
 not proven, desk full) and the name the phone gave itself, cleaned (markup,
@@ -365,13 +410,25 @@ removed, or code not accepted) over its encrypted session.
 
 A paired phone can receive the Lead thread and redacted work projections,
 page active and archived session metadata, and read their redacted transcripts.
+The desk also hides values assigned to named sign-in fields such as
+`pairingCode`, `userCode`, `otp`, `code_verifier` and `pushKey`.
+A command with one of these assignments needs review on the desk. This
+best-effort text filter cannot identify an unlabelled short number as a code.
 It also receives up to 50 sorted, scrubbed admitted project names for starting
 a session, including projects with no sessions yet; ambiguous names and the
 folders the desk makes for no-folder chats are omitted, and no project root
 paths are sent. A session with no title of its own is named, as on the desk,
 from the scrubbed first line of its opening message.
 A conversation it reads carries the name of the model the session is on, as
-the session's own list names it.
+the session's own list names it. Of a conversation nobody holds open, that and
+its permissions are what its next message runs on, from what the desk keeps
+for it; what the desk cannot say is left out.
+The Team row in `workspace/read` and the `workspace` event can preview a
+readable seat's pending request as `team.ask`. When the request has a
+conversation card, the preview also carries `session` (the runtime and
+session ID joined by a colon) and `request` (the card ID used to answer the
+approval or question). A paired browser gets these two preview fields only
+with Answer enabled. Its conversation access still lets it read the request.
 A phone with Read can also search the words of the conversations it lists. The
 desk searches its own stored transcripts (messages, never tool output) and
 sends back, for each matching conversation, its id and one matching line,
@@ -385,12 +442,118 @@ While a conversation is working, a phone with Read is also told which
 conversation moved (its id, at most once a second for each, never a word of
 it), so the one it has open is read again as steps and output arrive. Only
 the person's own conversations, the ones the phone can open, are named.
+An answer, and what the person wrote themselves, are sent whole up to 32,000
+characters each, as much as a phone may send in one message; a longer one ends
+at the end of a paragraph, a table or a code block, or at a line of the block
+that does not fit when what stands before it is less than half of that, and its
+turn says it was cut (`cut`). Every other text of a thread is short, 4,000
+characters at most: among them the message that starts or continues a Team
+seat's work, which the desk writes and which can carry a diff. In an answer's
+inline code, and anywhere in the person's own words, a path is sent as written
+when it cannot be a place on this computer: its first folder is not one a
+computer usually has and is not on this one, and no part of it is the project,
+its main checkout or the home folder. What follows
+its `?` or `#` is not sent, nor is a part of it that could be a token or a
+sign-in: whatever stands after a part such as `invite`, `reset`, `token` or
+`keys`, or after `room`, `session`, `device` or `code` unless it is a number of
+three digits at most or an ordinary word (`/sessions/42`, `/devices/register`), a
+name with something after a `:`, a number of 13 digits or more, a UUID, 8
+characters or more that mix letters and digits, and 16 or more that are not
+plain words.
+
+A path that is a place on this computer is sent, in an answer, in the person's
+own words and in a step's output, as far as it says which file is meant. Inside
+the project it is the path from the project's folder; in its main checkout the
+same with `…/` in front, and those two folders themselves are `…/` and their
+name. Under `/usr`, `/bin`, `/sbin` and `/etc`, which every computer has, and for
+`/dev/null`, it is sent whole when each part of it is a plain name. Anywhere else
+it is `…/` and the file's own name, and a folder is `…` with no name: a name
+without an ending (`README`, `id_rsa`) or with a site's (`acme.com`) counts as a
+folder's. A line number stays with it. The file's name goes too when it could be
+a key or has the name of the home folder of whose computer this is in it. A path
+on another computer (`\\server\share\…`), one with a drive's letter and one
+written for a link (`%2FUsers%2F…`) are held to the same.
+
+In a block of code of an answer or the person's own words, `‹hidden here›` stands
+for what is kept back, as in a line of a diff; in a sentence, inline code
+included, and in a step's output it is `…`.
+
+A link in those three is sent whole when it carries no name or password, no
+part of it looks like a key, and what follows its `?` and `#` is only short
+words, plain numbers or line marks; else only its host is. Counted as a key,
+with percent signs read first:
+
+- any part after one such as `invite`, `join`, `reset`, `verify`, `login`,
+  `token`, `keys`, `share`, `s`, `pin`, `pair`, `accept`, `license` or
+  `webhooks`, and a part that has such a word and more in it
+  (`invite-happy-tiger`), unless the rest are ordinary words of a page's name
+  (`how-to-reset-your-password`);
+- any part after `code`, `device`, `meeting`, `room`, `session`, `ticket`,
+  `access`, `sign`, `link` or `connect`, one or many of them, unless the link is
+  one of a manual (`docs.…`, `/docs/…`) and the part is an ordinary page's name
+  (`/docs/sessions/overview`);
+- letters and digits mixed that are no version, date or short name, and letters
+  that do not follow each other in words;
+- a number of six digits or more, unless it stands after a word such as `pull`,
+  `issues`, `runs`, `job` or `questions`, and one of more than 12 anywhere;
+- what follows a short address (`x.gg`, `ab.ly`) or a meeting's, and what
+  follows the first word of a program's own link when that is one of the words
+  above (`app://invite/…`);
+- a value in a query that has no name, or a name such as `code`, `token`, `sig`,
+  `state` or `email`.
+
+A repository's link keeps its owner, its name, a commit's id and a file's path. A
+video's id at `youtube.com/watch?v=` and a heading at `nodejs.org` are kept by
+their form. A link to a file on this computer is sent as that file's place. Where
+the words of a link are an address on another site than it leads to, that site is
+written beside it. A message with more than 3,000 links is sent without any of
+this: every place in it is hidden, every link that has more than a host is cut to
+it, and its turn says it was cut (`cut`). A title, a note, a seat's brief and
+everything a phone may answer keep the strict rule: no path, and of a link its
+host.
+
+Every other key-shaped string, named secret and address stays redacted. The desk
+keeps a message's cleaned words in memory beside the message, and cleans it
+again when its words, the project's folders or what the disk answers for its
+paths changed.
+
+In a title, a note, an answer and the person's words, a run of 40 or more
+letters, digits, slashes, hyphens and underscores is taken for a key unless it
+is one letter repeated or reads as words joined together: no digit in front of
+a letter, no capital inside a word, few digits, and letters that follow each
+other in words. A passphrase made of real words reads as words, so one is
+hidden by its name: a value called a recovery, seed, backup, wallet or pass
+phrase, seed or recovery words, a recovery key or code, or a mnemonic, with the
+lines of words it goes on over, or that stand under it as under a heading, in a
+block of code too. In an
+answer and the person's words a sentence after `recovery codes:` is sent. A project's name is its folder's own and is
+never hidden for its length. Known key forms, named secrets, the lines of a
+private key and addresses are looked for first, in names too. A program's
+output, a file's lines, a command and everything a phone may answer only when
+it is shown whole (a tool call, a plugin's or a Flow's step, a check to run
+again, a line the Lead proposes) keep the stricter rule: there every such run
+counts as a key.
+
 Command output tails are limited to 40 lines, 300 characters per line and 8 KB
 per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
-300 characters per line; totals remain complete. Both are scrubbed like
+300 characters per line; totals remain complete. Output is scrubbed like
 transcript text, with absolute paths rewritten to project paths and
-key-shaped strings and addresses redacted. A serialized thread is capped at
-512 KB, retaining recent entries and bounded recent hunks so it fits the relay.
+key-shaped strings and addresses redacted; a link in a step's output is held to
+the rule for links above. A line of a diff is sent as it is in
+the file, with `‹hidden here›` in place of what is kept back: a key, a value
+its name says is secret, who signs in to a link, a person's address, and a
+folder of this computer (the home, the project, a temporary one or another that
+is found on it). A path's last name is kept, and a path in the project keeps
+what follows the project's folder. A character that cannot be seen, or that
+turns the order of the ones around it, is written out by its number
+(`‹U+202E›`). Its file then carries `hidden`. A longer
+line ends in `‹line goes on›`. A route, an import and a system's own place such
+as `/usr/bin/env` are sent as written, and so are a value of three characters or
+fewer, an address at a name kept for examples and tests (`example.com`, `.test`),
+a package's digest and the commit an action or a package is held at. A serialized thread is capped at
+512 KB, retaining recent entries and bounded recent hunks so it fits the relay;
+past that the older long texts are cut to 4,000 characters, and marked, before
+an entry is left out.
 Conversation row IDs and phone approval aliases are full SHA-256 digests of
 tagged identifiers; predictable inputs can still be guessed. An approval alias
 is matched against the target session’s pending requests on the desk, and an
@@ -399,11 +562,37 @@ reason (`reason`, up to 10,000 characters); after the refusal the desk sends it
 to that session as the person's own message, in the running turn where the agent
 takes one and otherwise next, the way a deny with a reason on the desk's own
 card does, and refuses one on a Team seat's request.
+A request that names a change to files shows what else it asks for under them, on
+the phone's and the browser's card as on the desk's: a command it runs, an
+address, another file, any part of its input that is not the change itself. A
+command there is screened as any command on a card is, a path is said as in the
+next paragraph, a changed file outside the project included, and a request with
+anything cut short or hidden is allowed on the desk only.
+A request that is neither a command nor a change to files (to read a file, open
+an address, reach a folder or a site) is named on that card as it is on the
+desk's: its sentence, its facts, and the folders and sites it reaches. A path is
+said as in a command: from the project, `~/…` in the home folder, and as it is
+elsewhere. Keys, addresses of people, links with a password in them and the name
+of the person's home folder are left out, and then the request is allowed on the
+desk only. A notification about it says no path, as before.
 An MCP confirmation with no fields uses that same approval call. The phone and
 browser receive the server, tool and argument details if the whole request fits
 within 2,000 characters and passes the desk's secret and privacy checks. They
 can allow it once from the card or decline it. If any detail must be hidden, they
 can still decline and the allow decision stays on the desk.
+A question the person answered stays in the thread, on the step it was asked
+through: its words, the choices they picked and what they typed, scrubbed like
+transcript text. What they typed is left out when the question asks for a
+password, a key, a code somebody was sent, their login or the number of a card,
+an account or a paper, when it is four digits or more and nothing else (unless
+the question asks for a number such as a port, an issue or a line), or when the
+words may hold a secret.
+The desk keeps the newest 100 of a conversation with it, already scrubbed, and
+deletes them with the conversation's text: when it is deleted, or when it is
+removed and Undo is over.
+A thread read of a conversation in a linked worktree says that it is one, and
+the name of the branch the worktree was made on, scrubbed like transcript text
+and left out when that changes it. Never the worktree's folder.
 A thread read of an ordinary session carries the replies waiting in its queue:
 each one's id, its words scrubbed like transcript text and cut to 600
 characters (a photo is counted, never sent), its send time and whether it is
@@ -420,9 +609,12 @@ using the session and row IDs. The same JPEG count and size limits apply.
 The host never opens local files or fetches URLs for this request. Read also
 lets it open a session's change (`workspace/session/changes`): the desk reads
 Git in that session's checkout, as Review does, and sends each file's project
-path, counts and lines, scrubbed and cut to the limits of a turn's change. A
+path, counts and lines, marked and cut as a turn's change is. In both, a
 file that holds credentials (`.env`, a key, a token file) sends its path and
-counts only, and a hunk with a secret in it is left out.
+counts only, and a hunk with a secret in it is left out; such a file carries
+`hidden` too. A request to change files is shown line by line in the same way.
+One of a file that holds credentials, with a hidden part, or with more lines
+than are read for a device is allowed at the desk only.
 Answer permits
 a reply to a pending question through `workspace/question/answer`. The
 phone sends the session id, a card digest, selected indices and any requested
@@ -439,7 +631,12 @@ Permissions control that asks no confirmation and is not on Plan, including
 one already at its most careful value or frozen by another control, which
 lists its current value as its only choice: each control's id, the agent's
 scrubbed label and choice descriptions, the current value and the pickable
-values, and whether the current one is risky; no path or account. New sessions may choose a model and effort from the default
+values, and whether the current one is risky; no path or account. With Run it
+can also change such a session's model or effort (`workspace/session/model`:
+the session id, a listed model's id, one of four effort steps). Where that can
+be done, a thread read carries the model the session runs on, its effort, and
+the models its agent offers it, in the same fields as below and at most 32 KB
+of them. A paired browser is sent the same. New sessions may choose a model and effort from the default
 runtime's own catalogue; the phone receives its model names, descriptions,
 effort choices and fast-tier capability, never a hard-coded model list. It
 also receives up to eight agents a session can start on, default first. Each
@@ -452,12 +649,21 @@ the agent's accounts is refused with the name that account is signed in under. O
 the phone's sign-in list says "account 2" instead, and a paired browser is sent
 neither name. A snapshot never starts an agent
 for this. An agent other than the default shows the models the desk already
-holds, or none if the read is slow or fails. A start may name one of those
-agents; its model and effort are checked against that agent's own catalogue. A phone can also do six more things with what it is shown
+holds, or none if the read is slow or fails. When a person with Run picks an
+agent, the device asks about that one (`workspace/agent/models`, with the
+agent's id and at most a project's name). The desk then starts the agent, as
+its own window does, unless it waits for a sign-in, and sends the same row with
+what a start there begins with: model, effort and permission controls, or a
+sentence saying why it cannot start. An agent may open a draft of its own
+to say this; no message is sent, and no session is listed. A start may name one of those
+agents; its model, effort and permissions are checked against that agent's own
+catalogue and controls. A phone can also do six more things with what it is shown
 (`docs/phone-actions.md`). With Run it sends words to add to a running turn or
 to the Lead's worker, each with a key it made; the desk keeps, for 48 hours in
 `phone-acts.json` in its state directory, each such key with the device id
-that sent it, what it was for and its short answer, and never the words. With
+that sent it, what it was for and its short answer, and never the words. A
+phone or browser that lost Run and asks again with its key is still sent that
+short answer while it has Read. With
 Read it is sent a session's background tasks (each one's id, label, kind,
 state, command line, times and a one-line summary, never its output) and a
 review's findings (each one's title, text of at most 1,200 characters,
@@ -698,7 +904,7 @@ own agent connections. Lead's journal, plan decisions, allowances and worker
 observations stay in the desk's state folder, as does its work ledger,
 `lead/work.json`: work titles, project display names, chat, Team and pull
 request references, host-written stage facts (including whether the person or the Lead stopped a chat, with the turn it stopped, recorded as the stop is sent and kept at most a minute), and the Lead's own notes, at most
-256 items and closed items for 30 days. It also holds the reminders the Lead set: each one's text (at most 200 characters), whom it is for, the item it belongs to, its due time and whether it is set, fired or cancelled, and for a fired one whether the Lead's message about it was written (`delivery`: said or missed, with `deliveredAt`), plus the key of its last wake and whether it was retried (`wakeKey`, `retried`, kept in the file and never sent); at most 20 are set at once, and an ended one is kept for 7 days. Reminders ride the same Lead request block and the same phone board, scrubbed, and nothing else. A ledger file that cannot be parsed is renamed beside it as `work.json.corrupt-<time>`, never sent anywhere. Up to 3 KB of the open items rides each
+256 items and closed items for 30 days. It also holds the reminders the Lead set: each one's text (at most 200 characters), whom it is for, the item it belongs to, its due time and whether it is set, fired or cancelled, and for a fired one whether the Lead's message about it was written (`delivery`: said or missed, with `deliveredAt`), plus the key of its last wake and whether it was retried (`wakeKey`, `retried`, kept in the file and never sent); at most 20 are set at once, and an ended one is kept for 7 days. Reminders ride the same Lead request block and the same phone board, scrubbed, and nothing else. A damaged ledger file is renamed beside it as `work.json.damaged-<date>`, never sent anywhere. Up to 3 KB of the open items rides each
 Lead model request; a paired phone reads the same board, scrubbed.
 Presence is kept in `lead/presence.json` in the same folder: for each window or paired phone an opaque device id, its short label, when it last looked and which digest it dismissed; the spans of the last few digests dismissed on any device, each with the journal revision and spend where its digest was built (no device name), the revision and spend where each pending digest ends, and which brief was dismissed; the clock and answer receipts (option label, device label, time) for asks that set one; the morning brief setting; and the day's observer spend. Nothing in it leaves the desk except the digest itself, which a paired phone reads and the optional summary call sends to the provider the Lead already uses: the digest's item titles, facts and counts (at most eight items), under the Lead's key, nothing else from the thread. Those titles now also come from the desk itself and from what the person or the Lead kept and set: the titles of desk Teams and chats that came to need the person or finished, the text of notes kept in memory, the text of the person's reminders that fired, and the names of settings applied, each clipped to the digest's title length. The morning brief's push still carries counts only (needs you, reminders, done, stopped), never a title, a note or a reminder's text, and a brief with nothing those counts cover pushes nothing. A host of another version reads the record leniently: unknown digest fields are left out and only a digest it cannot read is dropped; a host older than this change does not know the new digest fields and sets the file aside, starting presence empty (seen marks, asks' clocks and the brief setting), which loses no work or thread. Phones read the digest through the same view and ignore fields they do not know. The morning brief rides the phone link's `notices` topic as a title and body capped at 80 and 240 characters. Stop ends the active request and
 owned work without deleting files; disabling the startup opt-in leaves the
@@ -747,7 +953,7 @@ the phone scrub first (titles cut to 160 characters, bodies to 300, and paths on
 this machine, addresses and key-shaped strings replaced), on the window as on the phone; ids,
 kinds, times, counts and project display names go as they are.
 
-The Lead's memory is kept in the same folder. `lead/memory-store.json` holds the notes (each at most 400 characters, at most 400 in all), the proposals waiting for the person (at most 24), a normalised copy of the proposals the person declined (at most 200, each with the place in the conversation where it was declined, so the same one is not offered again until the person says it again), the Lead's last 40 proposals with what became of each (waiting, kept, kept in the person's words, declined or forgotten, the entry it became, the date, up to 8 dated events such as proposed or asked again, and its words, which Forget and Forget all take out), the date of the last Forget all, the last 40 versions for Undo, whether the Lead may keep its notes without asking, and the day's tidy spend. `lead/memory-conversation.jsonl` is the search copy of the Lead's conversation: the person's messages and the Lead's replies, each cut to 4,000 characters and dated when the desk first saw it, the latest 4,000 kept, and the ids of passages Forget took out (no text). Both are written with owner-only permissions. A store that cannot be read is renamed `memory-store.unreadable-<time>.json` beside it and never sent anywhere. `lead/memory.json`, where earlier versions kept the Lead's memory lines, stays in place and is read once to carry its lines across. Core, at most 6 KB, rides the Lead's model requests in its standing instructions; search results, at most 2 KB, ride the request that asked for them. Search runs on the desk. Once a day the tidy sends the observer model the Lead's own notes (at most 80, each quoted with its id, kind and date) under the Lead's key, and nothing else: the person's notes never leave the desk for it, and a tidy that would cost more than what is left of its daily cap is not sent. Forget removes a note from the store and from every saved version of it, including the notes a tidy merged into it, and drops the passages of the search copy that quote it (its words, however spaced, cased or styled, or nearly the same words); a passage that says it in other words stays searchable. Forget all removes every note, proposal and version and empties the search copy. Neither touches the Lead's journal, `lead/<thread>.ndjson` and its sealed segments, which are kept: its `memory-core` records hold each Core the Lead was given and its `memory-epoch` records the Core an epoch began with, note text included, its checkpoints carry the same, and the conversation a note came from stays in its message records. A paired phone reads the inbox and the counts (read tier) and can keep or decline a proposal and forget one note (answer tier); it cannot propose, search, add, edit, move, undo, forget all or change automatic keeping. Memory never goes into a worker's prompt.
+The Lead's memory is kept in the same folder. `lead/memory-store.json` holds the notes (each at most 400 characters, at most 400 in all), the proposals waiting for the person (at most 24), a normalised copy of the proposals the person declined (at most 200, each with the place in the conversation where it was declined, so the same one is not offered again until the person says it again), the Lead's last 40 proposals with what became of each (waiting, kept, kept in the person's words, declined or forgotten, the entry it became, the date, up to 8 dated events such as proposed or asked again, and its words, which Forget and Forget all take out), the date of the last Forget all, the last 40 versions for Undo, whether the Lead may keep its notes without asking, and the day's tidy spend. `lead/memory-conversation.jsonl` is the search copy of the Lead's conversation: the person's messages and the Lead's replies, each cut to 4,000 characters and dated when the desk first saw it, the latest 4,000 kept, and the ids of passages Forget took out (no text). Both are written with owner-only permissions. A damaged store is renamed `memory-store.json.damaged-<date>` beside it and never sent anywhere. `lead/memory.json`, where earlier versions kept the Lead's memory lines, stays in place and is read once to carry its lines across. Core, at most 6 KB, rides the Lead's model requests in its standing instructions; search results, at most 2 KB, ride the request that asked for them. Search runs on the desk. Once a day the tidy sends the observer model the Lead's own notes (at most 80, each quoted with its id, kind and date) under the Lead's key, and nothing else: the person's notes never leave the desk for it, and a tidy that would cost more than what is left of its daily cap is not sent. Forget removes a note from the store and from every saved version of it, including the notes a tidy merged into it, and drops the passages of the search copy that quote it (its words, however spaced, cased or styled, or nearly the same words); a passage that says it in other words stays searchable. Forget all removes every note, proposal and version and empties the search copy. Neither touches the Lead's journal, `lead/<thread>.ndjson` and its sealed segments, which are kept: its `memory-core` records hold each Core the Lead was given and its `memory-epoch` records the Core an epoch began with, note text included, its checkpoints carry the same, and the conversation a note came from stays in its message records. A paired phone reads the inbox and the counts (read tier) and can keep or decline a proposal and forget one note (answer tier); it cannot propose, search, add, edit, move, undo, forget all or change automatic keeping. Memory never goes into a worker's prompt.
 
 ### An armed trigger polls the same forge, on its own schedule
 
@@ -1163,6 +1369,24 @@ deletion (`deleteSession`). The answer is kept only in the caller's
 transcript; the audit log records which agent was asked, how the ask ended
 and its sizes in bytes, never the words.
 
+**Naming a chat.** After the first answer in a chat of yours that has no name,
+the desk asks that chat's own agent once for a few words to call it by, and a
+second time after a later answer if the first gave none. The question holds
+the start and the end of your first message and the start of the answer,
+which that agent has seen already, and goes over the agent's own sign-in to
+its own vendor and to nobody else. It goes out only by the very account the chat
+itself uses. A chat that may be running on something else, such as an API key, a
+key helper, a token or another vendor's address set in the environment, in the
+agent's or the project's settings or at the desk, is not asked about, and
+neither is one where the desk cannot tell, or where somebody else signed in to
+the agent after its answer. The question runs apart from your
+chats: no tools, an empty folder of its own, and nothing kept in the agent's
+history. A chat that changed agents is not asked about again, and an agent with
+less than 5% of a limit left is not asked. The name, how often the
+agent was asked and the tokens it used are kept in `chat-names.json` in the
+state folder. Only agents that can be held to this are asked. **Name chats
+automatically** in Settings › General turns it off.
+
 **Retention:** the vendor's, under the vendor's policy. Not ours to state.
 
 ---
@@ -1183,9 +1407,10 @@ below, and the service cannot read it.
 
 The desk key, session and cached account data are sealed on this computer: by the
 system keystore for the desktop, and for a background host by a key made from the
-passphrase its person types at `harnessdesk-host start --unlock`. That key and the
-passphrase stay in the host's memory and are sent nowhere; `host-key.json` in the
-host's data directory holds a salt and a check value. A background host started
+passphrase its person types at `harnessdesk-host start --unlock`. The command
+passes it directly to the host over their private local channel. The host derives
+the key in memory. Its data directory holds only a salt and a check value for
+the passphrase in `host-key.json`. A background host started
 without the passphrase makes no account request at all. `harnessdesk-host account …`
 asks for the same operations as Settings › Account and adds none.
 
@@ -1314,13 +1539,25 @@ key, session and cached account details are encrypted using the desktop's
 existing OS keystore cipher. Ordinary preferences retain the desk name and
 phone-access choice. The app cannot sign in when encrypted storage is
 unavailable. Each service origin uses a separate sealed file, excluded from app backups. An unreadable identity is kept and reported; a new sign-in
-cannot silently overwrite it. Beside it, `account-<origin hash>.desk.json`
+cannot silently overwrite it. When the file does not open, the desk asks the
+keystore to seal one fixed, harmless word and open it again. The word is written
+nowhere and nothing leaves this computer. If the keystore can, only the old
+file is lost to it (its key was made anew), and Settings › Account offers to set
+the file aside and sign in again; nothing is set aside before the person presses.
+If it cannot, the file is reported as closed for now. A keystore slow to refuse
+is asked for the word only after the person presses. Beside it, `account-<origin hash>.desk.json`
 (mode 0600, not encrypted, excluded from app backups) holds only the id of this
 computer's record on the account and a random secret made for it, so a desk
 that can no longer open its sealed file can still ask the account to reuse that
 record when it signs in again; the secret alone signs nothing in, and the file
 holds no key, token or account detail. Interrupted approvals are cleaned up on
 Cancel or startup using the desk key, best effort.
+If the record file cannot be read, a new sign-in or account deletion reports
+the file, says what to do and leaves it in place. A damaged one is put aside
+beside it under a `.damaged-` name and sign-in goes on, as a new computer;
+account deletion stays refused until the person has signed out and in again. An
+existing signed-in session remains usable. No message or log line about a file
+here quotes what the file held.
 
 **Retention:** the cloud keeps the account's desk registration and phone-link
 revocation records, and the relay keeps the two connection times above for each

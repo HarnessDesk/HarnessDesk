@@ -236,9 +236,13 @@ describe('MessageQueue', () => {
   })
 
   it('drops one message, and throws the whole queue away', () => {
-    mount(waiting('first', 'second'))
+    const queue = waiting('first', 'second')
+    mount({ ...queue, messages: queue.messages.map((message, at) => at === 1 ? { ...message, rev: 3 } : message) })
     click(button('Remove', 1))
-    expect(calls.unqueue).toHaveBeenCalledWith('q1', KEY)
+    // With the revision it shows, so that a message changed meanwhile is not the one removed.
+    expect(calls.unqueue).toHaveBeenCalledWith('q1', KEY, 3)
+    click(button('Remove', 0))
+    expect(calls.unqueue).toHaveBeenLastCalledWith('q0', KEY, 0)
     click(button('Discard all'))
     expect(calls.clearQueue).toHaveBeenCalledWith(KEY)
   })
@@ -501,7 +505,7 @@ describe('MessageQueue', () => {
     expect(container.textContent).toContain('You have hit your usage limit.')
     expect(container.textContent).toContain('1 message waiting')
     click(button('Send now'))
-    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY)
+    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY, 0)
   })
 
   /** Every waiting row can go now; its hover says what that does to the running turn. */
@@ -512,7 +516,7 @@ describe('MessageQueue', () => {
     // Mid-turn, on an agent that cannot take a message into a running turn.
     expect(sends[1]!.title).toBe('Stop the running turn and send this message')
     click(sends[1]!)
-    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q1', KEY)
+    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q1', KEY, 0)
 
     mount(waiting('one'), KEY, { sessions: new Map([[KEY, { ...session('s1'), status: { type: 'idle' } }]]) })
     expect(button('Send now').title).toBe('Send this message now')
@@ -733,6 +737,30 @@ describe('a message timed to send later', () => {
     expect(plain(rows()[1]?.textContent)).toContain('Sends at 11:40 PM')
   })
 
+  it('beside a held reply, does not read as held when it goes by itself', () => {
+    const reason = 'The agent would not take it.'
+    mount({ status: 'paused', reason, byReplies: true, messages: [
+      timed('later', new Date(2026, 11, 15, 23, 40).getTime()),
+      { id: 'q1', input: [{ type: 'text', text: 'and this' }], queuedAt: 0, state: 'queued', held: reason },
+    ] })
+    expect(container.textContent).toContain(`${reason} 2 messages waiting.`)
+    expect(plain(rows()[0]?.textContent)).toContain('Sends at 11:40 PM')
+    expect(rows()[0]?.textContent).not.toContain('held')
+    expect(rows()[1]?.textContent).toContain('held')
+  })
+
+  it('held for the person, says so beside its time, with the reason', () => {
+    const reason = 'The agent would not take it.'
+    mount({ status: 'waiting', reason: null, messages: [
+      { ...timed('later', new Date(2026, 11, 15, 23, 40).getTime()), held: reason },
+      { ...timed('let go', new Date(2026, 11, 15, 23, 50).getTime(), 'q1'), held: null },
+    ] })
+    expect(container.textContent).toContain(`${reason} 2 messages waiting.`)
+    expect(plain(rows()[0]?.textContent)).toContain('held · Sends at 11:40 PM')
+    expect(rows()[0]?.querySelector(`[title="${reason}"]`)).not.toBeNull()
+    expect(rows()[1]?.textContent).not.toContain('held')
+  })
+
   it('reads the clock again each minute, so a row does not go stale at its time', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: NOW })
     mount({ status: 'waiting', reason: null, messages: [timed('later', NOW + 2 * 60_000)] })
@@ -746,9 +774,9 @@ describe('a message timed to send later', () => {
   it('can be sent now, edited and removed like any waiting message', () => {
     mount({ status: 'waiting', reason: null, messages: [timed('later', NOW + 60 * 60_000)] })
     click(button('Send now'))
-    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY)
+    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY, 0)
     click(button('Remove'))
-    expect(calls.unqueue).toHaveBeenCalledWith('q0', KEY)
+    expect(calls.unqueue).toHaveBeenCalledWith('q0', KEY, 0)
     expect(button('Edit').disabled).toBe(false)
   })
 })

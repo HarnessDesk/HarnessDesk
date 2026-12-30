@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { FRAME } from '../../packages/ui/src/design/frame'
 
+import { expectCutName } from './cut-name'
 import { openAccountUsage } from './left-column-actions'
 
 for (const theme of ['light', 'dark'] as const) {
@@ -38,7 +39,7 @@ for (const theme of ['light', 'dark'] as const) {
   })
 }
 
-// A name that starts like another in its project shows its end instead: project-entry.spec.ts holds that.
+// A name that starts like another in its project keeps the part that differs too: project-entry.spec.ts holds that.
 test('sidebar conversation names stay regular and read from their first word', async ({ page }) => {
   await page.goto('/preview.html')
   await page.locator('[data-frame-id="sidebar-column"]').getByRole('button', { name: 'Show more', exact: true }).first().click()
@@ -49,7 +50,9 @@ test('sidebar conversation names stay regular and read from their first word', a
   await expect(title).toBeVisible()
   await expect(title.locator('bdi')).toHaveCount(0)
 
-  const style = await title.locator('[data-slot="sidebar-menu-label-content"]').evaluate((clippingBox) => {
+  await expectCutName(title)
+  await expect(title.locator('[data-slot="name-truncate"]')).toHaveAttribute('data-cut', /^Pin the [^…]*…$/)
+  const style = await title.locator('[data-slot="name-truncate"]').evaluate((clippingBox) => {
     const bounds = clippingBox.getBoundingClientRect()
     const range = document.createRange()
     range.selectNodeContents(clippingBox)
@@ -57,16 +60,12 @@ test('sidebar conversation names stay regular and read from their first word', a
     return {
       weight: computed.fontWeight,
       mask: computed.maskImage,
-      overflow: computed.textOverflow,
       keepsStart: Math.abs(range.getBoundingClientRect().left - bounds.left) <= 1,
-      clippedEnd: clippingBox.scrollWidth > clippingBox.clientWidth,
     }
   })
   expect(style.weight).toBe('400')
   expect(style.keepsStart).toBe(true)
-  expect(style.clippedEnd).toBe(true)
   expect(style.mask).not.toContain('linear-gradient')
-  expect(style.overflow).toBe('ellipsis')
 })
 
 test('sidebar destinations use the frame label scale and retain the approved wordmark', async ({ page }) => {

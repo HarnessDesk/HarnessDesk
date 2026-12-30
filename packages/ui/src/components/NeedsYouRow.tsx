@@ -1,6 +1,7 @@
-import { ActionError, ApprovalCode, ApprovalMeta, Button, Chip, ListRow, Text } from '../design'
+import { ActionError, ApprovalCode, ApprovalMeta, Button, Chip, ListRow, Text, useAnswerPress } from '../design'
 import type { ApprovalDetail, NeedsYouAnswers } from '../lib/needs-you'
 import { folderName } from '../lib/projects'
+import { OUTSIDE } from '../lib/request-reach'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import type { NeedsYouItem } from '../lib/team-overview'
 import { StepAnswer } from './StepAnswer'
@@ -15,9 +16,9 @@ const words = (value: string): string => {
 /** How many of a long list a row names before it says how many more. */
 const LISTED = 6
 
-const FolderMeta = ({ path }: { path: string }) => {
+const FolderMeta = ({ path, name, outside }: { path: string; name: string | undefined; outside: boolean }) => {
   const clean = sanitizeText(path)
-  return <ApprovalMeta label="in" kind="folder" title={clean}>{folderName(clean)}</ApprovalMeta>
+  return <ApprovalMeta label={outside ? `${OUTSIDE.toLowerCase()}, in` : 'in'} kind="folder" title={clean}>{name ? sanitizeText(name) : folderName(clean)}</ApprovalMeta>
 }
 
 const Detail = ({ detail }: { detail: ApprovalDetail }) => (
@@ -30,13 +31,17 @@ const Detail = ({ detail }: { detail: ApprovalDetail }) => (
         <ApprovalCode>{sanitizeText(detail.inputTo.command)}</ApprovalCode>
       </div>
     )}
-    {detail.folder && <FolderMeta path={detail.folder} />}
-    {detail.lists?.map((list) => (
-      <Text key={list.label} role="meta" as="div" className="[overflow-wrap:anywhere]" title={sanitizeText(list.items.join('\n'))}>
-        <Text role="meta" ink="secondary">{list.label}</Text>{' '}
-        {sanitizeText(list.items.slice(0, LISTED).join(', '))}{list.items.length > LISTED ? `, and ${list.items.length - LISTED} more` : ''}
-      </Text>
-    ))}
+    {detail.folder && <FolderMeta path={detail.folder} name={detail.folderCalled} outside={detail.folderOutside === true} />}
+    {detail.lists?.map((list) => {
+      // A long change is counted; a folder or a host is what is being allowed, and each is named.
+      const named = list.label === 'Files' ? LISTED : list.items.length
+      return (
+        <Text key={list.label} role="meta" as="div" className="[overflow-wrap:anywhere]" title={sanitizeText(list.items.join('\n'))}>
+          <Text role="meta" ink="secondary">{list.label}</Text>{' '}
+          {sanitizeText(list.items.slice(0, named).join(', '))}{list.items.length > named ? `, and ${list.items.length - named} more` : ''}
+        </Text>
+      )
+    })}
   </>
 )
 
@@ -64,16 +69,17 @@ export const NeedsYouRow = ({ item, name, answers, onOpenSeat }: {
     ? answers.approvalRefusals(request.key, request.approval)
     : []
   const seat = item.seat
+  const press = useAnswerPress(request ? JSON.stringify([request.key, item.approval]) : undefined)
   const controls = step && answers
     ? <StepAnswer door={step} onAnswer={answers.answerStep} onPickAttempt={answers.pickAttempt} onSendBack={answers.sendBack} />
     : request && answers && item.approval !== undefined
       ? (
-        <div data-slot="request-answer" className="flex min-w-0 flex-col gap-2">
+        <div data-slot="request-answer" ref={press.ref} {...press.guard} className="flex min-w-0 flex-col gap-2">
           <Detail detail={request.detail} />
           <div role="group" aria-label="Your answer" className="flex flex-wrap items-center gap-2">
             {request.choices.map((choice) => (
               <Button
-                key={choice.id} variant={choice.primary ? 'default' : 'outline'}
+                key={choice.id} data-answer="" variant={choice.primary ? 'default' : 'outline'}
                 disabled={refusals.some((refusal) => refusal.choiceId === choice.id)}
                 {...(choice.title ? { title: sanitizeText(choice.title) } : {})}
                 onClick={() => { void answers.respond(request.key, request.approval, choice.decision, choice.id) }}

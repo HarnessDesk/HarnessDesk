@@ -510,6 +510,8 @@ on the floor — no dialog, no file, no word.
 
 **Keys, while the pane is the one you are in:** ⌘T, ⌘⇧T, ⌘W, ⌘L, ⌘F, ⌘R
 (⌘⇧R without caches), ⌘+, ⌘−, ⌘0, ⌘[ and ⌘], ⌘1–9.
+On Windows and Linux the three zoom keys are Ctrl with +, − and 0, inside the
+page too; on macOS Control with them is the page's.
 
 These are **application** preferences, stored beside `listPrefs` in `app/state`,
 not layout state: which pages are open belongs to a workspace, but whether this
@@ -768,7 +770,8 @@ Like the other questions, the card stays up when the agent's client gives up
 on a call: the agent calls again to keep waiting, and an answer given in
 between is used by its next call. Other browser access waits while a sign-in
 is asked or under way. With no matching account, use `browser_handoff` or add
-one in Settings.
+one in Settings. If the keychain is open but no longer has the key an account was
+saved with, the agent is told that it can no longer be read: remove it and add it again.
 
 Only the built-in browser can use these accounts, on HTTPS or a local web
 site. Sign-in is refused while the conversation has developer access on that

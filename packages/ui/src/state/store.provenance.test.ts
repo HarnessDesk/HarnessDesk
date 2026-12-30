@@ -83,12 +83,17 @@ it('disconnect clears health and rejects stale response application; reconnect r
     if (method === 'provenance/status') return [health({ revision: 1 })]
     if (method === 'assistants/state') return { assistants: [], asking: [], page: null, everyone: false }
     if (method === 'carryOn/list') return { incidents: [] }
-    if (method === 'consent/pending/read') return []
+    if (method === 'app/unsent/get' || method === 'consent/pending/read' || method === 'session/archivedRunning' || method === 'session/worktreesAside') return []
     throw new Error(`Unexpected reconnect request: ${method}`)
   })
   const before = request.mock.calls.length; handlers().onStatus('open'); handlers().onStatus('open'); await Promise.resolve()
   const reconnected = request.mock.calls.slice(before)
   expect(reconnected).toEqual([
+    // Words written and not sent, which another window may have changed meanwhile.
+    ['app/unsent/get', {}],
+    // What still runs for archived conversations: only the inbox shows it.
+    ['session/archivedRunning', {}],
+    ['session/worktreesAside', {}],
     ['host/hello', { clientVersion: '0.1.0' }],
     ['app/features/read', {}],
     ['app/state/get', {}],

@@ -195,8 +195,9 @@ export interface AccountStatus {
   readonly unasked?: boolean
   /**
    * True when `accounts` is the last answer, because what says who is signed
-   * in could not be read just now. It is right to show, and no proof that the
-   * same account is still signed in.
+   * in could not be read just now, or has not been read since the agent last
+   * started. It is right to show, and no proof that the same account is still
+   * signed in.
    */
   readonly lastKnown?: boolean
 }
@@ -872,6 +873,8 @@ export type ArchiveFilter = 'exclude' | 'only'
  */
 export interface SessionDeletion {
   readonly warning?: string
+  /** The desk's sentence about what went with its worktree besides the files Git has. */
+  readonly went?: string
   readonly disposition: 'trash' | 'removed'
   /** How many files or folders moved, when the runtime counted them. */
   readonly removed?: number
@@ -1157,6 +1160,8 @@ export type InstallationCheck =
 export interface CatalogRefresh {
   readonly refreshed: boolean
   readonly reason?: string
+  /** Only work that outlasted its turn stood in the way. A person may have it done all the same (`anyway`), which ends that work. */
+  readonly anyway?: true
 }
 
 /** What telling a runtime its secret changed actually achieved. */
@@ -1173,6 +1178,8 @@ export interface RuntimeObservations {
     readonly signInFlows?: readonly AuthMethod['flow'][]
   }
   readonly info?: Pick<RuntimeInfo, 'version' | 'capabilities'>
+  /** The agent's last answer about a sign-in was a refusal; see `AgentRuntime.awaitsSignIn`. */
+  readonly signInRefused?: boolean
   /**
    * The version of the agent process the host last launched. Read before the
    * agent has started again, so a page that depends on how this build behaves
@@ -1273,6 +1280,13 @@ export interface AgentRuntime {
   /** A folder-specific explanation when desk tools are withheld, when the runtime can distinguish causes. */
   pluginToolsProblemAt?(cwd: string): Promise<string | null>
 
+  /**
+   * A conversation's options, read while no handle of it is open, with the risk of a permission choice marked where the
+   * agent left it out and the adapter knows it: what `AgentSession.markedOptions` says of an open one. For the desk's own
+   * decisions about a conversation it only read. Absent: the options say it all.
+   */
+  markOptions?(options: readonly ConfigOption[]): readonly ConfigOption[]
+
   /** Bring the runtime up. Safe to call more than once. */
   start(): Promise<void>
   /** Stop an idle helper process while preserving the runtime's learned state. */
@@ -1306,7 +1320,19 @@ export interface AgentRuntime {
    * re-read that never occurred: the same cached list came back, the skill
    * stayed unread, and nothing on screen said why.
    */
-  refreshCatalog?(): Promise<CatalogRefresh>
+  refreshCatalog?(request?: {
+    /** Nobody asked for this one: what is still good may be kept rather than asked for anew. */
+    readonly background?: boolean
+    /** The person was told what still runs in the background and has it done all the same. Never a turn, never without that answer. */
+    readonly anyway?: boolean
+  }): Promise<CatalogRefresh>
+  /** A person asked again what is on offer: what was kept about new conversations is not used at the next start. */
+  forgetNewSessionDefaults?(): void
+  /**
+   * The agent's last answer was that it needs a sign-in. Until the person signs in, asks again or sends it something,
+   * the host neither starts it nor asks it anything: some agents open their sign-in page each time.
+   */
+  awaitsSignIn?(): boolean
   /**
    * Definitions this agent read and refused, with its reason for each.
    *
@@ -1320,7 +1346,7 @@ export interface AgentRuntime {
   /**
    * Looks for a different build of the agent than the one running — the
    * user upgraded it while HarnessDesk was open — and, when no turn is in
-   * flight, restarts onto it. Optional. The host calls it on the same
+   * flight and nothing outlasts one, restarts onto it. Optional. The host calls it on the same
    * schedule as `refreshCatalog`, before it.
    */
   checkInstallation?(): Promise<InstallationCheck>
@@ -1349,10 +1375,13 @@ export interface AgentRuntime {
    * and then sending a turn used to fail with the agent still saying it has
    * none. Implement this to get the value in: restart, and say what happened.
    *
-   * `busy` when a turn is in flight — work is never killed for this; the host
-   * tells the user the key applies once that finishes.
+   * `busy` when a turn is in flight, or something outlasts one — work is never
+   * killed for this; the host tells the user when the key applies, and the
+   * runtime takes it up by itself once nothing is at work.
    */
   reloadSecrets?(): Promise<SecretReload>
+  /** After `busy`: what the changed secret waits for, and that `then` happens after it, as one sentence. Null when nothing does. */
+  secretWaitsFor?(then: string): string | null
   health(): RuntimeHealth
   /** Fires whenever `health()` would return something new. */
   onHealthChange(listener: (health: RuntimeHealth) => void): Unsubscribe
@@ -1417,11 +1446,13 @@ export interface AgentRuntime {
    * `fresh` reads from new-session defaults without inheriting or changing a
    * retained composer draft. Stateful adapters use a separate silent probe;
    * stateless adapters already satisfy this and may ignore the request.
+   * `starting` reads for a conversation somebody is starting now, so an agent
+   * that waits for a sign-in is asked again (`awaitsSignIn`).
    */
   defaultSessionOptions?(
     cwd?: string,
     values?: Readonly<Record<string, OptionValue>>,
-    request?: { readonly fresh: boolean },
+    request?: { readonly fresh?: boolean; readonly starting?: boolean },
   ): Promise<readonly ConfigOption[]>
   getAccount(): Promise<AccountStatus>
   /** A passive read may reuse a recent account observation when refreshing the live source is costly. */
@@ -1521,10 +1552,24 @@ export interface AgentRuntime {
    * when it needs one. Rejects with a `ManagerError`.
    */
   openManager?(options: ManagerSessionOptions): Promise<ManagerSession>
+  /**
+   * Whether what is said in a manager session goes out by the very account this open conversation uses. A manager
+   * session runs on the agent's own sign-in and nothing else, while a conversation may be running on a key, a helper or
+   * a token that takes its place. True only when nothing the person or the project configured could put the two on
+   * different accounts; false whenever that is not certain. Absent: nobody can say.
+   */
+  managerSharesAccount?(conversation: { readonly id: SessionId; readonly cwd: string | null }): Promise<boolean>
 
   createSession(options: SessionOptions): Promise<AgentSession>
   /** Bring an existing session back into memory so it can take turns again. */
   resumeSession(id: SessionId, options?: Partial<SessionOptions>): Promise<AgentSession>
+  /**
+   * What this conversation's agent was told to allow from then on has ended: the next open has to be a new session of
+   * it, or be refused, and never one the agent still holds from before. An open that has to wait for that says so
+   * (`endingEarlier` in the status). For an agent whose close does not end a session at once; one whose close does needs
+   * none of this.
+   */
+  openAfresh?(id: SessionId): void
   /** Exact per-session owner generation for an attempt. Must not be reused after the owning generation dies. */
   resumeOwner?(id: SessionId): object
   /** Start an attempt under that same owner only after the host has installed its coordinator. */
@@ -1556,6 +1601,12 @@ export interface AgentSession {
   readonly id: SessionId
   readonly runtime: RuntimeId
   settings(): SessionSettings
+  /**
+   * True only when `caller` is what the process answering was itself handed, and its model has asked
+   * for no tool since that program started, so nothing the model did can have run the caller's command.
+   * A caller left from an earlier process is false, and so is an agent that cannot say.
+   */
+  beforeFirstTool?(caller: string): Promise<boolean>
   /** Reserve history identities retained by the host but possibly omitted by a replay. */
   reserveTurnIds?(ids: readonly TurnId[]): void
   /**
@@ -1616,8 +1667,18 @@ export interface AgentSession {
    */
   steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean; readonly joinOnly?: boolean }): Promise<void>
   interrupt(): Promise<void>
+  /**
+   * What goes on in the agent for this conversation though none of its turns runs, each by the name a person knows it
+   * by: background tasks and sub-agents. Empty, or left out, when nothing is known to.
+   *
+   * It runs in the agent's process and ends with it, so the host does not let this handle go while there is any, and
+   * an adapter does not restart its agent of its own accord. It is that process's own word: once the process is gone,
+   * so is all of this.
+   */
+  outlasting?(): readonly string[]
 
-  respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void>
+  /** `person`: the person answered it, and not the desk by itself for a rule or a limit. */
+  respondToApproval(id: ApprovalId, decision: ApprovalDecision, by?: { readonly person?: boolean }): Promise<void>
 
   /** Sets or clears the session's standing objective. */
   setGoal?(objective: string | null): Promise<void>

@@ -1,7 +1,7 @@
 import type { HarnessContext, HarnessPlugin, NetworkEntry } from '@harnessdesk/cordis-host'
 import { MAX_BROWSER_PAGE_DIMENSION } from '@harnessdesk/protocol'
 import { registerPictures, savePictures } from './pictures.js'
-import { aimNote, browserActions, shot, shotMode } from './browser-actions.js'
+import { aimNote, browserActions, screenshotUnavailable, shot, shotMode } from './browser-actions.js'
 
 /**
  * A browser the agent can drive, as tools every agent can call.
@@ -107,7 +107,7 @@ export const browserPlugin: HarnessPlugin = {
         },
       })
 
-      const { register, look, wait, evaluate, screenshotFields } = browserActions(ctx)
+      const { register, look, afterAction, wait, evaluate, screenshotFields } = browserActions(ctx)
 
       ctx.tools.register({
         name: 'browser_open',
@@ -137,7 +137,7 @@ export const browserPlugin: HarnessPlugin = {
               },
             ]
           }
-          return look('Opened', mode)
+          return afterAction('Opened', mode)
         },
       })
 
@@ -148,7 +148,7 @@ export const browserPlugin: HarnessPlugin = {
           'Screenshot the browser as it is right now — the viewport, the whole scrollable page, or one element.',
         inputSchema: { type: 'object', properties: screenshotFields },
         execute: async (args: { fullPage?: boolean; ref?: string; shot?: 'full' | 'small' | 'none'; saveAs?: string }, scope) =>
-          savePictures(ctx, scope, args.saveAs, await look('', shotMode(args.shot), args)),
+          savePictures(ctx, scope, args.saveAs, await look(shotMode(args.shot), args)),
       })
 
       ctx.tools.register({
@@ -205,7 +205,7 @@ export const browserPlugin: HarnessPlugin = {
         execute: async (args: { ref: string; value: string | boolean; shot?: string }) => {
           const mode = shotMode(args.shot)
           const result = await ctx.browser.fill(String(args.ref), args.value)
-          return look(`Filled ${args.ref} — ${JSON.stringify(result)}`, mode)
+          return afterAction(`Filled ${args.ref} — ${JSON.stringify(result)}`, mode)
         },
       })
 
@@ -254,10 +254,10 @@ export const browserPlugin: HarnessPlugin = {
             case 'forward':
             case 'reload':
               await ctx.browser.history(action)
-              return look(action === 'reload' ? 'Reloaded' : `Went ${action}`, mode)
+              return afterAction(action === 'reload' ? 'Reloaded' : `Went ${action}`, mode)
             case 'wait': {
               const reached = await wait(args)
-              return look(reached ? (args.ms !== undefined ? 'Waited' : 'Appeared') : 'Timed out waiting', mode)
+              return afterAction(reached ? (args.ms !== undefined ? 'Waited' : 'Appeared') : 'Timed out waiting', mode)
             }
             case 'emulate': {
               const viewport = await ctx.browser.emulate({
@@ -281,8 +281,9 @@ export const browserPlugin: HarnessPlugin = {
               const aim = viewport.factor ? aimNote(viewport.factor) : shot && (shot.width !== viewport.width || shot.height !== viewport.height)
                 ? ` Screenshots are ${shot.width} x ${shot.height}; aim x and y in those pixels.`
                 : fit ? ' Screenshots and clicks use the full size.' : ''
+              const missing = mode !== 'none' && !viewport.screenshot ? `\n${screenshotUnavailable}` : ''
               return [
-                { type: 'text' as const, text: `The page is now ${viewport.width} x ${viewport.height}${fit}.${aim}` },
+                { type: 'text' as const, text: `The page is now ${viewport.width} x ${viewport.height}${fit}.${aim}${missing}` },
                 ...(viewport.screenshot ? [{ type: 'image' as const, url: viewport.screenshot, mimeType: 'image/png' }] : []),
               ]
             }
@@ -307,7 +308,7 @@ export const browserPlugin: HarnessPlugin = {
               const files = Array.isArray(args['files']) ? (args['files'] as string[]).map(String) : []
               if (!args['ref'] || files.length === 0) throw new Error('upload needs a ref and at least one file path.')
               await ctx.browser.upload(String(args['ref']), files)
-              return look(`Handed ${files.length} file(s) to ${String(args['ref'])}`, mode)
+              return afterAction(`Handed ${files.length} file(s) to ${String(args['ref'])}`, mode)
             }
             default:
               throw new Error(`Unknown page action ${JSON.stringify(action)}.`)
@@ -429,7 +430,7 @@ export const browserPlugin: HarnessPlugin = {
           const mode = shotMode(args.shot)
           const { site, username, filled } = await ctx.browser.signIn(args.username)
           const note = filled.length ? `Filled ${filled.join(', ')}` : 'No matching fields found'
-          return look(`${note} on ${site} as ${username}`, mode)
+          return afterAction(`${note} on ${site} as ${username}`, mode)
         },
       })
 

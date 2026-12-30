@@ -1,21 +1,42 @@
 import { resolve, sep } from 'node:path'
 
-import { isBusy, type HostParams } from '@harnessdesk/protocol'
+import { isBusy, type HostParams, type HostResult } from '@harnessdesk/protocol'
 
 import type { EffectStarted } from '../dispatch-admission.js'
-import { confineToOpenRepository, openRepositoryRoot, repositoryRoot } from '../worktree.js'
-import { canonicalPath, pathWithin } from '../path-identity.js'
+import { inventory, WorktreeInventoryChanged } from '../git-worktree.js'
+import { assertWorktreeInPlace, confineToOpenRepository, openRepositoryRoot, repositoryRoot, worktreeRemovalBlock } from '../worktree.js'
+import { canonicalPath } from '../path-identity.js'
+import { shownAt } from '../worktree-contents.js'
+import { worktreeEntryOf } from '../worktree-entry.js'
+import { makeForStart } from '../failed-starts.js'
+import { noteMadeWorktree } from '../start-take-back.js'
 import { assertAbsolute, confineWorkspaceAction, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
+import { takeAwayLate } from './sessions.js'
 
 export const createSessionWorktree = async (ctx: HostContext, params: HostParams<'worktree/create'>, effectStarted?: EffectStarted) => {
   const root = await confineWorkspaceAction(params.root, params.expectedFolder, ctx.workspaces.confineGitRoot)
-  return ctx.worktrees.create(root, {
+  return noteMadeWorktree(ctx, root, await ctx.worktrees.create(root, {
     name: params.name,
     ...(params.base ? { base: params.base } : {}),
     ...(params.fromDefault ? { fromDefault: true } : {}),
     ...(effectStarted ? { beforeAdd: effectStarted } : {}),
-  })
+  }))
+}
+
+/**
+ * Holds `path` to the repositories opened here, as every verb below does. Without its project a worktree is in no
+ * repository: for one a chat has here, that answers where the project was instead of a refusal.
+ */
+const openOrGone = async (ctx: HostContext, path: string): Promise<string | null> => {
+  try {
+    await confineToOpenRepository(path, await ctx.workspaces.openRoots(path, 'repository'))
+    return null
+  } catch (error) {
+    const gone = ctx.sessionWorktrees.projectGone(path)
+    if (gone === null) throw error
+    return gone
+  }
 }
 
 /**
@@ -45,7 +66,8 @@ export const worktreeMethods = {
   // open roots. That rule runs git in the path it judges, and admits every
   // checkout of a repository open here. Git then runs in the path that was
   // judged, not in the wire's spelling resolved again.
-  'worktree/create': (ctx, params) => createSessionWorktree(ctx, params),
+  'worktree/create': (ctx, params) => makeForStart(ctx.state.directory, params.start, ctx.clientSignal, () => createSessionWorktree(ctx, params),
+    tree => ({ place: { cwd: tree.path, whole: true } }), tree => takeAwayLate(ctx, { worktree: tree.path })),
 
   // The verbs that change a repository, and the read their dialogs make
   // first, are held to repositories opened here (the projects the desk
@@ -60,9 +82,18 @@ export const worktreeMethods = {
     })
   },
 
-  'worktree/changes': async (ctx, params) => {
+  'worktree/changes': async (ctx, params): Promise<HostResult<'worktree/changes'>> => {
     await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
-    return ctx.worktrees.changes(params.path)
+    if (params.forRemoval) {
+      assertWorktreeInPlace(params.path)
+      const held = await inventory(params.path, { allChanges: true, allIgnored: true })
+      const removalBlocked = await worktreeRemovalBlock(params.path, canonicalPath(params.path), ctx.state.directory)
+      const { commits, commitCount, commitsUnread, submoduleCommits, stateId } = held
+      return { ...await ctx.worktrees.changes(params.path, held, { toAsk: true }), ...(commits ? { commits } : {}), ...(commitCount === undefined ? {} : { commitCount }), ...(commitsUnread === undefined ? {} : { commitsUnread }), ...(submoduleCommits ? { submoduleCommits } : {}), stateId, removalBlocked }
+    }
+    // Read first: what comes in between is then in the answer and not in the id, and the press asks again.
+    const shown = await worktreeEntryOf(params.path).then(shownAt).catch(() => null)
+    return { ...await ctx.worktrees.changes(params.path, undefined, { toAsk: true }), ...(shown ? { branch: shown.branch, stateId: shown.id, ...(shown.whole ? {} : { ignoredUnread: true as const }) } : {}) }
   },
 
   'worktree/remove': async (ctx, params) => {
@@ -72,32 +103,48 @@ export const worktreeMethods = {
     // A conversation mid-turn in the worktree would lose whatever it writes after
     // the folder goes, so the removal is held while any session in it is working.
     const assertUnused = (path: string): void => {
-      const working = ctx.registry.snapshot().some(session =>
-        (isBusy(session) || (ctx.registry.get(session.runtime, session.id)?.running.size ?? 0) > 0) &&
-        pathWithin(path, canonicalPath(session.cwd)))
-      if (working) throw new Error(`A conversation in ${params.path} is still working. Remove it once its turn ends.`)
+      // `target` is already resolved, so the path the person was shown is checked here.
+      assertWorktreeInPlace(params.path, target)
+      ctx.stillRunning.assertQuiet(path, params.path, 'Remove it')
     }
     assertUnused(target)
-    return ctx.worktrees.remove(target, { ...(params.force ? { force: true } : {}), assertUnused })
+    const removed = await ctx.worktrees.remove(target, {
+      force: params.force,
+      ...(params.partlyInGit === undefined ? {} : { partlyInGit: params.partlyInGit }),
+      assertUnused,
+      reviewedInventory: async ({ folder, entry }) => {
+        const held = await inventory(folder, { allChanges: true, entry })
+        if (params.expect === undefined) {
+          if (params.force || held.changeCount > 0 || held.ignoredCount > 0) {
+            throw new Error('Reload the window and try again.')
+          }
+        } else if (params.expect !== held.stateId) {
+          throw new WorktreeInventoryChanged('The worktree changed. Review it again before removing it.')
+        }
+        return held
+      },
+    })
+    await ctx.sessionWorktrees.removedByHand(target)
+    return removed
   },
 
   'worktree/bringHome': async (ctx, params) => {
     await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     // The dialog holds the move while a conversation in the worktree is
-    // working, but a turn can start between the dialog and this request. The
-    // registry is the host's own record of every live session, so the move
-    // is held here as well; a turn that starts after this is what it cannot see.
-    const target = resolve(params.path)
-    const working = ctx.registry.snapshot().find((session) => {
-      const cwd = resolve(session.cwd)
-      return (cwd === target || cwd.startsWith(target + sep)) && isBusy(session)
-    })
-    if (working) throw new Error(`A conversation in ${params.path} is still working. Bring it back once its turn ends.`)
-    return ctx.worktrees.bringHome(params.path)
+    // working, but a turn can start after it, also while this waits behind
+    // another worktree's removal. So the host asks its own record of every
+    // live session now, and again right before the folder goes.
+    const assertUnused = (path: string): void => {
+      ctx.stillRunning.assertQuiet(path, params.path, 'Bring it back')
+    }
+    const target = canonicalPath(params.path)
+    assertUnused(target)
+    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused, { ...params, expect: params.expect || null })
   },
 
   'worktree/mergeState': async (ctx, params) => {
-    await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
+    const gone = await openOrGone(ctx, params.path)
+    if (gone) return { base: null, branch: null, tip: null, baseTip: null, ahead: 0, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [], projectGone: gone }
     return ctx.worktrees.mergeState(params.path)
   },
 
@@ -106,7 +153,8 @@ export const worktreeMethods = {
   // So is one working in the main checkout, where a clean merge writes. A
   // conversation in another worktree nested under it is not in the way.
   'worktree/mergeBack': async (ctx, params) => {
-    await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
+    const gone = await openOrGone(ctx, params.path)
+    if (gone) throw new Error(`Nothing was committed or merged: the project is no longer at ${gone}. This chat’s files are still in ${params.path}.`)
     const target = resolve(params.path)
     const inside = (cwd: string, root: string): boolean => cwd === root || cwd.startsWith(root + sep)
     const busy = ctx.registry.snapshot().filter(isBusy).map((session) => resolve(session.cwd))
@@ -121,7 +169,7 @@ export const worktreeMethods = {
         throw new Error(`A conversation in ${home} is still working, and the merge writes there. Merge it back once its turn ends.`)
       }
     }
-    return ctx.worktrees.mergeBack(params.path, params.base)
+    return ctx.worktrees.mergeBack(params.path, params.base, params.commit, params.seen)
   },
 
   // Branches a conversation's own worktree was cut on and no worktree has

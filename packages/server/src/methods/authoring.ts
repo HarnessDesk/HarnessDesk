@@ -29,6 +29,7 @@ export const authoringMethods = {
     context: params.context,
     ...(params.pluginSource ? { pluginSource: params.pluginSource } : {}),
     ...(params.seats ? { seats: params.seats } : {}),
+    ...(params.starts ? { starts: params.starts } : {}),
     source: params.source,
     vars: params.vars,
     ...(params.goal ? { goal: params.goal } : {}),

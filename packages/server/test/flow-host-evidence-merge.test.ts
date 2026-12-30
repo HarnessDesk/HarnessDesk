@@ -38,6 +38,23 @@ test('the person merge operation merges, verifies and saves the answer with its 
   assert.equal((await settled(d, run.id)).state, 'settled')
 })
 
+test('a person merge that landed is saved as one, with where their own edits are beside it', E2E, async t => {
+  const { d, run, card, candidate, params } = await waiting(t)
+  await git(d.root, 'config', 'merge.autoStash', 'true')
+  await writeFile(join(d.root, 'attempt.txt'), 'my own edits\n')
+  await git(d.root, 'add', 'attempt.txt')
+  await d.host.call('flow/review/decide', params)
+  const saved = (await board(d, run.goal)).find(one => one.id === card.id)!
+  assert.equal(saved.state, 'done')
+  assert.equal(saved.outcome, 'merged')
+  const receipt = JSON.parse(saved.handoff!).comparisonMerge
+  assert.equal(receipt.commit, await git(d.root, 'rev-parse', 'HEAD'))
+  assert.equal(receipt.revision, candidate.at)
+  assert.match(receipt.note, /conflicted on coming back.*stash@\{0\}.*apply that stash/)
+  assert.equal(await git(d.root, 'show', 'stash@{0}:attempt.txt'), 'my own edits')
+  assert.equal((await settled(d, run.id)).state, 'settled')
+})
+
 test('a stopped person review cannot append its verdict after the final binding read', E2E, async t => {
   const { d, run, card, candidate } = await waiting(t, 'picked')
   const append = EvidencePlane.prototype.appendReview

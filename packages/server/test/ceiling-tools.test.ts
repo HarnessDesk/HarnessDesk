@@ -23,11 +23,12 @@ import {
 
 import { PERSON } from '../src/ceilings/cause.js'
 import { CeilingGate, GatedRegistry, refusalOf } from '../src/ceilings/gate.js'
-import { DESK_TOOLS, EMBARGOED_TOOLS, beyondFolders, toolCeiling } from '../src/ceilings/tools.js'
+import { DESK_TOOLS, EMBARGOED_TOOLS, beyondFolders, deskToolInspects, toolCeiling } from '../src/ceilings/tools.js'
 import { invokeForBridge } from '../src/tool-gateway.js'
 import { Host, StateStore } from '../src/index.js'
 import { FAKE_RUNTIME_ID, FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 import { tempDir } from './scratch.js'
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60))
@@ -63,6 +64,34 @@ test('every tool the desk ships has its line, and a tool it did not place, or di
   const git = plugins.find((one) => one.identity.id === 'git')
   assert.equal(toolCeiling({ name: 'pr_rewrite' }, git), 'merge')
   assert.equal(toolCeiling({ name: 'git_status' }, undefined), 'merge')
+})
+
+test('Guardrails classifies what each built-in call does independently of its ceiling', async t => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  for (const plugin of builtinPlugins) await kernel.load(plugin)
+  await settle()
+  const tools = kernel.list('tool')
+  const plugins = kernel.plugins()
+  for (const [name, args, ceiling, inspection] of [
+    ['server_logs', {}, 'read', true],
+    ['browser_screenshot', {}, 'read', true],
+    ['browser_screenshot', { saveAs: 'capture' }, 'read', false],
+    ['browser_screenshot', { shot: 'none', saveAs: 'capture' }, 'read', false],
+    ['picture_compare', {}, 'read', false],
+    ['claim_work', {}, 'read', false],
+    ['browser_page', { action: 'wait', selector: '#ready' }, 'edit', true],
+    ['browser_page', { action: 'reload', selector: '#ready' }, 'edit', false],
+    ['check_conflicts', { paths: ['src/index.ts'] }, 'edit', true],
+  ] as const) {
+    await t.test(`${name} ${JSON.stringify(args)}`, () => {
+      const tool = tools.find(tool => tool.name === name)
+      assert.ok(tool, name)
+      const plugin = plugins.find(plugin => plugin.instanceId === tool.owner)
+      assert.equal(toolCeiling(tool, plugin), ceiling)
+      assert.equal(deskToolInspects(tool, plugin, args), inspection)
+    })
+  }
 })
 
 test("a plugin the desk did not ship is placed by what it was granted — and borrows nothing from the desk's own names", () => {
@@ -217,7 +246,7 @@ test('through the host: a read seat may read and speak, and may not publish', as
 
 test('through the host: a plain conversation, and a call no conversation can be named for, are what they always were', async (t) => {
   const { host, ran, call } = await desk(t)
-  const plain = (await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const plain = (await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   assert.equal((await call('pr_merge', scopeOf(plain))).ok, true)
   assert.equal((await call('pr_merge', {})).ok, true)
   assert.deepEqual(ran, ['pr_merge', 'pr_merge'])

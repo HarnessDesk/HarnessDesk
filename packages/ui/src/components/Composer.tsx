@@ -15,7 +15,7 @@ import {
   type Ref,
 } from 'react'
 
-import { currentTurn, isBusy, isDueQueued, isStoppable, sessionKey, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
+import { currentTurn, isBusy, isDueQueued, isStoppable, runningTurnId, sessionKey, stoppableTurnId, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
 
 import {
   Button,
@@ -64,11 +64,13 @@ import { CARRY_LABEL } from '../lib/handoff'
 import { plainWords } from '../lib/health'
 import { brandOf } from '../lib/identity'
 import { READINESS_LABEL, unavailableReadiness } from '../lib/readiness'
+import { sessionLabel } from '../lib/sessions'
 import { PLAN_EDIT_SOURCE, planEditNote } from '../lib/plan-edits'
 import { sessionPlan } from '../lib/todos'
 import { cycle, detectTrigger, stripTrigger } from '../lib/triggers'
 import {
   useActiveSession,
+  useDrafts,
   useIsFocusedPane,
   useQueue,
   useRuntime,
@@ -108,7 +110,8 @@ import { SendLater } from './SendLater'
 import { fileOrImageContent, ImageAttachmentPicker, nextAttachmentId, useImageAttachments, workspaceFileAttachment } from './ImageAttachments'
 import { useWorkspaceFiles } from './use-workspace-files'
 import { TriggerMenu, triggerOptionId, type TriggerItem } from './TriggerMenu'
-import { draftsOf, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type DraftAttachment as Attachment, type Draft } from '../state/drafts'
+import { newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type DraftAttachment as Attachment, type Draft } from '../state/drafts'
+import { StartStopped, type FirstStart } from '../state/first-start'
 import styles from './Composer.module.css'
 
 const contextChipIcon = (icon: ContextChipIcon | undefined, form: 'instructions' | 'resource' | undefined): ReactNode => {
@@ -244,7 +247,7 @@ const useComposerItems = (
           // The runtime travels in the id: the menu hands back only the item,
           // and the id is the one place to put what picking it needs to know.
           id: `session:${entry.runtime}:${entry.id}`,
-          name: entry.title?.trim() || entry.preview?.trim() || 'Untitled session',
+          name: sessionLabel(entry.title, entry.preview),
           hint: entry.cwd.split('/').pop() ?? entry.cwd,
           badge: 'session',
         }))
@@ -288,7 +291,7 @@ const usePendingPlan = (key: ReturnType<typeof useSessionKey>, session: ReturnTy
   }, [key, session, planEdits])
 
 /** A send in flight; a draft's names the draft it was typed in. */
-type SendHold = { readonly draft: number | null }
+type SendHold = { readonly draft: number | null; start?: FirstStart | null }
 // Folder selection can replace the composer before its send has settled.
 // Every incarnation of the new-session draft shares one submission hold.
 const draftSubmissions = new WeakMap<ReturnType<typeof useStore>, SendHold>()
@@ -305,7 +308,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const store = useStore()
   const messagesHeld = useContext(RoomMessagesHeld)
   const snapshot = useSnapshot()
-  const { goals, workbench, windowWidth, health, draftHandoff, contributions, planEdits, workspace, activeRuntime, history, skills, recoverableDrafts } = snapshot
+  const { goals, teams, workbench, windowWidth, health, draftHandoff, contributions, planEdits, workspace, activeRuntime, history, skills, recoverableDrafts } = snapshot
   const session = useActiveSession()
   const sessionPresent = Boolean(session)
   const key = useSessionKey()
@@ -319,11 +322,13 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const isNoticeHost = mount?.area === 'main' && mainNoticeHost(workbench, windowWidth) === mount.id
   const textarea = useRef<HTMLTextAreaElement>(null)
 
-  const drafts = draftsOf(store)
+  const { drafts, adopted } = useDrafts()
   const first = key ? snapshot.conversationLineages.get(key)?.segments[0] : null
   const draftKey = first ? sessionKey(first.runtime, first.sessionId) : key ?? newSessionDraftKey(snapshot)
   const [text, setText] = useState(() => drafts.live(draftKey)?.text ?? '')
-  const [sendRefusal, setSendRefusal] = useState<{ key: typeof key; message: string; copy?: { draft: Draft; run: () => void } } | null>(null)
+  // Why the words in the box were not sent, or may have been: it is part of the draft, so it is there again wherever they are.
+  const [refusal, setRefusal] = useState(() => drafts.live(draftKey)?.refusal ?? null)
+  const [copyOffer, setCopyOffer] = useState<{ draft: Draft; run: () => void } | null>(null)
   const recalled = useRef<SentPrompt | null>(null)
   const [trigger, setTrigger] = useState<Trigger>({ kind: 'none' })
   const [attachments, setAttachments] = useState<Attachment[]>(() => [...(drafts.live(draftKey)?.attachments ?? [])])
@@ -352,9 +357,17 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       imageReloadWarning || attachments.some((attachment) => attachment.kind === 'image')
     if (draftOf.current !== key || storedUnder.current !== draftKey || attachments.length || recalled.current?.text !== text) recalled.current = null
     if (draftOf.current === key && storedUnder.current === draftKey) {
-      drafts.setLive(draftKey, { text, attachments, imagesWillBeLostOnReload })
+      // The message is gone from the box, and what is typed next is another one.
+      if (refusal && text === '' && attachments.length === 0) setRefusal(null)
+      drafts.setLive(draftKey, { text, attachments, imagesWillBeLostOnReload, ...(refusal ? { refusal } : {}) })
     }
-  }, [drafts, key, draftKey, text, attachments, imageReloadWarning])
+  }, [drafts, key, draftKey, text, attachments, imageReloadWarning, refusal])
+  const show = (held: Draft | null): void => {
+    setText(held?.text ?? '')
+    setAttachments(held ? [...held.attachments] : [])
+    setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
+    setRefusal(held?.refusal ?? null)
+  }
   useLayoutEffect(() => {
     if (draftOf.current === key && storedUnder.current === draftKey) return
     let held = drafts.live(draftKey)
@@ -372,10 +385,14 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     draftOf.current = key
     storedUnder.current = draftKey
     setTrigger({ kind: 'none' })
-    setText(held?.text ?? '')
-    setAttachments(held ? [...held.attachments] : [])
-    setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
+    show(held)
+    setCopyOffer(null)
   }, [drafts, key, draftKey])
+  // Drawn before the desk said what was left here before a quit: an empty box takes it now.
+  useLayoutEffect(() => {
+    const held = adopted > 0 && text === '' && attachments.length === 0 ? drafts.live(draftKey) : null
+    if (held) show(held)
+  }, [adopted])
   const [preview, setPreview] = useState<number | null>(null)
   const [active, setActive] = useState(0)
   const triggerMenuId = useId()
@@ -384,7 +401,9 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   /* Stop outlives the turn when sub-agents it started are still working: the
      host says so on the session's own status, and only Stop follows it —
      sending, queueing and the placeholder still read the turn as over. */
-  const stoppable = session ? isStoppable(session) : false
+  // A first message on its way is stopped by the same button, and comes back into the box.
+  const stoppable = session ? isStoppable(session) : draftStarting
+  const asked = snapshot.approvals.some(entry => entry.key === key)
   /* One stop at a time: from the press until the turn has actually stopped,
      Stop says it is stopping and takes no second press. And Stop appears in the
      exact place Send just was, so the second click of a double-click on Send
@@ -414,7 +433,10 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     if (!stoppable && key !== null) settled(key)
     wasStoppable.current = { key, stoppable }
   }, [key, stoppable, settled])
+  // Stop and words added now are for the turn on the screen, never for one that took its place meanwhile.
+  const turn = runningTurnId(session), stopTurn = stoppableTurnId(session)
   const stop = useCallback(() => {
+    if (!key) store.stopStart(draftId)
     if (!key || stopping) return
     const ticket = ++stopTicket.current
     setStoppingKeys((current) => new Map(current).set(key, ticket))
@@ -422,14 +444,14 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // turn ends, so the answer is not the end: Stopping lasts until the turn
     // is no longer stoppable (the effect above). A refusal ends it at once,
     // and a turn that ignores the cancel gets its Stop back for another try.
-    void store.interrupt(key).then(
+    void store.interrupt(key, stopTurn).then(
       (accepted) => {
         if (accepted === false) settled(key, ticket)
         else window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS)
       },
       () => settled(key, ticket),
     )
-  }, [key, settled, stopping, store])
+  }, [draftId, key, settled, stopping, store, stopTurn])
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
      the corner; any other key, letting go, or leaving the box ends it. */
@@ -447,7 +469,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   // nothing because the queue is held.
   const queue = useQueue()
   // A message timed for later is not in this one's way: Enter goes past it.
-  const waiting = queue?.messages.filter((message) => isDueQueued(message, Date.now())).length ?? 0
+  const ahead = queue?.messages.filter((message) => isDueQueued(message, Date.now())) ?? []
+  const waiting = ahead.length
   // No session yet is not a locked composer: typing is how a session starts.
   // A folder is chosen when sending; it never blocks typing.
   const ready = health?.state === 'ready' || health?.state === 'idle'
@@ -473,6 +496,10 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       ),
     [contributions, scope],
   )
+  const offeredChips = useMemo(() => {
+    const onTeam = key !== null && [...teams.values()].some(team => team.members.includes(key))
+    return onTeam ? chipProviders : chipProviders.filter(provider => !provider.chip?.requiresTeam)
+  }, [chipProviders, key, teams])
   const [refPrompt, setRefPrompt] = useState<{ id: string; target: string; fromPalette: boolean } | null>(null)
   const { runtime: scopeRuntime, sessionId: scopeSession, workspaceRoot: scopeRoot } = scope
   const place = snapshot.draftPlace
@@ -481,17 +508,17 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     : place?.kind === 'worktree' ? place.root
     : draftHandoff?.cwd ?? scopeRoot
   const promptTarget = JSON.stringify([key, key ? null : draftId, scopeRuntime, draftProject])
-  const activePrompt = refPrompt?.target === promptTarget ? chipProviders.find(provider => provider.id === refPrompt.id) : undefined
+  const activePrompt = refPrompt?.target === promptTarget ? offeredChips.find(provider => provider.id === refPrompt.id) : undefined
   useLayoutEffect(() => {
     setRefPrompt(current => current?.target === promptTarget ? current : null)
   }, [promptTarget])
   const picker = snapshot.draftContextPicker
   useLayoutEffect(() => {
     if (key || !focused || !picker || picker.draftId !== draftId) return
-    const provider = chipProviders.find(entry => entry.id === picker.id && entry.chip?.suggests)
+    const provider = offeredChips.find(entry => entry.id === picker.id && entry.chip?.suggests)
     if (provider) setRefPrompt({ id: provider.id, target: promptTarget, fromPalette: true })
     store.clearDraftContextPicker(draftId)
-  }, [chipProviders, draftId, focused, key, picker, promptTarget, store])
+  }, [offeredChips, draftId, focused, key, picker, promptTarget, store])
   const promptProviderId = activePrompt?.id
   const suggestReferences = useCallback((query: string) => store.transport.request('context/suggest', {
     id: promptProviderId ?? '', query,
@@ -546,7 +573,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     (pasted: string): boolean => {
       const candidate = pasted.trim()
       if (!candidate || candidate.includes('\n')) return false
-      for (const provider of chipProviders) {
+      for (const provider of offeredChips) {
         if (!provider.chip?.match) continue
         try {
           if (new RegExp(`^(?:${provider.chip.match})$`).test(candidate)) {
@@ -559,10 +586,12 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       }
       return false
     },
-    [addContext, chipProviders],
+    [addContext, offeredChips],
   )
   /*
-   * A chip whose provider is no longer offered comes off the draft.
+   * A chip whose provider goes away comes off the draft. A Team board chip
+   * stays on the draft after the conversation leaves the Team so sending it
+   * can explain why the board is unavailable.
    *
    * A provider can leave while a draft sits there: its plugin is switched off
    * in Settings, uninstalled, or has not come back after a restart — and one
@@ -614,7 +643,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     if (!element) return
     const measure = (): void => {
       element.style.height = '0px'
-      element.style.height = `${Math.min(element.scrollHeight, 320)}px`
+      // The room round the text is border, which `scrollHeight` leaves out. The ceiling is the stylesheet's.
+      element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`
     }
     measure()
     // Only a width change can invalidate the measurement; reacting to height
@@ -624,6 +654,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       if (element.clientWidth === lastWidth) return
       lastWidth = element.clientWidth
       measure()
+      // A narrower box wraps into more lines. Whoever was writing at the end still sees the end.
+      if (element.selectionStart === element.value.length) element.scrollTop = element.scrollHeight
     })
     observer.observe(element)
     return () => observer.disconnect()
@@ -737,6 +769,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       text: draft.text,
       attachments: draft.attachments,
       detail: failure ?? 'Restore the refused message to the composer; your current draft stays available.',
+      ...(failure ? { refusal: failure } : {}),
       reason: 'refused',
     })
     else store.addRecoverableDraft(draftKey, {
@@ -756,7 +789,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const restoreStoredDraft = useCallback((ownerKey: ReturnType<typeof sessionKey>, id: number) => {
     const restored = store.restoreRecoverableDraft(ownerKey, id, {
       key: key ?? draftKey,
-      draft: { text, attachments, imagesWillBeLostOnReload: imageReloadWarning },
+      draft: { text, attachments, imagesWillBeLostOnReload: imageReloadWarning, ...(refusal ? { refusal } : {}) },
     })
     if (!restored) return
     recalled.current = null
@@ -765,9 +798,11 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     setImageReloadWarning(
       restored.imagesWillBeLostOnReload === true || restored.attachments.some((attachment) => attachment.kind === 'image'),
     )
-  }, [store, key, draftKey, text, attachments, imageReloadWarning])
+    setRefusal(restored.refusal ?? null)
+    setCopyOffer(null)
+  }, [store, key, draftKey, text, attachments, imageReloadWarning, refusal])
 
-  const deliver = useCallback(async (mode: 'auto' | 'now' = 'auto', release: () => void = () => {}, sendAt?: number) => {
+  const deliver = useCallback(async (mode: 'auto' | 'now' = 'auto', hold: SendHold, release: () => void, sendAt?: number) => {
     // `/open src/a.ts` is a command with an argument, not a message that
     // happens to start with a slash — and that holds however the draft is
     // submitted. The send button must not deliver to the agent what the
@@ -781,7 +816,6 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     }
 
     if (!canSend) return
-    setSendRefusal(null)
     if (images.length > 0 && !acceptsImages) {
       store.notice(
         'warning',
@@ -790,11 +824,17 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       return
     }
 
+    // The press. What the chat starts with is taken down here, before anything below is waited for: the person may
+    // be in another project, on another agent or on another model by the time the message is put together.
+    const start = key ? null : store.pressStart?.() ?? null
+    hold.start = start
+    const ready = <T,>(work: () => Promise<T>): Promise<T> => start ? start.step(work) : work()
+
     const content: UserContent[] = []
     // A handed-off conversation travels as its packet, first, so the
     // instruction below reads against it.
     if (handoff) {
-      const packet = await store.handoffPacket(handoff)
+      const packet = await ready(() => store.handoffPacket(handoff))
       // Same rule as a context chip that will not resolve, and for a stronger
       // reason: a hand-off whose packet went missing starts the new agent on
       // an instruction that refers to work it has never heard of.
@@ -818,7 +858,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
         store.notice('warning', `${reference.name}: no runtime recorded for this conversation.`)
         return
       }
-      const summary = await store.summariseSession(reference.path, reference.runtime)
+      const summary = await ready(() => store.summariseSession(reference.path, reference.runtime!))
       if (summary) content.push(deskContextContent(summary))
     }
 
@@ -836,7 +876,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
        to. */
     for (const chip of attachments.filter((entry) => entry.kind === 'context')) {
       try {
-        const resolved = await store.transport.request('context/resolve', {
+        const resolved = await ready(() => store.transport.request('context/resolve', {
           id: chip.contextId ?? '',
           ...(chip.ref ? { ref: chip.ref } : {}),
           // The same scope the chip was offered under. Runtime and conversation
@@ -845,7 +885,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           // may hold a conversation belonging to a different one — pairing the
           // two asks about a conversation that does not exist.
           ...scope,
-        })
+        }))
         // An image provider (a screenshot chip) resolves to a picture where
         // the agent takes one, and to its text alone — with the omission
         // named — where it does not.
@@ -867,14 +907,11 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           content.push({ type: 'image', url: resolved.image.dataUrl, name: resolved.image.name ?? resolved.label })
         }
       } catch (error) {
+        if (error instanceof StartStopped) return
         store.notice('warning', `${chip.name}: ${error instanceof Error ? error.message : String(error)}`)
         return
       }
     }
-
-    // Context may take time to prepare. A first send uses the current project,
-    // so keep this draft if the person moved away while it was preparing.
-    if (key === null && newSessionDraftKey(store.getSnapshot()) !== draftKey) return
 
     // Blocks the desk composed for this message — the marks made on a page —
     // are already whole. They go in the same envelope a plugin's context
@@ -912,6 +949,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
         setAttachments([])
         // The image went with the message: nothing is left to lose on reload.
         setImageReloadWarning(false)
+        setRefusal(null)
+        setCopyOffer(null)
         setTrigger({ kind: 'none' })
       }
     }
@@ -925,7 +964,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // decides when to bring it back, including when the host's reply was lost.
     if (sendAt === undefined && mode === 'now' && busy && canSteer) {
       let failure: string | undefined
-      const accepted = await store.steer(content, key, (message) => { failure = message })
+      const accepted = await store.steer(content, key, (message) => { failure = message }, turn)
       if (!accepted) recoverDraft(draft, key, failure)
       return
     }
@@ -935,34 +974,48 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     let startSaved = false
     // A first message can make its conversation and still be refused by it: that conversation is on screen, so it holds the words.
     let started: ReturnType<typeof sessionKey> | null = null
+    const onRefusal: NonNullable<Parameters<typeof store.queue>[3]> = (message, copy) => {
+      failure = message
+      continueInCopy = copy
+    }
+    // A first message that comes back on its own says so only where this box is still free to take it.
+    if (!key && start) start.returnsToBox = () => mounted.current && draftOf.current === null && storedUnder.current === draftKey && !drafts.live(draftKey)
     const delivered = key
-      ? await store.queue(content, key, sendAt, (message, copy) => { failure = message; continueInCopy = copy })
-      : await store.queue(content, null, sendAt, undefined, () => { startSaved = true }, (made) => { started = made })
+      ? await store.queue(content, key, sendAt, onRefusal)
+      : await store.queue(content, null, sendAt, onRefusal, () => { startSaved = true }, (made) => { started = made }, ...(start ? [start] : []))
     if (delivered || startSaved) return
-    if (failure && key && mounted.current && draftOf.current === key && storedUnder.current === draftKey && !drafts.live(draftKey)) {
-      drafts.setLive(draftKey, draft)
+    // Back into the box it was written in, or into the box of the chat it made: where this composer still shows that
+    // one, and nothing newer has been typed there.
+    // A chat refuses at once, before this composer has turned to it: it then finds the words there as it does.
+    const owner = key ?? started, drawn = draftOf.current === owner
+    const box = started && !drawn ? started : storedUnder.current
+    const here = mounted.current && (drawn || (started !== null && draftOf.current === null)) && (started !== null || box === draftKey) && !drafts.live(box)
+    if (here && (failure || (drawn && !owner))) {
+      drafts.setLive(box, { ...draft, ...(failure ? { refusal: failure } : {}) })
+      if (!drawn) return
       setText(draft.text)
       setAttachments([...draft.attachments])
+      setRefusal(failure ?? null)
       const copy = continueInCopy
-      if (copy) dismissToast(heldConversationNotice(key))
-      const run = copy ? () => {
-        setSendRefusal(null)
+      if (copy && owner) dismissToast(heldConversationNotice(owner))
+      setCopyOffer(copy ? { draft, run: () => {
+        setRefusal(null)
+        setCopyOffer(null)
         copy(() => {
-          if (!sameDraft(drafts.live(draftKey), draft.text, draft.attachments)) return
-          drafts.setLive(draftKey, { text: '', attachments: [] })
-          if (mounted.current && draftOf.current === key && storedUnder.current === draftKey) {
+          if (!sameDraft(drafts.live(box), draft.text, draft.attachments)) return
+          drafts.setLive(box, { text: '', attachments: [] })
+          if (mounted.current && draftOf.current === owner && storedUnder.current === box) {
             setText('')
             setAttachments([])
             setImageReloadWarning(false)
             setTrigger({ kind: 'none' })
           }
         })
-      } : undefined
-      setSendRefusal({ key, message: failure, ...(run ? { copy: { draft, run } } : {}) })
+      } } : null)
     } else {
-      recoverDraft(draft, key ?? started, failure)
-      if (key && failure && continueInCopy) {
-        store.resultNotice('error', failure, { label: 'Continue in a copy', run: continueInCopy }, undefined, heldConversationNotice(key))
+      recoverDraft(draft, owner, failure)
+      if (owner && failure && continueInCopy) {
+        store.resultNotice('error', failure, { label: 'Continue in a copy', run: continueInCopy }, undefined, heldConversationNotice(owner))
       }
     }
   }, [
@@ -983,6 +1036,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     scope,
     store,
     text,
+    turn,
   ])
 
   /* Each message is sent once. What has to be read before a message goes — a
@@ -1011,8 +1065,12 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
         // While Stopping, ⌘↵ and ⌘-click queue like a plain send: a message
         // added to the turn being cancelled would go down with it, after the
         // box had already let go of it.
-        await deliver(stopping ? 'auto' : mode, release, sendAt)
+        await deliver(stopping ? 'auto' : mode, mine, release, sendAt)
+      } catch (error) {
+        // Stopped while it was being put together: the box still has it.
+        if (!(error instanceof StartStopped)) throw error
       } finally {
+        if (mine.start) store.endStart(mine.start)
         release()
       }
     },
@@ -1082,13 +1140,15 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       // And Escape stops a turn only. Work the agent left running after its
       // turn — a dev server, a watcher — is ended by Stop itself, never by a
       // key pressed while typing (an Escape meant for Find killed a preview).
+      // Nor while a request waits for an answer here: that Escape is meant for
+      // its card, which stands over this box, and it answers nothing there.
       if (event.key === 'Escape' && !event.nativeEvent.isComposing
         && !event.currentTarget.closest('[inert], [hidden], [data-hidden]')) {
         if (answerEscape()) {
           event.preventDefault()
           return
         }
-        if (stoppable && key
+        if (stoppable && !asked
           && !event.currentTarget.closest('[data-slot="side-by-side-tile"][data-expanded]')) {
           event.preventDefault()
           stop()
@@ -1103,7 +1163,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
         void submit(event.metaKey || event.ctrlKey ? 'now' : 'auto')
       }
     },
-    [active, attachments.length, canType, endChord, items, key, menuOpen, pick, session, stop, submit, trigger.kind, stoppable],
+    [active, attachments.length, asked, canType, endChord, items, key, menuOpen, pick, session, stop, submit, trigger.kind, stoppable],
   )
 
   // A review action elsewhere — "revise this file" in the changes panel, or
@@ -1216,6 +1276,11 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   // A running turn is the usual reason; a queue held behind a stopped turn
   // is the other, and both put this message behind something.
   const deferred = busy || waiting > 0
+  // Said on the button, since the placeholder is gone with the first letter. A
+  // held queue stays held by a send from here, so that is said with it: this
+  // press lets nothing go, the row's Send now does.
+  const behind = `Queue after ${waiting} waiting`
+  const queueHeld = queue?.status === 'paused' || ahead.some((message) => message.held)
   // Drafts keep their typing prompt. Runtime readiness earns a short fact
   // on the toolbar, with the full reason and remediation on Send.
   const draftReadiness = !session && !awaitingConversation
@@ -1234,7 +1299,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           ? 'Queue for after this turn. ⌘↵ adds it to this turn.'
           : 'Queue for after this turn'
         : waiting > 0
-          ? `Goes after the ${waiting} message${waiting === 1 ? '' : 's'} already waiting`
+          ? queueHeld ? `${behind}. It waits until you press Send now.` : behind
           : undefined)
 
   const menuTitle =
@@ -1264,21 +1329,22 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           title: noModels,
           action: { label: 'Open Settings', onSelect: () => store.askSettings('runtimes', String(runtime.id)) },
         }} />}
-        {sendRefusal && sendRefusal.key === key && <ComposerNotice message={{
+        {refusal && <ComposerNotice message={{
           id: 'composer-send-refused',
           tone: 'warning',
           title: 'Message not sent.',
-          body: sendRefusal.message,
-          ...(sendRefusal.copy && sameDraft(sendRefusal.copy.draft, text, attachments)
-            ? { action: { label: 'Continue in a copy', onSelect: sendRefusal.copy.run } } : {}),
-        }} onDismiss={() => setSendRefusal(null)} />}
+          body: refusal,
+          ...(copyOffer && sameDraft(copyOffer.draft, text, attachments)
+            ? { action: { label: 'Continue in a copy', onSelect: copyOffer.run } } : {}),
+        }} onDismiss={() => setRefusal(null)} />}
         {storedRecoverable.map(({ key: ownerKey, item }) => (
           <ComposerNotice
             key={`stored-${ownerKey}-${item.id}`}
             message={{
               id: `composer-stored-recoverable-draft-${item.id}`,
               tone: 'warning',
-              title: item.reason === 'edit' ? 'Edit not saved.' : 'Message not sent.',
+              // Words that were only set aside were never sent, so nothing about them failed.
+              title: item.reason === 'edit' ? 'Edit not saved.' : item.reason === 'saved' && !item.refusal ? 'Draft kept.' : 'Message not sent.',
               body: item.detail,
               action: { label: 'Restore', onSelect: () => restoreStoredDraft(ownerKey, item.id) },
             }}
@@ -1449,9 +1515,9 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
               <MenuItem icon={<ImageIcon size={16} />} label="Attach images…" title="Or paste, or drop them here." disabled={acceptsImages ? false : `${runtime.presentation.name} does not accept images.`} onSelect={() => filePicker.current?.click()} />
               <MenuItem icon={<AtIcon size={16} />} label="Add a file" shortcut="@" onSelect={() => { onChange(text.length > 0 && !text.endsWith(' ') ? `${text} @` : `${text}@`); textarea.current?.focus() }} />
               <MenuItem icon={<SlashIcon size={16} />} label="Slash commands" shortcut="/" onSelect={() => { onChange('/'); textarea.current?.focus() }} />
-              {chipProviders.length > 0 && <>
+              {offeredChips.length > 0 && <>
                 <MenuLabel>Add context</MenuLabel>
-                {chipProviders.map(provider => <MenuItem key={provider.id} icon={contextChipIcon(provider.chip?.icon, provider.form)} label={`${provider.label}${(provider.chip?.prompt || provider.chip?.suggests) ? '…' : ''}`} title={provider.chip?.description} onSelect={() => { if (provider.chip?.prompt || provider.chip?.suggests) setRefPrompt({ id: provider.id, target: promptTarget, fromPalette: false }); else addContext(provider) }} />)}
+                {offeredChips.map(provider => <MenuItem key={provider.id} icon={contextChipIcon(provider.chip?.icon, provider.form)} label={`${provider.label}${(provider.chip?.prompt || provider.chip?.suggests) ? '…' : ''}`} title={provider.chip?.description} onSelect={() => { if (provider.chip?.prompt || provider.chip?.suggests) setRefPrompt({ id: provider.id, target: promptTarget, fromPalette: false }); else addContext(provider) }} />)}
                 <MenuLabel>Project</MenuLabel>
               </>}
               <MenuItem icon={<FolderOpenIcon size={16} />} label="Change project folder…" onSelect={() => chooseProjectForDraft(store, onChooseProject)} />
@@ -1506,18 +1572,18 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
             </Tooltip>
           )}
           {(!stoppable || canSend) && (
-            <Tooltip disabled={!busy || !canSend}>
+            <Tooltip disabled={!deferred || !canSend}>
               <TooltipTrigger data-slot="composer-send" render={<ComposerSend
                 type="button"
                 data-when={!canSend ? 'nothing' : steering ? 'steer' : deferred ? 'later' : 'now'}
                 disabled={!canSend}
                 onClick={(event) => void submit(steering || event.metaKey || event.ctrlKey ? 'now' : 'auto')}
-                aria-label={steering ? 'Add to this turn' : busy ? 'Queue for after this turn' : deferred ? 'Queue' : 'Send'}
+                aria-label={steering ? 'Add to this turn' : busy ? 'Queue for after this turn' : deferred ? behind : 'Send'}
                 {...(record ? { title: RECORD_REASON } : steering ? { title: 'Add to this turn' } : sendTitle ? { title: sendTitle } : {})}
               >
                 {steering ? <AddToTurnIcon size={15} /> : <SendIcon size={15} />}
               </ComposerSend>} />
-              <TooltipContent>{steering ? 'Add to this turn' : 'Queue for after this turn · ↵'}</TooltipContent>
+              <TooltipContent>{steering ? 'Add to this turn' : busy ? 'Queue for after this turn · ↵' : `${behind} · ↵`}</TooltipContent>
             </Tooltip>
           )}
           {/* Stopping is not new work. A turn can still be running in a
@@ -1535,7 +1601,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
                 stop()
               }}
               aria-label={stopping ? 'Stopping' : 'Stop'}
-              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : 'Stop the sub-agents still working (Esc)'}
+              title={stopping ? 'Stopping…' : !key ? 'Stop, and keep the message here (Esc)' : busy ? 'Stop this turn (Esc)' : 'Stop the sub-agents still working (Esc)'}
             >
               <StopIcon size={12} />
             </ComposerSend>

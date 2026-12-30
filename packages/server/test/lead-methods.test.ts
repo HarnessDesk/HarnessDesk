@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { makeRepo } from './fixtures/evidence-desk.js'
 import { readChecks } from '../src/evidence/checks-file.js'
 import { readLeadEvidence } from '../src/lead/assembly.js'
 import { createLeadLoop, createLeadJournal, canBeginLeadGoal, leadBudgetProjection, leadCheckpoint, parseLeadCheckpoint, type LeadJournalRecord } from '@harnessdesk/lead'
-import { LEAD_LIMITS, parseLeadAcceptanceContract, parseLeadWindowProjection, type LeadCard, type WireNotification } from '@harnessdesk/protocol'
+import { LEAD_LIMITS, LEAD_WAITING_LIMITS, parseLeadAcceptanceContract, parseLeadWindowProjection, type LeadCard, type LeadWaitingChange, type LeadWindowProjection, type WireNotification } from '@harnessdesk/protocol'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { leadProgress, leadRunTeam } from '../src/lead/projection.js'
 import { LeadBudgets } from '../src/lead/budgets.js'
+import { LeadWaitingMessages } from '../src/lead/waiting.js'
 import { LeadPrFollow } from '../src/lead/pr-follow.js'
 import { GitGateway } from '../src/git-gateway/index.js'
 import { tempDir } from './scratch.js'
@@ -45,7 +46,7 @@ const rig = async (over: { configured?: boolean; manage?: boolean; service?: Rec
   let nextCard = 0
   const controls = new LeadControls({ journal, service, project, model: 'fixture-model', now: () => 100, nextId: () => `card-${++nextCard}`,
     push: (value: WireNotification) => notifications.push(value), decidePerson: async (...args: unknown[]) => { answers.push(args) }, decideResult: async (...args: unknown[]) => { answers.push(args) }, ...over.controls })
-  const ctx = { leadWakesRead: () => controls.readWakes(), leadThreadRead: () => controls.readThread(), leadThreadSend: (p: unknown) => controls.send(p),
+  const ctx = { leadWakesRead: () => controls.readWakes(), leadThreadRead: () => controls.readThread(), leadThreadSend: (p: unknown) => controls.send(p), leadThreadWaiting: (p: unknown) => controls.changeWaiting(p),
     leadBudgetRaise: (p: unknown) => controls.raiseBudget(p), leadSpendLimitSet: (p: unknown) => controls.setSpendLimit(p),
     leadCardDecide: (p: unknown) => controls.decide(p), leadSettingsRead: () => controls.readSettings(),
     leadSettingsUpdate: (p: unknown) => controls.updateSettings(p), leadResume: (p: unknown) => controls.resume(p), leadStop: (p: unknown) => controls.stop(p) } as unknown as HostContext
@@ -227,6 +228,218 @@ test('window handlers reach named context operations and thread sends are durabl
   assert.deepEqual(await (reopened as any).appendMessage('send-1', 'a retry', 'person'), first)
   const checkpoint = parseLeadCheckpoint(leadCheckpoint(reopened.state, '0'.repeat(64)))
   assert.deepEqual(checkpoint.state, reopened.state)
+})
+
+/** A rig whose replies end when the test says so, with a list for what is sent meanwhile. */
+const waitingRig = async (over: { configured?: boolean } = {}) => {
+  const file = join(tempDir('lead-waiting-'), 'lead', 'waiting.json')
+  const said: string[] = []
+  let sends: readonly { key: string }[] = [], reply: ((value: unknown) => void) | null = null
+  const list = () => LeadWaitingMessages.open(file, id => sends.some(send => send.key === id), () => 100)
+  const live = list()
+  const s = await rig({ configured: true, ...over, controls: { waiting: live, stopEffects: async () => {}, stopRequest: async () => { reply?.({ status: 'cancelled', text: '' }); reply = null } },
+    service: { async send(value: any) {
+      const messages = value.messages.filter((turn: any) => turn.role === 'user')
+      said.push(turnText(messages.at(-1)))
+      return await new Promise(resolve => { reply = resolve })
+    } } })
+  sends = s.journal.state.sends
+  const until = async (met: () => boolean | Promise<boolean>) => { for (let i = 0; i < 400 && !await met(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(await met()) }
+  const waiting = async () => (await s.call('lead/thread/read')).waiting as LeadWindowProjection['waiting']
+  return { ...s, said, until, waiting, file, live,
+    list: () => { sends = s.journal.state.sends; return list() },
+    send: (id: string, text: string, queue = true) => s.call('lead/thread/send', { idempotencyKey: id, text, ...(queue ? { queue: true } : {}) }),
+    change: (input: LeadWaitingChange) => s.call('lead/thread/waiting', input),
+    asked: (n: number) => until(() => said.length === n && reply !== null),
+    finish: (value: unknown = { status: 'completed', text: 'Done.' }) => { const settle = reply!; reply = null; settle(value) },
+    persons: () => s.journal.state.messages.filter(message => message.role === 'user').map(message => message.text) }
+}
+
+test('a message sent while the Lead works waits, in order, and goes when the Lead is done', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await assert.rejects(s.send('phone', 'From a phone', false), code('lead-request-in-flight'))
+  assert.deepEqual(await s.send('two', 'Second'), { messageId: 'two', revision: s.journal.state.seq, waiting: true })
+  await s.send('three', 'Third'); await s.send('two', 'A retry adds nothing')
+  assert.deepEqual((await s.waiting()), { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }, { id: 'three', text: 'Third', at: 100, rev: 0 }] })
+  assert.deepEqual(s.persons(), ['First'], 'nobody has said it yet')
+  s.finish(); await s.asked(2)
+  assert.deepEqual(s.persons(), ['First', 'Second'])
+  assert.deepEqual((await s.waiting())?.messages.map(message => message.id), ['three'])
+  s.finish(); await s.asked(3)
+  assert.equal(await s.waiting(), undefined)
+  assert.match(s.said[2]!, /Third/)
+  s.finish(); await s.controls.idle()
+  assert.deepEqual(s.persons(), ['First', 'Second', 'Third'])
+})
+
+test('a waiting message can be changed, moved and taken back; one changed elsewhere since is left alone', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  for (const id of ['two', 'three', 'four']) await s.send(id, id)
+  await s.change({ action: 'edit', id: 'two', rev: 0, text: 'Two, said better' })
+  await assert.rejects(s.change({ action: 'edit', id: 'two', rev: 0, text: 'From an older window' }), code('lead-waiting-changed'))
+  await assert.rejects(s.change({ action: 'remove', id: 'two', rev: 0 }), code('lead-waiting-changed'))
+  await assert.rejects(s.change({ action: 'edit', id: 'three', rev: 0, text: key }), code('lead-secret-refused'))
+  await s.change({ action: 'move', id: 'four', to: 0 })
+  await s.change({ action: 'remove', id: 'three', rev: 0 })
+  await s.change({ action: 'remove', id: 'three', rev: 0 })
+  assert.deepEqual((await s.waiting())?.messages.map(({ id, text }) => [id, text]), [['four', 'four'], ['two', 'Two, said better']])
+  s.finish(); await s.asked(2)
+  await assert.rejects(s.change({ action: 'edit', id: 'four', rev: 0, text: 'Too late' }), code('lead-waiting-changed'))
+  assert.equal((await s.change({ action: 'clear' })).waiting, undefined)
+  s.finish(); await s.controls.idle()
+  assert.deepEqual(s.persons(), ['First', 'four'])
+})
+
+test('Stop holds what waits until the person lets it go', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second'); await s.send('three', 'Third')
+  await s.call('lead/stop', { expectedRevision: s.journal.state.seq }); await s.controls.idle()
+  assert.equal(s.said.length, 1)
+  assert.equal((await s.waiting())?.held, 'stopped')
+  assert.equal((await s.send('four', 'Fourth')).waiting, true, 'a message typed now goes behind them')
+  await s.controls.idle()
+  assert.equal(s.said.length, 1)
+  await s.change({ action: 'now', id: 'three', rev: 0 }); await s.asked(2)
+  assert.deepEqual((await s.waiting())?.messages.map(message => message.id), ['two', 'four'])
+  await s.call('lead/stop', { expectedRevision: s.journal.state.seq }); await s.controls.idle()
+  assert.equal(s.said.length, 2)
+  await s.change({ action: 'continue' }); await s.asked(3)
+  s.finish(); await s.asked(4)
+  s.finish(); await s.controls.idle()
+  assert.deepEqual(s.persons(), ['First', 'Third', 'Second', 'Fourth'])
+})
+
+test('Send now stops the reply under way and sends that one; the others wait for its answer', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second'); await s.send('three', 'Third')
+  await s.change({ action: 'now', id: 'three', rev: 0 }); await s.asked(2)
+  assert.deepEqual(await s.waiting(), { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }] })
+  s.finish(); await s.asked(3)
+  assert.deepEqual(s.persons(), ['First', 'Third', 'Second'])
+  s.finish(); await s.controls.idle()
+})
+
+test('Send now does not end an agreed goal', async () => {
+  const s = await waitingRig()
+  await s.journal.offerCard(plan); await s.call('lead/card/decide', planClick); await s.asked(1)
+  await s.send('two', 'Second')
+  await assert.rejects(s.change({ action: 'now', id: 'two', rev: 0 }), code('lead-request-in-flight'))
+  assert.equal(s.journal.state.phase, 'running')
+  assert.deepEqual(await s.waiting(), { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }] })
+  await s.call('lead/stop', { expectedRevision: s.journal.state.seq }); await s.controls.idle()
+})
+
+test('what waits is held when the Lead ends without an answer, or refuses it', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second')
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-failed')
+  s.finish({ status: 'cancelled', text: '' }); await s.controls.idle()
+  assert.equal((await s.waiting())?.held, 'unfinished')
+  await s.call('lead/settings/update', { expectedRevision: s.journal.state.seq, credential: { provider: 'anthropic', key: null } })
+  assert.deepEqual((await s.change({ action: 'continue' })).waiting, { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }], held: 'refused', refusal: 'lead-key-missing' })
+  assert.deepEqual(s.persons(), ['First'])
+})
+
+test('what waits is there after a quit, held, and never sent twice', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second')
+  assert.deepEqual(s.list().shown(() => false), { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }], held: 'restarted' })
+  const before = await readFile(s.file, 'utf8')
+  s.finish(); await s.asked(2)
+  assert.deepEqual(s.list().messages, [])
+  await writeFile(s.file, before)
+  assert.deepEqual(s.list().messages, [], 'a quit between the two writes leaves it in both')
+  s.finish(); await s.controls.idle()
+})
+
+const startAsk = { question: 'Start the fix?', options: [{ id: 'start', label: 'Start it' }, { id: 'later', label: 'Not now' }], recommended: 'start' }
+for (const [name, words, end] of [
+  ['a question with options', 'start it', async s => { s.finish({ status: 'completed', text: 'I can start it.', ask: startAsk }) }],
+  ['a plain question', 'ok, go ahead', async s => { s.finish({ status: 'completed', text: 'I found it.\n\nShall I start?' }) }],
+  ['a question and then more words', 'ok, go ahead', async s => { s.finish({ status: 'completed', text: 'Shall I start? The other chat is still running.' }) }],
+  ['a plan to decide', 'ok, go ahead', async s => { await s.journal.offerCard(plan); s.finish() }],
+] as readonly (readonly [string, string, (s: Awaited<ReturnType<typeof waitingRig>>) => Promise<void>])[]) test(`words that waited are no answer to what the Lead asked after them: ${name}`, async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', words); await s.send('three', 'Third')
+  await end(s); await s.until(async () => s.said.length > 1 || !!(await s.waiting())?.held)
+  assert.deepEqual(s.persons(), ['First'])
+  assert.equal((await s.waiting())?.held, 'question')
+  // The person has read it by now: what they press is their word.
+  await s.change({ action: 'continue' }); await s.asked(2)
+  assert.deepEqual(s.persons(), ['First', words])
+  s.finish(); await s.asked(3); s.finish(); await s.controls.idle()
+  assert.deepEqual(s.persons(), ['First', words, 'Third'])
+})
+
+test('an answer to what the Lead asked goes before what waits, and lets it go after it', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second')
+  s.finish({ status: 'completed', text: 'I can start it.', ask: startAsk }); await s.until(async () => s.said.length > 1 || !!(await s.waiting())?.held)
+  assert.equal((await s.send('answer', 'Not now')).waiting, undefined, 'typed now, so it is the answer')
+  await s.asked(2)
+  assert.deepEqual(await s.waiting(), { messages: [{ id: 'two', text: 'Second', at: 100, rev: 0 }] })
+  s.finish(); await s.asked(3)
+  assert.deepEqual(s.persons(), ['First', 'Not now', 'Second'])
+  s.finish(); await s.controls.idle()
+})
+
+test('a question that was answered already holds nothing', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  s.finish({ status: 'completed', text: 'I can start it. Shall I?', ask: startAsk }); await s.controls.idle()
+  await s.send('answer', 'Start it'); await s.asked(2)
+  await s.send('two', 'Second')
+  s.finish({ status: 'completed', text: 'Started `run?now=1`, see https://example.com/?a=1 for it.' }); await s.asked(3)
+  assert.deepEqual(s.persons(), ['First', 'Start it', 'Second'])
+  s.finish(); await s.controls.idle()
+})
+
+test('what waits is held when another agent or account runs the Lead now', async () => {
+  const s = await waitingRig()
+  await s.controls.runnerChanged()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second')
+  await s.controls.runnerChanged()
+  s.finish(); await s.until(async () => s.said.length > 1 || !!(await s.waiting())?.held)
+  assert.deepEqual(s.persons(), ['First'])
+  assert.equal((await s.waiting())?.held, 'runner')
+  await s.change({ action: 'continue' }); await s.asked(2)
+  assert.deepEqual(s.persons(), ['First', 'Second'])
+  s.finish(); await s.controls.idle()
+})
+
+test('a message in the thread is off the list also when the list cannot be written', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  await s.send('two', 'Second'); await s.send('three', 'Third')
+  const folder = dirname(s.file)
+  await rm(folder, { recursive: true }); await writeFile(folder, 'not a folder')
+  s.finish(); await s.asked(2)
+  s.finish(); await s.asked(3)
+  assert.deepEqual(s.persons(), ['First', 'Second', 'Third'])
+  assert.deepEqual(s.live.messages, [])
+  s.finish(); await s.controls.idle()
+})
+
+test('there is an end to what can wait, and the words that do not fit are refused', async () => {
+  const s = await waitingRig()
+  await s.send('one', 'First'); await s.asked(1)
+  for (let i = 0; i < LEAD_WAITING_LIMITS.messages; i++) await s.send(`more-${i}`, 'x')
+  await assert.rejects(s.send('over', 'x'), code('lead-request-in-flight'))
+  await s.change({ action: 'clear' })
+  const wide = '字'.repeat(LEAD_LIMITS.textChars)
+  await s.send('wide-1', wide); await s.send('wide-2', wide)
+  await assert.rejects(s.send('wide-3', wide), code('lead-request-in-flight'))
+  assert.equal((await s.waiting())?.messages.length, 2)
+  await s.change({ action: 'clear' }); s.finish(); await s.controls.idle()
 })
 
 test('stale, changed-digest and double clicks cannot change a plan gate', async () => {
@@ -499,20 +712,56 @@ test('invalid journal decisions preserve the asynchronous refusal contract', asy
   assert.equal(s.journal.state.contract, null)
 })
 
+test('reading the window asks for the project folder once in a while, a press asks each time, and an opened folder shows at once', async () => {
+  let open = true, asked = 0
+  const s = await rig({ configured: true, controls: { projectOpen: async () => { asked++; return open } } })
+  for (let reads = 0; reads < 5; reads++) assert.equal((await s.controls.readThread()).waitReason, null)
+  assert.equal(asked, 1, 'the check starts Git, and a window reads often')
+  open = false
+  await assert.rejects(s.call('lead/thread/send', { idempotencyKey: 'closed', text: 'Hello' }), code('lead-project-closed'))
+  assert.equal((await s.controls.readThread()).waitReason, 'lead-request-project-closed')
+  open = true
+  assert.equal(await s.controls.projectChanged(), true)
+  assert.equal((await s.controls.readThread()).waitReason, null)
+  assert.equal(asked, 3)
+  // A turn that stopped on it is newer than the last answer, whatever that said.
+  open = false
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-project-closed')
+  assert.equal((await s.controls.readThread()).waitReason, 'lead-request-project-closed')
+})
+
+test('looking at the project folder never makes a start of its own fail: a message asks first, a scheduled run does not wait', async () => {
+  const task = { id: 'fixture', title: 'Synthetic', goal: 'Synthetic', enabled: true, every: 'daily', at: '09:00', zone: 'UTC' } as any
+  for (const start of ['send', 'runScheduled']) {
+    // The check takes a moment, and the Lead may begin a read of its own meanwhile.
+    let starting = false, busy = false
+    const s = await rig({ configured: true, controls: { readRequestInFlight: () => busy, projectOpen: async () => { busy = starting; return true } } })
+    await s.journal.stop(); await s.journal.runStopEffects(async () => {}); await s.controls.readThread(); await s.controls.idle()
+    starting = true
+    const goal = s.journal.state.budget!.logicalGoalId
+    if (start === 'runScheduled') { assert.notEqual((await s.controls.runScheduled(task, 100)).logicalGoalId, goal); await s.controls.idle(); continue }
+    await assert.rejects(s.controls.send({ idempotencyKey: 'next', text: 'Next' }), code('lead-request-in-flight'))
+    assert.equal(s.journal.state.budget!.logicalGoalId, goal, 'nothing is half begun')
+    assert.equal(s.journal.state.messages.length, 0)
+  }
+})
+
 test('the real HostContext connects window reads and idempotent sends to its Lead owner without starting a disabled child', async t => {
-  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { mkdir, mkdtemp, realpath, rm } = await import('node:fs/promises')
   const { join } = await import('node:path')
   const { Host, StateStore } = await import('../src/index.js')
   const { silent } = await import('./fixtures/harness.js')
-  const home = await mkdtemp('/tmp/hd-lead-window-')
+  const home = await realpath(await mkdtemp('/tmp/hd-lead-window-')), project = join(home, 'project')
+  await mkdir(project)
   const host = new Host({ leadEnabled: true, logger: silent, state: new StateStore(join(home, 'state.json')), catalogRefreshMs: 0 })
   t.after(async () => { await host.dispose(); await rm(home, { recursive: true, force: true }) })
   await host.start()
+  await host.call('workspace/open', { path: project })
   const journal = await createLeadJournal({ async read() { return [] }, async append() {} })
   await journal.setPolicy(policy)
   await journal.updateBudget({ version: 1, type: 'initialize', now: 100, logicalGoalId: 'logical', caps: contract.caps, freshnessMs: 1000 })
   let spawns = 0
-  host.createLeadService({ journal, project: { id: 'demo', path: home }, model: 'fixture-model', prices: {},
+  host.createLeadService({ journal, project: { id: 'demo', path: project }, model: 'fixture-model', prices: {},
     resolveTool: async () => { throw new Error('unused') }, freezePlan: async proposal => proposal,
     readEvidence: async () => { throw new Error('unused') },
     createSupervisor: () => ({ live: false, ensure: async () => { spawns++ }, send: async () => { throw new Error('unused') }, stop: async () => {}, ownershipWithdrawn() {} }) })
@@ -788,6 +1037,68 @@ test('a keychain that did not release the key refuses a send and a Resume by tha
   await start.controls.send({ idempotencyKey: 'start', text: 'Inspect' }); await start.controls.idle()
   const parked = await start.controls.readThread()
   assert.equal(parked.waitReason, 'lead-request-key-locked'); assert.equal(parked.wayOut, 'resume'); assert.equal(parked.failure?.fix, undefined)
+})
+
+// An earlier build called a key sealed with an older key locked, and wrote that wait in the journal, where it outlives the update.
+test('a wait recorded as a locked keychain is shown as the unreadable key it is known to be, with the way to Settings', async () => {
+  let standing: Record<string, unknown> = { readable: false }
+  const s = await rig({ configured: true, service: { async status() { return { configured: true, protection: 'synthetic cipher', ...standing } } } })
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-key-locked')
+  const before = s.journal.state.seq, wait = await s.controls.readThread()
+  assert.equal(wait.waitReason, 'lead-request-key-unreadable'); assert.equal(wait.wayOut, null); assert.equal(wait.stage, 'you-blocked')
+  const { at, ...failure } = wait.failure!
+  assert.deepEqual(failure, { reason: 'lead-request-key-unreadable', cause: 'auth', fix: 'model-key', detail: "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead." })
+  assert.equal(at, s.journal.state.managementAt ?? undefined)
+  assert.equal(s.journal.state.seq, before, 'reading rewrites nothing'); assert.equal(s.journal.state.managementReason, 'lead-request-key-locked')
+  // Known no longer: the wait is what was recorded, and Resume can work.
+  for (const now of [{ locked: true }, {}, { readable: true, agent: { name: 'Codex' } }]) {
+    standing = now
+    const locked = await s.controls.readThread()
+    assert.equal(locked.waitReason, 'lead-request-key-locked'); assert.equal(locked.wayOut, 'resume')
+  }
+})
+
+test('another one running the Lead ends a wait for a key or an agent, and no other', async () => {
+  const change = async (reason: string | null, phase: 'waiting-for-user' | null = 'waiting-for-user') => {
+    const s = await rig({ configured: true })
+    if (phase) await s.journal.setManagementPhase(phase, reason as never)
+    const before = s.journal.state
+    await s.controls.runnerChanged()
+    return { s, before, now: s.journal.state }
+  }
+  for (const reason of ['lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-locked', 'lead-request-key-refused',
+    'lead-request-agent-missing', 'lead-request-agent-signed-out', 'lead-request-agent-limit', 'lead-request-agent-breach']) {
+    const { s, now } = await change(reason), window = await s.controls.readThread()
+    assert.equal(now.managementReason, 'lead-agent-changed', reason)
+    assert.equal(window.waitReason, 'lead-agent-changed', reason); assert.equal(window.wayOut, 'resume', reason); assert.equal(window.failure, undefined, reason)
+    assert.equal(now.messages.at(-1)?.role, 'system', 'what stopped it stays in the thread')
+    assert.equal(s.sends.length, 0, 'the person goes on, not the desk')
+  }
+  // A plan, an approval, an uncertain send, a closed project, a worker's result, and a request that failed for itself.
+  for (const reason of ['lead-plan-unseatable', 'lead-plan-refused', 'lead-publication-needs-you', 'lead-request-uncertain', 'lead-chat-effect-uncertain', 'lead-request-project-closed',
+    'lead-result-awaiting-person', 'lead-handback-pending', 'lead-budget-unknown', 'lead-request-failed', 'lead-request-agent-failed', 'lead-request-agent-away']) {
+    const { before, now } = await change(reason)
+    assert.equal(now.managementReason, reason); assert.equal(now.seq, before.seq, reason)
+  }
+  const idle = await change(null, null)
+  assert.equal(idle.now.seq, idle.before.seq, 'an idle Lead is told nothing')
+  assert.equal((await idle.s.controls.readThread()).waitReason, null)
+})
+
+test('a press that finds the key unreadable is refused by name, and the open card changes with it', async () => {
+  for (const press of ['resume', 'send'] as const) {
+    // A slow store: what the desk asks by itself stays locked until the person's press has the answer.
+    let known = false
+    const s = await rig({ configured: true, service: { async status(_provider: string, pressed = false) { known ||= pressed; return { configured: true, protection: 'synthetic cipher', ...(known ? { readable: false } : { locked: true }) } } } })
+    await s.journal.setManagementPhase('waiting-for-user', 'lead-request-key-locked')
+    assert.equal((await s.controls.readThread()).waitReason, 'lead-request-key-locked')
+    await s.controls.idle(); const pushed = s.notifications.length
+    await assert.rejects(press === 'resume' ? s.controls.resume({ expectedRevision: s.journal.state.seq }) : s.controls.send({ idempotencyKey: 'press', text: 'Inspect' }), code('lead-key-unreadable'))
+    await s.controls.idle()
+    const latest = s.notifications.slice(pushed).at(-1) as any
+    assert.equal(latest?.params.waitReason, 'lead-request-key-unreadable', press); assert.equal(latest.params.wayOut, null)
+    assert.equal(s.sends.length, 0)
+  }
 })
 
 test('a Lead that cannot start for want of a key waits under that cause, with the key as the fix and no Resume', async () => {
@@ -2871,12 +3182,22 @@ test('a stop kept once the thread moves on says what stopped and carries the sto
   assert.equal(s.journal.state.budget!.stop!.at, 2_000)
   // The desk is away for a while; a message queued meanwhile arrives much later and moves the stopped thread on.
   now = 900_000; await s.controls.send({ idempotencyKey: 'later', text: 'Say hello once' })
-  const kept = s.journal.state.messages.find(message => message.role === 'system' && message.text === 'This goal was stopped.')
-  assert.ok(kept, 'the kept line says what stopped')
+  const kept = s.journal.state.messages.find(message => message.role === 'system' && message.text === 'Dex was stopped.')
+  assert.ok(kept, 'no plan was agreed: the kept line names the Lead, not a goal')
   assert.equal(kept!.at, 2_000, 'dated at the stop')
   const shown = (await s.controls.readThread()).thread.messages
   assert.equal(shown.find((message: any) => message.id === kept!.id)?.at, 2_000)
   assert.equal(shown.find((message: any) => message.role === 'user')?.at, 900_000)
+})
+
+test('#2982: with a plan agreed the kept line still names the goal', async () => {
+  const s = await rig({ configured: true, controls: { readRequestInFlight: () => false } })
+  try {
+    await s.journal.offerCard(plan); await s.call('lead/card/decide', planClick); await s.controls.idle()
+    await s.journal.stop(); await s.journal.runStopEffects(async () => {})
+    await s.controls.send({ idempotencyKey: 'next', text: 'Start the next one' })
+    assert.ok(s.journal.state.messages.some(message => message.role === 'system' && message.text === 'This goal was stopped.'))
+  } finally { s.controls.close() }
 })
 
 test('a goal stopped at its limit is still kept as that once the limit is Off', async () => {
@@ -2890,7 +3211,7 @@ test('a goal stopped at its limit is still kept as that once the limit is Off', 
     await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
     assert.equal(s.journal.state.budget!.caps.usdMicros, LEAD_LIMITS.maxUsdMicros)
     await s.controls.send({ idempotencyKey: 'next', text: 'Start the next one' })
-    assert.ok(s.journal.state.messages.some(message => message.role === 'system' && message.text === 'Stopped at the spending limit.'))
+    assert.ok(s.journal.state.messages.some(message => message.role === 'system' && message.text === 'Dex was stopped at its spending allowance.'))
   } finally { s.controls.close() }
 })
 
@@ -2927,4 +3248,112 @@ test('a failed request on the window carries the time its wait began, and none w
   const failure = (await untimed.controls.readThread()).failure
   assert.ok(failure)
   assert.equal(Object.hasOwn(failure, 'at'), false)
+})
+
+const NEWEST_FIRST = /Answer their newest message first/
+/** What each turn was told, as the model reads it: the person's words, then the desk's. */
+const turnTexts = (sends: readonly any[]): string[][] => sends.map(send => send.messages.at(-1).content.map((block: any) => block.text))
+
+test('a message written after a turn that stopped or was left unanswered is answered first, and the turn says so', async t => {
+  for (const reason of ['lead-tools-refused', 'lead-child-exited', 'lead-request-timed-out', null]) {
+    let turn = 0
+    const sends: any[] = []
+    const s = await rig({ configured: true, service: { async send(value: any) {
+      sends.push(value)
+      if (++turn > 1) return { status: 'completed', text: 'Four.' }
+      // The Lead had already said a word when it stopped, so the older question looks answered in the conversation.
+      if (reason) { await s.journal.appendModelReply('Let me look.'); await s.journal.setManagementPhase('waiting-for-user', reason as never) }
+      return { status: 'refused' }
+    } } })
+    t.after(() => s.controls.close())
+    await s.controls.send({ idempotencyKey: 'older', text: 'List the project locations' }); await s.controls.idle()
+    await s.controls.send({ idempotencyKey: 'newer', text: 'How many chats do you have' }); await s.controls.idle()
+    await s.controls.send({ idempotencyKey: 'last', text: 'Thanks' }); await s.controls.idle()
+    const [first, second, third] = turnTexts(sends)
+    assert.doesNotMatch(first!.join('\n'), NEWEST_FIRST, 'a first message has nothing before it')
+    assert.match(second!.at(-1)!, NEWEST_FIRST, `${reason}: the last thing the turn is told`)
+    assert.match(second!.at(-1)!, /one short sentence what became of the earlier one, if it still matters/)
+    assert.equal(second!.join('\n').includes('How many chats do you have'), true)
+    assert.doesNotMatch(third!.join('\n'), NEWEST_FIRST, 'answered since, nothing is left')
+  }
+})
+
+test('a quick question beside a request the Lead is at work on does not put that request down', async t => {
+  for (const earlier of ['begun', 'not begun', 'not in the conversation'] as const) {
+    const sends: any[] = []
+    let turn = 0
+    const s = await rig({ configured: true, controls: { context: { compacting: false, due: () => null, async request() {
+      const words = s.journal.state.messages.map((message: any) => ({ role: message.role, content: [{ type: 'text', text: message.text }, { type: 'text', text: `Desk reference for the preceding person message: ${message.id}` }] }))
+      const at: any[] = earlier !== 'not begun' && turn > 0 ? [{ role: 'assistant', content: [{ type: 'tool_use', id: 'look', name: 'chat_list', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'look', content: '[]', is_error: false }] }] : []
+      return { messages: turn > 0 && earlier === 'not in the conversation' ? [...at, ...words.slice(1)] : [words[0], ...at, ...words.slice(1)], persons: [], epoch: 1 }
+    } } as never }, service: { async send(value: any) { sends.push(value); return ++turn > 1 ? { status: 'completed', text: 'Four.' } : { status: 'refused' } } } })
+    t.after(() => s.controls.close())
+    await s.controls.send({ idempotencyKey: 'older', text: 'Archive the old ones' }); await s.controls.idle()
+    await s.controls.send({ idempotencyKey: 'newer', text: 'How many are there' }); await s.controls.idle()
+    assert.equal(NEWEST_FIRST.test(turnTexts(sends)[1]!.join('\n')), earlier !== 'begun', earlier)
+  }
+})
+
+test('an answer to the Lead, a Resume and an automatic turn are not told that something else comes first', async t => {
+  const sends: any[] = []
+  let next: () => Promise<unknown> = async () => ({ status: 'completed', text: 'Which one?' })
+  const s = await rig({ configured: true, service: { async send(value: any) { sends.push(value); return next() } } })
+  t.after(() => s.controls.close())
+  await s.controls.send({ idempotencyKey: 'ask', text: 'Archive the old ones' }); await s.controls.idle()
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-pr-head-changed')
+  await s.controls.send({ idempotencyKey: 'answer', text: 'The oldest' }); await s.controls.idle()
+  next = async () => { await s.journal.setManagementPhase('waiting-for-user', 'lead-tools-refused'); return { status: 'refused' } }
+  await s.controls.send({ idempotencyKey: 'stops', text: 'And the rest' }); await s.controls.idle()
+  next = async () => ({ status: 'completed', text: 'Done.' })
+  await s.controls.resume({ expectedRevision: s.journal.state.seq }); await s.controls.idle()
+  assert.equal(sends.length, 4)
+  for (const texts of turnTexts(sends)) assert.doesNotMatch(texts.join('\n'), NEWEST_FIRST)
+})
+
+test('Stop is offered whenever it would do something, by the window’s own rule, and not when there is nothing to stop', async t => {
+  let reply!: () => void, uncertain = false
+  const s = await rig({ configured: true, manage: true, controls: { stopEffects: async () => {} }, service: { async send() {
+    await new Promise<void>(resolve => { reply = resolve })
+    if (uncertain) await s.journal.execute({ id: 'lost-chat', request: { method: 'lead/chat/start', params: { text: 'Inspect' }, project, start: null, runId: null },
+      context: { desk: { ...policy, mode: 'manage' }, projectPolicy: null, project, approved: null, budget: null, now: 100, policyInterpretation: 'idle' } }, async () => { throw new Error('synthetic') })
+    return { status: 'completed', text: 'Ready.' }
+  } } })
+  t.after(() => s.controls.close())
+  // As a phone and a browser read it: the field is there only when Stop is offered.
+  const offered = async () => { const { canStop } = parseLeadWindowProjection(JSON.parse(JSON.stringify(await s.controls.readThread()))); assert.notEqual(canStop, false); return canStop === true }
+  const replying = async () => { while (!reply) await new Promise(resolve => setTimeout(resolve, 1)) }
+  assert.equal(await offered(), false, 'nothing was asked yet')
+  await s.controls.send({ idempotencyKey: 'one', text: 'Look' })
+  assert.equal(await offered(), true, 'from the moment the message is taken')
+  await replying(); assert.equal(await offered(), true, 'while it thinks or works')
+  reply(); await s.controls.idle()
+  assert.equal(await offered(), false, 'it has answered')
+
+  // A stop during a reply ends it, and then there is nothing left to stop.
+  reply = undefined as never
+  await s.controls.send({ idempotencyKey: 'two', text: 'Look again' }); await replying()
+  const stopping = s.controls.stop({ expectedRevision: s.journal.state.seq }); reply()
+  assert.notEqual((await stopping).canStop, true)
+  assert.equal(await offered(), false)
+
+  // An operation whose outcome nobody knows holds every message until a stop: the way out has to be there, before and after the thread ends.
+  reply = undefined as never; uncertain = true
+  await s.controls.send({ idempotencyKey: 'three', text: 'Start a chat' }); await replying(); reply(); await s.controls.idle()
+  assert.equal((await s.controls.readThread()).requestInFlight, false)
+  assert.equal(await offered(), true)
+  await s.controls.stop({ expectedRevision: s.journal.state.seq })
+  assert.equal(await offered(), false)
+})
+
+test('Stop is offered for a goal that waits as well as for one that runs, until it ends', async t => {
+  const s = await rig({ configured: true, manage: true, controls: { stopEffects: async () => {} } })
+  t.after(() => s.controls.close())
+  await s.journal.offerCard(plan)
+  assert.notEqual((await s.controls.readThread()).canStop, true, 'a plan that waits for a yes has started nothing')
+  await s.controls.decide(planClick); await s.controls.idle()
+  assert.equal((await s.controls.readThread()).canStop, true)
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-timed-out')
+  assert.equal((await s.controls.readThread()).canStop, true)
+  assert.notEqual((await s.controls.stop({ expectedRevision: s.journal.state.seq })).canStop, true)
 })

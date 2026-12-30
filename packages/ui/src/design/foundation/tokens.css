@@ -604,7 +604,7 @@ body {
      out, not a paragraph being read. The radius is its own: the box is the
      largest soft shape on the screen and takes a corner to match. */
   --hd-composer-min: 44px; /* One line and its room. */
-  --hd-composer-max: 320px;
+  --hd-composer-max: 302px; /* desk: 320px → 302px, fourteen whole lines and their room, so no line is cut */
   --hd-composer-line: 20px; /* The interface line. */
   --hd-composer-radius: var(--hd-radius-2xl); /* desk: 28px, which nothing read → 22px, the corner the shell now draws */
   /* A message and the box it was written in are one shape, one above the other. */

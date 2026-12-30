@@ -226,3 +226,33 @@ test('the Lead profile opens the reviewed patch in Changes', async ({ page }) =>
   await expect(page.getByText('EmptyState.tsx', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('tabIndex', { exact: false }).first()).toBeVisible()
 })
+
+// The narrowest the page is drawn is 320px (the `narrow` scene); 1440px is a whole window.
+for (const theme of ['light', 'dark']) test(`the Lead's message box cuts its model's name only when there is no room, in ${theme}`, async ({ page }) => {
+  const composer = page.getByRole('form', { name: 'Lead composer' })
+  const picker = composer.locator('[data-composer-track="agent"]')
+  /** How much of a name is out of sight, and whether an ellipsis says so. */
+  const read = (name: string) => picker.getByText(name, { exact: true }).evaluate(node => ({
+    hidden: Math.max(node.scrollWidth - node.clientWidth,
+      node.getBoundingClientRect().right - node.closest('[data-composer-track]')!.getBoundingClientRect().right),
+    ellipsis: getComputedStyle(node).textOverflow,
+  }))
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto(`/preview.html?lead-synthetic=agent-long-model&lead-view=window&theme=${theme}`)
+    await expect(picker.getByText('GPT-6.2-Sol', { exact: true })).toBeVisible()
+    for (const name of ['Alpha', 'GPT-6.2-Sol']) expect((await read(name)).hidden, `${name} is whole at ${width}px`).toBeLessThanOrEqual(0.5)
+  }
+  // A name no row this narrow could hold: cut with an ellipsis, inside the composer, and Send stays where it was.
+  const long = 'GPT-6.2-Sol with a much longer name than this row can hold'
+  await picker.getByText('GPT-6.2-Sol', { exact: true }).evaluate((node, text) => { node.textContent = text }, long)
+  const cut = await read(long)
+  expect(cut.hidden).toBeGreaterThan(1)
+  expect(cut.ellipsis).toBe('ellipsis')
+  // The agent's name is the short one and stays whole; shrunk along with the model's it read "A.".
+  expect((await read('Alpha')).hidden, 'Alpha stays whole').toBeLessThanOrEqual(0.5)
+  const [form, track, send] = await Promise.all([composer.boundingBox(), picker.boundingBox(), composer.getByRole('button', { name: 'Send', exact: true }).boundingBox()])
+  expect(track!.x + track!.width).toBeLessThanOrEqual(send!.x)
+  expect(send!.x + send!.width).toBeLessThanOrEqual(form!.x + form!.width)
+  expect(await composer.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+})

@@ -345,11 +345,15 @@ describe('a browser or an assistant on the link', () => {
   const calls: { method: string; kind: string }[] = []
   /** Runs while a call is being answered, before its answer leaves. */
   let during: ((method: string) => Promise<unknown>) | null = null
+  /** What the desk has written down of a request it is about to refuse, and what it was asked about. */
+  let earlier: (() => Promise<{ readonly answer: unknown } | null>) | null = null
+  const looked: unknown[] = []
   /** The desk, and the account's relay beside it: a browser's and an assistant's one way in, and a way in for a phone too. */
   const start = async (confirmTimeoutMs = 400, surfaces: DeviceSurfaces = { browser, assistant }) => {
     service = await PhoneLinkService.start({
       dir, policy, surfaces, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', confirmTimeoutMs,
       call: async (method, _params, device) => { calls.push({ method, kind: device.kind ?? 'phone' }); await during?.(method); return { echoed: method } },
+      earlier: async (method, params, device) => { looked.push([method, params, device.id]); return await earlier?.() ?? null },
     })
     link?.stop()
     await relay?.close()
@@ -363,7 +367,7 @@ describe('a browser or an assistant on the link', () => {
     assert.equal(running.state, 'connected')
     return service
   }
-  afterEach(async () => { calls.length = 0; during = null; link?.stop(); link = null; await service?.close(); await relay?.close(); relay = null })
+  afterEach(async () => { calls.length = 0; during = null; earlier = null; looked.length = 0; link?.stop(); link = null; await service?.close(); await relay?.close(); relay = null })
 
   /** Connects on this network, or through the account's relay as the device the account linked. */
   const connect = async (sim: PhoneSim, deskPub: string, way: 'nearby' | 'account') => {
@@ -724,7 +728,7 @@ describe('a browser or an assistant on the link', () => {
     }
   })
 
-  test('one that leaves before it is answered is not left waiting, and cannot be let in', async () => {
+  test('one that leaves before it is answered cannot be let in: a phone may come back to its question, any other kind is not left waiting', async () => {
     // Long enough that only its leaving ends the wait.
     await start(60_000)
     for (const kind of ['assistant', 'phone'] as const) {
@@ -735,7 +739,8 @@ describe('a browser or an assistant on the link', () => {
       assert.equal(asked!.code, service.usedCodes().at(-1))
       assert.deepEqual(Object.keys(asked!).filter(name => !['id', 'name', 'devicePub', 'deviceId', 'kind', 'code', 'requestedAt'].includes(name)), [])
       sim.close()
-      await until(() => service.pending().length === 0, 'its request goes with it')
+      if (kind === 'phone') await until(() => service.pending()[0]?.left === 'away', 'its request waits for it')
+      else await until(() => service.pending().length === 0, 'its request goes with it')
       assert.equal(service.allow(asked!.id, ['read', 'run']), false)
       assert.deepEqual(service.devices(), [])
     }
@@ -805,6 +810,89 @@ describe('a browser or an assistant on the link', () => {
       sim.close()
       await service.revoke(sim.id)
     }
+  })
+
+  test('a call refused for want of Start work says what the same request came to before, where the desk knows, and is not made', async () => {
+    const starts: DeviceSurface = { ...browser, methods: { ...browser.methods, 'work/start': 'run', 'work/answer': 'answer' } }
+    await start(400, { browser: starts, assistant })
+    const { sim } = await enroll('browser')
+    await allowNext()
+    await sim.next(m => m.t === 'enroll.ok')
+    const refused = { code: 'tierNotGranted', message: 'This device was not allowed to do that.' }
+    // The desk holds nothing of it, or cannot look: the refusal is the one there always was.
+    assert.deepEqual((await sim.request('work/start', { key: 'k-1' })).error, refused)
+    assert.deepEqual(looked, [['work/start', { key: 'k-1' }, sim.id]], 'asked for the device the link proved')
+    earlier = async () => { throw new Error('/Users/jane/acme-app could not be read') }
+    assert.deepEqual((await sim.request('work/start', { key: 'k-1' })).error, refused)
+    earlier = async () => ({ answer: { queued: true } })
+    assert.deepEqual((await sim.request('work/start', { key: 'k-1' })).result, { queued: true })
+    // Taken back while the desk looked: the answer goes to none that may not read, and to none that was removed.
+    earlier = async () => { await service.setTiers(sim.id, []); return { answer: { queued: true } } }
+    assert.deepEqual((await sim.request('work/start', { key: 'k-1' })).error, refused)
+    await service.setTiers(sim.id, ['read'])
+    // Only that: not a call at another tier, one that is not on its table, or one it may make.
+    looked.length = 0
+    earlier = async () => ({ answer: { queued: true } })
+    assert.deepEqual((await sim.request('work/answer', { key: 'k-1' })).error, refused)
+    assert.equal((await sim.request('apps/open', { key: 'k-1' })).error.code, 'notOnPhoneSurface')
+    assert.deepEqual(calls, [], 'no call was made')
+    await service.turnTier(sim.id, 'run', true)
+    assert.deepEqual((await sim.request('work/start', { key: 'k-1' })).result, { echoed: 'work/start' })
+    await service.turnTier(sim.id, 'run', false)
+    assert.deepEqual(looked, [])
+    earlier = async () => { await service.registry.revoke(sim.id, Date.now()); return { answer: { queued: true } } }
+    assert.deepEqual((await sim.request('work/start', { key: 'k-1' })).error, { code: 'revoked', message: 'This device was removed.' })
+    sim.close()
+    // A phone's tiers stand each on its own, and one that may not read is not told either.
+    const phoneToo = await enroll('phone')
+    await allowNext(['answer', 'screen', 'signIn'])
+    await phoneToo.sim.next(m => m.t === 'enroll.ok')
+    looked.length = 0
+    earlier = async () => ({ answer: { queued: true } })
+    assert.deepEqual((await phoneToo.sim.request('work/start', { key: 'k-1' })).error, { code: 'tierNotGranted', message: 'This phone was not allowed to do that.' })
+    assert.equal((await phoneToo.sim.request('work/read', { key: 'k-1' })).error.code, 'tierNotGranted')
+    assert.deepEqual(looked, [])
+    await service.setTiers(phoneToo.sim.id, ['read'])
+    assert.deepEqual((await phoneToo.sim.request('work/start', { key: 'k-1' })).result, { queued: true })
+    for (const method of ['agent/signin', 'apps/open', 'work/answer']) assert.equal((await phoneToo.sim.request(method, { code: 'pasted' })).error.code, 'tierNotGranted', method)
+    assert.deepEqual(looked, [['work/start', { key: 'k-1' }, phoneToo.sim.id]], 'nothing pasted into another call is handed on')
+    phoneToo.sim.close()
+  })
+
+  test('a refusal with nothing to tell keeps its words, also for a device that is removed before it leaves', async t => {
+    await start()
+    const refused = { code: 'tierNotGranted', message: 'This phone was not allowed to do that.' }
+    // Looked for and not found, with the removal while the desk looked.
+    const { sim } = await enroll('phone')
+    await allowNext(['read'])
+    await sim.next(m => m.t === 'enroll.ok')
+    earlier = async () => { await service.registry.revoke(sim.id, Date.now()); return null }
+    assert.deepEqual((await sim.request('work/start', { key: 'k-1' })).error, refused)
+    assert.equal(looked.length, 1)
+    sim.close()
+    // Not looked for at all: the refusal waits behind an answer that is being sealed when the device is removed.
+    const second = await enroll('phone', undefined, 'Another phone')
+    await allowNext(['read'])
+    await second.sim.next(m => m.t === 'enroll.ok')
+    let answering = false, gated = false, sealing = () => {}, release = () => {}
+    const sealed = new Promise<void>(resolve => { sealing = resolve }), gate = new Promise<void>(resolve => { release = resolve })
+    during = async () => { answering = true }
+    const { seal } = Session.prototype
+    const held = t.mock.method(Session.prototype, 'seal', async function (this: Session, ...args: Parameters<typeof seal>) {
+      if (answering && !gated) { gated = true; sealing(); await gate }
+      return seal.apply(this, args)
+    })
+    const read = second.sim.request('work/read', {})
+    await sealed
+    const waits = second.sim.request('apps/open', {})
+    await new Promise(resolve => setTimeout(resolve, 30))
+    await service.registry.revoke(second.sim.id, Date.now())
+    release()
+    assert.equal((await read).ok, true)
+    assert.deepEqual((await waits).error, refused)
+    assert.equal(looked.length, 1)
+    held.mock.restore()
+    second.sim.close()
   })
 
   test('an event that waits behind an answer goes to no device that may not hear it by then', async t => {

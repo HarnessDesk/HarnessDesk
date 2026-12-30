@@ -107,15 +107,15 @@ export interface ScanResult {
   readonly limited?: boolean
   /**
    * Only when the read was given `EventOwners`: the identities of the events
-   * this read counted, for the store to remember as this file's; how many
-   * distinct events it passed over because another file had already counted
-   * them, by that file; and how many model calls the file holds in all,
-   * counted or passed over. See "One event is counted once", `docs/usage-dashboard.md`.
+   * this read counted, for the store to remember as this file's, and the
+   * identities it passed over, grouped by the file that already counted them.
    */
   readonly events?: readonly string[]
-  readonly elsewhere?: ReadonlyMap<string, number>
-  readonly calls?: number
+  readonly elsewhere?: ReadonlyMap<string, ReadonlySet<string>>
 }
+
+const CODEX_TURN_PREFIX = 'codex-turn:'
+export const isCallEvent = (id: string): boolean => !id.startsWith(CODEX_TURN_PREFIX)
 
 /**
  * Who has already counted an event. The ledger keeps rows by the file they
@@ -139,7 +139,6 @@ export interface EventOwners {
 class EventClaims {
   readonly #counted: string[] = []
   readonly #elsewhere = new Map<string, Set<string>>()
-  #calls = 0
   readonly target: ScanTarget
   readonly owners: EventOwners | undefined
 
@@ -148,9 +147,8 @@ class EventClaims {
     this.owners = owners
   }
 
-  /** Whether this read counts the event; `call` is false for a turn boundary, which is not a model call. */
-  take(event: string | null, call = true): boolean {
-    if (call) this.#calls += 1
+  /** Whether this read counts the event. */
+  take(event: string | null): boolean {
     if (!this.owners || event === null) return true
     const owner = this.owners.ownerOf(this.target.runtime, event)
     if (owner !== null && owner !== this.target.path) {
@@ -163,30 +161,16 @@ class EventClaims {
     return true
   }
 
-  result(): Pick<ScanResult, 'events' | 'elsewhere' | 'calls'> {
+  result(): Pick<ScanResult, 'events' | 'elsewhere'> {
     if (!this.owners) return {}
     return {
       events: this.#counted,
-      elsewhere: new Map([...this.#elsewhere].map(([owner, events]) => [owner, events.size])),
-      calls: this.#calls,
+      elsewhere: this.#elsewhere,
     }
   }
 }
 
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 32)
-
-/**
- * What one transcript is called by the agent that wrote it, apart from where
- * it sits: its file name (a session id, or a rollout's dated id), with the
- * session folder in front for a Claude subagent's file. Only used to match a
- * file the ledger counted before events had identities against the file it
- * now reads — see `LedgerStore.reconcileLegacy`.
- */
-export const transcriptIdentity = (path: string): string => {
-  const parts = path.split(/[\\/]/).filter((part) => part !== '')
-  const name = parts.at(-1) ?? path
-  return parts.at(-2) === 'subagents' && parts.length >= 3 ? `${parts.at(-3)}/subagents/${name}` : name
-}
 
 /** How many trailing ids are carried across a resume boundary. */
 const TAIL = 64
@@ -212,7 +196,17 @@ const pendingTurnsFrom = (tail: readonly string[]): PendingTurn[] => {
   }
 }
 
-const scannerIdsFrom = (tail: readonly string[]): string[] => tail.filter((entry) => !entry.startsWith(PENDING_TURNS_TAIL))
+export const scannerIdsFrom = (tail: readonly string[]): string[] => tail.filter((entry) => !entry.startsWith(PENDING_TURNS_TAIL))
+
+const CLAUDE_CALL_PREFIX = 'claude:'
+const QWEN_CALL_PREFIX = 'qwen:'
+
+/** Only these older cursors kept call IDs, in the same form these scanners still read. */
+export const cursorCallPrefix = (kind: CorpusKind): string | null => {
+  if (kind === 'claude') return CLAUDE_CALL_PREFIX
+  if (kind === 'qwen') return QWEN_CALL_PREFIX
+  return null
+}
 
 // Insight retains source-wide samples, so its cursor must retain source-wide
 // IDs too: a repeated old message after an append is still the same call.
@@ -695,7 +689,7 @@ export const scanCodexRollout = async (
         context.followsCompaction = false
         if (!afterCompaction) {
           const turnAt = parseTime(record.timestamp)
-          if (turnAt !== null && claims.take(`codex-turn:${digest(JSON.stringify(raw))}`, false)) {
+          if (turnAt !== null && claims.take(CODEX_TURN_PREFIX + digest(JSON.stringify(raw)))) {
             addTurn(into, target.path, target.runtime, turnAt, context.model, context.project)
           }
         }
@@ -926,7 +920,7 @@ export const scanClaudeTranscript = async (
     if (at === null) return
     const model = record.message?.model
     if (typeof model !== 'string' || model === '') return
-    const counted = claims.take(typeof id === 'string' && id !== '' ? `claude:${id}` : null)
+    const counted = claims.take(typeof id === 'string' && id !== '' ? CLAUDE_CALL_PREFIX + id : null)
     pending.push(counted ? { kind: 'model', model } : { kind: 'model', model, elsewhere: true })
     if (!counted) return
     const project = projectRootOf(record.cwd ?? '')
@@ -1066,7 +1060,7 @@ export const scanQwenTranscript = async (
     if (at === null) return
     const model = record.model
     if (typeof model !== 'string' || model === '') return
-    const counted = claims.take(typeof id === 'string' && id !== '' ? `qwen:${id}` : null)
+    const counted = claims.take(typeof id === 'string' && id !== '' ? QWEN_CALL_PREFIX + id : null)
     pending.push(counted ? { kind: 'model', model } : { kind: 'model', model, elsewhere: true })
     if (!counted) return
     const project = projectRootOf(record.cwd ?? '')

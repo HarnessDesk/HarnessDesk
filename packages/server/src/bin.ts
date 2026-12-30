@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { accountCloudUrl, accountStayCloudUrl, runsFromCheckout } from './cloud-origin.js'
+import { acquireDeskWriter, type DeskWriter } from './goals/writer-lease.js'
 import { ASSISTANTS_USAGE } from './managed-assistants.js'
 import { ACCOUNT_USAGE, PHONE_USAGE, managedCommand } from './managed-commands.js'
 import type { ManagedDoor } from './managed-host.js'
@@ -48,16 +49,16 @@ const options = {
 } as const
 
 /** Asks for the passphrase on the terminal, or takes one line of standard input where there is none. */
-const unlockHost = async (home: string): Promise<Buffer> => {
-  const { PASSPHRASE_MIN, hasHostKey, openHostKey } = await import('./host-key.js')
-  if (await hasHostKey(home)) return openHostKey(home, await askSecret('Passphrase for this host: '))
+const askPassphrase = async (home: string, signal: AbortSignal): Promise<string> => {
+  const { PASSPHRASE_MIN, hasHostKey } = await import('./host-key.js')
+  if (await hasHostKey(home)) return askSecret('Passphrase for this host: ', signal)
   if (process.stdin.isTTY) {
     process.stderr.write(`Set a passphrase for this host's encrypted storage, at least ${PASSPHRASE_MIN} characters.\n` +
       'You type it at each unlocked start. It is not kept anywhere, so it cannot be recovered.\n')
   }
-  const passphrase = await askSecret('New passphrase: ')
-  if (process.stdin.isTTY && await askSecret('The same again: ') !== passphrase) throw new Error('The two passphrases differ. Nothing was set.')
-  return openHostKey(home, passphrase)
+  const passphrase = await askSecret('New passphrase: ', signal)
+  if (process.stdin.isTTY && await askSecret('The same again: ', signal) !== passphrase) throw new Error('The two passphrases differ. Nothing was set.')
+  return passphrase
 }
 
 /** One paired device's id in 64 begins with a dash. It is still an id, not an option. */
@@ -120,7 +121,7 @@ const main = async (): Promise<number> => {
       io: { write: text => { process.stdout.write(text) }, interactive: interactive(), ask: askLine, get columns() { return process.stdout.columns } } })
   }
 
-  const serveHost = async (management?: ManagedDoor, key?: Buffer) => {
+  const serveHost = async (writer: DeskWriter, management?: ManagedDoor, key?: Buffer) => {
     if (managed && !await stat(join(uiRoot, 'index.html')).then(info => info.isFile(), () => false)) {
       throw new Error('The host interface is missing. Install the complete archive.')
     }
@@ -133,7 +134,7 @@ const main = async (): Promise<number> => {
     process.on('unhandledRejection', reason => recordCrash('unhandledRejection', reason))
 
     const { host, logger, extensions } = createDefaultHost({
-      stateDir: home, version, headlessMachine: managed,
+      stateDir: home, deskWriter: writer, version, headlessMachine: managed,
       // No keychain and no browser here: secrets need the person's passphrase, and a sign-in page is opened elsewhere.
       ...(managed ? { credentialCipher: key ? hostKeyCipher(key) : await lockedHostCipher(home),
         accountOpenExternal: () => Promise.reject(new Error('This host has no browser.')) } : {}),
@@ -154,15 +155,17 @@ const main = async (): Promise<number> => {
     })
     let running
     let door
+    let phone
     try {
       await loadBuiltinPlugins({ host, extensions })
       await host.start()
       running = await serve({ host, logger, port: Number(values.port ?? process.env['HARNESSDESK_PORT'] ?? 0), uiRoot,
         ...(management ? { management } : {}) })
       door = await openClientDoor({ host, logger, home, hostVersion: version })
+      phone = managed ? null : await host.call('phone/state', {})
     } catch (error) {
       logger.error('Host startup failed', { error: String(error) })
-      await Promise.allSettled([host.dispose(), extensions.dispose(), running?.close()])
+      await Promise.allSettled([door?.close(), host.dispose(), extensions.dispose(), running?.close()])
       await logger.flush()
       throw error
     }
@@ -173,7 +176,6 @@ const main = async (): Promise<number> => {
         finally { try { await extensions.dispose() } finally { await logger.flush() } }
       }
     }
-    const phone = managed ? null : await host.call('phone/state', {})
     return { ...running, close, phone }
   }
   if (managed) {
@@ -181,17 +183,28 @@ const main = async (): Promise<number> => {
     const { hasHostKey } = await import('./host-key.js')
     const commandIndex = tokens.find(token => token.kind === 'positional')?.index
     const args = process.argv.slice(2).filter((_argument, index) => index !== commandIndex)
-    return managedHostCommand({ command, home, version, entry: fileURLToPath(import.meta.url), args, serveHost,
-      ...(values.unlock ? { unlock: () => unlockHost(home) } : {}),
+    return managedHostCommand({ command, home, version, entry: fileURLToPath(import.meta.url), args,
+      serveHost: (management, key, writer) => serveHost(writer, management, key),
+      ...(values.unlock ? { unlock: (signal: AbortSignal) => askPassphrase(home, signal) } : {}),
       started: async () => values.unlock || !await hasHostKey(home).catch(() => true) ? undefined
         : 'It is locked: its encrypted storage stays closed until it is started with --unlock.' })
   }
 
-  const running = await serveHost()
+  const writer = await acquireDeskWriter(home)
+  const running = await serveHost(writer).catch(async (error: unknown) => {
+    await writer.release()
+    throw error
+  })
   process.stdout.write(`\nHarnessDesk host ready\n  ${running.url}/?token=${running.token}\n${running.phone?.enabled ? `  phone link on port ${running.phone.port}\n` : ''}`)
-  const shutdown = () => { void running.close().finally(() => process.exit(0)) }
-  process.once('SIGINT', shutdown)
-  process.once('SIGTERM', shutdown)
+  let closing = false
+  const shutdown = () => {
+    if (closing) return
+    closing = true
+    void running.close().finally(() => writer.release()).finally(() => process.exit(0))
+  }
+  // Both signals must remain handled until the save and writer release finish.
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
   return 0
 }
 

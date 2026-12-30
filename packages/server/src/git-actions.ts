@@ -1,16 +1,32 @@
 import { execFile } from 'node:child_process'
-import { lstat, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 
-import type { GitStoppedMerge } from '@harnessdesk/protocol'
+import type { GitStoppedMerge, LandedMerge } from '@harnessdesk/protocol'
 
 import { readGit } from './git-read.js'
+import { gitCommandsOff } from './git-hardening.js'
+import {
+  assertChangeKeepsFiles,
+  assertHardResetAgreed,
+  assertIgnoredFilesPreserved,
+  assertMergeEndKeepsFiles,
+  assertMergeKeepsFiles,
+  assertRebaseKeepsFiles,
+  assertRestoreKeepsFiles,
+  assertStashKeepsFiles,
+  assertSubmodulesKeepFiles,
+  recursesSubmodules,
+  submodulePlaces,
+} from './git-ignored.js'
 import { concluding, gitlinkPaths, mergeAttempt } from './git.js'
-import { withGitMutation } from './git-mutation.js'
+import { withGitMutation, withGitMutationAt } from './git-mutation.js'
+import { assertNoCommitLeft, commonDir } from './git-ops.js'
 import { gitReason } from './git-reason.js'
 import { isRevisionName, isSha } from './git-revision.js'
+import { lstat, readdir, realpath, stat } from './plain-fs.js'
 import { parsePorcelain } from './porcelain.js'
 
 /**
@@ -26,30 +42,33 @@ import { parsePorcelain } from './porcelain.js'
  *   in the working tree and name the files. The Changes surface shows
  *   conflicted paths and a commit concludes the operation — that is a state
  *   the app can hold, so refusing it would just be a worse git.
- * - Rebase *aborts* on conflict and says nothing changed. A half-done rebase
+ * - Rebase *aborts* on conflict, and says nothing changed when it finds that
+ *   so. A half-done rebase
  *   is a state this app has no surface for, and "finish it in a terminal" is
  *   not an answer a toolbar button gets to give.
  */
 
 const run = promisify(execFile)
 
-type GitRunner = (root: string, args: readonly string[], timeout?: number) => Promise<string>
+type GitRunner = (root: string, args: readonly string[], timeout?: number, env?: NodeJS.ProcessEnv) => Promise<string>
 
 /** Requested mutations retain the person's Git configuration. */
-const personRunner: GitRunner = async (root, args, timeout = 20_000) => {
-  const { stdout } = await run('git', ['-C', root, ...args], { timeout, maxBuffer: 32 * 1024 * 1024 })
+const personRunner: GitRunner = async (root, args, timeout = 20_000, env) => {
+  const { stdout } = await run('git', ['-C', root, ...args], { timeout, maxBuffer: 32 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) })
   return stdout
 }
 
 let testRunner: GitRunner | null = null
 export const setGitRunnerForTest = (runner: GitRunner | null): void => { testRunner = runner }
 
-const personGit: GitRunner = (root, args, timeout) => (testRunner ?? personRunner)(root, args, timeout)
+const personGit: GitRunner = (root, args, timeout, env) => (testRunner ?? personRunner)(root, args, timeout, env)
 const git: GitRunner = async (root, args, timeout) => testRunner
   ? testRunner(root, args, timeout)
   : (await readGit(root, args, { timeout: timeout ?? 20_000, maxBuffer: 32 * 1024 * 1024 })).stdout
 
 const NETWORK = 120_000
+
+const keepIgnored = '--no-overwrite-ignore'
 
 const fail = (doing: string, error: unknown): never => {
   throw new Error(`${doing}: ${gitReason(error)}`)
@@ -77,11 +96,11 @@ const resolveCommitish = async (root: string, ref: string): Promise<string> => {
   }
 }
 
-/** A branch name, judged by git itself. */
-const checkBranchName = async (root: string, name: string): Promise<void> => {
+/** A branch name, judged by git itself. Answers the name Git reads: `@{-1}` is the branch before this one. */
+const checkBranchName = async (root: string, name: string): Promise<string> => {
   if (name.startsWith('-')) throw new Error(`"${name}" is not a usable branch name.`)
   try {
-    await git(root, ['check-ref-format', '--branch', name])
+    return (await git(root, ['check-ref-format', '--branch', name])).trim() || name
   } catch {
     throw new Error(`"${name}" is not a usable branch name.`)
   }
@@ -144,9 +163,65 @@ export interface MergeOutcome {
   readonly summary: string
   /** Paths left conflicted in the working tree; empty when the verb concluded. */
   readonly conflicts: readonly string[]
-  readonly merged?: { readonly branch: string; readonly commit: string }
+  readonly merged?: LandedMerge
   /** A merge left stopped on its conflicts: what an abort of it names. */
   readonly stopped?: GitStoppedMerge
+}
+
+/** The automatic stashes this repository keeps, newest first: the commit each is, and the one it was made on. */
+const automaticStashes = async (root: string): Promise<{ readonly ref: string; readonly commit: string; readonly on: string }[]> =>
+  (await git(root, ['stash', 'list', '--format=%gd%x00%H%x00%P%x00%gs']).catch(() => '')).split('\n').flatMap((line) => {
+    const [ref, commit, on, said] = line.split('\0')
+    return said === 'autostash' ? [{ ref: ref!, commit: commit!, on: on!.split(' ')[0]! }] : []
+  })
+
+/**
+ * Watches for local edits Git set aside by itself and could not put back. Git
+ * calls the verb done all the same and leaves the work in a stash, so what
+ * comes back here is the sentence that says where; empty when nothing stayed.
+ */
+const watchSetAside = async (root: string): Promise<() => Promise<string>> => {
+  const before = new Set((await automaticStashes(root)).map(({ commit }) => commit))
+  const on = await head(root)
+  // Worktrees share one list of stashes: only one made on this checkout's own commit is this verb's.
+  return async () => {
+    const kept = (await automaticStashes(root)).find((stash) => !before.has(stash.commit) && stash.on === on)
+    // The number moves when another stash is made; the commit does not.
+    return kept ? ` Your own uncommitted changes conflicted on coming back. They are kept in ${kept.ref} (${kept.commit.slice(0, 7)}). Settle the conflicts in Changes, then apply that stash there if anything is missing.` : ''
+  }
+}
+
+/** The last value of a yes-or-no setting, or null when nobody set it. */
+const settingOf = async (root: string, key: string): Promise<boolean | null> =>
+  git(root, ['config', '--bool', '--get', key]).then((out) => out.trim() === 'true', (error: { code?: number }) => {
+    if (error.code === 1) return null
+    throw error
+  })
+
+/** Whether `git merge` here sets local edits aside first: the branch's own options win over `merge.autoStash`. */
+const mergeStashes = async (root: string, branch: string | null): Promise<boolean> => {
+  const words = branch ? await mergeOptions(root, branch) : null
+  const said = words?.findLast((word) => word === '--autostash' || word === '--no-autostash')
+  return said ? said === '--autostash' : await settingOf(root, 'merge.autostash') === true
+}
+
+/** Whether the person's settings pick how a merge is made, which moves files other than Git's own way (`ort`) does. */
+const otherStrategy = async (root: string, branch: string | null): Promise<boolean> => {
+  const options = branch ? await mergeOptions(root, branch) ?? [] : []
+  const words = [...options, ...(await configValue(root, 'pull.twohead')).split(/\s+/).filter(Boolean)]
+  if (words.some((word) => word.includes('subtree'))) {
+    throw new Error('This branch is set to merge as a subtree, and which files that writes cannot be told before it runs. Merge it in a terminal. No checkout files were changed.')
+  }
+  return words.some((word, at) => {
+    const before = words[at - 1] ?? ''
+    // The value of the option before it, and the names in `pull.twohead`.
+    if (/^(?:-s|--strat[a-z]*)$/.test(before) || (at >= options.length && !word.startsWith('-'))) return word !== 'ort'
+    if (/^--strat[a-z]*-/.test(word)) return true
+    const named = /^(?:-s|--strat[a-z]*=)(.+)$/.exec(word)?.[1]
+    if (named !== undefined) return named !== 'ort'
+    // `-X`, and either letter among others behind one dash.
+    return /^-[^-]*[sX]/.test(word) && word !== '-s'
+  })
 }
 
 // ------------------------------------------------------------------- commit
@@ -194,7 +269,7 @@ export const commitAll = async (
   root: string,
   message: string,
   paths?: readonly string[],
-): Promise<{ sha: string }> => withGitMutation(root, async () => {
+): Promise<{ sha: string; note?: string }> => withGitMutation(root, async () => {
   if (message.trim().length === 0) throw new Error('A commit needs a message.')
   if (paths !== undefined && paths.length === 0) {
     throw new Error('No files were chosen — pick the files to commit, or commit everything.')
@@ -213,6 +288,7 @@ export const commitAll = async (
       )
     }
   }
+  let note = ''
   try {
     if (paths) {
       const normalised = paths.map((path) => path.replaceAll('\\', '/'))
@@ -231,12 +307,15 @@ export const commitAll = async (
       await personGit(root, ['commit', '-m', message, '--', ...named.map(literal)])
     } else {
       await personGit(root, ['add', '-A'])
+      await assertMergeEndKeepsFiles(root, 'commit')
+      const setAside = await watchSetAside(root)
       await personGit(root, ['commit', '-m', message])
+      note = (await setAside()).trim()
     }
   } catch (error) {
     fail('Could not commit', error)
   }
-  return { sha: (await head(root)) ?? '' }
+  return { sha: (await head(root)) ?? '', ...(note ? { note } : {}) }
 })
 
 // ------------------------------------------------- stage, unstage, discard
@@ -338,7 +417,9 @@ export const unstageFiles = async (root: string, paths: readonly string[]): Prom
  *   through `trash`, where it can be put back — never deleted — and without a
  *   Trash the verb refuses and the file stays;
  * - a conflicted file, or a folder that is its own repository, is refused in
- *   words; a file with nothing to discard is left alone.
+ *   words; a file with nothing to discard is left alone;
+ * - a file of the person's where a tracked one goes (a folder took its name, or
+ *   a file took its folder's) stops the whole discard: git would remove it.
  */
 export const discardFiles = async (
   root: string,
@@ -376,6 +457,8 @@ export const discardFiles = async (
   for (const path of drop) {
     if ((await lstat(targets.get(path)!).catch(() => null))?.isDirectory()) throw new Error(`"${path}" is a folder, not a file.`)
   }
+  const leaving = new Set(drop)
+  await assertRestoreKeepsFiles(top, restore, leaving)
   // The Trash can refuse; a restored edit cannot come back. So the new files
   // go first, and a refusal leaves every tracked edit as it was.
   const trashed: string[] = []
@@ -383,6 +466,8 @@ export const discardFiles = async (
     await trash!(targets.get(path)!)
     trashed.push(path)
   }
+  // The Trash takes a while, so what stands in the way is looked at again.
+  if (drop.length > 0) await assertRestoreKeepsFiles(top, restore, new Set())
   try {
     if (restore.length > 0) await personGit(top, ['restore', '--worktree', '--', ...restore.map(spec)])
     const intended = drop.filter((path) => byPath.get(path)?.worktree === 'A')
@@ -395,6 +480,60 @@ export const discardFiles = async (
 
 // ------------------------------------------------------------ pull and push
 
+const pullFastForward = async (root: string): Promise<string[]> => {
+  const mode = (await git(root, ['config', '--type=bool-or-str', '--get', 'pull.ff']).catch((error: { code?: number }) => {
+    if (error.code === 1) return ''
+    throw error
+  })).trim()
+  switch (mode) {
+    case '': return []
+    case 'true': return ['--ff']
+    case 'false': return ['--no-ff']
+    case 'only': return ['--ff-only']
+    default: throw new Error('Git pull.ff must be true, false or only.')
+  }
+}
+
+/**
+ * What `git pull` does once its merge is in and `submodule.recurse` is on: the
+ * same command, so a submodule's own `update` setting, which can name a
+ * program, is passed over by `--checkout` as it is there. Left out, a
+ * submodule stayed on its old commit and the next commit of everything moved
+ * it back.
+ */
+const followSubmodules = async (root: string, before: string | null): Promise<string> => {
+  const top = await checkoutTop(root)
+  const behind = [...await submodulePlaces(top, 'HEAD')].filter(([, { wanted, at }]) => at !== wanted)
+  /** Which submodules moved and which did not, read from where each one is. */
+  const moved = async (): Promise<string> => {
+    const now = await submodulePlaces(top, 'HEAD').catch(() => new Map() as Awaited<ReturnType<typeof submodulePlaces>>)
+    const follows = ([path]: readonly [string, unknown]): boolean => now.get(path)?.at === now.get(path)?.wanted && now.has(path)
+    const [done, left] = [behind.filter(follows), behind.filter((one) => !follows(one))].map((some) => some.map(([path]) => path).join(', '))
+    return `${done ? ` Updated: ${done}.` : ''}${left ? ` Not updated: ${left}.` : ''}`
+  }
+  try {
+    await assertSubmodulesKeepFiles(root, fetchCommit)
+    await personGit(top, ['submodule', 'update', '--recursive', '--checkout'], NETWORK)
+  } catch (error) {
+    const said = await head(root) === before ? 'Could not pull:' : 'The pull is merged, but not every submodule was updated.'
+    throw new Error(`${said}${await moved()} ${gitReason(error)}`)
+  }
+  return moved()
+}
+
+/**
+ * Brings one commit to a submodule as `git submodule update` does: from the
+ * branches of its remote, then by its id. No other submodule is asked for
+ * anything, so a fetch told to leave submodules out stays that way.
+ */
+const fetchCommit = async (submodule: string, commit: string): Promise<void> => {
+  await personGit(submodule, ['fetch'], NETWORK).catch(() => {})
+  if (await git(submodule, ['cat-file', '-e', `${commit}^{commit}`]).then(() => true, () => false)) return
+  const remotes = await listRemotes(submodule)
+  const remote = remotes.includes('origin') ? 'origin' : remotes[0]
+  if (remote) await personGit(submodule, ['fetch', '--', remote, commit], NETWORK).catch(() => {})
+}
+
 /**
  * Pulls the current branch from what it tracks. A clean pull says what
  * arrived; a conflicted merge stays in the working tree with its files
@@ -405,8 +544,37 @@ export const discardFiles = async (
  */
 export const pull = async (root: string): Promise<MergeOutcome> => withGitMutation(root, async () => {
   const before = await head(root)
+  const branch = await currentBranch(root)
+  if (branch === null) throw new Error('Could not pull: You are not currently on a branch.')
+  const ff = await pullFastForward(root)
+  const stashes = await settingOf(root, 'pull.autostash')
+  const autostash = stashes === null ? [] : [stashes ? '--autostash' : '--no-autostash']
+  const recurse = await recursesSubmodules(root)
+  await personGit(root, ['fetch'], NETWORK).catch(error => fail('Could not pull', error))
+  const fetchHead = (await git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'FETCH_HEAD'])).replace(/\r?\n$/, '')
+  const available = await readFile(fetchHead, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return ''
+    throw error
+  })
+  const revisions = [...new Set(available.split('\n').flatMap(line => {
+    const [revision, status] = line.split('\t')
+    return status === '' && revision && isSha(revision) ? [revision] : []
+  }))]
+  if (revisions.length === 0) throw new Error('Could not pull: There is no tracking information for the current branch.')
+  const moved = 'The checkout or fetched revisions changed during the fetch. Try pulling again.'
+  const setAside = await watchSetAside(root)
+  const how = {
+    stashes: stashes ?? await mergeStashes(root, branch),
+    otherStrategy: await otherStrategy(root, branch),
+    // A submodule told to stay out of the fetch lacks the commit it is about to move to.
+    ...(recurse ? { fetch: fetchCommit } : {}),
+  }
+  await assertMergeKeepsFiles(root, revisions, how)
+  if (await currentBranch(root) !== branch || await head(root) !== before) throw new Error(moved)
+  if (await readFile(fetchHead, 'utf8').catch(() => null) !== available) throw new Error(moved)
   try {
-    await personGit(root, ['pull', '--no-rebase', '--no-edit'], NETWORK)
+    // Git reads the fetched heads and their descriptions together to generate its usual merge message.
+    await personGit(root, ['merge', '--no-edit', keepIgnored, ...ff, ...autostash, 'FETCH_HEAD'], NETWORK)
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {
@@ -419,12 +587,16 @@ export const pull = async (root: string): Promise<MergeOutcome> => withGitMutati
     }
     fail('Could not pull', error)
   }
+  const kept = await setAside()
+  const followed = recurse
+    ? await followSubmodules(root, before).catch((error: Error) => { throw new Error(`${error.message}${kept}`) })
+    : ''
   const after = await head(root)
-  if (before === after) return { summary: 'Already up to date.', conflicts: [] }
+  if (before === after) return { summary: `Already up to date.${followed}`, conflicts: [] }
   const count = Number((await git(root, ['rev-list', '--count', `${before}..${after}`]).catch(() => '')).trim())
   return {
-    summary: Number.isFinite(count) && count > 0 ? `Pulled ${count} commit${count === 1 ? '' : 's'}.` : 'Pulled.',
-    conflicts: [],
+    summary: `${Number.isFinite(count) && count > 0 ? `Pulled ${count} commit${count === 1 ? '' : 's'}.` : 'Pulled.'}${followed}${kept}`,
+    conflicts: kept ? await conflictedFiles(root).catch(() => []) : [],
   }
 })
 
@@ -525,7 +697,7 @@ export const push = async (root: string, expected: { readonly branch?: string } 
 })
 
 /** Fetches every remote, pruning remote-tracking refs their remote dropped. */
-export const fetch = async (root: string): Promise<{ summary: string }> => {
+export const fetch = async (root: string): Promise<{ summary: string }> => withGitMutation(root, async () => {
   const remotes = await listRemotes(root)
   if (remotes.length === 0) throw new Error('This repository has no remote to fetch from.')
   try {
@@ -534,13 +706,21 @@ export const fetch = async (root: string): Promise<{ summary: string }> => {
     fail('Could not fetch', error)
   }
   return { summary: `Fetched ${remotes.join(', ')}.` }
-}
+})
 
 // --------------------------------------------------------- merge and rebase
 
+/** For a merge the desk makes as part of another step, rather than the one a person asked for by name. */
+interface MergeHow {
+  /** The commit `ref` was looked at as: one that moved since is refused. */
+  readonly at?: string
+  /** False in a checkout an agent writes in: a hook there can be the agent's own. */
+  readonly hooks?: false
+}
+
 /** Merges a revision into the current branch, leaving conflicts in place. */
-export const merge = async (root: string, ref: string, expectedBranch?: string): Promise<MergeOutcome> =>
-  withGitMutation(root, () => mergeWithin(root, ref, expectedBranch))
+export const merge = async (root: string, ref: string, expectedBranch?: string, how: MergeHow = {}): Promise<MergeOutcome> =>
+  withGitMutation(root, () => mergeWithin(root, ref, expectedBranch, undefined, how))
 
 /**
  * The subject git itself would have written had it been handed the name.
@@ -615,14 +795,17 @@ const splitOptions = (value: string): string[] | null => {
   return words
 }
 
+/** The words of `branch.<name>.mergeOptions`; null when git refuses the value. */
+const mergeOptions = async (root: string, branch: string): Promise<string[] | null> =>
+  splitOptions(await personGit(root, ['config', '--get', `branch.${branch}.mergeOptions`]).catch(() => ''))
+
 /**
  * The `--into-name` a destination's `branch.<name>.mergeOptions` gives `git merge`,
  * which names the destination in the subject instead of the branch itself. The
  * last one wins, as on git's own command line.
  */
 const intoName = async (root: string, branch: string): Promise<string | null> => {
-  const options = await personGit(root, ['config', '--get', `branch.${branch}.mergeOptions`]).catch(() => '')
-  const words = splitOptions(options)
+  const words = await mergeOptions(root, branch)
   if (words === null) return null
   let into: string | null = null
   words.forEach((word, at) => {
@@ -633,9 +816,10 @@ const intoName = async (root: string, branch: string): Promise<string | null> =>
   return into
 }
 
-const mergeWithin = async (root: string, ref: string, expectedBranch?: string, prepare?: () => Promise<() => void>): Promise<MergeOutcome> => {
+const mergeWithin = async (root: string, ref: string, expectedBranch?: string, prepare?: () => Promise<() => void>, { at, hooks }: MergeHow = {}): Promise<MergeOutcome> => {
   const before = await head(root)
   const revision = await resolveCommitish(root, ref)
+  if (at !== undefined && revision !== at) throw new Error(`${ref} changed while it was being merged, so nothing was merged. Look again before merging.`)
   const branch = await currentBranch(root)
   const moved = 'The destination branch changed. Close this question and check Changes before merging.'
   if (expectedBranch !== undefined && branch !== expectedBranch) throw new Error(moved)
@@ -646,12 +830,17 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
     else await resolveCommitish(root, destination)
   }
   const message = await mergeMessage(root, ref, revision, branch)
+  const how = { stashes: await mergeStashes(root, branch), otherStrategy: await otherStrategy(root, branch) }
+  const setAside = await watchSetAside(root)
   const check = await prepare?.()
+  // After the preparation: what it takes its time over, a file can appear in.
+  await assertMergeKeepsFiles(root, [revision], how)
   // Preparing reads the attempt again, which takes a while, and Git merges into whatever is checked out by then.
-  if (expectedBranch !== undefined && prepare && await currentBranch(root) !== expectedBranch) throw new Error(moved)
+  if (expectedBranch !== undefined && await currentBranch(root) !== expectedBranch) throw new Error(moved)
+  const without = hooks === false ? ['-c', 'core.hooksPath=/dev/null', ...await gitCommandsOff(root)] : []
   check?.()
   try {
-    await personGit(root, ['merge', '--no-edit', ...(message ? ['-m', message] : []), revision])
+    await personGit(root, [...without, 'merge', '--no-edit', keepIgnored, ...(message ? ['-m', message] : []), revision])
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {
@@ -667,10 +856,11 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   // Capture the destination while competing host checkout and ref mutations
   // still wait on this operation, then return that observation with the result.
   const after = destination ? await resolveCommitish(root, destination) : await head(root)
+  const kept = await setAside()
   return {
-    summary: before === after ? `Already up to date with ${ref}.` : `Merged ${ref}.`,
-    conflicts: [],
-    ...(branch && after ? {merged:{branch, commit:after}} : {}),
+    summary: before === after ? `Already up to date with ${ref}.` : `Merged ${ref}.${kept}`,
+    conflicts: kept ? await conflictedFiles(root).catch(() => []) : [],
+    ...(branch && after ? {merged:{branch, commit:after, ...(kept ? {note:kept.trim()} : {})}} : {}),
   }
 }
 
@@ -705,12 +895,15 @@ export const mergeAbort = async (
   ) {
     throw new Error('This is not the merge that was shown here: it ended, or another one started since, so nothing was aborted. Look again before aborting.')
   }
+  await assertMergeEndKeepsFiles(root, 'abort')
+  const setAside = await watchSetAside(root)
   try {
     await personGit(root, ['merge', '--abort'])
   } catch (error) {
     fail('Could not abort the merge', error)
   }
-  return { summary: 'The merge is aborted; the checkout is as it was before it.' }
+  const kept = await setAside()
+  return { summary: kept ? `The merge is aborted.${kept}` : 'The merge is aborted; the checkout is as it was before it.' }
 })
 
 /** A person's merge answer is earned by reachability on the named destination. */
@@ -763,15 +956,24 @@ const verifyMergeWithin = async (root: string, revision: string, expectedBranch:
 /** Holds the destination lock through preparation, merge and reachability verification.
  * Preparation returns a synchronous live-state check, called immediately before Git writes.
  */
-export const mergeVerified = async (root: string, revision: string, expectedBranch: string, prepare: () => Promise<() => void>): Promise<{ branch: string; commit: string }> => withGitMutation(root, async () => {
+export const mergeVerified = async (root: string, revision: string, expectedBranch: string, prepare: () => Promise<() => void>): Promise<LandedMerge> => withGitMutation(root, async () => {
   const destination = await destinationOf(root, expectedBranch)
   if (!destination.checkedOut) {
     await fastForwardWithin(root, revision, destination.branch, prepare)
     return verifyMergeWithin(root, revision, expectedBranch)
   }
+  // Asked again after it landed, as when the answer could not be saved: Git would refuse over the conflicts its first time left.
+  const landed = await verifyMergeWithin(root, revision, expectedBranch).catch(() => null)
+  if (landed) {
+    const check = await prepare()
+    check()
+    return landed
+  }
   const outcome = await mergeWithin(root, revision, expectedBranch, prepare)
-  if (outcome.conflicts.length) throw new Error(outcome.summary)
-  return verifyMergeWithin(root, revision, expectedBranch)
+  // Once it landed, conflicts are those of the person's own edits coming back: a note, never a failure.
+  if (outcome.conflicts.length && !outcome.merged) throw new Error(outcome.summary)
+  const note = outcome.merged?.note
+  return { ...await verifyMergeWithin(root, revision, expectedBranch), ...(note ? { note } : {}) }
 })
 
 /**
@@ -808,29 +1010,60 @@ const fastForwardWithin = async (root: string, revision: string, branch: string,
 
 /**
  * Rebases the current branch onto a revision — and aborts itself on
- * conflict, reporting that nothing changed. See the module note: a paused
- * rebase is a state this app has no surface for.
+ * conflict. That nothing changed is said only once it is read back: the same
+ * branch at the same commit, the same status, the same ignored files, nothing
+ * new where the rebase writes, no rebase underway and no edits left in a stash.
+ * See the module note: a paused rebase is a state this app
+ * has no surface for.
  */
 export const rebase = async (root: string, onto: string): Promise<{ summary: string }> => withGitMutation(root, async () => {
-  await resolveCommitish(root, onto)
+  const revision = await resolveCommitish(root, onto)
+  const setAside = await watchSetAside(root)
+  const writes = await assertRebaseKeepsFiles(root, revision, {
+    stashes: await settingOf(root, 'rebase.autostash') === true,
+    remakesMerges: !/^(?:|false|no|off|0)$/i.test(await configValue(root, 'rebase.rebaseMerges')),
+  })
+  // After the look, which found nothing of the person's where the rebase writes: what stands there later was left behind.
+  const top = (await git(root, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '')
+  const place = async (): Promise<string> => {
+    const status = await git(top, ['status', '--porcelain=v1', '--ignored=matching', '-z'])
+    const tracked = new Set((await git(top, ['ls-files', '-z'])).split('\0'))
+    const own = parsePorcelain(status).filter(({ index }) => index === '?' || index === '!').map(({ path }) => path)
+    const found = await Promise.all([...new Set([...own, ...writes])].filter((path) => !tracked.has(path)).sort().map(async (path) => {
+      const file = join(top, path)
+      const now = await lstat(file).catch(() => null)
+      return [path, !now ? 'gone' : now.isDirectory() ? (await readdir(file)).sort().join('/') : [now.ino, now.size, now.mtimeMs].join(':')]
+    }))
+    return JSON.stringify([await head(root), await currentBranch(root), status, found])
+  }
+  const before = await place()
   try {
-    await personGit(root, ['rebase', onto])
+    await personGit(root, ['rebase', revision])
   } catch (error) {
     // Read the wreckage before undoing it: the abort is what makes this verb
     // safe, and it is also what destroys the only evidence of *where* the
     // rebase stopped. "It would not apply cleanly" with no files named leaves
     // a person to re-run the rebase by hand just to learn that much.
     const conflicts = await conflictedFiles(root).catch(() => [])
+    // With none underway there is nothing to abort: Git refused before it began.
+    const underway = async (): Promise<boolean> => (await Promise.all(['rebase-merge', 'rebase-apply'].map(async (name) =>
+      stat((await git(root, ['rev-parse', '--path-format=absolute', '--git-path', name])).replace(/\r?\n$/, '')).then(() => true, () => false)))).includes(true)
     await personGit(root, ['rebase', '--abort']).catch(() => {})
+    const kept = await setAside()
+    const undone = await underway()
+      ? 'and could not be undone: it is still underway. Finish or abort it in a terminal.'
+      : !kept && await place().catch(() => null) === before
+        ? 'and was aborted; nothing changed.'
+        : `and was aborted, but the checkout is not as it was. Look in Changes.${kept}`
     const named =
       conflicts.length > 0
         ? ` ${conflicts.length === 1 ? 'The file that clashed' : `The ${conflicts.length} files that clashed`}: ${conflicts.join(', ')}.`
         : ''
     throw new Error(
-      `The rebase onto ${onto} would not apply cleanly and was aborted; nothing changed.${named} (${gitReason(error)})`,
+      `The rebase onto ${onto} would not apply cleanly ${undone}${named} (${gitReason(error)})`,
     )
   }
-  return { summary: `Rebased onto ${onto}.` }
+  return { summary: `Rebased onto ${onto}.${await setAside()}` }
 })
 
 // ------------------------------------------------- revert and cherry-pick
@@ -844,6 +1077,7 @@ export const revertCommit = async (root: string, sha: string): Promise<MergeOutc
   if (!isSha(sha)) throw new Error(`"${sha}" is not a commit id.`)
   const parents = (await git(root, ['show', '-s', '--format=%P', sha])).trim().split(' ').filter(Boolean)
   const mainline = parents.length > 1 ? ['-m', '1'] : []
+  if (parents[0]) await assertChangeKeepsFiles(root, sha, parents[0])
   try {
     await personGit(root, ['revert', '--no-edit', ...mainline, sha])
   } catch (error) {
@@ -866,6 +1100,7 @@ export const cherryPick = async (root: string, sha: string): Promise<MergeOutcom
   if (parents.length > 1) {
     throw new Error('That is a merge commit; cherry-pick the commits it merged instead.')
   }
+  await assertChangeKeepsFiles(root, parents[0] ?? null, sha)
   try {
     await personGit(root, ['cherry-pick', sha])
   } catch (error) {
@@ -889,11 +1124,14 @@ export type ResetMode = 'soft' | 'mixed' | 'hard'
  * Moves the current branch to a commit. Soft and mixed destroy nothing —
  * the work sits in the tree either way. Hard is the one verb in this file
  * that erases uncommitted work, and it runs only because the dialog that
- * calls it says so in red and asks again.
+ * calls it says so in red and asks again. Files Git does not track are not in
+ * that sentence, so the first ask is refused with their names;
+ * `overwriteIgnored` is the person's yes to exactly those, as they were.
  */
-export const reset = async (root: string, to: string, mode: ResetMode): Promise<void> => withGitMutation(root, async () => {
+export const reset = async (root: string, to: string, mode: ResetMode, overwriteIgnored?: string): Promise<void> => withGitMutation(root, async () => {
   if (mode !== 'soft' && mode !== 'mixed' && mode !== 'hard') throw new Error(`"${mode}" is not a reset mode.`)
   const target = await resolveCommitish(root, to)
+  if (mode === 'hard') await assertHardResetAgreed(root, target, overwriteIgnored)
   try {
     await personGit(root, ['reset', `--${mode}`, target])
   } catch (error) {
@@ -908,10 +1146,12 @@ export const reset = async (root: string, to: string, mode: ResetMode): Promise<
  * The same dirty-tree refusal every checkout gets applies; the caller runs
  * that preflight, the way `git/createBranch` composes it.
  */
-export const checkoutCommit = async (root: string, sha: string): Promise<void> => withGitMutation(root, async () => {
+export const checkoutCommit = async (root: string, sha: string, leave?: string): Promise<void> => withGitMutation(root, async () => {
   if (!isSha(sha)) throw new Error(`"${sha}" is not a commit id.`)
+  await assertNoCommitLeft(root, sha, leave)
+  await assertIgnoredFilesPreserved(root, [sha])
   try {
-    await personGit(root, ['checkout', '--detach', sha])
+    await personGit(root, ['checkout', '--detach', keepIgnored, sha])
   } catch (error) {
     fail('Could not check the commit out', error)
   }
@@ -919,11 +1159,13 @@ export const checkoutCommit = async (root: string, sha: string): Promise<void> =
 
 // ----------------------------------------------------------------- branches
 
-export const renameBranch = async (root: string, from: string, to: string): Promise<void> => withGitMutation(root, async () => {
-  await checkBranchName(root, from)
+/** `allowed` throws when this branch may not be renamed. It is asked last: nothing is waited for between it and Git. */
+export const renameBranch = async (root: string, from: string, to: string, allowed?: (branch: string) => void): Promise<void> => withGitMutation(root, async () => {
+  const branch = await checkBranchName(root, from)
   await checkBranchName(root, to)
+  allowed?.(branch)
   try {
-    await personGit(root, ['branch', '-m', from, to])
+    await personGit(root, ['branch', '-m', branch, to])
   } catch (error) {
     fail(`Could not rename ${from}`, error)
   }
@@ -975,31 +1217,98 @@ export const deleteTag = async (root: string, name: string): Promise<void> => {
 
 // ------------------------------------------------------------------ stashes
 
+/**
+ * All worktrees share one list of stashes, and Git drops by place. So what the
+ * desk does to the list waits for its turn there too, inside the checkout's own.
+ */
+const withStashList = async <T>(root: string, operation: () => Promise<T>): Promise<T> => withGitMutationAt(`${await commonDir(root)} stashes`, operation)
+
 /** Sets the working tree aside, untracked files included. */
-export const stashSave = async (root: string, message?: string): Promise<void> => {
+export const stashSave = async (root: string, message?: string): Promise<void> => withGitMutation(root, async () => {
   const label = message?.trim()
+  // A stash ends in a hard reset, which puts every tracked file back.
+  if (await head(root)) await assertStashKeepsFiles(root)
   try {
-    const out = await personGit(root, [
+    const out = await withStashList(root, () => personGit(root, [
       'stash',
       'push',
       '--include-untracked',
       ...(label && label.length > 0 ? ['-m', label] : []),
-    ])
+    ]))
     if (/No local changes to save/i.test(out)) throw new Error('There is nothing to stash.')
   } catch (error) {
     fail('Could not stash', error)
   }
+})
+
+const stashes = async (root: string): Promise<readonly { readonly ref: string; readonly commit: string }[]> =>
+  (await git(root, ['stash', 'list', '--format=%gd%x00%H'])).split('\n').flatMap((line) => {
+    const [ref, commit] = line.split('\0')
+    return ref && commit ? [{ ref, commit }] : []
+  })
+
+/**
+ * The stash a person was shown, as the commit it is and where it stands now.
+ * All worktrees share one list, so its place moves whenever a stash is made or
+ * dropped in any of them; the commit does not. A caller that names no commit
+ * means whatever stands at `ref`.
+ */
+const stashShown = async (root: string, ref: string, sha: string | undefined, doing: string): Promise<{ readonly ref: string; readonly commit: string }> => {
+  checkStashRef(ref)
+  const all = await stashes(root)
+  const found = sha === undefined ? all.find((stash) => stash.ref === ref) : all.find((stash) => stash.commit === sha)
+  if (found) return found
+  throw new Error(sha === undefined ? `${doing}: there is no ${ref}.` : 'The stash list changed. Look again.')
 }
+
+/**
+ * Drops the stash that is `commit`. Git drops by place, and reads the place
+ * itself a moment after the host did, so a stash made in between moves it. The
+ * desk makes none meanwhile; an agent or a terminal can. Git says which commit
+ * it took: one that was not meant goes back on the list, and
+ * the right one is looked for again. Where Git's words do not say it, the list
+ * does, as far as it can.
+ */
+const dropStash = (root: string, ref: string, sha: string | undefined): Promise<void> => withStashList(root, async () => {
+  const doing = 'Could not drop the stash'
+  let { ref: place, commit } = await stashShown(root, ref, sha, doing)
+  for (let tries = 3; ; tries -= 1) {
+    const before = await stashes(root)
+    const said = await personGit(root, ['stash', 'drop', place], undefined, { LC_ALL: 'C' }).catch((error: unknown) => fail(doing, error))
+    let took = /\(([0-9a-f]{40,64})\)/.exec(said)?.[1]
+    if (!took) {
+      const left = new Set((await stashes(root)).map((stash) => stash.commit))
+      if (!left.has(commit)) return
+      took = before.find((stash) => !left.has(stash.commit))?.commit
+      if (!took) throw new Error('The stash list changed. Look again.')
+    }
+    if (took === commit) return
+    try {
+      const message = (await git(root, ['show', '-s', '--format=%s', took])).trim()
+      await personGit(root, ['stash', 'store', '-m', message, took])
+    } catch (error) {
+      fail(`Another stash took this one's place and was dropped instead. Its work is still in the commit ${took}. Putting it back`, error)
+    }
+    if (tries === 1) throw new Error('The stash list changed. Look again.')
+    ;({ ref: place, commit } = await stashShown(root, ref, commit, doing))
+  }
+})
 
 /**
  * Applies a stash — dropping it too when `pop`. On conflict git itself
  * keeps the entry, pop or not, so nothing set aside is ever lost to a
  * conflicted apply; the files are named and the tree shows them.
+ *
+ * It is applied by its commit, and a pop drops afterwards: `git stash pop`
+ * keeps only the place in mind, and another worktree can stash while the files
+ * are being written.
  */
-export const stashApply = async (root: string, ref: string, pop = false): Promise<MergeOutcome> => {
-  checkStashRef(ref)
+export const stashApply = async (root: string, ref: string, pop = false, sha?: string): Promise<MergeOutcome> => withGitMutation(root, async () => {
+  const { commit } = await stashShown(root, ref, sha, 'Could not apply the stash')
+  const [stash, base, , untracked] = (await git(root, ['show', '-s', '--format=%H %P', commit])).trim().split(' ')
+  if (stash && base) await assertChangeKeepsFiles(root, base, stash, untracked)
   try {
-    await personGit(root, ['stash', pop ? 'pop' : 'apply', ref])
+    await personGit(root, ['stash', 'apply', commit])
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {
@@ -1010,17 +1319,15 @@ export const stashApply = async (root: string, ref: string, pop = false): Promis
     }
     fail('Could not apply the stash', error)
   }
-  return { summary: pop ? 'Applied and dropped the stash.' : 'Applied the stash.', conflicts: [] }
-}
+  if (!pop) return { summary: 'Applied the stash.', conflicts: [] }
+  // The files are back, so a drop that did not happen is said beside that and is no failure.
+  const kept = await dropStash(root, ref, commit).then(() => null, (error: unknown) => error instanceof Error ? error.message : String(error))
+  return { summary: kept === null ? 'Applied and dropped the stash.' : `Applied the stash. ${kept}`, conflicts: [] }
+})
 
-export const stashDrop = async (root: string, ref: string): Promise<void> => {
-  checkStashRef(ref)
-  try {
-    await personGit(root, ['stash', 'drop', ref])
-  } catch (error) {
-    fail('Could not drop the stash', error)
-  }
-}
+/** Drops the stash that was shown, `sha`; the last copy of what it holds. */
+export const stashDrop = async (root: string, ref: string, sha?: string): Promise<void> =>
+  withGitMutation(root, () => dropStash(root, ref, sha))
 
 // ---------------------------------------------------------- patch and diff
 

@@ -1546,9 +1546,14 @@ export class BrowserService extends Service {
     const cdp = await this.admitted(await this.reach({ inPlace: true }), ['site'])
     const finish = async (viewport: BrowserViewport): Promise<EmulateResult> => {
       if (!options.screenshot) return viewport
-      await this.admitted(cdp, ['site'])
-      const shot = await this.picture(cdp, {}, options.screenshot === 'small')
-      return { ...viewport, screenshot: shot.url, ...(options.screenshot === 'small' ? { factor: shot.factor } : {}) }
+      try {
+        await this.admitted(cdp, ['site'])
+        const shot = await this.picture(cdp, {}, options.screenshot === 'small')
+        return { ...viewport, screenshot: shot.url, ...(options.screenshot === 'small' ? { factor: shot.factor } : {}) }
+      } catch {
+        // The device settings have already been applied.
+        return viewport
+      }
     }
     if (options.reset) {
       await cdp.send('Emulation.setUserAgentOverride', { userAgent: '' })

@@ -245,6 +245,11 @@ describe('an approval, as a second door to the same answer', () => {
     })
     // A request that names nothing beyond its summary shows nothing beside it, and an empty list is not a line.
     expect(approvalDoor({ ...base, type: 'permission', summary: 'Use a tool', filesystem: [], options }).detail).toEqual({})
+    // What the desk could not read, both ends of a move and a folder the change also opens stand here as on the card.
+    expect(approvalDoor({ ...base, type: 'permission', summary: 'More room', extraGrants: [{ label: 'Additional permissions', value: '{"devices":["camera"]}' }], options }).detail.lists)
+      .toEqual([{ label: 'Additional permissions', items: ['{"devices":["camera"]}'] }])
+    expect(approvalDoor({ ...base, type: 'fileChange', grantRoot: '/opt/shared', changes: [{ path: 'a.ts', kind: { type: 'update', movePath: 'b.ts' }, diff: '' }], options }).detail.lists)
+      .toEqual([{ label: 'Files', items: ['a.ts → b.ts'] }, { label: 'Write anywhere in, for this session', items: ['/opt/shared'] }])
   })
 
   it('shows a command whole, with the reason the runtime gave', () => {

@@ -1,4 +1,4 @@
-import { ruleTitleWords, checkRetryRefusal, endedOnPersonAnswer, currentTurn, isBusy, isPersonReviewStep, sessionKey, type Session, type SessionKey, type BoardEvidence, type EvidenceView, type FindingRunView, type FindingView, type FlowCheckAttempt, type FlowExecution, type Intent, type TeamSignal } from '@harnessdesk/protocol'
+import { ruleTitleWords, sentBackCard, stepsWaitingAgain, checkRetryRefusal, endedOnPersonAnswer, currentTurn, isBusy, isPersonReviewStep, sessionKey, type Session, type SessionKey, type BoardEvidence, type EvidenceView, type FindingRunView, type FindingView, type FlowCheckAttempt, type FlowExecution, type Intent, type TeamSignal } from '@harnessdesk/protocol'
 import { lifecycleWords } from './words.js'
 import { reviewPublication, runPublication, type ReviewPublication } from './review-publication.js'
 import { wordOf } from './words.js'
@@ -287,8 +287,13 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
     picks.set(id, { revision: review.at, attempts: decided })
     for (const one of decided) if (one.keep) kept.set(one.card, one.keep)
   }
+  const waitingAgain = input.continued ? new Set<string>() : stepsWaitingAgain(execution, input.cards)
   for (const round of sorted) {
     const cards = round.cards.map(id => input.cards.find(one => one.id === id))
+    // A person's card set aside to send the work back was not given up, and its round is not short of an answer. While
+    // the step waits to be asked again it reads as the Flow's drawing reads it.
+    const sentBack = roleOf(round.role)?.kind === 'person' && cards.length > 0 && cards.every(card => card && sentBackCard(card))
+      ? { note: cards[0]!.note!, waits: waitingAgain.has(round.role) && !sorted.some(one => one.role === round.role && one.n > round.n) } : null
     const finished = cards.filter(one => one && terminal(one)).length
     // An abandoned card is finished, but nobody answered it.
     const answered = cards.filter(one => one?.state === 'done').length
@@ -297,7 +302,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
     const durationMs = round.state === 'closed' && since !== null && cards.every(Boolean)
       ? Math.max(0, Math.min(Math.max(...cards.map(one => one!.updatedAt)), endedAt ?? Infinity) - since) : null
     rows.push(row(`round-${round.n}`, 'round', `${roundWords(execution, round.n)} · ${round.role}`, {
-      round: round.n, detail: `${answered} of ${round.cards.length} answered`, complete: finished === round.cards.length, durationMs, since,
+      round: round.n, detail: sentBack?.note ?? `${answered} of ${round.cards.length} answered`, complete: finished === round.cards.length, durationMs, since,
       working: execution.state === 'running' && round.state === 'running' && !round.cards.some(id => pending.has(id))
         && (!execution.intake?.heldFor || roleOf(round.role)?.kind !== 'agent'
           || cards.some(card => card?.state === 'claimed' && runCardTiming(execution, card, true, null, input.sessions, true).working)),
@@ -328,7 +333,13 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       if (!card) { rows.push(row(`card-${round.n}-${id}`, 'card', `#${id} · Card unavailable`, { round: round.n, card: id })); return }
       const since = claimAt(card, input.signals ?? [])
       const operation = [...execution.operations].reverse().find(one => one.kind === 'check' && one.card === id)
-      const uncertain = !input.continued && role?.kind === 'check' && operation?.state === 'uncertain'
+      const interrupted = role?.kind === 'check' && operation?.state === 'uncertain'
+      // An ended Run cannot run it again, so it asks nothing. Stop leaves the card open and unclaimed, so the card's
+      // own timing does not say it stopped. Marked done it says Done; abandoned in a stopped Run it says Stopped,
+      // as the flow's step row does.
+      const givenUp = role?.kind === 'check' && execution.state === 'stopped' && card.state === 'abandoned'
+      const cutShort = interrupted && (execution.state === 'settled' || execution.state === 'stopped')
+      const uncertain = !input.continued && interrupted && !cutShort
       const inFlight = role?.kind === 'check' ? operation?.state === 'started' : card.state === 'claimed'
       const timing = runCardTiming(execution, card, inFlight, since, input.sessions, role?.kind === 'agent')
       const { working, stoppedWork, durationMs } = timing
@@ -342,7 +353,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       const assignedSeat = round.seats[index] ?? null
       const approvalWaiting = !input.continued && role?.kind === 'agent' && assignedSeat !== null && input.waitingSeats?.has(assignedSeat) === true
         && (execution.state === 'running' || execution.state === 'stalled') && round.state === 'running' && !terminal(card)
-      if (role?.kind === 'person') { kind = 'person'; if (personWaiting) status = 'Needs you' }
+      if (role?.kind === 'person') { kind = 'person'; if (personWaiting) status = 'Needs you'; else if (sentBack) status = sentBack.waits ? 'Not started' : 'Sent back' }
       let retryRefusal: string | null = null
       if (role?.kind === 'check') {
         kind = 'check'
@@ -353,7 +364,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
         const result = input.evidence?.cards.find(one => one.card === id)?.facts
           .map(one => one.record).filter(one => one.round === round.n && one.fact.kind === 'check' && one.fact.name === round.role && one.fact.run === title)
           .sort((a, b) => b.observedAt - a.observedAt)[0]?.fact
-        status = uncertain ? 'Needs you' : working ? 'Working' : result?.kind === 'check'
+        status = uncertain ? 'Needs you' : cutShort && card.state === 'done' ? status : cutShort || givenUp ? 'Stopped' : working ? 'Working' : result?.kind === 'check'
           ? attemptWords({ exit: result.exit, timedOut: result.timedOut, outcome: card.outcome ?? 'pass' }) : outcome ?? 'Result unavailable'
       }
       if (timing.status) status = timing.status

@@ -34,6 +34,7 @@ import type { ApprovalRouter } from './approvals.js'
 import { undoTurns } from './history.js'
 import {
   sameSandbox,
+  markCodexOptions,
   sessionOptions,
   settingsFromState,
   settingsUpdateFor,
@@ -44,6 +45,7 @@ import {
   type LikeParams,
   type ThreadState,
 } from './mapping/options.js'
+import type { StartedCommand } from './mapping/approvals.js'
 import { CODEX_RUNTIME_ID, mapSummary, mapUsage, nameFromMessage, stripContext } from './mapping/session.js'
 
 /**
@@ -125,6 +127,8 @@ export interface CodexSessionDeps {
    * thread's own turn.
    */
   readonly subagentsRunning?: (threadId: string) => boolean
+  /** See `AgentSession.outlasting`. */
+  readonly outlasting?: (threadId: string) => readonly string[]
   /** Every send on this conversation has had its `turn/start` answered or refused. */
   readonly startSettled?: (threadId: string) => void
 }
@@ -142,7 +146,7 @@ export class CodexSession implements AgentSession {
    */
   readonly #fileChanges = new Map<string, readonly CodexProtocol.v2.FileUpdateChange[]>()
   /** Command items by id, for the stdin approvals that only name the item. */
-  readonly #commands = new Map<string, string>()
+  readonly #commands = new Map<string, StartedCommand>()
   /**
    * The commands a turn has started that Codex still runs, by item id, with
    * the turn that started them and the process id Codex gave them — what Stop
@@ -159,7 +163,7 @@ export class CodexSession implements AgentSession {
   /** Sends still starting a turn here: asked for, not yet answered with the turn they started. */
   #starting = 0
   #turnRevision = 0
-  readonly #interruptions = new Map<string, Promise<void>>()
+  readonly #interruptions = new Map<string, { readonly pending: Promise<void>; readonly commands: readonly string[] }>()
   readonly #turnEndWaiters = new Set<() => void>()
   readonly #pendingInputs: (readonly UserContent[])[] = []
   readonly #recordedInputs = new Map<string, readonly UserContent[]>()
@@ -336,6 +340,8 @@ export class CodexSession implements AgentSession {
     return sessionOptions(this.#state, this.#catalog)
   }
 
+  markedOptions(): readonly ConfigOption[] { return markCodexOptions(this.options()) }
+
   /** The folders this thread may change, read back from what Codex last reported. */
   async writeRoots(): Promise<WriteRootsReadback> {
     return writeRootsReadback(this.#state, this.#catalog, 'runtimeWorkspaceRoots' in this.#pendingOverrides)
@@ -448,6 +454,9 @@ export class CodexSession implements AgentSession {
     this.deps.emit({ type: 'session/options', sessionId: this.id, options: this.options() })
   }
 
+  /** Whose models this conversation is on, by Codex's own name for it. */
+  get modelProvider(): string | null { return this.#state.modelProvider ?? null }
+
   #replaceState(next: ThreadState): void {
     const previous = this.#state
     this.#state = next
@@ -495,11 +504,11 @@ export class CodexSession implements AgentSession {
    * started has to be remembered here for the dialog to say where the input
    * is going.
    */
-  recordCommand(itemId: string, command: string): void {
-    this.#commands.set(itemId, command)
+  recordCommand(itemId: string, started: StartedCommand): void {
+    this.#commands.set(itemId, started)
   }
 
-  commandOf(itemId: string): string | undefined {
+  commandOf(itemId: string): StartedCommand | undefined {
     return this.#commands.get(itemId)
   }
 
@@ -535,6 +544,10 @@ export class CodexSession implements AgentSession {
     this.#interruptions.delete(turnId)
     for (const [item, command] of this.#runningCommands) if (command.turnId === turnId) this.#runningCommands.delete(item)
     for (const settled of this.#turnEndWaiters) settled()
+  }
+
+  commandsAtInterrupt(turnId: string): readonly string[] | undefined {
+    return this.#interruptions.get(turnId)?.commands
   }
 
   get activeTurnId(): TurnId | null {
@@ -742,6 +755,10 @@ export class CodexSession implements AgentSession {
     if (result.status === 'rejected') throw result.reason
   }
 
+  outlasting(): readonly string[] {
+    return this.deps.outlasting?.(this.id) ?? []
+  }
+
   /**
    * Ends the commands the stopped turn was still running.
    *
@@ -799,7 +816,10 @@ export class CodexSession implements AgentSession {
   async interruptTurn(): Promise<void> {
     const turnId = this.#requireActiveTurn('interrupt')
     const prior = this.#interruptions.get(turnId)
-    if (prior) return prior
+    if (prior) return prior.pending
+    // The interrupt can turn a running command into a failed completion before
+    // the turn ends. Remember which commands were still running when Stop came.
+    const commands = [...this.#runningCommands].flatMap(([id, command]) => command.turnId === turnId ? [id] : [])
     const named = this.deps.interruptible?.(this.id, turnId) ?? turnId
     const request = (id: string) => this.deps.server.request('turn/interrupt',
       { threadId: this.id, turnId: id }, { timeoutMs: 2_000 })
@@ -817,7 +837,7 @@ export class CodexSession implements AgentSession {
     })()
     // Keep an acknowledged interrupt until completion, so close after Stop
     // never repeats a request the app-server can leave unanswered.
-    this.#interruptions.set(turnId, interruption)
+    this.#interruptions.set(turnId, { pending: interruption, commands })
     return interruption
   }
 
@@ -1118,7 +1138,7 @@ const reviewTitle = (target: ReviewRequest): string => {
     case 'commit':
       return `Review of commit ${target.sha.slice(0, 7)}`
     case 'custom':
-      return `Review: ${nameFromMessage(target.instructions, 48) ?? 'custom instructions'}`
+      return `Review: ${nameFromMessage(target.instructions) ?? 'custom instructions'}`
   }
 }
 

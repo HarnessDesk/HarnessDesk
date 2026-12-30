@@ -118,6 +118,16 @@ it('root switch and reconnect discard old preview tokens', async () => {
   expect(store.flowGeneration()).not.toBe(before)
 })
 
+it('says where the person’s own edits are when a merge they asked for landed without them', async () => {
+  const note = 'Your own uncommitted changes conflicted on coming back. They are kept in stash@{0}.'
+  const receipt = { version: 1, run: 'run-1', card: 1, revision: 'a'.repeat(40), commit: 'b'.repeat(40), branch: 'main', at: 1, note }
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => method === 'team/state'
+    ? { intents: [{ id: 3, state: 'done', outcome: 'merged', handoff: JSON.stringify({ comparisonMerge: receipt }) }] } : EXECUTION) as never)
+  const said = vi.spyOn(store, 'notice')
+  await store.decideFlowReview('run-1', 3, 'candidate-1', 'merged', 'main', true)
+  expect(said).toHaveBeenCalledWith('info', `Merged. ${note}`)
+})
+
 it('readFlowExecution reads by run id and keeps the answer, whole, in flowExecutions', async () => {
   const spy = vi.spyOn(store.transport, 'request').mockResolvedValue(EXECUTION)
   const result = await store.readFlowExecution('run-1')

@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync
 
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { SIMULATOR_UDID, leadDisplayName, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
-import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
+import { CODEX_ACCOUNT_LINKS, CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
 import { ComputerEngine, ComputerHelper, computerPlatformProblem, IosEngine, iosPlatformProblem, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, PluginStore, setPluginSecretVault, setPluginStore, setRunRecordEngine, RUN_RECORD_NO_PROJECT, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, TOOL_SOCKET_PATH_LIMIT, ToolGateway, type BridgeCaller } from './tool-gateway.js'
@@ -16,6 +16,7 @@ import { ASSISTANTS_COMMAND } from './assistants.js'
 import { attachmentGateway } from './attachments/wiring.js'
 import { builtinPlugins } from '@harnessdesk/plugins'
 
+import { repairConversationLinks, type AgentLinks } from './account-links.js'
 import { AccountSlots, accountIdentity, codexPrimaryHome, writeGatewayConfig, type AccountSlot } from './accounts.js'
 import { AcpAccounts } from './acp-accounts.js'
 import { ACP_REGISTRY_URL, AcpRegistry, storedAgentPaths } from './acp-registry.js'
@@ -31,6 +32,7 @@ import { pluginSecretVault } from './plugin-secrets.js'
 import { consentProject } from './consent/policy.js'
 import { ensureDirectory, syncDirectory } from './directory-sync.js'
 import { Host, type AccountFactory, type HostOptions } from './host.js'
+import { HomeFileReadError } from './home-file.js'
 import { ClaudeFileMeter, claudeAccountFile } from './usage/claude-file.js'
 import { corpusRoot, type CorpusKind, type RemoteEventsSource } from './ledger/index.js'
 import { AgyMeter } from './usage/agy.js'
@@ -213,6 +215,7 @@ export const TOKENLESS_BRIDGE_NOTICE =
   'and the board refuses them.'
 
 export interface BootstrapOptions {
+  readonly deskWriter?: HostOptions['deskWriter']
   /** Launch defaults from the shell; saved feature choices override these. */
   readonly leadEnabled?: boolean
   readonly mobileEnabled?: boolean
@@ -418,10 +421,13 @@ export const createDefaultHost = (
   // of its own — a symlink farm that keeps the sessions, the config and the
   // state database shared and only `auth.json` apart. See `accounts.ts`; the
   // host knows none of this, which is why the factory is built out here.
-  const slots = new AccountSlots(join(stateDir, 'accounts.json'), (message, details) =>
-    logger.child('accounts').info(message, details),
-  )
   const codexHome = codexPrimaryHome(options.codexHome)
+  const codexLinks: AgentLinks = { home: codexHome, ...CODEX_ACCOUNT_LINKS }
+  const slots = new AccountSlots(join(stateDir, 'accounts.json'), (message, details) =>
+    logger.child('accounts').info(message, details), new Map([[CODEX_RUNTIME_ID, codexLinks]]))
+  // A removal the last desk was cut off in comes first of all.
+  try { slots.finishRemovals() }
+  catch (error) { logger.child('accounts').warn('removals that were cut off could not be finished', { error: String(error) }) }
   // A missing auth file cannot establish that a slot is empty: the agent may
   // keep its credential elsewhere, or the slot may need to be signed in again.
   // Retain it until the person explicitly removes it.
@@ -430,7 +436,11 @@ export const createDefaultHost = (
   // case — one may have been made by an older build, or by signing the same
   // account in again outside a flow we drive — so the roster is swept here
   // too, before any of it becomes a runtime with a row of its own.
-  slots.pruneDuplicates(CODEX_RUNTIME_ID, codexHome)
+  try { slots.pruneDuplicates(CODEX_RUNTIME_ID, codexHome) }
+  catch (error) {
+    if (!(error instanceof HomeFileReadError)) throw error
+    logger.child('accounts').warn(error.message)
+  }
   slots.relink(CODEX_RUNTIME_ID, codexHome)
   // Only a slot whose exact runtime was registered owns its account metadata.
   // A configured row skipped for a duplicate id must not describe the survivor.
@@ -463,12 +473,12 @@ export const createDefaultHost = (
     })
 
   const accounts: AccountFactory = {
-    canAdd: (info) => isCodex(info) || acpAccounts.canAdd(info.id),
-    slotOf: (info, allocation) => {
+    canAdd: (info, requireReadable) => isCodex(info) || acpAccounts.canAdd(info.id, requireReadable),
+    slotOf: (info, allocation, requireReadable) => {
       const pending = pendingCodexSlots.get(info.id)
       const slot = pending && pending.runtime === allocation ? pending.slot : codexSlotOf(info)
       if (info.id !== CODEX_RUNTIME_ID && !slot) {
-        const slot = acpAccounts.slotOf(info.id)
+        const slot = acpAccounts.slotOf(info.id, requireReadable)
         return slot ? { ...slot, asksName: true, ownSessions: true } : null
       }
       return slot
@@ -511,7 +521,7 @@ export const createDefaultHost = (
         pendingCodexSlots.set(slot.id, { slot, runtime })
         return runtime
       } catch (error) {
-        slots.remove(slot.id, true, slot)
+        slots.discard(slot)
         throw error
       }
     },
@@ -524,16 +534,16 @@ export const createDefaultHost = (
     rollbackAdd: async (runtime) => {
       const owned = pendingCodexSlots.get(runtime.info.id) ?? codexSlots.get(runtime.info.id)
       if (owned?.runtime !== runtime) return
-      try { slots.remove(runtime.info.id, true, owned.slot) } finally {
+      try { slots.discard(owned.slot) } finally {
         if (pendingCodexSlots.get(runtime.info.id)?.runtime === runtime) pendingCodexSlots.delete(runtime.info.id)
         if (codexSlots.get(runtime.info.id)?.runtime === runtime) codexSlots.delete(runtime.info.id)
       }
     },
-    prepareRemove: (runtime) => {
+    prepareRemove: (runtime, clears) => {
       const owned = codexSlots.get(runtime.info.id)
-      if (!owned || owned.runtime !== runtime || owned.slot.gateway) return null
+      if (!owned || owned.runtime !== runtime) return null
       const position = slots.positionOf(owned.slot)
-      slots.forgetDurably(runtime.info.id, owned.slot)
+      slots.forgetDurably(runtime.info.id, owned.slot, clears)
       const releaseHome = slots.holdHome(owned.slot)
       const finish = (purge: boolean, stopped: boolean) => {
         // Keep an unknown credential home, or any home whose owner did not
@@ -668,7 +678,7 @@ export const createDefaultHost = (
   const gateway = new ToolGateway(socketPath, {
     steerGit: async (caller, params, signal) => {
       const scope = caller ? steeringCallers.get(caller) : undefined
-      if (!scope) return { action: 'done', ok: false, output: 'HarnessDesk: this git write has no conversation caller.' }
+      if (!scope) return host.gitSteering.unclaimed(params)
       return host.gitSteering.handle(scope.runtime, scope.sessionId, params, signal)
     },
     listTools: (caller) => {
@@ -746,7 +756,7 @@ export const createDefaultHost = (
   // behind; so does any update made outside `acp/update`. Nothing runs yet,
   // so every version no row names is collected here, once per start.
   try {
-    const removed = acpRegistry.pruneSuperseded(storedAgentPaths(agentRegistry.entries(), join(stateDir, 'acp-agents')))
+    const removed = acpRegistry.pruneSuperseded(storedAgentPaths(agentRegistry.entries(true), join(stateDir, 'acp-agents')))
     if (removed.length > 0) logger.child('acp-registry').info('superseded agent downloads removed', { removed })
   } catch (error) {
     logger.child('acp-registry').warn('superseded agent downloads were not collected', { error: String(error) })
@@ -856,6 +866,7 @@ export const createDefaultHost = (
   })
 
   const host: Host = new Host({
+    ...(options.deskWriter ? { deskWriter: options.deskWriter } : {}),
     // Quiet: it is read each time the person comes back, and what it finds is logged by the look that follows.
     refreshPath: (agentMissing) => applyLoginShellPath({ stateDir, agentMissing }).settled,
     ...(native ? { computer, phoneScreen, simulator: {
@@ -1010,7 +1021,20 @@ export const createDefaultHost = (
     codexSlots.set(slot.id, { slot, runtime })
   }
 
-  void host.credentials.warm()
+  // An older version deleted a removed account's folder whole, and Codex then
+  // refused every conversation it had recorded through it. Looked for once,
+  // beside everything else, and silent when there is nothing to do.
+  let stopped = false
+  host.onDispose(() => { stopped = true })
+  void repairConversationLinks({
+    agent: CODEX_RUNTIME_ID, links: codexLinks, stateDir, log: logger.child('accounts'), stopped: () => stopped,
+    restore: names => slots.restoreConversations(CODEX_RUNTIME_ID, names),
+  }).catch((error: unknown) => {
+    if (!stopped) logger.child('accounts').warn('Conversations of removed accounts may still not open. HarnessDesk tries again at the next start.', { error: String(error) })
+  })
+
+  // Said again, with the file and what to do, by whatever needs a key.
+  void host.credentials.warm().catch(error => agentsLog.warn('saved keys could not be read', { reason: String(error) }))
   for (const agent of agentRegistry.configs()) {
     if (host.hasRuntime(runtimeId(agent.id))) {
       agentsLog.warn('an agent in agents.json was ignored', {

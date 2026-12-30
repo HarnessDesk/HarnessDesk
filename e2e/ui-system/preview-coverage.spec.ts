@@ -214,7 +214,7 @@ test.describe('preview coverage', () => {
       } finally { await page.context().close() }
     })
 
-    for (const query of ['lead-synthetic=handback-running', 'lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=settings-autonomy', 'lead-synthetic=settings-plugin-steps', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-synthetic=agent-home', 'lead-synthetic=agent-needed', 'lead-synthetic=agent-first-wake', 'lead-synthetic=agent-stand-in', 'lead-synthetic=agent-out', 'lead-synthetic=work-proof', 'lead-synthetic=settings-agents', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
+    for (const query of ['lead-synthetic=handback-running', 'lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=settings-autonomy', 'lead-synthetic=settings-plugin-steps', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=first-name-chat', 'lead-synthetic=opening-jobs', 'lead-synthetic=waiting-messages', 'lead-synthetic=wake-ledger', 'lead-synthetic=agent-home', 'lead-synthetic=agent-needed', 'lead-synthetic=agent-first-wake', 'lead-synthetic=agent-stand-in', 'lead-synthetic=agent-out', 'lead-synthetic=work-proof', 'lead-synthetic=settings-agents', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
       test.setTimeout(360_000)
       // These app scenes own timers and subscriptions, so each gets its own context.
       // Use the configured base URL: the inventory page starts on about:blank.
@@ -288,6 +288,21 @@ test.describe('preview coverage', () => {
       for (const component of result.covered) covered.add(component)
       await dialog.getByRole('button', { name: 'Cancel' }).click()
       await expect(dialog).toHaveCount(0)
+    })
+
+    test('coverage of what stands in for part of a conversation', async () => {
+      const page = getPage()
+      // The composer cannot be drawn while a turn runs, so Stop stands where it was.
+      await page.goto('/preview.html?faults=composer')
+      await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+      const stopped = await collectCoverage(page)
+      expect(stopped.covered).toContain('components/StopTurn.tsx#StopTurn')
+      for (const component of stopped.covered) covered.add(component)
+      await page.goto('/preview.html?frame-wall=conversation&frame-missing-copy=1')
+      await expect(page.getByRole('button', { name: 'Copy what this window has', exact: true })).toBeVisible()
+      const missing = await collectCoverage(page)
+      expect(missing.covered).toContain('components/MissingFromCopy.tsx#MissingFromCopy')
+      for (const component of missing.covered) covered.add(component)
     })
 
     test(`coverage page 2`, async () => {
@@ -514,10 +529,16 @@ test.describe('preview coverage', () => {
       const storageCoverage = await collectCoverage(page)
       expect(storageCoverage.covered).toContain('components/Storage.tsx#StorageSection')
       for (const component of storageCoverage.covered) covered.add(component)
-      await page.getByRole('button', { name: 'Discard worktree…', exact: true }).first().click()
-      await expect(page.getByRole('alertdialog', { name: 'Discard worktree?' })).toBeVisible()
+      // Kept worktrees, and discarding one, are Archive's. This one holds commits on no branch, and a file Git has only part of.
+      await page.goto('/preview.html?partly&lost-commits')
+      const archive = page.locator('[data-frame-id="settings-archive"]')
+      await archive.getByRole('button', { name: 'Review the workspace settings actions', exact: true }).first().click()
+      await page.getByRole('menuitem', { name: 'Discard worktree…', exact: true }).click()
+      const discard = page.getByRole('alertdialog', { name: 'Discard worktree?' })
+      await expect(discard).toContainText('This also deletes 1 commit that is on no branch')
       const discardCoverage = await collectCoverage(page)
-      expect(discardCoverage.covered).toContain('components/DiscardWorktree.tsx#DiscardWorktree')
+      expect(discardCoverage.covered).toEqual(expect.arrayContaining(['components/DiscardWorktree.tsx#DiscardWorktree',
+        'components/WorktreeAlerts.tsx#LostCommits', 'components/WorktreeAlerts.tsx#PartlyInGitFiles']))
       for (const component of discardCoverage.covered) covered.add(component)
     })
 

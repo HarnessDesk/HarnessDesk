@@ -761,6 +761,24 @@ test('runtime information after an answer stays visible outside the work fold', 
   expect(view.trailing).toEqual([notice])
 })
 
+test('a plain line after the answer, such as background work that stopped with the app, does not fold the answer away', () => {
+  const step = item('command', 'c'), said = item('assistantMessage', 'said', { text: 'Starting it.' }), answer = item('assistantMessage', 'a', { text: 'The server runs.' })
+  const line = item('notice', 'n', { text: '“Keep a server running” stopped when HarnessDesk quit.' }), second = item('notice', 'n2', { text: 'Interrupted' })
+  const view = splitTurn(turn([item('userMessage', 'u'), said, step, answer, line, second]))
+  expect(view.work).toEqual([said, step])
+  expect(view.answer).toEqual([answer])
+  expect(view.trailing).toEqual([line, second])
+  // With no answer under the work, or work after it, the line stays where it was among the steps.
+  expect(splitTurn(turn([item('userMessage', 'u'), step, line])).work).toEqual([step, line])
+  const later = item('command', 'c2'), went = splitTurn(turn([item('userMessage', 'u'), said, line, later]))
+  expect(went.work).toEqual([said, line, later])
+  expect(went.answer).toEqual([])
+  // Between two answers it is a step of the turn, as before.
+  const between = splitTurn(turn([item('userMessage', 'u'), said, line, answer]))
+  expect(between.work).toEqual([said, line])
+  expect(between.answer).toEqual([answer])
+})
+
 test('gateway publications remain visible outside the work fold and do not hide a final answer', () => {
   const publication = item('publication', 'p')
   const answer = item('assistantMessage', 'a', { phase: 'final' })

@@ -38,8 +38,12 @@ import {
   stoppedMerge,
   unstageFiles,
 } from '../src/git-actions.js'
-import { commentPrefixOf, concludingMessage, conflictMarkerSize, status } from '../src/git.js'
+import { commentPrefixOf, concluding, concludingMessage, conflictMarkerSize, status } from '../src/git.js'
+import { assertIgnoredFilesPreserved } from '../src/git-ignored.js'
 import { withGitMutation } from '../src/git-mutation.js'
+import { checkout } from '../src/git-ops.js'
+import { trialMerge } from '../src/merge-back.js'
+import { gitMethods } from '../src/methods/git.js'
 
 /**
  * The write verbs against real repositories, one small repository per
@@ -135,10 +139,7 @@ test('a merge over untracked files says which files and what to do, not just the
   for (const name of ['one.txt', 'two.txt', 'three.txt']) await writeFile(join(dir, name), `${name} here, untracked\n`)
   await assert.rejects(merge(dir, 'side'), (error: unknown) => {
     assert.ok(error instanceof Error)
-    assert.match(error.message, /^Could not merge side: The following untracked working tree files would be overwritten by merge: /)
-    assert.match(error.message, /one\.txt/)
-    assert.match(error.message, /three\.txt/)
-    assert.match(error.message, /Move, commit or delete those files in the checkout being merged into, then merge again\.$/)
+    assert.match(error.message, /^Files in .* would be overwritten: one\.txt, three\.txt, two\.txt\. Move them before trying again\.$/)
     return true
   })
   // Refused, not half-done: the files are as they were.
@@ -520,36 +521,65 @@ test('a first push with only a push remote set goes there and starts tracking it
 })
 
 test('pull brings a clean fast-forward down, and fetch reads the remote', async () => {
-  const { origin, work } = await seedRemote()
-  // A second clone advances the shared history.
-  const parent = await tempDir()
-  const other = join(parent, 'other')
-  await run('git', ['clone', '-q', origin, other], { env })
-  await writeFile(join(other, 'a.txt'), 'one\ntwo\n')
+  const { work, other } = await incomingPull()
+  await writeFile(join(other, 'a.txt'), 'one\ntwo\nthree\n')
   await git(other, 'add', '.')
   await git(other, 'commit', '-qm', 'from the other clone')
-  await git(other, 'push', '-q')
 
   const fetched = await fetch(work)
   assert.match(fetched.summary, /Fetched origin/)
 
+  await writeFile(join(work, '.git', 'upload-pack-probe'),
+    '#!/bin/sh\nprintf "contact\\n" >> "$0.log"\nexec git upload-pack "$@"\n')
+  await git(work, 'config', 'remote.origin.uploadpack', 'sh .git/upload-pack-probe')
   const pulled = await pull(work)
+  assert.equal(await readFile(join(work, '.git', 'upload-pack-probe.log'), 'utf8'), 'contact\n')
   assert.match(pulled.summary, /Pulled 1 commit/)
   assert.deepEqual(pulled.conflicts, [])
+  assert.equal(await sha(work, 'HEAD'), await sha(other, 'HEAD'))
+  assert.equal(await readFile(join(work, '.env'), 'utf8'), 'local settings\n')
 
   const again = await pull(work)
   assert.equal(again.summary, 'Already up to date.')
 })
 
+test('pull uses Git’s usual merge message for the commits it fetched', async () => {
+  const { work, other } = await incomingPull()
+  await git(other, 'commit', '--allow-empty', '-qm', 'upstream work')
+  await git(work, 'config', 'pull.ff', 'false')
+  let subject = ''
+  setGitRunnerForTest(async (root, args) => {
+    // The formatter omits heads already reachable from HEAD after the merge.
+    if (args[0] === 'merge') subject = (await git(root, 'fmt-merge-msg', '--no-log', '-F', '.git/FETCH_HEAD')).trim()
+    return git(root, ...args)
+  })
+  const outcome = await pull(work).finally(() => setGitRunnerForTest(null))
+
+  assert.deepEqual(outcome.conflicts, [])
+  assert.equal(await sha(work, 'HEAD^2'), await sha(other, 'HEAD'))
+  assert.match(subject, /^Merge branch 'main' of /)
+  assert.equal((await git(work, 'log', '-1', '--format=%s')).trim(), subject)
+})
+
+test('pull reports a failed fetch without changing the checkout', async () => {
+  const { work, other } = await incomingPull()
+  await git(work, 'remote', 'set-url', 'origin', join(other, 'missing'))
+  const before = await sha(work, 'HEAD')
+  const index = await git(work, 'write-tree')
+
+  await assert.rejects(pull(work), /does not appear to be a git repository/i)
+  assert.equal(await sha(work, 'HEAD'), before)
+  assert.equal(await git(work, 'write-tree'), index)
+  assert.equal(await readFile(join(work, 'a.txt'), 'utf8'), 'one\ntwo\n')
+  assert.equal(await readFile(join(work, '.env'), 'utf8'), 'local settings\n')
+  assert.equal(await concluding(work), null)
+})
+
 test('a conflicted pull stays in the tree with its files named', async () => {
-  const { origin, work } = await seedRemote()
-  const parent = await tempDir()
-  const other = join(parent, 'other')
-  await run('git', ['clone', '-q', origin, other], { env })
+  const { work, other } = await incomingPull()
   await writeFile(join(other, 'a.txt'), 'theirs\n')
   await git(other, 'add', '.')
   await git(other, 'commit', '-qm', 'their line')
-  await git(other, 'push', '-q')
 
   await writeFile(join(work, 'a.txt'), 'ours\n')
   await git(work, 'add', '.')
@@ -564,7 +594,376 @@ test('a conflicted pull stays in the tree with its files named', async () => {
   assert.ok(content.includes('<<<<<<<'))
 })
 
+const ignoreLocalSettings = async (root: string): Promise<void> => {
+  await writeFile(join(root, '.gitignore'), '.env\nprivate/\n')
+  await git(root, 'add', '.gitignore')
+  await git(root, 'commit', '-qm', 'ignore local settings')
+  await writeFile(join(root, '.env'), 'local settings\n')
+}
+
+const trackSettings = async (root: string): Promise<void> => {
+  await writeFile(join(root, '.env'), 'incoming settings\n')
+  await git(root, 'add', '-f', '.env')
+  await git(root, 'commit', '-qm', 'add settings')
+}
+
+const incomingPull = async (): Promise<{ work: string; other: string }> => {
+  const work = await seedRepo()
+  await ignoreLocalSettings(work)
+  const other = join(await tempDir(), 'other')
+  await run('git', ['clone', '-q', work, other], { env })
+  await git(work, 'remote', 'add', 'origin', other)
+  await git(work, 'config', 'branch.main.remote', 'origin')
+  await git(work, 'config', 'branch.main.merge', 'refs/heads/main')
+  return { work, other }
+}
+
+for (const autoStash of [true, false]) {
+  test(`pull honors the person's ${autoStash ? 'opt-in to' : 'opt-out of'} stashing local edits`, async () => {
+    const { work, other } = await incomingPull()
+    await git(work, 'config', 'pull.autoStash', String(autoStash))
+    await git(work, 'config', 'merge.autoStash', String(!autoStash))
+    await writeFile(join(work, 'a.txt'), 'local edit\none\ntwo\n')
+    await writeFile(join(other, 'a.txt'), 'one\ntwo\nupstream edit\n')
+    await git(other, 'commit', '-qam', 'upstream work')
+    const before = await sha(work, 'HEAD')
+
+    if (autoStash) {
+      const outcome = await pull(work)
+      assert.deepEqual(outcome.conflicts, [])
+      assert.equal(await sha(work, 'HEAD'), await sha(other, 'HEAD'))
+      assert.equal(await readFile(join(work, 'a.txt'), 'utf8'), 'local edit\none\ntwo\nupstream edit\n')
+    } else {
+      await assert.rejects(pull(work), /local changes.*would be overwritten/i)
+      assert.equal(await sha(work, 'HEAD'), before)
+      assert.equal(await readFile(join(work, 'a.txt'), 'utf8'), 'local edit\none\ntwo\n')
+    }
+  })
+}
+
+for (const divergent of [false, true]) {
+  test(`pull keeps ignored settings when ${divergent ? 'merging divergent work' : 'fast-forwarding'}`, async () => {
+    const { work, other } = await incomingPull()
+    await trackSettings(other)
+    if (divergent) await git(work, 'commit', '--allow-empty', '-qm', 'local work')
+    const previous = await sha(work, 'HEAD')
+
+    const refusal = await pull(work).catch((error: unknown) => error)
+    assert.equal(await readFile(join(work, '.env'), 'utf8'), 'local settings\n')
+    assert.ok(refusal instanceof Error)
+    assert.match(refusal.message, /\.env\b/)
+    assert.equal(await sha(work, 'HEAD'), previous)
+    assert.equal(await stoppedMerge(work), null)
+  })
+}
+
+for (const [setting, value] of [['branch.main.mergeOptions', '--ff-only'], ['pull.ff', 'only']] as const) {
+  test(`pull keeps local work and ignored settings when ${setting} requires a fast-forward`, async () => {
+    const { work, other } = await incomingPull()
+    await git(other, 'commit', '--allow-empty', '-qm', 'upstream work')
+    await git(work, 'commit', '--allow-empty', '-qm', 'local work')
+    await git(work, 'config', setting, value)
+    const previous = await sha(work, 'HEAD')
+
+    await assert.rejects(pull(work), /not possible to fast-forward/i)
+    assert.equal(await sha(work, 'HEAD'), previous)
+    assert.equal(await readFile(join(work, '.env'), 'utf8'), 'local settings\n')
+  })
+}
+
+test('pull gives Git’s own reason when there is no upstream to merge', async () => {
+  const { work, other } = await incomingPull()
+  await trackSettings(other)
+  await git(work, 'config', '--unset', 'branch.main.merge')
+  const before = await sha(work, 'HEAD')
+
+  await assert.rejects(pull(work), /no tracking information/i)
+  assert.equal(await sha(work, 'HEAD'), before)
+  assert.equal(await readFile(join(work, '.env'), 'utf8'), 'local settings\n')
+})
+
+test('pull gives Git’s own reason when the checkout is detached', async () => {
+  const { work, other } = await incomingPull()
+  await trackSettings(other)
+  await git(work, 'checkout', '--detach')
+  const before = await sha(work, 'HEAD')
+
+  await assert.rejects(pull(work), /not currently on a branch/i)
+  assert.equal(await sha(work, 'HEAD'), before)
+  assert.equal(await readFile(join(work, '.env'), 'utf8'), 'local settings\n')
+})
+
+test('creating and checking out a branch from History keeps ignored settings and leaves the name available for retry', async () => {
+  const dir = await seedRepo()
+  await ignoreLocalSettings(dir)
+  const side = join(await tempDir(), 'side')
+  await git(dir, 'worktree', 'add', '-qb', 'side', side)
+  await trackSettings(side)
+  const previous = await sha(dir, 'HEAD')
+  const at = await sha(side, 'HEAD')
+  const createBranch = gitMethods['git/createBranch']
+  const ctx = { workspaces: { confineGitRoot: async () => dir } } as unknown as Parameters<typeof createBranch>[0]
+  const params = { root: dir, name: 'settings', at, checkout: true }
+
+  await assert.rejects(createBranch(ctx, params), /\.env\b/)
+  assert.equal(await sha(dir, 'HEAD'), previous)
+  assert.equal(await readFile(join(dir, '.env'), 'utf8'), 'local settings\n')
+  await assert.rejects(sha(dir, 'refs/heads/settings'))
+
+  await rm(join(dir, '.env'))
+  assert.deepEqual(await createBranch(ctx, params), { branch: 'settings' })
+  assert.equal(await sha(dir, 'HEAD'), at)
+})
+
+for (const [verb, act] of [
+  ['switching branches', (dir: string) => checkout(dir, 'side')],
+  ['checking out a commit from History', async (dir: string) => checkoutCommit(dir, await sha(dir, 'side'))],
+  ['merging a divergent branch from History', (dir: string) => merge(dir, 'side')],
+  ['rebasing onto another branch', (dir: string) => rebase(dir, 'side')],
+] as const) {
+  test(`${verb} keeps the checkout's ignored settings`, async () => {
+    const dir = await seedRepo()
+    await ignoreLocalSettings(dir)
+    const side = join(await tempDir(), 'side')
+    await git(dir, 'worktree', 'add', '-qb', 'side', side)
+    await trackSettings(side)
+    // Release the branch so the branch switch exercises checkout itself.
+    await git(dir, 'worktree', 'remove', side)
+    await git(dir, 'commit', '--allow-empty', '-qm', 'local work')
+    const previous = await sha(dir, 'HEAD')
+
+    const refusal = await act(dir).catch((error: unknown) => error)
+    assert.equal(await readFile(join(dir, '.env'), 'utf8'), 'local settings\n')
+    assert.ok(refusal instanceof Error)
+    assert.match(refusal.message, /\.env\b/)
+    assert.equal(await sha(dir, 'HEAD'), previous)
+    assert.equal((await git(dir, 'branch', '--show-current')).trim(), 'main')
+    assert.equal(await concluding(dir), null)
+  })
+}
+
+test('switching branches keeps ignored settings beside untracked notes', async () => {
+  const dir = await seedRepo()
+  await ignoreLocalSettings(dir)
+  await git(dir, 'checkout', '-qb', 'side')
+  await mkdir(join(dir, 'local'))
+  await writeFile(join(dir, 'local', '.env'), 'incoming settings\n')
+  await git(dir, 'add', '-f', 'local/.env')
+  await git(dir, 'commit', '-qm', 'add shared settings')
+  await git(dir, 'checkout', '-q', 'main')
+  await mkdir(join(dir, 'local'), { recursive: true })
+  await writeFile(join(dir, 'local', '.env'), 'local settings\n')
+  await writeFile(join(dir, 'local', 'notes.txt'), 'local notes\n')
+
+  await assert.rejects(checkout(dir, 'side'), /local\/\.env/)
+  assert.equal(await readFile(join(dir, 'local', '.env'), 'utf8'), 'local settings\n')
+  assert.equal(await readFile(join(dir, 'local', 'notes.txt'), 'utf8'), 'local notes\n')
+  assert.equal((await git(dir, 'branch', '--show-current')).trim(), 'main')
+})
+
+test('a divergent merge can leave previously tracked settings alone while a switch would replace them', async () => {
+  const dir = await seedRepo()
+  await ignoreLocalSettings(dir)
+  await trackSettings(dir)
+  await git(dir, 'checkout', '-qb', 'side')
+  await writeFile(join(dir, 'README'), 'incoming documentation\n')
+  await git(dir, 'add', 'README')
+  await git(dir, 'commit', '-qm', 'update documentation')
+  await git(dir, 'checkout', '-q', 'main')
+  await git(dir, 'rm', '.env')
+  await git(dir, 'commit', '-qm', 'stop tracking settings')
+  await writeFile(join(dir, '.env'), 'local settings\n')
+
+  await assert.rejects(checkout(dir, 'side'), /\.env\b/)
+  const outcome = await merge(dir, 'side')
+  assert.deepEqual(outcome.conflicts, [])
+  assert.equal(await readFile(join(dir, 'README'), 'utf8'), 'incoming documentation\n')
+  assert.equal(await readFile(join(dir, '.env'), 'utf8'), 'local settings\n')
+  assert.equal(await git(dir, 'ls-files', '--', '.env'), '')
+})
+
+for (const collides of [false, true]) test(collides
+  ? 'a large incoming path listing still protects ignored settings'
+  : 'a large incoming path listing does not block unrelated local settings', async () => {
+  const dir = await seedRepo()
+  await ignoreLocalSettings(dir)
+  const blob = await sha(dir, 'HEAD:a.txt')
+  const treeOf = async (entry: string, extra = ''): Promise<string> => {
+    const building = run('git', ['-C', dir, 'mktree'], { env })
+    // Two levels give over 32 MiB of paths without materializing any of them.
+    building.child.stdin!.end(Array.from({ length: 420 }, (_, i) => `${entry}\t${'!'.repeat(100)}${i}\n`).join('') + extra)
+    return (await building).stdout.trim()
+  }
+  const subtree = await treeOf(`100644 blob ${blob}`)
+  const incoming = await treeOf(`040000 tree ${subtree}`, collides ? `100644 blob ${blob}\t.env\n` : '')
+
+  const checked = assertIgnoredFilesPreserved(dir, [incoming])
+  if (collides) await assert.rejects(checked, /Files in .* would be overwritten: \.env\./)
+  else await checked
+  assert.equal(await readFile(join(dir, '.env'), 'utf8'), 'local settings\n')
+})
+
+test('a merge keeps ignored files when the incoming branch replaces their directory', async () => {
+  const dir = await seedRepo()
+  await ignoreLocalSettings(dir)
+  await mkdir(join(dir, 'private'))
+  await writeFile(join(dir, 'private', 'settings'), 'local settings\n')
+  const side = join(await tempDir(), 'side')
+  await git(dir, 'worktree', 'add', '-qb', 'side', side)
+  await writeFile(join(side, 'private'), 'incoming file\n')
+  await git(side, 'add', 'private')
+  await git(side, 'commit', '-qm', 'add a file')
+  await git(dir, 'commit', '--allow-empty', '-qm', 'local work')
+
+  const refusal = await merge(dir, 'side').catch((error: unknown) => error)
+  assert.equal(await readFile(join(dir, 'private', 'settings'), 'utf8'), 'local settings\n')
+  assert.ok(refusal instanceof Error)
+  assert.match(refusal.message, /private/)
+})
+
+test('a merge keeps ignored settings at the destination of a directory rename', async () => {
+  const dir = await seedRepo()
+  await ignoreLocalSettings(dir)
+  await mkdir(join(dir, 'old'))
+  await writeFile(join(dir, 'old', 'shared.txt'), 'shared\n')
+  await git(dir, 'add', 'old/shared.txt')
+  await git(dir, 'commit', '-qm', 'add a shared folder')
+  const side = join(await tempDir(), 'side')
+  await git(dir, 'worktree', 'add', '-qb', 'side', side)
+  await writeFile(join(side, 'old', '.env'), 'incoming settings\n')
+  await git(side, 'add', '-f', 'old/.env')
+  await git(side, 'commit', '-qm', 'add settings to the shared folder')
+  await git(dir, 'mv', 'old', 'new')
+  await git(dir, 'commit', '-qm', 'rename the shared folder')
+  await git(dir, 'config', 'merge.directoryRenames', 'true')
+  await writeFile(join(dir, 'new', '.env'), 'local settings\n')
+
+  const refusal = await merge(dir, 'side').catch((error: unknown) => error)
+  assert.equal(await readFile(join(dir, 'new', '.env'), 'utf8'), 'local settings\n')
+  assert.ok(refusal instanceof Error)
+  assert.match(refusal.message, /new\/\.env/)
+})
+
+test('a failed merge preview leaves the checkout ready and explains the refusal', async () => {
+  const dir = await seedRepo()
+  await ignoreLocalSettings(dir)
+  const baseTree = await sha(dir, 'HEAD^{tree}')
+  const side = join(await tempDir(), 'side')
+  await git(dir, 'worktree', 'add', '-qb', 'side', side)
+  await writeFile(join(side, 'incoming.txt'), 'worktree changes\n')
+  await git(side, 'add', 'incoming.txt')
+  await git(side, 'commit', '-qm', 'worktree changes')
+  await writeFile(join(dir, 'a.txt'), 'main checkout changes\n')
+  await git(dir, 'commit', '-qam', 'main checkout changes')
+  // Both tips are readable. The missing base tree stops the three-way preview.
+  await rm(join(dir, '.git', 'objects', baseTree.slice(0, 2), baseTree.slice(2)))
+  const before = await sha(dir, 'HEAD')
+
+  const message = 'Git could not preview the merge. No checkout files were changed.'
+  await assert.rejects(merge(dir, 'side'), { message })
+  await assert.rejects(trialMerge(dir, 'main', 'side'), { message })
+  assert.equal(await sha(dir, 'HEAD'), before)
+  assert.equal(await readFile(join(dir, '.env'), 'utf8'), 'local settings\n')
+  assert.equal(await concluding(dir), null)
+})
+
+for (const verb of ['cherry-pick', 'revert', 'apply stash'] as const) {
+  test(`History's ${verb} keeps ignored settings when applying a change that writes them`, async () => {
+    const dir = await seedRepo()
+    await ignoreLocalSettings(dir)
+    // Set aside the fixture's local file while making the commit to apply.
+    await rm(join(dir, '.env'))
+    await git(dir, 'checkout', '-qb', 'side')
+    await trackSettings(dir)
+    const added = await sha(dir, 'HEAD')
+    if (verb === 'revert') {
+      await git(dir, 'rm', '.env')
+      await git(dir, 'commit', '-qm', 'remove settings')
+    } else {
+      if (verb === 'apply stash') {
+        await writeFile(join(dir, '.env'), 'stashed settings\n')
+        await git(dir, 'stash', 'save', 'settings')
+      }
+      await git(dir, 'checkout', '-q', 'main')
+    }
+    const before = await sha(dir, 'HEAD')
+    await writeFile(join(dir, '.env'), 'local settings\n')
+    const writing = verb === 'cherry-pick' ? cherryPick(dir, added)
+      : verb === 'revert' ? revertCommit(dir, before) : stashApply(dir, 'stash@{0}')
+
+    const refusal = await writing.catch((error: unknown) => error)
+    assert.equal(await readFile(join(dir, '.env'), 'utf8'), 'local settings\n')
+    assert.ok(refusal instanceof Error)
+    assert.match(refusal.message, /\.env\b/)
+    assert.equal(await sha(dir, 'HEAD'), before)
+    assert.equal(await concluding(dir), null)
+    if (verb === 'apply stash') assert.ok(await sha(dir, 'stash@{0}'))
+  })
+}
+
+test('rebasing keeps ignored settings even if a replayed commit tracks them only temporarily', async () => {
+  const dir = await seedRepo()
+  await ignoreLocalSettings(dir)
+  await git(dir, 'branch', 'upstream')
+  await trackSettings(dir)
+  await git(dir, 'rm', '.env')
+  await git(dir, 'commit', '-qm', 'stop tracking settings')
+  const remote = join(await tempDir(), 'upstream')
+  await git(dir, 'worktree', 'add', '-q', remote, 'upstream')
+  await git(remote, 'commit', '--allow-empty', '-qm', 'upstream work')
+  const before = await sha(dir, 'HEAD')
+  await writeFile(join(dir, '.env'), 'local settings\n')
+
+  const refusal = await rebase(dir, 'upstream').catch((error: unknown) => error)
+  assert.equal(await readFile(join(dir, '.env'), 'utf8'), 'local settings\n')
+  assert.ok(refusal instanceof Error)
+  assert.match(refusal.message, /\.env\b/)
+  assert.equal(await sha(dir, 'HEAD'), before)
+  assert.equal(await concluding(dir), null)
+})
+
 // --------------------------------------------------------- merge and rebase
+
+test('rebase keeps ignored settings when the named upstream moves after the check', async () => {
+  const dir = await seedRepo()
+  await ignoreLocalSettings(dir)
+  const side = join(await tempDir(), 'side')
+  await git(dir, 'worktree', 'add', '-qb', 'side', side)
+  await git(side, 'commit', '--allow-empty', '-qm', 'checked upstream work')
+  const checked = await sha(side, 'HEAD')
+  await trackSettings(side)
+  const moved = await sha(side, 'HEAD')
+  const upstream = 'refs/remotes/origin/main'
+  await git(dir, 'update-ref', upstream, checked)
+  await writeFile(join(dir, 'local.txt'), 'local work\n')
+  await git(dir, 'add', 'local.txt')
+  await git(dir, 'commit', '-qm', 'local work')
+
+  setGitRunnerForTest(async (root, args) => {
+    if (args[0] === 'rebase' && args[1] !== '--abort') await git(root, 'update-ref', upstream, moved, checked)
+    return git(root, ...args)
+  })
+  const outcome = await rebase(dir, 'origin/main').finally(() => setGitRunnerForTest(null))
+  assert.equal(await readFile(join(dir, '.env'), 'utf8'), 'local settings\n')
+  assert.equal(await readFile(join(dir, 'local.txt'), 'utf8'), 'local work\n')
+  assert.equal(await sha(dir, 'HEAD^'), checked)
+  assert.equal(await sha(dir, upstream), moved)
+  assert.equal(outcome.summary, 'Rebased onto origin/main.')
+})
+
+test('rebase onto an unchanged ancestor leaves previously tracked local settings alone', async () => {
+  const dir = await seedRepo()
+  await trackSettings(dir)
+  await git(dir, 'checkout', '-qb', 'local')
+  await git(dir, 'rm', '.env')
+  await ignoreLocalSettings(dir)
+  const before = await sha(dir, 'HEAD')
+
+  const outcome = await rebase(dir, 'main')
+  assert.equal(await readFile(join(dir, '.env'), 'utf8'), 'local settings\n')
+  assert.equal(await sha(dir, 'HEAD'), before)
+  assert.equal(outcome.summary, 'Rebased onto main.')
+})
 
 test('merge binds the expected destination in the host before changing Git', async () => {
   const dir = await seedRepo()
@@ -624,9 +1023,9 @@ test('merge returns the destination commit even when another checkout changes HE
 for (const move of ['checkout before merge', 'reset after merge'] as const) {
   test(`merge captures its receipt before a competing ${move}`, async () => {
     const dir = await seedRepo()
-    const initial = 'a'.repeat(40)
-    const merged = 'b'.repeat(40)
-    const other = 'c'.repeat(40)
+    // Real commits with nothing in them to write: the look at the checkout is not scripted.
+    const initial = await sha(dir, 'HEAD')
+    const [merged, other] = await Promise.all(['merged', 'other'].map(async (name) => (await git(dir, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', name)).trim())) as [string, string]
     let branch: string | null = 'main'
     let current = initial
     const refs = new Map([['main', initial]])
@@ -664,6 +1063,8 @@ for (const move of ['checkout before merge', 'reset after merge'] as const) {
         }
         return ''
       }
+      // Nothing is configured here; Git says so with exit code 1.
+      if (args[0] === 'config') throw Object.assign(new Error('unset'), { code: 1 })
       throw new Error(`Unexpected Git command: ${args.join(' ')}`)
     })
     try {
@@ -1050,6 +1451,93 @@ test('tags are lightweight or annotated by the message, and delete by name', asy
   assert.ok(!(await git(dir, 'tag', '--list')).includes('light'))
 })
 
+// --------------------------------------------- commits a switch would leave
+
+/** A checkout on no branch with two commits only it has, and another branch to go to. */
+const onNoBranch = async (): Promise<{ dir: string; at: string; other: string }> => {
+  const dir = await seedRepo()
+  await git(dir, 'branch', 'other')
+  await git(dir, 'checkout', '-q', '--detach')
+  for (const what of ['first', 'second']) {
+    await writeFile(join(dir, 'a.txt'), `${what}\n`)
+    await git(dir, 'commit', '-qam', what)
+  }
+  return { dir, at: await sha(dir, 'HEAD'), other: await sha(dir, 'other') }
+}
+
+/** What the refusal hands over for a yes. */
+const asksFor = async (switching: Promise<unknown>, count: number): Promise<string> => {
+  const error = await switching.then(() => assert.fail('it switched'), (refused: unknown) => refused as Error & { wireData: { count: number; at: string; leave: string } })
+  assert.equal(error.name, 'CommitsLeftError', String(error))
+  assert.equal(error.wireData.count, count)
+  // A host from before `leave` went by the newest commit alone.
+  return error.wireData.leave ?? error.wireData.at
+}
+
+const switches = {
+  'a branch': (dir: string, _: string, leave?: string) => checkout(dir, 'other', leave ? { leave } : {}),
+  'a commit': (dir: string, other: string, leave?: string) => checkoutCommit(dir, other, leave),
+  'a new branch somewhere else': (dir: string, other: string, leave?: string) => checkout(dir, 'fresh', { create: true, at: other, ...(leave ? { leave } : {}) }),
+} as const
+
+for (const [to, go] of Object.entries(switches)) {
+  test(`switching to ${to} says how many commits no branch has, and goes once they have one or the person leaves them`, async () => {
+    const { dir, at, other } = await onNoBranch()
+    await assert.rejects(go(dir, other), (error: Error & { wireCode?: string; wireData?: { count: number; at: string } }) => {
+      assert.equal(error.message, '2 commits here are on no branch. Name a branch to keep them before switching.')
+      assert.equal(error.wireCode, 'commitsLeft')
+      assert.deepEqual([error.wireData?.count, error.wireData?.at], [2, at])
+      return true
+    })
+    const both = await asksFor(go(dir, other), 2)
+    assert.equal(await sha(dir, 'HEAD'), at, 'nothing moved')
+    await assert.rejects(sha(dir, 'refs/heads/fresh'))
+
+    // A yes is to the commits that were counted: one made since is asked about.
+    await writeFile(join(dir, 'a.txt'), 'third\n')
+    await git(dir, 'commit', '-qam', 'third')
+    const three = await asksFor(go(dir, other, both), 3)
+    const now = await sha(dir, 'HEAD')
+    await go(dir, other, three)
+    assert.equal(await sha(dir, 'HEAD'), other)
+
+    await git(dir, 'checkout', '-q', '--detach', now)
+    await git(dir, 'branch', 'kept')
+    await git(dir, 'branch', '-q', '-D', 'fresh').catch(() => {})
+    await go(dir, other)
+    assert.equal(await sha(dir, 'HEAD'), other)
+  })
+
+  test(`a yes to one commit before switching to ${to} covers no other that is on no branch any more`, async () => {
+    const { dir, at, other } = await onNoBranch()
+    await git(dir, 'tag', 'first', 'HEAD~1')
+    const one = await asksFor(go(dir, other), 1)
+    // Somebody deletes the tag that had the other one. HEAD is where it was.
+    await git(dir, 'tag', '-d', 'first')
+    const two = await asksFor(go(dir, other, one), 2)
+    assert.equal(await sha(dir, 'HEAD'), at)
+    await go(dir, other, two)
+    assert.equal(await sha(dir, 'HEAD'), other)
+  })
+}
+
+test('a checkout on no branch is asked nothing when no commit is left behind', async () => {
+  const { dir, at } = await onNoBranch()
+  // A branch made where it stands takes them along.
+  await checkout(dir, 'kept', { create: true })
+  assert.equal(await sha(dir, 'kept'), at)
+  // Reading old commits leaves nothing.
+  await checkoutCommit(dir, await sha(dir, 'kept~1'))
+  await checkoutCommit(dir, at)
+  await checkout(dir, 'other')
+  // And a newer commit has the older ones.
+  await git(dir, 'checkout', '-q', '--detach', at)
+  await git(dir, 'branch', '-q', '-D', 'kept')
+  await git(dir, 'checkout', '-q', 'HEAD~1')
+  await checkoutCommit(dir, at)
+  assert.equal(await sha(dir, 'HEAD'), at)
+})
+
 // ------------------------------------------------------------------ stashes
 
 test('stashes save with untracked files, apply, pop, and drop', async () => {
@@ -1078,6 +1566,120 @@ test('stashes save with untracked files, apply, pop, and drop', async () => {
   assert.equal((await git(dir, 'stash', 'list')).trim(), '')
   await assert.rejects(stashDrop(dir, 'stash@{0}'), /Could not drop/)
   await assert.rejects(stashApply(dir, '--not-a-ref'), /not a stash reference/)
+})
+
+/** A repository with a stash the person was shown, and a second worktree that shares its list of stashes. */
+const shownStash = async (): Promise<{ dir: string; side: string; shown: { ref: string; sha: string }; stashBeside: () => Promise<string>; list: () => Promise<string[]> }> => {
+  const dir = await seedRepo()
+  const side = join(await tempDir(), 'side')
+  await git(dir, 'worktree', 'add', '-q', '-b', 'side', side)
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\nshown\n')
+  await git(dir, 'stash', 'push', '-q', '-m', 'the one shown')
+  return {
+    dir,
+    side,
+    shown: { ref: 'stash@{0}', sha: await sha(dir, 'stash@{0}') },
+    stashBeside: async () => {
+      await writeFile(join(side, 'a.txt'), 'one\ntwo\nbeside\n')
+      await git(side, 'stash', 'push', '-q', '-m', 'made beside it')
+      return sha(side, 'stash@{0}')
+    },
+    list: async () => (await git(dir, 'stash', 'list', '--format=%H')).split('\n').filter(Boolean),
+  }
+}
+
+const stashMethod = (verb: 'drop' | 'pop' | 'apply', root: string, stash: { ref: string; sha: string }): Promise<unknown> => {
+  const ctx = { workspaces: { confineGitRoot: async (path: string) => path } } as unknown as Parameters<typeof gitMethods['git/stashDrop']>[0]
+  return verb === 'drop'
+    ? Promise.resolve(gitMethods['git/stashDrop'](ctx, { root, ...stash }))
+    : Promise.resolve(gitMethods['git/stashApply'](ctx, { root, ...stash, ...(verb === 'pop' ? { pop: true } : {}) }))
+}
+
+for (const verb of ['drop', 'pop', 'apply'] as const) {
+  test(`${verb} takes the stash that was shown, when another worktree stashed since`, async () => {
+    const { dir, shown, stashBeside, list } = await shownStash()
+    const beside = await stashBeside()
+    await stashMethod(verb, dir, shown)
+    assert.deepEqual(await list(), verb === 'apply' ? [beside, shown.sha] : [beside])
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), verb === 'drop' ? 'one\ntwo\n' : 'one\ntwo\nshown\n')
+  })
+
+  test(`${verb} is refused when the stash that was shown is gone, and touches no other`, async () => {
+    const { dir, side, shown, stashBeside, list } = await shownStash()
+    await git(side, 'stash', 'drop', '-q', 'stash@{0}')
+    const beside = await stashBeside()
+    await assert.rejects(stashMethod(verb, dir, shown), { message: 'The stash list changed. Look again.' })
+    assert.deepEqual(await list(), [beside])
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'one\ntwo\n')
+  })
+}
+
+for (const verb of ['drop', 'pop'] as const) {
+  test(`a stash made while Git is asked to ${verb} the shown one is still there after it`, async () => {
+    const { dir, shown, stashBeside, list } = await shownStash()
+    let beside = ''
+    setGitRunnerForTest(async (root, args) => {
+      // Between the host's look at the list and Git's own.
+      if (!beside && args[0] === 'stash' && args[1] === verb || !beside && args[0] === 'stash' && args[1] === 'drop') beside = await stashBeside()
+      return git(root, ...args)
+    })
+    await stashMethod(verb, dir, shown).finally(() => setGitRunnerForTest(null))
+    assert.ok(beside)
+    assert.deepEqual(await list(), [beside])
+    assert.match(await git(dir, 'stash', 'list'), /On side: made beside it/)
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), verb === 'drop' ? 'one\ntwo\n' : 'one\ntwo\nshown\n')
+  })
+}
+
+for (const verb of ['drop', 'pop'] as const) {
+  test(`a stash another window makes in a second worktree during the ${verb} is never out of the list`, async () => {
+    const { dir, side, shown, list } = await shownStash()
+    await writeFile(join(side, 'a.txt'), 'one\ntwo\nbeside\n')
+    let beside: Promise<void> | undefined
+    setGitRunnerForTest(async (root, args) => {
+      if (args[0] === 'stash' && args[1] === 'drop' && !beside) {
+        beside = stashSave(side, 'made beside it')
+        // As long as it would need to get in between.
+        for (let tries = 40; tries && (await list()).length < 2; tries--) await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      // The desk quits before it can put back what it took by mistake.
+      if (args[0] === 'stash' && args[1] === 'store') throw new Error('The desk quit.')
+      return git(root, ...args)
+    })
+    try { await stashMethod(verb, dir, shown); await beside } finally { setGitRunnerForTest(null) }
+    assert.match(await git(dir, 'stash', 'list'), /^stash@\{0\}: On side: made beside it\n$/)
+  })
+}
+
+for (const verb of ['drop', 'pop'] as const) {
+  test(`${verb} does not rest on words of Git it cannot read`, async () => {
+    const { dir, shown, stashBeside, list } = await shownStash()
+    let beside = '', asked = 0
+    setGitRunnerForTest(async (root, args) => {
+      if (args[0] !== 'stash' || args[1] !== 'drop') return git(root, ...args)
+      if (!asked++) beside = await stashBeside()
+      await git(root, ...args)
+      return 'Weg ist er.\n'
+    })
+    // The stash made in between is dropped in its place, and nobody knows its commit. The one shown is still there.
+    await (verb === 'drop'
+      ? assert.rejects(stashMethod(verb, dir, shown), { message: 'The stash list changed. Look again.' })
+      : stashMethod(verb, dir, shown).then(done => assert.match((done as { summary: string }).summary, /^Applied the stash\. The stash list changed\. Look again\.$/))
+    ).finally(() => setGitRunnerForTest(null))
+    assert.ok(beside)
+    assert.deepEqual(await list(), [shown.sha])
+  })
+}
+
+test('Git is asked to drop a stash in words that can be read', async t => {
+  const { dir, shown, list } = await shownStash()
+  const before = { ...process.env }, tools = await mkdtemp(join(tmpdir(), 'hd-said-')), said = join(tools, 'said')
+  t.after(async () => { process.env = before; await rm(tools, { recursive: true, force: true }) })
+  await writeFile(join(tools, 'git'), `#!/bin/sh\ncase "$*" in *"stash drop"*) echo "$LC_ALL" > "${said}" ;; esac\nPATH="${before['PATH']}" exec git "$@"\n`, { mode: 0o755 })
+  Object.assign(process.env, { PATH: `${tools}:${before['PATH']}`, LC_ALL: 'de_DE.UTF-8' })
+  await stashDrop(dir, shown.ref, shown.sha)
+  assert.equal((await readFile(said, 'utf8')).trim(), 'C')
+  assert.deepEqual(await list(), [])
 })
 
 // ---------------------------------------------------------- patch and diff

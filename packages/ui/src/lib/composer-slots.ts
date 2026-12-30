@@ -1,4 +1,6 @@
 import type { ConfigOption, OptionValue } from '@harnessdesk/protocol'
+import { currentLabel, selectedChoice } from './options'
+import { matchPreset, presetsFor, type AgentPreset } from '../state/presets'
 
 /**
  * The composer and Settings need to make the same decision about where an
@@ -134,4 +136,29 @@ export const staleDefaults = (
     return [{ id, label: metadata?.label ?? id, ...(metadata?.category ? { category: metadata.category } : {}),
       value, valueLabel: oldChoice?.label ?? choice?.label ?? String(value), reason }]
   })
+}
+
+/**
+ * The permission setting the message box names, and its word for it: a saved
+ * preset's name, or else the agent's own label. Read here by every surface
+ * that says what a chat may do, so they cannot say it in two words.
+ */
+export const namedPermission = (
+  all: readonly ConfigOption[] | undefined,
+  runtime: string | undefined,
+  custom: readonly AgentPreset[],
+) => {
+  const options = optionsBySlot(all).permissions
+  const presets = presetsFor(runtime ?? null, custom)
+  const preset = matchPreset(runtime ?? '', all, presets)
+  // The setting the person moved: a runtime with several permission options
+  // (sandbox, approvals, reviewer) is named by the first one that is off its
+  // recommendation, so "Ask for everything" is what reads after choosing it
+  // rather than the sandbox that did not change.
+  const moved = options.find((option) => option.type === 'select' && option.recommendedValue !== undefined && option.currentValue !== option.recommendedValue)
+  const first = moved ?? options[0]
+  const word = preset?.name ?? (first?.type === 'select'
+    ? (selectedChoice(first)?.label ?? (first.currentValue === first.collaboration?.planValue ? 'Permissions' : currentLabel(first)))
+    : first?.label)
+  return { presets, preset, first, word }
 }

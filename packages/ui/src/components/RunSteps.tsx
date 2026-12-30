@@ -33,7 +33,10 @@ export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, a
   const rounds = [...execution.rounds].sort((a, b) => a.n - b.n)
   const chosen = rows.find(one => one.id === selectedRow)?.round ?? null
   const step = selectedStep ?? stepForRow(execution, rows, selectedRow)
-  const future = model.steps.filter(one => !rounds.some(round => round.role === one.id))
+  // Steps no round opened, and those a send-back left waiting for their next one.
+  const standing = flowOverlay({ execution, continued: input.continued, model, cards: input.cards, sessions: input.sessions,
+    pendingConsent: input.pendingConsent, waitingSeats: input.waitingSeats }).steps
+  const future = model.steps.filter(one => standing.get(one.id)?.state === 'future')
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -42,7 +45,7 @@ export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, a
     return () => window.clearInterval(timer)
   }, [execution.state])
   const normalized = rounds.map(round => {
-    const run = flowOverlay({ execution: { ...execution, rounds: [round] }, continued: input.continued, model, cards: input.cards, sessions: input.sessions,
+    const run = flowOverlay({ execution: { ...execution, rounds: [round] }, record: true, continued: input.continued, model, cards: input.cards, sessions: input.sessions,
       pendingConsent: input.pendingConsent, waitingSeats: input.waitingSeats,
       attempts: input.attempts ? new Map([...input.attempts].map(([id, attempts]) => [id, {
         attempts, complete: !attemptsRead && !input.incompleteAttempts?.has(id),

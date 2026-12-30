@@ -12,6 +12,7 @@ import type {
   Flow,
   FlowCheck,
   FlowBranchWork,
+  LandedMerge,
   FlowExecution,
   FlowExecutionSummary,
   FlowRoundState,
@@ -139,7 +140,7 @@ export interface FlowPort {
   /** Reads Git on the Goal's destination; never accepts a renderer's merge receipt. */
   verifyPersonMerge?(goal: string, revision: string, expectedBranch: string): Promise<{ readonly branch: string; readonly commit: string }>
   /** Merges only after preparation revalidates the subject and its final live-state check allows it. */
-  mergePersonAttempt?(goal: string, revision: string, expectedBranch: string, prepare: () => Promise<() => void>): Promise<{ readonly branch: string; readonly commit: string }>
+  mergePersonAttempt?(goal: string, revision: string, expectedBranch: string, prepare: () => Promise<() => void>): Promise<LandedMerge>
   /**
    * Runs a check's command. Resolves with its exit status, or null if it ran
    * over. `card` says which card and round it is for, so the desk can record
@@ -504,7 +505,7 @@ export class Flows implements TeamFlows {
     return this.#executions?.branchWork(run) ?? Promise.resolve(null)
   }
 
-  async mergeBranchWork(run: string, work: FlowBranchWork): Promise<{ branch: string; commit: string }> {
+  async mergeBranchWork(run: string, work: FlowBranchWork): Promise<LandedMerge> {
     const stored = this.#executions?.stored(run)
     if (!stored || !this.#port.mergePersonAttempt) throw new Error('This Run cannot merge its branch here.')
     const check = (): void => {
@@ -577,6 +578,11 @@ export class Flows implements TeamFlows {
   /** A person review step's current predecessor subjects, bound to its run and open card. */
   personReviewBinding(run: string, card: number): ReturnType<FlowExecutions['personReviewBinding']> {
     return this.#executions?.personReviewBinding(run, card) ?? Promise.resolve(null)
+  }
+
+  /** A turn of a Goal's Team ended: an open person step may be waiting on a branch it moved. */
+  lookForMoved(goal: string): Promise<void> {
+    return this.#executions?.lookForMoved(goal) ?? Promise.resolve()
   }
 
   personReviewAdmitted(goal: string, card: number, round: number): boolean {
@@ -2162,9 +2168,9 @@ export class Flows implements TeamFlows {
    * has no seat to wake, so without `#runChecks` a run interrupted during a
    * check round stayed deadlocked on its open card forever (#437).
    */
-  async resume(which: 'all' | 'person' | 'triggered' = 'all'): Promise<void> {
-    // Runs of the first engine are never a trigger's: they go with the person's.
-    if (which !== 'triggered') {
+  async resume(which: 'all' | 'person' | 'triggered' | 'lead' = 'all'): Promise<void> {
+    // Runs of the first engine are never a trigger's or the Lead's: they go with the person's.
+    if (which === 'all' || which === 'person') {
       for (const run of [...this.#runs.values()]) {
         if (run.state !== 'running') continue
         await this.#armFor(run.id)

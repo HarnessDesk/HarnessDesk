@@ -523,6 +523,7 @@ interface QueuedSave {
   readonly undo: (() => void)[]
   /** Acquisitions are acknowledged individually: a carry can omit one while saving the rest. */
   readonly claims: Map<string, { receipt: CheckoutClaim; undo: CardUndo }>
+  rosterOnly: boolean
   settled: boolean
   readonly outcome: Promise<Error | null>
   readonly resolve: (error: Error | null) => void
@@ -628,6 +629,21 @@ const LEASE_MS = 45 * 60 * 1000
 export const STOP_HEAD_TIMEOUT_MS = 10_000
 
 const keyOf = (runtime: string, sessionId: string): SessionKey => sessionKey(runtime, sessionId)
+
+/** The queue itself is process-local. Recover its receipts without replaying them. */
+export function recoverTeamMail(entry: TeamEntry): TeamEntry {
+  if (entry.kind !== 'message' || entry.state !== 'queued') return entry
+  // An older queued row has no evidence of whether its send had started.
+  const unconfirmed = entry.deliveryStarted !== false
+  return {
+    ...entry,
+    state: 'refused',
+    deliveryStarted: unconfirmed,
+    reason: unconfirmed
+      ? 'Delivery was not confirmed. Check the receiving conversation before sending again.'
+      : 'The desk restarted before the message was delivered.',
+  }
+}
 
 function mailForDepartingSeat(message: TeamMessage, { runtime, sessionId }: SeatRecord['session']): boolean {
   return (message.to?.runtime === runtime && message.to.sessionId === sessionId) ||
@@ -857,8 +873,8 @@ const encloses = (outer: string, inner: string): boolean => {
   return above !== below && below.startsWith(`${above}/`)
 }
 
-const NOT_IN_ROOM =
-  'This conversation is not in a room, so there is no shared board for it to read. A room is made by the person, and members are added to it — a conversation working on its own has no board and needs none. Ask to be added to one if the work is shared.'
+const NOT_ON_TEAM =
+  'This conversation is not on a Team. Continue without the board, or ask to join a Team.'
 
 /**
  * What the person can change about how a team works.
@@ -1171,19 +1187,7 @@ export class Team {
             files: Array.isArray(intent.files) ? intent.files : [],
             dependsOn: Array.isArray(intent.dependsOn) ? intent.dependsOn : [],
           })),
-          // A `queued` row waits on an in-memory delivery, and this is a
-          // fresh memory: left as it was it would read "queued" forever.
-          // Refused-with-the-reason is the honest state — nothing is
-          // dropped silently, including by a restart.
-          channel: raw.channel.map((entry) =>
-            entry.kind === 'message' && entry.state === 'queued'
-              ? {
-                  ...entry,
-                  state: 'refused' as const,
-                  reason: 'The desk restarted before the message was delivered.',
-                }
-              : entry,
-          ),
+          channel: raw.channel.map(recoverTeamMail),
         })
       } catch (error) {
         // An unreadable board must not read as an empty one that the next
@@ -1393,6 +1397,17 @@ export class Team {
     return found?.claim ? found.claim.dirtyPaths : found?.finishedBeside
   }
 
+  /** The same, also for a card its agent has let go of unfinished. Only for what is said of it. */
+  dirtyPathsBefore(room: string, card: number): readonly string[] | null | undefined {
+    return this.dirtyPathsOf(room, card) ?? this.#boards.get(room)?.intents.find((intent) => intent.id === card)?.previousClaim?.dirtyPaths
+  }
+
+  /** Whether an agent has ever held this card: also after it let go, and after another card's claim took over the checkout it held. */
+  everClaimed(room: string, card: number): boolean {
+    const found = this.#boards.get(room)?.intents.find((intent) => intent.id === card)
+    return !!found && (!!found.claim || found.previousClaim !== undefined)
+  }
+
   /** Historical display data copied into a Goal document; never a membership source. */
   legacyFor(id: string): {
     plans: readonly Plan[]
@@ -1509,9 +1524,7 @@ export class Team {
          mode that will actually be applied rather than only the override. */
       inbound: this.inboundFor(peer.runtime, peer.sessionId),
     }))
-    // Naming is a write, and so is remembering: persist lazy roster state, but
-    // do not treat this read as room activity or move the room in the tree.
-    this.#commit(board, false)
+    this.#saveRoster(board)
     return info
   }
 
@@ -2194,7 +2207,7 @@ export class Team {
     if (!board) {
       const deletedReason = this.#deletedMembers.get(keyOf(caller.runtime, caller.sessionId))
       if (deletedReason) return `stand down — ${deletedReason}`
-      throw new Error(NOT_IN_ROOM)
+      throw new Error(NOT_ON_TEAM)
     }
     const cycle = Number.isFinite(options.cycle) ? Math.max(0, Math.trunc(options.cycle as number)) : 0
     const next = `Call await_work again with cycle: ${cycle + 1}.`
@@ -2351,7 +2364,7 @@ export class Team {
       // A person's own posts and hand-released mail keep their delivery authority.
       const queuedForSeat = entry.state === 'queued' && queued.has(entry.id)
       if (!queuedForSeat && !(entry.state === 'held' && mailForDepartingSeat(entry, seat.session))) return entry
-      return { ...entry, state: 'refused', reason: 'The Seat was released before the message was read.' }
+      return { ...entry, state: 'refused', deliveryStarted: undefined, reason: 'The Seat was released before the message was read.' }
     }
     // A send admitted during staging can be queued behind this very operation. Carry its receipt here.
     const release = this.#departingSeats.get(room)?.get(String(seat.id))?.saved
@@ -3162,7 +3175,7 @@ export class Team {
        learn who it may address, and it may address its own members. A caller
        in no room is told so rather than shown the folder. */
     const board = this.#roomOf(caller.runtime, caller.sessionId)
-    if (!board) return NOT_IN_ROOM
+    if (!board) return NOT_ON_TEAM
     const peers = this.#membersOf(board, this.#port.peers())
     const lines: string[] = []
     for (const peer of peers) {
@@ -3194,9 +3207,7 @@ export class Team {
         ? `On this board:\n${lines.join('\n')}`
         : 'Nobody else is in this room.'
     const counts = board ? ` ${this.#counts(board)}.` : ' The board is empty.'
-    // Status may lazily remember a member's name, so persist it without
-    // treating the read as room activity or moving the room in the tree.
-    if (board) this.#commit(board, false)
+    if (board) this.#saveRoster(board)
     // A Seat that reads its board before its order arrives learns what the Team is for here, not only its card titles.
     const named = board.name?.trim() ? `Team: ${board.name.trim()}\n` : ''
     return `${named}${team}\n${counts} Address a message by its room name with agent_message; list work with list_intents.`
@@ -3271,7 +3282,7 @@ export class Team {
        members and no others, which is what having several rooms in a project
        has to mean. */
     const board = this.#roomOf(caller.runtime, caller.sessionId)
-    if (!board) return NOT_IN_ROOM
+    if (!board) return NOT_ON_TEAM
     this.#assertMutable(board)
     // Declared before the first refusal, not after the last guard. Six paths
     // used to return above the point where this was created — board-only,
@@ -3688,6 +3699,10 @@ export class Team {
     if (completed) this.#show(runtime, sessionId, completed.answer, completed.failure)
     // The turn is over; its denials no longer gate the sender's mail.
     this.#deniedInTurn.delete(key)
+    await this.#drainMail(runtime, sessionId, key)
+  }
+
+  async #drainMail(runtime: RuntimeId, sessionId: string, key: SessionKey): Promise<void> {
     if (this.#draining.has(key)) return
     // Before anything is taken off the queue: a row from a room this
     // conversation is no longer in must never be sent.
@@ -3698,13 +3713,37 @@ export class Team {
     try {
       // Re-read liveness *inside* the flight: the state that made the nudge
       // fire is not necessarily the state now.
-      const peer = this.#port
-        .peers()
-        .find((p) => p.runtime === runtime && p.sessionId === sessionId)
-      if (!peer || peer.busy || peer.queuedByUser > 0) return
-      const next = waiting.shift()
-      if (waiting.length === 0) this.#pending.delete(key)
+      const receiver = () => this.#port.peers().find((p) => p.runtime === runtime && p.sessionId === sessionId)
+      const initial = receiver()
+      if (!initial || initial.busy || initial.queuedByUser > 0) return
+      const next = waiting[0]
       if (!next) return
+      // A send can reach the agent before its receipt comes back. Save that
+      // possibility first, leaving the pending entry cancellable during the write.
+      const writes = this.#updateEntry(next.roots, next.entryId, { deliveryStarted: true }, true)
+      const failure = (await Promise.all(writes)).find(error => error !== null)
+      const current = this.#pending.get(key)
+      if (current?.[0] !== next) {
+        // The head was settled during the write. Pick up any surviving mail.
+        if (current?.length) queueMicrotask(() => { void this.#drainMail(runtime, sessionId, key) })
+        return
+      }
+      const peer = receiver()
+      if (writes.length && !failure && peer && (peer.busy || peer.queuedByUser > 0)) {
+        this.#updateEntry(next.roots, next.entryId, { deliveryStarted: false })
+        return
+      }
+      current.shift()
+      if (current.length === 0) this.#pending.delete(key)
+      if (failure || !writes.length || !peer) {
+        this.#updateEntry(next.roots, next.entryId, {
+          state: 'refused',
+          reason: failure || !writes.length
+            ? 'The desk could not save the delivery attempt. The message was not sent.'
+            : 'The conversation closed before the message was read.',
+        })
+        return
+      }
       try {
         const original = this.#askerOf(next.roots, next.entryId)
         const board = next.roots.map((root) => this.#boards.get(root)).find(Boolean)
@@ -4003,6 +4042,15 @@ export class Team {
     if (held) throw new Error(held)
     const allowed = this.#port.canMutateBoard?.(board.id)
     if (allowed && !allowed.ok) throw new Error(allowed.reason)
+  }
+
+  #canSaveRoster(board: Board): boolean {
+    return !this.#holds.has(board.id) && this.#port.canMutateBoard?.(board.id).ok !== false
+  }
+
+  /** A roster read remembers names on writable Teams without counting as activity. */
+  #saveRoster(board: Board): void {
+    if (this.#canSaveRoster(board)) this.#commit(board, false, undefined, false, true)
   }
 
   /**
@@ -4461,7 +4509,7 @@ export class Team {
    */
   #boardOf(caller: TeamPeer): Board {
     const board = this.#roomOf(caller.runtime, caller.sessionId)
-    if (!board) throw new Error(NOT_IN_ROOM)
+    if (!board) throw new Error(NOT_ON_TEAM)
     return board
   }
 
@@ -5274,6 +5322,11 @@ export class Team {
     await Promise.all(this.#stopping.get(room)?.keys() ?? [])
   }
 
+  /** Whether where a card of this room stopped is still being read and recorded. */
+  stopping(room: string): boolean {
+    return this.#stopping.has(room)
+  }
+
   /**
    * How to put these cards back as they are now, should the change about to
    * be made to them not be saved: each only while it is still the copy that
@@ -5421,6 +5474,7 @@ export class Team {
       to: args.to ?? null,
       text: args.text,
       state: args.state,
+      ...(args.state === 'queued' ? { deliveryStarted: false } : {}),
       reason: args.reason ?? null,
       envelope: args.envelope ?? null,
       ...(args.batch ? { batch: args.batch } : {}),
@@ -5533,15 +5587,16 @@ export class Team {
     }
   }
 
-  #updateEntry(roots: readonly string[], entryId: string, patch: Partial<TeamMessage>): Promise<Error | null>[] {
+  #updateEntry(roots: readonly string[], entryId: string, patch: Partial<TeamMessage>, durable = false): Promise<Error | null>[] {
     const writes: Promise<Error | null>[] = []
     for (const root of roots) {
       const board = this.#boards.get(root)
-      if (!board) continue
+      if (!board?.channel.some(entry => entry.kind === 'message' && entry.id === entryId)) continue
+      const delivery = patch.state === undefined ? {} : { deliveryStarted: patch.state === 'queued' ? false : undefined }
       board.channel = board.channel.map((entry) =>
-        entry.id === entryId && entry.kind === 'message' ? { ...entry, ...patch } : entry,
+        entry.id === entryId && entry.kind === 'message' ? { ...entry, ...delivery, ...patch } : entry,
       )
-      const saved = this.#commit(board)
+      const saved = this.#commit(board, true, undefined, durable)
       if (saved) writes.push(saved)
     }
     return writes
@@ -5794,7 +5849,9 @@ export class Team {
    * never landed. `undo` puts the change back should that save fail, before
    * any later save is built, so nothing refused is ever written afterwards.
    */
-  #commit(board: Board, touchActivity = true, undo?: () => void): Promise<Error | null> | undefined {
+  #commit(
+    board: Board, touchActivity = true, undo?: () => void, durable = false, rosterOnly = false,
+  ): Promise<Error | null> | undefined {
     if (touchActivity) board.updatedAt = Date.now()
     this.#trim(board)
     const state = this.#stateOf(board)
@@ -5802,18 +5859,21 @@ export class Team {
       const queued = this.#queuedSave.get(board.id)
       if (queued) {
         if (undo) queued.undo.push(undo)
+        if (!rosterOnly) queued.rosterOnly = false
         return queued.outcome
       }
       let resolve!: (error: Error | null) => void
       const entry: QueuedSave = {
         undo: undo ? [undo] : [],
         claims: new Map(),
+        rosterOnly,
         settled: false,
         outcome: new Promise<Error | null>((done) => { resolve = done }),
         resolve: (error) => resolve(error),
       }
       this.#queuedSave.set(board.id, entry)
       let saved: TeamState | null = null
+      let skippedRoster = false
       const begin = (): TeamState | null => {
         // From here on a change joins the next save, not this one.
         if (this.#queuedSave.get(board.id) === entry) this.#queuedSave.delete(board.id)
@@ -5821,6 +5881,12 @@ export class Team {
            field of it and answered it: there is nothing of its own left, and
            a run of it now could only fail where nobody is listening. */
         if (entry.settled) return null
+        // A wrap can finish while a roster save waits for the Goal queue.
+        if (entry.rosterOnly && !this.#canSaveRoster(board)) {
+          skippedRoster = true
+          this.#settleSave(entry, null)
+          return null
+        }
         saved = this.#stateOf(this.#boards.get(board.id) ?? board)
         return saved
       }
@@ -5836,6 +5902,7 @@ export class Team {
         .then(() => this.#port.mutate!(begin, refused))
         .then(
           () => {
+            if (skippedRoster) return
             if (this.#queuedSave.get(board.id) === entry) this.#queuedSave.delete(board.id)
             if (saved) this.#settleCheckout(saved, null)
             this.#settleSave(entry, null)
@@ -5883,6 +5950,7 @@ export class Team {
       this.#settleCheckout(state, error)
       return error
     })
+    if (durable) return written
   }
 
   /** Runs `then` once a save is durable — at once on a board with no Goal behind it — and never after one that failed. */

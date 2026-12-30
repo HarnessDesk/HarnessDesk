@@ -16,11 +16,12 @@ import {
   type SeatLeft,
   type SeatPlan,
   type SeatReason,
+  type SeatStarts,
   type SessionSettings,
   type StandingOrder,
 } from '@harnessdesk/protocol'
 
-import { effortWord } from '@harnessdesk/protocol'
+import { effortWord, leftToChoose } from '@harnessdesk/protocol'
 
 import { renderFlowTemplate, seatSpec } from './flow.js'
 
@@ -55,6 +56,26 @@ import { renderFlowTemplate, seatSpec } from './flow.js'
  * that refuses an asked-for effort outright while opening, which stops the
  * whole seating there rather than trying the next candidate (`PassedOver.fatal`, #1013).
  */
+
+/**
+ * A seat left to choose (`leftToChoose`), on what the window said a new conversation on its agent starts on: not a
+ * model that is spent or that a list which was read leaves out, and with the effort unless the model's own levels
+ * leave it out. Otherwise the seat itself. A seat that names a model, an effort or thinking is never changed.
+ *
+ * With no list there is nothing to say no with. A dry run holds nothing then (`leave`): it names only what it could
+ * check. Opening tries it (`try`), since a try that fails falls back, and dropping it would open another model than the
+ * one the dry run held.
+ */
+export const startingSeat = (seat: FlowSeat, starts: SeatStarts | undefined, offers: readonly SeatOffer[], unread: 'try' | 'leave' = 'leave'): FlowSeat => {
+  const start = starts?.[seat.runtime]
+  if (!start || !leftToChoose(seat)) return seat
+  const offer = offers.find((one) => one.runtime === seat.runtime)
+  if (!offer || offer.spentModels?.includes(start.model)) return seat
+  if (offer.models === null ? unread === 'leave' : !offer.models.includes(start.model)) return seat
+  const levels = offer.modelEfforts?.get(start.model)
+  const effort = start.effort && (start.effort === 'default' || !levels?.length || levels.includes(start.effort)) ? start.effort : undefined
+  return { ...seat, model: start.model, ...(effort ? { effort } : {}) }
+}
 
 /**
  * What this machine can seat on one runtime, right now. One per runtime — the
@@ -140,14 +161,10 @@ export interface SeatOffer {
    * binds one model only is not this: the runtime still answers on the others.
    */
   readonly spent: boolean
-  /**
-   * Models whose own window is spent: a lane scoped to exactly that model id,
-   * the way Gemini CLI reports its quota. The runtime still answers on its
-   * other models, so only a candidate asking for one of these is passed over.
-   * A scope that is not a model id ("Opus", "Gemini Models") matches no
-   * candidate and changes nothing.
-   */
+  /** Model ids resolved from spent scopes, or exact scopes when the catalogue is unread. */
   readonly spentModels?: readonly string[]
+  /** Unattended seating requires a named model while any model is spent. */
+  readonly holdUnspecifiedModel?: true
   readonly holds?: readonly CeilingLevel[]
 }
 
@@ -220,13 +237,11 @@ export const reasonAgainst = (seat: FlowSeat, offers: readonly SeatOffer[], need
      spec that was right. */
   if (!offer.signedIn) return { kind: 'signedOut' }
   if (offer.spent) return { kind: 'spent' }
-  /* A model or effort left out, or written as null, is not asked for, so there
-     is nothing to check it against. */
   if (seat.model) {
-    if (offer.models === null) return { kind: 'modelsUnread', model: seat.model }
-    if (!offer.models.includes(seat.model)) return { kind: 'noModel', model: seat.model, available: offer.models }
+    if (offer.models !== null && !offer.models.includes(seat.model)) return { kind: 'noModel', model: seat.model, available: offer.models }
     if (offer.spentModels?.includes(seat.model)) return { kind: 'spentModel', model: seat.model }
-  }
+    if (offer.models === null) return { kind: 'modelsUnread', model: seat.model }
+  } else if (offer.holdUnspecifiedModel && offer.spentModels?.length) return { kind: 'spent' }
   /*
    * `default` is a candidate's way of asking for whatever the model already
    * runs at, never a level a catalogue lists — Cursor and ACP both drop it
@@ -312,7 +327,8 @@ export const sentenceOf = (runtime: string, reason: SeatReason): string => {
     case 'openedOtherwise':
       return `${runtime} runs it ${reason.differences.map(fragmentOf).join(', and ')}`
     case 'unheld': {
-      const access = { read: 'read-only access', edit: 'local-only editing and commits', publish: 'publishing changes', merge: 'merging changes' }[reason.level] ?? reason.level
+      if (reason.level === 'edit') return `${runtime} cannot write here, because HarnessDesk cannot keep its changes inside this project${reason.detail ? `: ${quoted(reason.detail)}` : ''}. Choose another agent, or add one.`
+      const access = { read: 'read-only access', publish: 'publishing changes', merge: 'merging changes' }[reason.level] ?? reason.level
       return `${runtime} cannot enforce ${access}${reason.detail ? `: ${quoted(reason.detail)}` : ''}. Choose another agent that supports this access.`
     }
     case 'sameProvider':

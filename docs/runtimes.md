@@ -474,9 +474,9 @@ Re-verification against `cursor-agent` 2026.08.31 (Cursor 3.19.13) on
                  │    catalogue parse errors shown in description       │
                  └──────────────────────────────────────────────────────┘
                                              ▲
-   every 30 min ──────────────────────┤   Background catalogue refresh
+   every 30 min, if in use ───────────┤   Background catalogue refresh
    "Refresh models" in menu ──────────┤   ① Check binary on disk
-   window focus after 10+ min ────────┤      If binary changed and idle: restart
+   window focus, if in use ───────────┤      If binary changed and idle: restart
    account change or process restart ─┘   ② Query active models
                                              Update open sessions
 ```
@@ -487,7 +487,11 @@ Catalogue freshness is managed across runtimes:
   (`HARNESSDESK_CATALOG_REFRESH_MINUTES`, set to 0 to disable), on manual
   selection of *Refresh models* in the composer or **Settings › Models**,
   and when the application window regains focus after at least 10 minutes
-  away (`STALE_AFTER_MS = 10 * 60 * 1000`).
+  away (`STALE_AFTER_MS = 10 * 60 * 1000`). The schedule and the window ask
+  only an agent in use: one with a conversation or a Seat open. An agent that
+  rests, or runs with nothing open, is asked by its next start, by opening its
+  menu, or by *Refresh models*. One that waits for a sign-in is asked by the
+  person alone (`AgentRuntime.awaitsSignIn`).
 - **Binary checks:** Re-runs installation discovery. If a newer version or
   altered path is detected while no conversation turn is in flight, the
   runtime process restarts onto the new binary. Codex persists session state
@@ -495,7 +499,10 @@ Catalogue freshness is managed across runtimes:
 - **Catalogue re-reads:** Codex refreshes its model lists in place and
   updates open sessions. Because ACP defines no catalog refresh request,
   ACP adapters restart the process when only an idle probe session is open,
-  or defer updates until the next session. The `cursor-acp` model cache
+  or defer updates until the next session. A probe is deleted where the agent
+  offers that; any other agent keeps one for each folder, which is opened again
+  for later questions and replaced once a day, by *Refresh models*, or by a new
+  version of the agent (`kept-probes.ts`). The `cursor-acp` model cache
   expires after 10 minutes (`CURSOR_ACP_MODELS_TTL_MS`).
 - **Status timestamps:** Menu footers display the last check time (e.g.,
   "models checked 4:41 PM").
@@ -832,6 +839,11 @@ processes to write to the same transcript simultaneously (verified on
 single thread). For `mcp-oauth-locks`, Codex synchronises token store updates
 across processes (`rmcp-client/src/oauth/store_lock.rs`). The host ensures
 these directories exist in the primary home before constructing symlinks.
+`sessions` and `archived_sessions` are made early for the same reason. A real
+folder of either name in a slot is never replaced by a link. A real `*.sqlite`
+that Codex's home has too is moved aside with its `-wal` and `-shm`, as
+`set-aside-<name>`, and the shared one is linked. Beside a real `sessions` folder
+it stays in place.
 
 The symlink farm is rebuilt on every process start. When a runtime updates a
 file via an atomic write (creating a new file and renaming it), the symlink
@@ -871,9 +883,14 @@ creation waits for the underlying process to become ready, avoiding issues
 where early sign-in queries are rejected during Codex startup.
 
 Removing an account signs out the session, stops the process, deregisters
-the runtime, and deletes the symlink farm. Deleting symlinks leaves target
-files and session histories in the primary home untouched. Account additions
-and removals are broadcast to clients in real time.
+the runtime, and clears the slot of everything but conversations. The links to
+`sessions` and `archived_sessions` stay, because Codex records a conversation's
+file by its path through the slot, and refuses the conversation when that path is
+gone. Real folders of those names and real databases stay as well. A removal that
+was cut off is finished at the next start. Slots an older version deleted whole
+are made again then with only those two links, when Codex's `state_5.sqlite`,
+which is only read, still names them. Account additions and
+removals are broadcast to clients in real time.
 
 When you sign into an identity already authenticated on another account,
 HarnessDesk prevents duplicate entries:

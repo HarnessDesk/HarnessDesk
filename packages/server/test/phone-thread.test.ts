@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type LeadChatControl, type PhoneWorkTurn, type Session, type Turn } from '@harnessdesk/protocol'
+import { deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type Approval, type ApprovalDecision, type LeadChatControl, type PhoneWorkTurn, type Session, type Turn } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE } from '../src/job-notices.js'
-import { assessApproval, buildThread, threadProjection } from '../src/phone-thread.js'
+import { answeredQuestion, assessApproval, buildThread, threadProjection, type AnsweredQuestion } from '../src/phone-thread.js'
 import { browserDeskResult } from '../src/browser-desk.js'
 import { scrubAnswer, type AnswerLstat } from '../src/phone-redact.js'
 
@@ -60,7 +60,7 @@ test('remote session usage counts fresh input (including cache writes) and outpu
   }
 })
 
-test('only the final agent answer in a phone thread can show an inline API route', () => {
+test('the person’s own words and the final answer in a phone thread can show an API route', () => {
   const text = 'Path: `/v2/headers`'
   const result = thread([
     { id: itemId('you'), type: 'userMessage', content: [{ type: 'text', text }] },
@@ -68,7 +68,7 @@ test('only the final agent answer in a phone thread can show an inline API route
     { id: itemId('answer'), type: 'assistantMessage', phase: 'final', text },
   ])
   assert.deepEqual(result.turns.map(turn => turn.type === 'agent' ? turn.markdown : turn.type === 'you' ? turn.text : turn.type),
-    ['Path: `…`', 'work', text])
+    [text, 'work', text])
 })
 
 test('a shared thread projection for Lead keeps legacy answer redaction', () => {
@@ -222,10 +222,10 @@ test('command output caps characters and UTF-8 bytes while keeping the tail', ()
   assert.equal(threadProjection(thread([run('done')]))?.truncated, false)
 })
 
-test('diff hunks carry old and new numbers and scrub paths and tokens', () => {
+test('diff hunks carry old and new numbers and mark where a path or a token was', () => {
   const result = thread([change('src/a.ts', `--- a/src/a.ts\n+++ b/src/a.ts\n@@ -8,2 +10,2 @@ ${cwd}/src/a.ts\n same\n-old\n+${cwd}/src/a.ts sk-abcdefghijklmnop\n\\ No newline at end of file\n@@ -20,0 +21,1 @@\n+new`)])
-  assert.deepEqual(changes(result).files[0], { path: 'src/a.ts', added: 2, removed: 1, hunks: [
-    { header: '@@ -8,2 +10,2 @@ src/a.ts', lines: [{ kind: 'context', number: 10, text: 'same' }, { kind: 'remove', number: 9, text: 'old' }, { kind: 'add', number: 11, text: 'src/a.ts …' }] },
+  assert.deepEqual(changes(result).files[0], { path: 'src/a.ts', added: 2, removed: 1, hidden: true, hunks: [
+    { header: '@@ -8,2 +10,2 @@ ‹hidden here›/src/a.ts', lines: [{ kind: 'context', number: 10, text: 'same' }, { kind: 'remove', number: 9, text: 'old' }, { kind: 'add', number: 11, text: '‹hidden here›/src/a.ts ‹hidden here›' }] },
     { header: '@@ -20,0 +21,1 @@', lines: [{ kind: 'add', number: 21, text: 'new' }] },
   ] })
   assert.equal(threadProjection(result)?.truncated, false)
@@ -288,18 +288,18 @@ test('the command tail byte bound includes JSON escaping', () => {
 test('output and diff lines redact secret assignments and credentialed URLs', () => {
   const text = 'DATABASE_URL=postgres://u:pw@db:5432/x PASSWORD=hunter2 AWS_SECRET_ACCESS_KEY=placeholder123 Authorization: Bearer abc123'
   const result = thread([run(text), change('config.txt', `@@ -0,0 +1 @@\n+${text}`)])
-  for (const shown of [work(result).steps[0]!.output[0]!, changes(result).files[0]!.hunks[0]!.lines[0]!.text]) {
+  for (const [shown, mark] of [[work(result).steps[0]!.output[0]!, '…'], [changes(result).files[0]!.hunks[0]!.lines[0]!.text, '‹hidden here›']] as const) {
     assert.ok(!/u:pw|hunter2|placeholder123|abc123/.test(shown), shown)
-    assert.ok(shown.includes('PASSWORD=…'), shown)
+    assert.ok(shown.includes(`PASSWORD=${mark}`), shown)
   }
 })
 
-test('output and diff lines preserve comments, regex literals and URLs while rewriting project paths', () => {
+test('output and diff lines preserve comments, regex literals and URLs, and hide where the project is', () => {
   const lines = ['// TODO fix', 's.replace(/\\d+/g, 1)', 'https://example.com/docs/page', `${cwd}/src/a.ts`]
-  const expected = [...lines.slice(0, 3), 'src/a.ts']
+  const expected = lines.slice(0, 3)
   const result = thread([run(lines.join('\n')), change('code.ts', `@@ -0,0 +1,4 @@\n${lines.map(line => `+${line}`).join('\n')}`)])
-  assert.deepEqual(work(result).steps[0]!.output, expected)
-  assert.deepEqual(changes(result).files[0]!.hunks[0]!.lines.map(line => line.text), expected)
+  assert.deepEqual(work(result).steps[0]!.output, [...expected, 'src/a.ts'])
+  assert.deepEqual(changes(result).files[0]!.hunks[0]!.lines.map(line => line.text), [...expected, '‹hidden here›/src/a.ts'])
 })
 
 test('stripped blank context lines advance both numbers but final newlines terminate', () => {
@@ -536,6 +536,18 @@ test('a write a stop cut off never reads as changed: no card, no "Edited" step (
   assert.deepEqual(card.files.map(file => file.path), ['first.txt'], 'an edit that landed before the stop still counts')
 })
 
+test('a write the person declined never reads as made: its step says so, without counts, and no card', () => {
+  const refused = (name: string, kind: 'add' | 'update'): AgentItem => ({ id: itemId(name), type: 'fileChange', status: 'declined', changes: [{ path: name, kind: { type: kind }, diff: '@@ -1 +1 @@\n-old\n+new\n' }] })
+  const turns = thread([refused('prices.ts', 'update'), refused('tax.ts', 'add')]).turns
+  assert.equal(turns.find(t => t.type === 'changes'), undefined)
+  const work = turns.find(t => t.type === 'work') as Extract<typeof turns[number], { type: 'work' }>
+  assert.deepEqual(work.steps.map(s => [s.title, s.added, s.removed, s.failed]), [['Declined to edit prices.ts', undefined, undefined, false], ['Declined to create tax.ts', undefined, undefined, false]])
+  assert.doesNotMatch(work.summary, /file/i, 'neither made nor still wanted')
+  const both = thread([change('first.txt', '@@ -1 +1 @@\n-old\n+new\n'), refused('prices.ts', 'update')]).turns
+  const card = both.find(t => t.type === 'changes') as Extract<typeof both[number], { type: 'changes' }>
+  assert.deepEqual(card.files.map(file => file.path), ['first.txt'])
+})
+
 test('a command the desk going cut before it finished never reads as run (#2701)', () => {
   const waited: AgentItem = { id: itemId('waited'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'inProgress', actions: [] }
   const ran: AgentItem = { id: itemId('ran'), type: 'command', command: 'pnpm lint', cwd, origin: 'agent', status: 'completed', actions: [], output: 'ok', exitCode: 0 }
@@ -735,6 +747,214 @@ test('an answered ask follows the turn it was asked in, in time order, and a wai
   assert.equal(waiting?.type === 'approval' ? waiting.requestedAt : undefined, 40)
 })
 
+const answeredAsk = (name: string, requestedAt: number, decidedAt: number, over: { turnId?: string; itemId?: string } = {}) => ({ turnId: 'turn', ...over,
+  turn: { type: 'approval', id: name, title: 'Make this change?', who: 'Agent', command: name, why: '', highRisk: false, state: 'denied', requestedAt, decidedAt } as const })
+const askedThread = (items: AgentItem[], decided: ReturnType<typeof answeredAsk>[], turn: Partial<Turn> = {}, over: Partial<Parameters<typeof buildThread>[0]> = {}) => buildThread({
+  id, running: false, project: null, pending: [], decided,
+  session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+    turns: [{ id: turnId('turn'), status: 'completed', startedAt: 1_000, completedAt: 101_000, items, ...turn }] } as Session,
+  ...over,
+}, { home: null, seat: 'Agent' })
+const rowsOf = (result: ReturnType<typeof buildThread>) => result.turns.map(row => row.type === 'approval' ? row.command : row.type === 'agent' ? row.markdown : row.type === 'you' ? row.text : row.type)
+const wrote = (name: string, startedAt?: number, over: Partial<Extract<AgentItem, { type: 'assistantMessage' }>> = {}): AgentItem => ({ id: itemId(name), type: 'assistantMessage', text: name, ...(startedAt !== undefined ? { startedAt } : {}), ...over })
+const told = (name: string, startedAt?: number): AgentItem => ({ id: itemId(name), type: 'userMessage', content: [{ type: 'text', text: name }], ...(startedAt !== undefined ? { startedAt } : {}) })
+const used = (name: string, startedAt?: number, over: Partial<Extract<AgentItem, { type: 'toolCall' }>> = {}): AgentItem => ({ id: itemId(name), type: 'toolCall', tool: 'edit', source: { kind: 'builtin' }, args: {}, status: 'completed', ...(startedAt !== undefined ? { startedAt } : {}), ...over })
+
+test('an answered ask stands where it was asked, before the words that came after it', () => {
+  const items = [
+    told('Add a comment', 1_000), used('look', 2_000, { completedAt: 5_000 }), wrote('I will edit the file', 6_000),
+    used('edit', 10_000, { completedAt: 57_000, status: 'declined' }), told('I declined that'), used('again', 60_000, { completedAt: 62_000 }), wrote('The final answer', 70_000),
+  ]
+  assert.deepEqual(rowsOf(askedThread(items, [answeredAsk('declined', 11_000, 56_000)])),
+    ['Add a comment', 'work', 'I will edit the file', 'work', 'declined', 'I declined that', 'work', 'The final answer'])
+  // Two asks in one stretch of work keep the order they were asked in; one asked while an answer was written follows the whole answer.
+  assert.deepEqual(rowsOf(askedThread(items, [answeredAsk('later', 71_000, 72_000), answeredAsk('second', 12_000, 13_000), answeredAsk('first', 11_000, 14_000)])),
+    ['Add a comment', 'work', 'I will edit the file', 'work', 'first', 'second', 'I declined that', 'work', 'The final answer', 'later'])
+  // Asked before the agent did anything that is timed: after the person's own words, never above them.
+  assert.deepEqual(rowsOf(askedThread([told('Add a comment'), used('edit', 10_000, { completedAt: 20_000 }), wrote('Done', 30_000)], [answeredAsk('early', 9_000, 9_500)])),
+    ['Add a comment', 'early', 'work', 'Done'])
+  // The step it is about counts as before it, even where the agent only named that step once it was answered.
+  assert.deepEqual(rowsOf(askedThread([told('Add a comment'), used('edit', 10_000, { completedAt: 20_000 }), wrote('Done', 30_000)], [answeredAsk('early', 9_000, 9_500, { itemId: 'edit' })])),
+    ['Add a comment', 'work', 'early', 'Done'])
+})
+
+test('what closes a turn stays last, below an ask the person answered in it', () => {
+  const edit: AgentItem = { ...change('src/app.ts', '@@ -1 +1 @@\n-a\n+b'), startedAt: 2_000, completedAt: 3_000 }
+  assert.deepEqual(rowsOf(askedThread([told('Go', 1_000), edit, used('push', 10_000)], [answeredAsk('declined', 11_000, 20_000)], { status: 'interrupted' })).slice(0, 4),
+    ['Go', 'work', 'declined', 'changes'])
+  // The one answer of a turn that shows no step still has its time above it.
+  assert.deepEqual(rowsOf(askedThread([told('Go', 1_000), wrote('Done', 30_000)], [answeredAsk('allowed', 11_000, 20_000)])), ['Go', 'work', 'allowed', 'Done'])
+  assert.deepEqual(rowsOf(askedThread([told('Go', 1_000), wrote('Done', 30_000)], [answeredAsk('allowed', 31_000, 40_000)])), ['Go', 'work', 'Done', 'allowed'])
+})
+
+test('a turn kept without times shows its answered asks after it, and no row changes its id for an ask', () => {
+  const untimed = [told('Go'), used('look'), wrote('First'), used('edit'), wrote('Last')]
+  assert.deepEqual(rowsOf(askedThread(untimed, [answeredAsk('allowed', 11_000, 20_000, { itemId: 'look' })])), ['Go', 'work', 'First', 'work', 'Last', 'allowed'])
+  const items = [told('Go', 1_000), used('look', 2_000), wrote('First', 5_000), used('edit', 10_000), wrote('Last', 50_000)]
+  const plain = askedThread(items, []), asked = askedThread(items, [answeredAsk('allowed', 11_000, 20_000)])
+  assert.deepEqual(asked.turns.filter(row => row.type !== 'approval').map(row => row.id), plain.turns.map(row => row.id))
+  assert.equal(asked.turns.find(row => row.type === 'approval')?.id, askedThread(untimed, [answeredAsk('allowed', 11_000, 20_000)]).turns.at(-1)?.id)
+})
+
+test('an ask of a turn too old to be shown is left out with it', () => {
+  const turns = Array.from({ length: 45 }, (_, at): Turn => ({ id: turnId(`t${at}`), status: 'completed', startedAt: (at + 1) * 1_000, items: [wrote(`answer ${at}`)] }))
+  const result = askedThread([], [answeredAsk('old', 1_500, 1_600, { turnId: 't0' })], {}, { session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true, turns } as Session })
+  assert.ok(!rowsOf(result).includes('old'))
+  assert.equal(rowsOf(result).at(-1), 'answer 44')
+})
+
+test('time spent waiting for the person is in no stretch of work', () => {
+  const times = (result: ReturnType<typeof buildThread>) => result.turns.flatMap(row => row.type === 'work' ? [row.seconds] : [])
+  const items = [told('Go', 1_000), used('look', 2_000, { completedAt: 5_000 }), wrote('First', 6_000), used('edit', 10_000, { completedAt: 57_000 }), wrote('Last', 58_000)]
+  assert.deepEqual(times(askedThread(items, [])), [3, 47])
+  assert.deepEqual(times(askedThread(items, [answeredAsk('allowed', 11_000, 55_000)])), [3, 3])
+  // Overlapping waits count once, and more of them than the thread lists still count.
+  assert.deepEqual(times(askedThread(items, [answeredAsk('a', 11_000, 40_000), answeredAsk('b', 20_000, 55_000)])), [3, 3])
+  assert.deepEqual(times(askedThread(items, Array.from({ length: 44 }, (_, at) => answeredAsk(`a${at}`, 11_000 + at * 1_000, 12_000 + at * 1_000)))), [3, 3])
+  // An agent that says how long a command ran leaves the wait out of it already: it is not taken off twice.
+  const ran = (name: string, startedAt: number, durationMs: number): AgentItem => ({ id: itemId(name), type: 'command', command: 'ls', cwd, origin: 'agent', status: 'completed', actions: [], exitCode: 0, startedAt, durationMs })
+  assert.deepEqual(times(askedThread([told('Go'), ran('one', 2_000, 3_000), wrote('First'), ran('two', 10_000, 8_000), ran('three', 50_000, 2_000), wrote('Last')], [answeredAsk('allowed', 10_000, 40_000)])), [3, 12])
+  // One still waiting is time spent waiting too.
+  const now = Date.now()
+  const waiting = askedThread([told('Go', now - 60_000), used('look', now - 59_000, { completedAt: now - 50_000 }), used('edit', now - 50_000, { status: 'inProgress' })], [], { status: 'inProgress', startedAt: now - 60_000, completedAt: undefined },
+    { running: true, pending: [{ id: approvalId('waiting'), sessionId: sessionId('chat'), turnId: turnId('turn'), requestedAt: now - 49_000, type: 'command', command: 'ls', cwd, actions: [], options: [] }] })
+  const [spent] = times(waiting)
+  assert.ok(spent! >= 10 && spent! <= 12, `got ${spent}`)
+})
+
+type Question = Extract<Approval, { type: 'userInput' }>
+const asksFor = (questions: readonly { question: string; header?: string; options?: string[]; text?: true; multiSelect?: boolean }[], over: Partial<Question> = {}): Question => ({
+  id: approvalId('ask'), sessionId: sessionId('chat'), turnId: turnId('turn'), itemId: itemId('ask-call'), requestedAt: 10_000, type: 'userInput', tool: 'question', ...over,
+  questions: questions.map(({ question, header, options = [], text, multiSelect }, at) => ({ id: `q${at}`, question, multiSelect: multiSelect === true, ...(header ? { header } : {}), ...(text ? { text } : {}),
+    options: options.map((label, index) => ({ id: `${at}-${index}`, label })) })),
+})
+const answers = (chosen: Record<string, readonly string[]>, text?: Record<string, string>): ApprovalDecision => ({ type: 'answers', answers: chosen, ...(text ? { text } : {}) })
+const holdsToken = (text: string): boolean => /sk-[A-Za-z0-9]{10,}/.test(text)
+const answeredAt = (ask: Question, decision: ApprovalDecision, decidedAt = 50_000): AnsweredQuestion => answeredQuestion(ask, decision, decidedAt, holdsToken)!
+/** The tool call an agent asks through: its name is the question itself, its arguments the whole form. */
+const askCall = (questions: readonly { question: string; options: string[] }[], over: Partial<Extract<AgentItem, { type: 'toolCall' }>> = {}): AgentItem => used('ask-call', 9_000, { tool: questions[0]!.question,
+  args: { questions: questions.map(({ question, options }) => ({ question, header: '', multiSelect: false, options: options.map(label => ({ label })) })) }, completedAt: 51_000, ...over })
+const stepsOf = (result: ReturnType<typeof buildThread>) => result.turns.flatMap(row => row.type === 'work' ? row.steps : [])
+
+test('a question the person answered keeps what was asked and what they chose, on the step it already had', () => {
+  const items = [told('Go', 1_000), used('look', 2_000, { completedAt: 5_000 }), askCall([{ question: 'Which color?', options: ['Blue', 'Green'] }]), wrote('Blue it is', 52_000)]
+  const before = stepsOf(askedThread(items.map(item => item.id === 'ask-call' ? { ...item, args: {} } as AgentItem : item), []))[1]!
+  assert.equal(before.title, 'Used a tool')
+  const asked = askedThread(items, [], {}, { answers: [answeredAt(asksFor([{ question: 'Which color?', options: ['Blue', 'Green'] }]), answers({ q0: ['0-0'] }))] })
+  const step = stepsOf(asked)[1]!
+  assert.deepEqual([step.id, step.kind, step.title, step.detail, step.failed], [before.id, before.kind, 'Asked: Which color?', 'You chose: Blue', false])
+  const browser = browserDeskResult('workspace/thread/read', asked, ['read']) as typeof asked
+  assert.deepEqual([stepsOf(browser)[1]!.title, stepsOf(browser)[1]!.detail], ['Asked: Which color?', 'You chose: Blue'])
+  // The wait for the answer was no work: 100 seconds of a turn, 40 of them the person's.
+  assert.deepEqual(asked.turns.flatMap(row => row.type === 'work' ? [row.seconds] : []), [60])
+  // Several choices, with words of one's own beside them, and a path in them cleaned as any text is.
+  const several = askedThread(items, [], {}, { answers: [answeredAt(asksFor([{ question: 'Which color?', options: ['Blue', 'Green'], multiSelect: true, text: true }]), answers({ q0: ['0-1', '0-0'] }, { q0: 'and see /Users/jane/colors.txt' }))] })
+  assert.equal(stepsOf(several)[1]!.detail, 'You chose: Green, Blue, and see …')
+})
+
+test('several questions in one call are one step, however they were asked', () => {
+  const both = [{ question: 'Which color?', options: ['Blue', 'Green'] }, { question: 'Which size?', options: ['Large', 'Small'] }]
+  const items = [told('Go', 1_000), askCall(both, { tool: 'Asking for your input' }), wrote('Done', 52_000)]
+  const detail = 'Which color? You chose: Green\nWhich size? You chose: Large'
+  const form = askedThread(items, [], {}, { answers: [answeredAt(asksFor(both), answers({ q0: ['0-1'], q1: ['1-0'] }))] })
+  assert.deepEqual(stepsOf(form).map(step => [step.title, step.detail]), [['Asked: 2 questions', detail]])
+  const oneByOne = askedThread(items, [], {}, { answers: both.map((one, at) => answeredAt(asksFor([one], { id: approvalId(`ask-${at}`), itemId: itemId(`ask-call#q${at + 1}`) }), answers({ q0: [at === 0 ? '0-1' : '0-0'] }))) })
+  assert.deepEqual(stepsOf(oneByOne).map(step => [step.title, step.detail]), [['Asked: 2 questions', detail]])
+})
+
+test('an answer that may hold a secret is never shown', () => {
+  const items = [told('Go', 1_000), askCall([{ question: 'Anything?', options: [] }]), wrote('Done', 52_000)]
+  const hidden = 'What you typed may hold a secret, so it is not shown.'
+  const said = (question: Parameters<typeof asksFor>[0][number], typed: string) => {
+    const result = askedThread(items, [], {}, { answers: [answeredAt(asksFor([question]), answers({}, { q0: typed }))] })
+    assert.ok(!JSON.stringify(result).includes(typed), JSON.stringify(result))
+    return stepsOf(result)[0]!.detail
+  }
+  assert.equal(said({ question: 'What is the database password?', text: true }, 'correct horse'), hidden)
+  assert.equal(said({ question: 'How do I sign in?', header: 'API key', text: true }, 'correct horse'), hidden)
+  assert.equal(said({ question: 'Which PIN does the test phone use?', text: true }, '4821'), hidden)
+  assert.equal(said({ question: '数据库密码是什么？', text: true }, 'correct horse'), hidden)
+  assert.equal(said({ question: 'Anything else?', text: true }, 'use sk-placeholderSecret123 for it'), hidden) // hd-secrets-ok: made up
+  assert.equal(said({ question: 'Which token store?', options: ['Keychain', 'File'], text: true, multiSelect: true }, 'correct horse'), hidden)
+  // A code, a login or a card is as private as a password, whatever it is called.
+  for (const question of ['Enter the code we sent to your phone', 'What code did you receive?', 'Type the 6-digit code', 'What is the code?', 'Paste the confirmation code here', 'The code from your authenticator?', 'What is your login?', 'Which account do I sign in with?', 'Your user name for the test site?', 'How do I log in to your staging site?', 'What is the number of your card?', '你的登录信息是什么？',
+    'What is the card number?', 'Which credit card do we test with?', 'What is the CVV?', 'What is your account number?', 'What is the IBAN?', 'Your social security number?', '请输入短信中的校验码', '登录名是什么？', '请输入银行卡号', '確認コードを入力してください', 'ログイン名は？', '인증 번호를 입력하세요', 'Introduce el código que recibiste', 'Votre numéro de carte ?', 'Wie lautet der Bestätigungscode?'])
+    assert.equal(said({ question, text: true }, 'blue-kite'), hidden, question)
+  assert.equal(said({ question: 'What next?', header: 'Code', text: true }, 'blue-kite'), hidden)
+  // Four digits or more may be a code whatever was asked, but for a question that asks for a number of its own.
+  for (const typed of ['482913', '4111 1111 1111 1111', '482-913', '+1 (555) 010-0199', '４８２９']) assert.equal(said({ question: 'Anything else?', text: true }, typed), hidden, typed)
+  for (const question of ['Which port for your card number service?', 'What is the port of your phone number?']) assert.equal(said({ question, text: true }, '4111 1111 1111 1111'), hidden, question)
+  assert.equal(said({ question: 'Which issue?', text: true }, '4111 1111 1111 1111'), hidden)
+  assert.equal(said({ question: '短信里的数字是多少？', text: true }, '482913'), hidden)
+  // Words about the program's own code are an answer like any other.
+  for (const [question, typed] of [['Which code style do you want?', 'Two spaces'], ['What should the code do when the file is missing?', 'Stop and say so'], ['Which postcard should the page show?', 'The sea'], ['How many retries?', '3 at most'], ['Which release?', 'v1.2.3'], ['How many retries?', '3'], ['Anything else?', '482'], ['Which port should it listen on?', '8080'], ['How many rows at most?', '10000'], ['What number of workers?', '2048'], ['Which issue is it?', '2979'], ['From which line?', '1204'], ['监听哪个端口？', '8080'], ['最多多少行？', '10000'],
+    ['What color should the login page have?', 'Sea green'], ['Where should sign-in go afterwards?', 'The start page'], ['登录页面用什么颜色？', 'Sea green']] as const) {
+    const result = askedThread(items, [], {}, { answers: [answeredAt(asksFor([{ question, text: true }]), answers({}, { q0: typed }))] })
+    assert.equal(stepsOf(result)[0]!.detail, `You chose: ${typed}`, question)
+  }
+  // One word without an end is read as fast as any other.
+  const from = performance.now()
+  said({ question: 'x'.repeat(200_000), text: true }, 'use sk-placeholderSecret123 for it') // hd-secrets-ok: made up
+  assert.ok(performance.now() - from < 5_000)
+  // Words for a question that takes none were never handed to the agent: they are no answer.
+  assert.equal(said({ question: 'Which color?', options: ['Blue'] }, 'correct horse'), 'You gave no answer.')
+})
+
+test('an answer stands in the turn it was given in, though the agent counts its calls anew each turn', () => {
+  const asks = (question: string) => askCall([{ question, options: ['Blue', 'Green'] }])
+  const turn = (name: string, startedAt: number | undefined, items: AgentItem[]) => ({ id: turnId(name), status: 'completed', ...(startedAt !== undefined ? { startedAt } : {}), items }) as Turn
+  const chat = (turns: Turn[], kept: AnsweredQuestion[]) => stepsOf(buildThread({
+    id, running: false, project: null, pending: [], decided: [], answers: kept,
+    session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true, turns } as Session,
+  }, { home: null, seat: 'Agent' })).map(step => [step.title, step.detail])
+  const answer = (question: string, chosen: string, name: string | undefined, at: number): AnsweredQuestion =>
+    ({ ...(name ? { turnId: name } : {}), itemId: 'ask-call', requestedAt: at, decidedAt: at + 5, asked: [{ question, answer: `You chose: ${chosen}` }] })
+  const wall = answer('Which wall?', 'Blue', 'one', 1_010), door = answer('Which door?', 'Green', 'two', 2_010)
+  const both = [['Asked: Which wall?', 'You chose: Blue'], ['Asked: Which door?', 'You chose: Green']]
+  const turns = [turn('one', 1_000, [told('Go'), asks('Which wall?')]), turn('two', 2_000, [told('On'), asks('Which door?')])]
+  assert.deepEqual(chat(turns, [wall, door]), both)
+  // The second was never answered: the first one's answer is not its answer.
+  assert.deepEqual(chat(turns, [wall]), [['Asked: Which wall?', 'You chose: Blue'], ['Asked: Which door?', undefined]])
+  // An agent's history can name its turns otherwise, or all alike: then the time says which.
+  assert.deepEqual(chat(turns, [{ ...wall, turnId: 'x' }, { ...door, turnId: 'y' }]), both)
+  assert.deepEqual(chat(turns.map(one => ({ ...one, id: turnId('same') })), [{ ...wall, turnId: 'same' }, { ...door, turnId: 'same' }]), both)
+  // With neither a name nor a time an answer is left out rather than given to the wrong question.
+  const bare = turns.map(({ startedAt: _, ...one }) => one)
+  assert.deepEqual(chat(bare, [{ ...wall, turnId: 'x' }]), [['Asked: Which wall?', undefined], ['Asked: Which door?', undefined]])
+  // Where one turn alone holds the call, that is the one.
+  assert.deepEqual(chat([bare[0]!, turn('two', undefined, [told('On'), used('edit')])], [{ ...wall, turnId: 'x' }])[0], both[0])
+  // The turn it names is the one, though the step is in another: it gets a step of its own there.
+  assert.deepEqual(chat([turns[0]!, turn('two', 2_000, [told('On'), used('edit', 2_001)])], [door]), [['Asked: Which wall?', undefined], ['Edit', undefined], ['Asked: Which door?', 'You chose: Green']])
+})
+
+test('a question nobody answered says what was asked and no choice', () => {
+  const call = askCall([{ question: 'Which color?', options: ['Blue', 'Green'] }])
+  const steps = (item: AgentItem, over: Parameters<typeof askedThread>[3] = {}, turn: Partial<Turn> = {}) => stepsOf(askedThread([told('Go', 1_000), item, wrote('Done', 52_000)], [], turn, over)).map(step => [step.title, step.detail])
+  assert.deepEqual(steps(call, { answers: [answeredAt(asksFor([{ question: 'Which color?', options: ['Blue', 'Green'] }]), { type: 'cancel' })] }), [['Asked: Which color?', 'You gave no answer.']])
+  // The desk kept no answer: the call still says what it asked, and nothing about a choice.
+  assert.deepEqual(steps(call), [['Asked: Which color?', undefined]])
+  assert.deepEqual(steps({ ...call, status: 'inProgress', completedAt: undefined } as AgentItem, {}, { status: 'interrupted' }), [['Asked: Which color?', 'Stopped before an answer.']])
+  // A tool of the person's own that happens to take questions asks them nothing.
+  assert.deepEqual(steps({ ...call, tool: 'make_quiz', source: { kind: 'mcp', server: 'quiz' } } as AgentItem), [['quiz · Make quiz', undefined]])
+  // One still waiting has its card, and no step beside it.
+  assert.deepEqual(steps({ ...call, status: 'inProgress', completedAt: undefined } as AgentItem, { running: true, pending: [asksFor([{ question: 'Which color?', options: ['Blue'] }])] }, { status: 'inProgress', completedAt: undefined }), [])
+})
+
+test('a question asked without a step of its own is shown in the work it interrupted', () => {
+  const answer = answeredAt(asksFor([{ question: 'Which color?', options: ['Blue'] }], { itemId: undefined }), answers({ q0: ['0-0'] }))
+  const rows = (items: AgentItem[]) => askedThread(items, [], {}, { answers: [answer] })
+  const items = [told('Go', 1_000), used('look', 2_000, { completedAt: 5_000 }), used('edit', 51_000, { completedAt: 53_000 }), wrote('Done', 54_000)]
+  assert.deepEqual(stepsOf(rows(items)).map(step => step.title), ['Edit', 'Asked: Which color?', 'Edit'])
+  // After words, it opens the work that followed them, and that work keeps the id it has without it.
+  const spoke = [told('Go', 1_000), wrote('One thing first', 2_000), used('edit', 51_000, { completedAt: 53_000 }), wrote('Done', 54_000)]
+  assert.deepEqual(rowsOf(rows(spoke)), ['Go', 'One thing first', 'work', 'Done'])
+  assert.deepEqual(stepsOf(rows(spoke)).map(step => step.title), ['Asked: Which color?', 'Edit'])
+  assert.deepEqual(rows(spoke).turns.map(row => row.id), askedThread(spoke, []).turns.map(row => row.id))
+  // Kept without times, it is in the last work of the turn, never under the answer.
+  assert.deepEqual(rowsOf(rows([told('Go'), used('look'), wrote('First'), used('edit'), wrote('Done')])), ['Go', 'work', 'First', 'work', 'Done'])
+  assert.deepEqual(rowsOf(rows([told('Go'), wrote('Done')])), ['Go', 'work', 'Done'])
+})
+
 test('a running turn\'s fold is timed by the turn so far and says it is running, so it never reads "Worked for 8s" beside Stop (blind review, round 28)', () => {
   const now = Date.now()
   const ran: AgentItem = { id: itemId('ran'), type: 'command', command: 'ls', cwd, origin: 'agent', status: 'completed', actions: [], output: 'a', exitCode: 0, startedAt: now - 19_000, completedAt: now - 11_000 }
@@ -786,6 +1006,20 @@ test('the warning mark is narrower than the one-tap rule: it names what to look 
     'cat ~/.ssh/id_rsa', 'cp notes.txt /etc/hosts', 'cat ../other/secrets.env', 'echo hi > out.txt', 'echo $(whoami)', 'sleep 5 &', 'pnpm test && rm -rf dist',
     'bash deploy.sh', 'chmod +x run.sh', 'kill 123', '/usr/local/bin/tool', 'open https://example.com'])
     assert.deepEqual([ask(marked).highRisk, ask(marked).caution], [true, true], marked)
+  // The project's own folder, written whole, is a place in the project as `.` is. Naming it still allows nothing more.
+  for (const listed of [`ls ${cwd}`, `ls -la ${cwd}/`, `find ${cwd} -name notes.txt`, `cd ${cwd} && ls`, `cd ${cwd} && git status`])
+    assert.deepEqual([ask(listed).highRisk, ask(listed).caution], [true, false], listed)
+  for (const marked of ['ls /Users/jane', 'ls /Users/jane/other', `ls ${cwd}-old`, `ls ${cwd}/..`, 'cd /Users/jane/other && ls', `rm -rf ${cwd}`, `find ${cwd} -delete`, `mv ${cwd} old`])
+    assert.deepEqual([ask(marked).highRisk, ask(marked).caution], [true, true], marked)
+  // An option before what a tool is told to do, or after the place it is done in, changes nothing about the mark.
+  for (const [marked, plainly] of [['git -C . push', 'git push'], [`git -C ${cwd} reset --hard`, 'git reset --hard'], ['git -C src checkout -- .', 'git checkout -- .'],
+    ['git --no-pager --git-dir .git clean -fd', 'git clean -fd'], ['git --git-dir=.git push', 'git push'], ['find . -delete', 'rm -r .'], ['find src -name notes.txt -delete', 'rm src/notes.txt'],
+    ['find . -type f -exec node tool.js notes.txt +', 'sh tool.js'], ['pnpm -C web install', 'pnpm install'], ['pnpm --filter web add left-pad', 'pnpm add left-pad'],
+    ['npm --prefix web --silent install', 'npm install'], ['yarn --cwd=web add left-pad', 'yarn add left-pad'], ['git -C /Users/jane/other status', 'ls /Users/jane/other'],
+    ['git -c core.fsmonitor=tool.js status', 'git config core.fsmonitor tool.js']] as const)
+    assert.deepEqual([ask(marked), ask(plainly)].map(({ highRisk, caution }) => [highRisk, caution]), [[true, true], [true, true]], marked)
+  for (const plain of ['git -C src status', `git -C ${cwd} log --oneline`, 'git --no-pager diff config', 'git -C src commit -m push', 'pnpm -C web start', 'pnpm --filter web run dev', 'npm --silent start -- add'])
+    assert.deepEqual([ask(plain).highRisk, ask(plain).caution], [true, false], plain)
   // A write: inside the project it is neither; a deletion and a file outside it are both.
   const write = (changes: unknown[]) => assessApproval({ id: approvalId('w'), type: 'fileChange', changes, options: [] } as never, cwd, { home: '/Users/jane', seat: 'Agent' })!.turn as { highRisk: boolean; caution?: boolean }
   assert.deepEqual([write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).highRisk, write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).caution], [false, false])

@@ -1,13 +1,14 @@
 import { extendedArgs } from './installs/args.js'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { packagedPath } from '@harnessdesk/client/node'
 
 export { packagedPath } from '@harnessdesk/client/node'
+import { HomeFileReadError, readHomeFileSync } from './home-file.js'
 
 import { whichOnPath } from './installs/which.js'
 
@@ -367,32 +368,26 @@ export class AgentRegistryStore {
 
   /** The raw entries as stored, unknown fields and all. */
   #raw(): Record<string, unknown>[] {
-    return this.#load().entries
+    try { return this.#load() }
+    catch (error) {
+      this.warn('agents.json is unreadable and was ignored', { path: this.path, error: String(error) })
+      return []
+    }
   }
 
-  #load(): { entries: Record<string, unknown>[]; unreadable: boolean } {
-    let text: string
+  #load(): Record<string, unknown>[] {
+    const text = readHomeFileSync(this.path)
+    if (text === undefined) return []
+    let parsed: { agents?: unknown } | null
     try {
-      text = readFileSync(this.path, 'utf8')
+      parsed = JSON.parse(text) as typeof parsed
     } catch {
-      return { entries: [], unreadable: false } // No registry is the common case, not an error.
+      throw new HomeFileReadError(this.path, undefined, 'is not valid JSON; fix or remove it, then try again.')
     }
-    try {
-      const parsed = JSON.parse(text) as { agents?: unknown }
-      const list = Array.isArray(parsed.agents) ? parsed.agents : []
-      return {
-        entries: list.filter(
-          (entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null,
-        ),
-        unreadable: false,
-      }
-    } catch (error) {
-      this.warn('agents.json is unreadable and was ignored', {
-        path: this.path,
-        error: String(error),
-      })
-      return { entries: [], unreadable: true }
-    }
+    if (!Array.isArray(parsed?.agents)) throw new HomeFileReadError(this.path, undefined, 'does not hold a list of agents; fix or remove it, then try again.')
+    return parsed.agents.filter(
+      (entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null,
+    )
   }
 
   #write(entries: readonly Record<string, unknown>[]): void {
@@ -402,6 +397,7 @@ export class AgentRegistryStore {
       writeFileSync(tmp, `${JSON.stringify({ agents: entries }, null, 2)}\n`, {
         encoding: 'utf8',
         flag: 'wx',
+        flush: true,
       })
       renameSync(tmp, this.path)
     } finally {
@@ -420,8 +416,8 @@ export class AgentRegistryStore {
   }
 
   /** The stored entries as they are on disk, for the backup file. */
-  entries(): readonly Readonly<Record<string, unknown>>[] {
-    return this.#raw()
+  entries(requireReadable = false): readonly Readonly<Record<string, unknown>>[] {
+    return requireReadable ? this.#load() : this.#raw()
   }
 
   has(id: string): boolean {
@@ -518,13 +514,7 @@ export class AgentRegistryStore {
         `Agent ids are lowercase letters, digits and dashes; ${JSON.stringify(entry.id)} is not.`,
       )
     }
-    const { entries, unreadable } = this.#load()
-    // A file that exists but cannot be parsed is the user's hand-edit gone
-    // wrong; writing over it would erase every agent they had. Refuse with
-    // the path, which is the one thing they need to fix it.
-    if (unreadable) {
-      throw new Error(`${this.path} is not valid JSON; fix or remove it, then try again.`)
-    }
+    const entries = this.#load()
     if (entries.some((existing) => existing['id'] === entry.id)) {
       throw new Error(`An agent with the id ${JSON.stringify(entry.id)} is already registered.`)
     }
@@ -538,10 +528,7 @@ export class AgentRegistryStore {
    * rest of the row, hand-written fields included, is carried through.
    */
   patch(id: string, fields: Readonly<Record<string, unknown>>): boolean {
-    const { entries, unreadable } = this.#load()
-    if (unreadable) {
-      throw new Error(`${this.path} is not valid JSON; fix or remove it, then try again.`)
-    }
+    const entries = this.#load()
     const index = entries.findIndex((entry) => entry['id'] === id)
     if (index === -1) return false
     const next = { ...entries[index] }
@@ -554,16 +541,13 @@ export class AgentRegistryStore {
   }
 
   /** One entry as stored, or null. */
-  entry(id: string): Readonly<Record<string, unknown>> | null {
-    return this.#raw().find((entry) => entry['id'] === id) ?? null
+  entry(id: string, requireReadable = false): Readonly<Record<string, unknown>> | null {
+    return this.entries(requireReadable).find((entry) => entry['id'] === id) ?? null
   }
 
   /** Removes one entry. An id that is not there is not an error — it left. */
   remove(id: string): boolean {
-    const { entries, unreadable } = this.#load()
-    if (unreadable) {
-      throw new Error(`${this.path} is not valid JSON; fix or remove it, then try again.`)
-    }
+    const entries = this.#load()
     const remaining = entries.filter((entry) => entry['id'] !== id)
     if (remaining.length === entries.length) return false
     this.#write(remaining)
@@ -753,6 +737,7 @@ export class AgentDirectory {
   ): Promise<{ readonly runtime: AgentRuntime; readonly usage: AgentUsageBinding | null } | { readonly existingId: string }> {
     const requested = request.registry?.id ?? request.template
     if (requested && live.has(requested)) return { existingId: requested }
+    this.options.store.entries(true)
     const { entry, config } = await this.#resolve(request)
     if (live.has(config.id) || this.options.store.has(config.id)) return { existingId: config.id }
     // The agent starts with its own environment over the host's, so its PATH is the one to search.
@@ -844,8 +829,8 @@ export class AgentDirectory {
     return { entry, config: entry as AcpAgentConfig }
   }
 
-  owns(id: RuntimeId | string): boolean {
-    return this.options.store.has(String(id)) && (this.options.ownsRuntime?.(id) ?? true)
+  owns(id: RuntimeId | string, requireReadable = false): boolean {
+    return this.options.store.entry(String(id), requireReadable) !== null && (this.options.ownsRuntime?.(id) ?? true)
   }
 
   /** Deletes one version of a download the desk made; nothing else. */
@@ -870,7 +855,7 @@ export class AgentDirectory {
   async updateManaged(id: RuntimeId | string): Promise<{ readonly from: string; readonly to: string }> {
     const registry = this.options.registry
     if (!registry) throw new Error('This host reads no ACP registry.')
-    const row = this.options.store.entry(String(id))
+    const row = this.options.store.entry(String(id), true)
     const provenance = row?.['registry'] as { id?: unknown; version?: unknown } | undefined
     if (!row || typeof provenance?.id !== 'string') {
       throw new Error('This agent was not installed by HarnessDesk, so its package manager updates it.')
@@ -888,7 +873,7 @@ export class AgentDirectory {
       registry: entry['registry'],
       agent: row['agent'] ?? provenance.id,
     })
-    for (const account of this.options.store.entries()) {
+    for (const account of this.options.store.entries(true)) {
       if (account['accountOf'] !== String(id) || typeof account['id'] !== 'string') continue
       const env = account['env'] as Record<string, unknown> | undefined
       this.options.store.patch(account['id'], {
@@ -907,7 +892,7 @@ export class AgentDirectory {
 
   async remove(id: RuntimeId | string): Promise<void> {
     const key = String(id)
-    const entry = this.options.store.entries().find((candidate) => candidate['id'] === key)
+    const entry = this.options.store.entry(key, true)
     this.options.store.remove(key)
     // A row the ACP registry installed brought a downloaded build with it —
     // sometimes hundreds of megabytes — and the row's provenance is the only
@@ -929,8 +914,8 @@ export class AgentDirectory {
   }
 
   /** The stored entries as they are on disk, for the backup file. */
-  entries(): readonly Readonly<Record<string, unknown>>[] {
-    return this.options.store.entries()
+  entries(requireReadable = false): readonly Readonly<Record<string, unknown>>[] {
+    return this.options.store.entries(requireReadable)
   }
 
   /**

@@ -2,6 +2,7 @@ import { forwardRef, useLayoutEffect, useState, type ComponentProps, type ReactN
 
 import { DecisionActionGroup, DecisionCard, DecisionCardContent } from './DecisionCard'
 import { Button } from '../ui/button'
+import { askForKeyboard, giveBack, requestGoes } from '../ui/typed-words'
 import { DisclosureChevron } from '../ui/disclosure-chevron'
 import { Keycap } from './Settings'
 import {
@@ -24,6 +25,8 @@ export type ApprovalDialogAction = {
   /** Absent for an action that has no number key, such as one that opens a field. */
   shortcut?: number
   placement: 'safe' | 'proceed'
+  /** It only opens something to read: not an answer, so it takes a press at once. */
+  opens?: boolean
   onSelect: () => void
 }
 
@@ -92,6 +95,10 @@ export const ApprovalChoiceHint = ({ className, ...props }: ComponentProps<'span
  * The warning mark hangs in a gutter; title and body share one text column
  * in both placements.
  *
+ * A request comes up by itself, so its answers take no press of the pointer
+ * until they have stood where they are for a moment (`useAnswerPress`);
+ * `focusKey` names the request. A screen has nothing to remember.
+ *
  * The overlay leaves the conversation readable: its scrim tints without a
  * blur and takes no pointer, only the surface does, and its layer sits under
  * the menus so the Inbox and other popovers open above a waiting request.
@@ -120,6 +127,8 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   placement?: 'overlay' | 'docked'
   /** `even`: no answer is filled; a grant of access has no default answer. */
   emphasis?: 'primary' | 'even'
+  /** Stand at the pane's top edge: a request nobody can answer must not lie over the composer's Stop. */
+  clearComposer?: boolean
   surfaceEvents?: Pick<ComponentProps<'div'>, 'onPaste' | 'onDragEnter' | 'onDragOver' | 'onDragLeave' | 'onDrop'>
   children: ReactNode
 }>(({
@@ -132,6 +141,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   beforeActions,
   placement = 'overlay',
   emphasis = 'primary',
+  clearComposer,
   dockPrimaryAction,
   review,
   surfaceEvents,
@@ -148,17 +158,16 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
     <DecisionActionGroup className={styles.evenGroup}>{proceed.map(render)}</DecisionActionGroup>
   </> : [...safe, ...proceed].map(render)
 
-  useLayoutEffect(() => {
-    if (!focused || !surface) return
-    const returnTo = document.activeElement as HTMLElement | null
-    surface.focus()
-    /* Docked, `focused` means only "take the focus the composer had": the
-       slot's owner knows where focus belongs when the card goes (the
-       composer it stood in for, and only if the person was still there), so
-       the card hands nothing back of its own. */
-    if (placement === 'docked') return
-    return () => returnTo?.focus?.()
-  }, [focused, focusKey, surface, placement])
+  /* It takes the keyboard once nobody is writing: a request must not catch the
+     words of a sentence, nor an input method's word half composed. When the card
+     goes, the keyboard goes back to the box the person was in, whoever moved it
+     to the card, so a sentence answered in the middle goes on. What else had it
+     gets it back from an overlay only: docked, `focused` means "take the focus
+     the composer had", and the slot's owner knows where that belongs. These two
+     come first: the box a person was in last goes before what had it earlier. */
+  useLayoutEffect(() => surface ? () => giveBack(surface) : undefined, [surface])
+  useLayoutEffect(() => surface ? () => requestGoes(surface) : undefined, [focusKey, surface])
+  useLayoutEffect(() => focused && surface ? askForKeyboard(surface, placement !== 'docked') : undefined, [focused, focusKey, surface, placement])
 
   if (placement === 'docked') {
     const act = even ? undefined : actions.find(action => action.id === dockPrimaryAction)?.id ?? primaryProceed
@@ -184,6 +193,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
         aside={queue && <span className={styles.queue}>{queue}</span>}
         choicesSlot="approval-choices"
         beforeActions={beforeActions}
+        request={focusKey}
         actions={review ? actions.filter(action => action !== disclosedAction).map(render) : renderActions(render)}
         options={review && disclosedAction && <div className={styles.disclosure}>
           <Button variant="ghost" size="sm" aria-expanded={review.expanded} onClick={review.toggle}><DisclosureChevron open={review.expanded} />{review.disclosure}</Button>
@@ -221,7 +231,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
           {/* Merge out the primitive's fixed utility: a pane-local scrim must
               stay inside its scope even when utilities are bundled last. */}
           <DialogOverlay className={`absolute ${styles.backdrop}`} />
-          <DialogViewport className={styles.viewport}>
+          <DialogViewport className={styles.viewport} data-clear-composer={clearComposer || undefined}>
             <DialogPopup
               {...surfaceEvents}
               ref={setSurface}
@@ -235,6 +245,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
                 mark={icon && <span className={styles.icon}>{icon}</span>}
                 aside={queue && <span className={styles.queue}>{queue}</span>}
                 beforeActions={beforeActions}
+                request={focusKey}
                 actions={renderActions(action => <Action key={action.id} action={action} variant={action.id === primaryProceed ? 'default' : 'secondary'} />)}>
                 {children}
               </DecisionCardContent>
@@ -261,6 +272,7 @@ const Action = ({ action, variant, size }: {
     aria-label={action.label}
     onClick={action.onSelect}
     title={action.description}
+    {...(action.opens ? { 'data-free': '' } : { 'data-answer': '' })}
   >
     {action.icon}
     {action.label}

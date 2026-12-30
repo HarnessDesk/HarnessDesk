@@ -8,7 +8,7 @@ import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { TranscriptDatabase } from '../src/transcript-database.js'
 import { TranscriptStore } from '../src/transcripts.js'
-import { reconcileProseReplay } from '../src/reconcile-prose.js'
+import { reconcileProseReplay, replayDifferences } from '../src/reconcile-prose.js'
 import { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { silent } from './fixtures/harness.js'
@@ -20,6 +20,36 @@ const turn = (id: string, items: AgentItem[]): Turn => ({ id: turnId(id), status
 const words = (turns: readonly Turn[]) => turns.flatMap(t => t.items.flatMap(item => item.type === 'userMessage'
   ? item.content.flatMap(part => part.type === 'text' ? [part.text] : [])
   : item.type === 'assistantMessage' ? [item.text] : []))
+
+for (const scenario of ['reused counters', 'a completed tool call'] as const) test(`an equal steer replay can include ${scenario}`, () => {
+  const base = new FakeSession(new FakeRuntime(), sessionId('replayed-brief'), { cwd: '/synthetic', model: 'fake-1' }, {}).snapshot()
+  const note: AgentItem = { id: itemId('u1'), type: 'notice', text: 'Review the change.' }
+  const order: AgentItem = { id: itemId('u2'), type: 'notice', text: 'Record the review.' }
+  const tool: AgentItem = { id: itemId('call'), type: 'toolCall', tool: 'read', source: { kind: 'builtin' }, status: 'completed', args: {}, startedAt: 10 }
+  const withTool = scenario === 'a completed tool call'
+  const held = [turn('t1', [note, message('a1', 'I will.', 'assistant'), ...(withTool ? [tool] : []),
+    message('live-steer', 'Check the totals.', 'user'), message('live-reply', 'Checked.', 'assistant')]),
+  ...(!withTool ? [turn('t2', [order, message('a2', 'Recorded.', 'assistant')])] : [])]
+  const replay = { ...base, turns: [turn('t1', [message('u1', note.text, 'user'), message('a1', 'I will.', 'assistant'),
+    ...(withTool ? [{ ...tool, startedAt: undefined }] : [])]), turn('t2', [message('u2', 'Check the totals.', 'user'), message('a2', 'Checked.', 'assistant')]),
+  ...(!withTool ? [turn('t3', [message('u3', order.text, 'user'), message('a3', 'Recorded.', 'assistant')])] : [])] }
+  const result = reconcileProseReplay(replay, { turns: held })
+  assert.equal(result.kind, 'reconciled')
+  if (result.kind === 'reconciled') assert.deepEqual(result.session.turns.map(turn => turn.items), held.map(turn => turn.items))
+  const changed = { ...replay, turns: replay.turns.map(turn => ({ ...turn, items: turn.items.map(item =>
+    item.type === 'toolCall' ? { ...item, args: { different: true } } :
+      !withTool && item.id === itemId('u2') ? message('u2', 'Skip the totals.', 'user') : item,
+  ) })) }
+  assert.equal(reconcileProseReplay(changed, { turns: held }).kind, 'ambiguous')
+})
+
+test('replay diagnostics count an insertion once among repeated replies and renumbered notices', () => {
+  const note: AgentItem = { id: itemId('order'), type: 'notice', text: 'Review the change.' }
+  const saved = [turn('t1', [note, message('a1', 'I will.', 'assistant'), message('a2', 'I will.', 'assistant')])]
+  const replay = [turn('t2', [message('u2', note.text, 'user'), message('a2', 'I will.', 'assistant'),
+    message('inserted', 'Checking.', 'assistant'), message('a3', 'I will.', 'assistant')])]
+  assert.deepEqual(replayDifferences(saved, replay), { deskTurns: 1, replayTurns: 1, deskItems: {}, replayItems: { assistantMessage: 1 } })
+})
 
 test('renumbered prose-only replay after a steer does not duplicate persisted messages', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-steer-replay-'))
@@ -157,11 +187,11 @@ for (const mode of ['announcement', 'read return', 'resume', 'new ids'] as const
   if (mode === 'resume') next.resumeSession = async () => { next.emit({ type: 'session/started', session: replay }); return new FakeSession(next, sid, { cwd: dir, model: 'fake-1' }, {}) }
   cold = makeHost(); cold.register(next); await cold.start()
   const read = await cold.call(mode === 'resume' ? 'session/resume' : 'session/read', { runtime: next.info.id, sessionId: sid }) as Session
-  assert.equal(read.historyPending, true, 'the ambiguous replay is held for recovery')
-  assert.deepEqual(read.turns, saved, 'the protected view does not guess or graft a marker')
+  assert.notEqual(read.historyPending, true, 'the desk\'s copy stands, and goes on being saved')
+  assert.deepEqual(read.turns, saved, 'nothing is guessed, and no difference is told where only the marker is the desk\'s own')
   const db = new TranscriptDatabase(join(dir, 'sessions.sqlite'))
   try { assert.deepEqual(db.read(runtime.info.id, sid)!.turns, saved, 'SQLite remains the previous exact body') } finally { db.close() }
-  await assert.rejects(cold.dispose(), /unsaved|protected/i)
+  await cold.dispose()
   cold = undefined
 })
 
@@ -229,7 +259,7 @@ test('an ambiguous replay cannot overwrite a released durable body during rehydr
     turn('two', [message('new-u2', 'repeat', 'user'), message('new-a2', 'answer', 'assistant')]),
   ] }
   runtime.emit({ type: 'session/started', session: replay })
-  assert.equal(held.transcriptIncomplete, true)
+  assert.equal(held.transcriptIncomplete, false)
   assert.deepEqual(held.session.turns, saved)
   const db = new TranscriptDatabase(join(dir, 'sessions.sqlite'))
   try { assert.deepEqual(db.read(runtime.info.id, created.id)!.turns, saved) } finally { db.close() }
@@ -255,7 +285,7 @@ test('an ambiguous replay cannot overwrite a released durable body on a silent r
   ] }
   runtime.readSession = async () => replay
   const read = await host.call('session/read', { runtime: runtime.info.id, sessionId: created.id }) as Session
-  assert.equal(read.historyPending, true)
+  assert.notEqual(read.historyPending, true)
   assert.deepEqual(read.turns, saved)
   const db = new TranscriptDatabase(join(dir, 'sessions.sqlite'))
   try { assert.deepEqual(db.read(runtime.info.id, created.id)!.turns, saved) } finally { db.close() }

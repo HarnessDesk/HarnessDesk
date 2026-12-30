@@ -3,6 +3,7 @@ import { constants } from 'node:fs'
 import { mkdir, open, rename, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { syncDirectory } from '../directory-sync.js'
+import { savedAt } from '../home-file.js'
 
 export type BoundedJsonResult = { readonly kind: 'missing' } | { readonly kind: 'unreadable' } | { readonly kind: 'io'; readonly code: string } | { readonly kind: 'value'; readonly value: unknown }
 
@@ -32,6 +33,18 @@ export const readBoundedJsonResult = async (file: string, maxBytes: number): Pro
   }
 }
 
+/**
+ * The same for a file that keeps what the person said to the Lead, by the rule of `home-file.ts`: a link is followed, and
+ * a link that leads nowhere or a file from a newer HarnessDesk is one that cannot be read, so it is never written over.
+ */
+export const readSavedJson = async (file: string, maxBytes: number, format = 1): Promise<BoundedJsonResult> => {
+  let at: string
+  try { at = await savedAt(file) } catch { return { kind: 'io', code: 'ENOENT' } }
+  const read = await readBoundedJsonResult(at, maxBytes)
+  const version = read.kind === 'value' ? (read.value as { version?: unknown } | null)?.version : undefined
+  return typeof version === 'number' && version > format ? { kind: 'io', code: 'saved by a newer HarnessDesk' } : read
+}
+
 /** Existing observation-only stores treat unreadable and absent alike; control records use the full result. */
 export const readBoundedJson = async (file: string, maxBytes: number): Promise<unknown> => {
   const read = await readBoundedJsonResult(file, maxBytes)
@@ -51,3 +64,7 @@ export const writeAtomicJson = async (file: string, value: unknown, recheck: () 
     await syncDirectory(directory)
   } finally { await rm(temporary, { force: true }) }
 }
+
+/** The same for what `readSavedJson` reads: a link stays a link. */
+export const writeSavedJson = async (file: string, value: unknown, recheck: () => Promise<void>): Promise<void> =>
+  writeAtomicJson(await savedAt(file), value, recheck)

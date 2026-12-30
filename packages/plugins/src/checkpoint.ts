@@ -2,6 +2,7 @@ import type { HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
 
 import type { ScopeQuery } from '@harnessdesk/protocol'
 
+import { gitRead } from './git-read.js'
 import { PerSession } from './session-state.js'
 
 /**
@@ -11,10 +12,11 @@ import { PerSession } from './session-state.js'
  * agent that edits ten files is much easier to let run when the previous state
  * is one command away.
  *
- * Uses `git stash create`, which builds a commit object from the working tree
- * without touching the tree, the index, or the stash list. Nothing the user
- * sees changes — no stray commits, no branch moves, no `git stash pop` waiting
- * to surprise them later.
+ * It is a commit on no branch, built from the working tree in an index of its
+ * own. Nothing the user sees changes — not the tree, not what is staged, no
+ * stray commits, no branch moves. `git stash create` does nearly this, but it
+ * looks inside every submodule, and it fails where a file was added in name
+ * only (`git add -N`). A submodule stays at the commit the project has for it.
  *
  * It deliberately does **not** restore. A plugin that can roll the working tree
  * back is a plugin that can destroy work; recording the sha and telling the user
@@ -30,6 +32,12 @@ export interface Checkpoint {
 /** The command a user runs to inspect or recover a checkpoint. */
 export const recoveryHint = (sha: string): string =>
   `git diff ${sha} — to see what changed since, or \`git restore --source ${sha} -- .\` to put it back.`
+
+/** Runs one Git command on another index, the first argument. A plugin gives a program arguments and no variables, and Git takes its index from one. */
+const ON_INDEX = ['-c', 'alias.on-index=!f() { GIT_INDEX_FILE="$1"; export GIT_INDEX_FILE; shift; exec git "$@"; }; f', 'on-index']
+const NOT_RECORDED = 'No checkpoint was taken: Git could not record the project’s files.'
+/** Who a checkpoint is by, whether or not the person has told Git who they are. */
+const BY_DESK = ['-c', 'user.name=HarnessDesk Agent', '-c', 'user.email=agent@harnessdesk.app']
 
 export const checkpointPlugin: HarnessPlugin = {
   manifest: {
@@ -55,14 +63,53 @@ export const checkpointPlugin: HarnessPlugin = {
 
       const git = async (args: readonly string[]): Promise<string | null> => {
         if (!ctx.workspace.root) return null
-        const result = await ctx.shell.run('git', args)
+        const result = await gitRead(ctx.shell, args)
         return result.exitCode === 0 ? result.stdout.trim() : null
       }
 
+      const made = async (...args: readonly string[]): Promise<string> => {
+        const answer = await git(args)
+        if (answer === null) throw new Error(NOT_RECORDED)
+        return answer
+      }
+
+      /** Writes changed files down. One whose filter is not used here is not written as it is: it would come back as another file. */
+      const add = async (...args: readonly string[]): Promise<void> => {
+        const result = await gitRead(ctx.shell, args, true)
+        if (result.exitCode === 0) return
+        throw new Error(/ filter '.*' failed/.test(result.stderr)
+          ? 'No checkpoint was taken: Git could not pass a changed file through its filter. A filter that only the project’s own settings name is not used here: set it up for all your projects (for Git LFS, git lfs install).'
+          : NOT_RECORDED)
+      }
+
+      /** The project's files as they are now: HEAD where nothing changed, null where there is no commit yet. */
+      const snapshot = async (): Promise<string | null> => {
+        const head = await git(['rev-parse', 'HEAD'])
+        if (!head) return null
+        const staged = await git(['write-tree'])
+        if (!staged) {
+          throw new Error(await git(['ls-files', '--unmerged', '--', ':/'])
+            ? 'No checkpoint was taken: this merge still has conflicts.'
+            : 'No checkpoint was taken: Git could not read what is staged. Another Git command may be at work in this project; try again.')
+        }
+        const folders = (await made('ls-tree', '-r', '-d', '-z', '--full-tree', staged)).split('\0')
+        const inner = folders.filter((entry) => entry.startsWith('160000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1))
+        // Beside the project's own, which is only read, and written over each time.
+        const index = `${await made('rev-parse', '--absolute-git-dir')}/harnessdesk-checkpoint-index`
+        const read = [staged, `--index-output=${index}`]
+        // `-m` keeps what Git knows of each file, so only changed ones are read again. It refuses a file added in name only.
+        if (await git(['read-tree', '-m', ...read]) === null) await made('read-tree', ...read)
+        await add(...ON_INDEX, index, 'add', '--update', '--', ':/', ...inner.map((path) => `:(top,exclude,literal)${path}`))
+        const tree = await made(...ON_INDEX, index, 'write-tree')
+        return tree === await made('rev-parse', 'HEAD^{tree}') ? head : made(...BY_DESK, 'commit-tree', '-p', head, '-m', 'Checkpoint', tree)
+      }
+
+      let turn: Promise<unknown> = Promise.resolve()
       const take = async (scope: ScopeQuery | undefined, note: string): Promise<Checkpoint | null> => {
-        // `stash create` returns empty on a clean tree — there is nothing to
-        // recover to that HEAD does not already describe.
-        const sha = (await git(['stash', 'create'])) || (await git(['rev-parse', 'HEAD']))
+        // One after another: they write to the same index, and Git lets one command at a time read what is staged.
+        const mine = turn.then(snapshot)
+        turn = mine.catch(() => null)
+        const sha = await mine
         if (!sha) return null
         const checkpoint = { sha: sha.slice(0, 12), at: Date.now(), note }
         sessions.get(scope).checkpoints.push(checkpoint)

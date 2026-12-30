@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import type { RuntimeInfo, Worktree, WorktreeChanges } from '@harnessdesk/protocol'
+import type { HostResult, RuntimeInfo, Worktree, WorktreeChanges } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -49,7 +49,7 @@ const rig = async ({
   mainChanges = CLEAN,
   sessions = new Map(),
 }: {
-  changes?: WorktreeChanges
+  changes?: HostResult<'worktree/changes'>
   refusal?: string | null
   unread?: string | null
   mainChanges?: WorktreeChanges
@@ -69,7 +69,7 @@ const rig = async ({
     transport: {
       request: vi.fn(async (_method: string, params: { path: string }) => {
         if (unread) throw new Error(unread)
-        return params.path === MAIN.path ? mainChanges : changes
+        return params.path === MAIN.path ? mainChanges : { stateId: 'shown', ...changes }
       }),
     },
     bringWorktreeHome: vi.fn(async () => refusal),
@@ -100,13 +100,41 @@ it('says which branch the main checkout leaves and which it takes, before anythi
   expect(button('Bring it back')).toBeDefined()
 })
 
-it('brings it back, and closes', async () => {
-  const { store, onClose } = await rig()
+it('brings it back with one confirmation when the main checkout has unrelated ignored files', async () => {
+  const { store, onClose } = await rig({ changes: CLEAN, mainChanges: { ...CLEAN, ignored: ['.env'], ignoredCount: 1 } })
 
   await act(async () => button('Bring it back')!.click())
 
-  expect(store.bringWorktreeHome).toHaveBeenCalledWith(TREE.path)
-  expect(onClose).toHaveBeenCalled()
+  expect(store.bringWorktreeHome).toHaveBeenCalledWith(TREE.path, undefined, 'shown')
+  expect(store.bringWorktreeHome).toHaveBeenCalledTimes(1)
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+it('names the branch the worktree is on now, not the one in an older list', async () => {
+  await rig({ changes: { ...CLEAN, branch: 'other' } })
+  expect(document.body.textContent).toContain('repo switches from main to other, with every commit made here.')
+})
+
+it('asks again with what is there now when the worktree changed since', async () => {
+  const { store, onClose } = await rig({ refusal: 'changed' })
+  vi.mocked(store.transport.request).mockResolvedValue({ ...CLEAN, stateId: 'now', branch: 'other', ignored: ['.env'], ignoredCount: 1 } as never)
+  await act(async () => button('Bring it back')!.click())
+  expect(onClose).not.toHaveBeenCalled()
+  expect(document.body.textContent).toContain('to other, with')
+  expect(document.body.textContent).toContain('.env')
+  await act(async () => button('Bring it back')!.click())
+  expect(store.bringWorktreeHome).toHaveBeenLastCalledWith(TREE.path, undefined, 'now')
+})
+
+it('keeps the question open and names an ignored file the main checkout would lose', async () => {
+  const said = 'Files in repo would be overwritten: .env. Move them before trying again.'
+  const { onClose } = await rig({ refusal: said, mainChanges: { ...CLEAN, ignored: ['.env'], ignoredCount: 1 } })
+
+  await act(async () => button('Bring it back')!.click())
+
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(said)
+  expect(button('Keep it there')).toBeDefined()
+  expect(onClose).not.toHaveBeenCalled()
 })
 
 it("stays open with git's own words when the main checkout will not take the switch", async () => {
@@ -160,8 +188,25 @@ it('says what it could not read, and offers no move it cannot back', async () =>
   await rig({ unread: 'fatal: not a git repository' })
 
   expect(document.body.textContent).toContain('fatal: not a git repository')
-  expect(button('Bring it back')?.disabled).toBe(true)
+  expect(button('Bring it back')).toBeUndefined()
 })
+
+it.each([['the whole question', () => { throw new Error('fatal: not a git repository') }], ['only what goes along', () => ({ ...CLEAN, stateId: undefined })]])(
+  'offers to look again when %s could not be read', async (_, answer) => {
+    const { store } = await rig({ changes: { ...CLEAN, stateId: undefined } })
+    vi.mocked(store.transport.request).mockImplementation(async () => answer() as never)
+    expect(document.body.textContent).toContain('could not read all that goes with this worktree, so it stays where it is.')
+    await act(async () => button('Look again')!.click())
+    expect(button('Bring it back')).toBeUndefined()
+
+    vi.mocked(store.transport.request).mockResolvedValue({ ...CLEAN, stateId: 'now' } as never)
+    await act(async () => button('Look again')!.click())
+    expect(document.body.textContent).not.toContain('could not')
+    expect(document.body.textContent).not.toContain('fatal')
+    expect(store.bringWorktreeHome).not.toHaveBeenCalled()
+    await act(async () => button('Bring it back')!.click())
+    expect(store.bringWorktreeHome).toHaveBeenCalledWith(TREE.path, undefined, 'now')
+  })
 
 it('says what the main checkout has not committed, since git carries it onto the branch', async () => {
   await rig({ mainChanges: { modified: 2, untracked: 0, unpushedCommits: 0, files: ['a.ts', 'b.ts'], ignored: [], ignoredCount: 0 } })
@@ -208,7 +253,7 @@ it('holds the move when a busy session is in a Windows child path of the worktre
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     transport: {
-      request: vi.fn(async () => CLEAN),
+      request: vi.fn(async () => ({ ...CLEAN, stateId: 'shown' })),
     },
     bringWorktreeHome: vi.fn(async () => null),
   } as unknown as AppStore
@@ -229,7 +274,7 @@ it('names what git ignores there, rather than alluding to the category (#209)', 
      is a warning about a class of file. Only the list tells a person whether
      there is an `.env` in *this* folder, and it is the last moment anything
      can be copied out of it. */
-  await rig({ changes: { ...CLEAN, ignored: ['.env.local', 'node_modules/'], ignoredCount: 2 } })
+  await rig({ changes: { ...CLEAN, ignored: ['.env.local', 'node_modules/'], ignoredCount: 2, rebuildable: ['node_modules/'] } })
 
   const text = document.body.textContent ?? ''
   expect(text).toContain('This also deletes 1 file and 1 folder git ignores here')
@@ -237,4 +282,28 @@ it('names what git ignores there, rather than alluding to the category (#209)', 
   expect(text).toContain('.env.local is not in git, so nothing can put it back')
   // The control: ignored files are named, not a refusal — the move still goes.
   expect(button('Bring it back')).toBeDefined()
+})
+
+it('says that not every ignored folder could be looked through', async () => {
+  await rig({ changes: { ...CLEAN, ignored: ['data/'], ignoredCount: 1, ignoredUnread: true } })
+  expect(document.body.textContent).toContain('could not look through all of these folders')
+  expect(button('Bring it back')?.disabled).toBe(false)
+})
+
+it('names a file Git has only in part, and asks again when another one has come since', async () => {
+  const { store, onClose } = await rig({ changes: { ...CLEAN, partlyInGit: { files: ['run.ipynb'], id: 'one' } } })
+  expect(document.body.textContent).toContain('Git has run.ipynb, but not all that is in it')
+  expect(button('Bring it back')).toBeUndefined()
+
+  vi.mocked(store.bringWorktreeHome).mockResolvedValueOnce('changed')
+  vi.mocked(store.transport.request).mockResolvedValueOnce({ ...CLEAN, stateId: 'now', partlyInGit: { files: ['more.ipynb', 'run.ipynb'], id: 'two' } })
+  await act(async () => button('Bring it back and lose that part')!.click())
+  expect(store.bringWorktreeHome).toHaveBeenLastCalledWith(TREE.path, 'one', 'shown')
+  expect(document.body.textContent).toContain('more.ipynb')
+  expect(document.activeElement).toBe(button('Keep it there'))
+  expect(onClose).not.toHaveBeenCalled()
+
+  await act(async () => button('Bring it back and lose that part')!.click())
+  expect(store.bringWorktreeHome).toHaveBeenLastCalledWith(TREE.path, 'two', 'now')
+  expect(onClose).toHaveBeenCalledOnce()
 })

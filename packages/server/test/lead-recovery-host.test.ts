@@ -128,8 +128,18 @@ test('phone Stop during a queued reset cancels recovery instead of sending later
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before phone stop')
   Object.assign(r.runtime.info, { capabilities: { ...r.runtime.info.capabilities, interrupt: false } })
-  await r.host.call('workspace/stop', { id: created.id })
+  assert.deepEqual(await r.host.call('workspace/stop', { id: created.id }), {}, 'the wait was what there was to stop')
   assert.equal((await r.stored()).records[0]?.state, 'stopped')
+})
+
+test('the Lead’s own Stop during a queued reset says it stopped the wait, and the next one that nothing was running', async t => {
+  const r = await rig(t), created = await r.start()
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 1000 }] } })
+  r.fail(created.id, 'rateLimit')
+  await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before the stop')
+  const stop = () => r.execute({ method: 'lead/chat/stop', params: { id: created.id } })
+  assert.deepEqual([await stop(), (await r.stored()).records[0]?.state], [{}, 'stopped'])
+  assert.deepEqual(await stop(), { nothingStopped: true })
 })
 
 
@@ -581,4 +591,81 @@ test('a stuck-chat retry the host schedules is refused once the goal\'s deadline
     const records = await replay.read()
     assert.ok(records.some(record => record.type === 'result' && record.id === retries[0]!.id && record.outcome === 'failed'))
   } finally { await replay.close() }
+})
+
+const longAfter = async (r: Awaited<ReturnType<typeof rig>>) => {
+  // Long after both the wait between tries and any reset, looked at more than once.
+  for (let tries = 0; tries < 4; tries++) { await new Promise(resolve => setTimeout(resolve, 100)); await r.advance(24 * 60 * 60_000) }
+}
+const sent = (r: Awaited<ReturnType<typeof rig>>) => r.prompts.filter(text => text.includes('Continue from where you stopped.')).length
+
+for (const code of ['network', 'rateLimit'] as const) for (const reopened of [true, false]) test(`#2982: a chat that ended on ${code} while a stop holds goes on once the person is back, not before${reopened ? ', whatever else opened the thread' : ''}`, async t => {
+  const r = await rig(t)
+  const created = await r.start()
+  await r.journal.stop(async () => {})
+  // A reminder of the person's opens the thread again; the person has not been back.
+  if (reopened) await r.journal.beginGoal('goal-of-a-reminder', r.now())
+  assert.deepEqual([r.journal.state.phase, r.journal.state.held], [reopened ? 'draft' : 'stopped', true])
+  if (code === 'rateLimit') r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id,
+    limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
+  r.fail(created.id, code)
+  await longAfter(r)
+  assert.equal(r.prompts.length, 1, 'nothing was sent in the Lead\'s name')
+  assert.equal(r.incident().length, 0, 'and nothing woke it')
+  // Back again: the wait begins now, with every try still there.
+  if (!reopened) await r.journal.beginGoal('goal-of-the-person', r.now())
+  await r.journal.appendMessage('person-back', 'Go on', 'person')
+  await r.idle(); await r.advance(59_000)
+  assert.equal(sent(r), 0, 'its wait was not used up meanwhile')
+  await r.advance(1_000)
+  await after(r, () => sent(r) === 1, 'the desk has it go on')
+  r.fail(created.id, 'network'); await r.nextRetry()
+  await after(r, () => sent(r) === 2, 'and nor was a try')
+  r.fail(created.id, 'network'); await r.idle()
+  await after(r, () => r.incident().length === 1, 'then the person is asked')
+})
+
+test('#2982: what only the person can settle is asked once they are back, and their return is no answer to it', async t => {
+  const r = await rig(t), created = await r.start()
+  await r.journal.stop(async () => {}); await r.journal.beginGoal('goal-of-a-reminder', r.now())
+  r.fail(created.id, 'credits')
+  await longAfter(r)
+  assert.equal(r.incident().length, 0)
+  await r.journal.appendMessage('person-back', 'Go on', 'person')
+  await after(r, () => r.incident().length === 1, 'asked now, once')
+  assert.equal((r.incident()[0]!.params as { incident?: { kind: string } }).incident?.kind, 'credits')
+  const again = { method: 'lead/chat/send', params: { id: created.id, text: 'Continue', retryAt: 'reset' } } as const
+  await r.execute(again, 'failed')
+  await longAfter(r)
+  assert.deepEqual([r.incident().length, sent(r)], [1, 0], 'coming back answered nothing')
+  await r.journal.appendMessage('person-answer', 'Yes, once it is back', 'person')
+  await r.execute(again); await r.nextRetry()
+  await after(r, () => sent(r) === 1, 'their next word does')
+})
+
+test('#2982: back again, the person finds only untouched chats sent on', async t => {
+  const r = await rig(t)
+  const ids: string[] = []
+  for (const text of ['Review the handbook', 'Repair broken links', 'Rename the parser', 'Draft release notes', 'Measure cold starts', 'Translate the menu'])
+  {
+    const { id } = await r.execute({ method: 'lead/chat/start', params: { text } })
+    ids.push(id); r.runtime.sessions.get(id.slice(id.indexOf(':') + 1))!.finish('Done.'); await r.idle()
+  }
+  const [untouched, written, ended, stopped, taken, archived] = ids as [string, string, string, string, string, string]
+  const at = (id: string) => ({ runtime: r.runtime.info.id, sessionId: sessionId(id.slice(id.indexOf(':') + 1)) })
+  const chat = (id: string) => r.runtime.sessions.get(String(at(id).sessionId))!
+  const says = (id: string) => r.host.call('turn/send', { ...at(id), input: [{ type: 'text', text: 'Use the short form' }] } as never)
+  await r.journal.stop(async () => {}); await r.journal.beginGoal('goal-of-a-reminder', r.now())
+  for (const id of ids) { await says(id); r.fail(id, 'network') }
+  await r.idle()
+  await says(written); await says(ended); chat(ended).finish('Done.'); await says(stopped); await chat(stopped).interrupt()
+  await r.host.call('lead/chat/takeOver', { id: taken })
+  await r.host.call('session/archive', { ...at(archived), archived: true } as never)
+  await longAfter(r)
+  const went: string[] = []
+  r.runtime.onSend = (session, text) => { if (text.includes('Continue from where you stopped.')) went.push(String((session as { id: unknown }).id)) }
+  await r.journal.appendMessage('person-back', 'Go on', 'person')
+  await longAfter(r)
+  assert.deepEqual(went, [String(at(untouched).sessionId)])
+  assert.equal(r.incident().length, 0)
 })
