@@ -67,6 +67,7 @@ class ModelChat extends FakeSession {
     if (id === 'approvals' && this.by.refuses) throw new Error('Not now.')
     if (id === 'effort' && this.by.drifts) { this.values['model'] = this.by.drifts; this.by.drifts = null }
     if (id !== 'model') { this.values[id] = value; this.say(); return }
+    if (value === 'newest') value = 'other'
     if (value === 'astray') { this.values['model'] = 'other'; this.say(); return }
     if (value === 'grumpy') throw new Error('Wait until the agent has finished.')
     if (value === 'deaf' || this.by.stays) return
@@ -116,6 +117,8 @@ class ModelAgent extends FakeRuntime {
   drops = false
   /** The next effort it takes puts it on this model, once. */
   drifts: string | null = null
+  /** It has a second name for one of its models, and leaves that name out of its list once it is on it. */
+  named = false
   /** What it brings a conversation back on after it started again. */
   back: Values = {}
   constructor(models: readonly ModelInfo[] = NAMES.map((id): ModelInfo => ({ id, displayName: title(id), supportsImages: false, ...(id === 'plain' ? { isDefault: true } : {}),
@@ -131,6 +134,7 @@ class ModelAgent extends FakeRuntime {
     return [
       { id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: model, choices: [
         ...this.models.map(one => ({ value: one.id, label: one.displayName, ...(one.description ? { description: one.description } : {}) })), ...this.extra.map(value => ({ value, label: title(value) })),
+        ...(this.named && model !== 'other' ? [{ value: 'newest', label: 'Newest', aliasOf: 'other' }] : []),
         { value: 'off', label: 'Off', disabled: 'Not on this plan.' }, ...(this.plain ? [] : [{ value: 'risky', label: 'Risky', risk: 'high' as const }])] },
       ...(levels ? [{ id: 'effort', type: 'select' as const, category: 'thought_level' as const, label: 'Reasoning', currentValue: String(values['effort'] ?? 'medium'),
         choices: levels.map(value => ({ value, label: title(value) })) }] : []),
@@ -423,6 +427,13 @@ test('an agent that leaves the new model as its effort is set is not a yes, and 
     await send('Go on')
     assert.equal(chat.sentOn.at(-1), 'plain some')
   }
+})
+
+test('another name of a model is a yes where the agent is on that model, also when it leaves the name out of its list from then on', async t => {
+  const { agent, chat, pick, stands } = await desk(t)
+  agent.named = true
+  assert.deepEqual(await pick({ model: 'newest', effort: 'low' }), {})
+  assert.deepEqual([stands(), ...chat.asked], ['other low some', 'model=newest', 'effort=low'])
 })
 
 test('while the agent works its model can change and the turn goes on; its effort waits', async t => {
@@ -838,6 +849,21 @@ test('while the desk stays open, a model the agent does not take back is said to
   await assert.rejects(send(), /^Error: Fake Runtime did not take back the model this conversation was on \(Other\)\. It is on Plain now\./)
   await send()
   assert.deepEqual(agent.chats[1]!.sentOn, ['plain some'])
+})
+
+test('a chat that was on another name of a model goes on without a question where its agent is on that model', async t => {
+  // At once, or only after the open is over.
+  for (const tardy of [false, true]) {
+    const first = await desk(t)
+    first.agent.named = true
+    first.chat.values['model'] = 'newest'
+    await first.send('Go on')
+    const second = await restarted(t, first, {}, { named: true, tardy })
+    await until(() => second.stands() === 'other some')
+    assert.deepEqual([kept(first.root)['model'], ...second.chat.asked], ['newest', 'model=newest'])
+    await second.send()
+    assert.deepEqual(second.chat.sentOn, ['other some'])
+  }
 })
 
 /** The desk stays open; the chat's handle goes, and its agent brings the chat back on `back`. */

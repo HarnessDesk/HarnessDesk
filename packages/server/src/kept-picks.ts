@@ -99,21 +99,21 @@ export const withKeptPicks = <S extends Pick<Session, 'settings' | 'options'>>(
   return { ...session, options, ...(model !== undefined && session.settings ? { settings: { ...session.settings, model } } : {}) }
 }
 
-/** Whether a control stands on `value`. A name that stands for another model can be answered with that one, or the other way round. */
-export const standsOn = (option: ConfigOption, value: unknown): boolean => {
-  if (option.currentValue === value) return true
-  if (option.type !== 'select') return false
-  const named = (one: unknown): string | undefined => option.choices.find(choice => choice.value === one)?.aliasOf
-  return named(value) === option.currentValue || named(option.currentValue) === value
-}
+/**
+ * Whether a control stands on `value`. A name that stands for another model can be answered with that one, or the other way
+ * round. `from` is the control as it was when the value was chosen: a list that came with the answer can leave the name out.
+ */
+export const standsOn = (option: ConfigOption, value: unknown, from: ConfigOption = option): boolean => option.currentValue === value ||
+  [option, from].some(one => one.type === 'select' && one.choices.some(({ value: name, aliasOf }) => aliasOf !== undefined &&
+    (name === value && aliasOf === option.currentValue || name === option.currentValue && aliasOf === value)))
 
 /** What an open could not put back of a conversation's kept picks, and has not been settled since (`Host`'s `#unplacedPicks`). */
 export interface UnplacedPicks {
   /**
    * By option id: the permission the desk kept, which stays the one in its file while the hold stands. `gone`: the control itself is no longer there.
-   * With a `category` it is no permission but the model or the effort, which the agent said yes to and is not on.
+   * With a `category` it is no permission but the model or the effort, which the agent said yes to and is not on, and `from` is that control as it was then.
    */
-  readonly permissions: Map<string, { readonly words: string; readonly value: string; readonly label?: string; readonly gone: boolean; readonly category?: 'model' | 'thought_level' }>
+  readonly permissions: Map<string, { readonly words: string; readonly value: string; readonly label?: string; readonly gone: boolean; readonly category?: 'model' | 'thought_level'; readonly from?: ConfigOption }>
   /** The person has been told: by a message of their own that was refused, or by the queue that stopped with the words. The next message they send themselves goes. */
   said?: boolean
   /** The words were put in the conversation, for a refused message that no person saw refused. */
@@ -124,7 +124,7 @@ export interface UnplacedPicks {
 export const settleRun = (held: UnplacedPicks, options: readonly ConfigOption[], chose?: ConfigOption): void => {
   for (const [id, one] of held.permissions) {
     const now = options.find(option => option.id === id)
-    if (one.category && (now && standsOn(now, one.value) || chose && (chose.id === id || chose.id === 'model' || chose.category === 'model'))) held.permissions.delete(id)
+    if (one.category && (now && standsOn(now, one.value, one.from) || chose && (chose.id === id || chose.id === 'model' || chose.category === 'model'))) held.permissions.delete(id)
   }
 }
 

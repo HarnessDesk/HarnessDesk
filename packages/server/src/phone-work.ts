@@ -2293,7 +2293,7 @@ export class PhoneWork {
       /** Refuses where the agent is not on the model that was asked for: right after it was set, and again once its effort is. */
       const onAsked = (withEffort: boolean): void => {
         const stands = selectOf(hold.options(), 'model')
-        if (params.model === undefined || !stands || standsOn(stands, params.model)) return
+        if (params.model === undefined || !stands || standsOn(stands, params.model, model)) return
         const name = phoneSessionModel(hold.options()), asked = scrub(model?.choices.find(one => one.value === params.model)?.label ?? '', 60)
         refuse(stands.currentValue !== from.model ? `This agent went to ${name ?? 'another model'}, not to ${asked || 'that one'}.`
           : withEffort ? `This agent went back to ${name ?? 'its earlier model'} when its effort was set.` : `This agent stayed on ${name ?? 'its model'}. Choose another model.`)

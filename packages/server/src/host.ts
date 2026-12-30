@@ -14782,6 +14782,7 @@ export class Host {
       }
     }
     let again = false
+    const asked = new Map<string, ConfigOption>()
     try {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
@@ -14793,6 +14794,7 @@ export class Host {
         check()
         const option = live.options().find(one => one.id === optionId), value = keptValue(option, pick)
         if (ceiling.some(setting => setting.option === optionId && setting.value !== value)) continue
+        if (option) asked.set(optionId, option)
         // Kept in the file: put back only where that is known not to widen what the agent brought the conversation back on. A
         // wider one is left as careful as it came back; one that cannot be told is put to the person, and nothing is put back.
         const now = marked(optionId) ?? option, came = brought.find(one => one.id === optionId)
@@ -14896,9 +14898,9 @@ export class Host {
       // A model or an effort the agent said yes to and is not on: the next message would run on another without a word.
       for (const [optionId, value] of placed) {
         const option = live.options().find(one => one.id === optionId), category = isModel(optionId) ? 'model' : option?.category
-        if (!option || category !== 'model' && category !== 'thought_level' || standsOn(option, value)) continue
+        if (!option || category !== 'model' && category !== 'thought_level' || standsOn(option, value, asked.get(optionId))) continue
         const label = kept(optionId, value) ?? named(option, value)
-        unplaced.permissions.set(optionId, { value: String(value), label, gone: false, category, words: `${agent} did not take back the ${category === 'model' ? 'model' : 'effort'} this conversation was on (${label}). It is on ${named(option, option.currentValue)} now.` })
+        unplaced.permissions.set(optionId, { value: String(value), label, gone: false, category, from: asked.get(optionId), words: `${agent} did not take back the ${category === 'model' ? 'model' : 'effort'} this conversation was on (${label}). It is on ${named(option, option.currentValue)} now.` })
         // The model is set first, and an effort is its model's.
         if (category === 'model') break
       }
