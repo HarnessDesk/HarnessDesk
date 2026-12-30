@@ -245,6 +245,41 @@ it('words written after a send and lost on the way are on the desk once it is ba
   expect(desk.get(one)).toMatchObject({ live: { text: 'the next message' } })
 })
 
+it('words put back to what they were after an answer was lost leave what another window wrote since', async () => {
+  const store = await open()
+  store.drafts.setLive(one, { text: 'go', attachments: [] })
+  await settle(300)
+  unheard = true
+  store.drafts.setLive(one, { text: 'go now', attachments: [] })
+  await settle(300)
+  unheard = false
+  handlers(store).onStatus('reconnecting')
+  store.drafts.setLive(one, { text: 'go', attachments: [] })
+  handlers(store).onStatus('open')
+  await settle(300)
+  expect(desk.get(one)).toMatchObject({ live: { text: 'go' } })
+  const other = await open()
+  other.drafts.setLive(one, { text: 'go now', attachments: [] })
+  await settle(300)
+  store.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  expect(desk.get(one)).toMatchObject({ live: { text: 'go now' } })
+})
+
+it('a message sent beside one under Restore is gone from the desk, whatever number another window gave that one', async () => {
+  const store = await open(), refused = (text: string) => store.drafts.addRecoverable(one, { text, attachments: [], detail: 'The agent refused it.' })
+  store.drafts.removeRecoverable(one, refused('an earlier one')!.id)
+  refused('refused')
+  store.drafts.setLive(one, { text: 'hello', attachments: [] })
+  await settle(300)
+  const other = await open()
+  expect(other.drafts.live(one)?.text).toBe('hello')
+  store.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  expect(desk.get(one)?.['live']).toBeUndefined()
+  expect(desk.get(one)).toMatchObject({ recoverable: [{ text: 'refused' }] })
+})
+
 it.each(['', ' while another waits under Restore'])('a message sent in one window%s leaves the paragraph another one added to it', async (waits) => {
   const store = await open()
   if (waits) store.drafts.addRecoverable(one, { text: 'refused', attachments: [], detail: 'The agent refused it.' })

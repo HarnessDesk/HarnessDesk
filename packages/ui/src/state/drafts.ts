@@ -56,7 +56,8 @@ export type NewRecoverableDraft = Omit<RecoverableDraft, 'id' | 'createdAt' | 'r
 
 interface StoredDrafts {
   readonly live?: Draft
-  readonly recoverable: readonly RecoverableDraft[]
+  /** Without their numbers: those mean something in one window only, and the same draft reads the same in each. */
+  readonly recoverable: readonly Omit<RecoverableDraft, 'id'>[]
 }
 
 /** Where drafts outlive the window: its own storage goes with it, so the desk keeps them (`app/unsent/*`). */
@@ -289,10 +290,14 @@ export class Drafts {
     try { this.#storage?.setItem(KNOWN_KEY, JSON.stringify(Object.fromEntries(this.#known))) } catch { /* As above, after a reload. */ }
   }
 
-  /** The desk answered: it holds this, or nothing of this window's. What it was told before no longer counts. */
+  /**
+   * The desk answered: it holds this, or nothing of this window's. What it was told before no longer counts, the same
+   * words of an earlier time included. Where they are on their way once more, what is between is let go too soon,
+   * which only makes the desk refuse.
+   */
   #confirmed(key: string, print: string, holds: boolean): void {
     const known = this.#known.get(key) ?? []
-    this.#knows(key, [holds ? print : '', ...known.slice(known.indexOf(print) + 1)])
+    this.#knows(key, [holds ? print : '', ...known.slice(known.lastIndexOf(print) + 1)])
   }
 
   /** It was refused, or never went out. */
@@ -322,7 +327,7 @@ export class Drafts {
               },
             }
           : {}),
-        recoverable: recoverable.map((item) => {
+        recoverable: recoverable.map(({ id: _, ...item }) => {
           const attachments = safeAttachments(item.attachments)
           const droppedImage = attachments.length !== item.attachments.length
           return {

@@ -194,3 +194,10 @@ const until = async (condition: () => Promise<boolean>): Promise<void> => {
     await new Promise(resolve => setTimeout(resolve, 20))
   }
 }
+
+test('two different drafts never read as the same one', async () => {
+  const one = new UnsentMessages(file(tempDir('hd-unsent-'))), written = words('Review BB')
+  await one.keep('a', written)
+  assert.equal(await one.keep('a', words('Review Aa'), { again: true, over: [unsentPrint(unsentText(words('Review Aa')))] }), 'gone')
+  assert.deepEqual(await one.list(), [{ key: 'a', draft: written }])
+})
