@@ -3,6 +3,8 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { runtimeId, sessionId } from '@harnessdesk/protocol'
+
 import { EvidenceStore } from '../src/evidence/store.js'
 import { withGitMutation } from '../src/git-mutation.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
@@ -78,6 +80,8 @@ test('two Teams whose branches take each other’s names in a terminal are each 
   await git(two.lane, 'branch', '-m', 'feature/x')
   await restart()
   await restart()
+  // Its Seat comes back on its own a moment after the desk is up; asked for here, so that it is there.
+  await host().call('session/resume', { runtime: runtimeId(two.seat.runtime), sessionId: sessionId(two.seat.sessionId) })
   await writeFile(join(two.lane, 'two.md'), 'two\n')
   const tip = await repo.git('rev-parse', 'feature/old')
   for (const branch of ['feature/x', 'feature/old']) {

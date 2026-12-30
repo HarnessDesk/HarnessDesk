@@ -47,6 +47,13 @@ const idle = async (): Promise<void> => {
   for (let round = 0; round < 50; round += 1) await new Promise((resolve) => setImmediate(resolve))
 }
 
+/** Exactly these messages went: each as soon as it did, however slow the computer, and then none after them. */
+const saidAre = async (said: () => string[], expected: readonly string[], message = 'these went, in this order'): Promise<void> => {
+  await settle(() => said().length >= expected.length, `${expected.length} messages, not ${JSON.stringify(said())}`)
+  await idle()
+  assert.deepEqual(said(), expected, message)
+}
+
 /**
  * `wallClock` keeps the timers' clock apart from the date, as a computer that
  * sleeps does: its timers stand still while the wall clock moves on.
@@ -167,8 +174,7 @@ test('a timed message due while a turn runs waits for the turn to end', async (t
   await settle(() => said().length === 1, 'the first turn')
 
   t.mock.timers.tick(HOUR)
-  await idle()
-  assert.deepEqual(said(), ['busy now'], 'not into the running turn')
+  await saidAre(said, ['busy now'], 'not into the running turn')
   assert.equal(queueOf(client)?.messages.length, 1)
 
   live().finish()
@@ -299,8 +305,7 @@ test('flush and Send now return once their own message is on its way, not before
   live().fail('You have hit your usage limit.')
   await settle(() => queueOf(client)?.status === 'paused', 'the queue held by the failure')
   t.mock.timers.tick(HOUR)
-  await idle()
-  assert.deepEqual(said(), ['first'], 'a held queue waits, timed or not')
+  await saidAre(said, ['first'], 'a held queue waits, timed or not')
 
   await harness.host.call('turn/queue/flush', at)
   assert.deepEqual(said(), ['first', 'timed one'], 'the flush awaited its own send')
@@ -386,14 +391,12 @@ for (const alreadyDue of [true, false]) {
     const older = ['first older reply', 'second older reply']
     assert.deepEqual(said(), older, 'the second older reply still goes')
     live().finish()
-    await idle()
-    assert.deepEqual(said(), older, 'the follow-up waits for the person')
+    await saidAre(said, older, 'the follow-up waits for the person')
     assert.deepEqual(shown(client), ['paused', refusal, ['words behind it']])
 
     await client.call('turn/queue/flush', at(session))
     live().finish()
-    await idle()
-    assert.deepEqual(said(), [...older, 'words behind it'], 'each one went once')
+    await saidAre(said, [...older, 'words behind it'], 'each one went once')
   })
 }
 
@@ -414,8 +417,7 @@ test('an older reply still in its delivery checks goes, and the one behind the r
   } finally { checked.open() }
   await settle(() => said().length === 1, 'the older reply after its checks')
   live().finish()
-  await idle()
-  assert.deepEqual(said(), ['older reply'])
+  await saidAre(said, ['older reply'])
   assert.deepEqual(shown(client), ['paused', refusal, ['words behind it']])
 })
 
@@ -457,8 +459,7 @@ test('replies let go on the phone while the message is on its way are not held b
   await refuse()
   await settle(() => said().length === 2, 'the reply that was held before')
   live().finish()
-  await idle()
-  assert.deepEqual(said(), ['the first turn', 'held before', 'follow-up'], 'the person had let the follow-up go')
+  await saidAre(said, ['the first turn', 'held before', 'follow-up'], 'the person had let the follow-up go')
   live().finish()
   await idle()
   assert.equal(said().length, 3)
@@ -524,8 +525,7 @@ test('taking back the held reply never leaves an older timed one waiting', { tim
     t.mock.timers.tick(HOUR)
     await idle()
     if (whileHeld) await takeBack()
-    await idle()
-    assert.deepEqual(said(), ['older timed reply'], whileHeld ? 'taken back after the older one was due' : 'taken back before it')
+    await saidAre(said, ['older timed reply'], whileHeld ? 'taken back after the older one was due' : 'taken back before it')
     assert.deepEqual(shown(client), ['waiting', null, []])
     live().finish()
     t.mock.timers.reset()
@@ -540,11 +540,9 @@ test('Send now lets the reply scheduled behind a refused message go too, at its 
   await refuse()
   await client.call('turn/queue/now', { ...at(session), id: other.queuedId! })
   live().finish()
-  await idle()
-  assert.deepEqual(said(), ['another scheduled reply'], 'the scheduled one waits for its time')
+  await saidAre(said, ['another scheduled reply'], 'the scheduled one waits for its time')
   t.mock.timers.tick(HOUR)
-  await idle()
-  assert.deepEqual(said(), ['another scheduled reply', 'scheduled behind it'])
+  await saidAre(said, ['another scheduled reply', 'scheduled behind it'])
 })
 
 for (const steer of [false, true]) {
@@ -559,8 +557,7 @@ for (const steer of [false, true]) {
     await settle(() => queueOf(client)?.messages.length === 1, 'B to leave the queue')
     assert.equal(live().steers.length, steer ? 1 : 0)
     live().finish()
-    await idle()
-    assert.deepEqual(said(), ['sent again', ...(steer ? [] : ['B']), 'C'])
+    await saidAre(said, ['sent again', ...(steer ? [] : ['B']), 'C'])
   })
 }
 
@@ -578,8 +575,7 @@ test('Send now lets the other held replies go after an older reply’s turn fail
   await idle()
   await client.call('turn/queue/now', { ...at(session), id: first.queuedId! })
   live().finish()
-  await idle()
-  assert.deepEqual(said(), ['the first turn', 'older reply', 'B', 'C'])
+  await saidAre(said, ['the first turn', 'older reply', 'B', 'C'])
 })
 
 test('a reply scheduled while the conversation reopens for a refused message is held', { timeout: 10_000 }, async (t) => {
@@ -613,8 +609,8 @@ test('a due reply goes past a held one ahead of it', { timeout: 10_000 }, async 
   await refuse()
   await queue('scheduled after it', Date.now() + HOUR)
   t.mock.timers.tick(HOUR)
-  await idle()
-  assert.deepEqual(said(), ['scheduled after it'])
+  await settle(() => said().length > 0, 'the due reply goes')
+  await saidAre(said, ['scheduled after it'])
   assert.deepEqual(shown(client), ['paused', refusal, ['words behind it']])
 })
 
@@ -626,8 +622,7 @@ test('a late refusal holds only what came before the next message', { timeout: 1
   await queue('behind message 2')
   await refuse()
   live().finish()
-  await idle()
-  assert.deepEqual(said(), ['message 2', 'behind message 2'])
+  await saidAre(said, ['message 2', 'behind message 2'])
   assert.deepEqual(shown(client), ['paused', refusal, ['behind message 1']])
 })
 

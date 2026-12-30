@@ -106,7 +106,8 @@ const withLead = async (t: TestContext) => {
   const sent: unknown[] = []
   const service = chat.host.createLeadService({ journal, project, prices: {},
     resolveTool: async () => ({ project, runId: null, start: null, stepId: null, context: context() }),
-    freezePlan: async proposal => proposal, readEvidence: async () => { throw new Error('unused') },
+    // Its supervisor is a fake, so no Node here has to pass for running the Lead.
+    probeRuntime: async () => ({ supported: true }), freezePlan: async proposal => proposal, readEvidence: async () => { throw new Error('unused') },
     createSupervisor: () => ({ live: false, ensure: async () => {}, send: async input => { sent.push(input); return { status: 'completed', text: '' } }, stop: async () => {}, ownershipWithdrawn() {} }),
   })
   // A key that reads as there, with no provider behind it: the fake supervisor answers.

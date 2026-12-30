@@ -21,6 +21,9 @@ const desk = async (t: TestContext) => {
   const repo = join(base, 'repo')
   await mkdir(repo)
   await git(repo, 'init', '-q', '-b', 'main')
+  // Merging back commits as whoever works here, with none of this file's own settings.
+  await git(repo, 'config', 'user.name', 'Jane Doe')
+  await git(repo, 'config', 'user.email', 'dev@example.com')
   await git(repo, 'commit', '--allow-empty', '-q', '-m', 'fixture')
   /** What the list was told, change by change. */
   const heard: (readonly SessionSummary[])[] = []

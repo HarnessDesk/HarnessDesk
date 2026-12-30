@@ -112,6 +112,8 @@ it('puts a first message its new chat refused into the box of that chat', async 
 
 it.each(['Stop', 'Escape'] as const)('ends a start that hangs with %s, and gives the message back', async (way) => {
   answers['session/create'] = () => new Promise(() => {})
+  // Which click is the second of a double-click is told by the clock, so the clock stands still: a slow machine takes longer than that.
+  const pressed = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(pressed)
   await press('Enter')
   await rest()
   expect(box().value).toBe('')
@@ -122,7 +124,7 @@ it.each(['Stop', 'Escape'] as const)('ends a start that hangs with %s, and gives
     await act(async () => button('Stop')!.click())
     await rest()
     expect(box().value).toBe('')
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1_000)
+    clock.mockReturnValue(pressed + 1_000)
     await act(async () => button('Stop')!.click())
   }
   await rest()

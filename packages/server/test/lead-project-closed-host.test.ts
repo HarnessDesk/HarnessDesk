@@ -28,7 +28,8 @@ test('a Lead whose project folder is another one now asks for it to be opened, s
     out.still = shown(still); out.turnsStill = turns(); out.words = words(still)
     out.whereabouts = (await desk.call('workspace/locate', { paths: [project] }))[0].state
     await desk.call('workspace/open', { path: project })
-    out.opened = shown(await thread())
+    // The Lead hears of it a moment after the folder is open, and tells the window then.
+    out.opened = shown(await settled(window => window.waitReason !== 'lead-request-project-closed'))
     out.answer = words(await ask('list my chats')).at(-1)
     out.chats = shown(await thread()).reason
   ` })
