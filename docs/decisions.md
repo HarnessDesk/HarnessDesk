@@ -3232,7 +3232,9 @@ a Seat whose grant cannot write may call it: a Seat that can write could put a
 test in its tree that reads secrets or calls the network, have the host run
 it, read what it printed, and repeat. When a check card the reviewer's card
 depends on has a recorded result for the selected check and handed commit,
-the tool can return that result. For a fresh run, the host cuts a detached
+the tool can return that result, unless the checkout also held something that
+was not committed: that may be what made it pass, so the commit is asked again,
+alone. For a fresh run, the host cuts a detached
 checkout at the handed commit (the card's seating's base, one of the commits it was handed, or its
 checkout's committed `HEAD`), with hooks off, and removes it afterwards, on a
 timeout or an abort too. Cutting the tree has its own three-minute limit,

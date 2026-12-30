@@ -2853,7 +2853,8 @@ export class FlowExecutions {
     if (!complete) return null
     const fact = records.findLast(({ fact, restored, round: n }) => !restored && n === round.n &&
       fact.kind === 'check' && !fact.advisory && fact.name === name && fact.run === check.run && fact.at === at)?.fact
-    if (fact?.kind !== 'check' || fact.counted === false) return null
+    // What lay beside the commit may be what made it pass, so the commit is asked again, alone.
+    if (fact?.kind !== 'check' || fact.counted === false || fact.dirty) return null
     const { exit, timedOut, tail } = fact
     const verdict = timedOut
       ? `${name} timed out`

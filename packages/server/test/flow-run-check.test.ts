@@ -82,7 +82,7 @@ interface Desk {
 
 const scopeOf = (card: Intent) => ({ runtime: card.claim!.runtime, sessionId: card.claim!.sessionId })
 
-const desk = async (t: TestContext, flow: string = FLOW): Promise<Desk> => {
+const desk = async (t: TestContext, flow: string = FLOW, before?: (repo: Repo) => Promise<void>): Promise<Desk> => {
   const repo = await makeRepo('hd-flow-run-check-')
   // commit_work reads the checkout's own author, never the machine's; a CI runner has none.
   await repo.git('config', 'user.name', 'Jane Doe')
@@ -94,6 +94,7 @@ const desk = async (t: TestContext, flow: string = FLOW): Promise<Desk> => {
   await writeFile(join(repo.dir, 'value.txt'), 'first\n')
   await repo.git('add', '.')
   await repo.git('commit', '-q', '-m', 'checks')
+  await before?.(repo)
   const stateDir = await mkdtemp(join(tmpdir(), 'hd-flow-run-check-state-'))
   const builtinAgents = tempDir('hd-flow-run-check-builtins-')
   for (const [id, lines] of [
@@ -189,6 +190,27 @@ test('a read Seat’s run_check runs the committed change — a real server on 1
 
   const refused = await d.host.teamPlane.runCheck(reviewer.id, { name: 'rm -rf .' }, scopeOf(reviewer))
   assert.equal(refused, 'Refused: this card’s flow declares no check a Seat may run named “rm -rf .”; choose from: listen, value, loud, slow.')
+})
+
+test('a check that ran beside a file nobody committed is not shown to a reviewer as the result of the commit', async (t) => {
+  // The writer shares the project's folder, where a file lay before it began, so its finish is not held up. Only that file passes the check.
+  const flow = [
+    'version: 2', 'name: Write, check, review', 'roles:',
+    '  writer: { kind: agent, uses: implementer, grant: edit }',
+    '  verify: { kind: check, onRequest: true, run: "test -f local.txt", exits: { "0": pass }, otherwise: fail, timeout: 60 }',
+    '  reviewer: { kind: agent, uses: reviewer, grant: read }',
+    'seed: { role: writer, title: Write it }', 'rules:',
+    '  - { id: verify, on: writer, when: { every: [done] }, then: { role: verify, title: Check it } }',
+    '  - { id: review, on: verify, when: { every: [pass] }, then: { role: reviewer, title: Review it } }',
+    '',
+  ].join('\n')
+  const d = await desk(t, flow, repo => writeFile(join(repo.dir, 'local.txt'), 'only here\n'))
+  const [writer] = await d.until('the writer claiming', (all) => all[0]?.state === 'claimed')
+  assert.match(await d.host.teamPlane.complete(writer!.id, { outcome: 'done' }, scopeOf(writer!)), /^Completed/)
+  const reviewer = (await d.until('the reviewer claiming', (all) => all.some((one) => one.role === 'reviewer' && one.state === 'claimed'))).find((one) => one.role === 'reviewer')!
+  const seated = () => d.host.flowsPlane.executionsFor(d.goal)[0]?.operations.some((one) => one.kind === 'seat' && one.card === reviewer.id && one.seat !== null)
+  for (const end = Date.now() + 15_000; !seated();) { assert.ok(Date.now() < end); await new Promise((resolve) => setTimeout(resolve, 20)) }
+  assert.match(await d.host.teamPlane.runCheck(reviewer.id, { name: 'verify' }, scopeOf(reviewer)), /^verify failed \(exit 1\)/)
 })
 
 test('a passing run_check never opens a rule guarded on that check', async (t) => {
