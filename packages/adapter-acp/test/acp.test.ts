@@ -1711,8 +1711,28 @@ test('a request to edit, delete or move that names no file says that it does not
     { toolCallId: 'tc-moved-named', title: 'Move a file', kind: 'move', locations: [{ path: 'old.ts' }, { path: 'new.ts' }] },
     { toolCallId: 'tc-issue', title: 'tracker__delete_issue', kind: 'delete', rawInput: { issue: '12' } },
   ])
-  assert.deepEqual([bare, later, named, board, other].map(one => one!.unsaid), [true, true, undefined, undefined, undefined])
-  assert.deepEqual([gone, moved, goneLater, goneNamed, movedNamed, issue].map(one => one!.unsaid), [true, true, true, undefined, undefined, undefined])
+  // Another input beside it names no file either.
+  assert.deepEqual([bare, later, named, board, other].map(one => one!.unsaid), [true, true, undefined, true, undefined])
+  assert.deepEqual([gone, moved, goneLater, goneNamed, movedNamed, issue].map(one => one!.unsaid), [true, true, true, undefined, undefined, true])
+  assert.deepEqual(board!.facts, [{ label: 'Page', value: 'Plan' }])
+  // A repeat by its ID alone is still the same edit.
+  const [, again] = await permissionsFor([{ toolCallId: 'tc-again', title: 'Edit a file', kind: 'edit' }, { toolCallId: 'tc-again', title: 'Edit a file' }])
+  assert.equal(again!.unsaid, true)
+})
+
+test('a request to run a command that does not carry it says that it does not', async () => {
+  const [bare, quoted, again, server, wider, widerSaid, widerBare] = await permissionsFor([
+    { toolCallId: 'tc-run', title: 'Run the deploy script', kind: 'execute' },
+    { toolCallId: 'tc-quoted', title: '`npm run dev`', kind: 'execute', rawInput: { description: 'Start it' } },
+    { toolCallId: 'tc-run', title: 'Run the deploy script' },
+    { toolCallId: 'tc-server', title: 'shell__run_script', kind: 'execute', rawInput: { script: 'deploy' } },
+    { toolCallId: 'tc-wider', title: 'Escalate to publish', kind: 'execute', rawInput: { command: 'npm publish' } },
+    { toolCallId: 'tc-wider-said', title: 'Escalate to run `npm publish`', kind: 'execute', rawInput: { command: 'npm publish' } },
+    { toolCallId: 'tc-wider-bare', title: 'Escalate to publish', kind: 'execute' },
+  ])
+  assert.deepEqual([bare, quoted, again, server, widerBare].map(one => [one!.unsaid, one!.asks, one!.command]), Array(5).fill(['command', undefined, undefined]))
+  // A wider one that does carry its command stays a grant of access, and its card names the command where its sentence does not.
+  assert.deepEqual([wider, widerSaid].map(one => [one!.unsaid, one!.asks, one!.facts]), [[undefined, undefined, [{ label: 'Command', value: 'npm publish' }]], [undefined, undefined, undefined]])
 })
 
 test('a permission that is not only a command carries no line', async () => {

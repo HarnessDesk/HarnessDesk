@@ -974,7 +974,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     const place = runsIn(shell.cwd, cwd, context.home, hasSecret)
     const view = shell.unsaid || !shell.command?.trim() ? null : commandToApprove(shell.command, shell.cwd, context.home, hasSecret)
     readable = view?.whole === true && place.whole
-    command = [view ? shownCommand(view) : shell.command === undefined ? 'Review the command on the desk.' : 'The agent did not say which command. Review it on the desk.',
+    command = [view ? shownCommand(view) : shell.command === undefined ? 'Review the command on the desk.' : NO_COMMAND,
       place.whole || /[Rr]eview it on the desk/.test(place.line) ? place.line : `${place.line}\n${CUT_SHORT}`].filter(Boolean).join('\n')
     // Read from where it runs, and only as far as the session's own project goes.
     const kind = readable && place.plain && shell.command !== undefined ? lowRiskCommandKind(shell.command, shell.cwd) : null
@@ -1076,7 +1076,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   if (approval.unsaid && readable) {
     readable = false
     highRisk = true
-    command = [command, approval.type === 'permission' ? NO_FILES : NOT_SENT].filter(Boolean).join('\n')
+    command = [command, approval.unsaid === 'command' ? NO_COMMAND : approval.type === 'permission' ? NO_FILES : NOT_SENT].filter(Boolean).join('\n')
   }
   // The warning mark: every request that is not a plain command keeps it whenever it needs the closer look (typed
   // input, a write outside the project or over a secret, a deletion, a change of what the agent may do). An edit asked
@@ -1108,6 +1108,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
 const MAY_HOLD_SECRET = 'Hidden: it may hold a secret. Review it on the desk.'
 const PART_HIDDEN = 'Part of this is hidden here. Review it on the desk.'
 const NOT_SENT = 'The agent did not send every change to show here. Review it on the desk.'
+const NO_COMMAND = 'The agent did not say which command. Review it on the desk.'
 const NO_FILES = 'The agent did not say which files. Review it on the desk.'
 /** Why a card of a write does not say all of it. */
 const notWhole = (changes: readonly FileChange[], secret: boolean, preview: { readonly missing: boolean } | null): string =>

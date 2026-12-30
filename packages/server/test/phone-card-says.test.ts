@@ -68,6 +68,9 @@ test('lines this computer has and a card cannot show are not said to be missing'
   const bare = card({ type: 'permission', summary: 'Edit a file', cwd: CWD, unsaid: true, options: [allow, deny] })
   atDesk(bare, 'an edit of no file')
   assert.deepEqual(said(bare), ['Edit a file', 'The agent did not say which files. Review it on the desk.'])
+  const deploy = card({ type: 'permission', summary: 'Run the deploy script', cwd: CWD, unsaid: 'command', options: [allow, deny] })
+  atDesk(deploy, 'a command that is only described')
+  assert.deepEqual(said(deploy), ['Run the deploy script', 'The agent did not say which command. Review it on the desk.'])
 })
 
 test('a change that says all it does without lines may be allowed as before', () => {
