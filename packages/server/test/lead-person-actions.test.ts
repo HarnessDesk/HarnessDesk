@@ -103,6 +103,15 @@ test('a worker’s request that leaves out what it does offers only No, and a mo
   // A command asked as a permission is a command: its line and its folder are under its sentence.
   const tidy = await read(run)
   assert.deepEqual([tidy.request, tidy.details, tidy.choices], ['Tidy the folder', 'Command: rm -rf build\nWorking folder: /workspace/demo', ['yes-once', 'no']])
+  // So is what a tool is given. One that is cut, or a secret, leaves only No.
+  const fetched = { summary: 'Fetch https://example.com/docs', facts: [{ label: 'Prompt', value: 'What changed?\nName the version.' }, { label: 'Filter', value: '(none)' }] }
+  const fetch = await read(fetched)
+  assert.deepEqual([fetch.request, fetch.details, fetch.choices], ['Fetch https://example.com/docs', 'Prompt: "What changed?\\nName the version."\nFilter: (none)', ['yes-once', 'no']])
+  for (const [label, value, full = undefined] of [['Prompt', 'What…', 'What changed?'], ['Password', 'kite-blue'], ['Prompt', 'synthetic-secret'], ['Prompt', `Use ghp_${'a'.repeat(36)}`], ['Command', 'rm -rf build'], ['Prompt', 'a\u202eb']] as const) {
+    const action = await read({ ...fetched, facts: [...fetched.facts, { label, value, ...(full ? { full } : {}) }] })
+    assert.deepEqual([action.choices, action.details], [['no'], undefined], label)
+    assert.match(action.request, /full request is on the desk/)
+  }
   for (const [kind, diff, request] of [['delete', '', 'delete demo.ts'], ['delete', 'old\n', 'delete demo.ts'], ['add', 'new\n', 'create demo.ts'], ['add', '', 'create demo.ts'], ['update', '@@ -1 +1 @@\n-a\n+b', 'change demo.ts']] as const) {
     const one = await read({ type: 'fileChange', changes: [change({ kind: { type: kind }, diff })] })
     assert.deepEqual([one.request, one.details, one.choices], [request, diff || undefined, ['yes-once', 'no']], request)

@@ -1,4 +1,5 @@
 import { lstatSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import { hasPendingLeadPlan, leadPlanRuns, type LeadJournal } from '@harnessdesk/lead'
@@ -10,6 +11,7 @@ import { readChecksAt } from '../evidence/checks-file.js'
 import { leadContainsSecret } from './secrets.js'
 import { leadRefusal } from './controls.js'
 import { leadCheckWaitKey } from '../flow-execution.js'
+import { inputsWhole } from '../phone-thread.js'
 
 type Target = { readonly runtime?: string; readonly sessionId?: string; readonly approvalId?: string; readonly key?: LeadWorkerApprovalKey; readonly diff?: string; readonly pending?: () => boolean; readonly action: LeadAction; readonly answer: (choice: LeadActionInput['choice']) => Promise<void | HostResult<'approval/respond'>> }
 const identity = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -69,8 +71,10 @@ export class LeadPersonActions {
         // An agent can ask to run a command as a permission. Without its line or its folder nobody can say yes to it.
         const runs = approval.type === 'command' || approval.type === 'permission' && approval.asks === 'command' ? approval : undefined
         const content = runs ? `Command: ${runs.command}\nWorking folder: ${runs.cwd}${runs.type === 'command' && runs.kind === 'stdin' ? `\nInput: ${runs.input ?? ''}` : ''}` : rawDiff
-        const details = [content, scope].filter(value => value !== undefined && value !== '').join('\n') || undefined
-        const whole = !approval.unsaid && !(approval.type === 'fileChange' && approval.changes.some(changeUnsaid)) && (!runs || !!runs.command?.trim() && !!runs.cwd) && (approval.type === 'command' || rawDiff !== undefined || approval.type === 'permission' && !approval.filesystem?.length && !approval.network?.length && !approval.facts?.length) &&
+        // What a tool is given stands under its sentence, as on a phone. A part that cannot be said leaves only No.
+        const inputs = approval.type === 'permission' && approval.asks === undefined && approval.facts?.length ? inputsWhole(approval.facts, record.session.cwd, homedir(), text => leadContainsSecret([text])) : undefined
+        const details = [content, inputs ?? undefined, scope].filter(value => value !== undefined && value !== '').join('\n') || undefined
+        const whole = !approval.unsaid && !(approval.type === 'fileChange' && approval.changes.some(changeUnsaid)) && (!runs || !!runs.command?.trim() && !!runs.cwd) && (approval.type === 'command' || rawDiff !== undefined || approval.type === 'permission' && !approval.filesystem?.length && !approval.network?.length && (!approval.facts?.length || !!inputs)) &&
           (!details || details.length <= LEAD_APPROVAL_DETAIL_CHARS)
         if (key) request = raw
         let safe = whole && request === raw && request.length <= 240 && !leadContainsSecret([raw, details ?? '']) &&
