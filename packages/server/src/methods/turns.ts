@@ -186,7 +186,7 @@ export const turnMethods = {
   'turn/queue/cancel': (ctx, params) => {
     const record = ctx.sessions.record(params)
     ctx.registry.assertQueuedRevision(record, params.id, params.rev, 'removed')
-    ctx.registry.cancelQueued(record, params.id)
+    ctx.queue.takeBack(record, params.id)
     ctx.queue.push(record)
     return null
   },
@@ -233,7 +233,7 @@ export const turnMethods = {
 
   'turn/queue/clear': (ctx, params) => {
     const record = ctx.sessions.record(params)
-    if (!params.onlyUnconfirmed) ctx.registry.clearQueue(record)
+    if (!params.onlyUnconfirmed) ctx.queue.takeBack(record)
     else if (record.queue.unconfirmedSend) {
       const now = Date.now()
       if (record.queue.messages.some(message => isDueQueued(message, now))) {

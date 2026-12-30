@@ -238,12 +238,27 @@ const UNWRITTEN = 'HarnessDesk could not write to the disk.'
 
 test('what could not be written at once is written as the desk quits', async t => {
   const first = await desk(t)
-  const sendAt = Date.now() + HOUR, taken = await first.later('taken back', sendAt), disk = refuseReplies(first.stateDir)
-  await first.host.call('turn/queue/cancel', { ...first.address, id: taken })
+  const sendAt = Date.now() + HOUR, before = await first.later('set before', sendAt), disk = refuseReplies(first.stateDir)
   await first.later('for later', sendAt)
   disk.let()
-  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), ['taken back'], 'neither change is on the disk yet')
-  assert.deepEqual((await again(t, first)).waits(), ['for later'])
+  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), ['set before'], 'it is not on the disk yet')
+  assert.ok(before)
+  assert.deepEqual((await again(t, first)).waits(), ['set before', 'for later'])
+})
+
+test('what the disk would still hold is not taken back or changed: it is refused, and says so', async t => {
+  const first = await desk(t), sendAt = Date.now() + HOUR
+  const id = await first.later('set before', sendAt), disk = refuseReplies(first.stateDir), before = first.queue()
+  const refused = (done: string) => (error: Error & { wireCode?: string }) => error.message === `${UNWRITTEN} ${done}` && error.wireCode === 'refused'
+  await assert.rejects(async () => first.host.call('turn/queue/cancel', { ...first.address, id }), refused('Nothing was removed.'))
+  await assert.rejects(async () => first.host.call('turn/queue/clear', first.address), refused('Nothing was removed.'))
+  await assert.rejects(async () => first.host.call('turn/queue/update', { ...first.address, id, input: [{ type: 'text', text: 'changed' }] }), refused('The message was not changed.'))
+  assert.deepEqual(first.queue(), before, 'the window shows what a restart would bring')
+  disk.let()
+  await first.host.call('turn/queue/update', { ...first.address, id, input: [{ type: 'text', text: 'changed' }] })
+  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), ['changed'])
+  await first.host.call('turn/queue/cancel', { ...first.address, id })
+  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), [])
 })
 
 for (const how of REFUSALS) for (const beside of [false, true]) test(`a message the disk would still hold does not go: it is held, and goes once when the person asks again (${how} fails${beside ? ', another waits' : ''})`, async t => {

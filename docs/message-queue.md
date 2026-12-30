@@ -64,6 +64,7 @@ real keystrokes and mouse clicks.
 | **Continue** under a stopped turn, with messages held | The held messages go, in order, as **Send now** does, and nothing is added. With none held it asks the agent for the rest of its answer |
 | **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. If delivery could not be confirmed, the reply stays held for review and cannot send at its scheduled time. |
 | The disk is full, or refuses for another reason, as a waiting message is to go | It does not go. It keeps its place and its time, and the queue is held with *HarnessDesk could not write to the disk.* **Send now** tries again |
+| The disk refuses as a waiting message is removed, discarded or edited | Nothing changes, and it says so: *HarnessDesk could not write to the disk. Nothing was removed.* (or *The message was not changed.*). Otherwise a crash would bring the old one back, and at its time it would go |
 | **Send now** or **Remove** comes just after the message was changed on another device | It is neither sent nor removed, and says so: *That message was changed meanwhile.* It waits as it now reads |
 | **Edit** comes just after **Send now** was pressed for the message | It goes as it stood when Send now was pressed. The edit is refused with *This message is being delivered and can no longer be updated.* |
 | **Remove** or **Discard** comes while a message is on its way into the running turn | It does not reach the agent, unless the agent already has it |

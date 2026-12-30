@@ -257,6 +257,7 @@ import {
   type LeadInbox, type LeadDeskSummary,
   type UsageReport,
   type QueuedMessage,
+  type SessionQueue,
 } from '@harnessdesk/protocol'
 
 import { packagedPath, type AgentDirectory } from './agent-registry.js'
@@ -5451,9 +5452,9 @@ export class Host {
    * them. One already with the agent may have arrived, so it is taken off before it is handed over (`#handOver`), and a
    * crash after that cannot send it again. Answers whether the disk now holds what this says.
    */
-  #saveReplies(record: SessionRecord): boolean {
+  #saveReplies(record: SessionRecord, as: SessionQueue = record.queue): boolean {
     if (this.#disposed) return false
-    const { byReplies: _, ...queue } = record.queue, saved = this.#savedReplies.get(record)
+    const { byReplies: _, ...queue } = as, saved = this.#savedReplies.get(record)
     const messages = queue.messages.flatMap((message): QueuedMessage[] =>
       !this.#keepsReply(record, message) || (message.state === 'sending' && this.#handedOver.has(message.id)) ? [] : [{ ...message, state: 'queued' }])
     const held = messages.flatMap(({ id }) => {
@@ -5492,6 +5493,20 @@ export class Host {
     if (!hasQueuedContent(message.input)) throw new Error(PICTURE_HELD)
     this.#handedOver.add(message.id)
     if (!this.#saveReplies(record) && this.#keepsReply(record, message)) throw new UnwrittenReplyError(UNWRITTEN_HELD)
+  }
+
+  /**
+   * Takes back one waiting message, or all of them. The disk goes first: a message it would still hold comes back after a
+   * crash, and one with a time goes by itself. Where it refuses, nothing is taken back and the person is told.
+   */
+  #takeBackQueued(record: SessionRecord, id?: string, begun?: () => void): void {
+    const messages = id === undefined ? [] : record.queue.messages.filter(one => one.id !== id)
+    if (!this.#saveReplies(record, { ...record.queue, messages })) {
+      throw Object.assign(new UnwrittenReplyError(`${UNWRITTEN_HELD} Nothing was removed.`), { wireCode: 'refused' })
+    }
+    begun?.()
+    if (id === undefined) this.registry.clearQueue(record)
+    else this.registry.cancelQueued(record, id)
   }
 
   /** Holds the whole queue, one with only messages for later too: the person sees why, and says when to try again. */
@@ -9944,8 +9959,14 @@ export class Host {
           if (this.#currentQueuedNow(record)?.id === id) throw new Error('This message is being delivered and can no longer be updated.')
           const before = record.queue
           this.registry.updateQueued(record, id, input)
+          // An edit the disk does not have would be undone by a crash, and the old words could go by themselves.
+          if (this.#savedReplies.get(record) === '') {
+            record.queue = before
+            throw Object.assign(new UnwrittenReplyError(`${UNWRITTEN_HELD} The message was not changed.`), { wireCode: 'refused' })
+          }
           this.#pushQueue(record)
         },
+        takeBack: (record, id) => this.#takeBackQueued(record, id),
         drain: (record) => this.#drain(record),
         ownResume: (record) => this.#ownResume(record),
         nextId: () => this.#nextQueuedId(),
@@ -21224,8 +21245,7 @@ export class Host {
           return
         }
         if (params.reply === undefined) {
-          effectStarted?.()
-          this.registry.clearQueue(record)
+          this.#takeBackQueued(record, undefined, effectStarted)
         } else {
           const reply = record.queue.messages.find(message => message.id === params.reply)
           // Gone already: it was sent or taken back, either way there is nothing to take back now.
@@ -21233,8 +21253,7 @@ export class Host {
           if (seat && !reply.person) throw new Error('You can only take back your own replies to this Team seat.')
           if (reply.state === 'sending') throw new Error('That reply is already on its way to the agent.')
           this.registry.assertQueuedRevision(record, reply.id, params.rev, 'removed')
-          effectStarted?.()
-          this.registry.cancelQueued(record, reply.id)
+          this.#takeBackQueued(record, reply.id, effectStarted)
         }
         this.#pushQueue(record)
       },
