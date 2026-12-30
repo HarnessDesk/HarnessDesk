@@ -242,6 +242,27 @@ it('leaves a deleted conversation folder to the inline resume refusal', async ()
   expect(store.getSnapshot().notices).toEqual([])
 })
 
+it('Open again from a conversation stays on it, whatever its folder’s saved panes hold', async () => {
+  open = () => { throw new Error('The project folder changed.') }
+  await store.openSession(sessionId('chosen'), { runtime: AGENT })
+  const chosen = sessionKey(AGENT, 'chosen')
+  expect(store.getSnapshot().workspace?.path).toBe(OLD.path)
+  expect(store.getSnapshot().activeSessionKey).toBe(chosen)
+  open = path => ({ ...TREE, path })
+  const shown = new Set<string | null>()
+  store.subscribe(() => shown.add(store.getSnapshot().activeSessionKey))
+  expect(await store.openWorkspace(TREE.path, { chosen: true, staysOn: chosen })).toBe(true)
+  expect(calls('workspace/open').at(-1)![1]).toEqual({ path: TREE.path, chosen: true })
+  expect(store.getSnapshot().workspace?.path).toBe(TREE.path)
+  expect(store.getSnapshot().activeSessionKey).toBe(chosen)
+  await vi.waitFor(() => expect(shown).toEqual(new Set([chosen])))
+})
+
+it('Open again leaves the folder’s own panes as they are when another conversation is in front', async () => {
+  expect(await store.openWorkspace(TREE.path, { chosen: true, staysOn: sessionKey(AGENT, 'beside') })).toBe(true)
+  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, 'saved-in-target'))
+})
+
 it('still reports an explicit folder-open failure', async () => {
   open = () => { throw new Error('The folder is unavailable.') }
   expect(await store.openWorkspace(TREE.path)).toBe(false)

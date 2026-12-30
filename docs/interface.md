@@ -3510,7 +3510,8 @@ it reads as before. Where the message box was it says *Folder changed*, with
 *Open again*, a copy in another folder and Archive; a seat's says only that the
 folder changed. It says so as soon as a reply is refused, and also while the
 agent still has the conversation open. *Open again* opens the saved project
-that holds the folder, or the folder itself. On macOS, unpacking or copying an
+that holds the folder, or the folder itself, and the conversation it was
+pressed in stays in front. On macOS, unpacking or copying an
 older folder into a project leaves it the same folder.
 
 Opening that folder yourself — the folder picker, *Open folder*, *Open again*,

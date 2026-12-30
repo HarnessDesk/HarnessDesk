@@ -526,6 +526,8 @@ interface ProjectOpening {
   /** A person's own choice of this folder, which the host takes as their word that it is the project. */
   readonly chosen?: true
   readonly added?: true
+  /** The conversation this was pressed in: the one in front stays there, and the folder's saved panes do not replace it. */
+  readonly staysOn?: SessionKey | undefined
 }
 
 interface WorkspaceDraft {
@@ -13451,12 +13453,15 @@ export class AppStore {
   }
 
   /** The navigation that installed the workspace, for actions continuing in its panes. */
-  #selectWorkspace(path: string, preserveDraft = false, bound: ProjectOpening = {}, contextPicker?: string, keepPage?: PageDestination): Promise<number | null> {
+  #selectWorkspace(path: string, preserveDraft = false, { staysOn, ...bound }: ProjectOpening = {}, contextPicker?: string, keepPage?: PageDestination): Promise<number | null> {
     const draft = preserveDraft ? this.#draftForWorkspaceChoice() : undefined
     const previous = this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
       ? this.#conversationWorkspaceSource : undefined
+    // A folder that was refused left the page in the project before it, so its own saved panes are another conversation's.
+    const front = focusedPane(this.#snapshot.layout).view
+    const stays = staysOn && path !== this.#snapshot.workspace?.path && front.kind === 'conversation' && front.session === staysOn ? staysOn : undefined
     const navigation = ++this.#navigationEpoch
-    return this.#openWorkspace(path, () => navigation === this.#navigationEpoch, undefined, previous, undefined, { draft, ...bound, contextPicker, keepPage })
+    return this.#openWorkspace(path, () => navigation === this.#navigationEpoch, stays, previous, undefined, { draft, ...bound, contextPicker, keepPage })
   }
 
   #draftForWorkspaceChoice(): WorkspaceDraft | undefined {
