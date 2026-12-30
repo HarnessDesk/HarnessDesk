@@ -1,6 +1,6 @@
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { sessionKey, type Approval, type RuntimeId, type RuntimeInfo, type Session } from '@harnessdesk/protocol'
 
@@ -754,4 +754,96 @@ it.each(['the pointer', 'Tab and Enter'] as const)('takes "2. bump" as words on 
   wait(1_000)
   expect(composer().value).toBe('2. bump')
   expect(respond).toHaveBeenCalledOnce()
+})
+
+/** The person goes to the card with a press on it, not on an answer. */
+const goTo = (at: HTMLElement) => { fire(at, 'pointerdown'); act(() => at.focus()); fire(at, 'click') }
+
+it.each(['overlay', 'docked'] as const)('takes "2. bump" as words when the request the person went to has made room for another (%s)', (placement) => {
+  // No box had the focus, so nothing but the press brings the person here.
+  show([], placement)
+  show([command('a')], placement)
+  wait(1_500)
+  goTo(card())
+  show([command('b')], placement)
+  wait(1_500)
+  type('2. bump', 120)
+  wait(1_000)
+  expect(composer().value).toBe('2. bump')
+  expect(respond).not.toHaveBeenCalled()
+  // Gone to, this one answers at once too.
+  goTo(card())
+  key('2')
+  expect(respond.mock.calls.map(call => call[1])).toEqual(['b'])
+})
+
+describe.each(['overlay', 'docked'] as const)('a request answered in the middle of a sentence (%s)', (placement) => {
+  const answer = (how: string) => {
+    const yes = [...card().querySelectorAll('button')].find(one => one.getAttribute('aria-label') === 'Yes')!
+    if (how === 'a press on Yes') { fire(yes, 'pointerdown'); act(() => yes.focus()); fire(yes, 'click') }
+    else if (how === 'Tab and Enter') { key('Tab'); act(() => yes.focus()); act(() => yes.click()) }
+    else { goTo(card()); key('2') }
+  }
+  beforeEach(() => {
+    show([], placement)
+    act(() => composer().focus())
+    type('bump the ')
+    show([command('a')], placement)
+    wait(1_500)
+  })
+
+  it.each(['a press on Yes', 'Tab and Enter', 'a press on the card, then 2'])('gives the keyboard back to it (%s)', (how) => {
+    answer(how)
+    expect(respond.mock.calls.map(call => call[1])).toEqual(['a'])
+    show([], placement)
+    expect(document.activeElement).toBe(composer())
+    type('version')
+    expect(composer().value).toBe('bump the version')
+  })
+
+  it('goes on with it also when another request comes at once', () => {
+    answer('a press on Yes')
+    show([command('b')], placement)
+    type('version to 2')
+    wait(1_000)
+    expect(composer().value).toBe('bump the version to 2')
+    expect(respond).toHaveBeenCalledOnce()
+  })
+
+  it.each(['a field', 'a terminal', 'a dialog'])('takes it from nothing the person has gone to meanwhile (%s)', (what) => {
+    answer('a press on Yes')
+    const place = document.body.appendChild(document.createElement('div'))
+    if (what === 'a terminal') place.className = 'xterm'
+    if (what === 'a dialog') { place.setAttribute('role', 'dialog'); place.tabIndex = -1 }
+    const at = what === 'a dialog' ? place : place.appendChild(document.createElement('textarea'))
+    act(() => at.focus())
+    show([], placement)
+    wait(1_000)
+    expect(document.activeElement).toBe(at)
+  })
+})
+
+it('gives nothing back once the person has clicked somewhere else', () => {
+  show([], 'docked')
+  act(() => composer().focus())
+  type('bump the ')
+  show([command()], 'docked')
+  wait(1_500)
+  goTo(card())
+  fire(document.body, 'pointerdown')
+  act(() => card().blur())
+  show([], 'docked')
+  expect(document.activeElement).toBe(document.body)
+})
+
+it('gives nothing back to a box that a dialog stands over', () => {
+  show([])
+  act(() => composer().focus())
+  type('bump the ')
+  show([command()])
+  wait(1_500)
+  goTo(card())
+  container.setAttribute('aria-hidden', 'true')
+  show([])
+  expect(document.activeElement).not.toBe(composer())
 })

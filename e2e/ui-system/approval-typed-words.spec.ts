@@ -40,5 +40,12 @@ for (const theme of ['light', 'dark'] as const) {
     await page.keyboard.type('2. bump the version', { delay: 60 })
     await expect(composer).toHaveValue('2. bump the version')
     await expect(card).toBeVisible()
+
+    // Answered in the middle of a sentence, it gives the keyboard back, and the sentence goes on.
+    await card.getByRole('button', { name: 'Allow', exact: true }).click()
+    await expect(card).toBeHidden()
+    await expect(composer).toBeFocused()
+    await page.keyboard.type(' now', { delay: 30 })
+    await expect(composer).toHaveValue('2. bump the version now')
   })
 }

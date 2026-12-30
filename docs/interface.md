@@ -2581,7 +2581,8 @@ Escape, Tab or a click outside leave it on the picker.
   sentence before it takes the keyboard, and never takes it from a message that
   is not sent yet, a terminal, a page in the Browser pane, an open dialog, menu
   or picker, or another card; a press or Tab gets there. Anything else typed on the card goes back to the
-  box the person was in, first letter included. Unless the person went to
+  box the person was in, first letter included, and once the request is
+  answered that box has the keyboard again. Unless the person went to
   the card by a press or Tab, a number waits 400 ms, and a letter that follows
   takes it along to the box. The numbers show only while the card has the keyboard. After a click
   on plain text nothing has it, and a number still answers the card over the
