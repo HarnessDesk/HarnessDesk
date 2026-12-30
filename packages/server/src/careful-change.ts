@@ -3,7 +3,7 @@ import { findOption, HOST_APPROVALS_OPTION_ID, sessionKey, type AgentEvent, type
 import { called, freer } from './careful-start.js'
 import { HOLD_WAIT_MS, setAndReadBack } from './ceilings/hold.js'
 import { SETTABLE, within } from './client-agents.js'
-import { widening } from './kept-picks.js'
+import { standingAt, widening } from './kept-picks.js'
 import { isSwitchPermission } from './switch-permissions.js'
 
 /**
@@ -99,11 +99,7 @@ const planning = (option: ConfigOption): boolean => option.type === 'select' && 
 const widens = (was: ConfigOption, option: ConfigOption): boolean => {
   if (option.type !== was.type) return !asksMost(option)
   if (planning(was)) return true
-  // The value it was on may not be in the new list: its mark is in the old one.
-  const from = option.type === 'select' && was.type === 'select'
-    ? { ...option, currentValue: was.currentValue, choices: [...option.choices, ...was.choices.filter(one => !option.choices.some(choice => choice.value === one.value))] }
-    : { ...option, currentValue: was.currentValue } as ConfigOption
-  return widening(from, option.currentValue, true) !== 'notWider'
+  return widening(standingAt(option, was, option.currentValue), option.currentValue, true) !== 'notWider'
 }
 
 /**

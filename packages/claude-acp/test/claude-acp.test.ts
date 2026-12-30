@@ -2748,7 +2748,7 @@ const deadSession = async (t: import('node:test').TestContext, options: { ceilin
     this.sessions[id] = { configOptions: [modelOption('default')], modes: { currentModeId: options.resumedMode ?? 'default' }, query: { setPermissionMode } } as unknown as (typeof this.sessions)[string]
     return { sessionId: id, configOptions: [modelOption('default')] }
   })
-  t.mock.method(ClaudeAcpAgent.prototype, 'setSessionMode', async function (this: ClaudeAcpAgent, { modeId }: { modeId: string }) { calls.modes.push(modeId); return {} })
+  t.mock.method(ClaudeAcpAgent.prototype, 'setSessionMode', async function (this: ClaudeAcpAgent, { modeId }: { modeId: string }) { calls.modes.push(modeId); const session = this.sessions[id]!; session.modes = { ...session.modes, currentModeId: modeId }; return {} })
   t.mock.method(ClaudeAcpAgent.prototype, 'setSessionConfigOption', async function (this: ClaudeAcpAgent, { value }: { value: string }) { calls.models.push(value); return { configOptions: [modelOption(value)] } })
   t.mock.method(ClaudeAcpAgent.prototype, 'prompt', async () => { calls.prompts += 1; return { stopReason: 'end_turn' } })
   const client = { sessionUpdate: async () => {}, extNotification: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }

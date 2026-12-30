@@ -35,6 +35,17 @@ export const widening = (option: ConfigOption, value: OptionValue, permission: b
   return risk(value) > risk(option.currentValue) ? 'wider' : risk(value) < risk(option.currentValue) ? 'notWider' : 'unknown'
 }
 
+/**
+ * A control as it is now, standing where `was` stood, to judge `value` against (`widening`). A model can change the
+ * list, so either value may be in one of the two only: its mark is in that one.
+ */
+export const standingAt = (now: ConfigOption, was: ConfigOption, value: OptionValue): ConfigOption => {
+  if (now.type !== 'select' || was.type !== 'select') return { ...now, currentValue: was.currentValue } as ConfigOption
+  const order = [now.carefulOrder, was.carefulOrder].find(one => one?.includes(was.currentValue) && one.includes(String(value)))
+  return { ...now, currentValue: was.currentValue, ...(order ? { carefulOrder: order } : {}),
+    choices: [...now.choices, ...was.choices.filter(one => !now.choices.some(choice => choice.value === one.value))] }
+}
+
 /** A kept pick as its control takes it: the file holds words, and a switch is on or off. */
 export const keptValue = (option: ConfigOption | undefined, value: unknown): unknown =>
   option?.type === 'boolean' && (value === 'true' || value === 'false') ? value === 'true' : value

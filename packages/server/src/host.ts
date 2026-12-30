@@ -395,7 +395,7 @@ import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey, type CarryOnAccount } from './carry-on/incidents.js'
 import { asksThePerson, isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
-import { keptValue, unplacedWords, widening, withKeptPicks, type UnplacedPicks, type Widening } from './kept-picks.js'
+import { keptValue, standingAt, unplacedWords, widening, withKeptPicks, type UnplacedPicks, type Widening } from './kept-picks.js'
 import { keptOptions } from './phone-kept.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
@@ -14671,7 +14671,7 @@ export class Host {
     const held = this.registry.forReopen(runtime.info.id, id)
     // Held in this process wins; after a restart nothing is held, and the
     // picks the last turn ran on are what the conversation comes back to.
-    const remembered = held?.restedOptions ? null : this.#lastPicks.of(runtime.info.id, id)
+    const file = this.#lastPicks.of(runtime.info.id, id), remembered = held?.restedOptions ? null : file
     const stored: Record<string, unknown> | undefined = held?.restedOptions ?? remembered?.picks
     if (!stored) return
     // An entry written before categories were kept (#2570) can only have held a
@@ -14697,10 +14697,21 @@ export class Host {
     const picks: Record<string, unknown> = remembered ? Object.fromEntries(Object.entries(stored).filter(([optionId]) => !overridden(optionId))) : stored
     let rewrite: { picks: Record<string, string>, labels: Record<string, string>, categories: Record<string, PickCategory>, away?: true } | null = null
     const isPermission = (optionId: string, option: ConfigOption | undefined): boolean => optionId !== HOST_APPROVALS_OPTION_ID &&
-      ((option !== undefined && isSwitchPermission(option)) || optionId === 'mode' || remembered?.categories?.[optionId] === 'mode')
+      ((option !== undefined && isSwitchPermission(option)) || optionId === 'mode' || file?.categories?.[optionId] === 'mode')
     const agent = runtime.info.presentation.name
     const unplaced: UnplacedPicks = { permissions: new Map() }
     let modelGoneSaid = false
+    // Its permissions as the agent brought it back, read before a model or an effort is set again: either can move them.
+    const controls = (): readonly ConfigOption[] => live.markedOptions?.() ?? live.options()
+    const marked = (optionId: string): ConfigOption | undefined => controls().find(one => one.id === optionId)
+    const brought = controls().filter(option => isPermission(option.id, option) && !isModel(option.id)), placed = new Map<string, OptionValue>()
+    /** Whether `now` lets the agent do more than `value` of the same control would. What cannot be told counts. */
+    const looser = (now: ConfigOption, value: OptionValue, was: ConfigOption = now): boolean => now.currentValue !== value &&
+      widening(standingAt(now, { ...was, currentValue: value } as ConfigOption, now.currentValue), now.currentValue, true) !== 'notWider'
+    const named = (option: ConfigOption, value: unknown): string => option.type === 'select' ? option.choices.find(choice => choice.value === value)?.label ?? String(value) : `${option.label}: ${value === true ? 'on' : 'off'}`
+    /** A pick as the file calls it. */
+    const kept = (optionId: string, value: unknown): string | undefined => file?.picks[optionId] === String(value) ? file.labels[optionId] : undefined
+    const hold = (optionId: string, value: unknown, label: string | undefined, gone: boolean, words: string): void => { unplaced.permissions.set(optionId, { value: String(value), ...(label ? { label } : {}), gone, words }) }
     try {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
@@ -14708,19 +14719,18 @@ export class Host {
       // A seat under a ceiling: nothing holds the ceiling's own settings again after this (`#holdOpenedNow` leaves at once for
       // a conversation that takes no grant, which a Seat is), so a pick that names another value for one of them is not put back.
       const ceiling = standing?.kind === 'ceiling' ? this.#infoOf(runtime).ceilings?.[standing.level]?.settings ?? [] : []
-      for (const [optionId, kept] of ordered) {
+      for (const [optionId, pick] of ordered) {
         check()
-        const option = live.options().find(one => one.id === optionId), value = keptValue(option, kept)
+        const option = live.options().find(one => one.id === optionId), value = keptValue(option, pick)
         if (ceiling.some(setting => setting.option === optionId && setting.value !== value)) continue
-        if (option?.currentValue === value) continue
         // Kept in the file: put back only where that is known not to widen what the agent brought the conversation back on. A
         // wider one is left as careful as it came back; one that cannot be told is put to the person, and nothing is put back.
-        const judged = remembered && option ? this.#widening((live.markedOptions?.() ?? live.options()).find(one => one.id === optionId) ?? option, value as OptionValue, remembered) : 'notWider'
+        const now = marked(optionId) ?? option, came = brought.find(one => one.id === optionId)
+        const judged = remembered && now ? this.#widening(came ? standingAt(now, came, value as OptionValue) : now, value as OptionValue, remembered) : 'notWider'
         if (judged === 'wider') continue
+        if (option?.currentValue === value) { placed.set(optionId, value as OptionValue); continue }
         if (judged === 'unknown' && option) {
-          const name = (one: unknown): string => option.type === 'select' ? option.choices.find(choice => choice.value === one)?.label ?? String(one) : String(one)
-          unplaced.permissions.set(optionId, { value: String(value), ...(remembered?.labels[optionId] ? { label: remembered.labels[optionId] } : {}), gone: false,
-            words: `This conversation was on ${remembered?.labels[optionId] ?? name(value)} and ${agent} brought it back on ${name(option.currentValue)}.` })
+          hold(optionId, value, kept(optionId, value), false, `This conversation was on ${kept(optionId, value) ?? named(option, value)} and ${agent} brought it back on ${named(option, option.currentValue)}.`)
           continue
         }
         const refusal = seatApprovalsRefusal(optionId, value as OptionValue, standing) ??
@@ -14734,8 +14744,7 @@ export class Host {
           // A permission that cannot be put back leaves the conversation on the agent's own, which may be wider.
           if (isPermission(optionId, option)) {
             const now = option?.type === 'select' ? option.choices.find(choice => choice.value === option.currentValue)?.label ?? String(option.currentValue) : null
-            unplaced.permissions.set(optionId, { value: String(value), ...(remembered?.labels[optionId] ? { label: remembered.labels[optionId] } : {}), gone: !option,
-              words: `${agent} no longer offers the permission this conversation was on (${remembered?.labels[optionId] ?? String(value)}).${now ? ` It is on ${now} now.` : ''}` })
+            hold(optionId, value, kept(optionId, value), !option, `${agent} no longer offers the permission this conversation was on (${kept(optionId, value) ?? String(value)}).${now ? ` It is on ${now} now.` : ''}`)
           }
           if (isModel(optionId) && (!option || option.type === 'select')) {
             const current = option ?? live.options().find(one => one.id === 'model' || one.category === 'model')
@@ -14771,11 +14780,15 @@ export class Host {
           }
           continue
         }
-        const keptPermission = !!remembered && isPermission(optionId, option) && !isModel(optionId)
+        const permission = isPermission(optionId, option) && !isModel(optionId)
+        let keptPermission = !!remembered && permission
         try {
           await live.setOption(optionId, value as OptionValue)
-          // An agent can say yes and stay where it was.
-          if (keptPermission && live.options().find(one => one.id === optionId)?.currentValue !== value) throw new Error('It stayed as it was.')
+          // An agent can say yes and stay where it was. One that asks more than the pick does no harm; anything else is held,
+          // whether the pick was in the file or in memory.
+          const stands = marked(optionId)
+          if (permission && (!stands || looser(stands, value as OptionValue))) { keptPermission = true; throw new Error('It stayed as it was.') }
+          placed.set(optionId, value as OptionValue)
         } catch (error) {
           // An agent that now declares a control under the host's Approvals id
           // refuses the remembered choice (the adapter never writes it there):
@@ -14786,10 +14799,21 @@ export class Host {
           this.#logger.info('a held pick has no place in the reopened conversation', {
             runtime: runtime.info.id, session: String(id), option: optionId, reason: describeError(error),
           })
-          if (keptPermission) unplaced.permissions.set(optionId, { value: String(value), ...(remembered?.labels[optionId] ? { label: remembered.labels[optionId] } : {}), gone: !option,
-            words: `${agent} did not take back the permission this conversation was on (${remembered?.labels[optionId] ?? String(value)}).` })
+          const label = kept(optionId, value) ?? (option ? named(option, value) : undefined)
+          if (keptPermission) hold(optionId, value, label, !option, `${agent} did not take back the permission this conversation was on (${label ?? String(value)}).`)
         }
         check()
+      }
+      // What a model or an effort moved since goes back: to the pick put there, or to what the agent brought the conversation
+      // back on. Asking less than that is nobody's choice.
+      for (const came of brought) {
+        const to = placed.get(came.id) ?? came.currentValue, now = marked(came.id)
+        if (!now || unplaced.permissions.has(came.id) || !looser(now, to, came)) continue
+        await live.setOption(came.id, to).catch(error => this.#logger.info('a permission did not go back in the reopened conversation', {
+          runtime: runtime.info.id, session: String(id), option: came.id, reason: describeError(error) }))
+        check()
+        const stands = marked(came.id)
+        if (stands && looser(stands, to, came)) hold(came.id, to, named(came, to), false, `This conversation ${placed.has(came.id) ? 'was' : 'came back'} on ${named(came, to)} and is on ${named(stands, stands.currentValue)} now.`)
       }
       // Its model came from away from the desk: what had no place is held as strictly as before the app started again, and by
       // that guard alone. No message of a person's meets a hold in a Team's seat, so there it is only said, below.
