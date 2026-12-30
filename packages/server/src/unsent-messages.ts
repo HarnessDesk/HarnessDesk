@@ -46,15 +46,17 @@ export class UnsentMessages {
 
   /**
    * Keeps what a box holds now, or with null forgets it. `false` when it is too long to be kept; its older version goes
-   * too, since that would come back as if it were the last. `gone` for words a window tells as it connects (`again`), over
-   * others than it last knew here (`over`), or that were sent or cleared.
+   * too, since that would come back as if it were the last. `gone` for words nobody just wrote (`again`), over
+   * others than it last knew here (`over`), or that were sent or cleared, and for a clear where others than `over` are.
    */
   keep(key: string, draft: UnsentMessage['draft'] | null, { again, over }: { readonly again?: boolean; readonly over?: readonly string[] } = {}): Promise<boolean | 'gone'> {
     return this.#next(async () => {
       if (this.#closed) return false
       const entries = await this.#read()
       const held = entries.get(key), print = (one: UnsentMessage['draft']): string => unsentPrint(unsentText(one))
-      if (draft !== null && again && (held ? !over?.includes(print(held.draft)) : this.#gone.has(key) && (!over || over[0] === print(draft)))) return 'gone'
+      const refused = held ? (again || (draft === null && over)) && !over?.includes(print(held.draft))
+        : again && draft !== null && this.#gone.has(key) && (!over || over[0] === print(draft))
+      if (refused) return 'gone'
       const size = draft === null ? 0 : JSON.stringify(draft).length
       if (draft === null || size > UNSENT_LIMITS.each) {
         this.#gone.delete(key)

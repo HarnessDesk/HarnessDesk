@@ -9437,6 +9437,12 @@ app opens each time on a new port, so no storage of the window's outlives it.
   desk is told, so an answer that is lost leaves nothing unknown. The same content has the same
   print in whatever order it was put together. Written anew, words are kept: of two windows
   that both write in one box, the one that wrote last is kept, as before.
+- **A clear takes only the words it names.** Sending in one window empties its own box, and
+  another window can have added a paragraph to the same words meanwhile. The clear carries
+  the same prints: the desk lets go of what they name, and anything else stays for the window
+  that wrote it. A clear without prints takes nothing. The same holds where a message waits
+  under Restore and stays in the box after the send: only words somebody just wrote in a
+  window replace words it never knew.
 - **Typing that never pauses is kept too, a second behind.** A window writes its drafts at
   a pause of a quarter of a second, and some people make none for a whole passage: a
   killed app had lost all of it. The first unwritten change is now written a second later

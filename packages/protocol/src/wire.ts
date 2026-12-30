@@ -4440,9 +4440,10 @@ export interface HostMethods {
   /**
    * Window only. What one box holds now, or null once it was sent or cleared. `kept` is false for one too long to keep.
    * `over` are the prints (`unsentPrint`) of what the window knows the desk can hold there: first what it last
-   * confirmed, '' for nothing, then what it was told since. `again` marks what a window tells as it connects, not as
-   * somebody writes. It is refused, with `gone`, over words that `over` does not name, since another window wrote
-   * those, and for the confirmed words in a box that was sent or cleared meanwhile.
+   * confirmed, '' for nothing, then what it was told since. `again` marks what nobody just wrote: told as the
+   * window connects, or after a send or a change under Restore. It is refused, with `gone`, over words that `over`
+   * does not name, since another window wrote those, and for the confirmed words in a box that was sent or cleared meanwhile.
+   * A null clears only words that `over` names: others stay, with `gone`, and without `over` whatever is there stays.
    */
   'app/unsent/keep': { params: { readonly key: string; readonly draft: import('./unsent.js').UnsentMessage['draft'] | null; readonly again?: true; readonly over?: readonly string[] }; result: { readonly kept: boolean; readonly gone?: true } }
   /**

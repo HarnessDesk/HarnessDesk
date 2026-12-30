@@ -63,7 +63,7 @@ interface StoredDrafts {
 export interface DeskDrafts {
   read(): Promise<readonly UnsentMessage[]>
   /**
-   * What one box holds now, or null for nothing. `again` as the window connects, and `over` what it last knew the desk
+   * What one box holds now, or null for nothing. `again` when nobody just wrote it, and `over` what it last knew the desk
    * to hold there. False when it is too long to be kept, `gone` where another window's words or its Send stand.
    */
   keep(key: string, draft: UnsentMessage['draft'] | null, again: boolean, over: readonly string[]): Promise<boolean | 'gone'>
@@ -202,6 +202,8 @@ export class Drafts {
    * leaves nothing out.
    */
   readonly #known = new Map<string, readonly string[]>()
+  /** The boxes somebody wrote in since the desk was last told: only that replaces words this window never knew. */
+  readonly #typed = new Set<string>()
   /** The boxes this window's own storage had: a reload, which knows them better than the desk. */
   readonly #mirrored: ReadonlySet<SessionKey>
   readonly #adoptedListeners = new Set<() => void>()
@@ -379,11 +381,11 @@ export class Drafts {
   }
 
   /** Tells the desk of each box that no longer holds what the desk has. One it did not take is told again with the next change. */
-  #tell(stored: Readonly<Record<string, StoredDrafts>>, again = false): void {
+  #tell(stored: Readonly<Record<string, StoredDrafts>>, connects = false): void {
     const desk = this.#desk, told = this.#told
     if (!desk || !told) return
     for (const key of new Set([...told.keys(), ...Object.keys(stored)])) {
-      const draft = stored[key], text = draft && unsentText(draft), before = told.get(key)
+      const draft = stored[key], text = draft && unsentText(draft), before = told.get(key), again = !this.#typed.delete(key) || connects
       if (text === before) continue
       const hold = (value: string | undefined): void => { if (value === undefined) told.delete(key); else told.set(key, value) }
       hold(text)
@@ -473,6 +475,7 @@ export class Drafts {
     // change the draft state that transcript recovery fences protect.
     if (!isEmpty || this.#entries.get(key)?.live) this.#revision++
     const entry = this.#entry(key)
+    this.#typed[isEmpty ? 'delete' : 'add'](key)
     if (isEmpty) {
       delete entry.live
       this.#write()

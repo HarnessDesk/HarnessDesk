@@ -56,7 +56,7 @@ const open = async (before = () => {}): Promise<AppStore> => {
     if (down) throw Object.assign(new Error('The connection closed.'), down === 'on the way' ? { unanswered: true } : {})
     if (method === 'app/unsent/get') { const kept = [...desk].map(([key, draft]) => ({ key, draft })); await slow; return kept }
     const held = desk.get(params.key), print = (one: object | null) => one && unsentPrint(unsentText(one))
-    if (method === 'app/unsent/keep' && params.again && (held ? !params.over!.includes(print(held)!) : gone.has(params.key) && params.over![0] === print(params.draft))) return { kept: false, gone: true }
+    if (method === 'app/unsent/keep' && (held ? (params.again || !params.draft) && !params.over!.includes(print(held)!) : params.again && gone.has(params.key) && params.over![0] === print(params.draft))) return { kept: false, gone: true }
     if (method === 'app/unsent/keep') { gone[params.draft ? 'delete' : 'add'](params.key); if (params.draft) desk.set(params.key, JSON.parse(JSON.stringify(params.draft))); else desk.delete(params.key); if (unheard) throw Object.assign(new Error('The connection closed.'), { unanswered: true }); return { kept: true } }
     return []
   }) as never)
@@ -243,6 +243,42 @@ it('words written after a send and lost on the way are on the desk once it is ba
   handlers(store).onStatus('open')
   await settle()
   expect(desk.get(one)).toMatchObject({ live: { text: 'the next message' } })
+})
+
+it.each(['', ' while another waits under Restore'])('a message sent in one window%s leaves the paragraph another one added to it', async (waits) => {
+  const store = await open()
+  if (waits) store.drafts.addRecoverable(one, { text: 'refused', attachments: [], detail: 'The agent refused it.' })
+  store.drafts.setLive(one, { text: 'the same words', attachments: [] })
+  await settle(300)
+  const other = await open()
+  other.drafts.setLive(one, { text: 'the same words, and a paragraph', attachments: [] })
+  await settle(300)
+  store.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  handlers(store).onStatus('reconnecting')
+  handlers(store).onStatus('open')
+  await settle()
+  expect(desk.get(one)).toMatchObject({ live: { text: 'the same words, and a paragraph' } })
+  expect([store, other].map(window => window.drafts.live(one)?.text)).toEqual([undefined, 'the same words, and a paragraph'])
+  other.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  expect(desk.get(one)?.['live']).toBeUndefined()
+  expect(desk.size).toBe(waits ? 1 : 0)
+})
+
+it('words sent before the desk has answered for them are gone from it all the same', async () => {
+  const store = await open()
+  store.drafts.setLive(one, { text: 'half', attachments: [] })
+  await settle(300)
+  unheard = true
+  store.drafts.setLive(one, { text: 'half a sentence', attachments: [] })
+  await settle(300)
+  expect(desk.get(one)).toMatchObject({ live: { text: 'half a sentence' } })
+  unheard = false
+  store.drafts.setLive(one, { text: 'half a sentence, whole', attachments: [] })
+  store.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  expect(desk.size).toBe(0)
 })
 
 it('what was typed while the desk was away is kept after the window is loaded again', async () => {
