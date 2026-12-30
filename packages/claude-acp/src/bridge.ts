@@ -187,28 +187,33 @@ export const classifyReplayed = (raw: string, stored?: StoredKind): Replayed => 
   return worth.length > 0 ? { kind: 'notice', text: `Claude Code added: ${oneLine(worth)}` } : null
 }
 
-export const storedTitle = (path: string): string | null => {
+/** The end of a stored conversation, at most `most` bytes of it. */
+const endOf = (path: string, most: number): string | null => {
   let handle: number
   try { handle = openSync(path, 'r') } catch { return null }
   try {
     const size = fstatSync(handle).size
-    const length = Math.min(size, TITLE_WINDOW)
+    const length = Math.min(size, most)
     const buffer = Buffer.alloc(length)
     readSync(handle, buffer, 0, length, size - length)
-    let ai: string | null = null
-    for (const line of buffer.toString('utf8').split('\n').reverse()) {
-      if (!line.includes('-title"')) continue
-      try {
-        const entry = JSON.parse(line) as { type?: string; customTitle?: string; aiTitle?: string }
-        if (entry.type === 'custom-title') {
-          const named = unwrap(entry.customTitle)
-          if (named) return named
-        }
-        if (entry.type === 'ai-title' && ai === null) ai = unwrap(entry.aiTitle)
-      } catch { continue }
-    }
-    return ai
+    return buffer.toString('utf8')
   } finally { closeSync(handle) }
+}
+
+export const storedTitle = (path: string): string | null => {
+  let ai: string | null = null
+  for (const line of (endOf(path, TITLE_WINDOW) ?? '').split('\n').reverse()) {
+    if (!line.includes('-title"')) continue
+    try {
+      const entry = JSON.parse(line) as { type?: string; customTitle?: string; aiTitle?: string }
+      if (entry.type === 'custom-title') {
+        const named = unwrap(entry.customTitle)
+        if (named) return named
+      }
+      if (entry.type === 'ai-title' && ai === null) ai = unwrap(entry.aiTitle)
+    } catch { continue }
+  }
+  return ai
 }
 
 /** How much of a first prompt names a conversation: the same width the sidebar's other names are cut at. */
@@ -253,6 +258,32 @@ export const firstPromptOf = (path: string): string | null => {
     }
     return null
   } finally { closeSync(handle) }
+}
+
+/** Where the last prompt is looked for: Claude Code writes it again at the end of the file, and its own library looks no further. */
+const LAST_PROMPT_WINDOW = 64 * 1024
+
+/**
+ * The name of a stored conversation, given what the agent calls it.
+ *
+ * Claude Code keeps the last thing a person asked beside the messages, and its
+ * library calls a conversation that has no name yet by that: a chat about a
+ * failing build was "Continue" once somebody had pressed Continue in it. Such
+ * a name says nothing of the conversation, changes with every message, and is
+ * not the opening the desk takes for "no name yet". So it is called by the
+ * first thing a person asked; any other name is left as the agent said it.
+ */
+export const nameOfStored = (title: string, path: string): string => {
+  for (const line of (endOf(path, LAST_PROMPT_WINDOW) ?? '').split('\n').reverse()) {
+    if (!line.includes('"last-prompt"')) continue
+    let entry: { type?: string; lastPrompt?: unknown }
+    try { entry = JSON.parse(line) } catch { continue }
+    if (entry.type !== 'last-prompt' || typeof entry.lastPrompt !== 'string') continue
+    const last = entry.lastPrompt.replace(/\s+/g, ' ').trim(), said = title.trim()
+    const same = last !== '' && (said === last || said.endsWith('…') && last.startsWith(said.slice(0, -1)))
+    return same && storedTitle(path) === null ? firstPromptOf(path) ?? title : title
+  }
+  return title
 }
 
 /**
@@ -1428,6 +1459,10 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         if (raw?.name === 'Read') next = { ...params, update: withRawReadResult(update, raw.content) } as SessionNotification
         this.#rawToolResults.get(params.sessionId)?.delete(update.toolCallId)
       }
+      if (next.update.sessionUpdate === 'session_info_update' && next.update.title) {
+        const cwd = (this.sessions[next.sessionId] as { cwd?: string } | undefined)?.cwd
+        if (cwd) next = { ...next, update: { ...next.update, title: nameOfStored(next.update.title, transcriptPath(cwd, next.sessionId)) } }
+      }
       if (next.update.sessionUpdate === 'config_option_update') {
         const stored = this.#controls.get(next.sessionId)
         return notify({ ...next, update: decorateSessionOptions(next.update, this.sessions[next.sessionId]?.modelInfos ?? [], stored) })
@@ -2423,15 +2458,13 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   }
 
   /**
-   * The stored sessions, without a summary the agent wrote of its own history
-   * for a name. See `withRealTitles`.
+   * The stored sessions, without a summary the agent wrote of its own history,
+   * or the last thing asked, for a name. See `withRealTitles`, `nameOfStored`.
    */
   override async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
     const response = await super.listSessions(params)
-    return {
-      ...response,
-      sessions: withRealTitles(response.sessions, (row) => firstPromptOf(transcriptPath(row.cwd, row.sessionId))),
-    }
+    const named = response.sessions.map((row) => row.title ? { ...row, title: nameOfStored(row.title, transcriptPath(row.cwd, row.sessionId)) } : row)
+    return { ...response, sessions: withRealTitles(named, (row) => firstPromptOf(transcriptPath(row.cwd, row.sessionId))) }
   }
 
   async #replayStored(sessionId: string, entries: readonly Record<string, unknown>[], noticed: Set<string>, own: readonly StoredOwnTurn[]): Promise<void> {

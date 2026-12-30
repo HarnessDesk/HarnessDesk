@@ -15,7 +15,7 @@ import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
 import { phonePermissionValues, wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption, type SelectOption } from '@harnessdesk/protocol'
 
-import { acpSafeToolContent, withRawReadResult, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
+import { acpSafeToolContent, withRawReadResult, classifyReplayed, commandsFor, firstPromptOf, nameOfStored, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
 
 /**
  * claude-acp through HarnessDesk's ACP adapter, against a fake Claude Code
@@ -1664,6 +1664,22 @@ test('a stored row named after the agent’s own summary is named from its trans
   assert.deepEqual(rows.map((one) => one.title), ['Now add the jitter', 'Now add the jitter', 'Retry the checkout call', null])
   // Nothing real to call it by: the row says so rather than wearing the summary.
   assert.equal(withRealTitles([row('lonely', CONTINUATION)], () => null)[0]?.title, null)
+})
+
+/** Claude Code's library calls a conversation without a name by the last thing asked in it, which it keeps beside the messages. */
+test('a conversation without a name is called by the first thing asked in it, not by the last', () => {
+  const asked = (text: string) => ({ type: 'user', message: { role: 'user', content: text } })
+  const last = (text: string) => ({ type: 'last-prompt', lastPrompt: text, sessionId: 's' })
+  const unnamed = [asked('Why does the build\nfail on main?'), last('Why does the build\nfail on main?'), asked('Continue'), last('Continue')]
+  const long = `Continue with ${'the next part and '.repeat(20)}then stop`
+  assert.equal(nameOfStored('Continue', transcript(unnamed)), 'Why does the build fail on main?')
+  assert.equal(nameOfStored(`${long.slice(0, 255)}…`, transcript([...unnamed, asked(long), last(long)])), 'Why does the build fail on main?', 'a long one is cut on its way')
+  // A name it has, the agent's own or a person's, stays, also where it says the same as the last prompt.
+  assert.equal(nameOfStored('The failing build', transcript([...unnamed, { type: 'ai-title', aiTitle: 'The failing build' }])), 'The failing build')
+  assert.equal(nameOfStored('Continue', transcript([...unnamed, { type: 'custom-title', customTitle: 'Continue' }])), 'Continue')
+  // One that is on its way to the file, and a file nobody can read.
+  assert.equal(nameOfStored('The failing build', transcript(unnamed)), 'The failing build')
+  assert.equal(nameOfStored('Continue', join(tmpdir(), 'claude-acp-missing', 'nope.jsonl')), 'Continue')
 })
 
 /**
