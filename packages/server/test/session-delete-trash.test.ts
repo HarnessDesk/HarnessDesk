@@ -151,6 +151,8 @@ const holdWriter = () => {
   process.exit = code => { if (code === 0) finish(); else exit(code); };
   process.on('SIGTERM', finish);
   process.stdin.on('end', finish);
+  // What it still had to say can find nobody left to read it. That must not end it: only this test does.
+  process.stdout.on('error', () => {});
   writeFileSync(process.env.TEST_WRITER, String(process.pid));
   setTimeout(() => exit(1), 20000).unref();
 };
