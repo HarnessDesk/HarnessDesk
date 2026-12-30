@@ -622,6 +622,8 @@ export interface GitWorktreeInventory {
   readonly commitCount?: number
   /** Why those could not be looked for, as the end of "because …". */
   readonly commitsUnread?: string
+  /** Those in the repositories of its submodules that no branch has which was fetched, the first twenty by id, submodule and first line. */
+  readonly submoduleCommits?: { readonly named: readonly string[]; readonly count: number }
   /** An initialized submodule or another repository was found inside, when discarding a kept worktree looked for one. */
   readonly holdsRepository?: boolean
   readonly stateId: string
@@ -781,6 +783,8 @@ export interface WorktreeChanges {
   readonly commitCount?: number
   /** Why it cannot be told whether such commits go, as the end of "because …". */
   readonly commitsUnread?: string
+  /** Those in the repositories of its submodules that no branch has which was fetched, the first twenty by id, submodule and first line. */
+  readonly submoduleCommits?: { readonly named: readonly string[]; readonly count: number }
   /** For the questions before a removal: files Git calls clean though it does not have all that is in them. */
   readonly partlyInGit?: PartlyInGit
 }
@@ -3134,7 +3138,8 @@ export interface HostMethods {
   }
   'worktree/changes': {
     params: { readonly path: string; readonly forRemoval?: boolean }
-    result: WorktreeChanges & { readonly stateId?: string; readonly removalBlocked?: string; readonly branch?: string | null }
+    /** `ignoredUnread`: not every folder Git ignores could be looked through for settings, keys and databases. Without `forRemoval` only. */
+    result: WorktreeChanges & { readonly stateId?: string; readonly removalBlocked?: string; readonly branch?: string | null; readonly ignoredUnread?: true }
   }
   /**
    * Send the removal preview's stateId as `expect`. Any changed inventory
@@ -3156,7 +3161,8 @@ export interface HostMethods {
    * and not while a conversation in it is working. Send the `stateId` of
    * `worktree/changes` (without `forRemoval`) as `expect`: it stands for the
    * `branch` in that answer, its commit and what git ignores there by name,
-   * and any other calls for a fresh review. Refused — with the same list `worktree/remove` refuses on — while
+   * and any other, or none, calls for a fresh review. An answer without one
+   * says that this could not be read. Refused — with the same list `worktree/remove` refuses on — while
    * anything there is uncommitted, or a file is only partly in Git and
    * `partlyInGit` is not the `id` that `worktree/changes` gave for it, and refused in git's own words when the
    * main tree will not take the switch; the worktree is then as it was, with

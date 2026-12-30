@@ -102,7 +102,7 @@ for (const way of ['Remove', 'History', 'Bring back'] as const) test(`${way}: a 
   // Another one has come since, and then the same one with other results.
   commit({ 'more.ipynb': 'code too\nOUTPUT: a second run\n' })
   if (way === 'Bring back') await assert.rejects(go(held.stateId, held.partlyInGit!.id), /changed, so nothing moved/)
-  await assert.rejects(go(way === 'Bring back' ? undefined : held.stateId, held.partlyInGit!.id), NOT_ALL('more.ipynb', 'run.ipynb'))
+  await assert.rejects(go(way === 'Bring back' ? (await look() as Held).stateId : held.stateId, held.partlyInGit!.id), NOT_ALL('more.ipynb', 'run.ipynb'))
   save({ 'more.ipynb': 'code too\nOUTPUT:\n' })
   const again = await look() as typeof held
   assert.deepEqual(again.partlyInGit?.files, ['run.ipynb'])
@@ -141,6 +141,45 @@ for (const [what, since] of Object.entries(SINCE)) test(`Bring it back, with ${w
   assert.equal(again.branch, now, 'the question names the branch it is on now')
   assert.equal((await go(again.stateId)).branch, now)
   assert.equal(existsSync(path), false)
+})
+
+test('Bring it back counts every database in an ignored folder, not only the first twenty', async t => {
+  const { path, look, go } = await asked(t)
+  put(path, Object.fromEntries(Array.from({ length: 20 }, (_, at) => [`data/a${at}.sqlite`, 'rows\n'])))
+  const held = await look() as Held & { readonly ignoredUnread?: true }
+  assert.equal(held.ignoredUnread, undefined)
+  put(path, { 'data/z.sqlite': 'mine\n' })
+  await assert.rejects(go(held.stateId), /changed, so nothing moved/)
+  await go((await look() as Held).stateId)
+  assert.equal(existsSync(path), false)
+})
+
+test('Bring it back says that an ignored folder was not looked through, and asks again once it can be', { skip: process.platform === 'win32' }, async t => {
+  const { path, look, go } = await asked(t), shut = join(path, 'data', 'shut'), looked = async () => await look() as Held & { readonly ignoredUnread?: true }
+  put(path, { 'data/shut/app.sqlite': 'rows\n' }); chmodSync(shut, 0)
+  const held = await looked()
+  chmodSync(shut, 0o755)
+  assert.equal(held.ignoredUnread, true)
+  await assert.rejects(go(held.stateId), /changed, so nothing moved/)
+  const again = await looked()
+  assert.equal(again.ignoredUnread, undefined)
+  // More files than it looks through.
+  put(path, Object.fromEntries(Array.from({ length: 5_001 }, (_, at) => [`local/first/${at}`, ''])))
+  put(path, { 'local/second/notes.txt': '' })
+  const many = await looked()
+  assert.equal(many.ignoredUnread, true)
+  await go(many.stateId)
+  assert.equal(existsSync(path), false)
+})
+
+test('Bring it back moves nothing for a press that does not say what was shown', async t => {
+  const { repo, path, tree, go } = await asked(t)
+  for (const expect of [undefined, '']) {
+    await assert.rejects(go(expect), (error: Error & { wireCode?: string }) => error.wireCode === 'worktreeChanged' && error.message === 'Look again before you bring it back.')
+  }
+  assert.equal(git(repo, 'branch', '--show-current'), 'main')
+  assert.equal(git(path, 'branch', '--show-current'), tree.branch)
+  assert.equal(readFileSync(join(path, '.env'), 'utf8'), 'TOKEN=one\n')
 })
 
 test('Bring it back asks only once while what was named is written to, and packages and a database in use change', async t => {
@@ -212,9 +251,9 @@ for (const [what, clean] of [['is missing', 'a-program-that-is-not-here'], ['say
   const { base, path, ways } = await stripped(t), { look, go } = ways['Bring back']
   writeFileSync(join(base, 'person'), `[filter "strip"]\n\tclean = "${clean}"\n\tsmudge = cat\n`)
   put(path, { 'more.ipynb': 'new code\nOUTPUT:\n' }); utimesSync(join(path, 'more.ipynb'), 1, 1)
-  const held = await look() as { files: readonly string[] }
+  const held = await look() as { stateId?: string; files: readonly string[] }
   assert.ok(held.files.includes('more.ipynb'))
-  await assert.rejects(go(), /modified file/)
+  await assert.rejects(go(held.stateId), /modified file/)
   assert.ok(existsSync(join(path, 'more.ipynb')))
 })
 

@@ -97,7 +97,9 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
   }, [store, mainPath])
 
   const dirty = changes !== null && changes.modified + changes.untracked > 0
-  const partly = dirty ? undefined : changes?.partlyInGit
+  // Without the id nobody can hold the press to what is said here, so there is nothing to press but another look.
+  const again = unread !== null || (changes !== null && !dirty && !changes.stateId)
+  const partly = dirty || again ? undefined : changes?.partlyInGit
   const carried = mainChanges === null ? 0 : mainChanges.modified + mainChanges.untracked
   // A conversation mid-turn in the worktree would lose whatever it writes after
   // the folder goes, so the move waits for the turn to end.
@@ -105,7 +107,14 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
     (session) => isPathInside(session.cwd, worktree.path) && isBusy(session),
   )
 
+  const look = (): void => {
+    setChanges(null)
+    setUnread(null)
+    setReview((value) => value + 1)
+  }
+
   const confirm = async (): Promise<void> => {
+    if (again) return look()
     if (dirty) {
       // Into this conversation's composer, not sent: the person reads what
       // the agent is being asked to do before it does it.
@@ -117,10 +126,8 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
     setRefused(null)
     const problem = await store.bringWorktreeHome(worktree.path, partly?.id, changes?.stateId)
     setBusy(false)
-    if (problem === 'changed') {
-      setChanges(null)
-      setReview((value) => value + 1)
-    } else if (problem) setRefused(problem)
+    if (problem === 'changed') look()
+    else if (problem) setRefused(problem)
     else onClose()
   }
 
@@ -129,11 +136,11 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
       title="Bring it back to the main checkout"
       icon={<HomeIcon size={16} />}
       tone={partly ? 'destructive' : 'default'}
-      confirmLabel={dirty ? `Ask ${runtime.presentation.name} to commit them` : partly ? `Bring it back ${LOSES_THAT_PART}` : 'Bring it back'}
+      confirmLabel={again ? 'Look again' : dirty ? `Ask ${runtime.presentation.name} to commit them` : partly ? `Bring it back ${LOSES_THAT_PART}` : 'Bring it back'}
       cancelLabel="Keep it there"
       busyLabel="Bringing it back…"
       busy={busy}
-      pending={changes === null || working}
+      pending={(changes === null && !again) || working}
       focusCancel={review > 0}
       onConfirm={() => void confirm()}
       onCancel={onClose}
@@ -152,7 +159,7 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
 
       {partly && changes && <PartlyInGitFiles className={RHYTHM} changes={changes} />}
 
-      {changes && <IgnoredEntries className={RHYTHM} changes={changes} />}
+      {changes && <IgnoredEntries className={RHYTHM} changes={changes} unread={changes.ignoredUnread} />}
 
       {mainChanges && carried > 0 && (
         <p>
@@ -169,10 +176,10 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
         </p>
       )}
 
-      {unread && <WorktreeProblem className={RHYTHM}>{unread}</WorktreeProblem>}
+      {again && <WorktreeProblem className={RHYTHM}>{unread ?? 'HarnessDesk could not read all that goes with this worktree, so it stays where it is.'}</WorktreeProblem>}
       {changes === null && !unread && <p>Checking for uncommitted work…</p>}
 
-      {changes !== null && !dirty && (
+      {changes !== null && !dirty && !again && (
         <p>
           This conversation cannot move with its folder, so a new one opens in {folder} carrying
           what happened here.

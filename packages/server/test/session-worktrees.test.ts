@@ -166,6 +166,10 @@ async function openNeighbour({ host, worktrees, repo, runtime }: Awaited<ReturnT
   } }
 }
 
+/** Bring it back as the window does it: the question first. */
+const bringBack = async (host: Host, path: string) =>
+  host.call('worktree/bringHome', { path, expect: (await host.call('worktree/changes', { path })).stateId! })
+
 /** Moves a worktree out of its saved path, through Git or behind its back. */
 async function moveAside(repo: string, path: string, to: string, by: 'git' | 'hand') {
   if (by === 'git') git(repo, 'worktree', 'move', path, to)
@@ -525,7 +529,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       await change(tree.path, what)
       if (verb === 'Discard') assert.equal((await discard(host, pointer)).discarded, true)
       else if (verb === 'Archive') assert.equal((await host.call('session/archive', { ...pointer, archived: true }))?.warning, undefined)
-      else if (verb === 'Bring back') await host.call('worktree/bringHome', { path: tree.path })
+      else if (verb === 'Bring back') await bringBack(host, tree.path)
       else {
         saved(home, 'UPDATE sessions SET updated_at=1')
         const index = new SessionIndex(join(home, 'sessions.sqlite'))
@@ -603,7 +607,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       await host.call('session/archive', { ...pointer, archived: false })
       assert.notEqual(basename(dirname(await markOf(tree.path))), basename(tree.path))
       await host.call('workspace/open', { path: repo })
-      if (verb === 'Bring back') await host.call('worktree/bringHome', { path: tree.path })
+      if (verb === 'Bring back') await bringBack(host, tree.path)
       else {
         await writeFile(join(tree.path, '.env'), 'own value')
         await host.call('session/archive', { ...pointer, archived: true })
@@ -799,7 +803,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     const other = join(dirname(tree.path), 'elsewhere')
     git(repo, 'worktree', 'move', moved.path, other)
     await assert.rejects(host.call('worktree/bringHome', { path: other }), { message: NOT_OURS })
-    await host.call('worktree/bringHome', { path: unused.path })
+    await bringBack(host, unused.path)
     assert.deepEqual([await exists(other), await exists(unused.path)], [true, false])
   })
 
@@ -816,7 +820,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     await writeFile(join(repo, '.git', 'info', 'attributes'), 'tracked.txt filter=picky\n')
     for (const [key, value] of [['clean', 'cat'], ['smudge', 'test -f .git && cat'], ['required', 'true']] as const) git(repo, 'config', `filter.picky.${key}`, value)
     await host.call('workspace/open', { path: repo })
-    await assert.rejects(host.call('worktree/bringHome', { path: tree.path }), /so the worktree stays as it was/)
+    await assert.rejects(bringBack(host, tree.path), /so the worktree stays as it was/)
     assert.equal(await readFile(await markOf(tree.path), 'utf8'), names)
     await writeFile(join(tree.path, '.env'), 'own value')
     for (const one of [pointer, second]) await host.call('session/archive', { ...one, archived: true })

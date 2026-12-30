@@ -1443,9 +1443,9 @@ characters of Git's progress.
 - **The note of a lent branch stays until it is settled whose the branch is.** A Git that outlived
   the desk can still be switching the main checkout then, so the folder goes back without its
   branch. The note was thrown away with that, and nothing gave the branch back once the lock was
-  gone. It is now asked again at every start and whenever the conversation is opened. A worktree
-  somebody has switched meanwhile keeps what they chose, and a branch that moved or is checked out
-  elsewhere stays where it is.
+  gone. It is now asked again after every start, which does not wait for it, and whenever the
+  conversation is opened. A worktree somebody has switched meanwhile keeps what they chose, and a
+  branch that moved or is checked out elsewhere stays where it is.
 - **Its entry is locked while it is looked at**, because `git worktree prune`,
   which Git also runs itself, drops every entry whose folder is missing.
 - **No Git command finds the renamed folder itself.** Some versions of Git write
@@ -2589,7 +2589,11 @@ them, so a forced removal took them without a word. The two Remove questions sho
 them with the list Discard shows. The yes is sent as `force`. With nothing
 uncommitted it covers the commits alone, and a submodule still refuses. A worktree of
 the person's own is removed by Git, which got that `--force` as well and took the submodule
-with the commits only it had. It is now passed only for files the question counted.
+with the commits only it had. It is now passed only for files the question counted. Such a
+file must not let a submodule's commits go unsaid either: one made on the submodule's own
+branch shows in no status once it stands where the project has it. So each submodule's
+repository is read, also one no longer in the folder, and the question names what no branch it
+fetched has. One that cannot be read keeps the worktree: it is the only copy.
 A question names twenty of those commits, counts all of them and is held to all of them.
 Until 2026-12-29 the reading stopped at twenty as well, so with twenty newer ones there an
 older one went uncounted, also when it had come after the question.
@@ -2624,8 +2628,11 @@ switched it. Its press now also carries what the dialog said (`shownAt` in
 `worktree-contents.ts`): the branch, its commit, and what Git ignores there, by name.
 Names and not contents, because a file that was named goes whatever is in it by then, and a
 program still at work in the folder would make it ask for ever. In folders Git ignores whole,
-only settings, keys and databases count, except in `node_modules`. After the switch it is
-looked at once more, and something new keeps the worktree.
+only settings, keys and databases count, except in `node_modules`: every one of them, though
+the dialog names a few. It looks through 5,000 files, and says so when there are more or a
+folder cannot be read. After the switch it is
+looked at once more, and something new keeps the worktree. A press that carries none of
+this moves nothing, from an older window as well: the desk does not guess what was seen.
 
 **The rule:** a refusal says what a person can do about it, and a yes covers what
 it named and nothing that came later.
@@ -2664,7 +2671,8 @@ mount folder stays, looks deleted. And the record alone can hold work.
   not gone**, as after `git worktree move`. Neither Clear nor Restore does anything, and both say where.
 - **History looks at the same before it drops a record.** Prune asks nothing, so it keeps one that
   has something of its own and says what that is. Remove is about one record, so its question
-  names it, and that yes, held to what was named, is the only thing that takes it.
+  names it, and that yes, held to what was named, is the only thing that takes it. A staged
+  file is held by its content, mode and stage, because another one can stand under its name.
 - `git worktree prune` is never used: it drops the record of every folder that is
   out of reach at that moment. A folder whose parent cannot be read, a locked record and one
   whose mark names another conversation are left alone as before.

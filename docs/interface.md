@@ -1775,6 +1775,9 @@ Any other folder (`uploads/`), and a file of your own inside build output
 nothing is said to be built again. The same holds for **Remove worktree** and
 **Discard worktree**.
 It waits while a conversation in the worktree is still working, asked again right before the folder goes. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
+When what goes along cannot be read, the dialog says so and offers **Look again** in place
+of the move. When only some folders that git ignores could be looked through, it says that
+there may be settings, keys or databases it does not name.
 When the worktree is on another branch or commit than the dialog said, or git ignores
 something there that it did not name, nothing moves and the dialog asks again.
 If the incoming branch would overwrite a file Git does not track in the main checkout,
@@ -1823,7 +1826,9 @@ aside or commits of a submodule in that record alone. Prune keeps such a record 
 is in it; Remove names it and asks.
 
 A worktree of your own with submodules is not removed here unless it has uncommitted files
-you agree to discard, because nothing looks for commits that only a submodule has.
+you agree to discard. The question then also names the commits in its submodules that are on
+no branch they fetched, on whatever branch those were made, and asks again when one is added.
+When they cannot be looked for, the worktree stays and the reason is shown.
 
 The inventory includes paths inside submodules, including files saved in an
 uninitialized submodule directory. If the inventory changes

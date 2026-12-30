@@ -238,12 +238,13 @@ export const looseCommit = async (git: CheckoutReader, disk: Disk): Promise<Work
   return { id: shortCommit(commit), ...(on ? { on } : {}), ...(kind === 'tags' ? { tag: true as const } : {}) }
 }
 
-/** The commits of a repository of its own, such as a submodule's, that are on no branch it fetched. */
+/** The commits of a repository of its own, such as a submodule's, that are on no branch it fetched. Where only a part of a history was fetched, that ends in commits that were. */
 export const unpushedCommits = async (git: CheckoutReader, disk: Disk): Promise<string[]> => {
   const head = await loggedIn(join(git.gitDir, 'logs', 'HEAD'), 'a submodule of it', disk)
   const logs = await Promise.all((await ownRefs(join(git.gitDir, 'logs', 'refs'), disk)).map(log => textAt(log, disk)))
+  const fetched = (await textAt(join(git.gitDir, 'shallow'), disk)).split('\n').filter(isCommit).map(id => `^${id}`)
   const logged = new Set([...head, ...logs.flatMap(text => text.split('\n').flatMap(line => /^(\S+) (\S+) /.exec(line)?.slice(1) ?? [])).filter(isCommit)])
-  return (await git.run(['rev-list', '--ignore-missing', 'HEAD', '--branches', '--not', '--remotes', '--not', '--stdin'], [...logged].map(id => `${id}\n`).join(''))).split('\n').filter(Boolean)
+  return (await git.run(['rev-list', '--ignore-missing', 'HEAD', '--branches', '--not', '--remotes', '--not', '--stdin'], [...logged, ...fetched].map(id => `${id}\n`).join(''))).split('\n').filter(Boolean)
 }
 
 /**
@@ -259,6 +260,13 @@ export const stagedOnly = async (git: CheckoutReader, disk: Disk): Promise<strin
   if (seen && !seen.size) return []
   const now = await against('HEAD').catch((error: unknown) => { if (seen) return seen; throw error }) // Its branch may be gone.
   return [...now].filter(file => !seen || seen.has(file)).sort()
+}
+
+/** These as they are staged, each with its mode, object and stage: what a name alone does not say. */
+export const stagedAs = async (git: CheckoutReader, files: readonly string[]): Promise<string[]> => {
+  const wanted = new Set(files), found: string[] = []
+  if (wanted.size) await git.fields(['ls-files', '--stage', '-z'], record => { if (wanted.has(record.slice(record.indexOf('\t') + 1))) found.push(record) })
+  return found
 }
 
 /** Every commit a branch's own history names. `common` is the repository's own Git folder. */
@@ -291,3 +299,6 @@ export const branchHistories = async (git: CheckoutReader, common: string, branc
 }
 
 export const shortCommit = (id: string): string => id.slice(0, 10)
+/** The first of these commits, each with its first line. */
+export const saidCommits = async (git: CheckoutReader, ids: readonly string[]): Promise<{ readonly id: string; readonly says: string }[]> => ids.length
+  ? (await git.run(['log', '--no-walk=unsorted', '--format=%H %s', ...ids.slice(0, COMMITS_NAMED)])).split('\n').filter(Boolean).map(line => ({ id: shortCommit(line), says: line.slice(line.indexOf(' ') + 1).trim() })) : []

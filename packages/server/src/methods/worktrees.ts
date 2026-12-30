@@ -88,12 +88,12 @@ export const worktreeMethods = {
       assertWorktreeInPlace(params.path)
       const held = await inventory(params.path, { allChanges: true, allIgnored: true })
       const removalBlocked = await worktreeRemovalBlock(params.path, canonicalPath(params.path), ctx.state.directory)
-      const { commits, commitCount, commitsUnread, stateId } = held
-      return { ...await ctx.worktrees.changes(params.path, held, { toAsk: true }), ...(commits ? { commits } : {}), ...(commitCount === undefined ? {} : { commitCount }), ...(commitsUnread === undefined ? {} : { commitsUnread }), stateId, removalBlocked }
+      const { commits, commitCount, commitsUnread, submoduleCommits, stateId } = held
+      return { ...await ctx.worktrees.changes(params.path, held, { toAsk: true }), ...(commits ? { commits } : {}), ...(commitCount === undefined ? {} : { commitCount }), ...(commitsUnread === undefined ? {} : { commitsUnread }), ...(submoduleCommits ? { submoduleCommits } : {}), stateId, removalBlocked }
     }
     // Read first: what comes in between is then in the answer and not in the id, and the press asks again.
     const shown = await worktreeEntryOf(params.path).then(shownAt).catch(() => null)
-    return { ...await ctx.worktrees.changes(params.path, undefined, { toAsk: true }), ...(shown ? { branch: shown.branch, stateId: shown.id } : {}) }
+    return { ...await ctx.worktrees.changes(params.path, undefined, { toAsk: true }), ...(shown ? { branch: shown.branch, stateId: shown.id, ...(shown.whole ? {} : { ignoredUnread: true as const }) } : {}) }
   },
 
   'worktree/remove': async (ctx, params) => {
@@ -139,7 +139,7 @@ export const worktreeMethods = {
     }
     const target = canonicalPath(params.path)
     assertUnused(target)
-    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused, params)
+    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused, { ...params, expect: params.expect || null })
   },
 
   'worktree/mergeState': async (ctx, params) => {

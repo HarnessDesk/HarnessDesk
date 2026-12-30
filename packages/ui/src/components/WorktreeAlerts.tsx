@@ -82,9 +82,11 @@ export const named = (entries: readonly string[], count: number): string => {
  */
 export const IgnoredEntries = ({
   changes,
+  unread = false,
   className,
 }: {
   changes: WorktreeChanges
+  unread?: boolean | undefined
   className?: string
 }) => {
   if (changes.ignoredCount === 0) return null
@@ -105,6 +107,7 @@ export const IgnoredEntries = ({
             ? <>{named(gone, goneCount)} {one ? 'is' : 'are'} not in git, so nothing can put {one ? 'it' : 'them'} back — copy {one ? 'it' : 'them'} out first if you need {one ? 'it' : 'them'}.{' '}</>
             : <>{named(gone, goneCount)} {one ? 'is' : 'are'} not in git. HarnessDesk could not tell what in {one ? 'it' : 'them'} is only here — copy out first what you need.</>)}
           {rebuildableCount > 0 && <>{named(rebuildable, rebuildableCount)} can be built again, except for files you put there yourself.</>}
+          {unread && <> HarnessDesk could not look through all of these folders, so there may be settings, keys or databases that are not named here.</>}
         </AlertDescription>
       </AlertContent>
     </Alert>
@@ -112,11 +115,11 @@ export const IgnoredEntries = ({
 }
 
 /** Whether commits go with the worktree, or may: a yes to that is sent as `force`, which the host holds to what was shown. */
-export const losesCommits = (changes: Pick<WorktreeChanges, 'commits' | 'commitsUnread'> | null): boolean =>
-  (changes?.commits?.length ?? 0) > 0 || changes?.commitsUnread !== undefined
+export const losesCommits = (changes: Pick<WorktreeChanges, 'commits' | 'commitsUnread' | 'submoduleCommits'> | null): boolean =>
+  (changes?.commits?.length ?? 0) > 0 || changes?.commitsUnread !== undefined || changes?.submoduleCommits !== undefined
 
 /** The commits only the worktree's own history names, by what they say: the branch that stays does not have them. */
-export const LostCommits = ({ changes, className }: { changes: Pick<WorktreeChanges, 'commits' | 'commitCount' | 'commitsUnread'>; className?: string }) => {
+const OwnCommits = ({ changes, className }: LostCommitsProps) => {
   const { commits = [], commitsUnread } = changes, count = changes.commitCount ?? commits.length, one = count === 1
   if (!commits.length && commitsUnread === undefined) return null
   return commits.length
@@ -124,6 +127,18 @@ export const LostCommits = ({ changes, className }: { changes: Pick<WorktreeChan
       Put a branch on {one ? 'it' : 'them'} first to keep {one ? 'it' : 'them'}.
     </Listed>
     : <Listed className={className} title="There may be commits here that are on no branch" entries={[]}>They could not be looked for, because {commitsUnread}.</Listed>
+}
+
+interface LostCommitsProps { readonly changes: Pick<WorktreeChanges, 'commits' | 'commitCount' | 'commitsUnread' | 'submoduleCommits'>; readonly className?: string }
+/** Every commit that goes with the folder: those, and the ones in its submodules' repositories, which go as well. */
+export const LostCommits = ({ changes, className }: LostCommitsProps) => {
+  const { named = [], count = 0 } = changes.submoduleCommits ?? {}, one = count === 1
+  return <>
+    <OwnCommits className={className} changes={changes} />
+    {count > 0 && <Listed className={className} title={`This also deletes ${one ? '1 commit of a submodule that was' : `${count} commits of submodules that were`} not pushed`} entries={named} beyond={count - named.length}>
+      Push {one ? 'it' : 'them'} from the submodule first to keep {one ? 'it' : 'them'}.
+    </Listed>}
+  </>
 }
 
 /**
