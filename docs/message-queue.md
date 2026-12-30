@@ -48,6 +48,7 @@ real keystrokes and mouse clicks.
 | A message sent **straight out** is refused | Replies queued behind it are held with the agent's reason until you let them go. Replies that were already waiting before it still go, each at its usual time. |
 | A queued send begins but its confirmation is lost | A Lead follow-up leaves the queue. The conversation keeps its words and attachment names so you can check before sending it again. The chat waits for you, and any other queued messages stay held. Your own message goes back into the held queue. |
 | The agent goes down | Held, not dropped. A queue that was held before keeps its own reason |
+| The agent only wakes, in a conversation that rested | Nothing is held: a message whose time came goes once it is up, and so does one let go with **Continue** or **Send now**. If it cannot start, the queue is held with the reason |
 | You **deny** a request **with a reason** | Where the agent can steer, the reason joins the running turn at once. Otherwise it goes next, even if the refusal ended the turn. It goes past a hold while the other replies stay held. A Stop you press before delivery holds the reason too. |
 
 ### While it waits
@@ -63,7 +64,10 @@ real keystrokes and mouse clicks.
 | **Continue** under a stopped turn, with messages held | The held messages go, in order, as **Send now** does, and nothing is added. With none held it asks the agent for the rest of its answer |
 | **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. If delivery could not be confirmed, the reply stays held for review and cannot send at its scheduled time. |
 | The disk is full, or refuses for another reason, as a waiting message is to go | It does not go. It keeps its place and its time, and the queue is held with *HarnessDesk could not write to the disk.* **Send now** tries again |
+| The disk refuses as a waiting message is removed, discarded or edited | Nothing changes, and it says so: *HarnessDesk could not write to the disk. Nothing was removed.* (or *The message was not changed.*). Otherwise a crash would bring the old one back, and at its time it would go |
 | **Send now** or **Remove** comes just after the message was changed on another device | It is neither sent nor removed, and says so: *That message was changed meanwhile.* It waits as it now reads |
+| **Edit** comes just after **Send now** was pressed for the message | It goes as it stood when Send now was pressed. The edit is refused with *This message is being delivered and can no longer be updated.* |
+| **Remove** or **Discard** comes while a message is on its way into the running turn | It does not reach the agent, unless the agent already has it |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |

@@ -257,6 +257,7 @@ import {
   type LeadInbox, type LeadDeskSummary,
   type UsageReport,
   type QueuedMessage,
+  type SessionQueue,
 } from '@harnessdesk/protocol'
 
 import { packagedPath, type AgentDirectory } from './agent-registry.js'
@@ -1149,6 +1150,9 @@ type SeatPlace = {
 
 /** A waiting message that did not go because the disk would not let go of it (`#handOver`). */
 class UnwrittenReplyError extends Error {}
+
+/** A waiting message that was taken back while it was on its way into the running turn. */
+class WithdrawnReplyError extends Error {}
 
 /** One explicit Send now owns its row until it is tried or withdrawn. */
 type QueuedNow = { readonly id: string; ready: boolean }
@@ -5448,9 +5452,9 @@ export class Host {
    * them. One already with the agent may have arrived, so it is taken off before it is handed over (`#handOver`), and a
    * crash after that cannot send it again. Answers whether the disk now holds what this says.
    */
-  #saveReplies(record: SessionRecord): boolean {
+  #saveReplies(record: SessionRecord, as: SessionQueue = record.queue): boolean {
     if (this.#disposed) return false
-    const { byReplies: _, ...queue } = record.queue, saved = this.#savedReplies.get(record)
+    const { byReplies: _, ...queue } = as, saved = this.#savedReplies.get(record)
     const messages = queue.messages.flatMap((message): QueuedMessage[] =>
       !this.#keepsReply(record, message) || (message.state === 'sending' && this.#handedOver.has(message.id)) ? [] : [{ ...message, state: 'queued' }])
     const held = messages.flatMap(({ id }) => {
@@ -5489,6 +5493,20 @@ export class Host {
     if (!hasQueuedContent(message.input)) throw new Error(PICTURE_HELD)
     this.#handedOver.add(message.id)
     if (!this.#saveReplies(record) && this.#keepsReply(record, message)) throw new UnwrittenReplyError(UNWRITTEN_HELD)
+  }
+
+  /**
+   * Takes back one waiting message, or all of them. The disk goes first: a message it would still hold comes back after a
+   * crash, and one with a time goes by itself. Where it refuses, nothing is taken back and the person is told.
+   */
+  #takeBackQueued(record: SessionRecord, id?: string, begun?: () => void): void {
+    const messages = id === undefined ? [] : record.queue.messages.filter(one => one.id !== id)
+    if (!this.#saveReplies(record, { ...record.queue, messages })) {
+      throw Object.assign(new UnwrittenReplyError(`${UNWRITTEN_HELD} Nothing was removed.`), { wireCode: 'refused' })
+    }
+    begun?.()
+    if (id === undefined) this.registry.clearQueue(record)
+    else this.registry.cancelQueued(record, id)
   }
 
   /** Holds the whole queue, one with only messages for later too: the person sees why, and says when to try again. */
@@ -9952,11 +9970,20 @@ export class Host {
       queue: {
         push: (record) => this.#pushQueue(record),
         update: (record, id, input) => {
+          // Send now was pressed for the words as they stood: from then on it is on its way, also while the chat reopens or a turn stops for it.
+          if (this.#currentQueuedNow(record)?.id === id) throw new Error('This message is being delivered and can no longer be updated.')
+          const before = record.queue
           this.registry.updateQueued(record, id, input)
+          // An edit the disk does not have would be undone by a crash, and the old words could go by themselves.
+          if (this.#savedReplies.get(record) === '') {
+            record.queue = before
+            throw Object.assign(new UnwrittenReplyError(`${UNWRITTEN_HELD} The message was not changed.`), { wireCode: 'refused' })
+          }
           this.#pushQueue(record)
         },
+        takeBack: (record, id) => this.#takeBackQueued(record, id),
         drain: (record) => this.#drain(record),
-        ownResume: (record) => { this.#ownResumes.add(record) },
+        ownResume: (record) => this.#ownResume(record),
         nextId: () => this.#nextQueuedId(),
         retiredPersonSeat: (record) => this.#retiredPersonSeat(record),
         busy: (record) => this.#queueBusy(record),
@@ -14613,8 +14640,15 @@ export class Host {
    *   cannot make the agent's own, perhaps wider, permission the remembered one with nobody told.
    */
   readonly #unplacedPicks = new Map<string, UnplacedPicks>()
-  /** Queues the person asked to go on, until the message at the head is tried (`ownResume`). */
-  readonly #ownResumes = new WeakSet<SessionRecord>()
+  /** The message at the head of each queue the person asked to go on, until it is tried. */
+  readonly #ownResumes = new WeakMap<SessionRecord, string>()
+
+  /** The person's Resume is their word for the message that goes next, and for no other. Where nothing is due it is no word at all. */
+  #ownResume(record: SessionRecord): void {
+    const now = Date.now(), next = this.#priorityReply(record) ?? record.queue.messages.find(one => !one.held && isDueQueued(one, now))?.id
+    if (next === undefined) this.#ownResumes.delete(record)
+    else this.#ownResumes.set(record, next)
+  }
 
   /** A choice the person made of `chose` settles the part of a hold it answers, and nothing else of it. */
   #settleUnplaced(key: string, chose: ConfigOption): void {
@@ -15878,6 +15912,7 @@ export class Host {
     this.#queuedNow.delete(record)
     this.#reasonsNext.delete(record)
     this.#reasonsJoining.delete(recordKey(record))
+    this.#ownResumes.delete(record)
     // Held now, not at the turn's end: an agent may report a stopped turn as a clean one.
     if (record.queue.messages.length === 0) return
     this.registry.pauseQueue(record, STOPPED_TURN)
@@ -15966,9 +16001,9 @@ export class Host {
       how.admitted?.()
       if (this.#turnInFlight(record)) {
         if (how.steer && !this.registry.queuedAdmission(record, id)) {
-          await this.#steerQueued(record, id)
-          // The held replies follow. A stop of the whole queue still holds them.
-          record.queue = { ...record.queue, messages: record.queue.messages.map(one => one.held ? { ...one, held: null } : one) }
+          const stop = this.#queueStops.get(record)
+          // The held replies follow, unless this one was taken back. A Stop pressed since is the newer word, and holds them.
+          if (await this.#steerQueued(record, id) && this.#queueStops.get(record) === stop) record.queue = { ...record.queue, messages: record.queue.messages.map(one => one.held ? { ...one, held: null } : one) }
           this.#pushQueue(record)
           void this.#drain(record)
           return
@@ -15986,14 +16021,15 @@ export class Host {
     }
   }
 
-  async #steerQueued(record: SessionRecord, id: string, heldByStop?: () => boolean): Promise<void> {
+  /** Adds a waiting message to the running turn. False where it was taken back before the agent had it. */
+  async #steerQueued(record: SessionRecord, id: string, heldByStop?: () => boolean): Promise<boolean> {
     const stop = this.#queueStops.get(record)
     const held = (): boolean => this.#disposed || !!heldByStop?.() || this.#queueStops.get(record) !== stop
     if (heldByStop) this.registry.moveQueued(record, id, 0)
     // Marked as going before the await, so a drain the turn's end starts
     // meanwhile leaves it alone. A refused steer keeps its place and time.
     const sending = this.#markQueuedSending(record, id)
-    if (!sending) return
+    if (!sending) return false
     this.#pushQueue(record)
     let steered = false
     let dispatched = false
@@ -16003,6 +16039,7 @@ export class Host {
       const at = { runtime: record.runtime, sessionId: record.session.id }
       await this.#dispatch(at, live => {
         const steer = async () => {
+          if (!record.queue.messages.some(message => message.id === id)) throw new WithdrawnReplyError()
           if (held()) throw new Error(STOPPED_TURN)
           this.registry.queuedHold(record, id)?.(true)
           this.#handOver(record, sending)
@@ -16012,13 +16049,15 @@ export class Host {
         }
         return sending.person ? this.#flows.withPersonSteer(at.runtime, at.sessionId, sending.input, steer) : steer()
       })
+      return true
     } catch (error) {
       if (steered) throw error
-      this.#restoreWaitingReply(record, id)
+      if (error instanceof WithdrawnReplyError) return false
       if (dispatched && !steerRejection(error)) {
         this.#holdUnconfirmedReply(record, id, error)
         throw error
       }
+      this.#restoreWaitingReply(record, id)
       if (error instanceof UnwrittenReplyError) {
         this.#holdUnwritten(record)
         this.#pushQueue(record)
@@ -16028,19 +16067,19 @@ export class Host {
         // The reason still belongs to the request, even when its turn ended before it could take the steer.
         this.#reasonGoesNext(record, id)
         await this.#drain(record)
-        return
+        return true
       }
       this.#pushQueue(record)
       void this.#drain(record)
       throw error
     } finally {
-      this.#handedOver.delete(id)
       // If recording the person's words failed after delivery, they still went to the agent.
       if (steered) {
         this.registry.cancelQueued(record, id)
+        this.#handedOver.delete(id)
         this.#pushQueue(record)
         void this.#drain(record)
-      }
+      } else this.#handedOver.delete(id)
     }
   }
 
@@ -16068,13 +16107,14 @@ export class Host {
 
   #holdUnconfirmedReply(record: SessionRecord, id: string, error: unknown): void {
     // A possibly delivered timed reply must require review too. Only a definite refusal preserves its schedule.
-    record.queue = { ...record.queue, messages: record.queue.messages.map(message => {
-      if (message.id !== id || message.sendAt === undefined) return message
-      const { sendAt: _time, ...untimed } = message
-      return revisedQueued(untimed)
-    }) }
+    // In one step: each change is written, and a crash between two would find it waiting for its time again.
+    const messages = record.queue.messages.map((message): QueuedMessage => {
+      if (message.id !== id) return message
+      const { sendAt, ...untimed } = message
+      return { ...(sendAt === undefined ? untimed : revisedQueued(untimed)), state: 'queued' }
+    })
     this.#queuedNow.delete(record)
-    this.registry.pauseQueue(record, `${QUEUED_SEND_UNCONFIRMED_MESSAGE} ${describeError(error)}`, { afterUnconfirmedSend: true })
+    record.queue = { messages, status: 'paused', reason: `${QUEUED_SEND_UNCONFIRMED_MESSAGE} ${describeError(error)}`, unconfirmedSend: true }
     this.#pushQueue(record)
     this.#queuedDeliveryNotice(record)
   }
@@ -16169,7 +16209,9 @@ export class Host {
           const goes = (): string | undefined => {
             // Refused here for its permission, the message is still on the disk: only what goes is taken off.
             // The person's Resume counts for the message at the head as their Send now does, once; a resume by anything else leaves no mark.
-            const handoff = this.#beginSegmentSend(record, current, scope, true, this.#ownResumes.delete(record) || explicit)
+            const resumed = this.#ownResumes.get(record) === sending.id
+            this.#ownResumes.delete(record)
+            const handoff = this.#beginSegmentSend(record, current, scope, true, resumed || explicit)
             this.#handOver(record, sending)
             taken = true
             return handoff
@@ -16241,11 +16283,11 @@ export class Host {
           this.#pushQueue(record)
           return
         }
-        this.#restoreWaitingReply(record, sending.id)
         if (sendStarted && !agentRefused(error)) {
           this.#holdUnconfirmedReply(record, sending.id, error)
           return
         }
+        this.#restoreWaitingReply(record, sending.id)
         if (explicit) explicitRefusal = describeError(error)
         if (error instanceof UnwrittenReplyError) this.#holdUnwritten(record)
         // A hold stops the queue however the message was sent: what is due behind it must not go on by itself.
@@ -21189,7 +21231,7 @@ export class Host {
           else this.registry.releaseHolds(record)
           this.registry.resumeQueue(record, () => true)
           this.#pushQueue(record)
-          this.#ownResumes.add(record)
+          this.#ownResume(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
           if (!this.#queueBusy(record)) void this.#drain(record)
           return
@@ -21242,8 +21284,7 @@ export class Host {
           return
         }
         if (params.reply === undefined) {
-          effectStarted?.()
-          this.registry.clearQueue(record)
+          this.#takeBackQueued(record, undefined, effectStarted)
         } else {
           const reply = record.queue.messages.find(message => message.id === params.reply)
           // Gone already: it was sent or taken back, either way there is nothing to take back now.
@@ -21251,8 +21292,7 @@ export class Host {
           if (seat && !reply.person) throw new Error('You can only take back your own replies to this Team seat.')
           if (reply.state === 'sending') throw new Error('That reply is already on its way to the agent.')
           this.registry.assertQueuedRevision(record, reply.id, params.rev, 'removed')
-          effectStarted?.()
-          this.registry.cancelQueued(record, reply.id)
+          this.#takeBackQueued(record, reply.id, effectStarted)
         }
         this.#pushQueue(record)
       },

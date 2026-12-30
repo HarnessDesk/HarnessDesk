@@ -191,6 +191,28 @@ test('Stop in the archive holds a message set for later that had been let go wit
   assert.deepEqual(await host.call('session/archivedRunning', {}), [])
 })
 
+test('Stop in the archive holds a message set for later also when one was on its way into the turn', async t => {
+  const { host, runtime, open } = await fixture(t)
+  const { chat } = await open('On its way', PACKAGES), session = runtime.sessions.get(chat.sessionId)!
+  await host.call('turn/send', { ...chat, input: text('Clean up') })
+  const { queuedId } = await host.call('turn/queue', { ...chat, input: text('Then lint') })
+  await host.call('turn/queue', { ...chat, input: text('Run the tests again'), sendAt: Date.now() + 60_000 })
+  let arrived = () => {}
+  const steer = session.steer.bind(session)
+  const reached = new Promise<void>(resolve => {
+    session.steer = async (...args) => { await steer(...args); await new Promise<void>(done => { arrived = done; resolve() }) }
+  })
+  const sending = host.call('turn/queue/now', { ...chat, id: queuedId! })
+  await reached
+  await host.call('session/archive', { ...chat, archived: true })
+  await host.call('session/archive', { ...chat, archived: true, stop: true })
+  // The agent had taken it, and says so only now.
+  arrived()
+  await sending
+  const left = host.registry.get(chat.runtime, chat.sessionId)!.queue.messages
+  assert.deepEqual(left.map(message => message.held), ['It was stopped in the archive.'])
+})
+
 test('a task beside a message set for later is work', async t => {
   const { host, runtime, open } = await fixture(t)
   const { chat } = await open('Both', PACKAGES)

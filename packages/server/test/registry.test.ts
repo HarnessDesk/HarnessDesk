@@ -370,6 +370,19 @@ test('folding an item event advances the body revision with the actual content',
   assert.equal(record.session.turns[0]?.items.at(-1)?.id, itemId('late'))
 })
 
+test('a message that is taken out of the queue is never heard of there without the check it waits for', () => {
+  const registry = new SessionRegistry(), record = registry.upsert(session([]), null), open: string[] = []
+  for (const take of [() => registry.cancelQueued(record, 'q-1'), () => registry.clearQueue(record)]) {
+    registry.onQueueChanged(() => {})
+    registry.enqueue(record, 'q-1', [{ type: 'text', text: 'from a phone' }])
+    registry.holdQueued(record, () => {}, 'q-1')
+    registry.onQueueChanged(() => { if (record.queue.messages.some(one => !registry.queuedHold(record, one.id))) open.push('unchecked') })
+    take()
+    assert.deepEqual([record.queue.messages, registry.queuedHold(record, 'q-1')], [[], undefined])
+  }
+  assert.deepEqual(open, [])
+})
+
 test('coordinated open detach invalidates even when there is no session record', async () => {
   const registry = new SessionRegistry(), owner = {}
   let rejectLate!: (error: Error) => void

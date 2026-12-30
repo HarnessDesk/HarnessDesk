@@ -745,8 +745,10 @@ export interface HostContext {
     ownResume(record: SessionRecord): void
     nextId(): string
     retiredPersonSeat(record: SessionRecord): string | null
-    /** Replaces one queued message in place, refusing stale or currently delivering ids. */
+    /** Replaces one queued message in place, refusing stale or currently delivering ids, and a change the disk does not take. */
     update(record: SessionRecord, id: string, input: readonly UserContent[]): void
+    /** Takes back one waiting message, or all of them. Refused, with nothing taken back, where the disk does not take it. */
+    takeBack(record: SessionRecord, id?: string): void
     /**
      * Whether the conversation can take a message right now: a turn is running,
      * or a direct send is still on its way to the agent. The second half is

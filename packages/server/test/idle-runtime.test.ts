@@ -31,6 +31,8 @@ class IdleRuntime extends FakeRuntime {
     this.starts += 1
     const barrier = this.startBarrier
     if (barrier) await barrier
+    // As every real agent does, on each start.
+    this.setHealth({ state: 'starting' })
     if (this.nextFailure) {
       const reason = this.nextFailure
       this.nextFailure = null

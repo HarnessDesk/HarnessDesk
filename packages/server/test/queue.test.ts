@@ -867,6 +867,47 @@ test('stopping a task holds a waiting message that “Send now” was adding to 
   assert.equal((await client.call('brief/stop', { run }) as { nothingStopped?: true }).nothingStopped, true, 'its turn is over, so a second stop has nothing to end')
 })
 
+for (const how of ['turn/queue/cancel', 'turn/queue/clear'] as const) test(`a message taken back on its way into the turn never reaches the agent (${how})`, async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const [second] = await queueTwo(client, session.id)
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const record = harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!
+  // The folder is looked at before it goes; taken back in that moment.
+  const sending = harness.host.call('turn/queue/now', { ...at, id: second! } as never)
+  assert.equal(record.queue.messages[0]?.state, 'sending', 'it is on its way')
+  await harness.host.call(how, { ...at, ...(how === 'turn/queue/cancel' ? { id: second! } : {}) } as never)
+  await sending
+  assert.equal(live.steers.length, 0)
+  assert.deepEqual(record.queue.messages.map(text), how === 'turn/queue/cancel' ? ['third'] : [])
+})
+
+test('a message Send now was pressed for goes as it stood: no edit reaches it while the turn stops', async (t) => {
+  const harness = await start({}, undefined, new FakeRuntime({ capabilities: { steer: false } }))
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const [second, third] = await queueTwo(client, session.id)
+  const interrupt = live.interrupt.bind(live)
+  let go = (): void => {}
+  const asked = new Promise<void>(resolve => {
+    live.interrupt = async () => { await new Promise<void>(done => { go = done; resolve() }); await interrupt() }
+  })
+  const sending = client.call('turn/queue/now', { ...at, id: second! })
+  await asked
+  await assert.rejects(client.call('turn/queue/update', { ...at, id: second!, input: [{ type: 'text', text: 'something else' }] }), /being delivered and can no longer be updated/)
+  await client.call('turn/queue/update', { ...at, id: third!, input: [{ type: 'text', text: 'third, changed' }] })
+  go()
+  await sending
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'second'])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['third, changed'])
+})
+
 test('a second Send now cannot replace one waiting for the turn to end', async (t) => {
   const harness = await start({}, undefined, new FakeRuntime({ capabilities: { steer: false } }))
   t.after(() => stop(harness))

@@ -200,6 +200,26 @@ test('a crash as a message set for later goes out never sends it a second time',
   assert.deepEqual(opened.map(next => next.host.sendLaterAt), [null, null, null, null, null])
 })
 
+for (const way of ['as a turn', 'into the turn'] as const) test(`a message that may have arrived is never on the disk again with its time (${way})`, async t => {
+  const first = await desk(t), sendAt = Date.now() + HOUR
+  if (way === 'into the turn') { first.does.work = true; await first.say('something long') }
+  const id = await first.later('only once', sendAt), live = first.live(), written: (string | number | undefined)[][] = []
+  const lost = async (): Promise<never> => {
+    const save = SessionIndex.prototype.saveReplies
+    t.mock.method(SessionIndex.prototype, 'saveReplies', function (this: SessionIndex, ...args: Parameters<typeof save>) {
+      for (const one of args[2].messages) if (one.id === id) written.push([args[2].status, one.sendAt])
+      return save.apply(this, args)
+    })
+    throw new Error('The connection to the agent was lost.')
+  }
+  if (way === 'as a turn') live.send = lost
+  else live.steer = lost
+  await first.now(id).catch(() => {})
+  assert.equal(first.queue()?.unconfirmedSend, true)
+  assert.ok(written.length > 0, 'it is kept for the person to look at')
+  assert.deepEqual(written.filter(([status, time]) => status !== 'paused' || time !== undefined), [])
+})
+
 test('a crash after a message was picked up, and before the agent had it, keeps the message, held as its time has passed', async t => {
   const first = await desk(t)
   let home: string | undefined
@@ -218,12 +238,27 @@ const UNWRITTEN = 'HarnessDesk could not write to the disk.'
 
 test('what could not be written at once is written as the desk quits', async t => {
   const first = await desk(t)
-  const sendAt = Date.now() + HOUR, taken = await first.later('taken back', sendAt), disk = refuseReplies(first.stateDir)
-  await first.host.call('turn/queue/cancel', { ...first.address, id: taken })
+  const sendAt = Date.now() + HOUR, before = await first.later('set before', sendAt), disk = refuseReplies(first.stateDir)
   await first.later('for later', sendAt)
   disk.let()
-  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), ['taken back'], 'neither change is on the disk yet')
-  assert.deepEqual((await again(t, first)).waits(), ['for later'])
+  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), ['set before'], 'it is not on the disk yet')
+  assert.ok(before)
+  assert.deepEqual((await again(t, first)).waits(), ['set before', 'for later'])
+})
+
+test('what the disk would still hold is not taken back or changed: it is refused, and says so', async t => {
+  const first = await desk(t), sendAt = Date.now() + HOUR
+  const id = await first.later('set before', sendAt), disk = refuseReplies(first.stateDir), before = first.queue()
+  const refused = (done: string) => (error: Error & { wireCode?: string }) => error.message === `${UNWRITTEN} ${done}` && error.wireCode === 'refused'
+  await assert.rejects(async () => first.host.call('turn/queue/cancel', { ...first.address, id }), refused('Nothing was removed.'))
+  await assert.rejects(async () => first.host.call('turn/queue/clear', first.address), refused('Nothing was removed.'))
+  await assert.rejects(async () => first.host.call('turn/queue/update', { ...first.address, id, input: [{ type: 'text', text: 'changed' }] }), refused('The message was not changed.'))
+  assert.deepEqual(first.queue(), before, 'the window shows what a restart would bring')
+  disk.let()
+  await first.host.call('turn/queue/update', { ...first.address, id, input: [{ type: 'text', text: 'changed' }] })
+  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), ['changed'])
+  await first.host.call('turn/queue/cancel', { ...first.address, id })
+  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), [])
 })
 
 for (const how of REFUSALS) for (const beside of [false, true]) test(`a message the disk would still hold does not go: it is held, and goes once when the person asks again (${how} fails${beside ? ', another waits' : ''})`, async t => {
