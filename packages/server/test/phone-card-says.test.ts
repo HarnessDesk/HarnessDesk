@@ -259,3 +259,45 @@ test('what a tool is given under a secret’s name is not shown', () => {
   assert.doesNotMatch(tool('Pwd', 'kite-blue').turn.command, /kite/)
   for (const given of [{ labels: ['token', 'password'] }, { maxTokens: 4096 }, { pin: true }, [{ name: 'Fix the token page', id: 4 }], [{ name: 'colour', value: 'blue' }]]) onCard(tool('Data', JSON.stringify(given)), JSON.stringify(given))
 })
+
+test('a value of more than one line is read on one, exactly', () => {
+  const tool = (value: string, over: object = {}, cwd: string | null = CWD) => card({ type: 'permission', summary: 'Save an issue', facts: [{ label: 'Body', value }], options: [allow, deny], ...over }, cwd)
+  for (const [value, shown] of [
+    ['First line\nSecond line', String.raw`"First line\nSecond line"`], ['First\r\n\tSecond', String.raw`"First\r\n\tSecond"`], ['a.ts"\nNetwork: none', String.raw`"a.ts\"\nNetwork: none"`],
+    ['"First" line', String.raw`"\"First\" line"`], [String.raw`First\nline`, String.raw`"First\\nline"`], ['The "first" line', 'The "first" line'],
+    [`See ${HOME}/notes.md\n${CWD}/src/a.ts`, String.raw`"See ~/notes.md\n./src/a.ts"`],
+    // An object is JSON already, and a path of Windows is one line.
+    [String.raw`{"body":"First\nSecond"}`, String.raw`{"body":"First\nSecond"}`], [String.raw`C:\work\new.txt`, String.raw`C:\work\new.txt`],
+    ['## Steps\n\n1. Open the cart\n2. Press **Pay**\n\n```ts\nconst n = 1\n```\nSee https://example.com/issues/12.', String.raw`"## Steps\n\n1. Open the cart\n2. Press **Pay**\n\n${'```'}ts\nconst n = 1\n${'```'}\nSee https://example.com/issues/12."`],
+  ] as const) {
+    onCard(tool(value), value)
+    assert.deepEqual(said(tool(value)), ['Save an issue', `Body: ${shown}`])
+  }
+  // What else nobody sees in it is shown by its number, and a long one is cut.
+  for (const value of ['First\rSecond', 'First\u200b\nSecond', 'First\u2028Second\nThird']) {
+    atDesk(tool(value), JSON.stringify(value))
+    assert.match(tool(value).turn.command, /\u2039U\+/)
+  }
+  const long = 'word word\n'.repeat(80), cut = tool(`${long.slice(0, 500)}…`, { facts: [{ label: 'Body', value: `${long.slice(0, 500)}…`, full: long }] })
+  atDesk(cut, 'a long one')
+  assert.match(cut.turn.command, /\nBody: "word word\\nword word\\n.*…\n\(cut short: review it on the desk\)$/)
+  assert.equal(cut.turn.command.split('\n').length, 3)
+  // A sentence of two lines is still two sentences, and beside a change a value reads as it does here.
+  atDesk(tool('First', { summary: 'Save an issue\nBody: Second' }), 'a sentence')
+  const beside = card({ type: 'permission', summary: 'Edit src/a.ts', cwd: CWD, changes: [edit(`${CWD}/src/a.ts`)], facts: [{ label: 'File', value: `${CWD}/src/a.ts` }, { label: 'Note', value: 'First\nSecond' }], options: [allow, deny] })
+  onCard(beside, 'beside a change')
+  assert.deepEqual(said(beside), ['Edit src/a.ts', 'edit src/a.ts', String.raw`Note: "First\nSecond"`])
+})
+
+test('a secret on any line of a value is not shown', () => {
+  const key = `ghp_${'aB3dE5fG7h'.repeat(4).slice(0, 36)}`
+  for (const value of [
+    `First\n${key}`, `First...\n${key}`, `First\t${key}`, JSON.stringify({ body: `First\n${key}` }), String.raw`First\n${key}`, `First\u200b\n${key}`,
+    'A=1\nDB_PASSWORD=kite-blue', 'name: x\npassword: kite-blue', 'name: x\npassword:\n  kite-blue', JSON.stringify({ a: 1, password: 'kite-blue' }, null, 2), JSON.stringify({ a: 1, password : 'kite-blue' }, null, 2).replace('":', '" :'),
+    JSON.stringify({ body: 'A=1\nDB_PASSWORD=kite-blue' }), 'First\nsk-abcdefghijklmnop', 'Authorization: Bearer\n kite-blue-kite-blue',
+  ]) for (const facts of [[{ label: 'Body', value }], [{ label: 'Body', value: `${value.slice(0, 500)}…`, full: `${value}\n${'word '.repeat(120)}` }]]) {
+    const one = card({ type: 'permission', summary: 'Save an issue', facts, options: [allow, deny] })
+    atDesk(one, JSON.stringify(facts))
+    assert.doesNotMatch(one.turn.command, /kite|ghp_|aB3d|sk-/, JSON.stringify(facts))
+  }
+})
