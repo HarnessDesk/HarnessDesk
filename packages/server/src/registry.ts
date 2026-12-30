@@ -553,7 +553,8 @@ export class SessionRegistry {
         if (next) heldCacheClosed = false
         const retired = changed && previous !== null
         const hadTasks = heldTasks.length > 0
-        const cut = retired ? cutTasksOf(heldTasks) : []
+        // Only what was lost with its agent. A conversation closed here ends its own work, and keeps none of it on the list.
+        const cut = retired && heldDetached ? cutTasksOf(heldTasks) : []
         if (cut.length > 0) record.cutTasks = withCutTasks(record, cut)
         if (retired) heldTasks = record.cutTasks ?? []
         bodyRevision++

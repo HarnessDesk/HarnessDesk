@@ -14033,7 +14033,7 @@ Effort, the auto-compact window and the output style belong to the Claude Code p
 
 When an agent died, or the app quit, a dev server or a test run went from the list as if it had never been there, and a sub-agent's row said “Ended” or, after a quit, “Working” for good.
 
-- **On the list as stopped.** What an agent's process still ran when it was lost stays on the conversation's list, stopped, until **Clear**. The next process knows nothing of it, so the host lays it beside that process's own list (`withCutTasks`).
+- **On the list as stopped.** What an agent's process still ran when it was lost stays on the conversation's list, stopped, until **Clear**. The next process knows nothing of it, so the host lays it beside that process's own list (`withCutTasks`). A conversation closed on the desk ends its own work and keeps none of it there.
 - **One line in the chat.** The list is not kept across a quit, so the chat says it: “Run the tests” stopped when HarnessDesk quit, or when its agent stopped. Written before any agent is told of the quit, with the turns it cuts.
 - **A sub-agent reads “Stopped”.** “Ended” stays for one whose conversation was only let go, where nobody can say how it ended.
 - **Claude Code can die alone.** Its process is a child of the bridge, which lives on. A death between turns has no turn to fail, so the bridge ends the tasks and sub-agents of that process when its stream closes. Until then they would have kept the agent busy for ever.

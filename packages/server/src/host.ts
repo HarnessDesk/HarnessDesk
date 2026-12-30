@@ -1732,7 +1732,7 @@ export class Host {
         this.#push({ method: 'event', params: { runtime: record.runtime, event: { type: 'session/tasks', sessionId: record.session.id, tasks: record.tasks } } })
       }
       // Lost with the agent, not closed here. Said once its turns have ended, so that the line is the last one there.
-      if (cut.length > 0 && record.detached) queueMicrotask(() => {
+      if (cut.length > 0) queueMicrotask(() => {
         if (!this.#disposed) this.#say(record.runtime, record.session.id, cutWorkText(cut.map(task => task.label), `${this.#runtimes.get(record.runtime)?.info.presentation.name ?? 'the agent'} stopped`))
       })
     })
