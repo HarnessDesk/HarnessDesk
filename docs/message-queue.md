@@ -65,6 +65,8 @@ real keystrokes and mouse clicks.
 | **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. If delivery could not be confirmed, the reply stays held for review and cannot send at its scheduled time. |
 | The disk is full, or refuses for another reason, as a waiting message is to go | It does not go. It keeps its place and its time, and the queue is held with *HarnessDesk could not write to the disk.* **Send now** tries again |
 | **Send now** or **Remove** comes just after the message was changed on another device | It is neither sent nor removed, and says so: *That message was changed meanwhile.* It waits as it now reads |
+| **Edit** comes just after **Send now** was pressed for the message | It goes as it stood when Send now was pressed. The edit is refused with *This message is being delivered and can no longer be updated.* |
+| **Remove** or **Discard** comes while a message is on its way into the running turn | It does not reach the agent, unless the agent already has it |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |

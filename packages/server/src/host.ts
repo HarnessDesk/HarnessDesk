@@ -1150,6 +1150,9 @@ type SeatPlace = {
 /** A waiting message that did not go because the disk would not let go of it (`#handOver`). */
 class UnwrittenReplyError extends Error {}
 
+/** A waiting message that was taken back while it was on its way into the running turn. */
+class WithdrawnReplyError extends Error {}
+
 /** One explicit Send now owns its row until it is tried or withdrawn. */
 type QueuedNow = { readonly id: string; ready: boolean }
 
@@ -9937,6 +9940,9 @@ export class Host {
       queue: {
         push: (record) => this.#pushQueue(record),
         update: (record, id, input) => {
+          // Send now was pressed for the words as they stood: from then on it is on its way, also while the chat reopens or a turn stops for it.
+          if (this.#currentQueuedNow(record)?.id === id) throw new Error('This message is being delivered and can no longer be updated.')
+          const before = record.queue
           this.registry.updateQueued(record, id, input)
           this.#pushQueue(record)
         },
@@ -15935,9 +15941,9 @@ export class Host {
       how.admitted?.()
       if (this.#turnInFlight(record)) {
         if (how.steer && !this.registry.queuedAdmission(record, id)) {
-          await this.#steerQueued(record, id)
-          // The held replies follow. A stop of the whole queue still holds them.
-          record.queue = { ...record.queue, messages: record.queue.messages.map(one => one.held ? { ...one, held: null } : one) }
+          const stop = this.#queueStops.get(record)
+          // The held replies follow, unless this one was taken back. A Stop pressed since is the newer word, and holds them.
+          if (await this.#steerQueued(record, id) && this.#queueStops.get(record) === stop) record.queue = { ...record.queue, messages: record.queue.messages.map(one => one.held ? { ...one, held: null } : one) }
           this.#pushQueue(record)
           void this.#drain(record)
           return
@@ -15955,14 +15961,15 @@ export class Host {
     }
   }
 
-  async #steerQueued(record: SessionRecord, id: string, heldByStop?: () => boolean): Promise<void> {
+  /** Adds a waiting message to the running turn. False where it was taken back before the agent had it. */
+  async #steerQueued(record: SessionRecord, id: string, heldByStop?: () => boolean): Promise<boolean> {
     const stop = this.#queueStops.get(record)
     const held = (): boolean => this.#disposed || !!heldByStop?.() || this.#queueStops.get(record) !== stop
     if (heldByStop) this.registry.moveQueued(record, id, 0)
     // Marked as going before the await, so a drain the turn's end starts
     // meanwhile leaves it alone. A refused steer keeps its place and time.
     const sending = this.#markQueuedSending(record, id)
-    if (!sending) return
+    if (!sending) return false
     this.#pushQueue(record)
     let steered = false
     let dispatched = false
@@ -15972,6 +15979,7 @@ export class Host {
       const at = { runtime: record.runtime, sessionId: record.session.id }
       await this.#dispatch(at, live => {
         const steer = async () => {
+          if (!record.queue.messages.some(message => message.id === id)) throw new WithdrawnReplyError()
           if (held()) throw new Error(STOPPED_TURN)
           this.registry.queuedHold(record, id)?.(true)
           this.#handOver(record, sending)
@@ -15981,8 +15989,10 @@ export class Host {
         }
         return sending.person ? this.#flows.withPersonSteer(at.runtime, at.sessionId, sending.input, steer) : steer()
       })
+      return true
     } catch (error) {
       if (steered) throw error
+      if (error instanceof WithdrawnReplyError) return false
       if (dispatched && !steerRejection(error)) {
         this.#holdUnconfirmedReply(record, id, error)
         throw error
@@ -15997,7 +16007,7 @@ export class Host {
         // The reason still belongs to the request, even when its turn ended before it could take the steer.
         this.#reasonGoesNext(record, id)
         await this.#drain(record)
-        return
+        return true
       }
       this.#pushQueue(record)
       void this.#drain(record)
