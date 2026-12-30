@@ -111,7 +111,7 @@ export class WorktreePartlyInGitError extends Error {
 /** Asked again and not refused: nothing moved, and the question is read anew. */
 class NotAsShownError extends Error {
   readonly wireCode = 'worktreeChanged'
-  constructor() { super('The worktree changed, so nothing moved. Review it again before bringing it back.') }
+  constructor(message = 'The worktree changed, so nothing moved. Review it again before bringing it back.') { super(message) }
 }
 
 /**
@@ -472,7 +472,7 @@ export class Worktrees {
     return remove(path, { ...options, manual: true, stateDir: this.stateDir }).then(({ branch }) => ({ branch }))
   }
 
-  bringHome(path: string, names: readonly string[] = [], assertUnused?: (target: string) => void, { partlyInGit, expect }: Pick<HostParams<'worktree/bringHome'>, 'partlyInGit' | 'expect'> = {}): Promise<HostResult<'worktree/bringHome'>> {
+  bringHome(path: string, names: readonly string[] = [], assertUnused?: (target: string) => void, { partlyInGit, expect }: Pick<BringHomeOptions, 'partlyInGit' | 'expect'> = {}): Promise<HostResult<'worktree/bringHome'>> {
     return bringHome(path, { stateDir: this.stateDir, names, ...(assertUnused ? { assertUnused } : {}), ...(partlyInGit === undefined ? {} : { partlyInGit }), ...(expect === undefined ? {} : { expect }) })
   }
 
@@ -1427,8 +1427,8 @@ interface BringHomeOptions {
   readonly names?: readonly string[]
   /** The `id` of the files Git has only in part that the person said may go. */
   readonly partlyInGit?: string
-  /** The `id` of what the person was shown (`shownAt`): its branch, its commit, and what Git ignores there. */
-  readonly expect?: string
+  /** The `id` of what the person was shown (`shownAt`): its branch, its commit, and what Git ignores there. Null when nobody was, which moves nothing. */
+  readonly expect?: string | null
   /** Throws while a conversation works in the folder: asked when its turn in the queue comes, and again with nothing between it and the removal. */
   readonly assertUnused?: (target: string) => void
 }
@@ -1516,6 +1516,7 @@ const bringHomeInCheckout = async (
   }
   let ignored: readonly string[] = []
   const assertAsShown = async (at: Checkout): Promise<void> => {
+    if (options.expect === null) throw new NotAsShownError('Look again before you bring it back.')
     const now = await shownAt(at)
     if (options.expect !== undefined && options.expect !== now.id) throw new NotAsShownError()
     ignored = now.ignored

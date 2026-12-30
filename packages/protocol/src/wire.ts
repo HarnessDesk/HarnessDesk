@@ -3140,7 +3140,8 @@ export interface HostMethods {
    * and not while a conversation in it is working. Send the `stateId` of
    * `worktree/changes` (without `forRemoval`) as `expect`: it stands for the
    * `branch` in that answer, its commit and what git ignores there by name,
-   * and any other calls for a fresh review. Refused — with the same list `worktree/remove` refuses on — while
+   * and any other, or none, calls for a fresh review. An answer without one
+   * says that this could not be read. Refused — with the same list `worktree/remove` refuses on — while
    * anything there is uncommitted, or a file is only partly in Git and
    * `partlyInGit` is not the `id` that `worktree/changes` gave for it, and refused in git's own words when the
    * main tree will not take the switch; the worktree is then as it was, with

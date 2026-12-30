@@ -139,7 +139,7 @@ export const worktreeMethods = {
     }
     const target = canonicalPath(params.path)
     assertUnused(target)
-    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused, params)
+    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused, { ...params, expect: params.expect || null })
   },
 
   'worktree/mergeState': async (ctx, params) => {

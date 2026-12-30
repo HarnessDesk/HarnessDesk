@@ -2623,7 +2623,8 @@ switched it. Its press now also carries what the dialog said (`shownAt` in
 Names and not contents, because a file that was named goes whatever is in it by then, and a
 program still at work in the folder would make it ask for ever. In folders Git ignores whole,
 only settings, keys and databases count, except in `node_modules`. After the switch it is
-looked at once more, and something new keeps the worktree.
+looked at once more, and something new keeps the worktree. A press that carries none of
+this moves nothing, from an older window as well: the desk does not guess what was seen.
 
 **The rule:** a refusal says what a person can do about it, and a yes covers what
 it named and nothing that came later.

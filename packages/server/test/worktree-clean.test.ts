@@ -102,7 +102,7 @@ for (const way of ['Remove', 'History', 'Bring back'] as const) test(`${way}: a 
   // Another one has come since, and then the same one with other results.
   commit({ 'more.ipynb': 'code too\nOUTPUT: a second run\n' })
   if (way === 'Bring back') await assert.rejects(go(held.stateId, held.partlyInGit!.id), /changed, so nothing moved/)
-  await assert.rejects(go(way === 'Bring back' ? undefined : held.stateId, held.partlyInGit!.id), NOT_ALL('more.ipynb', 'run.ipynb'))
+  await assert.rejects(go(way === 'Bring back' ? (await look() as Held).stateId : held.stateId, held.partlyInGit!.id), NOT_ALL('more.ipynb', 'run.ipynb'))
   save({ 'more.ipynb': 'code too\nOUTPUT:\n' })
   const again = await look() as typeof held
   assert.deepEqual(again.partlyInGit?.files, ['run.ipynb'])
@@ -141,6 +141,16 @@ for (const [what, since] of Object.entries(SINCE)) test(`Bring it back, with ${w
   assert.equal(again.branch, now, 'the question names the branch it is on now')
   assert.equal((await go(again.stateId)).branch, now)
   assert.equal(existsSync(path), false)
+})
+
+test('Bring it back moves nothing for a press that does not say what was shown', async t => {
+  const { repo, path, tree, go } = await asked(t)
+  for (const expect of [undefined, '']) {
+    await assert.rejects(go(expect), (error: Error & { wireCode?: string }) => error.wireCode === 'worktreeChanged' && error.message === 'Look again before you bring it back.')
+  }
+  assert.equal(git(repo, 'branch', '--show-current'), 'main')
+  assert.equal(git(path, 'branch', '--show-current'), tree.branch)
+  assert.equal(readFileSync(join(path, '.env'), 'utf8'), 'TOKEN=one\n')
 })
 
 test('Bring it back asks only once while what was named is written to, and packages and a database in use change', async t => {

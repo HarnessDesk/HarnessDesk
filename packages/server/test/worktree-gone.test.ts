@@ -462,7 +462,7 @@ describe('who may bring a conversation to the main checkout', { concurrency: 4 }
 describe('the main checkout is on the branch after Bring it back', () => {
   test('Restore opens the chat there, and Recreate says why it cannot', async t => {
     const f = await fixture(t), said = `Its branch ${f.tree.branch} is checked out in the main checkout, so this conversation opens there.`
-    await f.host.call('worktree/bringHome', { path: f.tree.path })
+    await f.host.call('worktree/bringHome', { path: f.tree.path, expect: (await f.host.call('worktree/changes', { path: f.tree.path })).stateId! })
     await assert.rejects(f.host.call('session/restoreWorktree', f.pointer), { message:
       `The worktree cannot be recreated, because its branch ${f.tree.branch} is checked out in the main checkout. Archive and restore this conversation to go on in the main checkout.` })
     assert.equal((await f.row())?.cwd, f.tree.path)
