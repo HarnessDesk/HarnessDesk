@@ -933,6 +933,16 @@ const givesSecret = (label: string, value: string): boolean => {
   return [label, ...parts.map(part => part[1]!)].some(name => phoneSecretName(name) || INPUT_SECRET.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2')))
 }
 
+/** A value of several lines, or one that could be read as quoted, as one JSON string: `"First\nSecond"`. JSON of one line and a path of Windows stay as they are. */
+const onOneLine = (value: string): string =>
+  !/[\n\t\\]|^"/.test(value) || /^(?:[[{]|[a-z]:\\|\\\\)[^\n\t]*$/i.test(value) || holdsUnseen(value.replace(/\r?\n|\t/g, '')) ? value : JSON.stringify(value)
+/** One fact under its name. It is screened with its breaks as well, written out or not: a secret can begin a line, or stand on the one after its name. */
+const factLine = (label: string, given: string, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): Said => {
+  const value = placed(given, cwd, home), under = (text: string): string => [label, text].filter(Boolean).join(': '), one = namedLine(under(onOneLine(value)), cwd, home, hasSecret)
+  const secret = givesSecret(label, value) || [/\\[nrt]/g, /\s+|\\[nrt]/g].some((breaks, at) => !commandForApproval(under(value.replace(breaks, at ? ' ' : '\n')), null, null, hasSecret).whole)
+  return secret && (one.whole || /[\n\t\\]/.test(value)) ? { line: under(shownCommand({ text: '', whole: false })), whole: false } : one
+}
+
 /** Whether a request is to read, look for or fetch one thing, and reaches no further than that. */
 const onlyReads = ({ summary, asks, filesystem, network, networkAccess, extraGrants, browser, gateway }: Extract<Approval, { type: 'permission' }>): boolean =>
   asks === undefined && !filesystem?.length && !network?.length && !networkAccess && !extraGrants?.length && !browser && !gateway &&
@@ -953,9 +963,8 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
   ].filter(one => one.cut || !ONLY_A_PLACE.test(one.label) || !saysAlready(summary, one.value))
   const said = [namedLine(summary, cwd, home, hasSecret), ...beside.slice(0, NAMED_LINES).map(({ label, value, cut, most = Infinity }) => {
     // An empty one has no value to hide, whatever its name.
-    const nothing = NOTHING.test(value), one = namedLine(!label ? value : nothing ? label : `${label}: ${value}`, cwd, home, hasSecret)
+    const nothing = NOTHING.test(value), one = nothing ? namedLine(label, cwd, home, hasSecret) : factLine(label, value, cwd, home, hasSecret)
     if (nothing) return { line: `${one.line}: ${value}`, whole: one.whole }
-    if (one.whole && givesSecret(label, value)) return { line: `${label}: ${shownCommand({ text: '', whole: false })}`, whole: false }
     return { line: one.line.length > most ? `${one.line.slice(0, most - 1)}…` : one.line, whole: one.whole && !cut && value.trim() !== '' }
   }), ...facts.filter(isLeftOut).map(({ label, value }) => ({ line: `${label}: ${value}`, whole: false }))]
   // A command among the facts is a command like any other: screened for secrets, and all of it on the card.
@@ -1060,7 +1069,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     // What it asks for beside the change is said under it: a command is screened as any command is.
     const beside = (approval.facts ?? []).filter(fact => !namesChangedFile(fact, approval.changes!)).map(fact => {
       if (fact.label !== 'Command') {
-        const one = namedLine(`${fact.label}: ${fact.value}`, cwd, context.home, hasSecret), whole = one.whole && fact.full === undefined
+        const one = factLine(fact.label, fact.value, cwd, context.home, hasSecret), whole = one.whole && fact.full === undefined
         return { line: whole || /[Rr]eview it on the desk/.test(one.line) ? one.line : `${one.line}\n${CUT_SHORT}`, whole }
       }
       const view = commandToApprove(fact.full ?? fact.value, cwd, context.home, hasSecret)
