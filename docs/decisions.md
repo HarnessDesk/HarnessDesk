@@ -14028,6 +14028,7 @@ Effort, the auto-compact window and the output style belong to the Claude Code p
 - **The new value is shown, and the control says from when.** While it waits its description reads “Holds from your next message once no turn is running.”, which is where a control's description always is. The words count a turn Claude Code began itself: a message sent then joins it and changes nothing. Showing the old value would have looked like a refusal.
 - **A setting that is refused does not take the message with it.** The message goes, the control shows the value that still holds, and its description says which one was not taken.
 - **A style chosen before the first message was lost.** It counted as applied though nothing had applied it. It now waits like the others.
+- **A new process that will not take the chosen permission mode gets no message.** It comes back on the mode of the last turn, which can be wider than the one chosen since. The bridge tries once more in front of the message and otherwise refuses it in words. The chosen mode stays the one shown and is tried with the next message, or the person chooses another; the process stays, so that they can. A new process that asks more than the chosen mode holds nothing back.
 
 ## Work that ends with its agent reads as stopped — 2026-12-29
 

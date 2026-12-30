@@ -106,6 +106,11 @@ export const PERMISSION_MODE_LINES: Readonly<Record<string, string>> = {
 }
 /** Claude Code's permission modes, most careful first. */
 export const PERMISSION_MODE_ORDER: readonly string[] = ['default', 'acceptEdits', 'auto', 'bypassPermissions']
+/** Whether a mode is known to let Claude Code do no more than another. Plan is the most careful; a mode with no place in the order cannot be told. */
+const asksAtLeast = (mode: string | undefined, other: string): boolean => {
+  const place = (one: string | undefined): number => one === 'plan' ? -1 : one !== undefined && PERMISSION_MODE_ORDER.includes(one) ? PERMISSION_MODE_ORDER.indexOf(one) : NaN
+  return mode === other || place(mode) <= place(other)
+}
 const EFFORT_OPTION_ID = 'effort'
 const AUTOCOMPACT_OPTION_ID = 'autocompact'
 const OUTPUT_STYLE_OPTION_ID = 'output_style'
@@ -1047,6 +1052,8 @@ type StoredControlsWithRuntime = StoredControls & {
   prompted: boolean
   /** What Claude Code would not take, by control: said beside the value it kept until the control is changed again. */
   refused?: Record<string, string>
+  /** The mode that was chosen, which a new process would not take: it is on a wider one, and no message goes until it is on this. */
+  mode?: string
   /** A created fork whose live query was released after mode enforcement failed. */
   resumeBeforePrompt?: ResumeSessionRequest
 }
@@ -1079,7 +1086,7 @@ const optionStyles = async (agent: ClaudeAcpAgent, sessionId: string): Promise<r
   }
 }
 
-type OptionControls = Pick<StoredControlsWithRuntime, 'values' | 'styles' | 'prompted' | 'refused'> & { readonly spawned?: Record<string, string> }
+type OptionControls = Pick<StoredControlsWithRuntime, 'values' | 'styles' | 'prompted' | 'refused' | 'mode'> & { readonly spawned?: Record<string, string> }
 const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[] | null }>(response: T, modelInfos: readonly ModelInfo[], controls?: OptionControls): T => {
   const levelsFor = (value: string): readonly { id: string; label: string }[] => {
     const model = modelInfos.find((entry) => entry.value === value)
@@ -1099,9 +1106,11 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
       const manual = option.options.some((choice) => 'value' in choice && choice.value === DEFAULT)
       const options = option.options.map((choice) => 'value' in choice && PERMISSION_MODE_LINES[choice.value]
         ? { ...choice, description: PERMISSION_MODE_LINES[choice.value] } : choice) as typeof option.options
-      return { ...option, options, category: '_permissions', _meta: { ...option._meta,
+      // One chosen and not taken yet is the one the next message goes on, or it does not go.
+      const mode = controls?.mode ?? option.currentValue
+      return { ...option, options, currentValue: mode, category: '_permissions', _meta: { ...option._meta,
         harnessdesk: { ...option._meta?.['harnessdesk'] as Record<string, unknown>,
-          collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue },
+          collaboration: { planValue: 'plan', actValue: mode === 'plan' ? 'default' : mode },
           // Claude Code's levels from the most careful to the widest (`SelectOption.carefulOrder`). Plan stands apart
           // as the collaboration mode, and a level this list does not name (Don't ask) has no rank.
           carefulOrder: PERMISSION_MODE_ORDER.filter(value => option.options.some(choice => 'value' in choice && choice.value === value)),
@@ -1733,7 +1742,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const params = withInstructions(request)
     const response = await super.sessionOptions({ ...params, _meta: await this.#spawnOptions(params._meta, values, params.cwd) })
     const models = request.sessionId ? this.sessions[request.sessionId]?.modelInfos : undefined
-    return decorateSessionOptions(response, models ?? [], { values, styles: stored?.styles ?? [], prompted: stored?.prompted ?? true, ...(stored ? { spawned: stored.spawned, ...(stored.refused ? { refused: stored.refused } : {}) } : {}) })
+    return decorateSessionOptions(response, models ?? [], { values, styles: stored?.styles ?? [], prompted: stored?.prompted ?? true, ...(stored ? { spawned: stored.spawned, ...(stored.refused ? { refused: stored.refused } : {}), ...(stored.mode ? { mode: stored.mode } : {}) } : {}) })
   }
 
   /**
@@ -1869,6 +1878,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       throw RequestError.invalidParams('The read ceiling allows only the default and plan permission modes.')
     }
     const response = await super.setSessionMode(params)
+    if (stored) delete stored.mode
     this.#picks(params.sessionId)
     return response
   }
@@ -1938,6 +1948,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     if (!CONTROL_IDS.includes(params.configId as typeof CONTROL_IDS[number])) {
       let response = await super.setSessionConfigOption(params)
       const stored = this.#controls.get(params.sessionId)
+      if (stored && params.configId === 'mode') delete stored.mode
       if (params.configId === 'model') response = await this.#holdEffort(params.sessionId) ?? response
       if (params.configId === 'model') await this.client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: response.configOptions } })
       return decorateSessionOptions(response, this.sessions[params.sessionId]?.modelInfos ?? [], stored)
@@ -2070,6 +2081,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       await this.#commandChoices(params.sessionId, stored)
       if (waits(stored, OUTPUT_STYLE_OPTION_ID) || stored.refused) await this.#sayOptions(params.sessionId)
     }
+    if (stored?.mode) await this.#askAsChosen(params.sessionId, stored, stored.mode)
     let response: Awaited<ReturnType<ClaudeAcpAgent['prompt']>>
     try {
       response = await super.prompt(params)
@@ -2264,7 +2276,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const model = live.configOptions.find(option => option.id === 'model')
     const picks = {
       ...(model?.type === 'select' ? { model: model.currentValue } : {}),
-      ...(live.modes?.currentModeId ? { mode: live.modes.currentModeId } : {}),
+      ...(live.modes?.currentModeId ? { mode: this.#controls.get(sessionId)?.mode ?? live.modes.currentModeId } : {}),
     }
     this.#lastPicks.set(sessionId, picks)
     return picks
@@ -2295,9 +2307,9 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     // what the query is in, not with that record.
     const inMode = stored.values['ceiling'] === 'read' ? 'default' : resumed.modes?.currentModeId
     if (picks.mode && inMode !== picks.mode && readCeilingAllowsMode(stored.values['ceiling'], picks.mode)) {
-      try { await super.setSessionMode({ sessionId, modeId: picks.mode }) }
-      catch (error) { this.#log(`claude-acp: could not restore permission mode for ${sessionId}: ${String(error)}`) }
-    }
+      if (await this.#putMode(sessionId, picks.mode, inMode)) delete stored.mode
+      else stored.mode = picks.mode
+    } else delete stored.mode
     const resumedModel = resumed.configOptions.find(option => option.id === 'model')
     if (picks.model && resumedModel?.type === 'select' && picks.model !== resumedModel.currentValue) {
       if (resumedModel.options.some(choice => 'value' in choice && choice.value === picks.model)) {
@@ -2308,6 +2320,27 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       await this.client.sessionUpdate({ sessionId, update: { sessionUpdate: 'config_option_update', configOptions: resumed.configOptions } })
     }
     this.#picks(sessionId)
+  }
+
+  /**
+   * The mode a new process would not take, once more before a message. The message does not go out on a wider one: it is
+   * refused, and the process stays, so that the next message tries again or another mode can be chosen.
+   */
+  async #askAsChosen(sessionId: string, stored: StoredControlsWithRuntime, mode: string): Promise<void> {
+    if (await this.#putMode(sessionId, mode)) { delete stored.mode; return }
+    const shown = this.sessions[sessionId]?.configOptions.find(option => option.id === 'mode')
+    const name = shown?.type === 'select' ? shown.options.flatMap(choice => 'value' in choice && choice.value === mode ? [choice.name] : [])[0] : undefined
+    throw new RequestError(-32603, `Claude Code did not go back to ${name ?? 'the mode you chose'}, so your message was not sent. Send it again, or choose another mode.`)
+  }
+
+  /** Puts the process on a mode, and says whether it now asks at least as much. `inMode` is where it stood, when that is known. */
+  async #putMode(sessionId: string, mode: string, inMode?: string): Promise<boolean> {
+    try { await super.setSessionMode({ sessionId, modeId: mode }) }
+    catch (error) {
+      this.#log(`claude-acp: could not restore permission mode for ${sessionId}: ${String(error)}`)
+      return asksAtLeast(inMode, mode)
+    }
+    return asksAtLeast(this.sessions[sessionId]?.modes?.currentModeId, mode)
   }
 
   /** One resume for however many sends find the process gone. */
