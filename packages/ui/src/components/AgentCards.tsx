@@ -31,6 +31,7 @@ import { accountKey, accountName, runtimeAccountBadge, runtimeTint } from '../li
 import { originWords, passedWords, projectOfAgent, seatCautions } from '../lib/agents'
 import { elapsedSince } from '../lib/clock'
 import { describeContext, formatTokens } from '../lib/context-usage'
+import { sessionLabel } from '../lib/sessions'
 import { formatElapsed } from '../lib/turn-view'
 import { useSeatAgent, type SeatAgent } from '../state/seat-agent'
 import { useSnapshot } from '../state/context'
@@ -1079,7 +1080,7 @@ const SessionCardBody = ({
       kind: 'session',
       /* The title it gave itself, or its opening line, or nothing — never the
          id, which names the conversation to a machine and to nobody else. */
-      name: session.title?.trim() || session.preview?.trim() || 'Untitled session',
+      name: sessionLabel(session.title, session.preview),
       identity: identityOf(snapshot, info, agentName),
       tint: tintFor(snapshot, session.runtime),
       badge: info ? runtimeAccountBadge(info, snapshot.runtimes, snapshot.accountsByRuntime, snapshot.accountPrefs) : undefined,

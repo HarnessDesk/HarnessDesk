@@ -13,6 +13,7 @@ import {
   preserveNoticeItems,
   reduceSession,
   sessionKey,
+  subagentsOutlastTurn,
   type AgentEvent,
   type AgentSession,
   type Approval,
@@ -36,7 +37,7 @@ import {
   type UserContent,
 } from '@harnessdesk/protocol'
 
-const hasQueuedContent = (input: readonly UserContent[]): boolean =>
+export const hasQueuedContent = (input: readonly UserContent[]): boolean =>
   input.some((part) => part.type !== 'text' || part.text.trim().length > 0)
 
 /**
@@ -71,8 +72,12 @@ export interface SessionRecord {
    * n + 1 after knows the one attachment between was its own; more means somebody attached alongside.
    */
   readonly liveAttaches: number
+  /** Background tasks that ended with a process of the agent's, kept on the list as stopped until the person clears it. */
+  cutTasks?: readonly BackgroundTask[]
   /** Picks held across a host-initiated quiet release, until reopen succeeds. */
   restedOptions?: Readonly<Record<string, OptionValue>>
+  /** When the last turn ran, kept while the body is let go and `session.turns` is empty. */
+  lastRan?: Pick<Turn, 'startedAt' | 'completedAt'>
   /**
    * The handle was lost to the agent restarting under it, not to anybody
    * closing the conversation — so it can be remade on the next use, the way
@@ -293,6 +298,28 @@ export const seatedSession = (session: Session, seated: SeatedAs | null, judged:
 }
 
 /**
+ * Work goes on in a conversation though no turn of its runs: a background task,
+ * or a sub-agent. The one test for whatever would end it (a rest, a closed pane,
+ * an agent switch, a quit), so that none forgets a kind.
+ *
+ * What the agent itself runs is the handle's word (`AgentSession.outlasting`),
+ * asked only while there is one: the work was in that process, so nothing that
+ * said it runs for ever keeps an agent once its process has gone.
+ */
+export const workOutlastsTurn = (record: SessionRecord): boolean =>
+  record.tasks.some((task) => task.state === 'running') ||
+  (record.live !== null && (subagentsOutlastTurn(record.session) || (record.live.outlasting?.().length ?? 0) > 0))
+
+/** The agent's own tasks that still run, as they stand once its process has gone. What the desk runs itself goes on. */
+export const cutTasksOf = (tasks: readonly BackgroundTask[]): readonly BackgroundTask[] =>
+  tasks.filter((task) => task.state === 'running' && !task.server && !task.job)
+    .map((task) => ({ ...task, state: 'stopped', endedAt: Date.now(), stoppable: false }))
+
+/** An agent's list, and what ended with an earlier process of it, which that list no longer knows. */
+export const withCutTasks = (record: Pick<SessionRecord, 'cutTasks'>, tasks: readonly BackgroundTask[]): readonly BackgroundTask[] =>
+  record.cutTasks?.length ? [...tasks, ...record.cutTasks.filter((cut) => !tasks.some((task) => task.id === cut.id))] : tasks
+
+/**
  * Queue limits. Small enough that a runaway sender — a plugin, later an agent
  * (docs/multi-agent.md) — cannot fill memory or spend a fortune of turns, and
  * far larger than anything a person types by hand.
@@ -340,7 +367,7 @@ export class SessionRegistry {
   #deleted: ((record: SessionRecord) => void) | undefined
   #reconciled: ((record: SessionRecord, previous: Session) => void) | undefined
   #detached: ((record: SessionRecord, previous: Session) => void) | undefined
-  #handleRetired: ((record: SessionRecord, hadTasks: boolean) => void) | undefined
+  #handleRetired: ((record: SessionRecord, hadTasks: boolean, cut: readonly BackgroundTask[]) => void) | undefined
   #liveChanged: ((previous: AgentSession | null, next: AgentSession | null) => void) | undefined
 
   onBodyChanged(listener: (record: SessionRecord) => void): void { this.#bodyChanged = listener }
@@ -348,7 +375,8 @@ export class SessionRegistry {
   onDeleted(listener: (record: SessionRecord) => void): void { this.#deleted = listener }
   onReconciled(listener: (record: SessionRecord, previous: Session) => void): void { this.#reconciled = listener }
   onDetached(listener: (record: SessionRecord, previous: Session) => void): void { this.#detached = listener }
-  onHandleRetired(listener: (record: SessionRecord, hadTasks: boolean) => void): void { this.#handleRetired = listener }
+  /** `cut` is what the agent still ran in the background, which ended with its process. */
+  onHandleRetired(listener: (record: SessionRecord, hadTasks: boolean, cut: readonly BackgroundTask[]) => void): void { this.#handleRetired = listener }
   onLiveChanged(listener: (previous: AgentSession | null, next: AgentSession | null) => void): void {
     this.#liveChanged = listener
   }
@@ -525,11 +553,14 @@ export class SessionRegistry {
         if (next) heldCacheClosed = false
         const retired = changed && previous !== null
         const hadTasks = heldTasks.length > 0
-        if (retired) heldTasks = []
+        // Only what was lost with its agent. A conversation closed here ends its own work, and keeps none of it on the list.
+        const cut = retired && heldDetached ? cutTasksOf(heldTasks) : []
+        if (cut.length > 0) record.cutTasks = withCutTasks(record, cut)
+        if (retired) heldTasks = record.cutTasks ?? []
         bodyRevision++
         if (changed && registry.get(record.runtime, record.session.id) === record) {
           registry.#liveChanged?.(previous, next)
-          if (retired) registry.#handleRetired?.(record, hadTasks)
+          if (retired) registry.#handleRetired?.(record, hadTasks, cut)
         }
         registry.#bodyChanged?.(record)
       },
@@ -935,7 +966,7 @@ export class SessionRegistry {
    * record so callers can react without a second lookup.
    */
   apply(runtime: RuntimeId, event: AgentEvent, preservePendingClose = false): SessionRecord | undefined {
-    if (event.type === 'session/detached') this.detachAll(runtime, event.sessionId)
+    if (event.type === 'session/detached') this.detachAll(runtime, event.sessionId, undefined, event)
     if (event.type === 'session/closed' && !preservePendingClose) this.cancelPendingOpen(runtime, event.sessionId)
     if (event.type === 'session/started') {
       return this.upsert(event.session, this.get(runtime, event.session.id)?.live ?? null)
@@ -1066,7 +1097,7 @@ export class SessionRegistry {
    * has to tell its clients about — a queue that quietly stopped looks to the
    * user like a message that vanished.
    */
-  detachAll(runtime: RuntimeId, session?: SessionId, preserveAdmissions: ReadonlySet<object> = new Set()): SessionRecord[] {
+  detachAll(runtime: RuntimeId, session?: SessionId, preserveAdmissions: ReadonlySet<object> = new Set(), told?: AgentEvent): SessionRecord[] {
     for (const [key, binding] of this.#coordinatedOwners) {
       if (binding.runtime === runtime && (session === undefined || key === sessionKey(runtime, session))) if (!preserveAdmissions.has(binding.owner)) this.#coordinated.detach(binding.owner, key)
     }
@@ -1083,7 +1114,8 @@ export class SessionRegistry {
       // next read must not be believed when it says otherwise.
       record.running.clear()
       const previous = record.session
-      record.session = this.#settle(record, record.session)
+      // An agent that says it ended by itself has its own word for how the turn did; else it was stopped.
+      record.session = this.#settle(record, told ? reduceSession(record.session, told) : record.session)
       this.#detached?.(record, previous)
       // A detached session has no turn to wait for, so nothing would ever
       // drain the queue. Hold it rather than dropping it: the agent came back

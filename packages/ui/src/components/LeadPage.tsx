@@ -1,18 +1,18 @@
 import { leadActivityLabel } from './lead-permission-labels'
 import { PullRequestRecord } from './GitRecord'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { LEAD_REQUEST_FAILURE_TEXT, leadHasGoal, leadNoSpendLimit, leadStopLine, leadStoppedAtCeiling, leadWaitNeedsAgent, leadWaitNeedsChange, leadWaitNeedsKey, leadWaitUnsent, type LeadMemoryCandidate, type LeadSettingsProposal, type LeadWorkCard, type LeadMessageRef, type LeadWindowProjection } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, ConfirmDialog, LeadSlot, LeadTurn, LeadWorking, ConversationComposerFrame, ComposerNoticeStack, ComposerText, ComposerTools, ComposerGap, ComposerSend, ComposerTrack, ConversationShell, ConversationThread, ConversationDock, ConversationEmptyState, scrollThreadToEnd, threadFollowsEnd, LeadAvatar, LeadGreeting, Menu, MenuItem, Page, Popover, Spinner, Text, Marker, MarkerContent, TurnWorkLive, useComposerHeightVar } from '../design'
+import { LEAD_CONTINUE_WORDS, LEAD_REQUEST_FAILURE_TEXT, leadHasGoal, leadNoSpendLimit, leadStopLine, leadStoppedAtCeiling, leadWaitNeedsAgent, leadWaitNeedsChange, leadWaitNeedsKey, leadWaitUnsent, type LeadMemoryCandidate, type LeadName, type LeadSettingsProposal, type LeadWorkCard, type LeadMessageRef, type LeadWaitingChange, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { ActionError, Banner, Button, Chip, ConfirmDialog, LeadSlot, LeadTurn, LeadWorking, ConversationComposerFrame, ComposerNoticeStack, ComposerText, ComposerTools, ComposerGap, ComposerSend, ComposerTrack, ConversationShell, ConversationThread, ConversationDock, ConversationEmptyState, scrollThreadToEnd, threadFollowsEnd, LeadAvatar, LeadGreeting, Menu, MenuItem, Page, Popover, Spinner, Text, Marker, MarkerContent, TurnWorkLive, useComposerHeightVar } from '../design'
 import { openExternal } from '../lib/desktop'
 import { leadWakeLine } from '../lib/lead-presence'
-import { LeadNameIntro } from './LeadNameIntro'
+import { LeadNameAsk, LeadNameIntro } from './LeadNameIntro'
 import { WindowControls } from './WindowControls'
 import { LeadOpening } from './LeadOpening'
 import { leadOpeningJobs } from '../lib/lead-opening'
 import { LeadAway, LeadRecap, useLeadAsks } from './LeadAway'
 import { useDestinationPage, useDestinationActive } from '../panels/destination-page'
-import { useSnapshot, useStore } from '../state/context'
-import { draftsOf, LEAD_DRAFT_KEY } from '../state/drafts'
+import { useDrafts, useSnapshot, useStore } from '../state/context'
+import { LEAD_DRAFT_KEY } from '../state/drafts'
 import { LeadHostNotice, LeadMessage } from './LeadMessage'
 import { activeLeadDecision, LeadCards } from './LeadCards'
 import { leadRepeatTaskFor } from '../lib/lead-repeat'
@@ -40,6 +40,7 @@ import { LeadProofCard } from './LeadProofCard'
 import { LeadAgentMark, LeadAwayQuestion, LeadRunsOn, LeadSignIns, useLeadAgents } from './LeadRunsOn'
 import { leadBackAt, leadChosenAgent, leadCouldTakeOver, leadNeedsAgent, leadStandIn } from '../lib/lead-agents'
 import { LeadJobs } from './LeadJobs'
+import { LeadWaitingMessages } from './LeadWaitingMessages'
 import { leadJobPlaces, leadProofPlaces } from '../lib/lead-proof'
 
 const WAITS: Record<NonNullable<LeadWindowProjection['waitReason']>, string> = {
@@ -105,8 +106,10 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const unavailable = state.settings?.unavailable === 'runtime'
   // The box's words live with the store's drafts, so leaving the page and coming back finds
   // exactly what was left in it — and an emptied box is written as empty, never skipped (#2091).
-  const drafts = draftsOf(store)
+  const { drafts, adopted } = useDrafts()
   const [goal, setGoal] = useState(() => initialGoal || drafts.live(LEAD_DRAFT_KEY)?.text || ''), [error, setError] = useState<string | null>(null)
+  // Words from before a quit that came in after this page was drawn.
+  useEffect(() => { if (adopted > 0) setGoal(now => now || drafts.live(LEAD_DRAFT_KEY)?.text || '') }, [adopted, drafts])
   useEffect(() => { drafts.setLive(LEAD_DRAFT_KEY, { text: goal, attachments: [] }) }, [drafts, goal])
   // A refusal of words the person sent is about those words: emptying the box takes the warning with them.
   const refusedDraft = useRef(false)
@@ -191,15 +194,21 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     timer = setTimeout(refresh, Math.max(0, Math.min(state.planConsentExpiresAt - Date.now() + 50, 2147483647)))
     return () => { cancelled = true; clearTimeout(timer) }
   }, [active, state.planConsentExpiresAt, state.wayOut, state.thread?.state, store])
-  const send = async (text = goal, ask?: string) => {
-    if (unavailable || inFlight.current || state.requestInFlight || !text.trim()) return
-    inFlight.current = true; sendBaseline.current = [...store.lead.state.thread?.messages ?? []].reverse().find(message => message.role === 'user')?.id ?? null; setSending(true); setError(null)
+  /** What is typed now goes behind what waits already, unless Dex's question holds it: then it is the answer. */
+  const behindOthers = !!state.waiting && state.waiting.held !== 'question'
+  const send = async (text = goal, ask?: string, key: string = crypto.randomUUID()) => {
+    if (unavailable || inFlight.current || ask && state.requestInFlight || !text.trim()) return
+    // Words behind what Dex is doing, or behind others, only wait: nothing in the thread changes for them yet.
+    const waits = !ask && (state.requestInFlight || behindOthers)
+    inFlight.current = true; setError(null)
+    if (!waits) { sendBaseline.current = [...store.lead.state.thread?.messages ?? []].reverse().find(message => message.role === 'user')?.id ?? null; setSending(true) }
     // The person's own message is followed to the bottom, like a session thread, wherever they had scrolled.
     if (thread.current) scrollThreadToEnd(thread.current)
-    try { await store.lead.send(text.trim(), crypto.randomUUID(), ask); setGoal(current => current === text ? '' : current) }
+    try { await store.lead.send(text.trim(), key, ask); setGoal(current => current === text ? '' : current) }
     catch (error) { refusal(error, !ask); refusedDraft.current = !ask && text === goal }
     finally { inFlight.current = false; setSending(false); input.current?.focus() }
   }
+  const changeWaiting = (change: LeadWaitingChange) => { setError(null); void store.lead.changeWaiting(change).catch(error => refusal(error)) }
   /** Goes on with what is open; `first` is what has to change for that to work. */
   const resume = async (first?: () => Promise<unknown>) => {
     if (resuming) return
@@ -218,6 +227,9 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const renewal = state.planConsentExpiresAt !== null && cards.some(card => card.type === 'plan' && card.contractDigest === state.thread?.contract?.digest && JSON.stringify(card.contract) === JSON.stringify(state.thread?.contract))
   const requestPending = sending || state.requestInFlight
   const sendDisabled = unavailable || requestPending || !!state.error || state.revision < 0
+  // With words in the box the button is theirs, also while Dex works.
+  const sendPending = sending || state.requestInFlight && !goal.trim()
+  const typedDisabled = unavailable || sending || !!state.error || state.revision < 0
   const messages = state.thread?.messages ?? NONE
   // The Lead's proposals to keep, each under the reply it came with; Keep, Edit or No go to the same store Settings shows.
   const proposals = leadMemoryPlacement(messages, state.memory?.inbox ?? [])
@@ -260,7 +272,8 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const chatsRunning = leadRunningChats(state.work), chatsLeft = leadLeftChats(state.work)
   const live = state.error || repairActive ? null
     : phase === 'running' && progress ? <TurnWorkLive data-slot="lead-live-line" data-kind="running">{`Step ${progress.step} of ${progress.steps}${contract?.steps[progress.step - 1] ? ` · ${contract.steps[progress.step - 1]!.title}` : ''} · ${runsWords(progress.runs)}`}</TurnWorkLive>
-    : phase === 'stopped' && !cards.some(card => card.type === 'stopped') ? <TurnWorkLive settled data-slot="lead-live-line" data-kind="stopped">{stopText}</TurnWorkLive>
+    : phase === 'stopped' && !cards.some(card => card.type === 'stopped') ? hasGoal || state.waiting ? <TurnWorkLive settled data-slot="lead-live-line" data-kind="stopped">{stopText}</TurnWorkLive>
+      : <ActionError tone="neutral" data-slot="lead-live-line" data-kind="stopped" action={{ label: 'Continue', onSelect: () => { void send(LEAD_CONTINUE_WORDS, undefined, `continue-${[...messages].reverse().find(message => message.role === 'user')?.revision ?? state.revision}`) } }}>{stopText}</ActionError>
     : null
   const lastUser = [...messages].reverse().find(message => message.role === 'user')
   const firstReply = lastUser ? messages.find(message => message.role === 'assistant' && message.revision > lastUser.revision) : undefined
@@ -370,16 +383,17 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     onChanges: openChanges,
     onApprovals: (runId: string) => { void (async () => { try { const run = snapshot.flowExecutions.get(runId) ?? await store.readFlowExecution(runId); store.openGoal(run.goal) } catch (error) { refusal(error) } })() },
   }
+  const nameAsk = { pending: choosingName || !!state.error || state.revision < 0, onChoose: async (name: LeadName) => {
+    if (choosingName) return
+    setChoosingName(true)
+    try { await store.lead.updateSettings({ name }) } catch (error) { refusal(error) } finally { setChoosingName(false) }
+  } }
   /** The page holds something of the Lead's; until it does, its greeting stands there. */
-  const started = Boolean(entries.length || working || live || pr || name && state.settings?.nameChosen !== true || origin || state.thread?.olderMessages || state.savedApprovals?.length || state.revokedApprovals?.length || state.waitReason === 'lead-handback-limit' || state.waitReason === 'lead-repair-recovery-failed')
+  const started = Boolean(entries.length || working || live || pr || origin || state.thread?.olderMessages || state.savedApprovals?.length || state.revokedApprovals?.length || state.waitReason === 'lead-handback-limit' || state.waitReason === 'lead-repair-recovery-failed')
   return <ConversationShell ref={shell}>
     <ConversationThread ref={thread} keepEnd role="region" aria-label={`${label} thread`}>
       {started ? <Page width="reading" gutter="none">
-        {name && <LeadNameIntro name={name} chosen={state.settings?.nameChosen === true} pending={choosingName || !!state.error || state.revision < 0} onChoose={async name => {
-          if (choosingName) return
-          setChoosingName(true)
-          try { await store.lead.updateSettings({ name }) } catch (error) { refusal(error) } finally { setChoosingName(false) }
-        }} />}
+        {name && <LeadNameIntro name={name} chosen={state.settings?.nameChosen === true} {...nameAsk} />}
         {state.thread?.olderMessages ? <Text as="p" role="muted">{state.thread.olderMessages} older messages remain in the journal.</Text> : null}
         {origin && !originShown && <Text as="p" role="meta" data-slot="lead-origin">{origin.url && /^https?:\/\//i.test(origin.url) ? <Button variant="link" size="inline-link" onClick={() => openExternal(origin.url!)}>{leadOriginText(origin)}</Button> : leadOriginText(origin)}</Text>}
         {entries.map(entry => entry.kind === 'message'
@@ -408,9 +422,10 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
         {working ? null : live}
       </Page> : <ConversationEmptyState><LeadGreeting avatar={<LeadAvatar name={face} size="picker" mood={presence.mood} />} title={needsAgent ? `${label} needs an agent` : face ? `Hi, I'm ${label}` : 'Hi there'}
         action={needsAgent ? <LeadSignIns agents={needsAgent} onSettings={controls.openSettings} />
-          : state.projectMissing ? <Button variant="outline" onClick={() => shellActions.chooseProject()}><FolderOpenIcon size={16} />Open folder…</Button> : undefined}>
+          : state.projectMissing ? <Button variant="outline" onClick={() => shellActions.chooseProject()}><FolderOpenIcon size={16} />Open folder…</Button>
+          : name && state.settings?.nameChosen !== true ? <LeadNameAsk {...nameAsk} /> : undefined}>
         {needsAgent ? needsAgent.length ? 'Sign in to one you already use.' : 'Add one you already use.'
-          : state.projectMissing ? 'Open a folder first. Then tell me what you want done.' : unavailable ? "I can't start on this desk yet. The note below says why." : 'Tell me what you want done.'}
+          : state.projectMissing ? 'Open a folder first. Then tell me what you want done.' : unavailable ? "I can't start on this desk yet. The note below says why." : 'Tell me what you want done. I put your agents on it and tell you how it went.'}
       </LeadGreeting></ConversationEmptyState>}
     </ConversationThread>
     {active && <ConversationDock ref={dock}>
@@ -428,7 +443,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
           {terminalWait && <Banner actions={canStop ? stopAction : undefined}>{waitWords(WAITS[state.waitReason!])}</Banner>}
           {state.waitReason === 'lead-renewal-blocked' && <Banner>{WAITS[state.waitReason].replaceAll('{label}', label)}</Banner>}
           {setupWait && (state.wayOut !== 'decide-plan' || closedProject || state.waitReason === 'lead-chat-effect-uncertain') && <Banner actions={state.waitReason === 'lead-chat-effect-uncertain' ? <Button disabled={stopping || decisionPending !== null} aria-busy={stopping} onClick={() => void stop()}>Start new request</Button>
-            : closedProject ? <Button onClick={() => { const page = snapshot.workbench.navigation.current; void store.openWorkspace(closedProject, page.kind === 'work' ? {} : { keepPage: page }) }}>Open folder</Button>
+            : closedProject ? <Button onClick={() => { const page = snapshot.workbench.navigation.current; void store.openWorkspace(closedProject, { chosen: true, ...(page.kind === 'work' ? {} : { keepPage: page }) }) }}>Open folder</Button>
             // A key to enter, or an agent to sign in to, is fixed in Settings: that is the action, never a Resume that would fail the same way.
             : leadWaitNeedsAgent(state.waitReason) && needsAgent?.length ? <LeadSignIns agents={needsAgent} onSettings={controls.openSettings} />
             : leadWaitNeedsKey(state.waitReason) || leadWaitNeedsAgent(state.waitReason) ? <Button onClick={controls.openSettings}>Open Lead settings</Button> : undefined}>{auditWait}</Banner>}
@@ -451,8 +466,11 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
             focusDock(inlineResultId)
           }}>Review result</Button>}
           <LeadCards {...cardProps} cards={cards} personActions={state.personActions} placement="dock" />
-        </ComposerNoticeStack>} form={{ 'aria-label': 'Lead composer', onSubmit: event => { event.preventDefault(); if (!requestPending && goal.trim() && !state.error && state.revision >= 0) void send() } }}>
-              <ComposerText disabled={unavailable} rows={1} ref={input} aria-label="Goal or message" placeholder={`Message ${label}…`} value={goal} onChange={event => setGoal(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!state.error && state.revision >= 0) void send() } }} />
+          <LeadWaitingMessages waiting={state.error ? undefined : state.waiting} label={label} working={state.requestInFlight} goal={hasGoal} onChange={changeWaiting}
+            onEdit={(id, rev, text) => store.lead.changeWaiting({ action: 'edit', id, rev, text })}
+            onUnsaved={(text, why) => { setGoal(current => current.trim() ? `${current}\n\n${text}` : text); setError(why); input.current?.focus() }} />
+        </ComposerNoticeStack>} form={{ 'aria-label': 'Lead composer', onSubmit: event => { event.preventDefault(); if (!typedDisabled) void send() } }}>
+              <ComposerText disabled={unavailable} rows={1} ref={input} aria-label="Goal or message" placeholder={state.requestInFlight ? `Type the next message — it is sent when ${label} is done` : behindOthers ? `Adds to the ${state.waiting!.messages.length} message${state.waiting!.messages.length === 1 ? '' : 's'} already waiting` : `Message ${label}…`} value={goal} onChange={event => setGoal(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!typedDisabled) void send() } }} />
               <ComposerTools>
                 <ComposerTrack name="add">
                   <Popover title="Add" fullWidth drop="up" align="left" icons="all" label={<PlusIcon size={14} />}>
@@ -466,9 +484,8 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
                   </Popover>
                 </ComposerTrack>
                 <ComposerGap />{agents && !needsAgent && <LeadRunsOn view={agents} label={label} onSettings={controls.openSettings} onError={refusal} />}<ComposerTrack name="send">
-                  {state.requestInFlight && !goalActive
-                    ? <ComposerSend type="button" disabled={stopping} aria-label="Stop reply" title="Stop this reply" onClick={() => void stop()}><StopIcon size={12} /></ComposerSend>
-                    : <ComposerSend type="submit" disabled={sendDisabled || !goal.trim()} aria-label={requestPending ? 'Sending…' : goalActive ? 'Send to the running goal' : 'Send'} title={requestPending ? 'Sending…' : state.projectMissing ? 'Open a folder first' : 'Send'} aria-busy={requestPending}>{requestPending ? <Spinner aria-hidden /> : <SendIcon />}</ComposerSend>}
+                  {(!state.requestInFlight || goalActive || goal.trim() && !sending) && <ComposerSend type="submit" disabled={typedDisabled || !goal.trim()} aria-label={sendPending ? 'Sending…' : goalActive ? 'Send to the running goal' : 'Send'} title={sendPending ? 'Sending…' : state.projectMissing ? 'Open a folder first' : state.requestInFlight ? `Send when ${label} is done` : 'Send'} aria-busy={sendPending}>{sendPending ? <Spinner aria-hidden /> : <SendIcon />}</ComposerSend>}
+                  {state.requestInFlight && !goalActive && <ComposerSend type="button" disabled={stopping} aria-label="Stop reply" title="Stop this reply" onClick={() => void stop()}><StopIcon size={12} /></ComposerSend>}
                 </ComposerTrack>
               </ComposerTools>
       </ConversationComposerFrame>

@@ -908,7 +908,7 @@ test('what a partly committed turn left uncommitted is named, and Undo refuses t
   const ctx = {
     runtimes: { resolve: () => ({ info: { id: runtime } }) },
     registry: { get: () => ({ runtime, session: { id, cwd: dir, turns: [turn] } }) },
-    sessionIndex: { turnReverted: () => false },
+    sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
   } as unknown as HostContext
   const params = { runtime, sessionId: id, turnId: turn.id }
   assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { ...held, reverted: false })
@@ -1038,7 +1038,7 @@ test('a merge that brought the turn in proves it committed, and its files are no
   const ctx = {
     runtimes: { resolve: () => ({ info: { id: runtime } }) },
     registry: { get: () => ({ runtime, session: { id, cwd: dir, turns: [turn] } }) },
-    sessionIndex: { turnReverted: () => false },
+    sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
   } as unknown as HostContext
   assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, { runtime, sessionId: id, turnId: turn.id }), { sha: merge, reverted: false })
 })
@@ -1121,7 +1121,7 @@ test('the turn endpoint refuses committed Undo even from a card that has not ref
     const ctx = {
       runtimes: { resolve: () => ({ info: { id: runtime } }) },
       registry: { get: () => ({ runtime, session: { id, cwd: dir, turns: [turn] } }) },
-      sessionIndex: { turnReverted: () => false },
+      sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
       audit: { append: () => {} },
     } as unknown as HostContext
     const params = { runtime, sessionId: id, turnId: turn.id }
@@ -1177,7 +1177,7 @@ for (const released of [false, true]) {
         runtimes: { resolve: () => ({ info: { id: runtime } }) },
         registry: { get: () => released ? undefined : { session: { cwd: dir, turns: [] } } },
         transcripts,
-        sessionIndex: { turnReverted: () => false },
+        sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
       } as unknown as HostContext
       const params = { runtime, sessionId: id, turnId: turn.id }
       await writeFile(join(dir, 'a.txt'), 'one\n2\nthree\n')

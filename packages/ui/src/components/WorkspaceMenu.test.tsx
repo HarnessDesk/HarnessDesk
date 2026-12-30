@@ -99,7 +99,7 @@ it('keeps folder actions unavailable on an unresolved recent even when an earlie
   expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('History')
   expect(row('Copy path').getAttribute('aria-disabled')).not.toBe('true')
   await act(async () => row('Open workspace').click())
-  expect(store.openWorkspace).toHaveBeenCalledExactlyOnceWith(path)
+  expect(store.openWorkspace).toHaveBeenCalledExactlyOnceWith(path, { chosen: true })
 })
 
 describe('Open workspace on a recent project', () => {
@@ -131,7 +131,7 @@ describe('Open workspace on a recent project', () => {
   ])('opens the expected folder for $scenario', async ({ workspaces, target }) => {
     const store = mount([], group(main, 'alpha'), { workspaces })
     await act(async () => row('Open workspace').click())
-    expect(store.openWorkspace).toHaveBeenCalledExactlyOnceWith(target)
+    expect(store.openWorkspace).toHaveBeenCalledExactlyOnceWith(target, { chosen: true })
   })
 })
 

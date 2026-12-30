@@ -173,7 +173,7 @@ export const workspaceMethods = {
     const checked = await measureWorkspaceFolder(folder.path, ctx.workspaces.readFolder)
     return checked.settled === 'late' ? null : checked.settled === 'value' && sameWorkspaceFolder(checked.value, expected)
   },
-  'workspace/open': (ctx, params) => ctx.workspaces.open(params.path, params.expectedFolder, params.listed, params.restore, params.added),
+  'workspace/open': (ctx, params) => ctx.workspaces.open(params.path, params.expectedFolder, params.listed, params.restore, params.chosen, params.added),
   // The home is read here, as `host/hello` reads it: the one the renderer shortens paths against.
   'workspace/locate': (ctx, { paths }) => locateFolders(paths, {
     home: homedir(),
@@ -192,8 +192,9 @@ export const workspaceMethods = {
       throw new Error('Showing a folder in the file browser needs the desktop app.')
     }
     // Confined like every other path the renderer names: only an opened
-    // workspace, or something inside one, can be revealed.
-    await ctx.options.revealPath(await confine(params.path, await ctx.workspaces.openRoots(params.path), ctx.workspaces))
+    // workspace, or something inside one, can be revealed. A chat's worktree
+    // whose project is gone is in no open folder, and is all there is of its work.
+    await ctx.options.revealPath(ctx.sessionWorktrees.projectGone(params.path) ? params.path : await confine(params.path, await ctx.workspaces.openRoots(params.path), ctx.workspaces))
     return null
   },
 
@@ -202,7 +203,8 @@ export const workspaceMethods = {
       throw Object.assign(new Error('A native directory picker is not available in this build.'), { wireCode: 'noFolderDialog' })
     }
     const picked = await ctx.options.pickDirectory()
-    return picked ? ctx.workspaces.open(picked, undefined, undefined, undefined, true) : null
+    // Choosing a folder in the picker is the person's press, and adds it as a project.
+    return picked ? ctx.workspaces.open(picked, undefined, undefined, undefined, true, true) : null
   },
 
   'workspace/files': async (ctx, params) => {

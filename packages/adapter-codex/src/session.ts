@@ -34,6 +34,7 @@ import type { ApprovalRouter } from './approvals.js'
 import { undoTurns } from './history.js'
 import {
   sameSandbox,
+  markCodexOptions,
   sessionOptions,
   settingsFromState,
   settingsUpdateFor,
@@ -125,6 +126,8 @@ export interface CodexSessionDeps {
    * thread's own turn.
    */
   readonly subagentsRunning?: (threadId: string) => boolean
+  /** See `AgentSession.outlasting`. */
+  readonly outlasting?: (threadId: string) => readonly string[]
   /** Every send on this conversation has had its `turn/start` answered or refused. */
   readonly startSettled?: (threadId: string) => void
 }
@@ -336,6 +339,8 @@ export class CodexSession implements AgentSession {
     return sessionOptions(this.#state, this.#catalog)
   }
 
+  markedOptions(): readonly ConfigOption[] { return markCodexOptions(this.options()) }
+
   /** The folders this thread may change, read back from what Codex last reported. */
   async writeRoots(): Promise<WriteRootsReadback> {
     return writeRootsReadback(this.#state, this.#catalog, 'runtimeWorkspaceRoots' in this.#pendingOverrides)
@@ -447,6 +452,9 @@ export class CodexSession implements AgentSession {
     this.#catalog = catalog
     this.deps.emit({ type: 'session/options', sessionId: this.id, options: this.options() })
   }
+
+  /** Whose models this conversation is on, by Codex's own name for it. */
+  get modelProvider(): string | null { return this.#state.modelProvider ?? null }
 
   #replaceState(next: ThreadState): void {
     const previous = this.#state
@@ -744,6 +752,10 @@ export class CodexSession implements AgentSession {
     const own = this.interruptTurn()
     const [result] = await Promise.allSettled([own.then(() => this.#endCommands(commands)), this.#stopTree()])
     if (result.status === 'rejected') throw result.reason
+  }
+
+  outlasting(): readonly string[] {
+    return this.deps.outlasting?.(this.id) ?? []
   }
 
   /**
@@ -1125,7 +1137,7 @@ const reviewTitle = (target: ReviewRequest): string => {
     case 'commit':
       return `Review of commit ${target.sha.slice(0, 7)}`
     case 'custom':
-      return `Review: ${nameFromMessage(target.instructions, 48) ?? 'custom instructions'}`
+      return `Review: ${nameFromMessage(target.instructions) ?? 'custom instructions'}`
   }
 }
 

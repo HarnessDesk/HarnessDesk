@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { findOption, sessionKey, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RunsUnseen, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageCleanupPreview, StorageKeptWorktree, Worktree, WorktreeChanges, WorktreeCommit } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, partlyInGitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, WorktreePartlyInGitError, type WorktreeClaim } from './worktree.js'
+import { assertOwnWorktree, clearHalfRestored, createDetached, goneProjectOf, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, partlyInGitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, WorktreePartlyInGitError, type WorktreeClaim } from './worktree.js'
 import { dropBranch, type BranchGrounds } from './branch-removal.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { gitCommandsOff } from './git-hardening.js'
@@ -270,6 +270,12 @@ export class SessionWorktrees {
     return this.#serial(async () => this.index.worktreesAt(path).filter(row => row.state !== 'removed').map(nameOf))
   }
 
+  /** Where the project of the worktree at `path` was, when it is not there any more. Only for a worktree some chat has here. */
+  projectGone(path: string): string | null {
+    const record = this.index.worktreesAt(path).find(row => row.state !== 'removed')
+    return record ? goneProjectOf(record.path, record.root) : null
+  }
+
   /** A chat that never got its first message lets go of the worktree it was started in, which was there before it. */
   leave(runtime: RuntimeId, id: SessionId): Promise<void> {
     return this.#serial(async () => { if (!this.test(runtime, id)) this.index.forgetWorktree(runtime, id) })
@@ -364,11 +370,11 @@ export class SessionWorktrees {
     return { warning: error instanceof Error ? error.message : String(error), ...(error instanceof WorktreeAsideError ? { aside: error.folder } : {}) }
   }
 
-  /** The kept worktrees whose folder stands under another name (`session/worktreesAside`). */
+  /** The worktrees whose folder stands under another name, a conversation's in use as well as a kept one (`session/worktreesAside`). */
   async aside(): Promise<HostResult<'session/worktreesAside'>> {
     const found = new Map<string, HostResult<'session/worktreesAside'>[number]>()
     for (const row of this.index.storageWorktrees()) {
-      if (row.state !== 'kept' || found.has(row.path)) continue
+      if (row.state === 'removed' || found.has(row.path)) continue
       const folder = await setAsideOf(row.path)
       if (folder) found.set(row.path, { runtime: row.runtime, sessionId: row.id, title: row.title, path: row.path, folder })
     }
@@ -403,7 +409,7 @@ export class SessionWorktrees {
    * at all that are left in that same turn, and it is tried once more if it still may go.
    */
   async dropLaneBranches(root: string, common: string, branches: readonly BranchGrounds[],
-    again: (left: ReadonlySet<string>) => Promise<readonly BranchGrounds[]> = async () => []): Promise<ReadonlySet<string>> {
+    again: (left: ReadonlySet<string>) => Promise<readonly BranchGrounds[]>): Promise<ReadonlySet<string>> {
     const gone = new Set<string>(), left = new Set(branches.map(({ name }) => name)), off = await gitCommandsOff(root)
     let may = branches
     for (const { name } of branches) {
@@ -598,6 +604,8 @@ export class SessionWorktrees {
       check()
       const record = this.index.worktree(runtime, id)
       if (!record) return {}
+      await this.#lookForBranch(record)
+      check()
       // It goes on where it is. Only Restore looks for its worktree again: a chat at work is not moved by being opened.
       // The folder is always named, or the agent would go by its own record of where it was.
       const said = this.inMain(runtime, id), there = this.#opensInMain(record) && record.state !== 'removed' && await this.#hasManagedCheckout(record).catch(() => false)
@@ -635,7 +643,9 @@ export class SessionWorktrees {
         const exists = await access(record.path).then(() => true, () => false)
         check()
         if (!exists) throw new SessionFolderGoneError('The worktree folder no longer exists. Recreate it before reopening.', record.path)
-        throw new Error('The managed worktree could not be verified. Review it before reopening.')
+        const gone = goneProjectOf(record.path, record.root)
+        throw new Error(gone ? `The project is no longer at ${gone}. This chat’s files are still in ${record.path}.`
+          : 'The managed worktree could not be verified. Review it before reopening.')
       }
       const saved = this.index.get(runtime, id)?.cwd
       // Until its agent has heard that it is back here, what it reports can still be the main checkout.
@@ -649,6 +659,14 @@ export class SessionWorktrees {
       if (cwd !== saved) await this.#locate(runtime, id, cwd, check)
       return { cwd }
     })
+  }
+
+  /** Says with the conversation's row whether a worktree with no folder has lost its branch too, so none is offered from it. */
+  async #lookForBranch({ root, path, branch }: SessionWorktreeRecord): Promise<void> {
+    if (!branch) return
+    const there = await stat(path).then(info => info.isDirectory(), () => false)
+    // A repository that cannot be asked says nothing about its branches.
+    this.index.setWorktreeBranchGone(path, !there && !await branchExists(root, branch).catch(() => true))
   }
 
   /**
@@ -791,9 +809,15 @@ export class SessionWorktrees {
       const record = this.index.worktree(runtime, id)
       if (!record) throw new Error('This conversation has no worktree of its own to recreate.')
       if (record.state !== 'removed') await putBackAside(record.path)
-      if (record.state !== 'removed' && await access(record.path).then(() => true, () => false)) {
-        throw new Error('The worktree is already there. Reopen the conversation to carry on.')
+      // `lstat`: a link to nowhere stands there too.
+      if (record.state !== 'removed' && await lstat(record.path).then(() => true, () => false)) {
+        const own = await this.#hasManagedCheckout(record).catch(() => false) &&
+          (!!this.test(runtime, id) || await assertOwnWorktree(record.path, this.#claim(record)).then(() => true, () => false))
+        throw new Error(own ? 'The worktree is already there. Reopen the conversation to carry on.'
+          : `The worktree cannot be recreated, because something else stands at ${record.path}. Move it, then try again.`)
       }
+      check()
+      await this.#lookForBranch(record)
       check()
       if (!this.test(runtime, id) && (!record.branch || !await branchExists(record.root, record.branch))) {
         throw new Error(record.branch

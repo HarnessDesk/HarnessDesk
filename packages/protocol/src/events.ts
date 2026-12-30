@@ -105,7 +105,15 @@ export type AgentEvent =
       readonly tasks: readonly BackgroundTask[]
     }
   /** A single conversation lost its process; history and membership remain. */
-  | { readonly type: 'session/detached'; readonly sessionId: SessionId }
+  | {
+      readonly type: 'session/detached'
+      readonly sessionId: SessionId
+      /**
+       * Only where the agent's program ended by itself: what a turn it was in the middle of says under it
+       * (`agentClosedMessage`), and when that was. Absent for one that was asked to end, whose turn reads as stopped.
+       */
+      readonly ended?: { readonly message: string; readonly at: number }
+    }
   | { readonly type: 'session/closed'; readonly sessionId: SessionId }
   // -- turn lifecycle
   | { readonly type: 'turn/started'; readonly sessionId: SessionId; readonly turn: Turn }

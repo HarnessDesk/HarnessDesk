@@ -201,7 +201,7 @@ it('an unverified recent folder offers an explicit open before reading project s
   expect(store.transport.request).not.toHaveBeenCalledWith('goal/list', { root: unresolved.path })
   expect(container.textContent).not.toContain('Committed notes')
   await act(async () => button('Open folder').click())
-  expect(store.openWorkspace).toHaveBeenCalledWith(unresolved.path)
+  expect(store.openWorkspace).toHaveBeenCalledWith(unresolved.path, { chosen: true })
 })
 
 it('a recorded directory that no longer verifies offers Open before reading any project detail', async () => {
@@ -211,7 +211,7 @@ it('a recorded directory that no longer verifies offers Open before reading any 
   expect(store.projectChecks).not.toHaveBeenCalled()
   expect(container.textContent).not.toContain('Committed notes')
   await act(async () => button('Open folder').click())
-  expect(store.openWorkspace).toHaveBeenCalledWith(DOCS.path)
+  expect(store.openWorkspace).toHaveBeenCalledWith(DOCS.path, { chosen: true })
 })
 
 it('a remembered project reads its settings and memory from the captured directory', async () => {
@@ -254,7 +254,7 @@ it('a project not open says how to reach its Agents, and is opened or forgotten 
   expect(container.textContent).toContain('Open this project to start its Agents')
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click())
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(one=>one.textContent?.trim()==='Open')!.click())
-  expect(store.openWorkspace).toHaveBeenCalledWith(DOCS.path)
+  expect(store.openWorkspace).toHaveBeenCalledWith(DOCS.path, { chosen: true })
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click())
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(one=>one.textContent?.trim()==='Forget')!.click())
   expect(store.forgetWorkspace).toHaveBeenCalledWith(DOCS.path)

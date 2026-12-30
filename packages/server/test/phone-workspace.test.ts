@@ -121,7 +121,27 @@ test('an unloaded untitled session uses its scrubbed indexed opening as the desk
   const f = await fixture()
   try {
     f.index.upsert(summary('opening', { title: '', preview: 'Fix /Users/jane/proj/src/a.ts for dev@example.com\nSecond line' }))
-    assert.equal(f.workspace.sessionsList({}).rows[0]?.title, 'Fix … for …')
+    assert.equal(f.workspace.sessionsList({}).rows[0]?.title, 'Fix a.ts for …')
+  } finally { await f.done() }
+})
+
+test('chats named alike in one project are numbered on the phone in the order they began, as in the sidebar', async () => {
+  const f = await fixture()
+  try {
+    const ask = 'can you please fix the checkout total'
+    const add = (id: string, cwd: string, createdAt: number, over: Partial<SessionSummary> = {}): void => f.index.upsert(summary(id, { title: null, preview: ask, cwd, createdAt, updatedAt: NOW - 10 * HOUR + createdAt, ...over }))
+    add('third', '/work/shop', 3)
+    add('first', '/work/shop', 1)
+    add('second', '/work/shop', 2)
+    add('elsewhere', '/work/site', 4)
+    add('other', '/work/shop', 5, { title: 'Checkout total' })
+    const titles: Record<string, string> = Object.fromEntries(f.workspace.sessionsList({}).rows.map(row => [row.id.slice('fake-agent:'.length), row.title]))
+    assert.deepEqual({ ...titles }, { third: 'Fix the checkout total (3)', second: 'Fix the checkout total (2)', first: 'Fix the checkout total', elsewhere: 'Fix the checkout total', other: 'Checkout total' })
+    assert.deepEqual(new Set(f.workspace.workSessions({}).items.map(item => item.title)), new Set(Object.values(titles)))
+    // The numbers belong to the lists: a second page goes on from the first.
+    const page = f.workspace.sessionsList({ limit: 2 })
+    const rest = f.workspace.sessionsList({ limit: 5, cursor: page.next! })
+    for (const row of [...page.rows, ...rest.rows]) assert.equal(row.title, titles[row.id.slice('fake-agent:'.length)])
   } finally { await f.done() }
 })
 
@@ -259,7 +279,8 @@ test('free text loses paths, addresses and keys before it leaves the desk', () =
   assert.equal(scrub('use a/b and/or c'), 'use a/b and/or c', 'ordinary prose with a slash is left alone')
   assert.equal(scrub('  many   spaces\nand lines '), 'many spaces and lines')
   assert.equal(scrub('word '.repeat(80)).length, 120)
-  assert.equal(scrub('x'.repeat(300)), '…', 'a long unbroken run is key-shaped, not prose')
+  assert.equal(scrub('12ab'.repeat(50)), '…', 'a long run of letters and digits is key-shaped, not prose')
+  assert.equal(scrub('x'.repeat(200)), `${'x'.repeat(119)}…`, 'one letter again and again is only long')
 })
 
 // ------------------------------------------------------------ folders that are gone
@@ -1300,7 +1321,7 @@ for (const [verb, params] of [
   } as unknown as HostContext['sessionIndex'], registry: { get: () => undefined } as unknown as HostContext['registry'], conversations: { read: at => f.index.conversations.read(at) } as HostContext['conversations'], runtimes: {
     resolve: () => ({ info: { id: agent, capabilities: { deleteHistory: 'erase' }, presentation: { name: 'Agent' } } }),
     ensureStarted: async () => {},
-  } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'],
+  } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'], chatNames: { settle: async () => {} } as unknown as HostContext['chatNames'],
     archive: { requireReadable: async () => {}, set: async () => {} } as unknown as HostContext['archive'],
     servers: { close: async () => {} } as unknown as HostContext['servers'], sessionWorktrees: {
       remember: async () => {}, prepare: async () => ({}), comeBack: async () => ({}), endingFolder: () => null, cleanup: async () => ({}),

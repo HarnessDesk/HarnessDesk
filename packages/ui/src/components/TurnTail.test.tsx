@@ -244,6 +244,26 @@ describe('the remedy beside a failed turn', () => {
     expect(store.queue).toHaveBeenCalledWith(continueStoppedTurnContent(''), sessionKey(agent, sessionId('s1')))
   })
 
+  it.each([
+    ['held as the desk quit', { status: 'paused', reason: 'Stopped when HarnessDesk quit.' }, {}, true],
+    ['held by a reply of its own', { status: 'waiting', reason: null }, { held: 'The agent refused it.' }, true],
+    ['only timed for later', { status: 'waiting', reason: null }, { sendAt: Date.now() + 60 * 60_000 }, false],
+  ] as const)('Continue with messages %s', async (_case, queue, message, sends) => {
+    const turn = failedTurn('interrupted', { error: { message: 'Stopped when HarnessDesk quit. Send a message to continue.', code: 'interrupted' } })
+    const key = sessionKey(agent, sessionId('s1'))
+    const waiting = { ...queue, messages: [{ id: 'q1', input: [{ type: 'text', text: 'then this' }], queuedAt: 1, state: 'queued', ...message }] }
+    const snapshot = { ...emptySnapshot(), runtimes: [info()], queues: new Map([[key, waiting]]) } as unknown as AppSnapshot
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, queue: vi.fn(), flushQueue: vi.fn() }
+    const session = { id: sessionId('s1'), runtime: agent, cwd: '/work', turns: [turn], usage: null } as unknown as Session
+    await act(async () => root.render(
+      <StoreProvider store={store as unknown as AppStore}><TurnTail turn={turn} session={session} /></StoreProvider>,
+    ))
+    act(() => container.querySelector<HTMLButtonElement>('[data-slot="alert"] button')!.click())
+    // What waits is what the person wants next: it goes, and nothing is added behind it.
+    expect(store.flushQueue.mock.calls).toEqual(sends ? [[key]] : [])
+    expect(store.queue).toHaveBeenCalledTimes(sends ? 0 : 1)
+  })
+
   it('Continue asks for the rest of a cut-off answer and quotes where it ended, rather than sending a bare word', async () => {
     const turn = { ...failedTurn(undefined), status: 'interrupted', error: null } as Turn
     const snapshot = { ...emptySnapshot(), runtimes: [info()] } as unknown as AppSnapshot

@@ -1,4 +1,4 @@
-import { findOption, type AgentSession, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
+import { findOption, refuseOptionValue, type AgentSession, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 
 import { HOLD_WAIT_MS, setAndReadBack } from './ceilings/hold.js'
 import { SETTABLE, grew, within } from './client-agents.js'
@@ -19,7 +19,7 @@ const said = (option: ConfigOption | undefined, value: OptionValue): number => o
   ? RISKS.indexOf(option.choices.find(choice => choice.value === value)?.risk) : option?.category === '_permissions' && value ? 1 : 0
 
 /** The controls that let the agent do more in this conversation than the start worked out. */
-const freer = (settled: readonly ConfigOption[], now: readonly ConfigOption[]): readonly ConfigOption[] => now.filter(option => {
+export const freer = (settled: readonly ConfigOption[], now: readonly ConfigOption[]): readonly ConfigOption[] => now.filter(option => {
   const was = findOption(settled, option.id)
   // The same value, which the agent now says does more.
   if (option.currentValue === was?.currentValue) return said(option, option.currentValue) > said(was, option.currentValue)
@@ -32,7 +32,8 @@ const freer = (settled: readonly ConfigOption[], now: readonly ConfigOption[]): 
   return option.type === 'boolean' ? recommended : grew(recommended ? { ...option, category: '_permissions' } : option, was?.currentValue)
 })
 
-const called = (option: ConfigOption, value: unknown): string => {
+/** What a control's value is called. */
+export const called = (option: ConfigOption, value: unknown): string => {
   const label = option.type === 'select' ? option.choices.find(choice => choice.value === value)?.label ?? String(value) : value ? 'on' : 'off'
   return label.slice(0, 40)
 }
@@ -53,6 +54,40 @@ const assertKept = (settled: readonly ConfigOption[], live: AgentSession): void 
   const loose = freer(settled, reading(settled, live))
   if (loose[0]) throw refusal(settled, loose[0])
 }
+
+/** A control that says what the agent may do, by any of the marks `freer` goes by. */
+const permits = (option: ConfigOption): boolean => option.category === '_permissions' || option.category === 'mode' || option.type === 'select' && option.carefulOrder !== undefined ||
+  option.recommendedValue !== undefined && !SETTABLE.has(option.category ?? '')
+
+/**
+ * A start in a new worktree, held to `project`: what the agent answered the same start in the project's own folder. A worktree is a new folder,
+ * cut from the default branch, so a setting the project keeps for itself may not be in it. A control that would let the
+ * agent do more is put on the project's value, and one that cannot be ends the start. What is more careful in the worktree stays. A permission
+ * only the worktree has compares with nothing: it ends the start too, unless it stands on its own most careful choice.
+ */
+export const asInProject = async (project: readonly ConfigOption[], values: Readonly<Record<string, OptionValue>>, here: readonly ConfigOption[],
+  read: (values: Readonly<Record<string, OptionValue>>) => Promise<readonly ConfigOption[]>): Promise<{ readonly values: Readonly<Record<string, OptionValue>>; readonly options: readonly ConfigOption[] }> => {
+  let held = values, options = here
+  // Each round puts one more control on the project's value, or ends the start.
+  for (;;) {
+    const loose = freer(project, options), gone = project.find(option => permits(option) && !findOption(options, option.id))
+    if (gone) throw notAsInProject(gone)
+    const added = options.find(option => permits(option) && !findOption(project, option.id) && !(option.type === 'select' && option.carefulOrder?.[0] === option.currentValue))
+    if (added) throw notInProject(added)
+    if (loose.length === 0) return { values: held, options }
+    for (const option of loose) {
+      const was = findOption(project, option.id)
+      // Already on it, and it lets the agent do more there; or put on it, and not taken.
+      if (!was || option.currentValue === was.currentValue || held[option.id] === was.currentValue || refuseOptionValue(option, was.currentValue) !== null) throw was ? notAsInProject(was) : notInProject(option)
+      held = { ...held, [option.id]: was.currentValue }
+    }
+    options = await read(held)
+  }
+}
+const notAsInProject = (option: ConfigOption): StartRefused =>
+  new StartRefused(`${option.label.slice(0, 40)} cannot be on “${called(option, option.currentValue)}” in a new worktree, as it is in the project.`)
+const notInProject = (option: ConfigOption): StartRefused =>
+  new StartRefused(`${option.label.slice(0, 40)} is on “${called(option, option.currentValue)}” in a new worktree, and the project has no such setting to go by.`)
 
 /** What the start worked out, with what was asked for by name on top. */
 export const settledWith = (settled: readonly ConfigOption[], picks: readonly { readonly option: string; readonly value: OptionValue }[]): readonly ConfigOption[] => settled.map(option => {

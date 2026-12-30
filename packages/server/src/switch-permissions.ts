@@ -87,8 +87,8 @@ export function switchPermissions(source: readonly ConfigOption[], sourceDefault
       const defaults = sourceDefaults.find(one => one.id === option.id && one.type === option.type)
       const wanted = defaults ? ordinary(defaults) : undefined
       if (!defaults || wanted === undefined || option.currentValue !== wanted || widened(option, option.currentValue))
-        throw new Error(defaults && wanted !== undefined
-          ? `This chat has custom permissions. Set ${option.label} to ${choiceLabel(option, wanted)} before switching agents.`
+        throw new Error(defaults && wanted !== undefined && wanted !== option.currentValue
+          ? `${option.label} is ${choiceLabel(option, option.currentValue)}. Set it to ${choiceLabel(option, wanted)} before switching agents.`
           : 'This chat has custom permissions. Restore its ordinary permission settings before switching agents.')
     }
     // The new chat opens on the new agent's ordinary setting. Its own default

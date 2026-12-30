@@ -143,6 +143,26 @@ test('client entries share the file and remain outside session audit queries', a
   assert.equal((await log.query({ root: '/repo' })).length, 1)
 })
 
+test('a request dropped as the one beside it was declined leaves no note that it expired', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'approval-beside-'))
+  const runtime = new FakeRuntime()
+  const host = new Host({ logger: silent, state: new StateStore(join(dir, 'state.json')), catalogRefreshMs: 0 })
+  t.after(() => host.dispose())
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
+  host.register(runtime)
+  await host.start()
+  const session = await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })
+  const live = runtime.sessions.get(session.id)!
+  await live.send([{ type: 'text', text: 'Edit it and run the tests.' }])
+  const id = approvalId('beside')
+  void live.askApproval(id)
+  runtime.emit({ type: 'approval/resolved', sessionId: session.id, approvalId: id, resolution: { outcome: 'expired', besideDecline: true } })
+  live.finish()
+  assert.equal(host.registry.hasApproval(FAKE_RUNTIME_ID, session.id, id), false)
+  assert.deepEqual(host.registry.get(FAKE_RUNTIME_ID, session.id)!.session.turns.flatMap(turn => turn.items).filter(item => item.type === 'notice'), [])
+  assert.deepEqual(await host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, approvalId: id, decision: { type: 'cancel' } }), { outcome: 'expired' })
+})
+
 test('an expired request leaves a transcript note and a stale response never reaches the agent', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'approval-expired-'))
   const runtime = new FakeRuntime()

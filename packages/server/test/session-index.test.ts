@@ -784,6 +784,28 @@ test('simulator claims survive restart, reject competing claims, and release on 
   } finally { index.close() }
 })
 
+test('what a person answered is kept with its conversation over a restart, and goes when the conversation is deleted', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'hd-answers-')), 'sessions.sqlite')
+  let index = new SessionIndex(file)
+  const a = row('a'), b = row('b')
+  const answer = (at: number) => ({ itemId: `call-${at}`, requestedAt: at, decidedAt: at + 1, asked: [{ question: 'Which color?', answer: 'You chose: Blue' }] })
+  index.upsert(a)
+  index.upsert(b)
+  index.addAnswer(runtime, a.id, answer(1))
+  index.addAnswer(runtime, a.id, answer(2))
+  index.close()
+  index = new SessionIndex(file)
+  try {
+    assert.deepEqual(index.answers(runtime, a.id), [answer(1), answer(2)])
+    assert.deepEqual(index.answers(runtime, b.id), [])
+    for (let at = 3; at < 120; at++) index.addAnswer(runtime, a.id, answer(at))
+    assert.equal(index.answers(runtime, a.id).length, 100)
+    assert.equal(index.answers(runtime, a.id).at(-1)?.requestedAt, 119)
+    index.deleted(runtime, a.id)
+    assert.deepEqual(index.answers(runtime, a.id), [])
+  } finally { index.close() }
+})
+
 test('only a person-approved transfer can displace an active simulator owner', async () => {
   const index = new SessionIndex(':memory:')
   const a = row('a'), b = row('b')

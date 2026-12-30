@@ -168,7 +168,7 @@ export const FolderPicker = ({ onClose, onChoose, title = 'Choose a project fold
             disabled={!listing}
             onClick={async () => {
               if (!listing || !active.current) return
-              if (await (onChoose ? onChoose(listing.path) : store.openWorkspace(listing.path, { added: true }))) close(true)
+              if (await (onChoose ? onChoose(listing.path) : store.openWorkspace(listing.path, { chosen: true, added: true }))) close(true)
             }}
           >
             Open {listing ? `“${crumbsOf(listing.path).at(-1)?.name ?? listing.path}”` : 'folder'}

@@ -4,6 +4,7 @@ import type { ItemId, TurnId } from './ids.js'
 import type { AgentItem, FileChange, ItemDelta, UserMessageItem } from './items.js'
 import type { Session, Turn } from './session.js'
 import { isNoticeTurn } from './notice-turn.js'
+import { cutTurn } from './turn-stop.js'
 import { isWalkthroughPrompt } from './walkthrough.js'
 
 /**
@@ -328,7 +329,8 @@ export const reduceSession = (session: Session, event: AgentEvent): Session => {
         ? {
             ...session,
             status: { type: 'idle' },
-            turns: session.turns.map((turn) => turn.status === 'inProgress' ? { ...turn, status: 'interrupted' } : turn),
+            turns: session.turns.map((turn): Turn => turn.status !== 'inProgress' ? turn
+              : event.ended ? cutTurn(turn, event.ended.at, event.ended.message) : { ...turn, status: 'interrupted' }),
           }
         : session
 
@@ -493,6 +495,13 @@ export const subagentsOutlastTurn = (session: Session): boolean =>
  * conversation itself is working; this one only decides the Stop control.
  */
 export const isStoppable = (session: Session): boolean => isBusy(session) || subagentsOutlastTurn(session)
+
+/**
+ * The turn a Stop is for: the one that runs, or the newest one while it is over and its sub-agents still work. Sent with
+ * the Stop, so that one that comes too late ends nothing of a turn that has begun since.
+ */
+export const stoppableTurnId = (session: Session | null | undefined): TurnId | undefined =>
+  runningTurnId(session) ?? (session && subagentsOutlastTurn(session) ? session.turns.findLast((turn) => !isNoticeTurn(turn))?.id : undefined)
 
 /** Flattened transcript across every turn, in order — what the chat view renders. */
 export const allItems = (session: Session): AgentItem[] =>

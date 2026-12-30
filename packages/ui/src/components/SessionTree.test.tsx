@@ -1637,7 +1637,7 @@ it.each([
   }
   expect(startSessionIn).toHaveBeenCalledExactlyOnceWith(real)
   expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
-  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith(real)
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith(real, { chosen: true })
 })
 
 it('two rooms of one name in a project outside the tree are two rows', () => {
@@ -2050,8 +2050,19 @@ it('uses the first ask while the history row still has no title or preview', () 
   const { container: tree } = treeWith([], [indexed], [live], {}, undefined, key)
 
   const row = tree.querySelector<HTMLButtonElement>('button[data-active]')
-  expect(row?.textContent).toContain(firstAsk)
+  // The row says a short name; the whole of what was asked is on its hover.
+  expect(row?.textContent).toContain('List the storefront files')
+  expect(row?.textContent).not.toContain('product cards')
+  expect(row?.title.split('\n')[0]).toContain(firstAsk)
   expect(row?.textContent).not.toContain('Untitled session')
+})
+
+it('says nothing but its name on the hover of a chat somebody named', () => {
+  const named = summary({ id: 'named', title: 'Storefront map', preview: 'List the storefront files and tell me where the product cards are implemented.' })
+  const { container: tree } = treeWith([], [named], [])
+  const row = [...tree.querySelectorAll<HTMLElement>('button[title]')].find(one => one.textContent?.includes('Storefront map'))
+  expect(row?.title).toContain('Storefront map')
+  expect(row?.title).not.toContain('product cards')
 })
 
 it('reads the ask past the context blocks the composer puts before it', () => {
@@ -2390,6 +2401,18 @@ it('starts Rename with the name the row shows, selected, even when that name is 
   // Confirmed as offered, nothing is renamed: the row keeps following its first message.
   act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
   expect(renameSession).not.toHaveBeenCalled()
+})
+
+it('starts Rename with the shown name where an agent lists the chat by the message itself', () => {
+  const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
+  const asked = 'can you please fix the footer?'
+  const row = { id: 'session-m', runtime: runtime.id, title: asked, preview: asked, cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived: false } as unknown as SessionSummary
+  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], history: [row] } as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openSession: vi.fn(), renameSession: vi.fn() } as unknown as AppStore
+  act(() => { root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>) })
+  act(() => [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find(button => button.getAttribute('aria-label') === 'Actions for Fix the footer')!.click())
+  act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Rename'))!.click())
+  expect(container.querySelector<HTMLInputElement>('[data-left-rename] input')!.value).toBe('Fix the footer')
 })
 
 it('starts Rename on a numbered row with the name alone, never its (2)', () => {

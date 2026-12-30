@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 /**
@@ -46,11 +47,18 @@ export const readWindowState = async (file, displays) => {
   return { bounds: { ...DEFAULT_BOUNDS }, maximized: false }
 }
 
-export const writeWindowState = async (file, state) => {
+/**
+ * Written before this returns, and put in its place whole. The last write is the window's own close at a quit, and the
+ * process ends right behind it: one still under way then left an empty file, and the next window its default place.
+ */
+export const writeWindowState = (file, state) => {
+  const pending = `${file}.${process.pid}.tmp`
   try {
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, `${JSON.stringify(state, null, 2)}\n`)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(pending, `${JSON.stringify(state, null, 2)}\n`)
+    renameSync(pending, file)
   } catch {
     // Losing geometry is not worth surfacing to the user.
+    try { rmSync(pending, { force: true }) } catch { /* Nor is what is left of the try. */ }
   }
 }

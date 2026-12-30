@@ -1,4 +1,4 @@
-import { editOf, typedUserText } from '@harnessdesk/protocol'
+import { editOf, sessionLabel, typedUserText } from '@harnessdesk/protocol'
 
 import type { AgentItem, FileChange, Session } from '@harnessdesk/protocol'
 
@@ -119,7 +119,7 @@ const diffStats = (change: FileChange): string => {
 }
 
 export const titleOf = (session: Session): string =>
-  session.title?.trim() || session.preview?.trim() || 'an untitled conversation'
+  sessionLabel(session.title, session.preview, 'an untitled conversation')
 
 /**
  * The goal a previous hand-off carried into this conversation.

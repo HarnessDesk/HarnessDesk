@@ -641,6 +641,9 @@ test('a check is run again only after a look at the exact command, once per key,
     const hidden = (await look(6)).result
     assert.equal(hidden.code, 'commandHidden')
     assert.ok(!JSON.stringify(hidden).includes('/home/dev'))
+    // Nor is one with a run of 40 characters in it, whatever it reads as.
+    d.state.command = 'pnpm test the-staging-bucket-of-the-checkout-service-for-orders'
+    assert.equal((await look(9)).result.code, 'commandHidden')
     d.state.command = 'pnpm test'
     // Only a check the Flow already has; nothing the phone sends is a command.
     assert.equal((await look(7, { check: 'writer' })).result.code, 'noCheck')

@@ -615,6 +615,57 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     assert.equal(recordOf(home, pointer.sessionId)['state'], 'removed')
   })
 
+  test('the project folder moved or went from under a chat in a worktree: it says so, offers no merge, and keeps every file', async t => {
+    for (const how of ['moved', 'its Git folder deleted'] as const) await t.test(how, async t => {
+      const { host, pointer, tree, repo, root } = await fixture(t)
+      await host.call('workspace/open', { path: repo })
+      const ask = () => host.call('worktree/mergeState', { path: tree.path }), notes = join(tree.path, 'notes.md')
+      await writeFile(notes, 'an afternoon of work')
+      assert.deepEqual((await ask()).uncommitted, ['notes.md'])
+      const from = how === 'moved' ? repo : join(repo, '.git'), to = join(root, 'elsewhere')
+      await rename(from, to)
+
+      const state = await ask()
+      assert.equal(state.projectGone, from)
+      assert.equal(state.base, null)
+      const says = { message: `Nothing was committed or merged: the project is no longer at ${from}. This chat’s files are still in ${tree.path}.` }
+      await assert.rejects(host.call('worktree/mergeBack', { path: tree.path, base: 'main', commit: { files: ['notes.md'], message: 'Notes' } }), says)
+      // Archived and brought back, the files are where they were.
+      await host.call('session/archive', { ...pointer, archived: true })
+      assert.equal(await readFile(notes, 'utf8'), 'an afternoon of work')
+      await host.call('session/archive', { ...pointer, archived: false })
+      assert.equal(await readFile(notes, 'utf8'), 'an afternoon of work')
+
+      // Put back where it was, everything is as before.
+      await rename(to, from)
+      const back = await ask()
+      assert.equal(back.projectGone, undefined)
+      assert.deepEqual([back.base, back.uncommitted], ['main', ['notes.md']])
+    })
+  })
+
+  test('a chat reopened in a worktree whose project is gone is told that, with where its files are', async t => {
+    const { host, home, tree, repo, root, pointer, runtime } = await fixture(t)
+    await writeFile(join(tree.path, 'notes.md'), 'an afternoon of work')
+    await host.call('storage/kept', {}) // It is recorded and marked by now.
+    await rename(repo, join(root, 'elsewhere'))
+    const index = new SessionIndex(join(home, 'sessions.sqlite'))
+    t.after(async () => index.close())
+    await assert.rejects(new SessionWorktrees(index, home, () => []).prepare(pointer.runtime as never, pointer.sessionId as never, undefined, { cwd: tree.path }),
+      { message: `The project is no longer at ${repo}. This chat’s files are still in ${tree.path}.` })
+    // After a restart the card can still be asked for, and its Show files opens the folder.
+    await host.dispose()
+    const revealed: string[] = []
+    const next = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'), libraryHome: join(home, 'library'),
+      logger: new Logger('test', { level: 'error', console: false }), revealPath: async path => { revealed.push(path) } })
+    next.register(runtime)
+    t.after(async () => next.dispose())
+    await next.start()
+    assert.equal((await next.call('worktree/mergeState', { path: tree.path })).projectGone, repo)
+    await next.call('workspace/reveal', { path: tree.path })
+    assert.deepEqual(revealed, [tree.path])
+  })
+
   test('a worktree from before there were marks is the conversation’s own while no other one is recorded there', async t => {
     for (const what of ['alone', 'another recorded there', 'a later conversation starts in it', 'a mark for another', 'a mark that cannot be read', 'a mark naming nobody'] as const) await t.test(what, async t => {
       const { host, pointer, tree, repo, runtime } = await fixture(t)
@@ -728,9 +779,12 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     assert.equal(await readFile(await markOf(tree.path), 'utf8'), names)
     await writeFile(join(tree.path, 'tracked.txt'), 'changed on the branch\n')
     git(tree.path, 'commit', '-qam', 'Synthetic change')
-    await writeFile(join(repo, 'tracked.txt'), 'unsaved in the main checkout\n')
+    // The switch fails for something nobody can know before it: a filter that writes the file in a worktree only.
+    await mkdir(join(repo, '.git', 'info'), { recursive: true })
+    await writeFile(join(repo, '.git', 'info', 'attributes'), 'tracked.txt filter=picky\n')
+    for (const [key, value] of [['clean', 'cat'], ['smudge', 'test -f .git && cat'], ['required', 'true']] as const) git(repo, 'config', `filter.picky.${key}`, value)
     await host.call('workspace/open', { path: repo })
-    await assert.rejects(host.call('worktree/bringHome', { path: tree.path }), /was put back from its branch/)
+    await assert.rejects(host.call('worktree/bringHome', { path: tree.path }), /so the worktree stays as it was/)
     assert.equal(await readFile(await markOf(tree.path), 'utf8'), names)
     await writeFile(join(tree.path, '.env'), 'own value')
     for (const one of [pointer, second]) await host.call('session/archive', { ...one, archived: true })

@@ -255,6 +255,8 @@ interface Remembered {
   command: string
   cwd?: string
   itemId?: string
+  /** The item the live list names for it, known even when no item was seen to start it. */
+  listedItem?: string
   startedAt: number
   endedAt?: number
   /** Set when the item that started it ended badly, or when we killed it. */
@@ -309,6 +311,8 @@ export class CodexTasks implements RuntimeTasks {
   readonly #published = new Map<string, string>()
   /** The turn each thread is running, and when this process saw it start. */
   readonly #turns = new Map<string, { id: string; at: number }>()
+  /** Per thread, the items of the commands a person's Stop ended with their turn. */
+  readonly #stopped = new Map<string, Set<string>>()
   /** Counts polls begun, so a poll that started before an item ended cannot settle it. */
   #polls = 0
   #timer: ReturnType<typeof setInterval> | null = null
@@ -322,6 +326,16 @@ export class CodexTasks implements RuntimeTasks {
   async list(session: SessionId): Promise<readonly BackgroundTask[]> {
     await this.#poll(session)
     return this.#view(session)
+  }
+
+  /** The names of what outlived its turn here and still runs, by the last look. */
+  running(session: string): readonly string[] {
+    return this.#view(session as SessionId).filter((task) => task.state === 'running').map((task) => task.label)
+  }
+
+  /** Whether anything on any thread, a sub-agent's too, outlived its turn and still runs. */
+  get busy(): boolean {
+    return [...this.#threads.keys()].some((thread) => this.running(thread).length > 0)
   }
 
   noteTerminalInput({ threadId, processId, stdin }: CodexProtocol.v2.TerminalInteractionNotification): void {
@@ -428,10 +442,12 @@ export class CodexTasks implements RuntimeTasks {
   /**
    * A turn ended. What it started and is still running has outlived it, and
    * is a background task from here on; what it started and is gone was a
-   * command of the turn, and is forgotten.
+   * command of the turn, and is forgotten. `stopped` are the items of the
+   * commands still running when the person stopped this turn: Stop ends them.
    */
-  noteTurnEnded(thread: string): void {
+  noteTurnEnded(thread: string, stopped: readonly string[] = []): void {
     this.#turns.delete(thread)
+    if (stopped.length) this.#stopped.set(thread, new Set([...this.#stopped.get(thread) ?? [], ...stopped]))
     const sessions = this.#threads.get(thread)
     if (!sessions) return
     for (const [id, entry] of sessions) {
@@ -448,6 +464,7 @@ export class CodexTasks implements RuntimeTasks {
   forget(thread: string): void {
     this.#threads.delete(thread)
     this.#turns.delete(thread)
+    this.#stopped.delete(thread)
     this.#published.delete(thread)
     this.#ensureTimer()
   }
@@ -456,6 +473,7 @@ export class CodexTasks implements RuntimeTasks {
   dispose(): void {
     this.#threads.clear()
     this.#turns.clear()
+    this.#stopped.clear()
     this.#published.clear()
     if (this.#timer) clearInterval(this.#timer)
     this.#timer = null
@@ -514,6 +532,7 @@ export class CodexTasks implements RuntimeTasks {
       // is over even if its end never arrived (a reconnect, a crash), so it is
       // a background task now rather than hidden for good.
       if (entry.inTurn && !this.#turns.has(thread)) entry.inTurn = false
+      entry.listedItem = terminal.itemId
       entry.cwd ??= terminal.cwd
       entry.osPid = terminal.osPid
       entry.cpuPercent = terminal.cpuPercent
@@ -529,12 +548,18 @@ export class CodexTasks implements RuntimeTasks {
       entry.cpuPercent = undefined
       entry.rssKb = undefined
     }
-    this.#settle(sessions, seq)
+    this.#settle(thread, sessions, seq)
     this.#ensureTimer()
   }
 
+  /** Whether the person's Stop ended it. One that finished well as Stop came is finished. */
+  #cutByStop(thread: string, entry: Remembered): boolean {
+    const item = entry.itemId ?? entry.listedItem
+    return item !== undefined && entry.exitCode !== 0 && this.#stopped.get(thread)?.has(item) === true
+  }
+
   /** Decides the ended items a poll begun after them has now answered for. */
-  #settle(sessions: Map<string, Remembered>, seq: number): void {
+  #settle(thread: string, sessions: Map<string, Remembered>, seq: number): void {
     for (const [id, entry] of sessions) {
       const ending = entry.ending
       if (!ending || seq <= ending.after || entry.unpolled) continue
@@ -550,7 +575,7 @@ export class CodexTasks implements RuntimeTasks {
       // transcript keeps it; outside, it is listed as it ended.
       if (ending.inTurn) { sessions.delete(id); continue }
       if (entry.interrupted && (entry.exitCode === 130 || entry.exitCode === 0)) entry.outcome = 'stopped'
-      else if (ending.failed) entry.outcome = 'failed'
+      else if (ending.failed && !this.#cutByStop(thread, entry)) entry.outcome = 'failed'
     }
   }
 
@@ -564,7 +589,7 @@ export class CodexTasks implements RuntimeTasks {
           id: entry.processId,
           label: entry.label,
           kind: 'command' as const,
-          state: running ? ('running' as const) : (entry.outcome ?? 'completed'),
+          state: running ? ('running' as const) : (entry.outcome ?? (this.#cutByStop(thread, entry) ? 'stopped' : 'completed')),
           command: entry.command,
           startedAt: entry.startedAt,
           stoppable: running,

@@ -14,7 +14,7 @@ import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
 import { revealMotion } from '../ui/motion'
 import { toast } from '../ui/toast'
-import { Chip, Text } from './Settings'
+import { Chip, CodeText, Text } from './Settings'
 import styles from './Notices.module.css'
 
 /** How many lines a box's text takes, read from where its text lands; undefined where nothing is laid out. */
@@ -458,11 +458,17 @@ export const DecisionNotice = ({
   alternatives,
   busy = false,
   onChoose,
+  names,
+  beforeActions,
   children,
 }: {
   message: ReactNode
   /** A fact that varies, said once after the sentence: a reset time, or that there is none. */
   detail?: ReactNode
+  /** What the first answer is about, each by its whole name, such as the files it commits: all of them, scrolled when there are many. */
+  names?: { readonly label: string; readonly items: readonly string[] }
+  /** What the answer takes with it and the person may change first, such as a commit's message. */
+  beforeActions?: ReactNode
   tone?: NoticeTone
   /** Who the question is about, in place of the tone's icon. */
   mark?: ReactNode
@@ -510,7 +516,7 @@ export const DecisionNotice = ({
       <DecisionCard data-slot="decision-notice" data-surface="" data-tone={tone} role="group" aria-busy={busy || undefined}
         request={typeof message === 'string' ? message : 'decision'}
         heading={<span data-part="notice-title">{message}</span>} mark={<Lead message={lead} />}
-        choicesSlot="decision-choices" actions={<>
+        beforeActions={beforeActions} choicesSlot="decision-choices" actions={<>
           {pairSecondary ? <>{actions[0]}<DecisionActionGroup>{actions.slice(1)}</DecisionActionGroup></> : actions}
           {alternatives && alternatives.items.length > 0 ? (
             <Button
@@ -542,6 +548,9 @@ export const DecisionNotice = ({
           {children}
         </>}>
         {detail && <Text as="p" role="muted" data-part="notice-detail">{detail}</Text>}
+        {names && names.items.length > 0 && <ul aria-label={names.label} className="mt-1 max-h-28 overflow-y-auto">
+          {names.items.map(name => <li key={name}><CodeText>{name}</CodeText></li>)}
+        </ul>}
         {hints.map(choice => <Text as="p" role="meta" key={choice.id} id={`${hintId}-${choice.id}`}>{choice.label} · {choice.hint}</Text>)}
       </DecisionCard>
         {/* It opens over the link that was pressed, and a row sends the work at once. */}

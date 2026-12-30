@@ -128,8 +128,18 @@ test('phone Stop during a queued reset cancels recovery instead of sending later
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before phone stop')
   Object.assign(r.runtime.info, { capabilities: { ...r.runtime.info.capabilities, interrupt: false } })
-  await r.host.call('workspace/stop', { id: created.id })
+  assert.deepEqual(await r.host.call('workspace/stop', { id: created.id }), {}, 'the wait was what there was to stop')
   assert.equal((await r.stored()).records[0]?.state, 'stopped')
+})
+
+test('the Lead’s own Stop during a queued reset says it stopped the wait, and the next one that nothing was running', async t => {
+  const r = await rig(t), created = await r.start()
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 1000 }] } })
+  r.fail(created.id, 'rateLimit')
+  await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before the stop')
+  const stop = () => r.execute({ method: 'lead/chat/stop', params: { id: created.id } })
+  assert.deepEqual([await stop(), (await r.stored()).records[0]?.state], [{}, 'stopped'])
+  assert.deepEqual(await stop(), { nothingStopped: true })
 })
 
 

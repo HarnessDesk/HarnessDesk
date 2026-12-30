@@ -6,6 +6,7 @@ import { sessionKey, type Approval, type RuntimeId, type RuntimeInfo } from '@ha
 
 import { PaneProvider, StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { nothingTyped, settled } from '../test/press-layout'
 import { Approvals } from './Approvals'
 import { AgentIcon } from './Icons'
 
@@ -16,7 +17,8 @@ import { AgentIcon } from './Icons'
  * the top of the window rather than at the question, a screen reader never
  * entered the dialog, and the caret stayed in a composer the user had stopped
  * looking at — where the next digit typed would have answered the approval,
- * because the number keys are handled on `document`.
+ * because the number keys are handled on `document`. It waits for a sentence
+ * being written, whose words are not the card's (`Approvals.typed.test.tsx`).
  *
  * The other half is the restraint. An approval renders in its own pane whether
  * or not you are looking at that pane, and the shortcuts have always been gated
@@ -31,6 +33,7 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  nothingTyped()
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -132,6 +135,7 @@ it('takes focus when the approval is in the pane you are looking at', () => {
 
 it('takes no digit of a sentence being typed when it opens as its answer', () => {
   vi.useFakeTimers()
+  nothingTyped()
   const composer = document.createElement('textarea')
   document.body.appendChild(composer)
   const press = (key: string, at: Element): void => {
@@ -143,13 +147,17 @@ it('takes no digit of a sentence being typed when it opens as its answer', () =>
     press('p', composer)
     vi.advanceTimersByTime(100)
     const store = mount('pane-1')
-    expect(document.activeElement).toBe(card())
+    // The card waits for the sentence to pause.
+    expect(document.activeElement).toBe(composer)
     // The rest of "step 1 and 2", typed at the pace of the words before it, well past the first half second.
     for (const key of [' ', '1', ' ', 'a', 'n', 'd', ' ', '2']) { press(key, card()!); vi.advanceTimersByTime(120) }
     expect(store.respondToApproval).not.toHaveBeenCalled()
-    // After a pause the key is an answer.
+    // After a pause the card has the keyboard, and a moment later the key is an answer.
+    vi.advanceTimersByTime(1_100)
+    expect(document.activeElement).toBe(card())
     vi.advanceTimersByTime(600)
     press('1', card()!)
+    vi.advanceTimersByTime(400)
     expect(store.respondToApproval).toHaveBeenCalledOnce()
   } finally {
     vi.useRealTimers()
@@ -159,6 +167,7 @@ it('takes no digit of a sentence being typed when it opens as its answer', () =>
 
 it('takes no digit of the sentence when the next card opens a moment after the first has gone', () => {
   vi.useFakeTimers()
+  nothingTyped()
   const composer = document.createElement('textarea')
   document.body.appendChild(composer)
   const press = (key: string, at: Element): void => {
@@ -175,8 +184,9 @@ it('takes no digit of the sentence when the next card opens a moment after the f
     const store = mount('pane-1', { ...approval, id: 'ask-2' } as unknown as Approval)
     press('1', card()!)
     expect(store.respondToApproval).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(700)
+    vi.advanceTimersByTime(1_700)
     press('1', card()!)
+    vi.advanceTimersByTime(400)
     expect(store.respondToApproval).toHaveBeenCalledOnce()
   } finally {
     vi.useRealTimers()
@@ -186,6 +196,7 @@ it('takes no digit of the sentence when the next card opens a moment after the f
 
 it('takes no digit of the sentence for the next card either, nor from a key held down', () => {
   vi.useFakeTimers()
+  nothingTyped()
   const composer = document.createElement('textarea')
   document.body.appendChild(composer)
   const press = (key: string, at: Element, repeat = false): void => {
@@ -200,10 +211,11 @@ it('takes no digit of the sentence for the next card either, nor from a key held
     const store = mount('pane-1', { ...approval, id: 'ask-2' } as unknown as Approval)
     press('1', card()!)
     expect(store.respondToApproval).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(700)
+    vi.advanceTimersByTime(1_700)
     press('1', card()!, true)
     expect(store.respondToApproval).not.toHaveBeenCalled()
     press('1', card()!)
+    vi.advanceTimersByTime(400)
     expect(store.respondToApproval).toHaveBeenCalledOnce()
   } finally {
     vi.useRealTimers()
@@ -211,34 +223,13 @@ it('takes no digit of the sentence for the next card either, nor from a key held
   }
 })
 
-it('holds Escape up for no longer than the sentence, however often it is pressed', () => {
-  vi.useFakeTimers()
-  const composer = document.createElement('textarea')
-  document.body.appendChild(composer)
-  const press = (key: string, at: Element): void => {
-    act(() => { at.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
-  }
-  try {
-    mount('pane-1', null)
-    composer.focus()
-    press('p', composer)
-    const store = mount('pane-1')
-    for (let at = 0; at < 3; at += 1) { press('Escape', card()!); vi.advanceTimersByTime(200) }
-    expect(store.respondToApproval).not.toHaveBeenCalled()
-    press('Escape', card()!)
-    expect(store.respondToApproval).toHaveBeenCalledOnce()
-  } finally {
-    vi.useRealTimers()
-    composer.remove()
-  }
-})
-
-it('leaves the keys alone while something covers the card', () => {
+it('leaves the keys alone while something covers the card', async () => {
   /* A sidebar floating over a narrow window makes the pane under it inert.
-     The keys are the sidebar's then: Escape is how it is put away, and denying
-     a command nobody can see with the same press would be the worst answer
-     that key could give. A digit typed into its filter is only a digit. */
+     The keys are the sidebar's then: Escape is how it is put away, and a
+     digit typed into its filter is only a digit, never an answer to a command
+     nobody can see. */
   const store = mount('pane-1')
+  await settled()
   container.setAttribute('inert', '')
   for (const key of ['1', 'Escape']) {
     const press = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
@@ -249,36 +240,33 @@ it('leaves the keys alone while something covers the card', () => {
   }
   expect(store.respondToApproval).not.toHaveBeenCalled()
 
-  // Uncovered, the fastest safe answer is one key away again.
+  // Uncovered, no is one key away again.
   container.removeAttribute('inert')
   act(() => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
   })
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
 })
 
-it('leaves an Escape alone that something else has already spent', () => {
+it('leaves a key alone that something else has already spent', async () => {
   /* A menu open elsewhere — the sidebar's account menu, beside a pending
-     approval in a wide window — takes Escape to close itself and says so. On
-     the document, whichever listener came first answered, and the press that
-     closed the menu denied the command as well; measured in a real engine. A
-     denial cannot be taken back. */
+     approval in a wide window — takes a key for itself and says so. On the
+     document, whichever listener came first answered, and the press meant for
+     the menu denied the command as well; measured in a real engine. */
   const store = mount('pane-1')
-  // Registered after the card's, as a menu opened later would be.
-  const spend = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') event.preventDefault()
-  }
-  document.addEventListener('keydown', spend)
-  act(() => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  await settled()
+  const digit = () => act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
   })
+  // Registered after the card's, as a menu opened later would be.
+  const spend = (event: KeyboardEvent): void => event.preventDefault()
+  document.addEventListener('keydown', spend)
+  digit()
   document.removeEventListener('keydown', spend)
   expect(store.respondToApproval).not.toHaveBeenCalled()
 
-  // Unspent, the fastest safe answer is still one key away.
-  act(() => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-  })
+  // Unspent, it is still an answer.
+  digit()
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
 })
 

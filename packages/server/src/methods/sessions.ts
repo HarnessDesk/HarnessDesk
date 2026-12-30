@@ -11,6 +11,7 @@ import {
   isSessionGone,
   sessionId as makeSessionId,
   sessionKey,
+  fromEarlierFolder,
   SessionContinuationAvailableError,
   SessionFolderGoneError,
   SessionArchivedError,
@@ -35,7 +36,9 @@ import { canonicalPath, pathWithin } from '../path-identity.js'
 import { HomeFileReadError } from '../home-file.js'
 import { StartRefused } from '../phone-work.js'
 import { projectRootsWith } from '../project-repositories.js'
+import { workOutlastsTurn } from '../registry.js'
 import { readKeptTranscriptFile } from '../kept-transcript.js'
+import { OptionUnconfirmed } from '../careful-change.js'
 import { resumeSeatSession } from '../session-resume.js'
 import { folderIsGone, startFolderIsGone, takeBackStart } from '../start-take-back.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
@@ -44,7 +47,8 @@ import type { TestCheckout } from '../session-index.js'
 import type { RunsFor } from '../still-running.js'
 import { WorktreeStaysAway } from '../worktree-gone.js'
 import { grantedSession } from '../grants/settings.js'
-import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
+import { otherFolderIdentity } from '../folder-identity.js'
+import { assertAbsoluteCwd, changedWorkspaceFolder, CONFINE_DEADLINE_MS, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
 import { queueTurn, stopAsPerson, stopTask } from './turns.js'
@@ -59,9 +63,13 @@ const OPTION_CALLER_WAIT_MS = 5_000
 export const unplacedHelper = (act: 'fork' | 'review'): string => `This helper is not yet placed under its conversation. ${act === 'fork' ? 'Fork' : 'Review'} it once it is.`
 
 /** Bound only the public caller; the shared open and dispatched RPC continue. */
-const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: string, value: OptionValue): Promise<null> => {
+const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: string, value: OptionValue, sending: (settled: Promise<void>) => void): Promise<null> => {
   const deadline = performance.now() + OPTION_CALLER_WAIT_MS
   let expired = false, dispatched = false
+  // The agent's own answer, however long after the caller stopped waiting for it.
+  let took = (): void => {}, refused = (_error: unknown): void => {}
+  const answer = new Promise<void>((resolve, reject) => { took = resolve; refused = reject })
+  answer.catch(() => {})
   return new Promise<null>((resolve, reject) => {
     let settled = false
     const finish = (answer: () => void) => {
@@ -72,10 +80,10 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
     }
     const expire = () => {
       expired = true
-      const message = dispatched
-        ? 'The agent did not confirm this setting change in time. It may still take effect. Check the current setting before trying again.'
-        : 'The session did not open in time. This setting change was not sent.'
-      finish(() => reject(new Error(message)))
+      const error = dispatched
+        ? new OptionUnconfirmed('The agent did not confirm this setting change in time. It may still take effect. Check the current setting before trying again.', answer)
+        : new Error('The session did not open in time. This setting change was not sent.')
+      finish(() => reject(error))
     }
     const timer = setTimeout(expire, OPTION_CALLER_WAIT_MS)
     const overdue = () => {
@@ -91,7 +99,8 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
       if (overdue()) return
       // The phase changes immediately before dispatch, without an async gap.
       dispatched = true
-      await live.setOption(optionId, value)
+      sending(answer)
+      try { await live.setOption(optionId, value); took() } catch (error) { refused(error); throw error }
       if (!overdue()) finish(() => resolve(null))
     })().catch(error => {
       // Observe failures even after the caller has stopped waiting.
@@ -243,10 +252,10 @@ export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: Run
   return removed !== null
 }
 
-/** Whether closing its agent would end something: a turn, a question, a message on its way, a background task. */
+/** Whether closing its agent would end something: a turn, a question, a message on its way, a background task, a sub-agent. */
 const atWork = (ctx: HostContext, runtime: RuntimeId, id: SessionId): boolean => {
   const record = ctx.registry.get(runtime, id)
-  return !!record && (isBusy(record.session) || record.running.size > 0 || record.approvals.size > 0 || ctx.queue.busy(record) || record.tasks.some(task => task.state === 'running'))
+  return !!record && (isBusy(record.session) || record.running.size > 0 || record.approvals.size > 0 || ctx.queue.busy(record) || workOutlastsTurn(record))
 }
 
 /**
@@ -537,6 +546,27 @@ export function forkConversation(ctx: HostContext, params: HostParams<'session/f
   return typeof cwd === 'string' ? ctx.stillRunning.starting(cwd, null, fork) : fork()
 }
 
+/** Whether the folder at a conversation's path is still the one saved for it. True where none was saved. */
+const inSavedFolder = async (ctx: HostContext, runtime: RuntimeId, id: SessionId, cwd: string): Promise<boolean> => {
+  const saved = ctx.sessionIndex.folder(runtime, id)?.binding
+  // The same rule as a reply: a disk's new device number alone is the same folder.
+  return !saved || readWorkspaceFolder(cwd).then(now => sameWorkspaceFolder(now, { path: saved.path })
+    && !(saved.identity && now.identity && otherFolderIdentity(saved.identity, now.identity)), () => false)
+}
+
+/**
+ * A copy without another folder of its own goes on in its source's: refused where that is no longer the folder the
+ * source worked in, or the copy would hold the earlier folder's turns with nothing to say they are not this one's.
+ */
+const assertForkFolder = async (ctx: HostContext, runtime: RuntimeId, id: SessionId, cwd: string | undefined): Promise<void> => {
+  const saved = ctx.sessionIndex.folder(runtime, id)?.binding
+  if (!saved?.identity) return
+  const read = await measureWorkspaceFolder(cwd ?? saved.path)
+  // One that is gone or does not answer is said as that where the copy is made.
+  if (read.settled !== 'value' || (read.value.path !== saved.path && cwd !== undefined)) return
+  if (read.value.path !== saved.path || (read.value.identity && otherFolderIdentity(saved.identity, read.value.identity))) throw changedWorkspaceFolder()
+}
+
 const forkFrom = async (ctx: HostContext, params: HostParams<'session/fork'>, effectStarted?: EffectStarted): Promise<Session> => {
   if (ctx.briefs.readOnly(params.runtime, params.sessionId)) throw new Error('Start a new conversation to work outside this read-only conversation.')
   assertAbsoluteCwd(params.options)
@@ -559,6 +589,7 @@ const forkFrom = async (ctx: HostContext, params: HostParams<'session/fork'>, ef
   // A fork is a new conversation that would otherwise run without what its source is held to. A source whose limits cannot be read
   // yet is refused here, before the agent is asked to copy it: a copy refused afterwards is still there, in the agent's own history.
   if (ctx.grants.view({ runtime: runtime.info.id, sessionId: makeSessionId(params.sessionId) }).pending) throw new Error(unplacedHelper('fork'))
+  await assertForkFolder(ctx, runtime.info.id, makeSessionId(params.sessionId), options.cwd)
   effectStarted?.()
   const live = await runtime.forkSession(makeSessionId(params.sessionId), {
     ...options,
@@ -575,6 +606,7 @@ const forkFrom = async (ctx: HostContext, params: HostParams<'session/fork'>, ef
     throw error
   }
   const attached = await ctx.sessions.attach(runtime, live.id, live)
+  ctx.sessionIndex.copyFolderSince({ runtime: runtime.info.id, id: makeSessionId(params.sessionId) }, { runtime: runtime.info.id, id: live.id })
   // The carry holds what it wrote on the fork's handle without waiting for the agent. A fork is handed back only once that is done,
   // as a conversation opened again is (`session/resume`), and as the desk has it then: the hold moves the controls, the agent reports
   // each, and the session `attach` returned is how it was before.
@@ -910,7 +942,7 @@ export const sessionMethods = {
     const { warning: worktreeWarning, went } = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
     // The conversation is gone by now: a file that cannot be read is said, and the rest of the delete goes on.
     const kept: string[] = []
-    for (const store of [ctx.archive, ctx.names, ctx.lastPicks]) {
+    for (const store of [ctx.archive, ctx.names, ctx.chatNames, ctx.lastPicks, ctx.unsent]) {
       try { await store.forget(runtime.info.id, id) }
       catch (error) {
         if (!(error instanceof HomeFileReadError)) throw error
@@ -940,9 +972,13 @@ export const sessionMethods = {
 
   'session/setTitle': async (ctx, params) => {
     const root = ctx.conversations.read(params)?.segments[0]
+    // From here the name is the person's: no agent is asked for one, and one being asked for is dropped.
+    // The name does not wait for that to be written: the next name, with nothing left to write, would go first.
+    const settled = ctx.chatNames.settle(root?.runtime ?? params.runtime, makeSessionId(root?.sessionId ?? params.sessionId)).catch(() => {})
     if (root) {
       await ctx.names.set(root.runtime, root.sessionId, params.title)
       ctx.sessionIndex.setTitle(root.runtime, root.sessionId, params.title.trim() || null)
+      await settled
       return null
     }
     const runtime = ctx.runtimes.resolve(params)
@@ -960,6 +996,7 @@ export const sessionMethods = {
       await ctx.names.set(runtime.info.id, makeSessionId(params.sessionId), params.title)
       ctx.sessionIndex.setTitle(runtime.info.id, makeSessionId(params.sessionId), params.title.trim() || null)
     }
+    await settled
     return null
   },
 
@@ -984,7 +1021,7 @@ export const sessionMethods = {
       const live = await ctx.sessions.live(params)
       ctx.conversations.assertOptionChange(params, live.options())
       return live
-    }, params.optionId, params.value)
+    }, params.optionId, params.value, settled => ctx.conversations.sendingOptionChange(params, settled))
     ctx.conversations.rememberOptionChange(params)
     return answer
   },
@@ -997,7 +1034,7 @@ export const sessionMethods = {
 
   'session/reviewBase': async (ctx, params) => {
     const record = ctx.registry.get(params.runtime, params.sessionId)
-    if (!record) return { sha: null, source: 'none' }
+    if (!record || !await inSavedFolder(ctx, record.runtime, record.session.id, record.session.cwd)) return { sha: null, source: 'none' }
     return ctx.reviewBase.read(record.runtime, record.session.id, record.session.cwd, record.session.git?.sha)
   },
 
@@ -1048,7 +1085,9 @@ export const sessionMethods = {
     const session = live?.turns.some((entry) => entry.id === params.turnId)
       ? live : await ctx.transcripts.recover(runtime, id)
     const turn = session?.turns.find((entry) => entry.id === params.turnId)
-    const held = session && turn ? await gitOps.turnCommits(session.cwd, turn) : null
+    // A turn from the folder that was here before is not looked for in this one.
+    const held = session && turn && !fromEarlierFolder(ctx.sessionIndex.folderSince(runtime, id), turn) && await inSavedFolder(ctx, runtime, id, session.cwd)
+      ? await gitOps.turnCommits(session.cwd, turn) : null
     return {
       sha: held?.sha ?? null,
       ...(held?.commits.length ? { commits: held.commits } : {}),
@@ -1061,6 +1100,11 @@ export const sessionMethods = {
     const record = ctx.registry.get(ctx.runtimes.resolve(params).info.id, makeSessionId(params.sessionId))
     const turn = record?.session.turns.find((entry) => entry.id === params.turnId)
     if (!record || !turn) throw new Error('That turn is not loaded; open the conversation first.')
+    // A turn's changes are written only into the folder it made them in.
+    if (fromEarlierFolder(ctx.sessionIndex.folderSince(record.runtime, record.session.id), turn)) {
+      throw new Error('These edits were made in the folder that was here before. They stay as they are.')
+    }
+    if (!await inSavedFolder(ctx, record.runtime, record.session.id, record.session.cwd)) throw changedWorkspaceFolder()
     const owner = sessionKey(record.runtime, record.session.id)
     const applying = applyingTurnEdits.get(ctx.registry) ?? new Set<SessionKey>()
     if (applying.has(owner)) throw new Error('Wait for the current Undo or Redo to finish.')

@@ -10,7 +10,7 @@ import { projectActionFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { captureForRoot, captureWords } from '../lib/provenance'
 import { isDesktop } from '../lib/desktop'
 import { absentFolder, folderWayBack, takeFolderWayBack } from '../lib/folder-whereabouts'
-import { missingSessionFolder } from '../lib/session-folders'
+import { folderToOpenAgain, missingSessionFolder } from '../lib/session-folders'
 import { recreatableWorktree } from '../lib/session-worktree'
 import { useFolderWhereabouts } from './useFolderWhereabouts'
 import type { AppSnapshot } from '../state/store'
@@ -157,7 +157,7 @@ const canArchiveProjectSession = (snapshot: AppSnapshot) => {
 const stayingChats = (snapshot: AppSnapshot, rows: readonly SessionSummary[]): string => {
   const one = rows.length === 1
   const pinned = rows.filter(row => snapshot.listPrefs.pinnedSessions.includes(sessionKey(row.runtime, row.id))).length
-  const listed = rows.every(row => recreatableWorktree(row) || !missingSessionFolder(row, snapshot))
+  const listed = rows.every(row => row.folderReplaced !== undefined || recreatableWorktree(row) || !missingSessionFolder(row, snapshot))
   const where = !listed ? `; search finds ${one ? 'it' : 'them'}`
     : pinned === rows.length ? ', under Pinned' : pinned > 0 ? ', under Pinned and Other projects' : ', under Other projects'
   return `${one ? '1 chat that changed agents stays' : `${rows.length} chats that changed agents stay`}${where}.`
@@ -206,6 +206,7 @@ const WorkspaceRows = ({
   const projectGone = absentFolder(whereabouts(projectFolder))
   const copiedPath = projectGone ? projectGone.found : projectFolder
   const absent = absentFolder(located)
+  const replaced = absent ? undefined : group.sessions.find(row => row.folderReplaced && !row.repo?.worktree)
   const answered = located !== undefined
   const wayBack = absent && folderWayBack(absent, snapshot.home)
   const gitUnavailable = !absent && failedRead?.root === actualRoot && failedRead.path === path && failedRead.identity === identity
@@ -398,12 +399,12 @@ const WorkspaceRows = ({
         />}
       <MenuSeparator />
 
-      {(!current || needsOpen) && !absent && (
+      {((!current || needsOpen) && !absent || replaced) && (
         <MenuItem
           icon={<FolderOpenIcon size={14} />}
-          label="Open workspace"
-          title="Make this the folder the app works in."
-          onSelect={() => void store.openWorkspace(workspaceToReopen(group.root, snapshot.workspaces))}
+          label={replaced ? 'Open again' : 'Open workspace'}
+          title={replaced ? 'Folder changed. Open it again to use it.' : 'Make this the folder the app works in.'}
+          onSelect={() => void store.openWorkspace(replaced ? folderToOpenAgain(replaced, snapshot.workspaces) : workspaceToReopen(group.root, snapshot.workspaces), { chosen: true })}
         />
       )}
       {isDesktop() && (

@@ -1813,6 +1813,33 @@ test('a skill\'s shell command is asked about as the skill\'s, and runs only whe
   assert.equal(asked.length, 4)
 })
 
+test('a skill command allowed for good is asked about again after the conversation was closed and opened', { timeout: 30_000 }, async t => {
+  const runtime = make({ CLAUDE_ACP_CLI_VERSION: '2.1.332' }, undefined, undefined, undefined, true)
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  let session: AgentSession
+  let asked = 0
+  runtime.subscribe(event => {
+    if (event.type !== 'approval/requested' || event.approval.type !== 'permission') return
+    asked++
+    const option = event.approval.options.find(one => one.intent === 'approveAlways')!
+    void session.respondToApproval(event.approval.id, { type: 'option', optionId: option.id })
+  })
+  await runtime.start()
+  session = await runtime.createSession({ cwd: WORKDIR })
+  // Another conversation keeps the shared bridge running while this one is closed.
+  const other = await runtime.createSession({ cwd: WORKDIR })
+  t.after(() => other.close())
+  const run = () => ask(runtime, session, 'skill-shell {"skill":"release-notes","command":"npm run notes"}', tape)
+  await run()
+  await run()
+  assert.equal(asked, 1)
+  await session.close()
+  session = await runtime.resumeSession(session.id, { knownCwd: WORKDIR })
+  await run()
+  assert.equal(asked, 2, 'the yes ended with the session it was given in')
+})
+
 test('a skill\'s shell command meets the read ceiling and the bypass mode the way a shell call does', { timeout: 30_000 }, async t => {
   const runtime = make({ CLAUDE_ACP_CLI_VERSION: '2.1.400' }, undefined, undefined, undefined, true)
   t.after(() => runtime.dispose())

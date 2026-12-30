@@ -16,6 +16,8 @@ import { workspaceFolderAt } from '../lib/chats'
 import { projectNeedsOpening } from '../lib/workspace-recovery'
 import { absentFolder, folderWayBack, takeFolderWayBack, type AbsentFolder } from '../lib/folder-whereabouts'
 import { useSnapshot, useStore } from '../state/context'
+import { draftsOf, newTeamDraftKey } from '../state/drafts'
+import type { AppStore } from '../state/store'
 import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName, TeamPlanPending, TeamSeatControls, type SeatMemories } from './FlowStart'
 import { TriggerCreate } from './TriggerCreate'
 import { CaretIcon } from './Icons'
@@ -83,6 +85,17 @@ const seatFailure = (agent: string, error: unknown): string => {
 
 // A stand-in store (the preview's, a test's) may answer with something else: it keeps nothing.
 const keptDraftsOf = (store: { readonly keptTeamDrafts?: Map<string, unknown> }) => store.keptTeamDrafts instanceof Map ? store.keptTeamDrafts as Map<string, KeptDraft> : undefined
+
+/** The words are the desk's to keep as well, over a quit; each shape's edits stay in the window. */
+const keepDraft = (store: AppStore, root: string, draft: KeptDraft | null): void => {
+  if (draft) keptDraftsOf(store)?.set(root, draft)
+  else keptDraftsOf(store)?.delete(root)
+  draftsOf(store).setLive(newTeamDraftKey(root), { text: draft?.wrote ? draft.task : '', attachments: [], ...(draft?.sentence ? { done: draft.sentence } : {}) })
+}
+const keptDraft = (store: AppStore, root: string): KeptDraft | undefined => {
+  const here = keptDraftsOf(store)?.get(root), words = here ? null : draftsOf(store).live(newTeamDraftKey(root))
+  return here ?? (words ? { task: words.text, sentence: words.done ?? '', drafts: new Map(), wrote: words.text !== '' } : undefined)
+}
 
 const choiceKey = (entry: Chosen): string => JSON.stringify([entry.kind, entry.origin, entry.id])
 
@@ -207,7 +220,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const [starts] = useState(readShapeStarts)
   // Only a project's own New Team keeps a draft: a caller that hands in a task or a Goal owns what it holds.
   const keeps = context.kind === 'project' && !goal && !conversationReview && !commandReturns && !initialTask && !initialDone && initialSource === undefined
-  const [kept] = useState(() => keeps ? keptDraftsOf(store)?.get(root) : undefined)
+  const [kept] = useState(() => keeps ? keptDraft(store, root) : undefined)
   const [task, setTask] = useState(kept?.task ?? initialTask)
   const taskRef = useRef(kept?.task ?? initialTask)
   // Whether the task in the box is the person's: a shape's own default is not theirs to take to a session.
@@ -243,10 +256,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const typed = useRef(Boolean(kept))
   useEffect(() => {
     if (!keeps || startedHere.current || !typed.current) return
-    if (task.trim() || sentence.trim()) keptDraftsOf(store)?.set(root, { task, sentence, drafts: drafts.current, wrote: wroteTask.current })
-    else keptDraftsOf(store)?.delete(root)
+    keepDraft(store, root, task.trim() || sentence.trim() ? { task, sentence, drafts: drafts.current, wrote: wroteTask.current } : null)
   }, [keeps, root, task, sentence, store])
-  const released = (): void => { startedHere.current = true; keptDraftsOf(store)?.delete(root) }
+  const released = (): void => { startedHere.current = true; keepDraft(store, root, null) }
   const [problem, setProblem] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const [startProblem, setStartProblem] = useState<string | null>(null)
@@ -821,7 +833,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     if (keeps && carried) {
       released()
       // The shapes' edits hold the task as well. Done when stayed behind, so it is still kept.
-      if (sentence.trim()) keptDraftsOf(store)?.set(root, { task: '', sentence, drafts: new Map(), wrote: false })
+      if (sentence.trim()) keepDraft(store, root, { task: '', sentence, drafts: new Map(), wrote: false })
     }
     onClose()
   }
@@ -842,7 +854,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       if (mine !== sequence.current) return
       // One that changed is there: this press is the person opening it again.
       if (where && where.state !== 'changed') { setAbsent({ root, where }); return }
-      if (!await (reopenInPlace ? store.reopenWorkspaceInPlace(root) : store.openWorkspace(root)) || mine !== sequence.current) return
+      if (!await (reopenInPlace ? store.reopenWorkspaceInPlace(root, undefined, true) : store.openWorkspace(root, { chosen: true })) || mine !== sequence.current) return
       setProjectBinding({ root: projectRoot, folder: workspaceFolderAt(store.getSnapshot().workspace, projectRoot) })
       setStartProblem(null)
       setCallerProblem(null)

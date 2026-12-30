@@ -65,8 +65,8 @@ import { canPlace, forgetMissing, fromStored, MAX_TILES, placeTile, removeTile, 
 import { budgetMeterWords, formatMeterUsd, intakeStopWords, openTriggerWaits, originHoverWords, originSubject } from '../lib/intake'
 import { runOrigin } from '../lib/run-origin'
 import { stepName } from '../lib/flow-model'
-import { PaneProvider, usePane, useSnapshot, useStore } from '../state/context'
-import { draftsOf, teamDraftKey } from '../state/drafts'
+import { PaneProvider, useDrafts, usePane, useSnapshot, useStore } from '../state/context'
+import { teamDraftKey } from '../state/drafts'
 import { useNeedsYouAnswers } from '../state/needs-you'
 import type { AppSnapshot } from '../state/snapshot'
 import { sidebarPlacement } from '../state/workbench'
@@ -336,11 +336,11 @@ export const TeamRoomPane = ({
   ))
   // The words and audience belong to the room, through Chat, grid and expand.
   // They are kept with every other draft too, so they are there again after this pane was drawn anew or the window reloaded.
-  const kept = draftsOf(store)
+  const { drafts: kept, adopted } = useDrafts()
   const before = useMemo((): RoomComposerDraft => {
     const live = kept.live(teamDraftKey(room))
     return live ? { text: live.text, to: live.to ?? [], ...(live.names ? { names: live.names } : {}) } : EMPTY_ROOM_DRAFT
-  }, [kept, room])
+  }, [kept, room, adopted])
   const [drafts, setDrafts] = useState<Readonly<Record<string, RoomComposerDraft>>>({})
   useEffect(() => {
     const draft = drafts[room]

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import type { GitStoppedMerge, LandedMerge } from '@harnessdesk/protocol'
 
 import { readGit } from './git-read.js'
+import { gitCommandsOff } from './git-hardening.js'
 import {
   assertChangeKeepsFiles,
   assertHardResetAgreed,
@@ -22,6 +23,7 @@ import {
 } from './git-ignored.js'
 import { concluding, gitlinkPaths, mergeAttempt } from './git.js'
 import { withGitMutation } from './git-mutation.js'
+import { assertNoCommitLeft } from './git-ops.js'
 import { gitReason } from './git-reason.js'
 import { isRevisionName, isSha } from './git-revision.js'
 import { lstat, readdir, realpath, stat } from './plain-fs.js'
@@ -48,18 +50,18 @@ import { parsePorcelain } from './porcelain.js'
 
 const run = promisify(execFile)
 
-type GitRunner = (root: string, args: readonly string[], timeout?: number) => Promise<string>
+type GitRunner = (root: string, args: readonly string[], timeout?: number, env?: NodeJS.ProcessEnv) => Promise<string>
 
 /** Requested mutations retain the person's Git configuration. */
-const personRunner: GitRunner = async (root, args, timeout = 20_000) => {
-  const { stdout } = await run('git', ['-C', root, ...args], { timeout, maxBuffer: 32 * 1024 * 1024 })
+const personRunner: GitRunner = async (root, args, timeout = 20_000, env) => {
+  const { stdout } = await run('git', ['-C', root, ...args], { timeout, maxBuffer: 32 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) })
   return stdout
 }
 
 let testRunner: GitRunner | null = null
 export const setGitRunnerForTest = (runner: GitRunner | null): void => { testRunner = runner }
 
-const personGit: GitRunner = (root, args, timeout) => (testRunner ?? personRunner)(root, args, timeout)
+const personGit: GitRunner = (root, args, timeout, env) => (testRunner ?? personRunner)(root, args, timeout, env)
 const git: GitRunner = async (root, args, timeout) => testRunner
   ? testRunner(root, args, timeout)
   : (await readGit(root, args, { timeout: timeout ?? 20_000, maxBuffer: 32 * 1024 * 1024 })).stdout
@@ -708,9 +710,17 @@ export const fetch = async (root: string): Promise<{ summary: string }> => withG
 
 // --------------------------------------------------------- merge and rebase
 
+/** For a merge the desk makes as part of another step, rather than the one a person asked for by name. */
+interface MergeHow {
+  /** The commit `ref` was looked at as: one that moved since is refused. */
+  readonly at?: string
+  /** False in a checkout an agent writes in: a hook there can be the agent's own. */
+  readonly hooks?: false
+}
+
 /** Merges a revision into the current branch, leaving conflicts in place. */
-export const merge = async (root: string, ref: string, expectedBranch?: string): Promise<MergeOutcome> =>
-  withGitMutation(root, () => mergeWithin(root, ref, expectedBranch))
+export const merge = async (root: string, ref: string, expectedBranch?: string, how: MergeHow = {}): Promise<MergeOutcome> =>
+  withGitMutation(root, () => mergeWithin(root, ref, expectedBranch, undefined, how))
 
 /**
  * The subject git itself would have written had it been handed the name.
@@ -806,9 +816,10 @@ const intoName = async (root: string, branch: string): Promise<string | null> =>
   return into
 }
 
-const mergeWithin = async (root: string, ref: string, expectedBranch?: string, prepare?: () => Promise<() => void>): Promise<MergeOutcome> => {
+const mergeWithin = async (root: string, ref: string, expectedBranch?: string, prepare?: () => Promise<() => void>, { at, hooks }: MergeHow = {}): Promise<MergeOutcome> => {
   const before = await head(root)
   const revision = await resolveCommitish(root, ref)
+  if (at !== undefined && revision !== at) throw new Error(`${ref} changed while it was being merged, so nothing was merged. Look again before merging.`)
   const branch = await currentBranch(root)
   const moved = 'The destination branch changed. Close this question and check Changes before merging.'
   if (expectedBranch !== undefined && branch !== expectedBranch) throw new Error(moved)
@@ -826,9 +837,10 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   await assertMergeKeepsFiles(root, [revision], how)
   // Preparing reads the attempt again, which takes a while, and Git merges into whatever is checked out by then.
   if (expectedBranch !== undefined && await currentBranch(root) !== expectedBranch) throw new Error(moved)
+  const without = hooks === false ? ['-c', 'core.hooksPath=/dev/null', ...await gitCommandsOff(root)] : []
   check?.()
   try {
-    await personGit(root, ['merge', '--no-edit', keepIgnored, ...(message ? ['-m', message] : []), revision])
+    await personGit(root, [...without, 'merge', '--no-edit', keepIgnored, ...(message ? ['-m', message] : []), revision])
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {
@@ -1134,8 +1146,9 @@ export const reset = async (root: string, to: string, mode: ResetMode, overwrite
  * The same dirty-tree refusal every checkout gets applies; the caller runs
  * that preflight, the way `git/createBranch` composes it.
  */
-export const checkoutCommit = async (root: string, sha: string): Promise<void> => withGitMutation(root, async () => {
+export const checkoutCommit = async (root: string, sha: string, leave?: string): Promise<void> => withGitMutation(root, async () => {
   if (!isSha(sha)) throw new Error(`"${sha}" is not a commit id.`)
+  await assertNoCommitLeft(root, sha, leave)
   await assertIgnoredFilesPreserved(root, [sha])
   try {
     await personGit(root, ['checkout', '--detach', keepIgnored, sha])
@@ -1222,17 +1235,73 @@ export const stashSave = async (root: string, message?: string): Promise<void> =
   }
 })
 
+const stashes = async (root: string): Promise<readonly { readonly ref: string; readonly commit: string }[]> =>
+  (await git(root, ['stash', 'list', '--format=%gd%x00%H'])).split('\n').flatMap((line) => {
+    const [ref, commit] = line.split('\0')
+    return ref && commit ? [{ ref, commit }] : []
+  })
+
+/**
+ * The stash a person was shown, as the commit it is and where it stands now.
+ * All worktrees share one list, so its place moves whenever a stash is made or
+ * dropped in any of them; the commit does not. A caller that names no commit
+ * means whatever stands at `ref`.
+ */
+const stashShown = async (root: string, ref: string, sha: string | undefined, doing: string): Promise<{ readonly ref: string; readonly commit: string }> => {
+  checkStashRef(ref)
+  const all = await stashes(root)
+  const found = sha === undefined ? all.find((stash) => stash.ref === ref) : all.find((stash) => stash.commit === sha)
+  if (found) return found
+  throw new Error(sha === undefined ? `${doing}: there is no ${ref}.` : 'The stash list changed. Look again.')
+}
+
+/**
+ * Drops the stash that is `commit`. Git drops by place, and reads the place
+ * itself a moment after the host did, so a stash made in between moves it. Git
+ * says which commit it took: one that was not meant goes back on the list, and
+ * the right one is looked for again. Where Git's words do not say it, the list
+ * does, as far as it can.
+ */
+const dropStash = async (root: string, ref: string, sha: string | undefined): Promise<void> => {
+  const doing = 'Could not drop the stash'
+  let { ref: place, commit } = await stashShown(root, ref, sha, doing)
+  for (let tries = 3; ; tries -= 1) {
+    const before = await stashes(root)
+    const said = await personGit(root, ['stash', 'drop', place], undefined, { LC_ALL: 'C' }).catch((error: unknown) => fail(doing, error))
+    let took = /\(([0-9a-f]{40,64})\)/.exec(said)?.[1]
+    if (!took) {
+      const left = new Set((await stashes(root)).map((stash) => stash.commit))
+      if (!left.has(commit)) return
+      took = before.find((stash) => !left.has(stash.commit))?.commit
+      if (!took) throw new Error('The stash list changed. Look again.')
+    }
+    if (took === commit) return
+    try {
+      const message = (await git(root, ['show', '-s', '--format=%s', took])).trim()
+      await personGit(root, ['stash', 'store', '-m', message, took])
+    } catch (error) {
+      fail(`Another stash took this one's place and was dropped instead. Its work is still in the commit ${took}. Putting it back`, error)
+    }
+    if (tries === 1) throw new Error('The stash list changed. Look again.')
+    ;({ ref: place, commit } = await stashShown(root, ref, commit, doing))
+  }
+}
+
 /**
  * Applies a stash — dropping it too when `pop`. On conflict git itself
  * keeps the entry, pop or not, so nothing set aside is ever lost to a
  * conflicted apply; the files are named and the tree shows them.
+ *
+ * It is applied by its commit, and a pop drops afterwards: `git stash pop`
+ * keeps only the place in mind, and another worktree can stash while the files
+ * are being written.
  */
-export const stashApply = async (root: string, ref: string, pop = false): Promise<MergeOutcome> => withGitMutation(root, async () => {
-  checkStashRef(ref)
-  const [stash, base, , untracked] = (await git(root, ['show', '-s', '--format=%H %P', ref])).trim().split(' ')
+export const stashApply = async (root: string, ref: string, pop = false, sha?: string): Promise<MergeOutcome> => withGitMutation(root, async () => {
+  const { commit } = await stashShown(root, ref, sha, 'Could not apply the stash')
+  const [stash, base, , untracked] = (await git(root, ['show', '-s', '--format=%H %P', commit])).trim().split(' ')
   if (stash && base) await assertChangeKeepsFiles(root, base, stash, untracked)
   try {
-    await personGit(root, ['stash', pop ? 'pop' : 'apply', ref])
+    await personGit(root, ['stash', 'apply', commit])
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {
@@ -1243,17 +1312,15 @@ export const stashApply = async (root: string, ref: string, pop = false): Promis
     }
     fail('Could not apply the stash', error)
   }
-  return { summary: pop ? 'Applied and dropped the stash.' : 'Applied the stash.', conflicts: [] }
+  if (!pop) return { summary: 'Applied the stash.', conflicts: [] }
+  // The files are back, so a drop that did not happen is said beside that and is no failure.
+  const kept = await dropStash(root, ref, commit).then(() => null, (error: unknown) => error instanceof Error ? error.message : String(error))
+  return { summary: kept === null ? 'Applied and dropped the stash.' : `Applied the stash. ${kept}`, conflicts: [] }
 })
 
-export const stashDrop = async (root: string, ref: string): Promise<void> => {
-  checkStashRef(ref)
-  try {
-    await personGit(root, ['stash', 'drop', ref])
-  } catch (error) {
-    fail('Could not drop the stash', error)
-  }
-}
+/** Drops the stash that was shown, `sha`; the last copy of what it holds. */
+export const stashDrop = async (root: string, ref: string, sha?: string): Promise<void> =>
+  withGitMutation(root, () => dropStash(root, ref, sha))
 
 // ---------------------------------------------------------- patch and diff
 

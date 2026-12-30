@@ -186,7 +186,7 @@ it.each([['Merge into main', mergeBackView(STATE)!], ['Push main', mergeBackView
 
 it('leaves merge-back’s way to read the changes free', () => {
   const choose = vi.fn()
-  show(<MergeBackCard view={mergeBackView({ ...STATE, ahead: 0, uncommitted: [{ path: 'a.ts', status: 'modified' }] } as unknown as WorktreeMergeState)!} onChoose={choose} />)
+  show(<MergeBackCard view={mergeBackView({ ...STATE, ahead: 0, uncommitted: ['a.ts'] })!} onChoose={choose} />)
   press('Review first')
   expect(choose).toHaveBeenCalledWith('review')
 })

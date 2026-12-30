@@ -600,7 +600,7 @@ export type LeadAction =
 export interface LeadActionInput { readonly id: string; readonly contractDigest: string; readonly choice: 'yes-once' | 'yes-goal' | 'no' | 'run' }
 /** Window projection adds the host's guarded way out; child observations grant no control. */
 export interface LeadWindowProjection extends LeadHostProjection {
-  /** This Host accepts a new person-authorized Stop for the current goal, even if its prior stop is unconfirmed. */
+  /** A Stop of the person's would do something now: a goal or a reply is under way, an operation's outcome is unknown, or an earlier stop is unconfirmed. Absent otherwise, and an older desk sent it for an unconfirmed stop only. */
   readonly canStop?: boolean
   /** Absent on older desks. */
   readonly stage?: LeadStage
@@ -628,7 +628,33 @@ export interface LeadWindowProjection extends LeadHostProjection {
   readonly presence?: LeadPresence
   /** The person's steers to the running worker in this goal, oldest first. */
   readonly steers?: readonly LeadSteer[]
+  /** What the person wrote while the Lead was at work, in the order it goes. Absent while nothing waits. */
+  readonly waiting?: LeadWaiting
 }
+/** Not in the thread yet, so nobody has read it: it can still be changed or taken back. `rev` counts its changes. */
+export interface LeadWaitingMessage { readonly id: string; readonly text: string; readonly at: number; readonly rev: number }
+/**
+ * Why the waiting messages wait for the person, and no longer only for the Lead: it was stopped, it ran anew since
+ * they were written, what it was doing ended without an answer, it asked the person something they had not seen when they
+ * wrote (`question`), another agent or account runs it now (`runner`), or one of them was refused when its turn came
+ * (`refusal` says why).
+ */
+export const LEAD_WAITING_HOLDS = ['stopped', 'restarted', 'unfinished', 'question', 'runner', 'refused'] as const
+export type LeadWaitingHold = typeof LEAD_WAITING_HOLDS[number]
+export interface LeadWaiting { readonly messages: readonly LeadWaitingMessage[]; readonly held?: LeadWaitingHold; readonly refusal?: LeadControlRefusal }
+/** The bytes are what they may take of one Lead frame (`LEAD_LIMITS.ipcBytes`), which the thread shares. */
+export const LEAD_WAITING_LIMITS = { messages: 20, bytes: 131_072 } as const
+/**
+ * The person's own acts on what waits. `rev` is the message as it was shown: one that was changed since is refused as
+ * `lead-waiting-changed` and stays. One that is gone is no error, except for a change of its words. `now` stops the
+ * reply under way first; it is refused while an agreed goal is, which a message does not end. It and `continue` let what
+ * is held go again.
+ */
+export type LeadWaitingChange =
+  | { readonly action: 'edit'; readonly id: string; readonly rev: number; readonly text: string }
+  | { readonly action: 'remove' | 'now'; readonly id: string; readonly rev: number }
+  | { readonly action: 'move'; readonly id: string; readonly to: number }
+  | { readonly action: 'clear' | 'continue' }
 export interface LeadProjectionFailure { readonly version: 1; readonly revision: LeadRevision; readonly error: 'lead-projection-failed' }
 export type LeadChanged = LeadWindowProjection | LeadProjectionFailure
 /** A closed name write acknowledges only its name; it is not a scanned window projection. */
@@ -643,7 +669,7 @@ export const LEAD_CONTROL_REFUSALS = ['lead-runtime-unsupported', 'lead-unavaila
   'lead-change-pending', 'lead-card-too-large', 'lead-projection-failed', 'lead-key-missing', 'lead-key-unreadable', 'lead-key-locked', 'lead-agent-missing', 'lead-agent-signed-out', 'lead-agent-stopped', 'lead-secret-in-thread',
   'lead-chat-effect-uncertain', 'lead-thread-closed', 'lead-decision-stopped', 'lead-budget-stopped', 'lead-protection-unavailable', 'lead-request-in-flight', 'lead-project-missing', 'lead-project-closed', 'lead-steer-unavailable', 'lead-repeat-missing', 'lead-repeat-quiet', 'lead-repeat-cleanup-pending', 'lead-ask-expired', 'lead-ask-answered', 'lead-slot-reserved', 'lead-rules-stale', 'lead-rule-empty', 'lead-rule-version-missing', 'lead-deadline-goal', 'lead-deadline-past',
   'lead-memory-missing', 'lead-memory-stale', 'lead-memory-full', 'lead-memory-core-full', 'lead-memory-instruction-refused', 'lead-ask-replaced',
-  'lead-proposal-missing', 'lead-proposal-decided', 'lead-proposal-desk-only'] as const
+  'lead-proposal-missing', 'lead-proposal-decided', 'lead-proposal-desk-only', 'lead-waiting-changed'] as const
 export type LeadControlRefusal = typeof LEAD_CONTROL_REFUSALS[number]
 /** Window-only input. Credentials are consumed by the broker lifecycle, never persisted as settings. */
 export interface LeadSettingsUpdate {
@@ -661,6 +687,8 @@ export interface LeadHandback {
   readonly runId: string; readonly teamId: string; readonly round: number; readonly at: number
   readonly stage: 'prepared' | 'running' | 'awaiting-ci' | 'completed' | 'failed' | 'abandoned' | 'withdrawn'; readonly publishedHead: string | null; readonly detail?: string
 }
+/** What the Continue button under a stopped Lead sends: the button's words, so never quoted as the person's own. */
+export const LEAD_CONTINUE_WORDS = 'Continue where you stopped.'
 export interface LeadThreadSend {
   readonly idempotencyKey: string
   readonly text: string
@@ -668,9 +696,14 @@ export interface LeadThreadSend {
   readonly device?: import('./lead-presence.js').LeadDeviceRef
   /** The id of the message whose option this text answers, when it is a tapped option. */
   readonly ask?: string
+  /** While the Lead is at work, or others wait: keep it waiting (`LeadWaiting`) instead of refusing it with `lead-request-in-flight`. */
+  readonly queue?: true
 }
-/** Stable first result, retained across retries and journal recovery. */
-export interface LeadSendReceipt { readonly messageId: string; readonly revision: LeadRevision }
+/**
+ * Stable first result, retained across retries and journal recovery. `waiting`: only where `queue` asked for it. The
+ * message is not in the thread yet, and `messageId` is what it waits under.
+ */
+export interface LeadSendReceipt { readonly messageId: string; readonly revision: LeadRevision; readonly waiting?: true }
 /** Public control vocabulary carries no secrets and grants no human decision authority. */
 export type LeadChildControl = { readonly version: 1 } & (
   | { readonly type: 'initialize'; readonly thread: LeadThread; readonly model: string;
@@ -1137,7 +1170,18 @@ export const nextLeadRevision = (current: LeadRevision): LeadRevision => {
   return revision(parsed + 1)
 }
 
-export const parseLeadThreadSend: Validator<LeadThreadSend> = omitUnset(object<LeadThreadSend>({ idempotencyKey: id, text: prose, device: optional(parseLeadDeviceRef), ask: optional(id) }), ['device', 'ask'])
+export const parseLeadThreadSend: Validator<LeadThreadSend> = omitUnset(object<LeadThreadSend>({ idempotencyKey: id, text: prose, device: optional(parseLeadDeviceRef), ask: optional(id), queue: optional((value, path = '') => value === true ? true as const : fail(path, 'expected true')) }), ['device', 'ask', 'queue'])
+const waitingRevision = integer(0, Number.MAX_SAFE_INTEGER)
+export const parseLeadWaiting: Validator<LeadWaiting> = omitUnset(object<LeadWaiting>({
+  messages: list(object<LeadWaitingMessage>({ id, text: prose, at: integer(0, Number.MAX_SAFE_INTEGER), rev: waitingRevision }), LEAD_WAITING_LIMITS.messages, 0, message => message.id),
+  held: optional(literalUnion(...LEAD_WAITING_HOLDS)), refusal: optional(literalUnion(...LEAD_CONTROL_REFUSALS)) }), ['held', 'refusal'])
+export const parseLeadWaitingChange: Validator<LeadWaitingChange> = (value, path = '') => {
+  const action = (value as { action?: unknown } | null)?.action
+  return action === 'edit' ? object<Extract<LeadWaitingChange, { action: 'edit' }>>({ action: literalUnion('edit'), id, rev: waitingRevision, text: prose })(value, path)
+    : action === 'remove' || action === 'now' ? object<Extract<LeadWaitingChange, { action: 'remove' | 'now' }>>({ action: literalUnion('remove', 'now'), id, rev: waitingRevision })(value, path)
+    : action === 'move' ? object<Extract<LeadWaitingChange, { action: 'move' }>>({ action: literalUnion('move'), id, to: integer(0, LEAD_WAITING_LIMITS.messages) })(value, path)
+    : object<Extract<LeadWaitingChange, { action: 'clear' | 'continue' }>>({ action: literalUnion('clear', 'continue') })(value, path)
+}
 export const parseLeadResume: Validator<{ readonly expectedRevision: number }> = object({ expectedRevision: revision })
 export const parseLeadSettingsUpdate: Validator<LeadSettingsUpdate> = object({
   follow: optional(parseLeadFollowPreferences), expectedRevision: revision, name: optional(literalUnion('dex', 'lex')), policy: optional(parseLeadPermissionPolicy), caps: optional(parseLeadCaps),
@@ -1191,6 +1235,7 @@ export const parseLeadWindowProjection: Validator<LeadWindowProjection> = ipc(ob
   revokedApprovals: optional(list(object<LeadSavedApproval>({ id, target: text(240), count: integer(), uncertain: optional((value, path) => value === true ? true : fail(path ?? '', 'expected true')), entries: optional(parseLeadApprovalEntries) }), 128, 0, rule => rule.id)),
   personActions: optional(list(parseLeadAction, 1024, 0, action => action.id)), presence: optional(parseLeadPresence),
   steers: optional(list(parseLeadSteer, 64, 0, steer => steer.id)),
+  waiting: optional(parseLeadWaiting),
 }))
 
 export const parseLeadActionInput: Validator<LeadActionInput> = object({ id, contractDigest: digest, choice: literalUnion('yes-once', 'yes-goal', 'no', 'run') })

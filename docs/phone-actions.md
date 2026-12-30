@@ -38,7 +38,9 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   forgotten to make room. The file never holds the words. A new session and a message carry a key
   when the device sends one: a browser always does, a phone from before does not.
   A new session's key is freed by a refusal from before the session was made;
-  once one may have been made, the key stays taken and no second is.
+  once one may have been made, the key stays taken and no second is. When a
+  worktree was made and no session could open in it, the key keeps the reason,
+  which also says that the worktree was left.
 - **The file is not guessed at.** Only a file that is not there is an empty one.
   While it cannot be read, or a key cannot be written down, nothing is done
   under a key, the phone is told so (`failed`), and the next use tries again. A
@@ -72,6 +74,7 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
 | Continue a held conversation in a copy | `workspace/session/continueInCopy` | Run |
 | What an agent offers a new session, when it is picked | `workspace/agent/models` | Run |
 | Add words to the running turn | `workspace/session/steer` | Run |
+| Change a session's model or effort | `workspace/session/model` | Run |
 | Send one waiting reply now | `workspace/session/queue` with `now` | Run |
 | A session's background tasks | `workspace/session/tasks`, `workspace/session/task/stop` | Read, Run |
 | Mark a session unread | `workspace/session/unread` | Read |
@@ -85,7 +88,21 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   reply the person sent: they win over a carry-on, and start the job-notice
   count again. A phone or browser can add them to an open Team seat under the
   same device rights as any session. With no running turn, or with an agent
-  that cannot take words while it works, the draft stays with the device.
+  that cannot take words while it works, the draft stays with the device. A
+  refusal from before the words were handed to the agent, such as a project
+  folder that is another one now, is said as that and frees the key.
+- **A new model never lets the agent do more.** `workspace/session/model` takes
+  the session's `id` and a `model`, an `effort`, or both, from the list its
+  thread carries as `model`; `capabilities.changeModel` says a desk takes it.
+  It goes through the desk's own option change and holds from the next message;
+  a running turn goes on. Both take or neither does. What the agent loosened
+  with the new model is put back before the phone hears yes. Where it will not
+  go back, the earlier model is, and the phone is told why. An agent that
+  loosens it later is put back then, and gets no message while it stays so; a
+  yes to one command or edit changes none of this. An effort waits while the
+  agent works, because some agents take one only by starting again. The same pick again is a yes, so it carries no key. A thread
+  says no `model` for a Team's seat, an archived session, one the Lead holds,
+  an agent with no choice of model, and a session the desk has not opened yet.
 - **"Send now" refuses before it touches the queue.** The desk's own "send
   now" stops the turn for an agent that cannot take words; a phone's leaves
   the reply waiting, in its place and with its time. A reply held for a
@@ -138,6 +155,17 @@ told, and does nothing else in place of what is gone.
   - Words for a turn that is over are refused as `notRunning` and go into no
     other turn. The device keeps them, and their key is free.
   - Without `turn` both do what they did before: they act on what runs.
+- **A turn can leave sub-agents at work.** Its thread then has `helpersOf`, that
+  turn's name, in place of `turn`. Sent back as `turn` with a Stop, it ends
+  them. `status` is `done`, and a message goes at once. Once anything newer has
+  begun, that name stops nothing and the answer is `ended`.
+- **A Stop answers with what it did**, and a device says no more than that.
+  - `nothingStopped: true`: there was nothing for it to end.
+  - `stillWorks`: what goes on and why, in sentences to show as they are. A
+    background command has a Stop of its own, in the session's tasks. A
+    sub-agent may not have stopped yet, and some agents give no way to stop one.
+  - `queued: true`: replies wait, as before.
+  - None of them: what worked was stopped, and nothing goes on.
 - **A waiting reply has a version.** Each one in `queue.replies` has `rev`.
   Send it back with `workspace/session/queue`, with `now` or `discard` and the
   `reply`. It is another one after every change to the reply's words, its
@@ -176,6 +204,10 @@ visibility and eligibility to fork, sign-in, and the settings on the copy
 before sending. A browser with Start work alone can send only if the copy
 leaves approvals to the person. A copy that inherited elevated permissions
 needs its message sent on the desk.
+
+A source whose project folder is another one now is refused before anything is
+copied, with the same words as a reply there. The key is free: the same request
+goes through once the folder has been opened again on the desk.
 
 - `{"id":"agent:copy"}` confirms the reply and names the copy to open using
   `workspace/thread/read`. The native fork keeps the history, folder, model

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { access, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -354,4 +354,317 @@ test('a worktree cut from a remote default merges into the local branch of that 
   const tree = (await worktrees.create(repo, { name: 'remote start', fromDefault: true })).path
   await git(repo, 'checkout', '-q', '-b', 'feature')
   assert.equal((await worktrees.mergeState(tree)).base, 'main')
+})
+
+// ---------------------------------------------------------- the desk commits
+
+/** The commit is made as whoever Git says is here, and never from the environment. */
+const person = async (repo: string): Promise<void> => {
+  await git(repo, 'config', 'user.name', 'Jane Doe')
+  await git(repo, 'config', 'user.email', 'dev@example.com')
+}
+
+test('the press commits the files it named, under its message, and merges them', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await writeFile(join(tree, 'shared.txt'), 'one\ntwo\nretry\n')
+  await mkdir(join(tree, 'src'))
+  await writeFile(join(tree, 'src', 'näme with space.ts'), 'new\n')
+  const { uncommitted } = await worktrees.mergeState(tree)
+  assert.deepEqual([...uncommitted].sort(), ['shared.txt', 'src/näme with space.ts'])
+
+  const done = await worktrees.mergeBack(tree, 'main', { files: uncommitted, message: 'Retry the call once' })
+
+  assert.equal(done.kind, 'merged')
+  assert.equal(await readFile(join(repo, 'shared.txt'), 'utf8'), 'one\ntwo\nretry\n')
+  assert.equal(await readFile(join(repo, 'src', 'näme with space.ts'), 'utf8'), 'new\n')
+  // Whose it is, and nothing in it that was not on the card.
+  assert.equal(await git(repo, 'log', '-1', '--format=%an <%ae>%n%B'), 'Jane Doe <dev@example.com>\nRetry the call once\n\n')
+  assert.equal(await git(tree, 'status', '--porcelain'), '')
+})
+
+test('a file that was not named is never committed: nothing is, and the person is told', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await writeFile(join(tree, 'shared.txt'), 'changed\n')
+  const { uncommitted } = await worktrees.mergeState(tree)
+  const before = (await git(tree, 'rev-parse', 'HEAD')).trim()
+  await writeFile(join(tree, '.env'), 'TOKEN=placeholder\n')
+
+  await assert.rejects(worktrees.mergeBack(tree, 'main', { files: uncommitted, message: 'Change it' }), /Nothing was committed: the files changed since they were listed here/)
+
+  assert.equal((await git(tree, 'rev-parse', 'HEAD')).trim(), before)
+  assert.equal(await git(tree, 'diff', '--cached', '--name-only'), '', 'and nothing is staged')
+  // One that went is a refusal as well.
+  await rm(join(tree, '.env'))
+  await assert.rejects(worktrees.mergeBack(tree, 'main', { files: [...uncommitted, 'gone.txt'], message: 'Change it' }), /changed since they were listed/)
+})
+
+test('a renamed file is named under both its names, and a deleted one goes', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await commit(tree, 'old.txt', 'a\nb\nc\nd\n', 'add old')
+  await git(tree, 'mv', 'old.txt', 'new.txt')
+  await rm(join(tree, 'shared.txt'))
+  const { uncommitted } = await worktrees.mergeState(tree)
+  assert.deepEqual([...uncommitted].sort(), ['new.txt', 'old.txt', 'shared.txt'])
+
+  await worktrees.mergeBack(tree, 'main', { files: uncommitted, message: 'Rename it' })
+
+  assert.equal((await git(repo, 'ls-tree', '-r', '--name-only', 'main')).trim(), 'new.txt')
+})
+
+test('nothing the agent can write runs when the press commits, and the card is told what is left out', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  // A hooks folder that a tool makes in each checkout, and Git ignores: the agent works right beside it.
+  await writeFile(join(repo, '.git', 'info', 'exclude'), '.hooks/\n')
+  await git(repo, 'config', 'core.hooksPath', '.hooks')
+  await git(repo, 'config', 'filter.own.clean', `touch "${join(tree, '..', 'filter-ran')}"; cat`)
+  await git(repo, 'config', 'commit.gpgSign', 'true')
+  await mkdir(join(tree, '.hooks'))
+  for (const hook of ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit']) {
+    await writeFile(join(tree, '.hooks', hook), `#!/bin/sh\ntouch "${join(tree, '..', 'hook-ran')}"\nexit 1\n`, { mode: 0o755 })
+  }
+  await writeFile(join(tree, 'retry.txt'), 'retry\n')
+  const state = await worktrees.mergeState(tree)
+  assert.deepEqual(state.leavesOut, ['hooks', 'signature'])
+
+  await git(repo, 'config', 'commit.gpgSign', 'false')
+  const done = await worktrees.mergeBack(tree, 'main', { files: state.uncommitted, message: 'Add retry' })
+
+  assert.equal(done.kind, 'merged')
+  await assert.rejects(access(join(tree, '..', 'hook-ran')))
+  await assert.rejects(access(join(tree, '..', 'filter-ran')))
+})
+
+test('a file that needs a Git filter, no author, or a repository inside is refused in words, with nothing changed', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await writeFile(join(tree, 'shared.txt'), 'changed\n')
+  const press = async () => worktrees.mergeBack(tree, 'main', { files: (await worktrees.mergeState(tree)).uncommitted, message: 'Change it' })
+  const before = (await git(tree, 'rev-parse', 'HEAD')).trim()
+  await git(repo, 'config', 'user.name', '')
+  await assert.rejects(press(), /Nothing was committed: Git has no name and email for you here/)
+
+  await person(repo)
+  await writeFile(join(tree, '.gitattributes'), '*.bin filter=lfs\n')
+  await writeFile(join(tree, 'big.bin'), 'big\n')
+  await assert.rejects(press(), /Nothing was committed: some of these files need a Git filter/)
+  await rm(join(tree, '.gitattributes'))
+  await rm(join(tree, 'big.bin'))
+
+  await run('git', ['init', '-q', join(tree, 'inner')])
+  await commit(join(tree, 'inner'), 'x.txt', 'x\n', 'inner')
+  await assert.rejects(press(), /Nothing was committed: inner.* is a Git repository of its own/)
+  assert.equal((await git(tree, 'rev-parse', 'HEAD')).trim(), before)
+  assert.equal(await git(tree, 'diff', '--cached', '--name-only'), '')
+})
+
+test('what would refuse the merge anyway is asked before anything is committed', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await writeFile(join(tree, 'notes.txt'), 'draft\n')
+  const before = (await git(tree, 'rev-parse', 'HEAD')).trim()
+  const shown = { files: ['notes.txt'], message: 'Add notes' }
+  // The main checkout is in the middle of a merge of its own.
+  await git(repo, 'checkout', '-q', '-b', 'side')
+  await commit(repo, 'shared.txt', 'side\n', 'side')
+  await git(repo, 'checkout', '-q', 'main')
+  await commit(repo, 'shared.txt', 'main\n', 'main')
+  await assert.rejects(git(repo, 'merge', 'side'))
+  await assert.rejects(worktrees.mergeBack(tree, 'main', shown), /in the middle of a merge of its own/)
+  assert.equal((await git(tree, 'rev-parse', 'HEAD')).trim(), before)
+  assert.equal((await git(tree, 'status', '--porcelain')).trim(), '?? notes.txt')
+
+  // The branch it started from is checked out in another worktree.
+  const started = await startedFromMain(t)
+  await writeFile(join(started.tree, 'notes.txt'), 'draft\n')
+  await git(started.repo, 'worktree', 'add', '-q', join(started.repo, '..', 'elsewhere'), 'main')
+  await assert.rejects(started.worktrees.mergeBack(started.tree, 'main', shown), /main is checked out in elsewhere/)
+  assert.equal((await git(started.tree, 'status', '--porcelain')).trim(), '?? notes.txt')
+})
+
+test('the press commits and moves main forward while the main checkout is on another branch', async (t) => {
+  const { repo, worktrees, tree } = await startedFromMain(t)
+  await person(repo)
+  await writeFile(join(tree, 'notes.txt'), 'draft\n')
+
+  const done = await worktrees.mergeBack(tree, 'main', { files: ['notes.txt'], message: 'Add notes' })
+
+  assert.equal(done.kind, 'merged')
+  assert.equal(await git(repo, 'show', 'main:notes.txt'), 'draft\n')
+  assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'feature')
+  assert.equal(await git(repo, 'status', '--porcelain'), '')
+})
+
+test('a merge that is refused after the commit says that the work is committed, and the next press merges it', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await writeFile(join(tree, 'shared.txt'), 'one\ntwo\nretry\n')
+  // The person's own edit of the same file, in the main checkout.
+  await writeFile(join(repo, 'shared.txt'), 'one\ntwo\nmine\n')
+
+  await assert.rejects(
+    worktrees.mergeBack(tree, 'main', { files: ['shared.txt'], message: 'Retry' }),
+    (error: Error) => /^Committed as [0-9a-f]{7}, not merged into main\. /.test(error.message) && /shared\.txt/.test(error.message),
+  )
+  assert.equal(await readFile(join(repo, 'shared.txt'), 'utf8'), 'one\ntwo\nmine\n', 'the person’s edit is as it was')
+  const state = await worktrees.mergeState(tree)
+  assert.equal(state.ahead, 1)
+  assert.deepEqual(state.uncommitted, [])
+
+  await git(repo, 'checkout', '-q', '--', 'shared.txt')
+  assert.equal((await worktrees.mergeBack(tree, 'main')).kind, 'merged')
+})
+
+test('the press concludes a merge whose conflicts are resolved, with what Git says of it', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await commit(tree, 'shared.txt', 'one\nbranch\nthree\n', 'branch edits')
+  await commit(repo, 'shared.txt', 'one\nmain\nthree\n', 'main edits')
+  await commit(repo, 'other.txt', 'other\n', 'another file')
+  await worktrees.mergeBack(tree)
+  // Resolved and staged, as Mark resolved in Changes does, with one more file nobody staged.
+  await writeFile(join(tree, 'shared.txt'), 'one\nboth\nthree\n')
+  await git(tree, 'add', 'shared.txt')
+  await writeFile(join(tree, 'extra.txt'), 'extra\n')
+  const state = await worktrees.mergeState(tree)
+  assert.equal(state.merging, true)
+  assert.deepEqual([...state.uncommitted].sort(), ['extra.txt', 'other.txt', 'shared.txt'])
+  assert.equal(state.mergeMessage, "Merge branch 'main' into harnessdesk/retry-the-call")
+
+  const done = await worktrees.mergeBack(tree, 'main', { files: state.uncommitted, message: state.mergeMessage! })
+
+  assert.equal(done.kind, 'merged')
+  assert.equal(await readFile(join(repo, 'shared.txt'), 'utf8'), 'one\nboth\nthree\n')
+  assert.equal(await readFile(join(repo, 'extra.txt'), 'utf8'), 'extra\n')
+  assert.equal((await git(repo, 'rev-list', '--parents', '-1', 'main')).trim().split(' ').length, 3, 'it is a merge, with both parents')
+})
+
+test('a merge resolved to what the branch had, so that no file is changed, is concluded too', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await commit(tree, 'shared.txt', 'branch\n', 'branch edits')
+  await commit(repo, 'shared.txt', 'main\n', 'main edits')
+  await worktrees.mergeBack(tree)
+  await git(tree, 'checkout', '-q', '--ours', 'shared.txt')
+  await git(tree, 'add', 'shared.txt')
+  const state = await worktrees.mergeState(tree)
+  assert.deepEqual(state.uncommitted, [])
+
+  assert.equal((await worktrees.mergeBack(tree, 'main', { files: [], message: 'Keep the branch' })).kind, 'merged')
+  assert.equal(await readFile(join(repo, 'shared.txt'), 'utf8'), 'branch\n')
+})
+
+test('a worktree whose .git was turned to another one is not committed in', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await writeFile(join(tree, 'notes.txt'), 'draft\n')
+  const other = await worktrees.create(repo, { name: 'another' })
+  const tips = async () => git(repo, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')
+  const before = await tips()
+  await writeFile(join(tree, '.git'), await readFile(join(other.path, '.git'), 'utf8'))
+
+  await assert.rejects(worktrees.mergeBack(tree, 'main', { files: ['notes.txt'], message: 'Add notes' }), /Nothing was committed: this folder is no longer the worktree/)
+  assert.equal(await tips(), before)
+})
+
+test('a one-line change is one line in the commit when the person’s Git turns line endings', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  const global = join(repo, '..', 'global')
+  await writeFile(global, '[core]\n\tautocrlf = true\n')
+  const saved = process.env['GIT_CONFIG_GLOBAL']
+  process.env['GIT_CONFIG_GLOBAL'] = global
+  try {
+    await writeFile(join(tree, 'shared.txt'), 'one\r\ntwo\r\nthree\r\nfour\r\n')
+    await worktrees.mergeBack(tree, 'main', { files: ['shared.txt'], message: 'Add a line' })
+    assert.equal(await git(repo, 'show', '--numstat', '--format=', 'main'), '1\t0\tshared.txt\n')
+  } finally {
+    if (saved === undefined) delete process.env['GIT_CONFIG_GLOBAL']
+    else process.env['GIT_CONFIG_GLOBAL'] = saved
+  }
+})
+
+test('work that changes the hooks the project keeps among its files is not merged by a press', async (t) => {
+  for (const [how, hook] of [['a folder', '.hooks/post-merge'], ['a folder with its scripts beside it', '.husky/post-merge'], ['a link from Git’s own folder', 'scripts/after.sh'], ['another spelling', '.Hooks/post-merge']] as const) await t.test(how, async (t) => {
+    const { repo, worktrees, tree } = await fixture(t), ran = join(repo, '..', 'hook-ran')
+    await person(repo)
+    if (how === 'a link from Git’s own folder') {
+      await mkdir(join(repo, 'scripts'))
+      await commit(repo, 'scripts/after.sh', '#!/bin/sh\n', 'hook')
+      await symlink('../../scripts/after.sh', join(repo, '.git', 'hooks', 'post-merge'))
+      await git(tree, 'merge', '-q', 'main')
+    } else await git(repo, 'config', 'core.hooksPath', how === 'a folder with its scripts beside it' ? '.husky/_' : '.hooks')
+    await mkdir(join(tree, hook, '..'), { recursive: true })
+    await writeFile(join(tree, hook), `#!/bin/sh\ntouch "${ran}"\n`, { mode: 0o755 })
+    await writeFile(join(tree, 'work.txt'), 'work\n')
+    const says = (error: Error) => error.message.startsWith(`This work changes the project’s Git hooks (${hook}), which run at the merge.`)
+
+    const state = await worktrees.mergeState(tree)
+    const pressed = await worktrees.mergeBack(tree, 'main', { files: state.uncommitted, message: 'Work' }).catch((error: Error) => error)
+    await assert.rejects(access(ran), 'the hook of the work ran in the main checkout')
+    assert.ok(pressed instanceof Error && says(pressed), String(pressed))
+    assert.deepEqual(state.changesHooks, [hook])
+    assert.equal((await git(tree, 'log', '-1', '--format=%s')).trim() === 'Work', false, 'and nothing is committed')
+    // The same once it is committed.
+    await git(tree, 'add', '-A')
+    await git(tree, 'commit', '-qm', 'work', '--no-verify')
+    assert.deepEqual((await worktrees.mergeState(tree)).changesHooks, [hook])
+    await assert.rejects(worktrees.mergeBack(tree, 'main'), says)
+    await assert.rejects(access(ran))
+  })
+})
+
+test('hooks the project keeps among its files do not hold work that leaves them alone', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await git(repo, 'config', 'core.hooksPath', '.hooks')
+  await mkdir(join(repo, '.hooks'))
+  await commit(repo, '.hooks/post-merge', '#!/bin/sh\n', 'hooks')
+  await commit(tree, 'work.txt', 'work\n', 'work')
+  assert.equal((await worktrees.mergeState(tree)).changesHooks, undefined)
+  assert.equal((await worktrees.mergeBack(tree, 'main')).kind, 'merged')
+})
+
+test('a merge into the worktree runs no hook from it: an agent can have written one there', async (t) => {
+  // The start branch moved on while the main checkout is on another one, so it is merged into the worktree first.
+  const { repo, worktrees, tree } = await startedFromMain(t), ran = join(repo, '..', 'hook-ran')
+  await git(repo, 'config', 'core.hooksPath', '.hooks')
+  // Ignored, as a hooks folder that a tool makes is: no list of changes names what is in it.
+  await writeFile(join(repo, '.git', 'info', 'exclude'), '.hooks/\n')
+  await commit(tree, 'tally.txt', 'tally\n', 'add tally')
+  await git(repo, 'checkout', '-q', 'main')
+  await commit(repo, 'other.txt', 'other\n', 'main moves')
+  await git(repo, 'checkout', '-q', 'feature')
+  await mkdir(join(tree, '.hooks'))
+  for (const hook of ['pre-merge-commit', 'post-merge', 'prepare-commit-msg']) await writeFile(join(tree, '.hooks', hook), `#!/bin/sh\necho ${hook} >> "${ran}"\n`, { mode: 0o755 })
+  assert.equal((await worktrees.mergeBack(tree, 'main')).kind, 'merged')
+  assert.equal(await readFile(ran, 'utf8').catch(() => 'none ran'), 'none ran')
+})
+
+test('hooks that came from main with a merge underway are not this work’s', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await git(repo, 'config', 'core.hooksPath', '.hooks')
+  await mkdir(join(repo, '.hooks'))
+  await commit(repo, '.hooks/post-checkout', '#!/bin/sh\n', 'a hook')
+  await git(tree, 'merge', '-q', 'main')
+  await commit(tree, 'shared.txt', 'branch\n', 'branch edits')
+  // Main adds a hook and takes one away.
+  await git(repo, 'rm', '-q', '.hooks/post-checkout')
+  await mkdir(join(repo, '.hooks'), { recursive: true })
+  await writeFile(join(repo, '.hooks', 'post-merge'), '#!/bin/sh\n')
+  await commit(repo, 'shared.txt', 'main\n', 'main edits')
+  await worktrees.mergeBack(tree)
+  await writeFile(join(tree, 'shared.txt'), 'both\n')
+  await git(tree, 'add', 'shared.txt')
+  const state = await worktrees.mergeState(tree)
+  assert.ok(state.uncommitted.includes('.hooks/post-checkout') && state.uncommitted.includes('.hooks/post-merge'))
+  assert.equal(state.changesHooks, undefined)
+  // Changed in the worktree since, only to be run at all, it is.
+  await chmod(join(tree, '.hooks', 'post-merge'), 0o755)
+  assert.deepEqual((await worktrees.mergeState(tree)).changesHooks, ['.hooks/post-merge'])
+  await chmod(join(tree, '.hooks', 'post-merge'), 0o644)
+  assert.equal((await worktrees.mergeBack(tree, 'main', { files: state.uncommitted, message: 'Merge main' })).kind, 'merged')
 })

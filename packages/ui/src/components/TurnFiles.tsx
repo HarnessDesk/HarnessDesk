@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { splitSessionKey, type FileChange, type GitCommitDetail, type GitStatus, type Turn } from '@harnessdesk/protocol'
 
+import { fromAnotherFolder } from '../lib/session-folders'
 import { knownOpenRoots, reportedPathsLocation } from '../lib/paths'
 import { committedTotals, repositoryRootFor, shellWrittenPaths, totalsByFile, type CommittedFile, type FileTotal } from '../lib/turn-view'
 import { useSelect, useSessionKey, useSnapshotSelector, useStore } from '../state/context'
@@ -69,6 +70,8 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
   )
   const roots = knownOpenRoots([], null, openRoots, root)
   const sessionState = useSelect((snapshot) => key ? snapshot.sessions.get(key)?.status.type : undefined)
+  // A turn from another folder stays here to read: nothing offers to write it into this one, or reads this one for it.
+  const elsewhere = useSelect((snapshot) => key !== null && fromAnotherFolder(snapshot, key, turn))
   const [committed, setCommitted] = useState<Committed | null>(null)
   const [reverted, setReverted] = useState(false)
   const editRevision = useRef(0)
@@ -76,7 +79,8 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
     let live = true
     let sequence = 0
     const read = async (): Promise<void> => {
-      if (!key || turn.status === 'inProgress') return
+      if (elsewhere) setCommitted(null)
+      if (!key || elsewhere || turn.status === 'inProgress') return
       const request = ++sequence
       const revision = editRevision.current
       try {
@@ -91,7 +95,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
     void read()
     window.addEventListener('focus', read)
     return () => { live = false; window.removeEventListener('focus', read) }
-  }, [store, key, turn, root, workspaces, sessionState])
+  }, [store, key, turn, root, workspaces, sessionState, elsewhere])
   /* A commit never changes, so its files are read once for each set of commits. While they are out, or when they
      cannot be read, the card says what the turn itself edited. */
   const commitsId = committed?.commits.join(' ') || null
@@ -120,13 +124,13 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
   const [status, setStatus] = useState<GitStatus | null>(null)
   const isCommitted = committed !== null
   useEffect(() => {
-    if (!key || turn.status === 'inProgress' || (!hasTurnDiff && !ranCommand && !isCommitted)) { setStatus(null); return }
+    if (!key || elsewhere || turn.status === 'inProgress' || (!hasTurnDiff && !ranCommand && !isCommitted)) { setStatus(null); return }
     let live = true
     store.transport.request('git/status', { root })
       .then((next) => { if (live) setStatus(next) })
       .catch(() => { if (live) setStatus(null) })
     return () => { live = false }
-  }, [store, key, turn.status, root, hasTurnDiff, ranCommand, isCommitted, workspaces, sessionState])
+  }, [store, key, turn.status, root, hasTurnDiff, ranCommand, isCommitted, workspaces, sessionState, elsewhere])
   const repository = useMemo(() => repositoryRootFor(root, status), [root, status])
   const tree = useMemo(
     () => (status && !hasTurnDiff ? [...new Set(status.files.map((file) => file.path))] : null),
@@ -261,7 +265,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
           </Text>
         </span>
         <ToolBodyControls placement="end" data-edge-pull-slot="">
-          {!committed && turn.status !== 'inProgress' &&
+          {!committed && !elsewhere && turn.status !== 'inProgress' &&
             (reverted ? (
               <Button
                 variant="quiet" size="sm" className={styles.action}
@@ -296,13 +300,13 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
                 )}
               </>
             ))}
-          <Button
+          {!elsewhere && <Button
             variant="quiet" size="sm" className={styles.action}
             onClick={review}
             title="Show this change in Changes, beside the conversation, committed or not. Pick lines there to add notes for the agent."
           >
             Review
-          </Button>
+          </Button>}
           <Button
             variant="muted"
             size="icon-xs"

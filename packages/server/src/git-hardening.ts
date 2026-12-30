@@ -31,7 +31,8 @@ const execute = promisify(execFile)
  * Automatic checkouts keep that private configuration through materialization,
  * inspect the target's attributes and refuse a file whose filter the person
  * has not defined; `commit_work` refuses any filtered file of its own, and also
- * excludes system and global configuration.
+ * excludes system and global configuration, but for how the person's Git stores
+ * line endings and their attributes file, which name no program.
  *
  * Verbs a person triggers themselves — bringing a branch home, the git
  * client's own commit, checkout and worktree verbs — run with the person's

@@ -71,3 +71,21 @@ it.each([
     for (const read of reads) expect(read.runtime).toBe(runtime)
   } finally { await act(async () => root.unmount()); host.remove() }
 })
+
+it.each([
+  ['a turn since the folder was opened again', 150, true],
+  ['a turn from the folder that was here before', 50, false],
+] as const)('shows %s as this turn: %s', async (_name, completedAt, shown) => {
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  const key = sessionKey('fixture', 'one')
+  const diff = ['diff --git a/src/a.ts b/src/a.ts', '@@ -1 +1 @@', '-a', '+b'].join('\n')
+  const session = { runtime: 'fixture', id: 'one', cwd: '/work/app', folderSince: 100, status: { type: 'idle' }, turns: [{ id: turnId('one'), status: 'completed', items: [], diff, completedAt }] } as unknown as Session
+  const snapshot = { ...emptySnapshot(), activeSessionKey: key, sessions: new Map([[key, session]]), workspace: { path: '/work/app', name: 'app', lastOpenedAt: 1 } } as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request: vi.fn(async (method: string) => method === 'git/status' ? { root: '/work/app', branch: 'main', ahead: 0, behind: 0, files: [] } : { diff: '' }) } } as unknown as AppStore
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: key }, sessionKey: key }}>
+      <MountProvider scope={{ area: 'right', id: 'changes-1', view: { kind: 'changes', root: '/work/app' }, fixed: true }}><ChangesView /></MountProvider>
+    </PaneProvider></StoreProvider>))
+    expect(host.textContent?.includes('This turn')).toBe(shown)
+  } finally { await act(async () => root.unmount()); host.remove() }
+})

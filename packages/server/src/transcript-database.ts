@@ -2,7 +2,8 @@ import { statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { canonicalTranscriptBody, typedUserText, type AgentItem, type RuntimeId, type SessionSource, type SessionId, type Turn, type TurnInsightContext } from '@harnessdesk/protocol'
-import { dropSessionBody, openSessionDatabase, transaction } from './session-database.js'
+import { endedUnfinished } from './cut-turn.js'
+import { answersKey, dropSessionBody, openSessionDatabase, transaction } from './session-database.js'
 import type { Stored } from './transcripts.js'
 
 export const TOOL_INDEX_CAP = 3000
@@ -134,12 +135,12 @@ export class TranscriptDatabase {
     return durableStateIdentity(stored, this.source(runtime, id))
   }
 
-  /** Whether the latest turn kept for a conversation was interrupted, read without decoding the body. */
+  /** Whether the latest turn kept for a conversation nobody holds was stopped, read without decoding the body. */
   lastTurnInterrupted(runtime: string, id: string): boolean {
-    // A turn cut by quitting (failed, code interrupted) is not a stop: nobody stopped the work, and the Lead's work
-    // ledger would otherwise count the quit as a stop and drop an answer the person gave before it.
-    const row = this.db.prepare("SELECT json_extract(payload,'$.turn.status') AS status FROM turns WHERE runtime=? AND id=? ORDER BY seq DESC LIMIT 1").get(runtime, id)
-    return row?.status === 'interrupted'
+    const row = this.db.prepare("SELECT json_extract(payload,'$.turn.status') AS status, json_extract(payload,'$.turn.error') AS error FROM turns WHERE runtime=? AND id=? ORDER BY seq DESC LIMIT 1").get(runtime, id) as { status?: Turn['status']; error?: string | null } | undefined
+    if (!row?.status) return false
+    // One still running where nobody holds it went with the app, and its conversation was not opened since.
+    return row.status === 'inProgress' || endedUnfinished({ status: row.status, error: row.error ? JSON.parse(row.error) as Turn['error'] : null })
   }
 
   isRemoved(runtime: string, id: string): boolean {
@@ -147,8 +148,10 @@ export class TranscriptDatabase {
       !!this.db.prepare('SELECT 1 FROM meta WHERE key=?').get(`deleted:${JSON.stringify([runtime, id])}`)
   }
 
+  /** The removed conversations that still have something of theirs here: a body, or what the person answered in one without. */
   removedBodies(): readonly { runtime: RuntimeId; id: SessionId; removed_at: number }[] {
-    return this.db.prepare("SELECT runtime,id,removed_at FROM sessions WHERE removed_at IS NOT NULL AND body <> 'none'").all() as unknown as { runtime: RuntimeId; id: SessionId; removed_at: number }[]
+    return this.db.prepare(`SELECT runtime,id,removed_at FROM sessions WHERE removed_at IS NOT NULL
+      AND (body <> 'none' OR EXISTS (SELECT 1 FROM meta WHERE key='answers:'||json_array(sessions.runtime,sessions.id)))`).all() as unknown as { runtime: RuntimeId; id: SessionId; removed_at: number }[]
   }
 
   write(stored: Stored, runtime = stored.runtime, id = stored.id, options: {
@@ -273,6 +276,8 @@ export class TranscriptDatabase {
         if (at == null || Number(at) > options.removedBefore) return false
       }
       dropSessionBody(this.db, runtime, id)
+      // What the person answered in it is part of what was said there. A cached body let go of for space keeps it.
+      this.db.prepare('DELETE FROM meta WHERE key=?').run(answersKey(runtime, id))
       if (options.deleteIndex) {
         this.db.prepare('DELETE FROM sessions WHERE runtime=? AND id=?').run(runtime, id)
         this.db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT DO NOTHING').run(`deleted:${JSON.stringify([runtime, id])}`, '1')

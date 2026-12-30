@@ -12,7 +12,8 @@ export interface AccessFolder {
 export interface AccessModel {
   readonly limited: boolean
   readonly editable: boolean
-  readonly summary: string
+  /** Null where nobody has said yet what the agent may do: unknown is not unlimited. */
+  readonly summary: string | null
   readonly from: string | null
   /** Why nothing can be changed, in the host's words, where it has a sentence for it. */
   readonly reason: string | null
@@ -50,8 +51,8 @@ export const accessModel = (
   view: GrantView | undefined,
   control: GrantControl | undefined,
   names: (id: string) => string,
-  /** The message box's word for the agent's own permission setting, where it has one. */
-  word?: string,
+  /** The message box's word for the agent's own permission setting, where it has one; null until the agent has said. */
+  word?: string | null,
 ): AccessModel | null => {
   if (!view) return null
   if (view.pending) {
@@ -65,7 +66,7 @@ export const accessModel = (
   const reason = editable ? null : view.reason ?? null
   // Where nothing is laid over the agent's permission setting, that setting is the whole answer, so it is said in the message
   // box's word for it: one thing with two words read as two. Never "No limits", which contradicted a chip saying "Workspace write".
-  if (!grant) return { limited: false, editable, summary: word ?? NO_EXTRA_LIMITS, from: null, reason, hold: null, folders: [], readsOnlyThese: false, asks: null, facts: [] }
+  if (!grant) return { limited: false, editable, summary: word === null ? null : word ?? NO_EXTRA_LIMITS, from: null, reason, hold: null, folders: [], readsOnlyThese: false, asks: null, facts: [] }
   const write = view.dims.write
   const list = grant.write === 'any' ? null : grant.write
   const roots = list ?? []

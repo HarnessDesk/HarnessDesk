@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, sameWorkspaceFolderIdentity, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
+import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
 import { withoutAccountRules } from './carry-on/retired-rules.js'
 import { isManagedChatFolder } from './chats.js'
+import { sameFolderIdentity, unpackedInto } from './folder-identity.js'
 import { HomeFileReadError, readHomeFile, setFileAside, writeHomeFile } from './home-file.js'
 import { isWithinPath } from './path-confinement.js'
 
@@ -311,6 +312,15 @@ export class StateStore {
     return saved
   }
 
+  /** An older folder was unpacked into a project's own: its earlier birth is saved, so that a later one is another folder. */
+  async keepFolderBirth({ path, identity }: { readonly path: string; readonly identity?: string }): Promise<void> {
+    const moved = this.#state.workspaces.filter(entry => savedWorkspaceFolder(entry) === path && unpackedInto(entry.folderIdentity, identity))
+    if (moved.length === 0) return
+    // In place: it is the same project, and whoever is reading it now must still find it.
+    for (const entry of moved) Object.assign(entry, { folderIdentity: identity })
+    await this.#persist()
+  }
+
   async setPreferences(patch: Record<string, unknown>): Promise<void> {
     const checked = Object.hasOwn(patch, 'lanes') ? { ...patch, lanes: lanePreferences(patch['lanes']) } : patch
     if (Object.hasOwn(checked, 'gitWrites')) {
@@ -346,7 +356,7 @@ export class StateStore {
     const previous = existing && savedWorkspaceFolder(existing)
     const destination = savedWorkspaceFolder(record)
     const rebound = previous !== undefined && destination !== undefined && relative(previous, destination) !== ''
-    const replaced = existing?.folderIdentity && record.folderIdentity && !sameWorkspaceFolderIdentity(existing.folderIdentity, record.folderIdentity)
+    const replaced = existing?.folderIdentity && record.folderIdentity && !sameFolderIdentity(existing.folderIdentity, record.folderIdentity)
     const id = record.id ?? (rebound || replaced ? undefined : existing?.id) ?? randomUUID()
     // Other windows may still have the old target open. Keep its original admission, id and recency.
     const retain = rebound && previous !== existing?.path && !this.#state.workspaces.some(entry => entry.path === previous)

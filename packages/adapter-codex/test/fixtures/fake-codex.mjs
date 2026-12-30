@@ -962,6 +962,12 @@ const playTurn = (openingAlreadySent = false) => {
   }
   notify('item/started', { threadId: THREAD, turnId: TURN, item: command, startedAtMs: nowMs() })
 
+  // FAKE_CODEX_REMEMBERS_ALWAYS=1: a yes "for this session" holds for as long as the thread stays loaded, as Codex keeps it.
+  if (loadedThreads.get(THREAD)?.always) {
+    finishTurn()
+    return
+  }
+
   // Ask before running, then finish once the client answers.
   const id = ++approvalRequestId
   askedBy.set(id, THREAD)
@@ -1597,6 +1603,8 @@ rl.on('line', (line) => {
       TURN = `turn-${THREAD}`
     }
     const decision = message.result?.decision
+    const asking = loadedThreads.get(THREAD)
+    if (asking && decision === 'acceptForSession' && process.env.FAKE_CODEX_REMEMBERS_ALWAYS) asking.always = true
     if (decision === 'decline') {
       notify('turn/completed', {
         threadId: THREAD,
@@ -1762,6 +1770,12 @@ rl.on('line', (line) => {
       // this process happened to leave `settingsState` — cwd most of all,
       // the one setting a test routinely gives a fresh value at `thread/start`.
       Object.assign(settingsState, sharedSettings.get(params.threadId) ?? {})
+      // FAKE_CODEX_RESUME_FROM_CONFIG=1 is the agent that keeps nothing of a thread's permissions or mode: a resumed
+      // thread stands on what its configuration says, however it was left.
+      if (method === 'thread/resume' && process.env['FAKE_CODEX_RESUME_FROM_CONFIG'] === '1') {
+        Object.assign(settingsState, { approvalPolicy: 'on-request', approvalsReviewer: 'user', permissions: null, sandboxMode: 'workspace-write', sandboxPolicy: null })
+        if ('mode' in settingsState) settingsState.mode = 'default'
+      }
       declaredTools = sharedTools.get(params.threadId) ?? []
       settingsState.cwd = cwdByThread.get(params.threadId) ?? settingsState.cwd
       THREAD = method === 'thread/resume' ? params.threadId : nextThreadId()
@@ -2663,7 +2677,7 @@ rl.on('line', (line) => {
     case 'account/read':
       if (accountNotice === 'first-read') sayAccountNotice()
       replyAfterHold(process.env.FAKE_CODEX_HOLD_ACCOUNT, id, {
-        account: signedIn ? { type: 'chatgpt', email: 'dev@example.com', planType: 'team' } : null,
+        account: process.env['FAKE_CODEX_ACCOUNT'] === 'apiKey' ? { type: 'apiKey' } : signedIn ? { type: 'chatgpt', email: process.argv.some(one => one.includes('agents.enabled=false')) && process.env.FAKE_CODEX_MANAGER_EMAIL || 'dev@example.com', planType: 'team' } : null,
         requiresOpenaiAuth: requiresAuth(),
       }, 'ACCOUNT_HELD')
       return
@@ -2752,7 +2766,7 @@ rl.on('line', (line) => {
 
     case 'turn/start': {
       if (managerThreads.has(params.threadId)) {
-        void manager.turn(params.threadId, params.input ?? [], (turnId, refused) => send(refused ? { id, error: { code: -32600, message: refused } } : { id, result: { turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null } } }))
+        void manager.turn(params.threadId, params.input ?? [], (turnId, refused) => send(refused ? { id, error: { code: -32600, message: refused } } : { id, result: { turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null } } }), undefined, params)
         return
       }
       if (worker) {

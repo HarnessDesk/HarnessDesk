@@ -429,6 +429,36 @@ test('a crashed process abandons every pending approval, each once', async (t) =
   assert.equal(d.events.filter((event) => event.type === 'approval/resolved').length, 2, 'and none twice')
 })
 
+test('a process that ends by itself says so of every conversation it held, by the name on screen', async (t) => {
+  const d = await rig(t, 'hold')
+  const first = await d.runtime.createSession({ cwd: d.dir })
+  const second = await d.runtime.createSession({ cwd: d.dir })
+  await first.send([{ type: 'text', text: 'Keep working' }])
+  await until(() => d.events.some((event) => event.type === 'turn/started' && event.sessionId === first.id))
+  const before = Date.now()
+  process.kill((await d.servers())[0]!, 'SIGKILL')
+  const detached = () => d.events.filter((event) => event.type === 'session/detached')
+  await until(() => detached().length === 2)
+  assert.deepEqual(detached().map((event) => String(event.sessionId)).sort(), [first.id, second.id].map(String).sort())
+  for (const { ended } of detached()) {
+    assert.equal(ended?.message, `${d.runtime.info.presentation.name} closed unexpectedly. Send a message to continue.`)
+    assert.ok(ended!.at >= before && ended!.at <= Date.now())
+  }
+})
+
+test('a process this desk starts again for an update is not said to have closed unexpectedly', async (t) => {
+  const d = await rig(t, 'hold')
+  await d.runtime.createSession({ cwd: d.dir })
+  const saved = process.env['FAKE_CODEX_VERSION']
+  t.after(() => { if (saved === undefined) delete process.env['FAKE_CODEX_VERSION']; else process.env['FAKE_CODEX_VERSION'] = saved })
+  process.env['FAKE_CODEX_VERSION'] = '0.200.0'
+  const moved = await d.runtime.checkInstallation()
+  assert.ok(moved.changed && moved.restarted, 'the update started it again')
+  const detached = d.events.filter((event) => event.type === 'session/detached')
+  assert.equal(detached.length, 1)
+  assert.equal(detached[0]!.ended, undefined)
+})
+
 test('idle rest refuses a conversation still loading its catalogue', async (t) => {
   const hold = join(tmpdir(), `hd-opening-catalogue-${randomUUID()}.hold`)
   const calls = `${hold}.log`

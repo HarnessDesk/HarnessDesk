@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { runtimeId, sessionKey, type AgentItem, type RuntimeInfo, type Session, type SessionId, type Turn, type TurnError } from '@harnessdesk/protocol'
+import { agentClosedMessage, runtimeId, sessionKey, type AgentItem, type RuntimeInfo, type Session, type SessionId, type Turn, type TurnError } from '@harnessdesk/protocol'
 
 import { Conversation } from '../components/Conversation'
 import { TurnTail } from '../components/TurnTail'
@@ -44,6 +44,8 @@ const CASES: readonly (readonly [string, TurnError | null])[] = [
   ['unknown', { message: 'Internal error: the model backend timed out.', code: 'unknown' }],
   ['interrupted', { message: 'Stopped before it finished. Send a message to continue.', code: 'interrupted' }],
   ['quit mid-turn', { message: 'Stopped when HarnessDesk quit. Send a message to continue.', code: 'interrupted' }],
+  ['app killed mid-turn', { message: 'HarnessDesk closed unexpectedly. Send a message to continue.', code: 'interrupted' }],
+  ['agent closed by itself', { message: agentClosedMessage('Alpha'), code: 'interrupted' }],
   ['agent stopped', { message: 'Alpha stopped unexpectedly, so this turn did not finish. Send a message to continue in this conversation.', code: 'unknown' }],
   ['sandboxDenied', { message: 'The sandbox denied writing outside the workspace.', code: 'sandboxDenied' }],
   ['retrying', { message: 'Too many requests.', code: 'rateLimit', retrying: true }],

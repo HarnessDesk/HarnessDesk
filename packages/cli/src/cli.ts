@@ -365,7 +365,7 @@ export const COMMANDS = [
     description: "Stops a flow or interrupts a brief started from the command line. A flow stop interrupts its seats without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason; one an assistant or the Lead stopped says so instead. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.",
     arguments: [{ name: 'run', description: 'The flow or brief run id from `harnessdesk runs`.' }],
     options: [{ flag: '--reason', value: 'TEXT', description: 'Why the run is stopped. Required, and recorded with a flow run.' }, YES_OPTION],
-    json: 'The stopped run: the object `run show` prints.',
+    json: 'The stopped run: the object `run show` prints. For a brief, `nothingStopped` is true when it had nothing left to stop.',
     exits: {
       0: 'Stopped, or it had already ended.',
       2: 'There is no terminal and no `--yes`.',
@@ -2076,6 +2076,7 @@ async function stopRun(args: Arguments, io: CommandIo): Promise<number> {
     if (args.target!.startsWith('brief-')) {
       const result = await client.call('brief/stop', { run: args.target! })
       await printBrief(args, io, result)
+      if (result.nothingStopped && !args.json) line(io, ['Nothing was running, so nothing was stopped.'])
       return 0
     }
     const run = await client.call('flow/execution/stop', { run: args.target!, reason: args.reason! })

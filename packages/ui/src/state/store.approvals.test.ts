@@ -93,6 +93,7 @@ it('a stopped or elsewhere-answered request leaves no expiry warning', () => {
   for (const [id, resolution] of [
     ['stopped', { outcome: 'abandoned', reason: 'The turn was stopped before it was answered.' }],
     ['elsewhere', { outcome: 'abandoned', reason: 'Answered in another client.' }],
+    ['beside a declined one', { outcome: 'expired', besideDecline: true }],
   ] as const) {
     const approval = { id: approvalId(id), sessionId: sessionId('session'), requestedAt: 1, type: 'userInput' as const, tool: 'question', questions: [] }
     handlers.onEvent(runtimeId('fixture'), { type: 'approval/requested', approval })

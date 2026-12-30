@@ -1451,6 +1451,71 @@ test('tags are lightweight or annotated by the message, and delete by name', asy
   assert.ok(!(await git(dir, 'tag', '--list')).includes('light'))
 })
 
+// --------------------------------------------- commits a switch would leave
+
+/** A checkout on no branch with two commits only it has, and another branch to go to. */
+const onNoBranch = async (): Promise<{ dir: string; at: string; other: string }> => {
+  const dir = await seedRepo()
+  await git(dir, 'branch', 'other')
+  await git(dir, 'checkout', '-q', '--detach')
+  for (const what of ['first', 'second']) {
+    await writeFile(join(dir, 'a.txt'), `${what}\n`)
+    await git(dir, 'commit', '-qam', what)
+  }
+  return { dir, at: await sha(dir, 'HEAD'), other: await sha(dir, 'other') }
+}
+
+const switches = {
+  'a branch': (dir: string, _: string, leave?: string) => checkout(dir, 'other', leave ? { leave } : {}),
+  'a commit': (dir: string, other: string, leave?: string) => checkoutCommit(dir, other, leave),
+  'a new branch somewhere else': (dir: string, other: string, leave?: string) => checkout(dir, 'fresh', { create: true, at: other, ...(leave ? { leave } : {}) }),
+} as const
+
+for (const [to, go] of Object.entries(switches)) {
+  test(`switching to ${to} says how many commits no branch has, and goes once they have one or the person leaves them`, async () => {
+    const { dir, at, other } = await onNoBranch()
+    await assert.rejects(go(dir, other), (error: Error & { wireCode?: string; wireData?: unknown }) => {
+      assert.equal(error.message, '2 commits here are on no branch. Name a branch to keep them before switching.')
+      assert.equal(error.wireCode, 'commitsLeft')
+      assert.deepEqual(error.wireData, { count: 2, at })
+      return true
+    })
+    assert.equal(await sha(dir, 'HEAD'), at, 'nothing moved')
+    await assert.rejects(sha(dir, 'refs/heads/fresh'))
+
+    // A yes is to the commits that were counted: one made since is asked about.
+    await writeFile(join(dir, 'a.txt'), 'third\n')
+    await git(dir, 'commit', '-qam', 'third')
+    await assert.rejects(go(dir, other, at), /^CommitsLeftError: 3 commits here/)
+    const now = await sha(dir, 'HEAD')
+    await go(dir, other, now)
+    assert.equal(await sha(dir, 'HEAD'), other)
+
+    await git(dir, 'checkout', '-q', '--detach', now)
+    await git(dir, 'branch', 'kept')
+    await git(dir, 'branch', '-q', '-D', 'fresh').catch(() => {})
+    await go(dir, other)
+    assert.equal(await sha(dir, 'HEAD'), other)
+  })
+}
+
+test('a checkout on no branch is asked nothing when no commit is left behind', async () => {
+  const { dir, at } = await onNoBranch()
+  // A branch made where it stands takes them along.
+  await checkout(dir, 'kept', { create: true })
+  assert.equal(await sha(dir, 'kept'), at)
+  // Reading old commits leaves nothing.
+  await checkoutCommit(dir, await sha(dir, 'kept~1'))
+  await checkoutCommit(dir, at)
+  await checkout(dir, 'other')
+  // And a newer commit has the older ones.
+  await git(dir, 'checkout', '-q', '--detach', at)
+  await git(dir, 'branch', '-q', '-D', 'kept')
+  await git(dir, 'checkout', '-q', 'HEAD~1')
+  await checkoutCommit(dir, at)
+  assert.equal(await sha(dir, 'HEAD'), at)
+})
+
 // ------------------------------------------------------------------ stashes
 
 test('stashes save with untracked files, apply, pop, and drop', async () => {
@@ -1479,6 +1544,100 @@ test('stashes save with untracked files, apply, pop, and drop', async () => {
   assert.equal((await git(dir, 'stash', 'list')).trim(), '')
   await assert.rejects(stashDrop(dir, 'stash@{0}'), /Could not drop/)
   await assert.rejects(stashApply(dir, '--not-a-ref'), /not a stash reference/)
+})
+
+/** A repository with a stash the person was shown, and a second worktree that shares its list of stashes. */
+const shownStash = async (): Promise<{ dir: string; side: string; shown: { ref: string; sha: string }; stashBeside: () => Promise<string>; list: () => Promise<string[]> }> => {
+  const dir = await seedRepo()
+  const side = join(await tempDir(), 'side')
+  await git(dir, 'worktree', 'add', '-q', '-b', 'side', side)
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\nshown\n')
+  await git(dir, 'stash', 'push', '-q', '-m', 'the one shown')
+  return {
+    dir,
+    side,
+    shown: { ref: 'stash@{0}', sha: await sha(dir, 'stash@{0}') },
+    stashBeside: async () => {
+      await writeFile(join(side, 'a.txt'), 'one\ntwo\nbeside\n')
+      await git(side, 'stash', 'push', '-q', '-m', 'made beside it')
+      return sha(side, 'stash@{0}')
+    },
+    list: async () => (await git(dir, 'stash', 'list', '--format=%H')).split('\n').filter(Boolean),
+  }
+}
+
+const stashMethod = (verb: 'drop' | 'pop' | 'apply', root: string, stash: { ref: string; sha: string }): Promise<unknown> => {
+  const ctx = { workspaces: { confineGitRoot: async (path: string) => path } } as unknown as Parameters<typeof gitMethods['git/stashDrop']>[0]
+  return verb === 'drop'
+    ? Promise.resolve(gitMethods['git/stashDrop'](ctx, { root, ...stash }))
+    : Promise.resolve(gitMethods['git/stashApply'](ctx, { root, ...stash, ...(verb === 'pop' ? { pop: true } : {}) }))
+}
+
+for (const verb of ['drop', 'pop', 'apply'] as const) {
+  test(`${verb} takes the stash that was shown, when another worktree stashed since`, async () => {
+    const { dir, shown, stashBeside, list } = await shownStash()
+    const beside = await stashBeside()
+    await stashMethod(verb, dir, shown)
+    assert.deepEqual(await list(), verb === 'apply' ? [beside, shown.sha] : [beside])
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), verb === 'drop' ? 'one\ntwo\n' : 'one\ntwo\nshown\n')
+  })
+
+  test(`${verb} is refused when the stash that was shown is gone, and touches no other`, async () => {
+    const { dir, side, shown, stashBeside, list } = await shownStash()
+    await git(side, 'stash', 'drop', '-q', 'stash@{0}')
+    const beside = await stashBeside()
+    await assert.rejects(stashMethod(verb, dir, shown), { message: 'The stash list changed. Look again.' })
+    assert.deepEqual(await list(), [beside])
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'one\ntwo\n')
+  })
+}
+
+for (const verb of ['drop', 'pop'] as const) {
+  test(`a stash made while Git is asked to ${verb} the shown one is still there after it`, async () => {
+    const { dir, shown, stashBeside, list } = await shownStash()
+    let beside = ''
+    setGitRunnerForTest(async (root, args) => {
+      // Between the host's look at the list and Git's own.
+      if (!beside && args[0] === 'stash' && args[1] === verb || !beside && args[0] === 'stash' && args[1] === 'drop') beside = await stashBeside()
+      return git(root, ...args)
+    })
+    await stashMethod(verb, dir, shown).finally(() => setGitRunnerForTest(null))
+    assert.ok(beside)
+    assert.deepEqual(await list(), [beside])
+    assert.match(await git(dir, 'stash', 'list'), /On side: made beside it/)
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), verb === 'drop' ? 'one\ntwo\n' : 'one\ntwo\nshown\n')
+  })
+}
+
+for (const verb of ['drop', 'pop'] as const) {
+  test(`${verb} does not rest on words of Git it cannot read`, async () => {
+    const { dir, shown, stashBeside, list } = await shownStash()
+    let beside = '', asked = 0
+    setGitRunnerForTest(async (root, args) => {
+      if (args[0] !== 'stash' || args[1] !== 'drop') return git(root, ...args)
+      if (!asked++) beside = await stashBeside()
+      await git(root, ...args)
+      return 'Weg ist er.\n'
+    })
+    // The stash made in between is dropped in its place, and nobody knows its commit. The one shown is still there.
+    await (verb === 'drop'
+      ? assert.rejects(stashMethod(verb, dir, shown), { message: 'The stash list changed. Look again.' })
+      : stashMethod(verb, dir, shown).then(done => assert.match((done as { summary: string }).summary, /^Applied the stash\. The stash list changed\. Look again\.$/))
+    ).finally(() => setGitRunnerForTest(null))
+    assert.ok(beside)
+    assert.deepEqual(await list(), [shown.sha])
+  })
+}
+
+test('Git is asked to drop a stash in words that can be read', async t => {
+  const { dir, shown, list } = await shownStash()
+  const before = { ...process.env }, tools = await mkdtemp(join(tmpdir(), 'hd-said-')), said = join(tools, 'said')
+  t.after(async () => { process.env = before; await rm(tools, { recursive: true, force: true }) })
+  await writeFile(join(tools, 'git'), `#!/bin/sh\ncase "$*" in *"stash drop"*) echo "$LC_ALL" > "${said}" ;; esac\nPATH="${before['PATH']}" exec git "$@"\n`, { mode: 0o755 })
+  Object.assign(process.env, { PATH: `${tools}:${before['PATH']}`, LC_ALL: 'de_DE.UTF-8' })
+  await stashDrop(dir, shown.ref, shown.sha)
+  assert.equal((await readFile(said, 'utf8')).trim(), 'C')
+  assert.deepEqual(await list(), [])
 })
 
 // ---------------------------------------------------------- patch and diff

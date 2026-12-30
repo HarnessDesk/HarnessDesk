@@ -469,7 +469,7 @@ export class FakeRuntime implements AgentRuntime {
     const refusal = refuseOptionValue(option, value)
     if (refusal) throw new Error(refusal)
     this.verboseLogs = value as boolean
-    this.emit({ type: 'runtime/options', runtime: FAKE_RUNTIME_ID, options: await this.listOptions() })
+    this.emit({ type: 'runtime/options', runtime: this.info.id, options: await this.listOptions() })
   }
 
   /**
@@ -621,7 +621,7 @@ export class FakeRuntime implements AgentRuntime {
     if (stored || known || this.minted.has(String(id))) {
       return {
         id,
-        runtime: FAKE_RUNTIME_ID,
+        runtime: this.info.id,
         cwd: known?.cwd ?? this.minted.get(String(id)) ?? '/w',
         ...(known?.title !== undefined ? { title: known.title } : {}),
         status: { type: 'idle' },
@@ -926,8 +926,8 @@ export class FakeSession implements AgentSession {
     this.host.emit({ type: 'session/options', sessionId: this.id, options: this.options() })
   }
 
-  get runtime(): typeof FAKE_RUNTIME_ID {
-    return FAKE_RUNTIME_ID
+  get runtime(): RuntimeId {
+    return this.host.info.id
   }
 
   settings(): SessionSettings {
@@ -937,7 +937,7 @@ export class FakeSession implements AgentSession {
   snapshot(): Session {
     return {
       id: this.id,
-      runtime: FAKE_RUNTIME_ID,
+      runtime: this.runtime,
       title: this.title,
       cwd: this.#settings.cwd,
       status: { type: this.#activeTurn ? 'active' : 'idle' },
@@ -1147,7 +1147,7 @@ export class FakeSession implements AgentSession {
     })
   }
 
-  async respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void> {
+  async respondToApproval(id: ApprovalId, decision: ApprovalDecision, _by?: { readonly person?: boolean }): Promise<void> {
     const pending = this.#pendingApproval
     if (!pending || pending.id !== id) throw new Error(`No approval is pending with id ${id}`)
     this.#pendingApproval = null

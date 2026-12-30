@@ -23,6 +23,7 @@ import {
 
 import { shownAccountLabel } from '../lib/accounts'
 import { followAccountTurnProof, rememberAccountTurnProof } from '../lib/account-turn-proof'
+import { draftsOf, type Drafts } from './drafts'
 import type { PaneId, PaneView } from './layout'
 import { focusedMount, mountedView } from './workbench'
 import type { AppSnapshot, AppStore } from './store'
@@ -56,6 +57,12 @@ export const useStore = (): AppStore => {
   const store = useContext(StoreContext)
   if (!store) throw new Error('useStore must be used inside a StoreProvider')
   return store
+}
+
+/** The store's drafts, and how often the desk's kept ones came in: a box drawn before they do reads its own again then. */
+export const useDrafts = (): { readonly drafts: Drafts; readonly adopted: number } => {
+  const drafts = draftsOf(useStore())
+  return { drafts, adopted: useSyncExternalStore(drafts.onAdopted, () => drafts.adopted) }
 }
 
 export const useSnapshot = (): AppSnapshot => {

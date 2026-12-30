@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { currentTurn, sessionKey, type Session } from '@harnessdesk/protocol'
+import { sessionKey, type Session } from '@harnessdesk/protocol'
+import { latestTurnHere } from '../lib/session-folders'
 import {
   BoardMenuButton, Button, ChangeStats, Checklist, ChecklistItem, Chip, DropdownMenu, DropdownMenuContent,
   DropdownMenuItem, DropdownMenuTrigger, InlineName, ListRow, ListRows, SummaryItem, SummaryList, Text,
@@ -109,7 +110,7 @@ export const ConversationDetails = ({ session, placeAction }: {
   const agents = useChildren(session)
   // Match Changes itself: an earlier patch never becomes the latest turn's, and
   // the absence of a turn patch says nothing about whether the checkout is clean.
-  const diff = session && currentTurn(session)?.diff
+  const diff = latestTurnHere(snapshot, session)?.diff
   const changes = useMemo(() => {
     if (!diff?.trim()) return null
     const files = splitByFile(diff)

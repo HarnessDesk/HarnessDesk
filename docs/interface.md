@@ -214,6 +214,18 @@ comparison's summary. Nothing drops the stash but the person. A rebase that
 stops says "nothing changed" only after the disk was read again, ignored files
 included.
 
+**Apply**, **Apply and drop** and **Drop…** in a stash's menu act on the stash
+that is on screen, wherever it stands in the list by then: all worktrees share
+one list, and an agent may have stashed since. If it is no longer there, the
+action says that the list changed and the list is read again.
+
+A checkout on no branch can have commits that no branch, tag or remote has. A
+switch from there, to a branch, a commit or a new branch somewhere else, says how
+many there are before it moves. In History the question takes a name: **Keep and
+switch** makes that branch first, **Leave them** goes without them. In the branch
+menu the sentence stands above **Create and checkout new branch…**, which takes
+them along. "Bring it back" is refused for such a main checkout.
+
 With `submodule.recurse` on, Pull also moves the submodules to the commits the
 project names, as `git pull` does, and says which it updated and which not.
 
@@ -899,8 +911,11 @@ reaches them and keep the focused row in view.
 
 **Every open conversation whose folder is still there has a row.** The desk
 records its conversations even when a runtime keeps no history of its own.
-A conversation open in this window is named by its title or its first ask and
-filed under the checkout its folder belongs to, or under its Team. The active row is
+A conversation open in this window is named by its title, or by a short name
+made from its first message with the whole line on hover, which its own agent
+may replace with a better one after the first answer (**Settings › General ›
+Name chats automatically**). The row does not move for it. It is filed under
+the checkout its folder belongs to, or under its Team. The active row is
 scrolled into view when it changes: a list long enough to hold a month of
 rooms kept it thousands of pixels below the fold.
 
@@ -1475,8 +1490,10 @@ undo that removal. The conversation stays under the project it came from, and
 while its branch is recorded it offers **Recreate worktree** in place of the
 composer. Recreate puts the worktree back from the branch, the same way
 Unarchive does, and the conversation carries on there. When the branch was
-deleted outside the app, or the main checkout has it after Bring it back, it says so in
-words, and the copy and Archive stay.
+deleted outside the app too, the notice says that it is gone and offers no
+Recreate; the copy and Archive stay. When the main checkout has the branch after
+Bring it back, or something else now stands where the folder was, Recreate says
+so in words and leaves what is there.
 Archiving it instead records the worktree as removed, so a later Unarchive
 recreates it.
 
@@ -1705,9 +1722,19 @@ has no ceiling chip.
 one of HarnessDesk's own worktrees with work that is not in the branch it was
 cut from (the **From** its draft showed; for an older worktree, the branch the
 main checkout is on), a notice over the composer asks, and each step after the
-answer arrives as the same notice changing. Work not committed yet: **Commit
-and merge into main** asks the agent to commit and merges once that turn ends;
-**Review first** opens Changes. Committed work: **Merge into main**, with
+answer arrives as the same notice changing. Work not committed yet: the notice
+names every changed file and has the commit's message, proposed from the
+conversation's name, and **Commit and merge to main** commits exactly those
+files and merges them in one press. The desk makes that commit, so it works with
+an agent that may not write the project's Git data; it runs no commit hook and
+says so when the project has one. **Review first** opens Changes, where a commit
+is the person's own. When the files changed meanwhile, or the commit or the merge
+cannot be made, the notice says why. Work that changes the project's own Git
+hooks, where Git would run them at the merge, is not merged by a press, committed
+or not: the notice names them and offers **Review first**, and the merge is the
+person's own. When the project's folder was moved or
+deleted, no merge is offered: the notice says where it was and where this chat's
+files are, with **Show files** and **Archive**. Committed work: **Merge into main**, with
 **Bring main in first** when main has moved. The merge is tried before it is
 made, so a merge that would conflict never touches the main checkout — the
 person may have edits open there. It merges main into the worktree instead and
@@ -1746,10 +1773,18 @@ It waits while a conversation in the worktree is still working, asked again righ
 If the incoming branch would overwrite a file Git does not track in the main checkout,
 the dialog names the file and leaves both checkouts in place. Both checkouts
 also stay in place if Git cannot finish checking the incoming paths.
-If Git refuses the switch after the worktree has been removed, its message says why. The
-worktree is put back from its branch, and the message names what git ignored there
-— and on the rare occasion git will not allow even that, the message says the
-folder is gone and the branch kept, and what lived in it closes. A switch git
+The same goes for uncommitted changes in the main checkout to a file the branch changed
+too, a merge, cherry-pick, revert or rebase that is not finished there, a Git command
+that is at work or stopped half way,
+and a branch that is checked out somewhere else as well: all of it is asked before the
+worktree goes, and once more right before the switch.
+The worktree's folder is only set aside until the main checkout is on the branch. If the
+switch still fails, the message says why and the worktree is as it was, with
+everything git ignores there. If the app is ended in the middle, the
+next start puts the folder back, or says where it stands when something else has
+taken its place. If something is saved in the folder during the switch, the
+branch is in the main checkout, the worktree stays on no branch, and a warning
+names what was saved. A switch git
 reports as failed after making it (a failing post-checkout hook) completes, and
 git's words come up as a warning. The conversation cannot follow its folder, so
 a draft opens in the main checkout carrying it as a hand-off.
@@ -1765,6 +1800,11 @@ asks again even when its size stays the same. The reading has twenty seconds.
 Past that the removal is refused
 with "Couldn't list what this worktree holds in time; nothing was removed", and
 nothing is taken.
+
+Remove here and in History also names the commits that only Git's record of the
+worktree has, as Discard does: the changes a stopped rebase set aside, for one.
+A commit that comes after the question is asked about again. When they cannot be
+looked for, the question says that.
 
 If only the detached checkout holds its commits, Remove asks you to create a
 branch at its current commit first. History prunes other stale records and
@@ -2040,13 +2080,13 @@ and **Send** to answer. When the agent takes an answer of the person's own, a
 field sits under the choices, **Type your own answer**, or **Type your answer**
 on a question with no choices. For a question with one answer, typing and
 choosing replace each other; for one with several, the typed answer goes
-after the chosen ones. A blank field sends nothing. Number keys answer the
-card only from outside a field, so digits typed into one stay text. A card
-that opens while a sentence is being typed takes none of its keys as an
-answer until the typing pauses for half a second. Enter in
+after the chosen ones. A blank field sends nothing. **Send** and
+**Cancel** have no number key. A card
+that opens while a sentence is being typed waits for a pause before it takes
+the keyboard, and words typed on it go back to the box they were for. Enter in
 the field sends a card of one question once something is typed, and does
-nothing on a card of several. Escape in a field with words in it leaves the
-field and keeps the words; the next Escape dismisses the card.
+nothing on a card of several. Escape in the field leaves it for the card and
+keeps the words.
 
 **Attach** is available on cards that accept a typed answer. Choose an image
 or find a workspace file where the conversation supports it. You can also
@@ -2552,12 +2592,31 @@ Escape, Tab or a click outside leave it on the picker.
   finger holds the card it touched until it touches something else. Nothing
   is drawn differently or disabled; a press that is not taken moves no focus and
   does not count as deliberate, so words still being typed answer nothing; the
-  next press works. The keyboard and a screen reader answer as before, and what
-  only opens something to read takes a press at once. The same holds for a
+  next press works. A screen reader's press is taken at once, and so is one on
+  what only opens something to read. The same holds for a
   question's choices, Lead's decisions and waiting actions, a Flow step's answers,
   the decision notices above the composer (usage limit, merge back, a removed
   worktree), a comparison's answer, the Overview's answers and the browser
   hand-off bar.
+- A number key answers only when the card has stood for a moment with the
+  keyboard on it and nobody is writing. The card waits for a pause in the
+  sentence before it takes the keyboard, and never takes it from a message that
+  is not sent yet, a terminal, a page in the Browser pane, an open dialog, menu
+  or picker, or another card; a press or Tab gets there. Anything else typed on the card goes back to the
+  box the person was in, first letter included, and once the request is
+  answered that box has the keyboard again. Unless the person went to
+  the card by a press or Tab, a number waits 400 ms, and a letter that follows
+  takes it along to the box. The numbers show only while the card has the keyboard. After a click
+  on plain text nothing has it, and a number still answers the card over the
+  message box in the pane in use, or goes on with a message begun there. **1** is the plain no and **2** is yes, this once, on
+  every card that asks for a yes or a no, Lead's too. Nothing else has a number:
+  not an answer that lasts (for this session, always), not **Cancel turn**, not
+  **Open changes** or **Accept and open PR**. Enter and the space bar press the button that has the focus, once the
+  card has stood.
+- Escape answers no request and never ends the turn, on the card or in the
+  message box while a request waits there. **Cancel turn** ends it where the
+  agent offers that, and so does **Stop**, which the card can cover.
+- A command always offers a plain **Deny** where it offers **Cancel turn**.
 - A tool confirmation reads **Run this tool?**, with the server, tool and
   arguments, and offers **Allow once** and **Decline**. A phone or browser
   can allow the call once when it can show the complete request. A tool
@@ -2600,7 +2659,10 @@ Escape, Tab or a click outside leave it on the picker.
   closes the conversation pane and offers Undo without a confirmation. The copy
   carries the conversation across as a hand-off packet and starts the copy in
   the open folder — the one the composer's *Work in* control names, and which
-  you can point elsewhere before sending. The transcript above it
+  you can point elsewhere before sending. A conversation that had a worktree
+  starts its copy in the project's main folder, and so does one whose open
+  folder is another conversation's worktree, unless that main folder is known
+  to be gone too. The transcript above it
   is whole and stays readable — the host serves its own copy when the runtime
   cannot — so this is a read-only conversation, not a broken one. The sidebar
   row wears a mark for the same state, on the right rail beside the worktree
@@ -2608,7 +2670,8 @@ Escape, Tab or a click outside leave it on the picker.
   is what says so before the click.
   When the deleted folder was the conversation's own worktree and its branch
   is still recorded, the notice is a decision instead: *Recreate worktree*
-  first, then *Open a copy in another folder* and *Archive*. That row stays
+  first, then *Open a copy in another folder* and *Archive*; with the branch gone
+  as well, it says that and offers only the last two. That row stays
   under its project in the sidebar rather than joining the folders-gone line.
 
 **Typing while the runtime works.** Full behaviour, scenario by scenario,
@@ -2622,8 +2685,9 @@ turn**, so the steer is visible before the click; ⌘-clicking it steers. A
 pointer needs no chord: while the turn can take what is typed, a quiet **Add
 to this turn** button sits inboard of the queue button. Escape
 in the composer stops the running turn and keeps the draft — except in an
-expanded side-by-side tile, where Escape closes the tile, and while the find
-bar is open, which Escape closes first. Escape never ends background work the
+expanded side-by-side tile, where Escape closes the tile, while the find
+bar is open, which Escape closes first, and while a request waits for an answer
+in this chat. Escape never ends background work the
 agent left running after its turn (a dev server, a watcher): only the Stop
 button does. Stop ignores the
 second click of a double-click and the tail of the click that sent the
@@ -2660,9 +2724,11 @@ stay paused after a restart.
 clock button times the message instead of sending it: **In 1 hour** (its clock
 time shown beside it), **Tomorrow at 9:00** (local time) or **At a time…**,
 which asks for a date and time up to 7 days ahead. The menu says, in one line,
-*Sent only while HarnessDesk is running.* Timed messages in a waiting queue
-are kept in memory until the app quits. The message joins the strip with its
-time on the row (*Sends at 2:00 AM*, *Sends tomorrow, 9:00 AM*,
+*Sent only while HarnessDesk is running.* A timed message is kept over a quit
+and goes at its time when the app is open again by then; when it is not, the
+queue is held with *The time to send passed while HarnessDesk was closed.* until
+the person sends or removes it. The message joins the strip with its time on the
+row (*Sends at 2:00 AM*, *Sends tomorrow, 9:00 AM*,
 *Sends Fri, 9:00 AM*, and the date from six
 days out: *Sends Dec 22, 9:00 AM*); a strip of only timed
 messages reads *N messages scheduled*. It can be edited, removed or sent with
@@ -2776,8 +2842,10 @@ start shutdown without asking. The one thing it would stop is a new chat that a
 window is still starting, since the window closes: then it asks about those
 chats alone. A new chat started from a phone or a paired browser needs no
 window, so it is finished like any other work. With the switch off, Quit asks
-first if a message is being sent, a new chat's first one included, or a turn is
-running. For a new chat it says that the message will be in the Inbox, unless
+first if a message is being sent, a new chat's first one included, a turn is
+running, or a background task or a sub-agent goes on after its turn. It names
+that work and says that it stops, since only a turn can be continued later. For
+a new chat it says that the message will be in the Inbox, unless
 the desk could not save it. If a single shutdown step runs for more than 30
 seconds, Quit from the app menu, its keyboard shortcut or the menu bar asks
 whether to keep waiting or quit and lose unsaved work. The app menu's Quit is ⌘Q
@@ -2824,6 +2892,9 @@ empty chat with** that agent.
 
 In an idle ordinary chat, the composer’s agent menu offers **Switch this chat to**.
 Choose an available agent to continue in the same folder and sidebar entry.
+A chat switches from the permission setting it would ordinarily start on; on
+any other, the refusal names the control, what it is set to and what to set it
+to, and goes once a switch has worked.
 The new agent receives a summary with your next message. Each switch marker shows the number of recent turns and characters in the handoff.
 **View context** opens the actual text prepared for that agent. The marker records when
 the agent accepts the message, when delivery is unconfirmed, or when another switch
@@ -3404,8 +3475,37 @@ one that was opened (the disk was replaced, a copy was put in its place) is
 not gone, and is not fine either: the desk does nothing in it until the person
 opens it again. The same places carry *Folder changed*, say "<project> at
 <path> changed since you opened it. Open it again to use it." and offer *Open
-again*. Old Teams and conversations stay with the
-old path (`docs/decisions.md`).
+again*. Old Teams stay with the old path, and so do the conversations of a
+project that moved to another one (`docs/decisions.md`).
+
+A conversation whose folder is another one now is not gone. It stays listed
+under its project, which carries *Folder changed* and offers *Open again*, and
+it reads as before. Where the message box was it says *Folder changed*, with
+*Open again*, a copy in another folder and Archive; a seat's says only that the
+folder changed. It says so as soon as a reply is refused, and also while the
+agent still has the conversation open. *Open again* opens the saved project
+that holds the folder, or the folder itself. On macOS, unpacking or copying an
+older folder into a project leaves it the same folder.
+
+Opening that folder yourself — the folder picker, *Open folder*, *Open again*,
+*Locate folder…* or a project menu — is your word that it is the project. Its
+ordinary conversations, and those of a folder inside it in the same checkout,
+then carry on in the folder there now and take a reply, without a restart. No
+other way of opening it does this. What they had been allowed to do stays with
+the folder before: an *Always*, a conversation's own *Allow*, other folders a
+limit let them write under it, and replies still queued, which wait for you.
+Where the agent holds on to the session it was told *Always* in, the first reply
+waits for it to end, about a minute, or says to try again. A
+turn from before reads as it did and offers no Undo or Review. A Team's and a
+seat's conversations, one with a worktree of its own and one that is working
+stay as they were.
+
+Before a reply goes in — sent, queued, added to a running turn,
+sent from a phone or a task the command line continues — the desk reads the
+saved folder, again once an agent that was not running is open, and refuses only when it finds another one there. With no saved
+identity, a disk that does not answer or a folder it cannot read, the reply goes
+as before. A refused message keeps its words. A copy with no other folder of its
+own is refused the same way.
 The page also lists the project's checks. Flows and Triggers live in the
 Flows destination, beside Teams in the left column; workspace preferences
 do not read either catalogue.
@@ -4799,7 +4899,8 @@ composer as a session. Its name occupies the session title slot; the top bar
 carries the rail toggle and the settings glyph, titled Lead settings, which opens
 Settings › Lead. There is no body heading. A single LeadAvatar slot shows the chosen name's artwork and expression.
 An empty conversation is one LeadGreeting: the face, "Hi, I'm Dex" (or Lex), and
-"Tell me what you want done." Until settings arrive the name reads Lead, the disc is
+"Tell me what you want done. I put your agents on it and tell you how it went."
+Until its name is chosen it asks **Call me** Dex or Lex there, and after that at the head of the thread. Until settings arrive the name reads Lead, the disc is
 empty and the greeting says "Hi there". With no folder open the host has no Lead
 journal yet, so the page shows the name a journal starts with, Dex: the greeting
 says the Lead works inside one project folder and offers **Open folder…**, the
@@ -4811,7 +4912,14 @@ on the page. A phone says the same sentence without the button. While it stands
 there is no Resume, a message that is sent stays in the box, and no model is
 asked anything; once the folder is open a reply it interrupted goes on. The
 composer says Message Dex… or Message Lex…; Enter sends, Shift+Enter adds a
-line, and Send waits for the host's in-flight request. The Lead remains a
+line. A message sent while it works waits above the composer, as in a
+conversation: it can be edited, moved, removed or sent now, and goes when the
+Lead is done. Send now stops the reply under way first, and is off while an
+agreed goal is at work. A Stop, a quit, a reply that ends without an answer, or
+another agent or account under the Lead holds what waits, with the reason, until
+**Continue** or **Send now**. So does a question of the Lead's; an answer typed
+then goes first and lets the others follow. A phone or a
+browser is still told to wait. The Lead remains a
 host-owned thread, never a Session.
 
 The Lead page has the session's right rail while there is work in hand, and no rail and no toggle otherwise. It is one

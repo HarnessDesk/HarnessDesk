@@ -38,6 +38,7 @@ import { PluginReview } from '../components/PluginReview'
 import { conversationAttention, useConversationOrder } from '../components/SessionTree'
 import { ASSISTANT_INSTALL, AssistantAsk, AssistantProject, useAssistantPage } from '../components/Assistants'
 import { InstallPlugin } from '../components/InstallPlugin'
+import { RefreshHeldDialog } from '../components/RefreshHeldDialog'
 import { PhoneAsk } from '../components/PhoneSettings'
 import { CommandQuestion } from '../components/CommandQuestion'
 import { CommandPalette } from '../components/CommandPalette'
@@ -720,12 +721,13 @@ export const App = () => {
           if (commandQuestion.at === store.getSnapshot().activeSessionKey) void store.answerCommand(commandQuestion.ask.ask, yes)
         }} /></DialogBoundary>
       )}
+      <RefreshHeldDialog />
       <PhoneAsk />
       <AssistantAsk />
       <AssistantProject />
       <Toaster theme={theme} />
       <DialogBoundary subject={dialogsOpen} onClose={closeDialogs}>
-      {foldersOpen && <FolderPicker onChoose={path => store.openWorkspace(path, { ...folderChoice.current?.options, added: true })} onClose={closeFolders} />}
+      {foldersOpen && <FolderPicker onChoose={path => store.openWorkspace(path, { ...folderChoice.current?.options, chosen: true, added: true })} onClose={closeFolders} />}
       {/* One mount for a dialog three places raise: the sidebar's worktree
           menu, a project's context menu, and ⌘K. */}
       {commitFor && <CommitDialog root={commitFor} onDone={(done) => {

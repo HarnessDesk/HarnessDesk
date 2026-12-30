@@ -27,10 +27,10 @@ export const folderWayBack = (where: AbsentFolder, home: string): { readonly kin
  */
 export const takeFolderWayBack = (store: {
   getSnapshot: () => { readonly workspaces: readonly WorkspaceEntry[] }
-  openWorkspace: (path: string, how?: { readonly added: true }) => Promise<boolean>
+  openWorkspace: (path: string, how: { readonly chosen: true; readonly added?: true }) => Promise<boolean>
   requestFolderPicker: () => void
 }, way: ReturnType<typeof folderWayBack>): void => {
   if (way.kind === 'locate') return store.requestFolderPicker()
   const added = store.getSnapshot().workspaces.some(entry => entry.added && (entry.path === way.from || entry.realPath === way.from))
-  void (added ? store.openWorkspace(way.path, { added }) : store.openWorkspace(way.path))
+  void store.openWorkspace(way.path, { chosen: true, ...(added ? { added } : {}) })
 }

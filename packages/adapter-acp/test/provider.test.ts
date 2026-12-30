@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { sessionId } from '@harnessdesk/protocol'
+
 import { AcpRuntime } from '../src/runtime.js'
 
 /*
@@ -31,4 +33,17 @@ test('an ACP runtime reports the provider its reader resolved, unknown when it c
   const unread = new AcpRuntime({ id: 'claude-code', name: 'Named for a vendor', command: 'true' })
   assert.equal(await unread.providerAt('/project'), undefined)
   assert.equal(unread.info.provider, undefined, 'never inferred from a name, and no reader at all is undefined, not null')
+})
+
+test('a quiet question is on the chat’s own account only when the agent’s sign-in is all there is', async () => {
+  const chat = { id: sessionId('one'), cwd: '/project' }
+  const over = (more: object) => new AcpRuntime({ id: 'reader-acp', name: 'Reader', command: 'true', ...more })
+  assert.equal(await over({ signInOnly: async (cwd: string | null) => cwd === '/project' }).managerSharesAccount(chat), true)
+  assert.equal(await over({ signInOnly: async (cwd: string | null) => cwd === '/project' }).managerSharesAccount({ ...chat, cwd: '/elsewhere' }), false)
+  assert.equal(await over({}).managerSharesAccount(chat), false, 'nobody can say')
+  assert.equal(await over({ signInOnly: async () => { throw new Error('unreadable') } }).managerSharesAccount(chat), false)
+  // A key kept at the desk is handed to the chats and never to the question.
+  const secrets = [{ env: 'AGENT_API_KEY', label: 'API key' }]
+  assert.equal(await over({ signInOnly: async () => true, secrets, resolveSecret: () => 'kept' }).managerSharesAccount(chat), false)
+  assert.equal(await over({ signInOnly: async () => true, secrets, resolveSecret: () => null }).managerSharesAccount(chat), true)
 })

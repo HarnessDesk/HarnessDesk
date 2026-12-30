@@ -725,6 +725,36 @@ it('leaves the composer alone when the folder is where it always was', () => {
   expect(container.querySelector('textarea')).not.toBeNull()
 })
 
+it('says the folder changed where the message box was, for a conversation whose folder is another one now', () => {
+  const one = session({ cwd: '/repo' })
+  const row = { ...one, folderBinding: { path: '/repo', identity: '1:1:1' }, folderGone: true, folderReplaced: true }
+  render(rig(one, new Map(), { history: [row], historyIdentity: [row] }).store)
+  expect(container.textContent).toContain('Folder changed')
+  expect(container.textContent).toContain('Open it again to use it.')
+  expect(container.textContent).not.toContain('folder is gone')
+  expect(container.querySelector('textarea')).toBeNull()
+})
+
+it('says so too where the agent still has the conversation open, since its replies are refused', () => {
+  const one = session({ cwd: '/repo' })
+  const row = { ...one, folderBinding: { path: '/repo', identity: '1:1:1' }, folderGone: true, folderReplaced: true }
+  render(rig(one, new Map(), { history: [row], historyIdentity: [row], retainedFolderSessions: new Set([sessionKey(one.runtime, one.id)]) }).store)
+  expect(container.textContent).toContain('Folder changed')
+  expect(container.querySelector('textarea')).toBeNull()
+})
+
+it('opens again the saved project that holds the folder it names, not the main folder of another repository', () => {
+  const one = session({ cwd: '/p' })
+  const row = { ...one, folderBinding: { path: '/p', identity: '1:1:1' }, folderGone: true, folderReplaced: true, repo: { root: '/main', worktree: true } }
+  const saved = (path: string) => ({ path, realPath: path, name: path.slice(1), lastOpenedAt: 1 })
+  const { store } = rig(one, new Map(), { history: [row], historyIdentity: [row], workspaces: [saved('/main'), saved('/p')] })
+  const open = vi.fn(async () => true)
+  Object.assign(store, { openWorkspace: open })
+  render(store)
+  act(() => [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Open again')!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith('/p', { chosen: true })
+})
+
 it('keeps the captured folder editable while the old spelling is missing, including a resume without its binding', () => {
   const raw = '/saved/project', physical = '/physical/beta'
   const one = session({ cwd: raw })

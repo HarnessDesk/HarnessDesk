@@ -67,17 +67,22 @@ const Conversation = ({ notice }: { notice: ReactNode }) => (
   </div>
 )
 
-const Card = ({ state, merged }: { state: WorktreeMergeState; merged?: Parameters<typeof mergeBackView>[1] }) => {
-  const view = mergeBackView(state, merged)
-  return <Conversation notice={view ? <MergeBackCard view={view} onChoose={NOOP} /> : null} />
+const Card = ({ state, merged, error }: { state: WorktreeMergeState; merged?: Parameters<typeof mergeBackView>[1]; error?: string }) => {
+  const view = mergeBackView(state, merged, 'Retry the checkout call', '/work/worktrees/storefront-3f/checkout-retry')
+  return <Conversation notice={view ? <MergeBackCard view={view} onChoose={NOOP} {...(error ? { error } : {})} /> : null} />
 }
 
 export const MERGE_BACK_FRAMES = [
   ['uncommitted', 'The turn ended with work not committed', () => <Card state={{ ...STATE, ahead: 0, uncommitted: ['src/api/checkout.ts', 'src/api/retry.ts', 'src/api/checkout.test.ts'] }} />],
+  ['uncommitted-many', 'More files than fit, in a project with commit hooks', () => <Card state={{ ...STATE, ahead: 0, leavesOut: ['hooks'], uncommitted: Array.from({ length: 40 }, (_, at) => `packages/storefront/src/features/checkout/steps/step-${at + 1}.ts`) }} />],
+  ['uncommitted-refused', 'Nothing was committed, and why', () => <Card error="Nothing was committed: Git has no name and email for you here. Set user.name and user.email in Git, then try again." state={{ ...STATE, ahead: 0, uncommitted: ['src/api/checkout.ts'] }} />],
+  ['committed-not-merged', 'Committed, and the merge was refused', () => <Card error="Committed as 1a2b3c4, not merged into main. Your local changes to src/api/checkout.ts would be overwritten by the merge. Commit or stash those changes in the checkout being merged into, then merge again." state={STATE} />],
+  ['hooks', 'The work changes the hooks the merge would run', () => <Card state={{ ...STATE, ahead: 0, uncommitted: ['.husky/post-merge', 'src/api/retry.ts'], changesHooks: ['.husky/post-merge'] }} />],
+  ['project-gone', 'The project was moved or deleted', () => <Card state={{ ...STATE, base: null, branch: null, ahead: 0, projectGone: '/work/storefront' }} />],
   ['ready', 'Committed, and main has moved', () => <Card state={{ ...STATE, behind: 1 }} />],
   ['conflict', 'The merge stopped in the worktree', () => <Card state={{ ...STATE, merging: true, conflicts: ['src/api/checkout.ts'] }} />],
-  ['resolved', 'Conflicts resolved, not committed', () => <Card state={{ ...STATE, merging: true, uncommitted: ['src/api/checkout.ts'] }} />],
-  ['pending', 'Handed to the agent: commit, then merge', () => <Conversation notice={<MergeBackCard view={mergeBackPendingView(BASE)} busy onChoose={NOOP} />} />],
+  ['resolved', 'Conflicts resolved, not committed', () => <Card state={{ ...STATE, merging: true, uncommitted: ['src/api/checkout.ts'], mergeMessage: "Merge branch 'main' into harnessdesk/checkout-retry" }} />],
+  ['pending', 'Handed to the agent: resolve, then merge', () => <Conversation notice={<MergeBackCard view={mergeBackPendingView(BASE)} busy onChoose={NOOP} />} />],
   ['merged', 'Merged into main', () => <Card state={{ ...STATE, ahead: 0 }} merged={{ kind: 'merged', base: BASE, commit: 'd4e5f6a7b8', root: '/code/storefront', upToDate: false, summary: '' }} />],
 ] as const
 

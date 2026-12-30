@@ -164,6 +164,8 @@ afterEach(async () => {
 const COMMIT = 'b4c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9'
 /** A Team's run page as a phone is sent it, every field filled, with fields a later change might add. */
 const RUN_PAGE = {
+  why: 'The Seat could not be opened: Private Client is signed out.', canStop: true, canRunAgain: true, round: { now: 1, of: 3, laterField: 'later-value' },
+  again: { project: 'acme-app', flow: 'plan-and-build', task: 'Fix the banner', laterField: 'later-value' },
   run: 'flow-run-1', team: 'goal-1', flow: { name: 'Build and review', laterField: 'later-value' }, startedBy: 'phone', startedByName: 'Jane’s phone', startedAt: 1_798_000_000_000, endedAt: 1_798_000_600_000,
   state: 'needs-you', reason: 'later-value', stoppedBy: 'assistant', stoppedByName: 'later-value', laterField: 'later-value',
   needs: [
@@ -171,7 +173,7 @@ const RUN_PAGE = {
     { kind: 'desk', title: 'Merge the change', detail: 'later-value' },
   ],
   steps: [
-    { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'later-value', agent: 'Builder', model: 'later-value · fixture-model', runs: 'fixture-model', brand: 'codex', laterField: 'later-value' }, laterField: 'later-value' },
+    { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', session: 'agent-a:s1', title: 'later-value', outcome: 'committed', agent: { name: 'later-value', agent: 'Builder', model: 'later-value · fixture-model', runs: 'fixture-model', brand: 'codex', laterField: 'later-value' }, laterField: 'later-value' },
     { n: 2, at: 1, role: 'verify', kind: 'check', state: 'running' },
   ],
   plan: {
@@ -427,6 +429,9 @@ test('a browser let in under older words is held to four calls and one topic, wh
   const page = (await sim.request('workspace/team/run/read', { id: 'goal-1' })).result
   assert.deepEqual(page, RUN_PAGE_FOR_A_BROWSER)
   for (const kept of ['startedByName', 'Jane’s phone', 'stoppedByName', 'Jane’s helper', 'agent-a:s1', 'approval-7', 'laterField', 'later-value']) assert.ok(!JSON.stringify(page).includes(kept), kept)
+  // What may be done to the Run is read for the browser the link proved, never for the one a request names.
+  await sim.request('workspace/team/run/read', { id: 'goal-1', phone: 'someone-else' })
+  assert.deepEqual(sent.filter(one => one.method === 'workspace/team/run/read').map(one => (one.params as { phone?: string }).phone), [sim.id, sim.id])
   sim.close()
 })
 
@@ -886,8 +891,13 @@ test('a browser’s snapshot names agents and allowances, and no account, no mon
 })
 
 test('what a Run waits for says where it is answered, and what only the computer answers does not', () => {
-  const made = browserDeskResult('workspace/team/run/read', RUN_PAGE, ['read']) as { needs: unknown[] }
-  assert.deepEqual(made, { ...RUN_PAGE_FOR_A_BROWSER, needs: [{ ...RUN_PAGE_FOR_A_BROWSER.needs[0], session: 'agent-a:s1', request: 'approval-7' }, RUN_PAGE_FOR_A_BROWSER.needs[1]] })
+  const made = browserDeskResult('workspace/team/run/read', RUN_PAGE, ['read'], [{ typed: 'Private Client', agent: 'Agent A 2' }]) as { needs: unknown[] }
+  assert.deepEqual(made, { ...RUN_PAGE_FOR_A_BROWSER,
+    // What only a browser that reads conversations is told: why it stands, what may be done, and each step's own one.
+    why: 'The Seat could not be opened: Agent A 2 is signed out.', canStop: true, round: { now: 1, of: 3 },
+    canRunAgain: true, again: { project: 'acme-app', flow: 'plan-and-build', task: 'Fix the banner' },
+    steps: [{ ...RUN_PAGE_FOR_A_BROWSER.steps[0], session: 'agent-a:s1' }, RUN_PAGE_FOR_A_BROWSER.steps[1]],
+    needs: [{ ...RUN_PAGE_FOR_A_BROWSER.needs[0], session: 'agent-a:s1', request: 'approval-7' }, RUN_PAGE_FOR_A_BROWSER.needs[1]] })
 })
 
 test('a browser receives Team ask addresses in reads and events only with Answer enabled', () => {

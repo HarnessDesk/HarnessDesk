@@ -6,10 +6,12 @@ import type { ConversationLineage } from '@harnessdesk/protocol'
 import type { Intent } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
+import { commitsLeft, type CommitsLeft } from '../lib/commits-left'
 import { comparisonMergeOf } from '../lib/comparison-merge'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { groupByProject, newSessionRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { isRuntimeNotRegistered, RUNTIME_NOT_ADDED } from '../lib/session-unavailable'
+import { copyFolderFor } from '../lib/session-worktree'
 import { browserRunUrl, decodeTerminalChunk, firstLocalUrl, lastPrintedLine, refusedServerListen } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
@@ -59,6 +61,8 @@ import {
   type QuestionWait,
   JOB_WAKE_PREFERENCE,
   jobWakeOf,
+  NAME_CHATS_PREFERENCE,
+  nameChatsOf,
   ARCHIVE_WORKTREE_PREFERENCE,
   DEFAULT_ARCHIVE_WORKTREE,
   archiveWorktreeOf,
@@ -255,7 +259,7 @@ import {
 } from '../editor'
 import { readColumnWidths } from '../lib/git-columns'
 import { readSystemNotifications } from '../lib/system-notifications'
-import { indexedSessionLabel, labelInWindow, sessionLabel, shortLabel } from '../lib/sessions'
+import { indexedSessionLabel, indexedSessionMatches, labelInWindow, sessionLabel, shortLabel } from '../lib/sessions'
 import { laterSaid, runsCounted } from '../lib/runs-unseen'
 import { asSentence, countOf, namesOfArchived, wentWithPackages, type Archived } from '../lib/archived'
 import { seatLabelsOf } from '../lib/seat-names'
@@ -518,6 +522,8 @@ interface ProjectOpening {
   readonly expectedFolder?: WorkspaceFolderBinding | undefined
   readonly listed?: true
   readonly atWork?: true
+  /** A person's own choice of this folder, which the host takes as their word that it is the project. */
+  readonly chosen?: true
   readonly added?: true
 }
 
@@ -827,6 +833,19 @@ export class AppStore {
 
   async setJobWake(value: boolean): Promise<boolean> {
     return this.#writePreference({ [JOB_WAKE_PREFERENCE]: value }, 'Whether a job’s end wakes the agent')
+  }
+
+  /** Whether a chat nobody named gets a name from its own agent (Settings › General). */
+  async loadNameChats(): Promise<boolean> {
+    try {
+      return nameChatsOf(await this.transport.request('app/state/get', {}))
+    } catch {
+      return true
+    }
+  }
+
+  async setNameChats(value: boolean): Promise<boolean> {
+    return this.#writePreference({ [NAME_CHATS_PREFERENCE]: value }, 'Whether chats are named automatically')
   }
 
   /** What archiving does with a conversation's worktree and its branch (Settings › Archive). */
@@ -1992,6 +2011,7 @@ export class AppStore {
   constructor(url = transportUrl()) {
     this.drafts = new Drafts(undefined, {
       onMemoryOnly: () => this.infoNotice('warning', 'Draft not saved for a reload — it stays only while this window is open.', 'app:drafts'),
+      onTooLong: () => this.infoNotice('warning', 'This draft is too long to keep after HarnessDesk quits.', 'app:drafts'),
     })
     this.#snapshot = { ...this.#snapshot, recoverableDrafts: this.drafts.recoverableSnapshot() }
     this.drafts.onRecoverableChange(() => this.#patch({ recoverableDrafts: this.drafts.recoverableSnapshot() }))
@@ -2348,6 +2368,13 @@ export class AppStore {
             void this.transport.request('session/opened', { runtime: row.runtime, sessionId: row.id }).catch(error => this.resultNotice('error', describe(error)))
           }
           this.#changeHistory(notification.params.upserted, notification.params.removed, notification.params.firstPageCursor)
+          // A folder opened again moved its conversations to the one there now: an open one follows.
+          for (const row of notification.params.upserted) {
+            const open = this.#snapshot.sessions.get(sessionKey(row.runtime, row.id)), held = open?.folderBinding
+            // Or its saved birth was: the same folder, after an older one was unpacked into it.
+            const moved = row.folderBinding && held?.path === row.folderBinding.path && !sameWorkspaceFolderIdentity(held.identity, row.folderBinding.identity)
+            if (open && (moved || row.folderSince && open.folderSince !== row.folderSince)) this.#setSession({ ...open, folderSince: row.folderSince, folderBinding: row.folderBinding })
+          }
           // A Team's member and imported history are in no list: their archive is said beside the removal.
           for (const row of [...notification.params.upserted, ...notification.params.removed]) if (row.archived) this.#closeArchiving(sessionKey(row.runtime, row.id))
           for (const row of notification.params.upserted) if (row.archived === false) this.#leftArchive(sessionKey(row.runtime, row.id))
@@ -2594,7 +2621,7 @@ export class AppStore {
           this.seatCarryOn.reset()
         } else {
           this.#patch({ status })
-          if (previous !== 'open') { void this.#restoreFailedStarts(); void this.#readArchivedRunning(); void this.#readAside() }
+          if (previous !== 'open') { void this.#keepDrafts(); void this.#restoreFailedStarts(); void this.#readArchivedRunning(); void this.#readAside() }
           if (previous === 'reconnecting') {
             this.#invalidateFlowCatalog()
             void this.#negotiateClock()
@@ -2642,6 +2669,17 @@ export class AppStore {
   getSnapshot = (): AppSnapshot => this.#snapshot
 
   // ------------------------------------------------------------------ startup
+
+  /** What was written and not sent, from before a quit; from here on the desk is told of every change. */
+  async #keepDrafts(): Promise<void> {
+    await this.drafts.connect({
+      read: () => this.transport.request('app/unsent/get', {}),
+      keep: async (key, draft, again) => {
+        const answer = await this.transport.request('app/unsent/keep', { key, draft, ...(again ? { again } : {}) })
+        return answer?.kept !== false || answer.gone === true
+      },
+    }).catch(() => {})
+  }
 
   async #updateHarnessDeskAccount(request: () => Promise<import('@harnessdesk/protocol').HarnessDeskAccountStatus>): Promise<void> {
     this.#harnessDeskAccountRequested = true
@@ -3607,7 +3645,7 @@ export class AppStore {
     }
     const before = this.#snapshot.layout
     const wasShown = shown()
-    const opened = await this.openWorkspace(path)
+    const opened = await this.openWorkspace(path, { chosen: true })
     if (!opened || this.#snapshot.workspace?.path !== path) return opened
     // Only the view the switch left untouched is set aside: when the
     // destination brought back its own saved panes, those are the new view,
@@ -4369,7 +4407,7 @@ export class AppStore {
     const trimmed = value.trim()
     if (trimmed.length === 0) return false
     try {
-      const { applied } = await this.transport.request('runtime/apiKey/store', {
+      const { applied, waits } = await this.transport.request('runtime/apiKey/store', {
         runtime,
         methodId,
         value: trimmed,
@@ -4384,7 +4422,7 @@ export class AppStore {
         applied === 'restarted'
           ? `Key stored. ${name ?? 'The runtime'} restarted with it.`
           : applied === 'busy'
-            ? `Key stored. ${name ?? 'The runtime'} is mid-turn; it picks the key up on its next start.`
+            ? `Key stored. ${waits ?? `${name ?? 'The runtime'} is still working; the new key is used once that ends or is stopped.`}`
             : applied === 'deferred'
               ? 'Key stored. It can be picked up the next time the agent starts.'
               : 'Key stored.',
@@ -4398,9 +4436,10 @@ export class AppStore {
 
   async clearApiKey(runtime: RuntimeId, methodId: string): Promise<void> {
     try {
-      await this.transport.request('runtime/apiKey/clear', { runtime, methodId })
+      const { waits } = await this.transport.request('runtime/apiKey/clear', { runtime, methodId }) ?? {}
       await this.loadAccounts()
       if (runtime === this.#snapshot.activeRuntime) await this.refreshRuntime()
+      if (waits) this.resultNotice('info', `Key removed. ${waits}`)
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
@@ -4736,23 +4775,37 @@ export class AppStore {
   /**
    * Re-asks the specified runtime (the active one by default) what it offers
    * now. The new list arrives by `catalog/changed`; the returned check says
-   * whether the binary changed.
+   * whether the binary changed. One a person `pressed` says why it did not
+   * happen, and asks whether to go on (`anyway`) where only background work
+   * stood in the way.
    */
-  async refreshCatalog(runtime = this.#snapshot.activeRuntime): Promise<InstallationCheck | null> {
+  async refreshCatalog(runtime = this.#snapshot.activeRuntime, { pressed = false, anyway = false } = {}): Promise<InstallationCheck | null> {
     if (!runtime) return null
-    this.#patch({ catalogRefreshing: true })
+    this.#patch({ catalogRefreshing: true, refreshHeld: null })
     try {
       const folder = defaultsFolder(this.#snapshot, null)
       const known = startKey(runtime, folder) in this.#snapshot.startModels
-      const result = await this.transport.request('runtime/refreshCatalog', { runtime })
+      const result = await this.transport.request('runtime/refreshCatalog', { runtime, ...(anyway ? { anyway } : {}) })
       // Asked for by a person, on a page that marks the default: it is read again with the rest.
       if (known && result.refreshed) void this.startModelFor(runtime, folder)
+      if (pressed && !result.refreshed && result.reason) {
+        if (result.anyway) this.#patch({ refreshHeld: { runtime, reason: result.reason } })
+        else this.resultNotice('info', result.reason)
+      }
       return result.installation
-    } catch {
+    } catch (error) {
+      if (pressed) this.resultNotice('error', describe(error))
       return null
     } finally {
       this.#patch({ catalogRefreshing: false })
     }
+  }
+
+  /** The person's answer to `refreshHeld`. */
+  answerRefreshHeld(restart: boolean): void {
+    const held = this.#snapshot.refreshHeld
+    this.#patch({ refreshHeld: null })
+    if (held && restart) void this.refreshCatalog(held.runtime, { pressed: true, anyway: true })
   }
 
   /**
@@ -5377,7 +5430,8 @@ export class AppStore {
         const live = this.#snapshot.sessions.get(key)
         const first = live?.turns.flatMap(turn => turn.items).find(item => item.type === 'userMessage')
         const preview = first?.type === 'userMessage' ? first.content.filter(part => part.type === 'text').map(part => part.text).join('') : null
-        return [indexedSessionLabel(row, { title: live?.title, preview: live?.preview ?? preview }, labels.get(String(key))), seatNames.get(String(key))]
+        const shown = { title: live?.title, preview: live?.preview ?? preview }
+        return indexedSessionMatches(row, shown, needle) || [indexedSessionLabel(row, shown, labels.get(String(key))), seatNames.get(String(key))]
           .some(label => label?.toLocaleLowerCase().includes(needle))
       })
       const results = [...new Map([...pages.flat(), ...local].map(row => [String(sessionKey(row.runtime, row.id)), row])).values()]
@@ -5591,6 +5645,7 @@ export class AppStore {
   }
 
   async switchConversationAgent(key: SessionKey, targetRuntime: RuntimeId): Promise<void> {
+    const subject = `switch-agent:${key}`
     const session = this.#snapshot.sessions.get(key)
     if (!session || session.runtime === targetRuntime || !canSwitchConversation(this.#snapshot, session)) return
     const previous = this.#switchAttempts.get(key)
@@ -5601,6 +5656,8 @@ export class AppStore {
       const conversation = await this.transport.request('session/switchAgent', { ...address(key), targetRuntime, attemptId: attempt.id })
       this.#rememberConversations([{ conversation }], false)
       this.#switchAttempts.delete(key)
+      // What an earlier try was refused for is no longer so.
+      this.#dropResultNotice(subject)
       const active = activeSegmentKey(this.#snapshot.conversationLineages, key)
       if (active !== key && this.#snapshot.activeSessionKey === active && !this.#snapshot.loadingSessions.has(active)) {
         const { runtime, id } = splitSessionKey(active)
@@ -5614,11 +5671,11 @@ export class AppStore {
         const attemptId = data.attemptId
         this.resultNotice('warning', 'The switch is unconfirmed. Check the target agent’s chats before clearing this attempt.', {
           label: 'Clear attempt', run: () => void this.recoverAgentSwitch({ ...address(key), action: 'releaseAllocation', attemptId }),
-        })
+        }, undefined, subject)
       } else if (refusal?.code === 'switchFailed' && data?.targetRuntime === targetRuntime && typeof data.sessionId === 'string') {
         const id = data.sessionId as SessionId
-        this.resultNotice('error', describe(error), { label: 'Inspect chat', run: () => void this.openSession(id, { runtime: targetRuntime }) })
-      } else this.resultNotice('error', describe(error))
+        this.resultNotice('error', describe(error), { label: 'Inspect chat', run: () => void this.openSession(id, { runtime: targetRuntime }) }, undefined, subject)
+      } else this.resultNotice('error', describe(error), undefined, undefined, subject)
     } finally {
       const pending = new Set(this.#snapshot.switchingConversations)
       pending.delete(key)
@@ -6210,7 +6267,7 @@ export class AppStore {
       // The person moved on before it was ready. Say where it went, quietly,
       // rather than letting the first message seem to vanish.
       const sayStarted = (): void => {
-        const named = session.title?.trim() || options.draft!.text.trim().split('\n')[0]!
+        const named = sessionLabel(session.title, options.draft!.text, '')
         const label = named.length > 48 ? `${named.slice(0, 47)}…` : named
         // A conversation that already failed did not start in any sense the
         // person cares about: say that instead, and keep the words for a
@@ -7270,28 +7327,24 @@ export class AppStore {
    * agents behind the bridge cannot fork at all. What travels is the hand-off
    * packet, the same verb a worktree brought home uses for this exact
    * situation, landing as a chip on a fresh draft in the agent it already
-   * belongs to. Where the draft starts is left to the composer's Work in
-   * control rather than guessed at here: the one folder this app can be sure
-   * about is the open workspace, and a conversation that ran in a deleted
-   * worktree of another project does not belong there by default.
+   * belongs to.
    *
-   * Saying that takes an explicit `null`, because a hand-off carries the
-   * source conversation's folder unless it is told otherwise — and here that
-   * folder is the deleted one. So the button promised *another* folder and
-   * handed back the same one: the draft started in it, and the first message
-   * hit the wall the banner exists to escape. `null` is "carry everything
-   * except the folder", which leaves the draft on the open folder — what the
-   * Work in control beside the composer already shows, so the control and the
-   * draft finally name one place, and the person can move it before sending.
-   *
-   * The conversation's own repository would be the better destination and is
-   * not available: the host reads a folder's repository by running git inside
-   * it, so a session whose folder is gone comes back with `repo: null`. The
-   * one field that would name it is empty exactly when it is needed.
+   * The explicit `null` is what keeps the deleted folder out: a hand-off
+   * carries the source conversation's folder unless it is told otherwise, and
+   * the draft would start in the one the banner exists to escape. `null`
+   * leaves the draft on the open folder, which the Work in control already
+   * shows. That folder is only whatever was looked at last, so `copyFolderFor`
+   * names the project's main folder instead where it must not be taken.
    */
   async openCopyElsewhere(key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
-    await this.handOff(splitSessionKey(key).runtime, 'summary', key, { cwd: null })
+    const { runtime, id } = splitSessionKey(key)
+    await this.handOff(runtime, 'summary', key, { cwd: null })
+    const carried = this.#snapshot.draftHandoff
+    if (carried?.runtime !== runtime || carried.sessionId !== id) return
+    const cwd = copyFolderFor(this.#snapshot, key)
+    // A place left on the draft would outrank the folder named here.
+    if (cwd) this.#patch({ draftPlace: null, draftHandoff: { ...carried, cwd } })
   }
 
   /**
@@ -9772,8 +9825,8 @@ export class AppStore {
     const folder = home.root.split('/').filter(Boolean).at(-1) ?? home.root
     this.resultNotice(
       'info',
-      `${home.from ? `${folder} switched from ${home.from} to ${home.branch}.` : `${folder} is on ${home.branch} now.`} ` +
-        'The worktree folder is gone; the branch keeps every commit.',
+      `${home.from ? `${folder} switched from ${home.from} to ${home.branch}.` : `${folder} is on ${home.branch} now.`}` +
+        (home.stays ? '' : ' The worktree folder is gone; the branch keeps every commit.'),
     )
     if (home.warning) this.resultNotice('warning', home.warning)
     // A worktree opened as the workspace went with its folder.
@@ -11482,11 +11535,12 @@ export class AppStore {
    * (`worktree/mergeBack`). A merge that would conflict changes nothing in
    * the main checkout and stops in the worktree instead; the outcome says
    * which. Refusals reject, in the host's own words, for the notice that
-   * asked to show where the click was.
+   * asked to show where the click was. `commit` is what the notice named: the
+   * host commits those files, and no others, before it merges.
    */
-  async mergeWorktreeBack(path: string, base: string): Promise<WorktreeMergeBack> {
+  async mergeWorktreeBack(path: string, base: string, commit?: { readonly files: readonly string[]; readonly message: string }): Promise<WorktreeMergeBack> {
     try {
-      return await this.transport.request('worktree/mergeBack', { path, base })
+      return await this.transport.request('worktree/mergeBack', { path, base, ...(commit ? { commit } : {}) })
     } finally {
       await this.loadWorktrees()
     }
@@ -11505,8 +11559,8 @@ export class AppStore {
 
   /**
    * Conversations whose next turn end should merge their worktree back: the
-   * person asked the agent to commit, or to resolve a conflict, and then to
-   * merge, in one answer. Held here rather than in the notice so the answer
+   * person asked the agent to resolve a conflict and then to merge, in one
+   * answer. Held here rather than in the notice so the answer
    * survives the conversation being looked away from mid-turn.
    */
   #mergeBackArmed = new Map<SessionKey, string>()
@@ -13329,13 +13383,18 @@ export class AppStore {
    * Checks a branch out in a folder. The host refuses on a dirty tree and
    * says so; nothing is stashed on the user's behalf.
    */
-  async checkoutBranch(root: string, branch: string, options: { readonly create?: boolean } = {}): Promise<boolean> {
+  async checkoutBranch(root: string, branch: string, options: { readonly create?: boolean; /** Asks where the press was, instead of the notice, about commits it would leave on no branch. */ readonly onLeft?: (left: CommitsLeft, said: string) => void } = {}): Promise<boolean> {
     try {
       await this.transport.request('git/checkout', { root, branch, ...(options.create ? { create: true } : {}) })
       this.resultNotice('info', options.create ? `Created and switched to ${branch}.` : `Switched to ${branch}.`)
       await this.loadWorkspaces()
       return true
     } catch (error) {
+      const left = options.onLeft ? commitsLeft(error) : null
+      if (left) {
+        options.onLeft?.(left, describe(error))
+        return false
+      }
       this.resultNotice('error', describe(error))
       return false
     }
@@ -13356,12 +13415,13 @@ export class AppStore {
    * the page's workspace afterwards. The page's own project is opened as `openWorkspace` opens it. With
    * `expectedFolder`, only the folder a person was shown is opened, and not another put in its place since.
    */
-  async reopenWorkspaceInPlace(path: string, expectedFolder?: WorkspaceFolderBinding): Promise<boolean> {
-    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, { expectedFolder }) !== null
+  async reopenWorkspaceInPlace(path: string, expectedFolder?: WorkspaceFolderBinding, chosen?: true): Promise<boolean> {
+    const press = chosen ? { chosen } : {}
+    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, { expectedFolder, ...press }) !== null
     this.#workspaceOpensPending += 1
     this.#workspaceReconcileNeeded = true
     try {
-      await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
+      await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...press })
       return true
     } catch (error) {
       this.resultNotice('error', describe(error))
@@ -13425,13 +13485,13 @@ export class AppStore {
   }
 
   /** Apply the folder and requested conversation together, before restoring anything else. */
-  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, atWork, added, contextPicker, keepPage }: ProjectOpening & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
+  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, chosen, atWork, added, contextPicker, keepPage }: ProjectOpening & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
     // Overlapping host mutations can finish in either order, even when their
     // renderer replies are discarded. Reassert the final choice once quiet.
     if (this.#workspaceOpensPending > 0) this.#workspaceReconcileNeeded = true
     this.#workspaceOpensPending += 1
     try {
-      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}), ...(added ? { added } : {}) })
+      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}), ...(chosen ? { chosen } : {}), ...(added ? { added } : {}) })
       if (!current()) {
         this.#workspaceReconcileNeeded = true
         return null
@@ -13543,7 +13603,7 @@ export class AppStore {
         }
       }
       if (lines.length === 0) return null
-      const label = session.title?.trim() || session.preview?.trim() || 'another session'
+      const label = sessionLabel(session.title, session.preview, 'another session')
       return wrapContext(`Session: ${label}`, lines.slice(-8).join('\n\n'))
     } catch (error) {
       this.resultNotice('warning', describe(error))
@@ -14934,7 +14994,8 @@ export class AppStore {
         if (this.#expiredApprovals.size > 2000) this.#expiredApprovals.delete(this.#expiredApprovals.values().next().value!)
         // Only a request the agent stopped waiting for says so in the Inbox: a
         // stop the person made, or an answer from another client, is not news.
-        if (event.resolution.outcome === 'expired') {
+        // Nor is one dropped beside a request they declined: its step says so.
+        if (event.resolution.outcome === 'expired' && !event.resolution.besideDecline) {
           const pending = this.#snapshot.approvals.find(entry => entry.key === key && entry.approval.id === event.approvalId)?.approval
           const title = pending?.type === 'permission' && pending.networkAccess
             ? `Expired · Access ${networkDestination(pending.networkAccess)}` : pending && asksQuestion(pending) ? 'Question expired' : 'Approval expired'

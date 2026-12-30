@@ -14,3 +14,8 @@ it('takes at most two concrete jobs in the current project and skips reviewed or
   expect(opening.leadOpeningJobs(desk, '/workspace/demo').map(job => job.id)).toEqual(['run-1', 'run-2'])
   expect(opening.leadOpeningJobs(desk, '/workspace/elsewhere')).toEqual([])
 })
+it('quotes the Team by its name, so a name that is itself a request does not run into the verb', () => {
+  const desk = { goals: new Map([['team-1', { goal: { id: 'team-1', root: '/workspace/demo', state: 'open', sentence: 'Show how many people wait for each class.' } }]]),
+    flowExecutions: new Map([['1', { id: '1', goal: 'team-1', state: 'settled', rounds: [] }]]) } as never
+  expect(opening.leadOpeningJobs(desk, '/workspace/demo').map(job => job.title)).toEqual(['Review “Show how many people wait for each class”'])
+})

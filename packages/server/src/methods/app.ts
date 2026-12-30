@@ -52,6 +52,12 @@ export const appMethods = {
 
   'app/state/get': (ctx) => chatsPreferences(ctx.state),
 
+  'app/unsent/get': ctx => ctx.unsent.list(),
+  'app/unsent/keep': async (ctx, params) => {
+    const kept = await ctx.unsent.keep(params.key, params.draft, params.again)
+    return kept === 'gone' ? { kept: false, gone: true } : { kept }
+  },
+
   'app/approvals/remember': (ctx, params) => ctx.state.rememberApprovalsFolder(params.path, params.allow),
 
   'app/here': ctx => { ctx.personHere(); return {} },

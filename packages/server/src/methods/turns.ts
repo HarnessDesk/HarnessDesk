@@ -4,8 +4,10 @@ import { isDueQueued, recordDeskInput, approvalId as makeApprovalId, sessionId a
 import type { AgentSession, HostParams, HostResult, TurnId } from '@harnessdesk/protocol'
 import { sendFirst } from '../failed-starts.js'
 import { steerRejection, turnOver } from '../phone-acts.js'
+import { outlastedTurn } from '../stop-reach.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { leaveArchiveToSend } from './sessions.js'
+import { withCutTasks } from '../registry.js'
 
 const WORDS_TOO_LATE = 'That turn has ended. Your words were not added.'
 
@@ -30,7 +32,7 @@ const typedAnswersFit = (ctx: HostContext, params: HostParams<'approval/respond'
 
 /** Host callers may scope the actual handle after dispatch reopens it. */
 export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>,
-  admitLive?: DispatchAdmission<AgentSession>, person = false, effectStarted?: EffectStarted): Promise<HostResult<'turn/send'>> {
+  admitLive?: DispatchAdmission<AgentSession>, person = false, effectStarted?: EffectStarted, own = person): Promise<HostResult<'turn/send'>> {
   // An unopened conversation is resolved by dispatch; it cannot have earned a
   // person-turn marker at admission. Do not force it open just to take a snapshot.
   const existing = person ? ctx.registry.get(params.runtime, params.sessionId) : undefined
@@ -41,7 +43,7 @@ export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>
   const turnId = await ctx.sessions.dispatch(params, live => {
     const record = ctx.sessions.record(params)
     if (held && record !== held) throw new Error('The conversation changed before its message could be sent.')
-    return ctx.queue.sendNow(record, recordDeskInput(params.input), live, effectStarted, admitLive, personSeat, older)
+    return ctx.queue.sendNow(record, recordDeskInput(params.input), live, effectStarted, admitLive, personSeat, older, own)
   })
   return { turnId: String(turnId) }
 }
@@ -67,7 +69,7 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
   const now = Date.now()
   const due = record.queue.messages.some(message => isDueQueued(message, now))
   if (params.sendAt === undefined && !ctx.queue.busy(record) && !due) {
-    await ctx.queue.sendNow(record, recordDeskInput(params.input), undefined, effectStarted, admitLive, personSeat)
+    await ctx.queue.sendNow(record, recordDeskInput(params.input), undefined, effectStarted, admitLive, personSeat, undefined, person)
     return { queuedId: null, sent: true }
   }
   admitLive?.assertDispatch?.()
@@ -92,13 +94,14 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
  * A stop from the window is the person's; the Lead stops through lead/chat/stop and never reaches this. The record is
  * taken right before the interrupt, never waited on, and taken back if the interrupt fails.
  *
- * With `expected` it is for that turn: when it is over nothing is stopped or held, and the answer is false. Nothing is
- * waited for between that look and the interrupt. `alone` refuses it while another turn runs beside it.
+ * With `expected` it is for that turn: when it is over nothing is stopped or held, and the answer is false, unless
+ * sub-agents it left still work and nothing newer has begun (`outlastedTurn`). Nothing is waited for between that look
+ * and the interrupt. `alone` refuses it while another turn runs beside it.
  */
 export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/interrupt'>, expected?: TurnId, alone = true): Promise<boolean> {
   const record = expected === undefined ? undefined : ctx.registry.get(params.runtime, params.sessionId)
-  if (expected !== undefined && (!record?.live || !record.running.has(expected))) return false
-  if (record && alone && record.running.size !== 1) {
+  if (expected !== undefined && (!record?.live || !record.running.has(expected) && outlastedTurn(record, ctx.queue.busy(record)) !== expected)) return false
+  if (record && alone && record.running.size > 1) {
     throw Object.assign(new Error('More than one turn is active in this conversation. Open it in the app to stop it.'), { wireCode: 'refused' })
   }
   // A stop aimed at one turn is always the person's own. Without one, Send now may be making room, so its caller says.
@@ -210,6 +213,7 @@ export const turnMethods = {
     ctx.registry.releaseHolds(record)
     ctx.registry.resumeQueue(record, () => true)
     ctx.queue.push(record)
+    ctx.queue.ownResume(record)
     await ctx.queue.drain(record)
     return null
   },
@@ -255,8 +259,8 @@ export const turnMethods = {
     const runtime = ctx.runtimes.resolve(params)
     const native = await runtime.tasks?.list(makeSessionId(params.sessionId)) ?? []
     await ctx.jobs.readTails(params)
-    const tasks = ctx.jobs.merge(params, ctx.servers.merge(params, native))
     const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
+    const tasks = ctx.jobs.merge(params, ctx.servers.merge(params, record ? withCutTasks(record, native) : native))
     if (record) record.tasks = tasks
     return tasks
   },
@@ -276,6 +280,7 @@ export const turnMethods = {
     await runtime.tasks?.clear?.(makeSessionId(params.sessionId)).catch(() => undefined)
     const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
     if (record) {
+      delete record.cutTasks
       record.tasks = record.tasks.filter((task) => task.state === 'running')
       ctx.push({
         method: 'event',
@@ -325,7 +330,7 @@ export const turnMethods = {
       }
     })()
     if (!live || expired()) return { outcome: 'expired' }
-    await live.respondToApproval(approvalId, params.decision)
+    await live.respondToApproval(approvalId, params.decision, { person: true })
     return null
   },
 } satisfies MethodsUnder<'turn/' | 'tasks/' | 'approval/'>

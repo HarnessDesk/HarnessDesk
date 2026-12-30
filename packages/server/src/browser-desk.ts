@@ -4,13 +4,13 @@ import {
   RUNTIME_BRAND_KEY,
   type BrowserAgent, type BrowserAgentChoice, type BrowserAgentModels, type BrowserAllowance, type BrowserCapabilities, type BrowserDeskItem, type BrowserDeskSnapshot, type BrowserDeskTeamRun,
   type BrowserFlowPreview, type BrowserFlowSeat, type BrowserGrants, type BrowserLead, type BrowserLeadAction, type BrowserLeadCard, type BrowserLeadMessage, type BrowserLeadPlan, type BrowserLeadSchedule, type BrowserSessionsPage,
-  type BrowserThread, type BrowserTurn, type LeadStage, type LeadThreadState, type PhoneApprovalState, type PhoneModelChoice, type PhonePermissionControl,
-  type PhoneProjectChoice, type PhoneQuestionCard, type PhoneQueuedReply, type PhoneSessionPermission, type PhoneStartDefaults, type PhoneTeamAsk, type PhoneTier, type PhoneWorkFileChange, type PhoneWorkQueue, type PhoneWorkStep, type UsageStandingStatus,
+  type BrowserTeamRun, type BrowserThread, type BrowserTurn, type LeadStage, type LeadThreadState, type PhoneApprovalState, type PhoneModelChoice, type PhonePermissionControl,
+  type PhoneProjectChoice, type PhoneQuestionCard, type PhoneQueuedReply, type PhoneSessionModel, type PhoneSessionPermission, type PhoneStartDefaults, type PhoneTeamAsk, type PhoneTier, type PhoneWorkFileChange, type PhoneWorkQueue, type PhoneWorkStep, type UsageStandingStatus,
 } from '@harnessdesk/protocol'
 import type { Device, DeviceSurface } from '@harnessdesk/phone-link'
 
 import { BROWSER_SURFACE, browserItem, browserTeamRun } from './browser-device.js'
-import { scrub } from './phone-redact.js'
+import { scrub, scrubStrict } from './phone-redact.js'
 import { TOOL_APPROVAL_TITLE } from './phone-thread.js'
 import { scheduledLines } from './lead/scheduled-words.js'
 import { bool, every, list, maybe, num, oneOf, orNull, record, shape, str, word, yes, type Cut } from './browser-shape.js'
@@ -87,7 +87,7 @@ const allowance = byAgent(shape<BrowserAllowance>({
 }))
 const capabilities = shape<BrowserCapabilities>({
   startSession: bool, startFlow: maybe(bool), steer: maybe(bool), queueNow: maybe(bool), tasks: maybe(bool), markUnread: maybe(bool), findings: maybe(bool), checkRetry: maybe(bool),
-  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, agentModels: maybe(bool), denyWithReason: maybe(bool), cancelWithReason: maybe(bool), searchContent: maybe(bool),
+  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, changeModel: maybe(bool), agentModels: maybe(bool), denyWithReason: maybe(bool), cancelWithReason: maybe(bool), searchContent: maybe(bool),
 })
 
 const grantsOf = (tiers: readonly PhoneTier[]): BrowserGrants => ({ start: tiers.includes('run'), answer: tiers.includes('answer') })
@@ -116,7 +116,7 @@ const sessionsPage = shape<BrowserSessionsPage>({ items: list(deskItem), nextCur
 const hunk = shape<PhoneWorkFileChange['hunks'][number]>({
   header: str, lines: list(shape<PhoneWorkFileChange['hunks'][number]['lines'][number]>({ kind: word('context', 'add', 'remove'), number: num, text: str })),
 })
-const change = shape<PhoneWorkFileChange>({ path: str, added: num, removed: num, hunks: list(hunk) })
+const change = shape<PhoneWorkFileChange>({ path: str, added: num, removed: num, hunks: list(hunk), hidden: maybe(yes) })
 const step = shape<PhoneWorkStep>({
   id: str, kind: word('thought', 'read', 'todo', 'edit', 'run', 'search', 'agent'), title: str, detail: maybe(str), files: list(str), added: maybe(num), removed: maybe(num), failed: bool,
   command: maybe(str), output: list(str), exitCode: maybe(num), seconds: maybe(num), todos: list(shape<PhoneWorkStep['todos'][number]>({ text: str, done: bool, active: bool })),
@@ -127,8 +127,8 @@ const approvalTurn = shape<Turn<'approval'>>({
   allowAtDesk: maybe(yes), denyLabel: maybe(str), files: maybe(every(change)), requestedAt: maybe(num), decidedAt: maybe(num),
 })
 const turn = oneOf<BrowserTurn>('type', {
-  you: shape<Turn<'you'>>({ type: word('you'), id: str, text: str, attachments: list(str), lead: maybe(shape<{ readonly name: string }>({ name: str })) }),
-  agent: shape<Turn<'agent'>>({ type: word('agent'), id: str, markdown: str, notice: maybe(yes) }),
+  you: shape<Turn<'you'>>({ type: word('you'), id: str, text: str, attachments: list(str), lead: maybe(shape<{ readonly name: string }>({ name: str })), cut: maybe(yes) }),
+  agent: shape<Turn<'agent'>>({ type: word('agent'), id: str, markdown: str, notice: maybe(yes), cut: maybe(yes) }),
   work: shape<Turn<'work'>>({ type: word('work'), id: str, seconds: num, summary: str, steps: list(step), running: maybe(yes) }),
   changes: shape<Turn<'changes'>>({ type: word('changes'), id: str, files: list(change) }),
   // What is asked is read whole here or the request is not offered at all: `command` and `why` are never shortened.
@@ -150,23 +150,33 @@ const sessionPermission = shape<PhoneSessionPermission>({
   id: str, name: str, value: str, choices: list(shape<PhoneSessionPermission['choices'][number]>({ value: str, name: str, description: maybe(str), risky: maybe(yes) })),
 })
 const thread = shape<BrowserThread>({
-  id: str, title: str, project: maybe(str), agent: agent('model'), status: word('done', 'running', 'asksYou'), turn: maybe(str), turns: list(turn), questions: maybe(list(question)),
-  usedTokens: maybe(num),
+  id: str, title: str, project: maybe(str), worktree: maybe(yes), branch: maybe(str), agent: agent('model'), status: word('done', 'running', 'asksYou'), turn: maybe(str), turns: list(turn), questions: maybe(list(question)),
+  helpersOf: maybe(str), usedTokens: maybe(num),
   context: maybe(shape<{ readonly used: number; readonly size: number }>({ used: num, size: num })), historyPending: maybe(bool), leadChatHolder: maybe(word('lead', 'person')), teamSeat: maybe(yes),
-  seatReplies: maybe(yes), permissions: maybe(list(sessionPermission)), queue: maybe(queue),
+  seatReplies: maybe(yes), permissions: maybe(list(sessionPermission)), model: maybe(shape<PhoneSessionModel>({ value: str, effort: maybe(effort), models: list(model) })), queue: maybe(queue),
 })
 
 // ------------------------------------------------------------------- a Team
 
-/** The Run as a browser already reads it, and where each thing it waits for is answered. */
+/** What only this browser is told of a Run: why it stands still, and what may be done to it from here. */
+const runAdded = shape<Omit<BrowserDeskTeamRun, keyof BrowserTeamRun>>({
+  why: maybe(str), canStop: maybe(yes), canRunAgain: maybe(yes), again: maybe(shape<NonNullable<BrowserDeskTeamRun['again']>>({ project: str, flow: str, task: str })),
+  round: maybe(shape<NonNullable<BrowserDeskTeamRun['round']>>({ now: num, of: num })),
+})
+/**
+ * The Run as a browser already reads it, with that, and with the conversations it may read here: each step's own, and
+ * the one each thing the Run waits for is answered in.
+ */
 const deskTeamRun = (page: unknown): BrowserDeskTeamRun => {
-  const run = browserTeamRun(page), needs = record(page)?.['needs']
+  const run = browserTeamRun(page), from = record(page)
   // The same rows in the same order, each cut on its own: one that cannot be read is in neither.
-  const where = (Array.isArray(needs) ? needs : []).flatMap(need => { const kept = browserTeamRun({ ...record(page), needs: [need] }).needs[0]; return kept ? [{ kept, from: record(need)! }] : [] })
-  return { ...run, needs: where.map(({ kept, from }) => {
-    const session = str(from['session']), request = str(from['request'])
-    return { ...kept, ...(session && request && kept.kind !== 'desk' ? { session, request } : {}) }
+  const rows = <K extends 'needs' | 'steps'>(key: K) => { const given = from?.[key]; return (Array.isArray(given) ? given : []).flatMap(row => {
+    const kept = browserTeamRun({ ...from, needs: [], steps: [], checks: [], reviews: [], [key]: [row] })[key][0] as BrowserTeamRun[K][number] | undefined
+    return kept ? [{ kept, session: str(row['session']), request: str(row['request']) }] : []
   }) }
+  return { ...run, ...runAdded(page),
+    needs: rows('needs').map(({ kept, session, request }) => ({ ...kept, ...(session && request && kept.kind !== 'desk' ? { session, request } : {}) })),
+    steps: rows('steps').map(({ kept, session }) => ({ ...kept, ...(session ? { session } : {}) })) }
 }
 
 const flowSeat = shape<BrowserFlowSeat>({ role: str, kind: word('writer', 'reviewer', 'other'), independent: maybe(yes), grant: maybe(word('read', 'edit', 'publish', 'merge')), agent: maybe(agent('runs')) })
@@ -308,6 +318,7 @@ const CALLS: Readonly<Record<string, Call>> = {
   'workspace/session/steer': run(steered),
   'workspace/session/queue': run(WHOLE),
   'workspace/session/option': run(DONE),
+  'workspace/session/model': run(DONE),
   'workspace/session/rename': run(DONE),
   'workspace/session/pin': run(DONE),
   'workspace/session/archive': run(DONE),
@@ -378,7 +389,7 @@ const PLAIN_WORDS: ReadonlySet<string> = new Set((
  * is the one meant. A name is compared and never made into a pattern: it is whatever somebody typed, of any length.
  */
 const withoutAccounts = (text: string, names: AccountNames): string => {
-  const spelled = names.flatMap(({ typed, agent }) => [...new Set([typed, typed.trim(), typed.replace(/\s+/g, ' ').trim(), scrub(typed.slice(0, LONGEST_SCRUBBED), LONGEST_SCRUBBED)])].map(name => ({ name, agent })))
+  const spelled = names.flatMap(({ typed, agent }) => [...new Set([typed, typed.trim(), typed.replace(/\s+/g, ' ').trim(), scrub(typed.slice(0, LONGEST_SCRUBBED), LONGEST_SCRUBBED), scrubStrict(typed.slice(0, LONGEST_SCRUBBED), LONGEST_SCRUBBED)])].map(name => ({ name, agent })))
     .filter(({ name }) => NAMING.test(name) && !PLAIN_WORDS.has(name.toLowerCase())).sort((a, b) => b.name.length - a.name.length)
   if (spelled.length === 0) return text
   /** How much of the sentence from here on is this name, or 0. */
@@ -395,8 +406,9 @@ const withoutAccounts = (text: string, names: AccountNames): string => {
     let found = 0, by = ''
     // An agent's own name that is there already stays whole: an account's may be the first word of it.
     const given = inside ? undefined : names.find(({ agent }) => text.startsWith(agent, at) && !LETTER.test(text[at + agent.length] ?? ''))?.agent
-    if (given !== undefined) { made += given; at += given.length; continue }
     if (!inside) for (const { name, agent } of spelled) { const length = standsAt(at, name); if (length > found) { found = length; by = agent } }
+    // And the other way round: an account's name that begins with its agent's own goes whole.
+    if (given !== undefined && given.length >= found) { made += given; at += given.length; continue }
     if (found) { made += by; at += found } else { made += text[at]; at++ }
   }
   return made
@@ -406,12 +418,13 @@ const withoutAccounts = (text: string, names: AccountNames): string => {
  * its agent's own name. Every refusal goes through here, one that was answered and one that was thrown.
  */
 export const browserRefusalWords = (text: string, names: AccountNames): string => browserWords(withoutAccounts(text, names))
-/** An answer's own sentences, a refusal's and a preview's, in those words. What agents and people wrote is left alone. */
+/** An answer's own sentences, a refusal's, a preview's and a Run's, in those words. What agents and people wrote is left alone. */
 const inBrowserWords = (made: unknown, names: AccountNames): unknown => {
   const from = record(made)
-  if (!from || (typeof from['problem'] !== 'string' && typeof from['unavailable'] !== 'string' && !Array.isArray(from['notes']))) return made
-  return { ...from, ...(typeof from['problem'] === 'string' ? { problem: browserRefusalWords(from['problem'], names) } : {}),
-    ...(typeof from['unavailable'] === 'string' ? { unavailable: browserRefusalWords(from['unavailable'], names) } : {}), ...(Array.isArray(from['notes']) ? { notes: from['notes'].map(one => typeof one === 'string' ? browserRefusalWords(one, names) : one) } : {}) }
+  const said = ['problem', 'unavailable', 'why'].filter(key => typeof from?.[key] === 'string')
+  if (!from || (!said.length && !Array.isArray(from['notes']))) return made
+  return { ...from, ...Object.fromEntries(said.map(key => [key, browserRefusalWords(from[key] as string, names)])),
+    ...(Array.isArray(from['notes']) ? { notes: from['notes'].map(one => typeof one === 'string' ? browserRefusalWords(one, names) : one) } : {}) }
 }
 
 /** A browser's answer to a call in its table. One that cannot be read is said to be, never passed on. */

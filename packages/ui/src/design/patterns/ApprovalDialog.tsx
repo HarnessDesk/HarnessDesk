@@ -2,6 +2,7 @@ import { forwardRef, useLayoutEffect, useState, type ComponentProps, type ReactN
 
 import { DecisionActionGroup, DecisionCard, DecisionCardContent } from './DecisionCard'
 import { Button } from '../ui/button'
+import { askForKeyboard, giveBack, requestGoes } from '../ui/typed-words'
 import { DisclosureChevron } from '../ui/disclosure-chevron'
 import { Keycap } from './Settings'
 import {
@@ -157,17 +158,16 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
     <DecisionActionGroup className={styles.evenGroup}>{proceed.map(render)}</DecisionActionGroup>
   </> : [...safe, ...proceed].map(render)
 
-  useLayoutEffect(() => {
-    if (!focused || !surface) return
-    const returnTo = document.activeElement as HTMLElement | null
-    surface.focus()
-    /* Docked, `focused` means only "take the focus the composer had": the
-       slot's owner knows where focus belongs when the card goes (the
-       composer it stood in for, and only if the person was still there), so
-       the card hands nothing back of its own. */
-    if (placement === 'docked') return
-    return () => returnTo?.focus?.()
-  }, [focused, focusKey, surface, placement])
+  /* It takes the keyboard once nobody is writing: a request must not catch the
+     words of a sentence, nor an input method's word half composed. When the card
+     goes, the keyboard goes back to the box the person was in, whoever moved it
+     to the card, so a sentence answered in the middle goes on. What else had it
+     gets it back from an overlay only: docked, `focused` means "take the focus
+     the composer had", and the slot's owner knows where that belongs. These two
+     come first: the box a person was in last goes before what had it earlier. */
+  useLayoutEffect(() => surface ? () => giveBack(surface) : undefined, [surface])
+  useLayoutEffect(() => surface ? () => requestGoes(surface) : undefined, [focusKey, surface])
+  useLayoutEffect(() => focused && surface ? askForKeyboard(surface, placement !== 'docked') : undefined, [focused, focusKey, surface, placement])
 
   if (placement === 'docked') {
     const act = even ? undefined : actions.find(action => action.id === dockPrimaryAction)?.id ?? primaryProceed

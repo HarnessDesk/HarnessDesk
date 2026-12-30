@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  agentClosedMessage,
   allItems,
   applyDelta,
   currentTurn,
@@ -16,6 +17,7 @@ import {
   runtimeId,
   sessionId,
   sessionModel,
+  stoppedTurnLine,
   turnId,
   type AgentEvent,
   type AgentItem,
@@ -68,6 +70,20 @@ test('detaching a conversation settles its active turn and ignores other convers
   assert.equal(detached.status.type, 'idle')
   assert.equal(detached.turns[0]?.status, 'interrupted')
   assert.deepEqual(detached.turns[0]?.items, active.turns[0]?.items)
+})
+
+test('a turn whose agent closed by itself ends there, says so, and is not a stop', () => {
+  const step: AgentItem = { id: itemId('c1'), type: 'command', command: 'ls', cwd: '/', origin: 'agent', actions: [], status: 'inProgress' } as unknown as AgentItem
+  let active = reduceSession(baseSession(), { type: 'turn/started', sessionId: SESSION, turn: { id: turnId('t-done'), items: [], status: 'completed' } })
+  active = reduceSession(active, { type: 'turn/started', sessionId: SESSION, turn: { id: turnId('t-cut'), items: [step], status: 'inProgress', startedAt: 1_000 } })
+  const ended = reduceSession(active, { type: 'session/detached', sessionId: SESSION, ended: { message: agentClosedMessage('Acme'), at: 7_000 } })
+  assert.equal(ended.status.type, 'idle')
+  assert.equal(ended.turns[0]?.status, 'completed', 'a turn that had finished is left alone')
+  const cut = ended.turns[1]!
+  assert.equal(stoppedTurnLine(cut), 'Acme closed unexpectedly. Send a message to continue.')
+  assert.equal(stoppedTurnLine(cut, false), 'Acme closed unexpectedly.')
+  assert.equal(cut.durationMs, 6_000)
+  assert.deepEqual(cut.interruptedItems, ['c1'])
 })
 
 test('turn/started appends a turn, and repeats merge instead of duplicating', () => {

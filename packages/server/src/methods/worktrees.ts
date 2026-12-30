@@ -23,6 +23,21 @@ export const createSessionWorktree = async (ctx: HostContext, params: HostParams
 }
 
 /**
+ * Holds `path` to the repositories opened here, as every verb below does. Without its project a worktree is in no
+ * repository: for one a chat has here, that answers where the project was instead of a refusal.
+ */
+const openOrGone = async (ctx: HostContext, path: string): Promise<string | null> => {
+  try {
+    await confineToOpenRepository(path, await ctx.workspaces.openRoots(path, 'repository'))
+    return null
+  } catch (error) {
+    const gone = ctx.sessionWorktrees.projectGone(path)
+    if (gone === null) throw error
+    return gone
+  }
+}
+
+/**
  * The managed worktrees a conversation can run in — the session plane's
  * worktrees, kept in the state directory. The git client's own worktree verbs
  * (`git/worktree*`) live with the rest of git.
@@ -71,7 +86,8 @@ export const worktreeMethods = {
       assertWorktreeInPlace(params.path)
       const held = await inventory(params.path, { allChanges: true, allIgnored: true })
       const removalBlocked = await worktreeRemovalBlock(params.path, canonicalPath(params.path), ctx.state.directory)
-      return { ...await ctx.worktrees.changes(params.path, held, { toAsk: true }), stateId: held.stateId, removalBlocked }
+      const { commits, commitsUnread, stateId } = held
+      return { ...await ctx.worktrees.changes(params.path, held, { toAsk: true }), ...(commits ? { commits } : {}), ...(commitsUnread === undefined ? {} : { commitsUnread }), stateId, removalBlocked }
     }
     return ctx.worktrees.changes(params.path, undefined, { toAsk: true })
   },
@@ -123,7 +139,8 @@ export const worktreeMethods = {
   },
 
   'worktree/mergeState': async (ctx, params) => {
-    await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
+    const gone = await openOrGone(ctx, params.path)
+    if (gone) return { base: null, branch: null, ahead: 0, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [], projectGone: gone }
     return ctx.worktrees.mergeState(params.path)
   },
 
@@ -132,7 +149,8 @@ export const worktreeMethods = {
   // So is one working in the main checkout, where a clean merge writes. A
   // conversation in another worktree nested under it is not in the way.
   'worktree/mergeBack': async (ctx, params) => {
-    await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
+    const gone = await openOrGone(ctx, params.path)
+    if (gone) throw new Error(`Nothing was committed or merged: the project is no longer at ${gone}. This chat’s files are still in ${params.path}.`)
     const target = resolve(params.path)
     const inside = (cwd: string, root: string): boolean => cwd === root || cwd.startsWith(root + sep)
     const busy = ctx.registry.snapshot().filter(isBusy).map((session) => resolve(session.cwd))
@@ -147,7 +165,7 @@ export const worktreeMethods = {
         throw new Error(`A conversation in ${home} is still working, and the merge writes there. Merge it back once its turn ends.`)
       }
     }
-    return ctx.worktrees.mergeBack(params.path, params.base)
+    return ctx.worktrees.mergeBack(params.path, params.base, params.commit)
   },
 
   // Branches a conversation's own worktree was cut on and no worktree has

@@ -184,11 +184,13 @@ test('an agent approval shares its session request, keeps the Chat draft, and an
   await expect(filter).toHaveValue('1')
   await expect(card).toBeVisible()
   await filter.fill('')
-  // A digit is an answer only after deliberately focusing the card. Keys
-  // follow the drawn order (#2634): Deny 1, Allow for this session 2, Allow 3.
+  // A digit is an answer only after deliberately focusing the card, and once
+  // the typing before it has paused. Deny is 1 and Allow is 2; Allow for this
+  // session has no number.
   await card.focus()
   await expect(card).toBeFocused()
-  await page.keyboard.press('3')
+  await page.waitForTimeout(1_100)
+  await page.keyboard.press('2')
   await expect(card).toHaveCount(0)
   await expect.poll(answers).toEqual([{ key: 'codex\u0000c1', id: 'preview-approval', answer: { type: 'option', optionId: 'yes' } }])
   await expect(composer).toBeVisible()

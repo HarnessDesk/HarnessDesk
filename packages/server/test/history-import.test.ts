@@ -265,6 +265,11 @@ test('History queries escape wildcards, filter runtime/project/hidden and page t
   assert.equal((await host.call('history/list', {})).data.length, 3)
   assert.equal((await host.call('history/list', { includeHidden: true })).data.find((one: { hidden: boolean }) => one.hidden)?.id, 'b')
   await assert.rejects(host.call('history/list', { cursor: 'invalid' }), /cursor/i)
+  // A chat its agent never named is found by the words it opened with.
+  const unnamed = new SessionIndex(join(root, 'sessions.sqlite'))
+  unnamed.upsert({ ...row('asked'), runtime: runtimeId('other'), title: null, preview: 'Please move the parser out of the loader' }, { origin: 'imported' })
+  unnamed.close()
+  assert.deepEqual((await host.call('history/list', { query: 'parser' })).data.map((one: SessionSummary) => one.id), ['asked'])
 })
 
 test('import spawns no Git, including reconciliation of an existing desk archive row', () => {

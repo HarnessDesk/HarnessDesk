@@ -767,6 +767,7 @@ export const PermissionControl = () => {
   const key = useSessionKey()
   const runtime = useRuntime()?.id
   const snapshot = useSnapshot()
+  const lastOn = useActiveSession()?.lastOn
   const { ref, folded, tight, fitted } = useNarrowToolbar('permissions')
   const all = useComposerOptions()
   const slots = optionsBySlot(all)
@@ -779,7 +780,7 @@ export const PermissionControl = () => {
     return (
       <OptionTrack name="permissions" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label="Permissions" reason={all ? 'This runtime has no permission setting' : NOT_REPORTED} narrow={folded} tight={tight}>
+          <MissingOptionControl stale={stale} label={lastOn?.permission ?? 'Permissions'} reason={all ? 'This runtime has no permission setting' : NOT_REPORTED} narrow={folded} tight={tight}>
             <ShieldIcon size={13} />
           </MissingOptionControl>
         </InToolbar>
@@ -1099,7 +1100,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
     return (
       <OptionTrack name="model" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label={session?.settings?.model || 'Model'} reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={false} tight={false}>
+          <MissingOptionControl stale={stale} label={session?.lastOn?.model ? [session.lastOn.model, session.lastOn.effort].filter(Boolean).join(' ') : session?.settings?.model || 'Model'} reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={false} tight={false}>
             {!folded && <ModelIcon size={13} />}
           </MissingOptionControl>
         </InToolbar>
@@ -1337,7 +1338,7 @@ const RuntimeBuildNote = () => {
         label={refreshing ? 'Refreshing models…' : 'Refresh models'}
         title={['Ask the runtime again what it offers; picks up models added since.', build].filter(Boolean).join('\n')}
         busy={refreshing}
-        onSelect={() => void store.refreshCatalog()}
+        onSelect={() => void store.refreshCatalog(undefined, { pressed: true })}
       />
       {update && <MenuItem
         label={`Update ${runtime.presentation.name} to ${runtime.update?.version ?? ''}`}
@@ -2015,7 +2016,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
       {projects.size > 0 && <MenuSeparator />}
       {[...projects.values()].map(project => <MenuItem key={project.path} label={project.name} title={project.path}
         selected={project.path === (carried ?? workspace?.path)}
-        onSelect={() => chooseProjectForDraft(store, options => store.openWorkspace(project.path, options))} />)}
+        onSelect={() => chooseProjectForDraft(store, options => store.openWorkspace(project.path, { ...options, chosen: true }))} />)}
       {onChooseProject && <MenuItem label="Choose folder…" icon={<FolderOpenIcon size={14} />} onSelect={onChooseProject} />}
     </Menu>}
   </Popover>
