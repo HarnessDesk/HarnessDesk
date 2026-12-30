@@ -1804,6 +1804,9 @@ A worktree whose folder is gone can also have staged files, changes a stopped re
 aside or commits of a submodule in that record alone. Prune keeps such a record and says what
 is in it; Remove names it and asks.
 
+A worktree of your own with submodules is not removed here unless it has uncommitted files
+you agree to discard, because nothing looks for commits that only a submodule has.
+
 The inventory includes paths inside submodules, including files saved in an
 uninitialized submodule directory. If the inventory changes
 before removal, the same dialog refreshes the list and asks you to confirm

@@ -14,7 +14,7 @@ import { parsePorcelain } from './porcelain.js'
 import { branchHolds, dropBranch, heldWords, type BranchGrounds } from './branch-removal.js'
 import { gitCommandsOff, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { assertEditsLeaveRoom, assertIgnoredFilesPreserved } from './git-ignored.js'
-import { automaticCheckout, GitWarning, readCheckout, readGit } from './git-read.js'
+import { automaticCheckout, GitWarning, readCheckout, readGit, type CheckoutReader } from './git-read.js'
 import { commitsLeft, commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
 import { gitReason, gitSaid } from './git-reason.js'
@@ -1339,6 +1339,14 @@ export const assertHead = async (listed: { readonly head: string | null; readonl
   }
 }
 
+/** Initialized or not, as Git asks it before it removes a worktree without `--force`. What only a submodule has is in no inventory. */
+const submodulesIn = async (git: CheckoutReader, entry: string): Promise<boolean> => {
+  let found = (await readdir(join(entry, 'modules')).catch(() => [])).length > 0
+  await git.fields(['ls-files', '--stage', '-z'], line => { found ||= line.startsWith('160000 ') })
+  return found
+}
+export const holdsSubmodules = (at: Checkout): Promise<boolean> => readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, git => submodulesIn(git, at.entry))
+
 /**
  * What `git worktree remove` checks itself without `--force`, and two things it
  * does not: a file that a checkout would write another way, and a commit only
@@ -1358,8 +1366,7 @@ export const assertGitWouldRemove = async (target: string, at: Checkout, yes: { 
       if (partly && partly.id !== yes.partlyInGit) throw new WorktreePartlyInGitError(partly.files)
     }
     if (yes.force) return assertPartsMayGo()
-    let submodules = (await readdir(join(at.entry, 'modules')).catch(() => [])).length > 0
-    await git.fields(['ls-files', '--stage', '-z'], line => { submodules ||= line.startsWith('160000 ') })
+    const submodules = await submodulesIn(git, at.entry)
     const entries = parsePorcelain(await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'])).map(entry => ({ path: entry.path, status: `${entry.index}${entry.worktree}` }))
     if (entries.length) throw new WorktreeDirtyError(target, summarizeChanges(entries, [], 0))
     await assertPartsMayGo()

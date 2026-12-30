@@ -225,18 +225,27 @@ test('a worktree whose commits cannot be looked for says so, and goes only with 
   assert.equal(await gone(path), true)
 })
 
-test('a yes to the commits does not take a submodule along', async () => {
+for (const whose of ['ours', 'the person’s own'] as const) test(`a yes to the commits does not take a submodule along: ${whose}`, async () => {
   const { repo, beside, state } = await seedRepo()
   const inside = join(beside, 'inside')
   await git(beside, 'clone', '-q', repo, inside)
   await git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inside, 'inside')
   await git(repo, 'commit', '-qm', 'Submodule')
-  const { path } = await new Worktrees(state).create(repo, { name: 'Task' })
+  const { path } = whose === 'ours' ? await new Worktrees(state).create(repo, { name: 'Task' }) : await add(repo, 'mine', { kind: 'new', branch: 'mine' }, state)
+  // A commit on a branch of the submodule, which is back where the project has it: no status and no inventory tells.
+  await git(path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '-q', 'inside')
+  const sub = join(path, 'inside'), before = (await git(sub, 'rev-parse', 'HEAD')).trim()
+  await git(sub, 'switch', '-qc', 'work')
+  await git(sub, 'commit', '-q', '--allow-empty', '-m', 'Not pushed')
+  await git(sub, 'checkout', '-q', before)
   await git(path, 'update-ref', 'refs/worktree/kept', (await git(repo, 'commit-tree', '-m', 'Set aside', 'HEAD^{tree}')).trim())
   const held = await inventoryOf(repo, path, state)
+  assert.equal(held.changeCount, 0)
   assert.equal(held.commits?.length, 1)
-  await assert.rejects(remove(repo, path, true, held.stateId, state), /contains submodules, so nothing was deleted\. To delete it, archive its conversation and choose Discard worktree there\./)
-  assert.equal(await gone(path), false)
+  await assert.rejects(remove(repo, path, true, held.stateId, state), whose === 'ours'
+    ? /contains submodules, so nothing was deleted\. To delete it, archive its conversation and choose Discard worktree there\./
+    : /contains submodules, so nothing was deleted\. .* run git worktree remove --force in a terminal\./)
+  assert.equal((await git(sub, 'log', '-1', '--format=%s', 'work')).trim(), 'Not pushed')
 })
 
 test('a folder of the person’s own does not go while only its record has a commit, unless they were shown it', async () => {

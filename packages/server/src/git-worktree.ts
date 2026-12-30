@@ -12,7 +12,7 @@ import { isRevisionName } from './git-revision.js'
 
 import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@harnessdesk/protocol'
 
-import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, commitsOnlyAt, mainEntryFolder, partlyInGitAt, readGitWorktreeList, readyToAdd, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
+import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, commitsOnlyAt, holdsSubmodules, mainEntryFolder, partlyInGitAt, readGitWorktreeList, readyToAdd, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
 
 import { gitReason } from './git-reason.js'
 import { onlyInRecord, ownInRecord } from './worktree-gone.js'
@@ -984,6 +984,8 @@ const removeInRepository = async (
 
   // A folder of the person's own is not renamed, so the files are looked at last, and Git looks once more itself.
   await assertRetained()
+  // The yes to the commits covers no more than them here either.
+  let discard = false
   if (!entry.prunable) {
     await assertNoOtherDisk(target)
     await assertClean()
@@ -991,14 +993,17 @@ const removeInRepository = async (
     // Git looks at the rest itself, but it calls these clean. Comparing them can take long, so it is not the last look.
     const partly = await partlyInGitAt(here)
     if (partly && partly.id !== partlyInGit) throw new WorktreePartlyInGitError(partly.files)
-    await look(null)
+    discard = (await look(null)).changeCount > 0 && force
+    if (!discard && await holdsSubmodules(here)) {
+      throw new Error(`The worktree at ${target} contains submodules, so nothing was deleted. Commits only a submodule has would go too, and nobody looked for them. To delete it all the same, run git worktree remove --force in a terminal.`)
+    }
     await assertHead(entry, here)
   } else if ((await look(null)).changeCount > 0 && !force) throw new Error(`Only Git’s record of ${target} has files that were staged there. Confirm the removal against them.`)
   assertUnused?.(target)
   assertWorktreeInPlace(path, target)
   try {
     // Nor can what is cut off be finished, so Git is given all the time it needs: killed, it leaves half.
-    await whileRemoving(target, () => personGit(root, ['worktree', 'remove', ...(force ? ['--force'] : []), target], 0))
+    await whileRemoving(target, () => personGit(root, ['worktree', 'remove', ...(discard ? ['--force'] : []), target], 0))
   } catch (error) {
     fail('Could not remove the worktree', error)
   }
