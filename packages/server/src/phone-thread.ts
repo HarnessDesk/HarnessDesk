@@ -8,7 +8,7 @@ import type {
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
 import { codeLines, unseenByNumber, withoutLookups, withoutUnseen } from './phone-code.js'
-import { BEFORE_PATH, commandForApproval, commandTitle, endAtBlock, powerShellScript, projectPath, scrub, scrubOutput, scrubProjectText, scrubStrict, scrubText, scrubTextStrict, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
+import { BEFORE_PATH, commandForApproval, commandTitle, endAtBlock, phoneSecretName, powerShellScript, projectPath, scrub, scrubOutput, scrubProjectText, scrubStrict, scrubText, scrubTextStrict, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
  * A conversation as a paired phone reads it. Like the rest of what the phone sees it is built field by field and
@@ -796,6 +796,8 @@ const plural = (count: number, one: string, many = `${one}s`): string => `${coun
 
 /** The most lines a request's card names things in, and the longest sentence of a plugin's step. */
 const NAMED_LINES = 12, STEP_SAID = 300
+/** The longest reason said whole under what a tool is given. */
+const REASON_SAID = 500
 
 /** A line of a card, and whether it says all of what it is about. */
 interface Said { readonly line: string; readonly whole: boolean }
@@ -916,6 +918,21 @@ const saysAlready = (sentence: string, value: string): boolean =>
 /** A label that says only what kind of place follows. Any other says what is done with it (`Write`, `Delete`), and stays. */
 const ONLY_A_PLACE = /^(?:(?:(?:file|absolute|relative|target) )?(?:file|path)(?: \d+)?|address|url|network|)$/i
 
+/** How far a value is read that the desk's card shows cut, so that a key across the cut is found before a part of it is shown. */
+const CUT_READ = 2_000
+/** What stands for an input with nothing in it. */
+const NOTHING = /^\((?:none|empty)\)$/
+/** The line that says how many inputs the desk's card has no room for. */
+const isLeftOut = ({ label, value, full }: { readonly label: string; readonly value: string; readonly full?: string }): boolean =>
+  label === 'Also' && full !== undefined && /^\d+ more\b[\w ]*$/.test(value)
+/** Names an input gives a secret, beside those that say one in any text. */
+const INPUT_SECRET = /(?:^|[^a-z])(?:pwd|passcode|pin|jwt|cookies?)(?:[^a-z]|$)/i
+/** Whether an input, or a part of one, is given under a secret's name: as its key, or as `{"name":"API_KEY","value":"…"}`. */
+const givesSecret = (label: string, value: string): boolean => {
+  const parts = /^[[{]/.test(value) ? [...value.matchAll(/"((?:[^"\\]|\\.)*)":(?!(?:null|true|false|"")[,}])/g), ...(/"value":/.test(value) ? value.matchAll(/"(?:name|key|header)":"((?:[^"\\]|\\.)*)"/g) : [])] : []
+  return [label, ...parts.map(part => part[1]!)].some(name => phoneSecretName(name) || INPUT_SECRET.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2')))
+}
+
 /** Whether a request is to read, look for or fetch one thing, and reaches no further than that. */
 const onlyReads = ({ summary, asks, filesystem, network, networkAccess, extraGrants, browser, gateway }: Extract<Approval, { type: 'permission' }>): boolean =>
   asks === undefined && !filesystem?.length && !network?.length && !networkAccess && !extraGrants?.length && !browser && !gateway &&
@@ -927,17 +944,20 @@ const onlyReads = ({ summary, asks, filesystem, network, networkAccess, extraGra
  */
 const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: string | null | undefined, home: string | null, hasSecret: (text: string) => boolean): { readonly text: string; readonly whole: boolean } => {
   const { summary, facts = [], filesystem = [], network = [] } = approval
-  const beside = [
-    ...facts.filter(fact => fact.label !== 'Command').map(fact => ({ label: fact.label, value: fact.value, cut: fact.full !== undefined })),
+  const beside: { readonly label: string; readonly value: string; readonly cut: boolean; readonly most?: number }[] = [
+    ...facts.filter(fact => fact.label !== 'Command' && !isLeftOut(fact)).map(({ label, value, full }) => ({ label, value, cut: full !== undefined, ...(full && value.endsWith('…') ? { value: full.slice(0, CUT_READ), most: `${label}: ${value}`.length } : {}) })),
     // A place with no word of what may be done there is named, and decided on the desk.
     ...filesystem.map(value => ({ value, use: placeUseSaid(approval, value) })).map(({ value, use }) => ({ label: use ? `${use[0]!.toUpperCase()}${use.slice(1)}` : 'Filesystem', value, cut: !use })),
     ...network.map(value => ({ label: value === 'Network access' ? '' : 'Network', value, cut: false })),
     ...(approval.cwd !== undefined && cwd && approval.cwd !== cwd ? [{ label: 'Folder', value: approval.cwd, cut: false }] : []),
   ].filter(one => one.cut || !ONLY_A_PLACE.test(one.label) || !saysAlready(summary, one.value))
-  const said = [namedLine(summary, cwd, home, hasSecret), ...beside.slice(0, NAMED_LINES).map(({ label, value, cut }) => {
-    const one = namedLine(label ? `${label}: ${value}` : value, cwd, home, hasSecret)
-    return { ...one, whole: one.whole && !cut && value.trim() !== '' }
-  })]
+  const said = [namedLine(summary, cwd, home, hasSecret), ...beside.slice(0, NAMED_LINES).map(({ label, value, cut, most = Infinity }) => {
+    // An empty one has no value to hide, whatever its name.
+    const nothing = NOTHING.test(value), one = namedLine(!label ? value : nothing ? label : `${label}: ${value}`, cwd, home, hasSecret)
+    if (nothing) return { line: `${one.line}: ${value}`, whole: one.whole }
+    if (one.whole && givesSecret(label, value)) return { line: `${label}: ${shownCommand({ text: '', whole: false })}`, whole: false }
+    return { line: one.line.length > most ? `${one.line.slice(0, most - 1)}…` : one.line, whole: one.whole && !cut && value.trim() !== '' }
+  }), ...facts.filter(isLeftOut).map(({ label, value }) => ({ line: `${label}: ${value}`, whole: false }))]
   // A command among the facts is a command like any other: screened for secrets, and all of it on the card.
   const commands = facts.filter(fact => fact.label === 'Command').map(fact => {
     const view = commandToApprove(fact.value, cwd, home, hasSecret)
@@ -1064,6 +1084,12 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
       if (!readable) command = `${command}\n${CUT_SHORT}`
     } else {
       ({ text: command, whole: readable } = namedRequest(approval, cwd, context.home, hasSecret))
+      // Some agents say in these words what a tool is given: they are all on the card, or it is decided on the desk.
+      why = scrub(approval.reason ?? '', REASON_SAID)
+      if (readable && (approval.reason?.trim().length ?? 0) > REASON_SAID) {
+        readable = false
+        command = `${command}\n${CUT_SHORT}`
+      }
     }
     highRisk = true
   }
@@ -1076,7 +1102,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   if (approval.unsaid && readable) {
     readable = false
     highRisk = true
-    command = [command, approval.unsaid === 'command' ? NO_COMMAND : approval.type === 'permission' ? NO_FILES : NOT_SENT].filter(Boolean).join('\n')
+    command = [command, approval.unsaid === 'command' ? NO_COMMAND : approval.unsaid === 'input' ? NO_INPUT : approval.type === 'permission' ? NO_FILES : NOT_SENT].filter(Boolean).join('\n')
   }
   // The warning mark: every request that is not a plain command keeps it whenever it needs the closer look (typed
   // input, a write outside the project or over a secret, a deletion, a change of what the agent may do). An edit asked
@@ -1109,6 +1135,7 @@ const MAY_HOLD_SECRET = 'Hidden: it may hold a secret. Review it on the desk.'
 const PART_HIDDEN = 'Part of this is hidden here. Review it on the desk.'
 const NOT_SENT = 'The agent did not send every change to show here. Review it on the desk.'
 const NO_COMMAND = 'The agent did not say which command. Review it on the desk.'
+const NO_INPUT = 'The agent left out a part of what it asks. Review it on the desk.'
 const NO_FILES = 'The agent did not say which files. Review it on the desk.'
 /** Why a card of a write does not say all of it. */
 const notWhole = (changes: readonly FileChange[], secret: boolean, preview: { readonly missing: boolean } | null): string =>

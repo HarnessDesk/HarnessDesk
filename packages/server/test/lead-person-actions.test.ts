@@ -94,7 +94,8 @@ test('a worker’s request that leaves out what it does offers only No, and a mo
   }
   const run = { asks: 'command', summary: 'Tidy the folder', command: 'rm -rf build', cwd: '/workspace/demo' }
   for (const details of [{ type: 'command', command: '(unknown command)', unsaid: true, cwd: '/workspace/demo', actions: [] }, { type: 'fileChange', changes: [] }, { type: 'fileChange', changes: [change({ diff: '' })] }, { type: 'fileChange', changes: [change({ diff: '@@ -1 +1 @@\n' })] },
-    { type: 'command', command: 'pnpm test', actions: [] }, { ...run, command: undefined }, { ...run, cwd: undefined }, { ...run, command: `echo ${'x'.repeat(8001)}` }, { ...run, command: 'echo synthetic-secret' }]) {
+    { type: 'command', command: 'pnpm test', actions: [] }, { ...run, command: undefined }, { ...run, cwd: undefined }, { ...run, command: `echo ${'x'.repeat(8001)}` }, { ...run, command: 'echo synthetic-secret' },
+    { unsaid: 'input' }, { facts: [{ label: 'Also', value: '3 more inputs are not shown here', full: 'Step 13: a' }] }]) {
     const action = await read(details)
     assert.deepEqual(action.choices, ['no'])
     assert.match(action.request, /full request is on the desk/)

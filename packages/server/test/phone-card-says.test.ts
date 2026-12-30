@@ -211,3 +211,51 @@ test('a file change that also opens a folder for writing says so', () => {
   assert.deepEqual([one.readable, one.turn.highRisk], [true, true])
   atDesk(card({ type: 'fileChange', changes: [edit('src/a.ts')], grantRoot: '/Volumes/dev' }), 'a folder that cannot be shown')
 })
+
+test('a server’s tool is allowed from a card that says all it is given', () => {
+  const tool = (facts: readonly object[], over: object = {}) => card({ type: 'permission', summary: 'tracker__save_issue', cwd: CWD, facts, options: [allow, deny], ...over })
+  const steps = (count: number) => Array.from({ length: count }, (_, at) => ({ label: `Step ${at + 1}`, value: `do ${at + 1}` }))
+  const plain = tool([{ label: 'Title', value: 'Fix the cart' }, { label: 'Priority', value: '2' }, { label: 'Notify', value: 'false' }])
+  onCard(plain, 'three short inputs')
+  assert.deepEqual(said(plain), ['tracker__save_issue', 'Title: Fix the cart', 'Priority: 2', 'Notify: false'])
+  const parts = tool([{ label: 'Filter', value: `{"state":"open","file":"${CWD}/src/a.ts"}` }, { label: 'Assignee', value: '(none)' }, { label: 'Page token', value: '(empty)' }])
+  onCard(parts, 'an object, and two that are empty')
+  assert.deepEqual(said(parts), ['tracker__save_issue', 'Filter: {"state":"open","file":"./src/a.ts"}', 'Assignee: (none)', 'Page token: (empty)'])
+  onCard(tool(steps(12)), 'twelve inputs')
+
+  const many = tool([...steps(12), { label: 'Also', value: '3 more inputs are not shown here', full: 'Step 13: a\nStep 14: b\nStep 15: c' }])
+  atDesk(many, 'fifteen inputs')
+  assert.deepEqual(said(many).slice(-3), ['Step 12: do 12', 'Also: 3 more inputs are not shown here', '(cut short: review it on the desk)'])
+  const long = 'word '.repeat(300).trim(), cut = tool([{ label: 'Body', value: `${long.slice(0, 500)}…`, full: long }])
+  atDesk(cut, 'a long value')
+  assert.deepEqual(said(cut).slice(1), [`Body: ${long.slice(0, 500)}…`, '(cut short: review it on the desk)'])
+  // A key that begins before the cut and ends behind it is read whole before a part of it could be shown.
+  const key = `sk-${'a1B2'.repeat(6)}`, over = `${'word '.repeat(98)}${key} and more`
+  const split = tool([{ label: 'Body', value: `${over.slice(0, 500)}…`, full: over }])
+  atDesk(split, 'a key across the cut')
+  assert.doesNotMatch(split.turn.command, /sk-/)
+
+  const left = tool([{ label: 'Body', value: '[Payload omitted due to length]' }], { unsaid: 'input' })
+  atDesk(left, 'a part the agent left out')
+  assert.match(left.turn.command, /\nThe agent left out a part of what it asks\. Review it on the desk\.$/)
+  // What an agent sends in words of its own is said whole, or decided on the desk.
+  const reason = (text: string) => card({ type: 'permission', summary: 'save_issue(title: Fix the cart)', reason: text, options: [allow, deny] })
+  onCard(reason(long.slice(0, 480)), 'a long reason')
+  assert.equal(reason(long.slice(0, 480)).turn.why, long.slice(0, 480).trim())
+  atDesk(reason(long), 'a reason that is cut')
+})
+
+test('what a tool is given under a secret’s name is not shown', () => {
+  const tool = (label: string, value: string) => card({ type: 'permission', summary: 'tracker__save_issue', facts: [{ label, value }], options: [allow, deny] })
+  for (const [label, given] of [
+    ['Auth', { user: 'jane', password: 'kite-blue' }], ['Options', { db: { pass: 'kite-blue' } }], ['Headers', { 'x-api-key': 'kite-blue' }], ['Data', { secret: ['kite-blue'] }], ['Data', { credentials: { value: 'kite-blue' } }],
+    ['Env', [{ name: 'API_KEY', value: 'kite-blue' }]], ['Headers', [{ value: 'kite-blue', key: 'Authorization' }]], ['Data', { pwd: 'kite-blue' }], ['Data', { sessionCookies: ['kite-blue'] }], ['Data', { 'a"password': 'kite-blue' }],
+  ] as const) {
+    const one = tool(label, JSON.stringify(given))
+    atDesk(one, JSON.stringify(given))
+    assert.doesNotMatch(one.turn.command, /kite|blue/, JSON.stringify(given))
+  }
+  atDesk(tool('Pwd', 'kite-blue'), 'a plain value')
+  assert.doesNotMatch(tool('Pwd', 'kite-blue').turn.command, /kite/)
+  for (const given of [{ labels: ['token', 'password'] }, { maxTokens: 4096 }, { pin: true }, [{ name: 'Fix the token page', id: 4 }], [{ name: 'colour', value: 'blue' }]]) onCard(tool('Data', JSON.stringify(given)), JSON.stringify(given))
+})

@@ -1492,6 +1492,7 @@ test('a tool titled by its wire name shows its input, and a decline that ends th
     { label: 'Address', value: 'http://127.0.0.1:5173/' },
     { label: 'Isolated context', value: 'preview' },
     { label: 'Timeout', value: '5000' },
+    { label: 'Pages', value: '["a"]' },
   ])
   await session.respondToApproval(event.approval.id, { type: 'option', optionId: 'deny' })
   const end = await tape.until(e => e.type === 'turn/completed')
@@ -1733,6 +1734,48 @@ test('a request to run a command that does not carry it says that it does not', 
   assert.deepEqual([bare, quoted, again, server, widerBare].map(one => [one!.unsaid, one!.asks, one!.command]), Array(5).fill(['command', undefined, undefined]))
   // A wider one that does carry its command stays a grant of access, and its card names the command where its sentence does not.
   assert.deepEqual([wider, widerSaid].map(one => [one!.unsaid, one!.asks, one!.facts]), [[undefined, undefined, [{ label: 'Command', value: 'npm publish' }]], [undefined, undefined, undefined]])
+})
+
+test('a server’s tool shows everything it is given, and says what its card leaves out', async () => {
+  const inputs = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, at) => [`step_${at + 1}`, `do ${at + 1}`]))
+  const long = 'word '.repeat(300).trim()
+  const ask = (at: number, rawInput: unknown, over: object = {}) => ({ toolCallId: `tc-server-${at}`, title: 'tracker__save_issue', kind: 'other', rawInput, ...over })
+  const [plain, parts, seven, twelve, thirteen, fifteen, cut, listed] = await permissionsFor([
+    ask(1, { title: 'Fix the cart', priority: 2, notify: false }),
+    ask(2, { filter: { state: 'open', labels: ['bug', 'p1'] }, assignee: null, labels: [], options: {}, body: ' ' }),
+    ask(3, inputs(7)), ask(4, inputs(12)), ask(5, inputs(13)), ask(6, inputs(15)),
+    ask(7, { body: long, rows: [long] }), ask(8, ['a', 'b']),
+  ])
+  assert.deepEqual(plain!.facts, [{ label: 'Title', value: 'Fix the cart' }, { label: 'Priority', value: '2' }, { label: 'Notify', value: 'false' }])
+  assert.deepEqual(parts!.facts, [{ label: 'Filter', value: '{"state":"open","labels":["bug","p1"]}' }, { label: 'Assignee', value: '(none)' }, { label: 'Labels', value: '(empty)' }, { label: 'Options', value: '(empty)' }, { label: 'Body', value: '(empty)' }])
+  assert.deepEqual([seven, twelve].map(one => [one!.facts!.length, one!.facts!.at(-1)]), [[7, { label: 'Step 7', value: 'do 7' }], [12, { label: 'Step 12', value: 'do 12' }]])
+  assert.deepEqual([thirteen, fifteen].map(one => [one!.facts!.length, one!.facts!.at(-1)]), [
+    [13, { label: 'Also', value: '1 more input is not shown here', full: 'Step 13: do 13' }],
+    [13, { label: 'Also', value: '3 more inputs are not shown here', full: 'Step 13: do 13\nStep 14: do 14\nStep 15: do 15' }],
+  ])
+  // A long value is cut on the card, and whole behind it.
+  assert.deepEqual(cut!.facts, [{ label: 'Body', value: `${long.slice(0, 500)}…`, full: long }, { label: 'Rows', value: `${JSON.stringify([long]).slice(0, 500)}…`, full: JSON.stringify([long]) }])
+  assert.deepEqual(listed!.facts, [{ label: 'Input', value: '["a","b"]' }])
+  assert.deepEqual([plain, parts, seven, fifteen, cut, listed].map(one => one!.unsaid), Array(6).fill(undefined))
+  // Said on the call before the request for it, or on an earlier request, and not only on this one.
+  const [noticed, again] = await permissionsFor([
+    { notice: { toolCallId: 'tc-noticed', title: 'tracker__save_issue', kind: 'other', rawInput: { title: 'Fix the cart', priority: 2 } } },
+    ask(0, undefined, { toolCallId: 'tc-noticed' }), ask(0, { priority: 1 }, { toolCallId: 'tc-noticed' }),
+  ])
+  assert.deepEqual([noticed, again].map(one => one!.facts), [[{ label: 'Title', value: 'Fix the cart' }, { label: 'Priority', value: '2' }], [{ label: 'Title', value: 'Fix the cart' }, { label: 'Priority', value: '1' }]])
+})
+
+test('an agent that writes that it left out a part of an input has not said it', async () => {
+  const omitted = '[Payload omitted due to length with parameters: command, body]'
+  const [inText, inInput, deep, inTitle, words] = await permissionsFor([
+    { toolCallId: 'tc-omitted-1', title: 'publish the notes', kind: 'other', content: [{ type: 'content', content: { type: 'text', text: omitted } }] },
+    { toolCallId: 'tc-omitted-2', title: 'tracker__save_issue', kind: 'other', rawInput: { body: omitted } },
+    { toolCallId: 'tc-omitted-3', title: 'tracker__save_issue', kind: 'other', rawInput: { issue: { body: ['[content truncated]'] } } },
+    { toolCallId: 'tc-omitted-4', title: `save_issue(body: ${omitted})`, kind: 'other' },
+    { toolCallId: 'tc-omitted-5', title: 'tracker__save_issue', kind: 'other', rawInput: { body: 'The list is truncated [see below], and the total was omitted.' } },
+  ])
+  assert.deepEqual([inText, inInput, deep, inTitle, words].map(one => one!.unsaid), ['input', 'input', 'input', 'input', undefined])
+  assert.equal(inText!.reason, omitted)
 })
 
 test('a permission that is not only a command carries no line', async () => {
