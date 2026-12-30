@@ -93,7 +93,7 @@ test('a worker’s request that leaves out what it does offers only No, and a mo
     return action
   }
   const run = { asks: 'command', summary: 'Tidy the folder', command: 'rm -rf build', cwd: '/workspace/demo' }
-  for (const details of [{ type: 'command', command: '(unknown command)', unsaid: true, cwd: '/workspace/demo', actions: [] }, { type: 'fileChange', changes: [] }, { type: 'fileChange', changes: [change({ diff: '' })] },
+  for (const details of [{ type: 'command', command: '(unknown command)', unsaid: true, cwd: '/workspace/demo', actions: [] }, { type: 'fileChange', changes: [] }, { type: 'fileChange', changes: [change({ diff: '' })] }, { type: 'fileChange', changes: [change({ diff: '@@ -1 +1 @@\n' })] },
     { type: 'command', command: 'pnpm test', actions: [] }, { ...run, command: undefined }, { ...run, cwd: undefined }, { ...run, command: `echo ${'x'.repeat(8001)}` }, { ...run, command: 'echo synthetic-secret' }]) {
     const action = await read(details)
     assert.deepEqual(action.choices, ['no'])

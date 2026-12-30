@@ -131,10 +131,14 @@ export const placeUseSaid = (approval: Pick<PermissionApproval, 'access'>, path:
     .map(use => use === 'none' ? 'no access' : use).join(' and ')
 
 /**
- * Whether a change says nothing of what it does: an edit with no line and no new name. A new empty file, a deletion and
- * a plain move are whole without a line.
+ * Whether a change says nothing of what it does: an edit with no line that comes or goes, and no new name. A new empty
+ * file, a deletion and a plain move are whole without a line. One that says it changes something else, as a file that is
+ * no text or one whose mode changes does, has said it.
  */
-export const changeUnsaid = ({ kind, diff }: FileChange): boolean => kind.type === 'update' && diff === '' && !kind.movePath
+export const changeUnsaid = ({ kind, diff }: FileChange): boolean => {
+  const at = diff.search(/^@@ /m)
+  return kind.type === 'update' && (at < 0 ? !kind.movePath && diff.trim() === '' : !/^[+-]/m.test(diff.slice(at)))
+}
 
 /** A plugin's step waiting for the person: whose it is, whether it can be undone, and when the wait ends. */
 export interface ApprovalStep {

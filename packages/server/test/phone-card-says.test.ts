@@ -44,6 +44,10 @@ test('a request that leaves out its command, its files or its lines is decided a
   for (const [name, one] of [
     ['an edit with no lines', edit('src/a.ts', { diff: '' })],
     ['a file that is no text', edit('logo.png', { diff: 'Binary files a/logo.png and b/logo.png differ\n' })],
+    ['a heading and nothing under it', edit('src/a.ts', { diff: '@@ -1 +1 @@\n' })],
+    ['only lines that stay', edit('src/a.ts', { diff: '--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n const n = 1\n run()\n' })],
+    ['a blank line for a change', edit('src/a.ts', { diff: '\n' })],
+    ['a move whose lines are left out', edit('src/a.ts', { kind: { type: 'update', movePath: 'src/b.ts' }, diff: '@@ -1 +1 @@\n' })],
     ['lines with no place in the file', edit('src/a.ts', { diff: '-const n = 1\n+const n = 2\n' })],
     ['more lines than its heading says', edit('src/a.ts', { diff: `${LINES}+run()\n` })],
   ] as const) {
@@ -60,6 +64,9 @@ test('lines this computer has and a card cannot show are not said to be missing'
     ['the same, asked as a permission', asked(edit('src/a.ts', { diff: '-a\n+b\n' })), HERE],
     ['a file that is no text', write(edit('a.png', { diff: 'Binary files a/a.png and b/a.png differ' })), HERE],
     ['no lines at all', asked(edit('src/a.ts', { diff: '' })), SENT],
+    ['a heading and nothing under it', write(edit('src/a.ts', { diff: '@@ -1 +1 @@' })), SENT],
+    ['only lines that stay', write(edit('src/a.ts', { diff: '@@ -1 +1 @@\n x\n' })), SENT],
+    ['a change of mode', write(edit('run.sh', { diff: 'old mode 100644\nnew mode 100755\n' })), HERE],
     ['one of each', asked(edit('src/a.ts', { diff: '-a\n+b\n' }), edit('src/b.ts', { diff: '' })), SENT],
   ] as const) {
     atDesk(one, name)
