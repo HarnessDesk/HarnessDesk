@@ -35,7 +35,7 @@ const FUTURE_GRANT: GrantOption = {
   description: 'Saves approval for this tool in future sessions.', intent: 'approveAlways', grant: 'permanent',
 }
 const ALLOW: GrantOption = { id: 'proceed_once', label: 'Allow', intent: 'approve' }
-const REJECT: GrantOption = { id: 'cancel', label: 'Reject', intent: 'cancel' }
+const REJECT: GrantOption = { id: 'cancel', label: 'Reject', intent: 'deny' }
 
 /**
  * The three states the card has: session grants only (Gemini's default), a grant that outlives the session (its
@@ -59,17 +59,16 @@ export const boardToolFrame = (
   const approval = PREVIEW_GEMINI_APPROVAL.presentation.boardToolApproval
   const drawn = approvalChoiceOrder(options as never), keys = answerKeys(drawn)
   return {
-    actions: drawn.map((choice) => {
+    actions: drawn.flatMap((choice) => {
       const option = choice as unknown as GrantOption
-      return {
+      return [{
         id: option.id,
         label: boardToolLabel(option, options, { session: approval.sessionOptionLabel, once: approval.onceOptionLabel }),
         ...(option.description ? { description: option.description } : {}),
         shortcut: keys.get(option.id),
         placement: boardToolPlacement(option),
-        ...(option.intent === 'deny' ? { tone: 'destructive' as const } : {}),
         onSelect,
-      }
+      }, ...(option.intent === 'deny' ? [{ id: 'deny-with-reason', label: 'Deny with a reason…', description: 'Deny, and tell the agent why', placement: 'safe' as const, onSelect }] : [])]
     }),
     note: boardToolNote({
       phrase: boardToolPhrase('list_intents'),
