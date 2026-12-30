@@ -171,8 +171,8 @@ const factOf = (label: string, value: string, most = BESIDE_CHARS): Beside =>
   ({ label, ...(value.length > most ? { value: `${value.slice(0, BESIDE_CHARS)}\u2026`, full: value } : { value }) })
 const listOf = (facts: readonly Beside[]): string => facts.map(fact => `${fact.label}: ${fact.full ?? fact.value}`).join('\n')
 
-/** A tool titled by its wire name — `server__tool`, `mcp__server__tool` or `tool (server MCP Server)` — and nothing else. */
-const WIRE_TOOL_TITLE = /^(?:mcp__)?[A-Za-z0-9][A-Za-z0-9._-]*?__[A-Za-z0-9][A-Za-z0-9_-]*$|^[A-Za-z0-9][A-Za-z0-9_-]* \([^()]+ MCP Server\)$/
+/** A tool titled by its wire name — `server__tool`, `mcp__server__tool`, `server: tool` or `tool (server MCP Server)` — and nothing else. */
+const WIRE_TOOL_TITLE = /^(?:mcp__)?[A-Za-z0-9][A-Za-z0-9._-]*?__[A-Za-z0-9][A-Za-z0-9_-]*$|^[\w-]+: [\w.-]+$|^[A-Za-z0-9][A-Za-z0-9_-]* \([^()]+ MCP Server\)$/
 
 /**
  * Everything a tool titled only by its wire name was given, from its own input, under the name each part came with, for
