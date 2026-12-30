@@ -153,6 +153,17 @@ test('a command in another folder names that folder, and is read from the sessio
   assert.deepEqual(said(run(`cat ${CWD}/a.ts`, `${CWD}/packages/web`)), ['cat ~/acme-api/a.ts', 'Folder: ./packages/web'])
 })
 
+test('a command’s paths are shortened only where they are in its folder', () => {
+  // `subdir` in a path is no folder it runs in: `mv ./a.ts b.ts` would be another file.
+  assert.deepEqual(said(run('mv subdir/a.ts b.ts', 'subdir')), ['mv subdir/a.ts b.ts', 'Folder: ./subdir'])
+  assert.deepEqual(said(run('mv ../a.ts b.ts', '..')), ['mv ../a.ts b.ts', 'Folder: ~'])
+  for (const [command, shown] of [
+    ['mv /app/a.ts b.ts', 'mv ./a.ts b.ts'], ['mv "/app/a.ts" --to=/app/b.ts', 'mv "./a.ts" --to=./b.ts'],
+    ['mv /srv/app/a.ts b.ts', 'mv /srv/app/a.ts b.ts'], ['mv src/app/a.ts b.ts', 'mv src/app/a.ts b.ts'], ['rm -rf ~/app/a', 'rm -rf ~/app/a'],
+    ['rm -rf $ROOT/app/a', 'rm -rf $ROOT/app/a'], ['rm -rf ${ROOT}/app/a', 'rm -rf ${ROOT}/app/a'], ['rm -rf "$ROOT"/app/a', 'rm -rf "$ROOT"/app/a'], ['rm -rf */app/a', 'rm -rf */app/a'],
+  ] as const) assert.equal(said(card({ type: 'command', command, actions: [], cwd: '/app' }, '/app'))[0], shown)
+})
+
 test('a command that does not say where it runs, or in a folder that cannot be shown, is decided at the computer', () => {
   atDesk(run('pnpm test', ''), 'no folder')
   atDesk(run('pnpm test', '/srv/9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928'), 'a folder that may be a secret')

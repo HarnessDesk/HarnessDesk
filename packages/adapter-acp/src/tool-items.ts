@@ -310,19 +310,20 @@ export const permissionCommand = (
 /**
  * Where a command runs. OpenCode's shell tool names its folder `workdir` and
  * runs there, whatever `cwd` says; other agents send `cwd`, or nothing, and
- * run in the session's folder. A `workdir` this desk cannot place is left
- * unsaid rather than shown as the session's folder: one under the agent's
- * own `~`, another platform's absolute path, a relative path with no folder
- * to resolve it against, or a `cwd` beside it that names somewhere else.
+ * run in the session's folder. One said from the session's folder is resolved
+ * here, once. One this desk cannot place is left unsaid rather than shown as
+ * the session's folder: one under the agent's own `~`, another platform's
+ * absolute path, a relative path with no folder to resolve it against, or a
+ * `cwd` beside a `workdir` that names somewhere else.
  */
 export const commandFolder = (input: Record<string, unknown>, sessionCwd: string): string | undefined => {
-  if (!Object.hasOwn(input, 'workdir')) return typeof input.cwd === 'string' ? input.cwd : sessionCwd
   const placed = (value: unknown): string | undefined => {
     if (typeof value !== 'string' || value.trim() === '' || /^~(?:$|[\\/])/.test(value)) return undefined
     if (/^[A-Za-z]:[\\/]|^\\\\/.test(value) && !isAbsolute(value)) return undefined
     if (!isAbsolute(value) && !isAbsolute(sessionCwd)) return undefined
     return resolve(sessionCwd, value)
   }
+  if (!Object.hasOwn(input, 'workdir')) return typeof input.cwd !== 'string' || input.cwd === '' ? sessionCwd : isAbsolute(input.cwd) ? input.cwd : placed(input.cwd)
   const workdir = placed(input.workdir)
   if (workdir === undefined || Object.hasOwn(input, 'cwd') && placed(input.cwd) !== workdir) return undefined
   return workdir

@@ -8,7 +8,7 @@ import type {
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
 import { codeLines, unseenByNumber, withoutLookups, withoutUnseen } from './phone-code.js'
-import { commandForApproval, commandTitle, endAtBlock, powerShellScript, projectPath, scrub, scrubOutput, scrubProjectText, scrubStrict, scrubText, scrubTextStrict, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
+import { BEFORE_PATH, commandForApproval, commandTitle, endAtBlock, powerShellScript, projectPath, scrub, scrubOutput, scrubProjectText, scrubStrict, scrubText, scrubTextStrict, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
  * A conversation as a paired phone reads it. Like the rest of what the phone sees it is built field by field and
@@ -846,8 +846,8 @@ const shownCommand = (view: ReturnType<typeof commandForApproval>): string => {
 
 /** Said under a request that is not all on its card. */
 const CUT_SHORT = '(cut short: review it on the desk)'
-/** What can stand around a path in a sentence, so that a folder's name is never found inside a longer one. */
-const BEFORE_PATH = String.raw`(?:(?<=file://)|(?<![\w.~/\\-]))`, AFTER_PATH = String.raw`(?=$|[/\\\s"'\`”’;|&()<>,:?!]|\.(?:\s|$))`
+/** What can stand after a path in a sentence, so that a folder's name is never found inside a longer one. */
+const AFTER_PATH = String.raw`(?=$|[/\\\s"'\`”’;|&()<>,:?!]|\.(?:\s|$))`
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const ellipses = (text: string): number => text.split('\u2026').length
 /** Something was left out of it before it came here. */

@@ -1748,6 +1748,9 @@ for (const [label, rawInput, cwd] of [
   ['a workdir under the agent\'s own home', { command: 'git status', workdir: '~/elsewhere' }, undefined],
   ['a workdir and a cwd that disagree', { command: 'git status', workdir: '/tmp/sibling', cwd: '/tmp/w' }, undefined],
   ['a cwd and no workdir', { command: 'git status', cwd: '/tmp/other' }, '/tmp/other'],
+  ['a relative cwd, from the session folder', { command: 'git status', cwd: 'packages/web' }, '/tmp/w/packages/web'],
+  ['a cwd under the agent\'s own home', { command: 'git status', cwd: '~/elsewhere' }, undefined],
+  ['an empty cwd', { command: 'git status', cwd: '' }, '/tmp/w'],
 ] as const) {
   test(`a command permission runs where the agent says: ${label}`, async () => {
     const [approval] = await permissionsFor([{ toolCallId: 'tc-folder', title: 'git status', kind: 'execute', rawInput }])
