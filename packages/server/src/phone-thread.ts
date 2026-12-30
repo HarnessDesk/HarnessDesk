@@ -1,5 +1,5 @@
 import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionModel, type PhoneSessionPermission } from '@harnessdesk/protocol'
-import { changeUnsaid, QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
+import { changeUnsaid, placeUseSaid, QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative, posix, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -915,7 +915,8 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
   const { summary, facts = [], filesystem = [], network = [] } = approval
   const beside = [
     ...facts.filter(fact => fact.label !== 'Command').map(fact => ({ label: fact.label, value: fact.value, cut: fact.full !== undefined })),
-    ...filesystem.map(value => ({ label: 'Filesystem', value, cut: false })),
+    // A place with no word of what may be done there is named, and decided on the desk.
+    ...filesystem.map(value => ({ value, use: placeUseSaid(approval, value) })).map(({ value, use }) => ({ label: use ? `${use[0]!.toUpperCase()}${use.slice(1)}` : 'Filesystem', value, cut: !use })),
     ...network.map(value => ({ label: value === 'Network access' ? '' : 'Network', value, cut: false })),
     ...(approval.cwd !== undefined && cwd && approval.cwd !== cwd ? [{ label: 'Folder', value: approval.cwd, cut: false }] : []),
   ].filter(one => one.cut || !saysAlready(summary, one.value))
@@ -928,7 +929,7 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
     const view = commandToApprove(fact.value, cwd, home, hasSecret)
     return { line: shownCommand(view), whole: view.whole && fact.full === undefined }
   })
-  const all = [...said, ...commands]
+  const all = [...said, ...commands, ...(approval.options.some(option => option.intent === 'approve' && option.lasts === 'turn') ? [{ line: 'Until this turn ends', whole: true }] : [])]
   // One word is what kind of request it is ("Read"), and nothing of what.
   const says = approval.asks !== undefined || /\s/.test(summary.trim()) || facts.length + filesystem.length + network.length > 0
   const whole = says && beside.length <= NAMED_LINES && all.every(one => one.whole)

@@ -5,6 +5,7 @@ import {
   turnId,
   visibleText,
   type Approval,
+  type PermissionApproval,
   type ApprovalOption,
   type QuestionOption,
   TYPED_ANSWERS_MAX,
@@ -279,56 +280,74 @@ export const mapFileChangeApproval = (
   }
 }
 
+type Place = NonNullable<PermissionApproval['access']>[number]
+type Fields = Readonly<Record<string, unknown>>
+const fieldsOf = (value: unknown): Fields | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Fields : null
+/** Nothing in it but these keys: another one may ask for something no card would say. */
+const onlyHas = (value: Fields, ...keys: string[]): boolean => Object.entries(value).every(([key, one]) => keys.includes(key) || one === null || one === undefined)
+
+/** Where one entry of a wider grant points, in words where Codex has a sign for it; null for one this adapter cannot read. */
+const placeOf = (given: unknown): string | null => {
+  if (typeof given === 'string') return given || null
+  const path = fieldsOf(given), special = path?.type === 'special' && onlyHas(path, 'type', 'value') ? fieldsOf(path.value) : null
+  if (path?.type === 'path' && onlyHas(path, 'type', 'path') && typeof path.path === 'string') return path.path || null
+  if (path?.type === 'glob_pattern' && onlyHas(path, 'type', 'pattern') && typeof path.pattern === 'string') return path.pattern || null
+  if (!special || !onlyHas(special, 'kind', ...(special.kind === 'project_roots' ? ['subpath'] : []))) return null
+  switch (special.kind) {
+    case 'root': return '/'
+    case 'slash_tmp': return '/tmp'
+    case 'tmpdir': return 'the temporary folder'
+    case 'minimal': return 'the system folders programs need'
+    case 'project_roots': {
+      const { subpath } = special
+      if (subpath === null || subpath === undefined || subpath === '') return 'the project'
+      return typeof subpath === 'string' && !/^[/\\~]|^[A-Za-z]:|(?:^|[/\\])\.\.(?:[/\\]|$)/.test(subpath) ? `${subpath} in the project` : null
+    }
+    default: return null
+  }
+}
+
+/** The places a wider grant names and what may be done in each. `unread` when any part of it is not among them. */
+const placesOf = (given: unknown): { readonly places: readonly Place[]; readonly unread: boolean } => {
+  if (given === null || given === undefined) return { places: [], unread: false }
+  const asked = fieldsOf(given)
+  let unread = !asked || !onlyHas(asked, 'read', 'write', 'entries')
+  const list = (key: string): readonly unknown[] => {
+    const value = asked?.[key] ?? []
+    if (!Array.isArray(value)) unread = true
+    return Array.isArray(value) ? value : []
+  }
+  type Found = { readonly path: string | null; readonly may: Place['may'] | null }
+  const found: readonly Found[] = [
+    ...(['read', 'write'] as const).flatMap(may => list(may).map((path): Found => ({ path: placeOf(path), may }))),
+    ...list('entries').map((entry): Found => {
+      const one = fieldsOf(entry), use = one?.access
+      return { path: one && onlyHas(one, 'path', 'access') ? placeOf(one.path) : null, may: use === 'deny' ? 'none' : use === 'read' || use === 'write' ? use : null }
+    }),
+  ]
+  const places = found.flatMap((one): Place[] => {
+    if (one.path !== null && one.may !== null) return [{ path: one.path, may: one.may }]
+    unread = true
+    return []
+  })
+  return { places, unread }
+}
+
 export const mapPermissionApproval = (
   requestId: string,
   params: CodexProtocol.v2.PermissionsRequestApprovalParams,
 ): { approval: Approval; raw: Map<string, unknown> } => {
-  const fs = params.permissions?.fileSystem ?? (params.permissions as unknown as { filesystem?: unknown })?.filesystem
-  const filesystem: string[] = []
-  if (fs && typeof fs === 'object') {
-    const fsObj = fs as {
-      read?: unknown[] | null
-      write?: unknown[] | null
-      entries?: unknown[] | null
-      paths?: unknown[] | null
-    }
-    if (Array.isArray(fsObj.read)) {
-      for (const p of fsObj.read) {
-        if (typeof p === 'string' && p.length > 0 && !filesystem.includes(p)) filesystem.push(p)
-      }
-    }
-    if (Array.isArray(fsObj.write)) {
-      for (const p of fsObj.write) {
-        if (typeof p === 'string' && p.length > 0 && !filesystem.includes(p)) filesystem.push(p)
-      }
-    }
-    if (Array.isArray(fsObj.entries)) {
-      for (const entry of fsObj.entries) {
-        const p = typeof entry === 'string' ? entry : (entry as { path?: unknown })?.path
-        if (typeof p === 'string' && p.length > 0 && !filesystem.includes(p)) filesystem.push(p)
-      }
-    }
-    if (Array.isArray(fsObj.paths)) {
-      for (const entry of fsObj.paths) {
-        const p = typeof entry === 'string' ? entry : (entry as { path?: unknown })?.path
-        if (typeof p === 'string' && p.length > 0 && !filesystem.includes(p)) filesystem.push(p)
-      }
-    }
-  }
-
+  const asked: Fields = fieldsOf(params.permissions) ?? {}
+  const { places, unread } = placesOf(asked.fileSystem ?? asked.filesystem)
+  const reach = fieldsOf(asked.network)
   const network: string[] = []
-  if (params.permissions?.network?.enabled) {
-    network.push('Network access')
-  }
-  const rawNetwork = params.permissions?.network as unknown as { domains?: unknown[] } | undefined
-  if (Array.isArray(rawNetwork?.domains)) {
-    for (const d of rawNetwork.domains) {
-      const domain = typeof d === 'string' ? d : (d as { domain?: unknown })?.domain
-      if (typeof domain === 'string' && domain.length > 0 && !network.includes(domain)) {
-        network.push(domain)
-      }
-    }
-  }
+  if (reach?.enabled) network.push('Network access')
+  const domains = Array.isArray(reach?.domains) ? reach.domains.map(one => typeof one === 'string' ? one : fieldsOf(one)?.domain) : []
+  for (const domain of domains) if (typeof domain === 'string' && domain && !network.includes(domain)) network.push(domain)
+  // What is granted is what was asked, whole. So a part this adapter does not read is on the card as it came, for the
+  // person at the computer; every other card leaves it to them.
+  const whole = !unread && places.length + network.length > 0 && onlyHas(asked, 'network', asked.fileSystem ? 'fileSystem' : 'filesystem') &&
+    (reach ? onlyHas(reach, 'enabled') : asked.network === null || asked.network === undefined)
 
   const raw = new Map<string, unknown>([
     ['opt-grant-turn', { grant: true, scope: 'turn', permissions: params.permissions }],
@@ -341,10 +360,14 @@ export const mapPermissionApproval = (
       ...base(params, requestId),
       type: 'permission',
       summary: params.reason ?? 'Codex is requesting additional permissions.',
-      filesystem,
+      // A folder of the project is meant from here.
+      ...(params.cwd ? { cwd: params.cwd } : {}),
+      filesystem: [...new Set(places.map(place => place.path))],
+      access: places,
       network,
+      ...(whole ? {} : { extraGrants: [{ label: 'Additional permissions', value: JSON.stringify(params.permissions ?? null) }] }),
       options: [
-        { id: 'opt-grant-turn', label: 'Grant for this turn', intent: 'approve' },
+        { id: 'opt-grant-turn', label: 'Grant for this turn', intent: 'approve', lasts: 'turn' },
         {
           id: 'opt-grant-session',
           label: 'Grant for this session',

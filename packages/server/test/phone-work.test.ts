@@ -1191,7 +1191,7 @@ test('a request names what it is about, or is answered on the desk', () => {
   assert.deepEqual(lines(`Read ${HOME}/a.mdx`, facts(['File path', `${HOME}/a.md`])), [['Read ~/a.mdx', 'File path: ~/a.md'], true])
   assert.deepEqual(lines(`Read ${HOME}/a b.md`, facts(['File path', `${HOME}/a`])), [['Read ~/a b.md', 'File path: ~/a'], true])
   assert.deepEqual(lines('Open the page to read', facts(['Access', 'read'])), [['Open the page to read', 'Access: read'], true])
-  assert.deepEqual(lines('Needs more room', { filesystem: ['/opt/tools', `${HOME}/notes`], network: ['Network access', 'example.com'] }), [['Needs more room', 'Filesystem: /opt/tools', 'Filesystem: ~/notes', 'Network access', 'Network: example.com'], true])
+  assert.deepEqual(lines('Needs more room', { filesystem: ['/opt/tools', `${HOME}/notes`], access: [{ path: '/opt/tools', may: 'read' }, { path: `${HOME}/notes`, may: 'write' }], network: ['Network access', 'example.com'] }), [['Needs more room', 'Read: /opt/tools', 'Write: ~/notes', 'Network access', 'Network: example.com'], true])
   assert.deepEqual(lines('Allow access to example.com:443?', { network: ['example.com:443'] }), [['Allow access to example.com:443?'], true])
   assert.deepEqual(lines('Allow the page?', facts(['Page', 'https://example.com/a', 'https://example.com/a?b=1'])), [['Allow the page?', 'Page: https://example.com/a', '(cut short: review it on the desk)'], false])
   assert.equal(ask('Needs more room', { filesystem: Array.from({ length: 40 }, (_, at) => `/opt/tools/${at}`) }).readable, false)

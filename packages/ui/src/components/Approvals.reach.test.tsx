@@ -249,6 +249,15 @@ describe('an approval that reaches past the project', () => {
     expect(listed('Network')).toEqual(['example.com:8443', 'Network access'])
   })
 
+  it('says what may be done with each place a wider grant names', async () => {
+    await mount(ask({
+      type: 'permission', summary: 'Wider access', filesystem: ['/opt/x', `${TREE}/out`, 'the project'],
+      access: [{ path: '/opt/x', may: 'read' }, { path: '/opt/x', may: 'write' }, { path: `${TREE}/out`, may: 'none' }, { path: 'the project', may: 'read' }],
+    } as never))
+    expect(listed('Filesystem')).toEqual([`${TREE}/out (no access)`, 'the project (read)'])
+    expect(listed('Outside the project')).toEqual(['/opt/x (read and write)'])
+  })
+
   it('names both ends of a move, and a folder a change also opens', async () => {
     const text = await mount(ask({ type: 'fileChange', grantRoot: '/opt/shared', changes: [
       { path: 'src/foo.ts', kind: { type: 'update', movePath: 'other.ts' }, diff: '@@ -1 +1 @@\n-a\n+b\n' }, { path: 'src/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b\n' },

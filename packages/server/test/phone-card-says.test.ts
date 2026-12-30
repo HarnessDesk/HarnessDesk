@@ -104,6 +104,21 @@ test('ordinary names of files are shown whole', () => {
   }
 })
 
+test('a request for more permission says each place, read or write, and how long it holds', () => {
+  const turn: ApprovalOption = { ...allow, lasts: 'turn' }
+  const wider = (over: object) => card({ type: 'permission', summary: 'The tests write outside the project.', options: [turn, deny], ...over })
+  const access = [{ path: `${HOME}/notes`, may: 'read' }, { path: `${HOME}/notes`, may: 'write' }, { path: '/opt/tools', may: 'read' }, { path: `${CWD}/out`, may: 'write' }, { path: '/etc', may: 'none' }]
+  const filesystem = [`${HOME}/notes`, '/opt/tools', `${CWD}/out`, '/etc']
+  const one = wider({ filesystem, access, network: ['Network access'] })
+  assert.deepEqual(said(one), ['The tests write outside the project.', 'Read and write: ~/notes', 'Read: /opt/tools', 'Write: ./out', 'No access: /etc', 'Network access', 'Until this turn ends'])
+  onCard(one, 'all of it is on the card')
+  assert.equal(one.turn.highRisk, true)
+  // A place with no word of what may be done there, and a part the desk could not read.
+  atDesk(wider({ filesystem: ['/opt/tools'] }), 'neither read nor write')
+  atDesk(wider({ filesystem, access: access.slice(0, 3) }), 'one of several says neither')
+  atDesk(wider({ filesystem: ['/opt/tools'], access: [{ path: '/opt/tools', may: 'read' }], extraGrants: [{ label: 'Additional permissions', value: '{}' }] }), 'a part that was not read')
+})
+
 test('a file change that also opens a folder for writing says so', () => {
   const one = card({ type: 'fileChange', changes: [edit('src/a.ts')], grantRoot: `${HOME}/other` })
   assert.deepEqual(said(one), ['edit src/a.ts', 'and write anywhere in ~/other for this session'])

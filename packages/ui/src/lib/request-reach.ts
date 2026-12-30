@@ -3,7 +3,7 @@
  * laid beside what the agent sent so nothing is said twice. The reading itself is `approvalReach` in the protocol;
  * this says what the desk knows the project to be. Marks only: nothing here answers a request.
  */
-import { approvalReach, hostOf, outsideProject, sessionKey, type AgentItem, type Approval, type FileChange, type ReachGround, type SessionKey } from '@harnessdesk/protocol'
+import { approvalReach, hostOf, outsideProject, placeUseSaid, sessionKey, type AgentItem, type Approval, type FileChange, type ReachGround, type SessionKey } from '@harnessdesk/protocol'
 
 import type { AppSnapshot } from '../state/snapshot'
 import { escapeControls } from './escape-controls'
@@ -119,9 +119,14 @@ const read = (approval: Approval, ground: ReachGround, item: AgentItem | null): 
   const sentHosts = (approval.type === 'permission' ? approval.network ?? [] : []).map(sentHost)
   const far = new Set(sentPaths.filter(path => outsideProject(path, ground)))
   const sent = new Set(sentPaths.map(path => path.replace(/[\\/]+$/, '')))
+  // Read or write stands beside the place, in the words a phone's card has.
+  const withUse = (path: string, shown: string): string => {
+    const use = approval.type === 'permission' ? placeUseSaid(approval, path) : ''
+    return clean(use ? `${shown} (${use})` : shown)
+  }
   return {
-    filesystem: sentPaths.filter(path => !far.has(path)).map(clean),
-    outside: [...new Set([...far, ...found.paths.filter(path => !sent.has(path))].map(path => clean(shortPath(path, ground.home ?? ''))))],
+    filesystem: sentPaths.filter(path => !far.has(path)).map(path => withUse(path, path)),
+    outside: [...new Set([...far, ...found.paths.filter(path => !sent.has(path))].map(path => withUse(path, shortPath(path, ground.home ?? ''))))],
     network: [...sentHosts, ...found.hosts.filter(host => !sentHosts.some(entry => sameHost(entry, host)))].map(clean),
     runsOutside: found.runsOutside !== null,
   }

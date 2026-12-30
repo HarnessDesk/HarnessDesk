@@ -231,23 +231,11 @@ export class ApprovalRouter {
             }
           | undefined
         if (!raw?.grant) return { permissions: {}, scope: 'turn' }
-        const requested = entry.approval.type === 'permission' ? entry.approval : null
+        // What was asked, as it was asked: the card named it, and nothing is added to it.
+        const places = raw.permissions?.fileSystem ?? (raw.permissions as { filesystem?: CodexProtocol.v2.AdditionalFileSystemPermissions } | undefined)?.filesystem
         const permissions: CodexProtocol.v2.GrantedPermissionProfile = {
-          ...(raw.permissions?.fileSystem
-            ? { fileSystem: raw.permissions.fileSystem }
-            : (requested?.filesystem?.length ?? 0) > 0
-              ? {
-                  fileSystem: {
-                    read: [...(requested?.filesystem ?? [])],
-                    write: [...(requested?.filesystem ?? [])],
-                  },
-                }
-              : {}),
-          ...(raw.permissions?.network
-            ? { network: raw.permissions.network }
-            : (requested?.network?.length ?? 0) > 0
-              ? { network: { enabled: true } }
-              : {}),
+          ...(places ? { fileSystem: places } : {}),
+          ...(raw.permissions?.network ? { network: raw.permissions.network } : {}),
         }
         return {
           permissions,
