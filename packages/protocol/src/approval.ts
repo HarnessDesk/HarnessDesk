@@ -21,8 +21,8 @@ export interface ApprovalBase {
   readonly reason?: string | null
   /** Additional authority requested by this approval, normalized as complete display facts. */
   readonly extraGrants?: readonly { readonly label: string; readonly value: string }[]
-  /** The agent left out what the request would do, such as its command. It is decided where the person can look, never from a device. */
-  readonly unsaid?: true
+  /** The agent left out what the request would do, such as its command. It is decided where the person can look, never from a device. `command` where a permission is to run one and does not carry it. */
+  readonly unsaid?: true | 'command'
 }
 
 /** What a request for more room may do with a place it names: `none` takes away what a wider one gives. */
@@ -131,10 +131,14 @@ export const placeUseSaid = (approval: Pick<PermissionApproval, 'access'>, path:
     .map(use => use === 'none' ? 'no access' : use).join(' and ')
 
 /**
- * Whether a change says nothing of what it does: an edit with no line and no new name. A new empty file, a deletion and
- * a plain move are whole without a line.
+ * Whether a change says nothing of what it does: an edit with no line that comes or goes, and no new name. A new empty
+ * file, a deletion and a plain move are whole without a line. One that says it changes something else, as a file that is
+ * no text or one whose mode changes does, has said it.
  */
-export const changeUnsaid = ({ kind, diff }: FileChange): boolean => kind.type === 'update' && diff === '' && !kind.movePath
+export const changeUnsaid = ({ kind, diff }: FileChange): boolean => {
+  const at = diff.search(/^@@ /m)
+  return kind.type === 'update' && (at < 0 ? !kind.movePath && diff.trim() === '' : !/^[+-]/m.test(diff.slice(at)))
+}
 
 /** A plugin's step waiting for the person: whose it is, whether it can be undone, and when the wait ends. */
 export interface ApprovalStep {

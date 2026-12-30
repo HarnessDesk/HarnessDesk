@@ -1200,6 +1200,9 @@ const hasOpaqueCommandRun = (text: string): boolean => {
   return false
 }
 
+/** What can stand before a path that begins here. After a name, a variable or a string that closes, it is the rest of a longer one: `/srv/app`, `${ROOT}/app`, `"$ROOT"/app`. */
+export const BEFORE_PATH = String.raw`(?:(?<=file://)|(?<![\w.~/\\)\]}*-]|[^\s=:,;|&(<>{[]["'\`]))`
+
 /**
  * A command to approve on a phone. Unlike the lines of a work fold it is shown with its arguments, because a person
  * cannot decide on a program's name alone. The project's folder and the home folder become `.` and `~`. Addresses
@@ -1211,16 +1214,17 @@ export const commandForApproval = (command: string, cwd: string | null | undefin
   if (script === null || hasSecret(command) || hasSecret(script) || withoutKnownKeys(script) !== script ||
       withoutSecretValues(script) !== script || withoutUrlCredentials(script) !== script) return { text: '', whole: false }
   let text = script
-  const swap = (folder: string | null | undefined, to: string, flags: string): void => {
+  const swap = (folder: string | null | undefined, to: string, flags: string, before = ''): void => {
     if (!folder || folder === '/' || folder.length < 2) return
     const trimmed = folder.replace(/[\\/]+$/, '')
     // The shell can escape a space in a folder name; Windows also accepts the forward slash.
     const path = trimmed.split(/[\\/]/)
       .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll(' ', String.raw`\\? `))
       .join(String.raw`[/\\]`)
-    text = text.replace(new RegExp(`${path}(?=$|[/\\\\\\s"'\`;|&()<>])`, flags), to)
+    text = text.replace(new RegExp(`${before}${path}(?=$|[/\\\\\\s"'\`;|&()<>])`, flags), to)
   }
-  swap(cwd, '.', 'g')
+  // A folder said from another one is a part of other paths too.
+  if (cwd && win32.isAbsolute(cwd)) swap(cwd, '.', 'g', BEFORE_PATH)
   swap(home, '~', 'gi')
   const homeName = home && win32.basename(home)
   if (homeName && /^[\w.-]+$/.test(homeName)) swap(`~${homeName}`, '~', 'gi')

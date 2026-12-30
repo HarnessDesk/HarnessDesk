@@ -222,6 +222,10 @@ export interface PermissionInput {
 }
 const ASKED_KEPT = 8
 
+/** The kind a card reads: this request's, else the call's tool notice, else an earlier request's. */
+export const permissionKind = (update: AcpToolCallUpdate, previous: ToolItemState | undefined, earlier: PermissionInput | undefined): string | undefined =>
+  !update.kind || update.kind === 'other' ? (previous?.call.id === update.toolCallId ? previous.kind : undefined) ?? earlier?.kind : update.kind
+
 /**
  * The request's own word on its call, over what an earlier request said. A
  * request that names another kind starts again; one that names none, or
@@ -233,11 +237,9 @@ export const rememberPermissionInput = (
   update: AcpToolCallUpdate,
   previous?: ToolItemState,
 ): PermissionInput => {
-  // The kind the card reads (`permissionCommand`): this request's, else the
-  // call's tool notice, else an earlier request's. A request that leaves its
-  // kind to the notice is remembered as that kind, so a bare repeat keeps it.
-  const pending = previous?.call.id === update.toolCallId ? previous : undefined
-  const kind = !update.kind || update.kind === 'other' ? pending?.kind ?? earlier?.kind : update.kind
+  // A request that leaves its kind to the notice is remembered as that kind,
+  // so a bare repeat keeps it.
+  const kind = permissionKind(update, previous, earlier)
   const same = kind === earlier?.kind
   // Merged as the card merges it, so a later repeat agrees with this one.
   const sent = objectOf(update.rawInput)
@@ -266,15 +268,18 @@ export const foldToolNotice = (earlier: PermissionInput, update: AcpToolCallUpda
 
 /** The line a request asks to run and the input it came from. */
 export interface PermissionCommand {
+  /** As the agent sent it, or empty where it did not. */
   readonly line: string
   readonly input: Record<string, unknown>
+  /** Something in the request hints that the run escalates, so it is more than a command to run. */
+  readonly wider: boolean
 }
 
 /**
- * The shell command a permission request asks to run, when that is all it
- * asks: the agent called it one (`kind: "execute"`), on the request, on the
- * pending call it repeats by ID, or on an earlier request for the same call;
- * its input carries the command itself; and nothing in its title or input,
+ * The shell command a permission request asks to run: the agent called it one
+ * (`kind: "execute"`), on the request, on the pending call it repeats by ID,
+ * or on an earlier request for the same call. It is all the request asks when
+ * its input carries the command itself, and nothing in its title or input,
  * or in an earlier request's for the same call, hints that the run escalates (a sandbox setting, an escalation flag, a
  * reason that asks for wider access). Anything that might be an escalation
  * keeps the grant title, which never understates one. It names the card and
@@ -286,41 +291,39 @@ export const permissionCommand = (
   earlier?: PermissionInput,
 ): PermissionCommand | null => {
   const pending = previous?.call.id === update.toolCallId ? previous : undefined
-  const kind = !update.kind || update.kind === 'other' ? pending?.kind ?? earlier?.kind : update.kind
-  if (kind !== 'execute') return null
-  if (earlier?.kind === kind && earlier.escalates) return null
+  if (permissionKind(update, previous, earlier) !== 'execute') return null
   // Oldest first: the tool notices' input, then what earlier requests said
   // (kept current by `foldToolNotice`), then this request's own.
   const input = {
     ...objectOf(pending?.call.args),
-    ...(earlier?.kind === kind ? earlier.rawInput : undefined),
+    ...(earlier?.kind === 'execute' ? earlier.rawInput : undefined),
     ...objectOf(update.rawInput),
   }
   const command = input.command ?? input.cmd
   const line = typeof command === 'string' ? command
     : Array.isArray(command) ? command.filter((part): part is string => typeof part === 'string').join(' ') : ''
-  if (line.trim() === '') return null
-  const said = [update.title, pending?.title, JSON.stringify(input)]
-  if (said.some(text => typeof text === 'string' && ESCALATION.test(text))) return null
-  return { line, input }
+  const wider = earlier?.kind === 'execute' && earlier.escalates === true ||
+    [update.title, pending?.title, JSON.stringify(input)].some(text => typeof text === 'string' && ESCALATION.test(text))
+  return { line: line.trim() === '' ? '' : line, input, wider }
 }
 
 /**
  * Where a command runs. OpenCode's shell tool names its folder `workdir` and
  * runs there, whatever `cwd` says; other agents send `cwd`, or nothing, and
- * run in the session's folder. A `workdir` this desk cannot place is left
- * unsaid rather than shown as the session's folder: one under the agent's
- * own `~`, another platform's absolute path, a relative path with no folder
- * to resolve it against, or a `cwd` beside it that names somewhere else.
+ * run in the session's folder. One said from the session's folder is resolved
+ * here, once. One this desk cannot place is left unsaid rather than shown as
+ * the session's folder: one under the agent's own `~`, another platform's
+ * absolute path, a relative path with no folder to resolve it against, or a
+ * `cwd` beside a `workdir` that names somewhere else.
  */
 export const commandFolder = (input: Record<string, unknown>, sessionCwd: string): string | undefined => {
-  if (!Object.hasOwn(input, 'workdir')) return typeof input.cwd === 'string' ? input.cwd : sessionCwd
   const placed = (value: unknown): string | undefined => {
     if (typeof value !== 'string' || value.trim() === '' || /^~(?:$|[\\/])/.test(value)) return undefined
     if (/^[A-Za-z]:[\\/]|^\\\\/.test(value) && !isAbsolute(value)) return undefined
     if (!isAbsolute(value) && !isAbsolute(sessionCwd)) return undefined
     return resolve(sessionCwd, value)
   }
+  if (!Object.hasOwn(input, 'workdir')) return typeof input.cwd !== 'string' || input.cwd === '' ? sessionCwd : isAbsolute(input.cwd) ? input.cwd : placed(input.cwd)
   const workdir = placed(input.workdir)
   if (workdir === undefined || Object.hasOwn(input, 'cwd') && placed(input.cwd) !== workdir) return undefined
   return workdir

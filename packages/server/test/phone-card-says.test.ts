@@ -44,6 +44,10 @@ test('a request that leaves out its command, its files or its lines is decided a
   for (const [name, one] of [
     ['an edit with no lines', edit('src/a.ts', { diff: '' })],
     ['a file that is no text', edit('logo.png', { diff: 'Binary files a/logo.png and b/logo.png differ\n' })],
+    ['a heading and nothing under it', edit('src/a.ts', { diff: '@@ -1 +1 @@\n' })],
+    ['only lines that stay', edit('src/a.ts', { diff: '--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n const n = 1\n run()\n' })],
+    ['a blank line for a change', edit('src/a.ts', { diff: '\n' })],
+    ['a move whose lines are left out', edit('src/a.ts', { kind: { type: 'update', movePath: 'src/b.ts' }, diff: '@@ -1 +1 @@\n' })],
     ['lines with no place in the file', edit('src/a.ts', { diff: '-const n = 1\n+const n = 2\n' })],
     ['more lines than its heading says', edit('src/a.ts', { diff: `${LINES}+run()\n` })],
   ] as const) {
@@ -60,6 +64,9 @@ test('lines this computer has and a card cannot show are not said to be missing'
     ['the same, asked as a permission', asked(edit('src/a.ts', { diff: '-a\n+b\n' })), HERE],
     ['a file that is no text', write(edit('a.png', { diff: 'Binary files a/a.png and b/a.png differ' })), HERE],
     ['no lines at all', asked(edit('src/a.ts', { diff: '' })), SENT],
+    ['a heading and nothing under it', write(edit('src/a.ts', { diff: '@@ -1 +1 @@' })), SENT],
+    ['only lines that stay', write(edit('src/a.ts', { diff: '@@ -1 +1 @@\n x\n' })), SENT],
+    ['a change of mode', write(edit('run.sh', { diff: 'old mode 100644\nnew mode 100755\n' })), HERE],
     ['one of each', asked(edit('src/a.ts', { diff: '-a\n+b\n' }), edit('src/b.ts', { diff: '' })), SENT],
   ] as const) {
     atDesk(one, name)
@@ -68,6 +75,9 @@ test('lines this computer has and a card cannot show are not said to be missing'
   const bare = card({ type: 'permission', summary: 'Edit a file', cwd: CWD, unsaid: true, options: [allow, deny] })
   atDesk(bare, 'an edit of no file')
   assert.deepEqual(said(bare), ['Edit a file', 'The agent did not say which files. Review it on the desk.'])
+  const deploy = card({ type: 'permission', summary: 'Run the deploy script', cwd: CWD, unsaid: 'command', options: [allow, deny] })
+  atDesk(deploy, 'a command that is only described')
+  assert.deepEqual(said(deploy), ['Run the deploy script', 'The agent did not say which command. Review it on the desk.'])
 })
 
 test('a change that says all it does without lines may be allowed as before', () => {
@@ -150,6 +160,17 @@ test('a command in another folder names that folder, and is read from the sessio
   assert.deepEqual(said(run(`cat ${CWD}/a.ts`, `${CWD}/packages/web`)), ['cat ~/acme-api/a.ts', 'Folder: ./packages/web'])
 })
 
+test('a command’s paths are shortened only where they are in its folder', () => {
+  // `subdir` in a path is no folder it runs in: `mv ./a.ts b.ts` would be another file.
+  assert.deepEqual(said(run('mv subdir/a.ts b.ts', 'subdir')), ['mv subdir/a.ts b.ts', 'Folder: ./subdir'])
+  assert.deepEqual(said(run('mv ../a.ts b.ts', '..')), ['mv ../a.ts b.ts', 'Folder: ~'])
+  for (const [command, shown] of [
+    ['mv /app/a.ts b.ts', 'mv ./a.ts b.ts'], ['mv "/app/a.ts" --to=/app/b.ts', 'mv "./a.ts" --to=./b.ts'],
+    ['mv /srv/app/a.ts b.ts', 'mv /srv/app/a.ts b.ts'], ['mv src/app/a.ts b.ts', 'mv src/app/a.ts b.ts'], ['rm -rf ~/app/a', 'rm -rf ~/app/a'],
+    ['rm -rf $ROOT/app/a', 'rm -rf $ROOT/app/a'], ['rm -rf ${ROOT}/app/a', 'rm -rf ${ROOT}/app/a'], ['rm -rf "$ROOT"/app/a', 'rm -rf "$ROOT"/app/a'], ['rm -rf */app/a', 'rm -rf */app/a'],
+  ] as const) assert.equal(said(card({ type: 'command', command, actions: [], cwd: '/app' }, '/app'))[0], shown)
+})
+
 test('a command that does not say where it runs, or in a folder that cannot be shown, is decided at the computer', () => {
   atDesk(run('pnpm test', ''), 'no folder')
   atDesk(run('pnpm test', '/srv/9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928'), 'a folder that may be a secret')
@@ -169,6 +190,19 @@ test('a request for more permission says each place, read or write, and how long
   atDesk(wider({ filesystem: ['/opt/tools'] }), 'neither read nor write')
   atDesk(wider({ filesystem, access: access.slice(0, 3) }), 'one of several says neither')
   atDesk(wider({ filesystem: ['/opt/tools'], access: [{ path: '/opt/tools', may: 'read' }], extraGrants: [{ label: 'Additional permissions', value: '{}' }] }), 'a part that was not read')
+})
+
+test('a sentence that ends in the same place does not take away what may be done there', () => {
+  const wider = (may: readonly string[], over: object = {}) => card({ type: 'permission', summary: 'Access /opt/tools', filesystem: ['/opt/tools'], access: may.map(one => ({ path: '/opt/tools', may: one })), options: [allow, deny], ...over })
+  assert.deepEqual(said(wider(['read'])), ['Access /opt/tools', 'Read: /opt/tools'])
+  assert.deepEqual(said(wider(['write'])), ['Access /opt/tools', 'Write: /opt/tools'])
+  assert.deepEqual(said(wider(['read', 'write'])), ['Access /opt/tools', 'Read and write: /opt/tools'])
+  const facts = (label: string, summary = 'Access /opt/tools', value = '/opt/tools') => said(card({ type: 'permission', summary, facts: [{ label, value }], options: [allow, deny] }))
+  // A fact that says what is done with it stays. One that is only the place, or its address, is not said twice.
+  assert.deepEqual(facts('Delete'), ['Access /opt/tools', 'Delete: /opt/tools'])
+  assert.deepEqual(said(card({ type: 'permission', summary: 'Access /opt/tools', cwd: '/opt/tools', options: [allow, deny] })), ['Access /opt/tools', 'Folder: /opt/tools'])
+  for (const label of ['File', 'File 1', 'Path', 'File path']) assert.deepEqual(facts(label), ['Access /opt/tools'], label)
+  assert.deepEqual(facts('Address', 'Fetch https://example.com/a', 'https://example.com/a'), ['Fetch https://example.com/a'])
 })
 
 test('a file change that also opens a folder for writing says so', () => {

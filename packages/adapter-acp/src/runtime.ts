@@ -172,7 +172,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { commandFolder, foldToolNotice, COMMAND_SHOWN_CHARS, EDIT_KIND, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
+import { commandFolder, foldToolNotice, COMMAND_SHOWN_CHARS, EDIT_KIND, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionKind, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -8703,16 +8703,23 @@ class AcpSession implements AgentSession {
     // card is titled as such, and shows the line as the agent sent it. It
     // carries no facts, so a Lead still reads it as a whole request, and
     // policy still reads the summary.
-    const command = !networkAccess && !flowBoardTool && !skillShell && !files.length ? permissionCommand(request.toolCall, pendingTool, earlier) : null
+    const bare = !networkAccess && !flowBoardTool && !skillShell && !files.length
+    const runs = bare ? permissionCommand(request.toolCall, pendingTool, earlier) : null, command = runs?.line && !runs.wider ? runs : null
     const rawCwd = (request.toolCall.rawInput as { cwd?: unknown } | undefined)?.cwd
     const cwd = command ? commandFolder(command.input, this.#cwd) : typeof rawCwd === 'string' ? rawCwd : this.#cwd
     // Leaving plan mode with the plan the agent wrote is a review of that
     // plan, not a grant of access (#2383): the card is titled as such.
-    const plan = !networkAccess && !command && !flowBoardTool && !skillShell && !files.length && permissionSwitchesMode(request.toolCall, pendingTool)
-    const inputFacts = !networkAccess && !command && !plan && !flowBoardTool && !skillShell && !files.length
+    const plan = bare && !command && permissionSwitchesMode(request.toolCall, pendingTool)
+    const inputFacts = bare && !command && !plan
       ? permissionInputFacts(request.toolCall.title ?? undefined, request.toolCall.rawInput ?? earlier?.rawInput)
       : []
-    const asksKind = request.toolCall.kind, edits = EDIT_KIND.test((asksKind && asksKind !== 'other' ? asksKind : pendingTool?.kind) ?? '')
+    // A run that asks for more keeps its sentence. The command is named under it where the sentence does not say it.
+    const title = request.toolCall.title?.trim() ?? ''
+    const beside = runs?.wider && !inputFacts.length
+      ? permissionBeside(request.toolCall, pendingTool, earlier, [], this.#cwd).filter(({ label, value }) => label === 'Command' && title !== value && !title.includes(`\`${value}\``))
+      : inputFacts
+    // A command it does not carry, or an edit, a deletion or a move of no file it names: there is nothing on the card to say yes to.
+    const unsaid = runs ? !runs.line && 'command' : bare && EDIT_KIND.test(permissionKind(request.toolCall, pendingTool, earlier) ?? '')
     const turn = this.#currentTurn
     const toolCallId = request.toolCall.toolCallId
     // Keep the command and its eventual output when the site shares its id.
@@ -8734,9 +8741,8 @@ class AcpSession implements AgentSession {
       // reaches the model: which skill, and the exact command it would run.
       ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
       ...(files.length ? { facts: [...files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })), ...permissionBeside(request.toolCall, pendingTool, earlier, files, this.#cwd)], changes: permissionChanges(request.toolCall, pendingTool, this.#cwd, files) } : {}),
-      ...(inputFacts.length ? { facts: inputFacts } : {}),
-      // An edit, a deletion or a move of no file it names: there is nothing on the card to say yes to.
-      ...(edits && !files.length && !inputFacts.length && !command && !networkAccess && !flowBoardTool && !skillShell ? { unsaid: true as const } : {}),
+      ...(beside.length ? { facts: beside } : {}),
+      ...(unsaid ? { unsaid } : {}),
       ...(command ? { asks: 'command' as const, ...(command.line.length <= COMMAND_SHOWN_CHARS ? { command: command.line } : {}) } : plan ? { asks: 'plan' as const } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
       // request's own tool call, and reading only the title threw it away:

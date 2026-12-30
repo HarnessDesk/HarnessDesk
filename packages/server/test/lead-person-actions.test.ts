@@ -92,10 +92,19 @@ test('a worker’s request that leaves out what it does offers only No, and a mo
     assert.ok(action?.kind === 'worker-approval')
     return action
   }
-  for (const details of [{ type: 'command', command: '(unknown command)', unsaid: true, cwd: '/workspace/demo', actions: [] }, { type: 'fileChange', changes: [] }, { type: 'fileChange', changes: [change({ diff: '' })] }]) {
+  const run = { asks: 'command', summary: 'Tidy the folder', command: 'rm -rf build', cwd: '/workspace/demo' }
+  for (const details of [{ type: 'command', command: '(unknown command)', unsaid: true, cwd: '/workspace/demo', actions: [] }, { type: 'fileChange', changes: [] }, { type: 'fileChange', changes: [change({ diff: '' })] }, { type: 'fileChange', changes: [change({ diff: '@@ -1 +1 @@\n' })] },
+    { type: 'command', command: 'pnpm test', actions: [] }, { ...run, command: undefined }, { ...run, cwd: undefined }, { ...run, command: `echo ${'x'.repeat(8001)}` }, { ...run, command: 'echo synthetic-secret' }]) {
     const action = await read(details)
     assert.deepEqual(action.choices, ['no'])
     assert.match(action.request, /full request is on the desk/)
+  }
+  // A command asked as a permission is a command: its line and its folder are under its sentence.
+  const tidy = await read(run)
+  assert.deepEqual([tidy.request, tidy.details, tidy.choices], ['Tidy the folder', 'Command: rm -rf build\nWorking folder: /workspace/demo', ['yes-once', 'no']])
+  for (const [kind, diff, request] of [['delete', '', 'delete demo.ts'], ['delete', 'old\n', 'delete demo.ts'], ['add', 'new\n', 'create demo.ts'], ['add', '', 'create demo.ts'], ['update', '@@ -1 +1 @@\n-a\n+b', 'change demo.ts']] as const) {
+    const one = await read({ type: 'fileChange', changes: [change({ kind: { type: kind }, diff })] })
+    assert.deepEqual([one.request, one.details, one.choices], [request, diff || undefined, ['yes-once', 'no']], request)
   }
   const moved = await read({ type: 'fileChange', changes: [change({ kind: { type: 'update', movePath: 'other.ts' } })] })
   assert.deepEqual([moved.request, moved.choices], ['change demo.ts and move it to other.ts', ['yes-once', 'no']])
