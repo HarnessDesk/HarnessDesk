@@ -176,7 +176,7 @@ const COUNTED = /^(?:max|min|per|num|n|count|total|first|last|next|prev|previous
  * (`max_token`, `costPerToken`) says how many. Any other secret's name in it (`tokenPassword`) decides.
  */
 const numberIsSecret = (name: string): boolean => {
-  const words = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean), at = words.lastIndexOf('token')
+  const words = name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean), at = words.lastIndexOf('token')
   if (at < 0) return !/token/i.test(name)
   return phoneSecretName(words.filter(word => word !== 'token').join('_')) || (words.slice(at + 1).every(word => word === 'value') && !words.slice(0, at).some(word => COUNTED.test(word)))
 }

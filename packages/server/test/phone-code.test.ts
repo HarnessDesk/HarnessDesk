@@ -350,6 +350,8 @@ test('a link that lets somebody in is hidden in a file as it is in an answer', (
     [`go('https://acme.dev/#/invite/orbit')`, `go('https://acme.dev/#/invite/${MARK}')`], [`go('https://acme.dev/app#invite/orbit/now')`, `go('https://acme.dev/app#invite/${MARK}')`], [`go('https://acme.dev/join#4kq9zt7w2m')`, `go('https://acme.dev/join#${MARK}')`], [`go('https://acme.dev/#/invite/4kq9zt7w2m=')`, `go('https://acme.dev/#/invite/${MARK}')`],
     [`go('https://acme.dev/app#invite=orbit&page=2')`, `go('https://acme.dev/app#invite=${MARK}&page=2')`], [`go('https://acme.dev/app#/reset?token=orbit')`, `go('https://acme.dev/app#/reset?token=${MARK}')`], [`go('https://acme.dev/t#invite-happy-tiger')`, `go('https://acme.dev/t#${MARK}')`],
     [`go('https://acme.dev/app?invite=orbit#/join/kitten')`, `go('https://acme.dev/app?invite=${MARK}#/join/${MARK}')`],
+    // Only right after the `#` is it a line of a file.
+    [`go('https://acme.dev/invite/L123456')`, `go('https://acme.dev/invite/${MARK}')`], [`go('https://acme.dev/#/invite/L123456')`, `go('https://acme.dev/#/invite/${MARK}')`], [`go('https://acme.dev/start?invite=L123456')`, `go('https://acme.dev/start?invite=${MARK}')`], [`go('https://acme.dev/start#invite=L123456')`, `go('https://acme.dev/start#invite=${MARK}')`],
   ] as const) {
     assert.deepEqual(codeLines('a.ts', cwd)([line]), [{ text: wanted, hidden: true, cut: false }], line)
     assert.equal(screened('a.ts', line).may, false, line)
@@ -359,7 +361,7 @@ test('a link that lets somebody in is hidden in a file as it is in an answer', (
     `const link = 'https://acme.dev/login'`, `go('https://acme.dev/signup/start')`, `open(\`https://acme.dev/invite/\${code}\`)`, `get('https://acme.dev/invite/:code')`, `url: https://acme.dev/invite/{code}/accept`,
     `app.get('/invite/orbit', show)`, `see https://acme.dev/docs/reset-password.html`, `fetch('https://api.acme.dev/v1/sessions/current')`, `go('https://acme.dev/invite?share=true&page=2')`, `https://acme.dev/reset/password`,
     `https://acme.dev/oauth/token/`, `https://acme.dev/auth/login/callback`, `https://acme.dev/keys/42`,
-    `https://acme.dev/docs/invite#how-it-works`, `https://acme.dev/login#form`, `open(\`https://acme.dev/#/invite/\${code}\`)`, `https://acme.dev/#/invite/:code`, `https://git.acme.dev/shop/src/token.ts#L12-L20`, `https://acme.dev/#/login/callback`, `https://acme.dev/orders#/list?page=2`,
+    `https://acme.dev/docs/invite#how-it-works`, `https://acme.dev/login#form`, `open(\`https://acme.dev/#/invite/\${code}\`)`, `https://acme.dev/#/invite/:code`, `https://git.acme.dev/shop/src/token.ts#L12-L20`, `https://git.acme.dev/shop/src/token#L123456`, `https://acme.dev/#/login/callback`, `https://acme.dev/orders#/list?page=2`,
   ]) assert.deepEqual(codeLines('a.ts', cwd)([line]), [{ text: line, hidden: false, cut: false }], line)
 })
 
@@ -376,13 +378,14 @@ test('a value on the lines under its name is hidden to the end of its block', ()
 })
 
 test('a number under a token’s name is its value, and a count of tokens is not', () => {
-  for (const line of ['const token = 48151623;', 'let accessToken: number = 481516', 'login({ token: 481516, user })', 'session.token = saved ?? 481516', 'x_auth_token = 48_15_16', 'const tokenSecret = 48151623', 'const token_value = 48151623']) {
+  for (const line of ['const token = 48151623;', 'let accessToken: number = 481516', 'login({ token: 481516, user })', 'session.token = saved ?? 481516', 'x_auth_token = 48_15_16', 'const tokenSecret = 48151623', 'const token_value = 48151623',
+    'const APIToken=481516', 'const JWTToken = 48151623', 'CSRFToken: 481516']) {
     const [shown] = codeLines('a.ts', cwd)([line])
     assert.equal(shown!.text, line.replace(/[\d_]{6,}(?!\w)/, MARK), line)
     assert.equal(screened('a.ts', line).may, false, line)
     assert.doesNotMatch(screened('a.ts', line).read, /48/, line)
   }
-  for (const line of ['const maxTokens = 4096', 'const max_token = 128000', 'tokenCount = 481516', 'TOKEN_LIMIT: 200_000,', 'const costPerToken = 4096', 'const pricePerToken = 0.00015', 'const token = 0.1234', 'const EOS_TOKEN = 50256', 'tokenExpiresIn: 86400', 'const token = 0', 'const usage = { inputTokens: 1200, tokenBudget: 64000 }',
+  for (const line of ['const maxTokens = 4096', 'const max_token = 128000', 'tokenCount = 481516', 'TOKEN_LIMIT: 200_000,', 'const costPerToken = 4096', 'const pricePerToken = 0.00015', 'const token = 0.1234', 'const EOS_TOKEN = 50256', 'const EOSToken = 50256', 'const APITokens = 4096', 'const APITokenCount = 4096', 'tokenExpiresIn: 86400', 'const token = 0', 'const usage = { inputTokens: 1200, tokenBudget: 64000 }',
     'const token = await getToken(481516)', 'const token = cache.get(id, { ttl: 86400 })']) {
     assert.deepEqual(codeLines('a.ts', cwd)([line]), [{ text: line, hidden: false, cut: false }], line)
     assert.deepEqual(screened('a.ts', line), { may: true, read: line }, line)
