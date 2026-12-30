@@ -67,10 +67,11 @@ class ModelChat extends FakeSession {
     if (id === 'approvals' && this.by.refuses) throw new Error('Not now.')
     if (id === 'effort' && this.by.drifts) { this.values['model'] = this.by.drifts; this.by.drifts = null }
     if (id !== 'model') { this.values[id] = value; this.say(); return }
+    if (value === 'newest') value = 'other'
     if (value === 'astray') { this.values['model'] = 'other'; this.say(); return }
     if (value === 'grumpy') throw new Error('Wait until the agent has finished.')
     if (value === 'deaf' || this.by.stays) return
-    if (this.by.tardy) { setTimeout(() => { this.values['model'] = value; this.say() }, 20); return }
+    if (this.by.tardy) { setTimeout(() => { Object.assign(this.values, { model: value, effort: 'medium' }); this.say() }, 20); return }
     if (value === 'hung') await this.by.held
     this.values['model'] = value
     const levels = LEVELS[String(value)]
@@ -106,7 +107,7 @@ class ModelAgent extends FakeRuntime {
   plain = false
   /** It says yes to another model and stays on the one it has. */
   stays = false
-  /** It says yes to another model before it is on it. */
+  /** It says yes to another model before it is on it, and starts that one on its own effort. */
   tardy = false
   /** It says yes to another effort and stays on the one it has. */
   dull = false
@@ -116,6 +117,8 @@ class ModelAgent extends FakeRuntime {
   drops = false
   /** The next effort it takes puts it on this model, once. */
   drifts: string | null = null
+  /** It has a second name for one of its models, and leaves that name out of its list once it is on it. */
+  named = false
   /** What it brings a conversation back on after it started again. */
   back: Values = {}
   constructor(models: readonly ModelInfo[] = NAMES.map((id): ModelInfo => ({ id, displayName: title(id), supportsImages: false, ...(id === 'plain' ? { isDefault: true } : {}),
@@ -131,6 +134,7 @@ class ModelAgent extends FakeRuntime {
     return [
       { id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: model, choices: [
         ...this.models.map(one => ({ value: one.id, label: one.displayName, ...(one.description ? { description: one.description } : {}) })), ...this.extra.map(value => ({ value, label: title(value) })),
+        ...(this.named && model !== 'other' ? [{ value: 'newest', label: 'Newest', aliasOf: 'other' }] : []),
         { value: 'off', label: 'Off', disabled: 'Not on this plan.' }, ...(this.plain ? [] : [{ value: 'risky', label: 'Risky', risk: 'high' as const }])] },
       ...(levels ? [{ id: 'effort', type: 'select' as const, category: 'thought_level' as const, label: 'Reasoning', currentValue: String(values['effort'] ?? 'medium'),
         choices: levels.map(value => ({ value, label: title(value) })) }] : []),
@@ -423,6 +427,13 @@ test('an agent that leaves the new model as its effort is set is not a yes, and 
     await send('Go on')
     assert.equal(chat.sentOn.at(-1), 'plain some')
   }
+})
+
+test('another name of a model is a yes where the agent is on that model, also when it leaves the name out of its list from then on', async t => {
+  const { agent, chat, pick, stands } = await desk(t)
+  agent.named = true
+  assert.deepEqual(await pick({ model: 'newest', effort: 'low' }), {})
+  assert.deepEqual([stands(), ...chat.asked], ['other low some', 'model=newest', 'effort=low'])
 })
 
 test('while the agent works its model can change and the turn goes on; its effort waits', async t => {
@@ -719,11 +730,15 @@ test('while the desk stays open, a chat whose model never had a permission goes 
 
 /** A chat of the desk's own on a model that asks less a while after it is set, where the person put asking back, started again. */
 const lateChat = async (t: TestContext, model: 'late' | 'latestuck') => {
+  const first = await askedLate(t, model)
+  return { first, ...await restarted(t, first, {}) }
+}
+const askedLate = async (t: TestContext, model: 'late' | 'latestuck') => {
   const first = await ownChat(t, model)
   await until(() => first.chat.values['approvals'] === 'never')
   first.chat.values['approvals'] = 'some'
   await first.send('Go on')
-  return { first, ...await restarted(t, first, {}) }
+  return first
 }
 
 test('a model of the desk’s own that asks less a while after it is set again is put back to asking before the first message', async t => {
@@ -839,6 +854,70 @@ test('while the desk stays open, a model the agent does not take back is said to
   await send()
   assert.deepEqual(agent.chats[1]!.sentOn, ['plain some'])
 })
+
+test('a chat that was on another name of a model goes on without a question where its agent is on that model', async t => {
+  // At once, or only after the open is over.
+  for (const tardy of [false, true]) {
+    const first = await desk(t)
+    first.agent.named = true
+    first.chat.values['model'] = 'newest'
+    await first.send('Go on')
+    const second = await restarted(t, first, {}, { named: true, tardy })
+    await until(() => second.stands() === 'other some')
+    assert.deepEqual([kept(first.root)['model'], ...second.chat.asked], ['newest', 'model=newest'])
+    await second.send()
+    assert.deepEqual(second.chat.sentOn, ['other some'])
+  }
+})
+
+for (const eager of ['takes', true] as const) test(`a permission that comes with the model of the chat is held to what was put back too, whatever its effort does then${eager === true ? ', and where it will not go back it is said' : ''}`, async t => {
+  const first = await ownChat(t, 'plain')
+  first.agent.first = true
+  await first.choose('effort', 'xhigh')
+  await first.send('Go on')
+  // The model it comes back on has no permission.
+  const second = await restarted(t, first, { model: 'bare' }, { eager, first: true })
+  if (eager === true) await assert.rejects(second.send(), /^Error: This conversation was on Agent decides and is on Never ask now\. Choose another, or send again to go on as it is\.$/)
+  else await second.send()
+  assert.deepEqual(second.chat.sentOn, eager === true ? [] : ['plain some'])
+})
+
+test('a permission that comes with the model of the chat is put back too when the model turns asking off a while later', async t => {
+  const first = await askedLate(t, 'late')
+  const second = await restarted(t, first, { model: 'bare' })
+  await until(() => second.chat.asked.includes('approvals=some'))
+  await second.send()
+  assert.deepEqual(second.chat.sentOn, ['late some'])
+})
+
+test('a model and its effort that are both not taken back are said together', async t => {
+  const first = await ownChat(t, 'plain')
+  await first.choose('effort', 'xhigh')
+  await first.send('Go on')
+  const second = await restarted(t, first, { model: 'other' }, { stays: true })
+  await assert.rejects(second.send(), /^Error: Fake Runtime did not take back the model and the effort this conversation was on \(Plain, Xhigh\)\. It is on Other, Medium now\. Choose another, or send again to go on as it is\.$/)
+  // Both stay in the file while they are held, whatever else is set.
+  await second.host.call('session/options/set', { ...second.at, optionId: 'approvals', value: 'all' } as never)
+  await until(() => kept(first.root)['approvals'] === 'all')
+  assert.deepEqual([kept(first.root)['model'], kept(first.root)['effort']], ['plain', 'xhigh'])
+  await second.send()
+  assert.deepEqual(second.chat.sentOn, ['other all'])
+})
+
+for (const [effort, model, back] of [['xhigh', 'plain', { model: 'other' }], ['low', 'other', {}]] as const) {
+  test(`an agent that is on the model of the chat a moment later, on another effort, is said to be (${model})`, async t => {
+    const first = await ownChat(t, model)
+    await first.choose('effort', effort)
+    await first.send('Go on')
+    const second = await restarted(t, first, back, { tardy: true })
+    await until(() => second.stands() === `${model} some`)
+    await assert.rejects(second.send(), new RegExp(`^Error: Fake Runtime did not take back the effort this conversation was on \\(${title(effort)}\\)\\. It is on Medium now\\. Choose another, or send again to go on as it is\\.$`))
+    // With the effort chosen again nothing is left to ask.
+    await second.host.call('session/options/set', { ...second.at, optionId: 'effort', value: effort } as never)
+    await second.send()
+    assert.deepEqual([second.chat.sentOn, second.chat.values['effort']], [[`${model} some`], effort])
+  })
+}
 
 /** The desk stays open; the chat's handle goes, and its agent brings the chat back on `back`. */
 const reopened = async (t: TestContext, approvals: string, back: Values, unmoved: boolean, kind?: ModelAgent['kind']) => {
