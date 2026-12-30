@@ -80,15 +80,15 @@ it('restores loaded identity and its cursor locally when search is cleared', asy
   await store.loadHistory({ reset: true })
   await store.selectRuntime(runtime)
   request.mockClear()
-  const searching = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  request.mockImplementation(((method: HostMethodName) => method === 'session/search' ? searching.promise : Promise.resolve(null)) as never)
+  const searching = deferred<{ named: readonly SessionSummary[] }>()
+  request.mockImplementation(((method: HostMethodName) => method === 'transcripts/searchPage' ? searching.promise : Promise.resolve(null)) as never)
   handlers().onNotification({ method: 'runtime/added', params: { info: {
     id: runtime, name: 'Agent', capabilities: { searchHistory: true }, presentation: { name: 'Agent' },
   } } } as unknown as WireNotification)
   const pending = store.searchHistory('needle')
   change([row('later')])
   await store.searchHistory('')
-  searching.resolve({ data: [row('stale-search')], nextCursor: null })
+  searching.resolve({ named: [row('stale needle')] })
   await pending
   expect(ids()).toEqual(['desk', 'later'])
   expect(store.getSnapshot().historyCursor).toBe('next')
@@ -665,7 +665,7 @@ it.each(['success', 'failure'] as const)('keeps a settled search settled during 
   } } } as unknown as WireNotification)
   await store.selectRuntime(runtime)
   request.mockImplementation((async (method: HostMethodName) =>
-    method === 'session/search' ? { data: [row('match')], nextCursor: null } : { named: [] }) as never)
+    method === 'transcripts/searchPage' ? { named: [row('needle')] } : null) as never)
   await store.searchHistory('needle')
   expect(store.getSnapshot().historyLoading).toBe(false)
   const page = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
@@ -675,7 +675,7 @@ it.each(['success', 'failure'] as const)('keeps a settled search settled during 
   page.resolve({ data: [row('indexed')], nextCursor: null })
   await loading
   expect(store.getSnapshot().historyLoading).toBe(false)
-  expect(ids()).toEqual(['match'])
+  expect(ids()).toEqual(['needle'])
 })
 
 it('keeps a pending search loading when index reconciliation completes', async () => {
@@ -683,16 +683,16 @@ it('keeps a pending search loading when index reconciliation completes', async (
     id: runtime, capabilities: { searchHistory: true }, presentation: { name: 'Demo agent' },
   } } } as unknown as WireNotification)
   await store.selectRuntime(runtime)
-  const search = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  request.mockImplementation(((method: HostMethodName) => method === 'session/search'
+  const search = deferred<{ named: readonly SessionSummary[] }>()
+  request.mockImplementation(((method: HostMethodName) => method === 'transcripts/searchPage'
     ? search.promise : Promise.resolve({ data: [row('indexed')], nextCursor: null })) as never)
   const searching = store.searchHistory('needle')
   await store.loadHistory({ reset: true, reconcile: true })
   expect(store.getSnapshot().historyLoading).toBe(true)
-  search.resolve({ data: [row('match')], nextCursor: null })
+  search.resolve({ named: [row('needle')] })
   await searching
   expect(store.getSnapshot().historyLoading).toBe(false)
-  expect(ids()).toEqual(['match'])
+  expect(ids()).toEqual(['needle'])
 })
 
 it('settles a pending search when its runtime is removed during index reconciliation', async () => {
@@ -700,9 +700,9 @@ it('settles a pending search when its runtime is removed during index reconcilia
     id: runtime, capabilities: { searchHistory: true }, presentation: { name: 'Demo agent' },
   } } } as unknown as WireNotification)
   await store.selectRuntime(runtime)
-  const search = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
+  const search = deferred<{ named: readonly SessionSummary[] }>()
   const page = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  request.mockImplementation(((method: HostMethodName) => method === 'session/search'
+  request.mockImplementation(((method: HostMethodName) => method === 'transcripts/searchPage'
     ? search.promise : method === 'session/index' ? page.promise : Promise.resolve(null)) as never)
 
   const searching = store.searchHistory('needle')
@@ -710,14 +710,14 @@ it('settles a pending search when its runtime is removed during index reconcilia
   handlers().onNotification({ method: 'runtime/removed', params: { runtime } })
   page.resolve({ data: [], nextCursor: null })
   await reconciling
-  search.resolve({ data: [row('removed-match')], nextCursor: null })
+  search.resolve({ named: [row('removed needle')] })
   await searching
 
-  expect(store.getSnapshot().historyLoading).toBe(false)
+  await vi.waitFor(() => expect(store.getSnapshot().historyLoading).toBe(false))
   expect(ids()).toEqual([])
 })
 
-it('retries a pending multi-runtime search against the runtimes that remain', async () => {
+it('asks again when an agent is removed during a search, and lists only the agents that remain', async () => {
   const survivor = runtimeId('survivor')
   handlers().onNotification({ method: 'runtime/added', params: { info: {
     id: runtime, capabilities: { searchHistory: true }, presentation: { name: 'Demo agent' },
@@ -727,33 +727,30 @@ it('retries a pending multi-runtime search against the runtimes that remain', as
   } } } as unknown as WireNotification)
   await store.selectRuntime(runtime)
 
-  const removedSearch = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  const firstSurvivorSearch = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  const retriedSurvivorSearch = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-  let survivorSearches = 0
-  request.mockImplementation(((method: HostMethodName, params: { runtime?: string }) => {
-    if (method !== 'session/search') return Promise.resolve(null)
-    if (params.runtime === runtime) return removedSearch.promise
-    survivorSearches += 1
-    return (survivorSearches === 1 ? firstSurvivorSearch : retriedSurvivorSearch).promise
+  const first = deferred<{ named: readonly SessionSummary[] }>()
+  const again = deferred<{ named: readonly SessionSummary[] }>()
+  let searches = 0
+  request.mockImplementation(((method: HostMethodName) => {
+    if (method !== 'transcripts/searchPage') return Promise.resolve(null)
+    searches += 1
+    return (searches === 1 ? first : again).promise
   }) as never)
 
   const searching = store.searchHistory('needle')
-  expect(survivorSearches).toBe(1)
+  expect(searches).toBe(1)
   handlers().onNotification({ method: 'runtime/removed', params: { runtime } })
-  expect(survivorSearches).toBe(2)
+  expect(searches).toBe(2)
   expect(store.getSnapshot().historyLoading).toBe(true)
 
-  removedSearch.resolve({ data: [row('removed-match')], nextCursor: null })
-  firstSurvivorSearch.resolve({ data: [row('stale-survivor-match', { runtime: survivor })], nextCursor: null })
+  first.resolve({ named: [row('removed needle'), row('stale needle', { runtime: survivor })] })
   await searching
   expect(store.getSnapshot().historyLoading).toBe(true)
   expect(ids()).toEqual([])
 
-  retriedSurvivorSearch.resolve({ data: [row('surviving-match', { runtime: survivor })], nextCursor: null })
+  again.resolve({ named: [row('removed needle'), row('surviving needle', { runtime: survivor })] })
   await vi.waitFor(() => {
     expect(store.getSnapshot().historyLoading).toBe(false)
-    expect(ids()).toEqual(['surviving-match'])
+    expect(ids()).toEqual(['surviving needle'])
   })
 })
 

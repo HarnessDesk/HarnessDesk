@@ -26,6 +26,9 @@ const push = (store: AppStore, notification: WireNotification): void => {
   transport.handlers.onNotification(notification)
 }
 
+/** What the desk answers for the names it has. */
+const names = (...named: readonly SessionSummary[]) => ({ hits: [], named, complete: true })
+
 const deferred = <T,>() => {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((yes) => { resolve = yes })
@@ -55,7 +58,7 @@ describe('history search request ordering', () => {
 
     await store.searchHistory(' worktree removal safety ')
 
-    expect(request).toHaveBeenCalledWith('transcripts/searchPage', { query: 'worktree removal safety', namesOnly: true })
+    expect(request).toHaveBeenCalledWith('transcripts/searchPage', { query: 'worktree removal safety', namesOnly: true, includeTeamSeats: true })
     // The filter's own rule for a loaded row holds for these too: the words in one piece.
     expect(store.getSnapshot().history.map(row => row.id)).toEqual([wanted.id])
   })
@@ -74,26 +77,54 @@ describe('history search request ordering', () => {
   it('keeps filtering on a host that cannot search names', async () => {
     request.mockImplementation(((method: HostMethodName) => method === 'transcripts/searchPage'
       ? Promise.reject(Object.assign(new Error('Unknown method'), { code: 'badRequest' }))
-      : Promise.resolve({ data: [summary('hit')], nextCursor: null })) as never)
+      : Promise.resolve({ data: [summary('hit'), summary('other')], nextCursor: null })) as never)
 
+    await store.loadHistory({ reset: true })
     await store.searchHistory('hit')
 
     expect(store.getSnapshot().history.map(row => row.id)).toEqual(['hit'])
   })
 
+  it('lists no chat its agent keeps for itself, and keeps nothing of one once the filter is cleared', async () => {
+    const own = summary('checkout total')
+    const theirs = { ...summary('checkout total of the agent itself'), cwd: '/theirs', folderGone: true }
+    request.mockImplementation(((method: HostMethodName) => Promise.resolve(
+      method === 'session/index' ? { data: [own], nextCursor: null }
+        : method === 'session/search' ? { data: [theirs, own], nextCursor: null }
+        : method === 'transcripts/searchPage' ? names(own) : null)) as never)
+    await store.loadHistory({ reset: true })
+
+    await store.searchHistory('checkout')
+    expect(store.getSnapshot().history.map(row => row.id)).toEqual([own.id])
+
+    await store.searchHistory('')
+    expect(store.getSnapshot().history.map(row => row.id)).toEqual([own.id])
+    expect(store.getSnapshot().historyIdentity.map(row => row.id)).toEqual([own.id])
+    expect([...store.getSnapshot().foldersGone.keys()]).toEqual([])
+    expect(request.mock.calls.some(([method]: readonly unknown[]) => method === 'session/search')).toBe(false)
+  })
+
+  it('filters while no agent is in use', async () => {
+    Object.assign(store.getSnapshot(), { activeRuntime: null })
+    request.mockResolvedValue(names(summary('hit')))
+    await store.searchHistory('hit')
+    expect(store.getSnapshot().history.map(row => row.id)).toEqual(['hit'])
+    expect(store.getSnapshot().historyLoading).toBe(false)
+  })
+
   it('keeps the newest search when replies arrive out of order', async () => {
-    const older = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
-    const newer = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
+    const older = deferred<ReturnType<typeof names>>()
+    const newer = deferred<ReturnType<typeof names>>()
     request.mockImplementation(((method: HostMethodName, params: { query?: string }) => {
-      if (method !== 'session/search') return Promise.resolve(null)
+      if (method !== 'transcripts/searchPage') return Promise.resolve(null)
       return params.query === 'older' ? older.promise : newer.promise
     }) as never)
 
     const first = store.searchHistory('older')
     const second = store.searchHistory('newer')
-    newer.resolve({ data: [summary('newer-result')], nextCursor: null })
+    newer.resolve(names(summary('newer-result')))
     await second
-    older.resolve({ data: [summary('older-result')], nextCursor: null })
+    older.resolve(names(summary('older-result')))
     await first
 
     expect(store.getSnapshot().history.map((row) => row.id)).toEqual(['newer-result'])
@@ -101,7 +132,7 @@ describe('history search request ordering', () => {
 
   it('applies quiet transitions to visible search hits even when their conversations are closed', async () => {
     const row = summary('search-hit')
-    request.mockResolvedValue({ data: [row], nextCursor: null })
+    request.mockResolvedValue(names(row))
     await store.searchHistory('hit')
     const transition = (quietSince: number | null) => push(store, {
       method: 'session/quietChanged', params: { runtime: row.runtime, sessionId: row.id, quietSince },
@@ -116,20 +147,20 @@ describe('history search request ordering', () => {
 
   it('applies a live clear to a search reply already in flight', async () => {
     const row = summary('slow-hit')
-    const pending = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
+    const pending = deferred<ReturnType<typeof names>>()
     request.mockReturnValue(pending.promise)
     const search = store.searchHistory('hit')
     push(store, { method: 'session/quietChanged', params: { runtime: row.runtime, sessionId: row.id, quietSince: null } })
-    pending.resolve({ data: [{ ...row, quietSince: 75 }], nextCursor: null })
+    pending.resolve(names({ ...row, quietSince: 75 }))
     await search
     expect(store.getSnapshot().history[0]).toMatchObject({ id: row.id })
     expect(store.getSnapshot().history[0]?.quietSince).toBeUndefined()
   })
 
   it('does not let a cleared query be overwritten by a slow search', async () => {
-    const older = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
+    const older = deferred<ReturnType<typeof names>>()
     request.mockImplementation(((method: HostMethodName) => {
-      if (method === 'session/search') return older.promise
+      if (method === 'transcripts/searchPage') return older.promise
       if (method === 'session/index') return Promise.resolve({ data: [summary('reset-history')], nextCursor: null })
       return Promise.resolve(null)
     }) as never)
@@ -138,47 +169,47 @@ describe('history search request ordering', () => {
     const first = store.searchHistory('slow')
     const clear = store.searchHistory('')
     await clear
-    older.resolve({ data: [summary('stale-result')], nextCursor: null })
+    older.resolve(names(summary('slow-result')))
     await first
 
     expect(store.getSnapshot().history.map((row) => row.id)).toEqual(['reset-history'])
   })
 
   it('drops pending rows when their runtime is removed', async () => {
-    const pending = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
+    const pending = deferred<ReturnType<typeof names>>()
     request.mockImplementation(((method: HostMethodName) =>
-      method === 'session/search' ? pending.promise : Promise.resolve(null)) as never)
+      method === 'transcripts/searchPage' ? pending.promise : Promise.resolve(null)) as never)
 
     const search = store.searchHistory('needle')
     push(store, { method: 'runtime/removed', params: { runtime: runtimeId('acp-cline') } } as unknown as WireNotification)
-    pending.resolve({ data: [summary('removed-runtime-result')], nextCursor: null })
+    pending.resolve(names(summary('needle of a removed runtime')))
     await search
 
     expect(store.getSnapshot().history).toEqual([])
   })
 
   it('filters search rows against the current runtime roster', async () => {
-    const pending = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
+    const pending = deferred<ReturnType<typeof names>>()
     request.mockImplementation(((method: HostMethodName) =>
-      method === 'session/search' ? pending.promise : Promise.resolve(null)) as never)
+      method === 'transcripts/searchPage' ? pending.promise : Promise.resolve(null)) as never)
 
     const search = store.searchHistory('needle')
     push(store, {
       method: 'sync',
       params: { sessions: [], queues: [], tasks: [], health: [], runtimes: [], plugins: [], contributions: [] },
     } as unknown as WireNotification)
-    pending.resolve({ data: [summary('orphaned-search-result')], nextCursor: null })
+    pending.resolve(names(summary('orphaned needle')))
     await search
 
     expect(store.getSnapshot().history).toEqual([])
   })
-  it('matches the displayed title across worktrees of one repository even when remote search misses it', async () => {
+  it('matches the displayed title across worktrees of one repository even when the desk names nothing', async () => {
     const rows = ['/work/storefront/.worktrees/lead', '/work/storefront/.worktrees/review'].map((cwd, i) => ({
       ...summary(`worktree-${i}`), cwd, title: i === 0 ? 'Lead' : 'Review',
       repo: { root: '/work/storefront', worktree: true },
     }))
     request.mockImplementation(((method: HostMethodName) => Promise.resolve(
-      method === 'session/index' ? { data: rows, nextCursor: null } : method === 'session/search' ? { data: [], nextCursor: null } : null
+      method === 'session/index' ? { data: rows, nextCursor: null } : method === 'transcripts/searchPage' ? names() : null
     )) as never)
     await store.loadHistory({ reset: true })
     await store.searchHistory('Lead')
@@ -192,7 +223,7 @@ describe('history search request ordering', () => {
       members: [key], nicknames: { [key]: 'Writer 2' }, messaging: true, intents: [], channel: [] }
     push(store, { method: 'team/changed', params: { state: team } } as WireNotification)
     request.mockImplementation(((method: HostMethodName) => Promise.resolve(
-      method === 'session/index' ? { data: [row], nextCursor: null } : method === 'session/search' ? { data: [], nextCursor: null } : null
+      method === 'session/index' ? { data: [row], nextCursor: null } : method === 'transcripts/searchPage' ? names() : null
     )) as never)
     await store.loadHistory({ reset: true })
     await store.searchHistory('Writer 2')

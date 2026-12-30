@@ -2728,8 +2728,8 @@ The sidebar lists conversations started or continued in HarnessDesk, rather
 than asking every agent for its history at launch. A local SQLite metadata
 index answers the first page without an agent or a Git process; repository
 identities fill in from a persistent cache and background checks. Later
-changes update rows. The palette keeps its existing history read path; Archive
-now pages this index.
+changes update rows. Archive pages this index too, and the palette and the
+sidebar's filter search it (below).
 
 An upgrade seeds the list once from the desk's transcript metadata and archive
 marks, in background batches. It migrates no bodies and leaves the old files
@@ -2788,6 +2788,25 @@ origin retain their desk semantics, and a restore never changes a local origin.
 
 **The rule:** opening reads history without adopting it; a new turn adopts it.
 Import and eviction alter only the host's own database.
+
+## Search finds the desk's own conversations; an agent's are found in Imported
+
+The sidebar's filter and Search everything also asked every agent that can search
+its own history (`session/search`). On a desk in daily use (2026-12-29) one letter
+listed about 2,900 chats that Claude Code and Codex keep for themselves, with
+nothing on the row to tell them from the desk's own, so a range selection and
+Delete could have reached them, and the desk then asked Git about their folders
+for over 20 minutes. Neither asks an agent any more (owner, 2026-12-29). Both look
+through the loaded rows and ask the host for names on the pages not loaded; the
+palette also searches the text the host keeps. A Seat's conversation was found by
+its title only through the agents, so the host now names those as well
+(`includeTeamSeats`), up to a limit of their own, so that a Team's many Seats never
+push a person's chat out of the answer. A Seat whose Team is no longer on the desk
+comes up as an ordinary conversation that opens and can be removed: no other
+screen shows it. `session/search` stays on the wire for older windows.
+
+**The rule:** the sidebar's filter and the palette find the desk's own
+conversations. An agent's own chat comes in through Imported, on request.
 
 ## The host's conversations live in SQLite
 

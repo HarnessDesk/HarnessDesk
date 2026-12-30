@@ -2300,10 +2300,9 @@ export class AppStore {
           for (const key of this.#transcriptTouches.keys()) if (splitSessionKey(key).runtime === runtime) this.#transcriptTouches.delete(key)
           this.#accountOwners.set(runtime, (this.#accountOwners.get(runtime) ?? 0) + 1)
           this.#usageOwners.set(runtime, (this.#usageOwners.get(runtime) ?? 0) + 1)
-          // In-flight searches include this runtime's response. Invalidate
-          // the request before filtering visible history so a late response
-          // cannot put this runtime's rows back. A combined search is then
-          // started again against the runtimes still present.
+          // An in-flight search can hold this runtime's rows. Invalidate the
+          // request before filtering visible history so a late response cannot
+          // put them back, then ask again for the runtimes still present.
           this.#historyRequestId += 1
           this.#historyPageRemovedRuntimes?.add(runtime)
           this.#historyRemovedRuntimes.add(runtime)
@@ -2324,7 +2323,6 @@ export class AppStore {
             this.#removedDefault = { ...this.#removedDefault, fallback: defaultRuntime ?? activeRuntime }
           }
           const searchQuery = this.#historyQuery
-          const restartSearch = Boolean(searchQuery && activeRuntime && runtimes.some((entry) => entry.capabilities.searchHistory))
           const accountsByRuntime = { ...this.#snapshot.accountsByRuntime }
           delete accountsByRuntime[runtime]
           const healthByRuntime = { ...this.#snapshot.healthByRuntime }
@@ -2332,7 +2330,7 @@ export class AppStore {
           this.#forgetStartModels(runtime, { reads: true })
           this.#patch({
             runtimes,
-            historyLoading: searchQuery ? restartSearch : this.#historyPageChanges !== null,
+            historyLoading: Boolean(searchQuery) || this.#historyPageChanges !== null,
             accountsByRuntime,
             healthByRuntime,
             usage: this.#snapshot.usage.filter((report) => report.runtime !== runtime),
@@ -2343,7 +2341,7 @@ export class AppStore {
             history: this.#snapshot.history.filter((entry) => entry.runtime !== runtime),
           })
           if (removedDefault && activeRuntime) void this.loadRoutes()
-          if (restartSearch) void this.searchHistory(searchQuery)
+          if (searchQuery) void this.searchHistory(searchQuery)
           // Whatever a plan had it seated on may no longer be offered at all.
           if (this.#agentsRequested) void this.loadAgentPlans()
         }
@@ -5391,7 +5389,7 @@ export class AppStore {
     await this.#deskWorkedCheck
   }
 
-  /** One search across every backend that can search. */
+  /** Filters the list by name. Only the desk's own conversations: a chat its agent keeps for itself is found in Imported. */
   async searchHistory(query: string): Promise<void> {
     this.#historyQuery = query.trim()
     if (!this.#historyQuery) {
@@ -5399,30 +5397,17 @@ export class AppStore {
       this.#patch({ history: this.#historyRows, historyCursor: this.#historyCursor, historyLoading: this.#historyPageChanges !== null })
       return
     }
-    const runtime = this.#snapshot.activeRuntime
-    if (!runtime) return
     const requestId = ++this.#historyRequestId
     const quietChanges = new Map<SessionKey, number | null>()
     this.#pendingHistoryQuiet.add(quietChanges)
     this.#patch({ historyLoading: true })
     try {
-      // The window holds only the pages it has read, so the desk is asked for names on the rest. An older host
-      // sends none, or refuses the method, and the filter reads what is loaded.
-      const desk = this.transport
-        .request('transcripts/searchPage', { query: this.#historyQuery, namesOnly: true })
+      // The window holds only the pages it has read, and no Seat's conversation, so the desk is asked for names on
+      // the rest. An older host sends none, or refuses the method, and the filter reads what is loaded.
+      const named = await this.transport
+        .request('transcripts/searchPage', { query: this.#historyQuery, namesOnly: true, includeTeamSeats: true })
         .then((result) => result?.named ?? [])
         .catch(() => [] as SessionSummary[])
-      const pages = await Promise.all(
-        this.#snapshot.runtimes
-          .filter((entry) => entry.capabilities.searchHistory)
-          .map((entry) =>
-            this.transport
-              .request('session/search', { runtime: entry.id, query })
-              .then((result) => result.data)
-              .catch(() => [] as SessionSummary[]),
-          ),
-      )
-      const named = await desk
       const labels = seatLabelsOf(this.#snapshot)
       const seatNames = new Map([...this.#snapshot.teams.values()].flatMap(team => {
         const goal = this.#snapshot.goals.get(team.id)
@@ -5441,7 +5426,7 @@ export class AppStore {
         return indexedSessionMatches(row, shown, needle) || [indexedSessionLabel(row, shown, labels.get(String(key))), seatNames.get(String(key))]
           .some(label => label?.toLocaleLowerCase().includes(needle))
       })
-      const results = [...new Map([...pages.flat(), ...local].map(row => [String(sessionKey(row.runtime, row.id)), row])).values()]
+      const results = local
         .filter((row) => this.#snapshot.runtimes.some((entry) => entry.id === row.runtime))
         .map(row => {
           const since = quietChanges.get(sessionKey(row.runtime, row.id))

@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { sessionKey, type HostMethodName, type RuntimeInfo, type SessionSummary, type WireNotification, type WorkspaceEntry } from '@harnessdesk/protocol'
+import { sessionKey, type HostMethodName, type RuntimeInfo, type SessionSummary, type TeamState, type WireNotification, type WorkspaceEntry } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { AppStore, emptySnapshot, type AppSnapshot, type AppStore as AppStoreShape } from '../state/store'
@@ -204,7 +204,7 @@ it('keeps the cached home when an older unloaded match is returned while both cl
   const clone = session('clone-session', '/widgets-clone', {
     root: '/widgets-clone', worktree: false, origin: 'github.com/acme/widgets',
   })
-  // The first history page has only the home checkout. Search can return an
+  // The first history page has only the home checkout. The desk can name an
   // older matching conversation from another clone before pagination reaches it.
   const history = [{ ...home, createdAt: 10 }]
   let listCalls = 0
@@ -227,7 +227,7 @@ it('keeps the cached home when an older unloaded match is returned while both cl
       listCalls += 1
       return { data: history, nextCursor: null }
     }
-    if (method === 'session/search') return { data: [{ ...clone, createdAt: 1 }], nextCursor: null }
+    if (method === 'transcripts/searchPage') return { hits: [], named: [{ ...clone, createdAt: 1 }], complete: true }
     if (method === 'workspace/recent') return opened
     if (method === 'routes/list') return []
     if (params.query) throw new Error(`unexpected query: ${params.query}`)
@@ -276,7 +276,7 @@ it('keeps the cached home when an older unloaded match is returned while both cl
   searching = true
   await act(async () => {
     renderTree()
-    await store.searchHistory('clone-only')
+    await store.searchHistory('clone-session')
     await afterStoreWake()
   })
   expect(store.getSnapshot().history.map((row) => row.id)).toEqual(['clone-session'])
@@ -304,6 +304,64 @@ it('keeps the cached home when an older unloaded match is returned while both cl
   expect(store.getSnapshot().history.map((row) => row.id)).toEqual(['home-session'])
   expect(currentProjectRoot()).toBe('/widgets')
   expect(projects()).toEqual(['widgets'])
+})
+
+/** The filter over a real store, on a desk whose index names these conversations and lists none of them yet. */
+const filtered = async (query: string, named: readonly SessionSummary[], teams: readonly TeamState[]) => {
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) =>
+    method === 'session/index' ? { data: [], nextCursor: null }
+      : method === 'transcripts/searchPage' ? { hits: [], named, complete: true }
+      : method === 'workspace/recent' ? [workspace(REPO, { root: REPO, worktree: false })]
+      : method === 'session/read' ? { ...named[0], turns: [], itemsLoaded: true }
+      : method === 'session/remove' ? { undoUntil: null } : null) as never)
+  await act(async () => {
+    notify(store, { method: 'sync', params: { sessions: [], queues: [], tasks: [], health: [], runtimes: [runtime], plugins: [], contributions: [] } } as unknown as WireNotification)
+    for (const state of teams) notify(store, { method: 'team/changed', params: { state } } as WireNotification)
+    await store.loadHistory({ reset: true })
+    await store.loadWorkspaces()
+    await store.searchHistory(query)
+    root.render(<StoreProvider store={store}><SessionTree now={4} searching filter={query} searchEmptyState={<p>Nothing matches.</p>} /></StoreProvider>)
+  })
+  const rows = (region: string): (string | null)[] =>
+    [...container.querySelectorAll(`[data-region="${region}"] [data-slot="sidebar-menu-button"]`)].map(one => one.textContent)
+  return { store, request, rows }
+}
+const seatChat = (title: string): SessionSummary => ({ ...session('seat-chat', REPO, { root: REPO, worktree: false }), title, teamId: 'team' })
+const seatTeam = (name: string): TeamState => {
+  const key = sessionKey(runtime.id, seatChat('').id)
+  return { id: 'team', name, root: REPO, updatedAt: 1, members: [key], nicknames: { [key]: 'Writer 2' }, messaging: true, intents: [], channel: [] }
+}
+
+it('finds a Seat by the title of its conversation, once and under its Team', async () => {
+  const { rows } = await filtered('checkout total', [seatChat('Round the checkout total once')], [seatTeam('Build')])
+  expect(rows('seat-row')).toEqual(['Writer 2'])
+  expect(rows('session-row')).toEqual([])
+})
+
+it('draws one row for a Seat found by its title and by the name of its Team', async () => {
+  const { rows } = await filtered('checkout', [seatChat('Round the checkout total once')], [seatTeam('Checkout')])
+  expect(rows('seat-row')).toEqual(['Writer 2'])
+  expect(rows('session-row')).toEqual([])
+  expect(container.textContent?.match(/Checkout/g)).toHaveLength(1)
+})
+
+it('lists a Seat whose Team is gone as an ordinary conversation, which opens and can be removed', async () => {
+  const { request, rows } = await filtered('checkout', [seatChat('Round the checkout total once')], [])
+  expect(projects()).toEqual(['repo'])
+  expect(rows('session-row')).toEqual(['Round the checkout total once'])
+  expect(rows('seat-row')).toEqual([])
+
+  const at = { runtime: runtime.id, sessionId: 'seat-chat' }
+  await act(async () => { container.querySelector<HTMLElement>('[data-region="session-row"] [data-slot="sidebar-menu-button"]')!.click() })
+  expect(request).toHaveBeenCalledWith('session/read', { ...at, reopen: true })
+
+  const menu = [...container.querySelectorAll<HTMLElement>('[data-region="session-row"] button[aria-haspopup="menu"]')][0]!
+  act(() => menu.click())
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => one.textContent?.includes('Remove from HarnessDesk'))!
+  await act(async () => { remove.click() })
+  expect(request).toHaveBeenCalledWith('session/remove', { ...at, removed: true })
+  expect(rows('session-row')).toEqual([])
 })
 
 it('selects exactly the open conversation, never its current project head', () => {

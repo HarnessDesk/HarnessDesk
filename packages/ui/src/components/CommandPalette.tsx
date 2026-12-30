@@ -277,7 +277,6 @@ const compose = (store: AppStore, snapshot: AppSnapshot, text: string): void => 
 /** An asynchronous search result and the search it answers. */
 type Answer<T> = { readonly search: string; readonly value: T }
 const NO_FILES: Answer<readonly FileMatch[]> = { search: '', value: [] }
-const NO_SESSIONS: Answer<readonly SessionSummary[]> = { search: '', value: [] }
 type ContentAnswer = Answer<ReadonlyMap<string, TranscriptHit>> & { readonly named: readonly SessionSummary[]; readonly complete: boolean }
 const NO_CONTENT: ContentAnswer = { search: '', value: new Map(), named: [], complete: true }
 /** Content search also answers to whether tool output was included. */
@@ -300,7 +299,6 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   // away; an answer to an earlier search is not shown, or the palette ranks
   // rows that matched words no longer typed above the ones that match now.
   const [foundFiles, setFiles] = useState<Answer<readonly FileMatch[]>>(NO_FILES)
-  const [foundSessions, setSearchResults] = useState<Answer<readonly SessionSummary[]>>(NO_SESSIONS)
   // Transcript-content matches keyed by `${runtime}-${id}`: the backend's own
   // matching line, which beats re-deriving one from title and preview.
   const [foundContent, setContentHits] = useState<ContentAnswer>(NO_CONTENT)
@@ -312,7 +310,6 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   // a project by the same name the sidebar draws it under.
   const projects = useProjectList().groups
   const files = foundFiles.search === searched ? foundFiles.value : NO_FILES.value
-  const searchResults = foundSessions.search === searched ? foundSessions.value : NO_SESSIONS.value
   const content = foundContent.search === contentSearch(searched, includeTools) ? foundContent : NO_CONTENT
   const contentHits = content.value
   const contentNotice = !content.complete && (filter === 'All' || filter === 'Sessions')
@@ -328,36 +325,21 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     if (store.getSnapshot().agents === null) void store.loadAgents()
   }, [store])
 
-  // Content search, from both places content lives. The host's transcript
+  // Content search, of the desk's own conversations. The host's transcript
   // store covers every agent the same way — it is what the host watched — and
-  // runtimes that search their own history (Codex greps its rollouts) cover
-  // the conversations HarnessDesk never opened. The host's reply also names
-  // conversations the loaded page does not reach. Debounced the same way as
-  // file search; either side failing leaves the other's results standing.
+  // its reply also names conversations the loaded page does not reach, a
+  // Team's among them. No agent is asked for its own history: a chat only the
+  // agent keeps is found in Imported. Debounced the same way as file search.
   useEffect(() => {
     const needle = query.trim()
     if (needle.length < 2) {
-      setSearchResults(NO_SESSIONS)
       setContentHits(NO_CONTENT)
       return
     }
     let cancelled = false
     const timer = window.setTimeout(() => {
-      const runtimes = snapshot.runtimes.filter((entry) => entry.capabilities.searchHistory)
-      void Promise.all(
-        runtimes.map((entry) =>
-          store.transport
-            .request('session/search', { runtime: entry.id, query: needle })
-            .then((result) => Array.isArray(result?.data) ? result.data : [])
-            .catch(() => [] as SessionSummary[]),
-        ),
-      ).then((pages) => {
-        if (!cancelled) {
-          setSearchResults({ search: needle, value: pages.flat().sort((a, b) => b.updatedAt - a.updatedAt) })
-        }
-      })
       const params = { query: needle, ...(includeTools ? { includeTools: true } : {}) }
-      void store.transport.request('transcripts/searchPage', params)
+      void store.transport.request('transcripts/searchPage', { ...params, includeTeamSeats: true })
         .catch(async (error: unknown) => {
           // An older host only knows the array reply. These parameters are valid on both versions.
           if (cancelled || !(error instanceof Error && 'code' in error && error.code === 'badRequest')) throw error
@@ -382,7 +364,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [query, includeTools, snapshot.runtimes, store])
+  }, [query, includeTools, store])
 
   // Files only when there is something to look for; the runtime's search
   // is a round trip and an empty query would list the world.
@@ -789,13 +771,12 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     }))
 
     const needle = query.trim()
-    // Merge local history and both content searches, deduplicating by id.
-    // History rows come last so a transcript hit for a listed session keeps
-    // the listing's fresher summary — the map above still supplies its line.
+    // Merge local history and the host's two answers, deduplicating by id.
+    // Transcript hits come last so one for a listed session keeps the
+    // listing's fresher summary — the map above still supplies its line.
     const seen = new Set<string>()
     const combined: SessionSummary[] = []
     for (const summary of [
-      ...searchResults,
       ...snapshot.history.slice(0, 400),
       // Found by name on a page the window has not loaded.
       ...content.named,
@@ -894,7 +875,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     }))
 
     return [...actions, ...projectEntries, ...teams, ...roster, ...runtimeEntries, ...sessions, ...fileEntries, ...commands]
-  }, [content, contentHits, files, host, projects, query, searchResults, snapshot, store])
+  }, [content, contentHits, files, host, projects, query, snapshot, store])
 
   const shown = useMemo(() => {
     const needle = query.trim()
