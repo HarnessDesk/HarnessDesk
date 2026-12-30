@@ -423,6 +423,27 @@ test('a Team that stopped with its card open keeps its work out of another Team\
   assert.match(await rig.team.commitWork(1, 'Mine', rig.sessionOf('seat-1')), /^Committed 1 file/)
 })
 
+test('a stopped Team that gave its card to the person keeps its work out of another Team\'s commit', async (t) => {
+  const rig = await goalRig(t)
+  await rig.start(WRITER_EDIT, [agent('writer', ['done'])])
+  const other = await rig.start(WRITER_EDIT, [agent('writer', ['done'])])
+  await rig.flows.flush()
+  rig.heads.set('/repo', { at: 'sha-0', dirty: true, dirtyPaths: ['theirs.md'] })
+  const session = rig.sessionOf('seat-2'), theirCard = rig.board(other.goal).intents[0]!.id
+  assert.match(await rig.team.release(theirCard, { blocked: true, forPerson: true, reason: 'Which wording?' }, session), /^Released/)
+  for (let turn = 0; turn < 4 && rig.flows.executionsFor(other.goal)[0]!.state !== 'stalled'; turn++) {
+    await rig.flows.reArm(session.runtime, session.sessionId)
+    await rig.flows.flush()
+  }
+  assert.equal(rig.flows.executionsFor(other.goal)[0]!.state, 'stalled')
+  assert.equal(rig.board(other.goal).intents[0]!.claim ?? null, null, 'nobody holds it')
+  assert.match(await rig.team.commitWork(1, 'Mine', rig.sessionOf('seat-1')), /^Refused: another card in this checkout stopped before it was finished/)
+  assert.deepEqual(rig.commits, [])
+  await rig.executions.stop(other.id)
+  await rig.flows.flush()
+  assert.match(await rig.team.commitWork(1, 'Mine', rig.sessionOf('seat-1')), /^Committed 1 file/)
+})
+
 test('one checkout named through a link is still one checkout', async (t) => {
   const rig = await goalRig(t)
   await rig.start(WRITER_EDIT, [agent('writer', ['done'])])

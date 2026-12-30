@@ -653,12 +653,13 @@ export class PhoneWorkspace {
     const lead = row.startedBy === 'lead' ? leadName : undefined
     const { stage, reason } = this.#sessionStage(live, row.state === 'archived')
     const stageReason = stage === 'idle' && reason !== 'stopped' && live?.unanswered ? 'no-reply' : reason
+    // A message left in its queue gives the stage another reason than the stop. The line still says how the chat ended.
     return {
       ...(intervals ? { intervals } : {}),
       stage, stageReason, id: row.id, kind: 'session', title: row.title, ...(row.project ? { project: row.project } : {}),
       canDelete: row.canDelete, ...(row.canArchive === false && { canArchive: false as const }), pinned: row.pinned, archived: row.archived === true, unread: row.unread,
       phase: row.state === 'needs-you' ? 'needsYou' : row.state === 'running' ? 'running' : 'done',
-      line: row.state === 'archived' ? 'Archived' : stageReason === 'failed' ? 'Failed' : row.state === 'needs-you' ? 'Waiting on you' : row.state === 'running' ? 'Working' : stageReason === 'stopped' ? 'Stopped' : stageReason === 'no-reply' ? 'No reply' : 'Done',
+      line: row.state === 'archived' ? 'Archived' : stageReason === 'failed' ? 'Failed' : row.state === 'needs-you' ? 'Waiting on you' : row.state === 'running' ? 'Working' : stageReason === 'stopped' || live?.stopped ? 'Stopped' : stageReason === 'no-reply' ? 'No reply' : 'Done',
       agent: { name: row.seat, ...(split > 0 && this.#ports.agentName ? { agent: this.#ports.agentName(row.id.slice(0, split) as RuntimeId) } : {}), ...(row.brand ? { brand: row.brand } : {}) }, ...(lead ? { by: lead } : {}),
       ...(row.fromPhone ? { fromPhone: true as const } : {}),
       updatedAt: row.lastActivityAt, ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),

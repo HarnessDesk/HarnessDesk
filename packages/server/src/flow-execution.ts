@@ -2650,11 +2650,11 @@ export class FlowExecutions {
     const added = await this.#uncommittedOf(goal, card, seat, before)
     const key = `${goal}#${card}`
     // commit_work would refuse these files: the same answer here, never each tool naming the other. With none, the card is
-    // still held to the commits its own branch lacks, whether or not it was refused for its branch before.
+    // still held to the commits its own branch lacks, whether or not it was refused for its branch before, and to there being one.
     // Files that could not be compared refuse nothing, and let no such commit go either.
     const files = added?.length ?? 0, lacked = files === 0 ? this.#get(run.id).lacked?.[card] ?? [] : []
     const strayed = added || lacked.length > 0 ? await this.#port.strayed?.(seat, lacked, this.#get(run.id).lackedNamed?.[card]) ?? null : null
-    if (strayed && files + strayed.lacks.length > 0) {
+    if (strayed && (strayed.unnamed || files + strayed.lacks.length > 0)) {
       await this.#keepStrayed(run.id, card, strayed, files)
       return `Refused: ${strayed.why}, so #${card} is not finished${files > 0 ? `: ${uncommittedWork(files)}` : ''}. ${strayedAdvice(strayed)}`
     }
@@ -2809,8 +2809,8 @@ export class FlowExecutions {
    * at `cwd` — any run's. Folders are compared by their real paths, the way
    * the host compares folders, so one checkout named through a link
    * (`/tmp` and `/private/tmp`) is still one checkout. A stalled run's card
-   * counts once it was claimed: what it left is still there, for that card to
-   * go on with. Not when a newer run has taken the work over.
+   * counts once it was claimed, also when its agent has given it back or to
+   * the person: what it left is still there, for that card to go on with. Not when a newer run has taken the work over.
    */
   async #committerSharing(cwd: string, goal: string, card: number): Promise<'working' | 'stopped' | null> {
     const mine = await realPathOf(cwd)
@@ -2828,7 +2828,7 @@ export class FlowExecutions {
           const binding = bindings[index]
           if (!binding || !mayCommit(binding.agent, binding.grant)) continue
           const intent = intents.find((one) => one.id === other)
-          if (!intent || done(intent) || (stalled && !intent.claim && this.#team.dirtyPathsBefore(run.goal, other) === undefined)) continue
+          if (!intent || done(intent) || (stalled && !this.#team.everClaimed(run.goal, other))) continue
           const { seat } = this.#seatForCard(run, other)
           if (!seat || seat.closed || (await realPathOf(seat.checkout.cwd)) !== mine) continue
           if (!stalled) return 'working'

@@ -863,6 +863,17 @@ test('a stopped session still says Stopped after a desk restart, when the host n
   } finally { await f.done() }
 })
 
+test('a session stopped with a message still in its queue says Stopped, whatever its queue waits for', async () => {
+  const f = await fixture()
+  try {
+    const queues = { held: { queued: true, queuePaused: true }, waiting: { queued: true }, unconfirmed: { queued: true, unconfirmedSend: true } }
+    for (const id of Object.keys(queues)) f.index.upsert(summary(id, { updatedAt: NOW - HOUR }))
+    f.live = Object.entries(queues).map(([id, queue]) => ({ runtime: agent, id: sessionId(id), running: false, waiting: false, cost: null, stopped: true, ...queue }))
+    const items = Object.fromEntries(f.workspace.workSessions({}).items.map(item => [item.id.split(':')[1], [item.stageReason, item.line]]))
+    assert.deepEqual(items, { held: ['queue-paused', 'Stopped'], waiting: ['send-queued', 'Stopped'], unconfirmed: ['queued-send-unconfirmed', 'Stopped'] })
+  } finally { await f.done() }
+})
+
 test('failed sessions carry the failure line while stages preserve the actual wait', async () => {
   const f = await fixture()
   try {

@@ -294,6 +294,8 @@ export interface Strayed {
   readonly lacks: readonly string[]
   /** Those of them that another branch has now, by its name. */
   readonly named?: readonly Named[]
+  /** The recorded branch is not there under its name, so nobody finds the work by it, whether or not a commit is missing. */
+  readonly unnamed?: true
   /** They were on another branch, and nothing in the repository has them any more, or not as they were. */
   readonly gone?: true
   /** Nothing but commits Git cannot read is missing: no command brings them back. */
@@ -480,7 +482,7 @@ const wayBack = async (folder: string, gitDir: string, own: string, branch: stri
     back: !lost ? `${away}${short}${cannot}${what}${there > 0 && !right ? `, and bring ${them}` : ''}: ${command}`
       : pruned ? `Make ${it} again there if ${is} still needed, and choose Mark done on the card` : 'Git may answer when it is asked again',
     lacks: [...new Set([...places, ...unread, ...thrownPlaces])], count: n, unread: unread.size, pruned, rebased: gone && rebased,
-    ...(gone ? { gone } : {}), ...(lost ? { lost } : {}), ...(has.length > 0 ? { named: has } : {}),
+    ...(home === own ? {} : { unnamed: true as const }), ...(gone ? { gone } : {}), ...(lost ? { lost } : {}), ...(has.length > 0 ? { named: has } : {}),
     ...(right && !gone && !(lost && pruned) ? { instead: `If ${is} not needed, choose Mark done on the card` } : {}),
   }
 }

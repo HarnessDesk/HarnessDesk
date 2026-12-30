@@ -1402,6 +1402,12 @@ export class Team {
     return this.dirtyPathsOf(room, card) ?? this.#boards.get(room)?.intents.find((intent) => intent.id === card)?.previousClaim?.dirtyPaths
   }
 
+  /** Whether an agent has ever held this card: also after it let go, and after another card's claim took over the checkout it held. */
+  everClaimed(room: string, card: number): boolean {
+    const found = this.#boards.get(room)?.intents.find((intent) => intent.id === card)
+    return !!found && (!!found.claim || found.previousClaim !== undefined)
+  }
+
   /** Historical display data copied into a Goal document; never a membership source. */
   legacyFor(id: string): {
     plans: readonly Plan[]

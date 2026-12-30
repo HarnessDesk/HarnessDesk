@@ -1295,7 +1295,8 @@ then: the branch's name back, a switch back, or a switch and a merge of the comm
 the branch lacks. If the turn ends like that, the Run stops, and the card waits for
 the person and says the same. `complete_claim` refuses until those commits are
 on the branch, even with nothing left to commit, and also when no `commit_work` was
-refused before. Once the card's work is there, the
+refused before. When the recorded branch is not there at all, renamed or deleted, the
+card is refused too, with nothing missing: nobody would find the work by its name. Once the card's work is there, the
 same Run goes on.
 
 A Goal's checkout is shared by default, and most shipped flows are not

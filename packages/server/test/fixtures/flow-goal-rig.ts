@@ -353,7 +353,7 @@ export const goalRig = async (
         ...state,
         intents: state.intents.map((card) => {
           if (card.id === input.card) {
-            return { ...card, state: 'claimed', claim: { runtime: runtime as RuntimeId, sessionId, at: Date.now(), dirtyPaths: dirtyOf(cwd), head: rig.heads.get(cwd)?.at ?? null } }
+            return { ...card, state: 'claimed', claim: { runtime: runtime as RuntimeId, sessionId, at: Date.now(), cwd, dirtyPaths: dirtyOf(cwd), head: rig.heads.get(cwd)?.at ?? null } }
           }
           const kept = team.dirtyPathsOf(input.goal, card.id)
           if (kept === undefined) return card
