@@ -15,6 +15,7 @@ export {
   classifyReplayed,
   commandsFor,
   firstPromptOf,
+  nameOfStored,
   storedTitle,
   transcriptPath,
   unwrap,
