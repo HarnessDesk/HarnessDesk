@@ -78,6 +78,8 @@ interface StorageLike {
 const STORAGE_KEY = 'harnessdesk:drafts:v1'
 const LEGACY_STORAGE_KEY = 'harnessdesk:recoverable-drafts:v1'
 const WRITE_DELAY_MS = 250
+/** Typing that never pauses is written this long after its first unwritten change at the latest. */
+const WRITE_LATEST_MS = 1_000
 const MEMORY_ONLY = ' Not saved for a reload — it stays only while this window is open.'
 /** Recoveries from a refused first send have no conversation to own them yet. */
 export const UNSCOPED_RECOVERY_KEY = '\u0000new-session' as SessionKey
@@ -201,7 +203,8 @@ export class Drafts {
   /** How often the desk's kept drafts came in: a box drawn before then reads its own again. */
   get adopted(): number { return this.#adopted }
   #nextId = 0
-  #timer: ReturnType<typeof setTimeout> | null = null
+  #timer: ReturnType<typeof setTimeout> | undefined
+  #latest: ReturnType<typeof setTimeout> | undefined
   #memoryOnly = false
 
   constructor(storage: StorageLike | null = defaultStorage(), options: { onMemoryOnly?: () => void; onTooLong?: () => void } = {}) {
@@ -218,7 +221,7 @@ export class Drafts {
       })
       this.setLive(LEGACY_NEW_SESSION_DRAFT_KEY, { text: '', attachments: [] })
     }
-    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.#flushNow)
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.#write)
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.#onVisibilityChange)
   }
 
@@ -336,7 +339,7 @@ export class Drafts {
     this.#adopted++
     for (const listener of this.#adoptedListeners) listener()
     this.#emitRecoverableChange()
-    this.#writeImmediately()
+    this.#write()
   }
 
   onAdopted = (listener: () => void): (() => void) => {
@@ -362,7 +365,10 @@ export class Drafts {
     }
   }
 
-  #write(): void {
+  #write = (): void => {
+    clearTimeout(this.#timer)
+    clearTimeout(this.#latest)
+    this.#latest = undefined
     const stored = this.#serialized()
     this.#tell(stored)
     if (!this.#storage) return
@@ -386,21 +392,13 @@ export class Drafts {
   }
 
   #scheduleWrite(): void {
-    if (this.#timer !== null) clearTimeout(this.#timer)
-    this.#timer = setTimeout(() => {
-      this.#timer = null
-      this.#write()
-    }, WRITE_DELAY_MS)
-  }
-
-  #flushNow = (): void => {
-    if (this.#timer !== null) clearTimeout(this.#timer)
-    this.#timer = null
-    this.#write()
+    clearTimeout(this.#timer)
+    this.#timer = setTimeout(this.#write, WRITE_DELAY_MS)
+    this.#latest ??= setTimeout(this.#write, WRITE_LATEST_MS)
   }
 
   #onVisibilityChange = (): void => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') this.#flushNow()
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') this.#write()
   }
 
   #emitRecoverableChange(): void {
@@ -439,7 +437,7 @@ export class Drafts {
     const entry = this.#entry(key)
     if (isEmpty) {
       delete entry.live
-      this.#writeImmediately()
+      this.#write()
     } else {
       const copied = copyDraft(draft)
       entry.live = draft.attachments.some((attachment) => attachment.kind === 'image')
@@ -448,12 +446,6 @@ export class Drafts {
       this.#scheduleWrite()
     }
     this.#prune(key, entry)
-  }
-
-  #writeImmediately(): void {
-    if (this.#timer !== null) clearTimeout(this.#timer)
-    this.#timer = null
-    this.#write()
   }
 
   #prune(key: SessionKey, entry: { live?: Draft; recoverable: RecoverableDraft[] }): void {
@@ -500,7 +492,7 @@ export class Drafts {
     entry.recoverable = remaining
     this.#prune(key, entry)
     this.#emitRecoverableChange()
-    this.#writeImmediately()
+    this.#write()
   }
 
   /** Swap a recovery into the chosen composer, retaining its current draft. */
@@ -542,7 +534,7 @@ export class Drafts {
     this.#prune(key, entry)
     this.#prune(destination.key ?? UNSCOPED_RECOVERY_KEY, target)
     this.#emitRecoverableChange()
-    this.#writeImmediately()
+    this.#write()
     return restored
   }
 
@@ -561,7 +553,7 @@ export class Drafts {
     this.#forgotten.add(key)
     this.#entries.delete(key)
     this.#emitRecoverableChange()
-    this.#writeImmediately()
+    this.#write()
   }
 }
 

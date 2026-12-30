@@ -9323,6 +9323,11 @@ app opens each time on a new port, so no storage of the window's outlives it.
   it that it tells them `again`. The desk refuses those for a box that was sent or cleared
   since the desk started, or its sent words would come back after the next quit. Written
   anew, the same words are kept.
+- **Typing that never pauses is kept too, a second behind.** A window writes its drafts at
+  a pause of a quarter of a second, and some people make none for a whole passage: a
+  killed app had lost all of it. The first unwritten change is now written a second later
+  at the latest. One write takes about 1 ms with 200,000 characters in the box, and 10 ms
+  with everything the desk keeps, so typing does not feel it.
 - **A draft that grows too long takes its older version along.** Half of it, back after a
   quit, reads as all of it.
 - **A file that fails costs the kept words, never the box.** A damaged one is put aside and

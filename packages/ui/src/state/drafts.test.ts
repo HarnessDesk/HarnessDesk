@@ -162,6 +162,22 @@ describe('draft reload storage', () => {
     expect(reloaded.recoverable(UNSCOPED_RECOVERY_KEY)[0]?.attachments[0]?.name).toBe('new.md')
   })
 
+  it('keeps what is typed without a pause, a second behind at most, and writes no more often than that', async () => {
+    const told: string[] = [], drafts = new Drafts()
+    await drafts.connect({ read: async () => [], keep: async (_key, draft) => { told.push((draft?.['live'] as { text: string }).text); return true } })
+    const wrote = vi.spyOn(Object.getPrototypeOf(sessionStorage) as Storage, 'setItem')
+    let text = ''
+    for (let at = 100; at <= 5_000; at += 100) {
+      drafts.setLive(a, { text: text += 'x', attachments: [] })
+      vi.advanceTimersByTime(100)
+      const missing = [new Drafts().live(a)?.text ?? '', told.at(-1) ?? ''].map((kept) => text.length - kept.length)
+      expect(Math.max(...missing), `${at} ms`).toBeLessThanOrEqual(10)
+    }
+    expect(wrote.mock.calls.length).toBeLessThanOrEqual(6)
+    vi.advanceTimersByTime(300)
+    expect([new Drafts().live(a)?.text, told.at(-1)]).toEqual([text, text])
+  })
+
   it('mirrors text and path chips but never image data URLs', () => {
     const drafts = new Drafts()
     const imagePath = `data:image/png;base64,${'A'.repeat(2 * 1024 * 1024)}`
