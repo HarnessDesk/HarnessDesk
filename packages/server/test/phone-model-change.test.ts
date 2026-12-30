@@ -61,6 +61,7 @@ class ModelChat extends FakeSession {
     if (id === 'approvals' && (['stuck', 'latestuck'].includes(model) || this.by.eager === true && this.values['effort'] === 'xhigh')) return
     if (id === 'effort' && this.by.eager && value === 'xhigh') this.values['approvals'] = 'never'
     if (id === 'approvals' && this.by.unmoved) return
+    if (id === 'approvals' && this.by.drops) { this.by.bare = true; this.say(); return }
     if (id === 'approvals' && this.by.slow) { this.values[id] = value; this.say(); await pause(60); return }
     if (id === 'approvals' && this.by.refuses) throw new Error('Not now.')
     if (id !== 'model') { this.values[id] = value; this.say(); return }
@@ -104,6 +105,8 @@ class ModelAgent extends FakeRuntime {
   stays = false
   /** It says yes to another permission and stays on the one it has. */
   unmoved = false
+  /** Its permission goes away as it is set. */
+  drops = false
   /** What it brings a conversation back on after it started again. */
   back: Values = {}
   constructor(models: readonly ModelInfo[] = NAMES.map((id): ModelInfo => ({ id, displayName: title(id), supportsImages: false, ...(id === 'plain' ? { isDefault: true } : {}),
@@ -648,6 +651,46 @@ test('a permission nobody can compare is put to the person, also where the model
     await last.send()
     assert.deepEqual(last.chat.sentOn, ['wide never'])
   }
+})
+
+test('a permission that goes away with the model of the chat stops the next message once, and says so', async t => {
+  const first = await ownChat(t, 'bare')
+  await first.send('Go on')
+  const second = await restarted(t, first, { approvals: 'all' })
+  assert.deepEqual(second.chat.asked, ['model=bare'])
+  await assert.rejects(second.send(), /^Error: This conversation came back on Ask for everything, and that setting is gone with its model\. Choose another, or send again to go on as it is\.$/)
+  assert.deepEqual(second.chat.sentOn, [])
+  // Written down while it is held, the chat is still the one that asks.
+  await second.host.call('session/options/set', { ...second.at, optionId: 'model', value: 'bare' } as never)
+  await until(() => kept(first.root)['approvals'] === 'all')
+  await second.send()
+  assert.equal(second.chat.sentOn.length, 1)
+  // Nothing went away, or nothing could ask less than it did.
+  let last = second
+  for (const back of [{ model: 'bare' }, { approvals: 'never' }] as Values[]) {
+    last = await restarted(t, { ...first, ...last }, back)
+    await last.send()
+    assert.equal(last.chat.sentOn.length, 1)
+  }
+})
+
+test('a permission that goes away as it is put back stops the next message too', async t => {
+  const first = await ownChat(t, 'wide')
+  await first.send('Go on')
+  const second = await restarted(t, first, { model: 'plain', approvals: 'all' }, { drops: true })
+  assert.deepEqual(second.chat.asked, ['model=wide', 'approvals=all'])
+  await assert.rejects(second.send(), /^Error: This conversation came back on Ask for everything, and that setting is gone with its model\./)
+  assert.deepEqual(second.chat.sentOn, [])
+})
+
+test('while the desk stays open, a chat whose model never had a permission goes on without a question', async t => {
+  const { agent, at, chat, host } = await ownChat(t, 'bare')
+  await host.call('session/close', at as never)
+  agent.sessions.delete(String(chat.id))
+  await host.call('session/resume', at as never)
+  assert.deepEqual(agent.chats[1]!.asked, ['model=bare'])
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Go on' }] } as never)
+  assert.equal(agent.chats[1]!.sentOn.length, 1)
 })
 
 /** The desk stays open; the chat's handle goes, and its agent brings the chat back on `back`. */

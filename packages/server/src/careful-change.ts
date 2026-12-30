@@ -89,7 +89,7 @@ const TRIES = 5
 
 const permits = (option: ConfigOption): boolean => option.category === '_permissions' || option.category === 'mode' || option.id === 'mode'
 /** On the value that lets the agent do most, so nothing that comes after it asks less. */
-const widest = (option: ConfigOption): boolean => option.type === 'boolean' ? option.currentValue : option.choices.find(choice => choice.value === option.currentValue)?.risk === 'high'
+export const widest = (option: ConfigOption): boolean => option.type === 'boolean' ? option.currentValue : option.choices.find(choice => choice.value === option.currentValue)?.risk === 'high'
 /** Known to ask as much as the control can. */
 const asksMost = (option: ConfigOption): boolean => option.type === 'boolean' ? !option.currentValue
   : option.currentValue === option.carefulOrder?.[0] || option.currentValue === option.collaboration?.planValue

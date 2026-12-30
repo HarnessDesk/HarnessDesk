@@ -67,7 +67,7 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
-import { CarefulChanges } from './careful-change.js'
+import { CarefulChanges, widest } from './careful-change.js'
 import { asInProject, keepAsSettled, sendAsSettled } from './careful-start.js'
 import { PhoneWork, PhoneWorkRefusal, SIGN_IN_ON_COMPUTER, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
@@ -14845,12 +14845,17 @@ export class Host {
       // back on. Asking less than that is nobody's choice.
       for (const came of brought) {
         const to = placed.get(came.id) ?? came.currentValue, now = marked(came.id)
-        if (!now || unplaced.permissions.has(came.id) || !looser(now, to, came)) continue
-        await live.setOption(came.id, to).catch(error => this.#logger.info('a permission did not go back in the reopened conversation', {
-          runtime: runtime.info.id, session: String(id), option: came.id, reason: describeError(error) }))
-        check()
-        const stands = marked(came.id)
-        if (stands && looser(stands, to, came)) hold(came.id, to, named(came, to), false, `This conversation ${placed.has(came.id) ? 'was' : 'came back'} on ${named(came, to)} and is on ${named(stands, stands.currentValue)} now.`)
+        if (unplaced.permissions.has(came.id) || now && !looser(now, to, came)) continue
+        if (now) {
+          await live.setOption(came.id, to).catch(error => this.#logger.info('a permission did not go back in the reopened conversation', {
+            runtime: runtime.info.id, session: String(id), option: came.id, reason: describeError(error) }))
+          check()
+        }
+        const stands = marked(came.id), stood = `This conversation ${placed.has(came.id) ? 'was' : 'came back'} on ${named(came, to)}`
+        if (stands) { if (looser(stands, to, came)) hold(came.id, to, named(came, to), false, `${stood} and is on ${named(stands, stands.currentValue)} now.`); continue }
+        // Gone with the model: nothing says what the agent does without it, unless it asked for nothing before. A chat that
+        // was let go in this run of the app without the control stood like that, and goes on.
+        if (!widest({ ...came, currentValue: to } as ConfigOption) && (remembered || now || Object.hasOwn(stored, came.id))) hold(came.id, to, named(came, to), true, `${stood}, and that setting is gone with its model.`)
       }
       // Its model came from away from the desk: what had no place is held as strictly as before the app started again, and by
       // that guard alone. No message of a person's meets a hold in a Team's seat, so there it is only said, below.
