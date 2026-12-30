@@ -77,7 +77,11 @@ interface StorageLike {
 
 const STORAGE_KEY = 'harnessdesk:drafts:v1'
 const LEGACY_STORAGE_KEY = 'harnessdesk:recoverable-drafts:v1'
+/** A print of what the desk last had of each box, beside the mirror: a reload tells by it which words are still untold. */
+const TOLD_KEY = 'harnessdesk:drafts:told:v1'
 const WRITE_DELAY_MS = 250
+/** Typing that never pauses is written this long after its first unwritten change at the latest. */
+const WRITE_LATEST_MS = 1_000
 const MEMORY_ONLY = ' Not saved for a reload — it stays only while this window is open.'
 /** Recoveries from a refused first send have no conversation to own them yet. */
 export const UNSCOPED_RECOVERY_KEY = '\u0000new-session' as SessionKey
@@ -106,6 +110,12 @@ const defaultStorage = (): StorageLike | null => {
   } catch {
     return null
   }
+}
+
+const printOf = (text: string): string => {
+  let sum = 0
+  for (let at = 0; at < text.length; at += 1) sum = (Math.imul(sum, 31) + text.charCodeAt(at)) | 0
+  return `${text.length}:${sum}`
 }
 
 const copyDraft = (draft: Draft): Draft => ({
@@ -192,8 +202,9 @@ export class Drafts {
   #desk: DeskDrafts | null = null
   /** What the desk holds of each box, as text; null until it has said so. What differs from it is told. */
   #told: Map<string, string> | null = null
-  /** What was in a box when this window was loaded, or when the desk last went away: told as it is, it is told again. */
-  readonly #older: Map<string, string>
+  /** What the desk had of a box when this window was loaded, or when the desk last went away: told as it is, it is told again. */
+  readonly #older = new Map<string, string>()
+  readonly #prints = new Map<string, string>()
   /** The boxes this window's own storage had: a reload, which knows them better than the desk. */
   readonly #mirrored: ReadonlySet<SessionKey>
   readonly #adoptedListeners = new Set<() => void>()
@@ -201,7 +212,8 @@ export class Drafts {
   /** How often the desk's kept drafts came in: a box drawn before then reads its own again. */
   get adopted(): number { return this.#adopted }
   #nextId = 0
-  #timer: ReturnType<typeof setTimeout> | null = null
+  #timer: ReturnType<typeof setTimeout> | undefined
+  #latest: ReturnType<typeof setTimeout> | undefined
   #memoryOnly = false
 
   constructor(storage: StorageLike | null = defaultStorage(), options: { onMemoryOnly?: () => void; onTooLong?: () => void } = {}) {
@@ -210,7 +222,7 @@ export class Drafts {
     this.#onTooLong = options.onTooLong
     this.#read()
     this.#mirrored = new Set(this.#entries.keys())
-    this.#older = new Map(Object.entries(this.#serialized()).map(([key, draft]) => [key, JSON.stringify(draft)]))
+    this.#readPrints()
     const unassigned = this.live(LEGACY_NEW_SESSION_DRAFT_KEY)
     if (unassigned) {
       this.addRecoverable(UNSCOPED_RECOVERY_KEY, {
@@ -218,7 +230,7 @@ export class Drafts {
       })
       this.setLive(LEGACY_NEW_SESSION_DRAFT_KEY, { text: '', attachments: [] })
     }
-    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.#flushNow)
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.#write)
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.#onVisibilityChange)
   }
 
@@ -264,6 +276,27 @@ export class Drafts {
     } catch {
       // A malformed or unavailable legacy value is simply absent.
     }
+  }
+
+  #readPrints(): void {
+    let prints: unknown = null
+    try { prints = JSON.parse(this.#storage?.getItem(TOLD_KEY) ?? 'null') } catch { /* None: every box is told as new. */ }
+    if (!prints || typeof prints !== 'object') return
+    for (const [key, draft] of Object.entries(this.#serialized())) {
+      const text = JSON.stringify(draft), print = printOf(text)
+      if ((prints as Record<string, unknown>)[key] !== print) continue
+      this.#older.set(key, text)
+      this.#prints.set(key, print)
+    }
+  }
+
+  /** The desk has just this of these boxes now, or nothing. */
+  #deskHas(boxes: Iterable<readonly [string, string | undefined]>): void {
+    for (const [key, text] of boxes) {
+      if (text === undefined) this.#prints.delete(key)
+      else this.#prints.set(key, printOf(text))
+    }
+    try { this.#storage?.setItem(TOLD_KEY, JSON.stringify(Object.fromEntries(this.#prints))) } catch { /* A reload tells these words as new. */ }
   }
 
   #serialized(): Record<string, StoredDrafts> {
@@ -333,10 +366,12 @@ export class Drafts {
       entry.recoverable = [...[...stored.recoverable, ...beside].map((item) => ({ createdAt: Date.now(), ...item, id: ++this.#nextId })), ...entry.recoverable]
     }
     this.#told = told
+    const own = this.#serialized()
+    this.#deskHas([...told].filter(([key, text]) => JSON.stringify(own[key]) === text))
     this.#adopted++
     for (const listener of this.#adoptedListeners) listener()
     this.#emitRecoverableChange()
-    this.#writeImmediately()
+    this.#write()
   }
 
   onAdopted = (listener: () => void): (() => void) => {
@@ -356,13 +391,16 @@ export class Drafts {
       const again = text !== undefined && this.#older.get(key) === text
       if (!again) this.#older.delete(key)
       desk.keep(key, draft ? { ...draft } : null, again).then(
-        (kept) => { this.#older.delete(key); if (!kept) this.#onTooLong?.() },
+        (kept) => { this.#older.delete(key); this.#deskHas([[key, kept ? text : undefined]]); if (!kept) this.#onTooLong?.() },
         () => { if (told.get(key) === text) hold(before) },
       )
     }
   }
 
-  #write(): void {
+  #write = (): void => {
+    clearTimeout(this.#timer)
+    clearTimeout(this.#latest)
+    this.#latest = undefined
     const stored = this.#serialized()
     this.#tell(stored)
     if (!this.#storage) return
@@ -386,21 +424,13 @@ export class Drafts {
   }
 
   #scheduleWrite(): void {
-    if (this.#timer !== null) clearTimeout(this.#timer)
-    this.#timer = setTimeout(() => {
-      this.#timer = null
-      this.#write()
-    }, WRITE_DELAY_MS)
-  }
-
-  #flushNow = (): void => {
-    if (this.#timer !== null) clearTimeout(this.#timer)
-    this.#timer = null
-    this.#write()
+    clearTimeout(this.#timer)
+    this.#timer = setTimeout(this.#write, WRITE_DELAY_MS)
+    this.#latest ??= setTimeout(this.#write, WRITE_LATEST_MS)
   }
 
   #onVisibilityChange = (): void => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') this.#flushNow()
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') this.#write()
   }
 
   #emitRecoverableChange(): void {
@@ -439,7 +469,7 @@ export class Drafts {
     const entry = this.#entry(key)
     if (isEmpty) {
       delete entry.live
-      this.#writeImmediately()
+      this.#write()
     } else {
       const copied = copyDraft(draft)
       entry.live = draft.attachments.some((attachment) => attachment.kind === 'image')
@@ -448,12 +478,6 @@ export class Drafts {
       this.#scheduleWrite()
     }
     this.#prune(key, entry)
-  }
-
-  #writeImmediately(): void {
-    if (this.#timer !== null) clearTimeout(this.#timer)
-    this.#timer = null
-    this.#write()
   }
 
   #prune(key: SessionKey, entry: { live?: Draft; recoverable: RecoverableDraft[] }): void {
@@ -500,7 +524,7 @@ export class Drafts {
     entry.recoverable = remaining
     this.#prune(key, entry)
     this.#emitRecoverableChange()
-    this.#writeImmediately()
+    this.#write()
   }
 
   /** Swap a recovery into the chosen composer, retaining its current draft. */
@@ -542,7 +566,7 @@ export class Drafts {
     this.#prune(key, entry)
     this.#prune(destination.key ?? UNSCOPED_RECOVERY_KEY, target)
     this.#emitRecoverableChange()
-    this.#writeImmediately()
+    this.#write()
     return restored
   }
 
@@ -561,7 +585,7 @@ export class Drafts {
     this.#forgotten.add(key)
     this.#entries.delete(key)
     this.#emitRecoverableChange()
-    this.#writeImmediately()
+    this.#write()
   }
 }
 

@@ -46,13 +46,14 @@ export class UnsentMessages {
 
   /**
    * Keeps what a box holds now, or with null forgets it. `false` when it is too long to be kept; its older version goes
-   * too, since that would come back as if it were the last. `gone` for words told again that were sent or cleared.
+   * too, since that would come back as if it were the last. `gone` for words told again that were sent or cleared, or that
+   * another window has written on since.
    */
   keep(key: string, draft: UnsentMessage['draft'] | null, again = false): Promise<boolean | 'gone'> {
     return this.#next(async () => {
       if (this.#closed) return false
       const entries = await this.#read()
-      if (draft !== null && again && this.#gone.has(key)) return 'gone'
+      if (draft !== null && again && (this.#gone.has(key) || entries.has(key))) return 'gone'
       const size = draft === null ? 0 : JSON.stringify(draft).length
       if (draft === null || size > UNSENT_LIMITS.each) {
         this.#gone.delete(key)
