@@ -5,56 +5,80 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
-## Unreleased
+## 0.8.0-beta.8 — 2026-12-30
 
-- **A request on your phone says all that Allow will do.** A moved file shows its old and new name, a command that runs in another folder names it, and a request for more permission says which folders it may read or write and for how long. When the agent left something out, or it can't all be shown, the card says so and you decide on the computer. **Decline** works from the phone as before.
-- **Code that looks up a token is readable on your phone again.** A change with a line such as `const token = await getToken()` was hidden as if it held a secret, and could only be allowed on the computer. You now read it and answer from the phone. A key or a password written in the code stays hidden, and so do an invitation link's last part and a secret on the lines under its name.
-- **Dex answers your newest message first.** When it had stopped on an earlier request and you wrote something else, nothing told it which came first. It now answers the new message, then says in a sentence what became of the earlier one.
-- **Dex tells you how to archive or delete many chats at once.** It said it couldn't find out. It now says where to press, on the computer and on the iPhone. The press stays yours.
-- **Dex says why it was refused.** When something it tried wasn't allowed, such as writing into a chat you had taken over, it stopped with a sentence that gave no reason. It now says what didn't happen, why, and what you can do. What was refused stays refused.
-- **Chats have short names.** Where an agent gives a chat no name, the lists showed its whole first sentence. They now show a few of your own words, such as **Fix the checkout total, it rounds twice** for “Hi, can you please fix the checkout total, it rounds twice and…”, on the computer, the phone and in notifications. The whole line is on hover, and search still finds every word of it. A name you or the agent gave stays as it is.
-- **An agent names its chat after the first answer.** Where the agent can be asked without leaving anything in its own list, the desk asks it once for a name of a few words, on its cheapest model, and the chat's row changes to it where it stands. Works with Codex and Claude Code. A name you or the agent gave is never replaced. **Name chats automatically** in Settings › General turns it off.
-- **Open a replaced folder again and its chats carry on.** After a restore, a move to a new computer or a fresh clone, opening the project at the same path lets its chats take replies again; what they had been allowed to do there, and their Undo from before, stay with the old folder.
-- **Unpacking an older folder into a project no longer makes it another project.** On a Mac, copying or unpacking an older folder into a project's own could make it read **Folder changed**, and opening it again lost its **Allow**. On the disk your home folder is on it stays the same project.
-- **Search finds an old conversation by its name.** ⌘K and the sidebar's **Filter by title** looked only at the conversations already loaded, so on a desk with more than one page an older one was not found by its full name. They now look through every conversation on the desk, of every agent, including names you gave by renaming.
-- **A stopped Run says it once.** Its page had a line above the Flow and, under it, a card saying the same. The card stays, with **Run again…**.
-- **A saved Lead key that can't be read says so on an agent too.** With an agent chosen under **Runs on**, Settings › Lead called the same key **Configured**. It now reads **Can't be read on this computer** either way. Dex goes on running on the agent, and the saved key is not touched.
-- **The model's name is whole in Dex's message box.** A longer name was cut short, so **GPT-6.2-Sol** read **GPT-6**, which is another model. It is now cut only when the row has no more room, and then ends in an ellipsis.
-- **Open a copy in another folder no longer lands in another chat's worktree.** The copy took whatever folder was open last, so two chats could write in one worktree. A chat that had a worktree now starts its copy in the project's main folder, and so does any copy whose open folder is another chat's worktree.
-- **A chat whose worktree and branch are both gone says so.** The notice said the branch still had every commit. It now says the branch is gone too and does not offer **Recreate worktree**.
-- **Recreate worktree says when something else stands at that place.** With a file or another folder there, it answered that the worktree was already there. It now names the place and leaves what is there.
-- **A refused change of agent names the setting in the way.** A chat on **Auto** was told it had custom permissions. It now says which mode it is in and which to set, and the notice goes once the change has worked.
-- **An answer that Quit or Stop cut off still says so after a restart.** In a chat with a file or a picture, the half answer looked finished when you opened it again: the line saying it was stopped was gone, and so was **Continue**. Both now stay, with the time it really ended, also after a crash. An answer the agent did finish later reads as finished. Chats already saved as finished stay that way.
-- **What you wrote and did not send is still there after a quit.** It was gone from the message box, from New session and from New Team. It now comes back when you open HarnessDesk again, also after a crash: then at most the last second or two of typing is missing.
-- **Replies you typed while an agent worked are kept when HarnessDesk quits.** They were lost by a quit, and the question before it did not say so. After a quit or **Restart to Update** they wait above the message box again with **Stopped when HarnessDesk quit.**, and go when you press **Send now**. A message set for later still goes with the app, as its menu says.
-- **A branch a Team works on is not renamed under it.** Renaming it in the Git pane left the agent unable to commit and its card stuck. The rename is now refused, and says which Team works there and that you can rename the branch after you wrap it, though the Team's restored chats may then open in the main checkout.
-- **A card whose worktree is on another branch asks for you.** The agent went back and forth between two refusals. Now both give the command that puts it right, and the card moves to Needs you with the same one. Commits made on the other branch are counted and brought along, and the card is not finished without them. Then the same Run goes on.
-- **Remove project works again after a chat changed agents.** **Remove** stayed grey for good. It now goes ahead: your files and that chat stay, and the question says before the press where the chat is afterwards, usually under **Other projects**.
-- **A greyed Archive says why in your words.** On a chat that changed agents, **Archive**, **Remove** and **Delete** said "Linked sessions are kept together." They now say "A chat that changed agents can’t be archived yet.", each with its own verb, on the phone too.
-- **A test run no longer buries the answer under its refused pushes.** Hundreds of **Not pushed** lines from throwaway repositories now fold to one, **Not pushed in temporary folders ×213**, opened with a click; other git notes of one kind that follow each other fold too. A push refused in your own project stays a line of its own. Conversations recorded before this keep their separate lines.
-- **A slow new worktree says what it is waiting for.** After a few seconds **Starting the session…** reads **Writing the worktree’s files…**. When Git is cut off for taking too long, the notice says to try again when the disk is less busy, and that your message is back in the box when it is.
-- **A file that Git has only in part no longer blocks a worktree.** Results that a filter keeps out of a notebook's commits, or other line ends, made **Bring it back** and **Remove** refuse with "Commit or stash them", which cannot be done. The question now names the file beforehand, "Git has run.ipynb, but not all that is in it", and its button is the yes to that. It covers only the files it named: when another one comes, it asks again.
-- **Bring it back takes only what you were shown.** An `.env` or a database that appeared after the question went with the worktree's folder, and a worktree somebody had switched brought another branch home. Both now move nothing and ask again.
-- **Prune no longer drops work with a worktree's record.** With the folder gone, staged files, changes a stopped rebase had set aside and commits of a submodule can be in Git's record alone, and History's **Prune** and **Remove…** dropped them without a word. Prune now keeps such a record and says what it has, and Remove names it before you confirm.
-- **Removing a worktree counts all the commits that go with it.** With more than twenty that are on no branch, the question said twenty. It now names twenty and says how many more there are, and asks again when one is added.
-- **A yes to losing commits no longer takes a submodule along.** In History, removing a worktree you had made yourself deleted its submodules too, with commits only they had. It now stops and says so. When there are changed files to discard as well, both ways to remove a worktree name the submodules' commits that were not pushed.
-- **A conversation comes back even when its worktree's folder is gone.** With the folder deleted in the Finder, **Restore** and **Recreate worktree** failed. They now make the worktree again from its branch, also when a hook of the project fails after that. When it cannot be made, such as after **Bring it back** or with the disk unplugged, **Restore** opens the conversation in the main checkout, says why, and tells the agent with your next message. A message sent to it in the archive is refused with the reason instead. In Settings › Archive a kept worktree without a folder says **Folder is gone**, and **Clear** takes it off the list; its branch is kept. Work that only Git's record of the worktree has, such as staged files or a submodule's commits, is named and stays.
-- **A phone's Sessions list no longer fills with chats whose folder is gone.** As in the desktop's sidebar, they are left out unless pinned, open with an agent, working or waiting for you. The list's counts match it, the archive and search still find them, and the Dashboard still counts what they finished.
-- **A phone that drops off while you pair it can come back.** If you look at another app before the computer's **Allow this phone?** is answered, use the same code again: it is the same question, not "already used". You have two minutes from when the phone first showed the code. While the phone is away, Allow is off and the dialog says what to do. If the phone doesn't come back, the dialog says so and offers a new code.
-- **An answer to Dex that is sent again counts once.** When the connection dropped before the phone heard back, trying again said the question was already answered. It now shows as sent.
-- **A locked keychain no longer leaves you stuck on the Lead's model key.** Settings › Lead and the Lead's page showed only that the key was not released, with no way to change what runs it. Both now still offer **Runs on**. Choose a signed-in agent and the page loads; the key is kept for later.
-- **Dex no longer asks for a key after you moved it to an agent.** When the model service had refused the saved key and you chose a signed-in agent under **Runs on**, the page still said to enter a working key and had no **Resume**. It now says that you changed what runs Dex, and **Resume** goes on with your message. The same goes for a key this computer can't read or a locked keychain, and for one agent in place of another that was stopped. A plan or anything else that waits for you stays as it is.
-- **You see that a branch moved after its review before you open the merge question.** The merge step's card and the Team's waiting line now read **Older version reviewed**, and the question names the two commits instead of a long branch name. After **Review again**, Details no longer reads Abandoned, and goes on to the new merge step when it opens.
-- **A step that sent the work back no longer reads Done.** After **Send back to the writer**, the merge step showed **Done** with its time while the writer was working again, so a glance took the change for merged. It now waits, as a step not reached, until it is asked again, and so do the checks and the review in between, on the Run's page, the Teams board and the phone's path. The Run's record keeps the first round and says it was sent back.
-- **A chat doesn't go on asking less than you chose.** When an agent starts again and doesn't take back the permission a chat was on, your next message used to go out on the wider one. It is now refused and says which permission the chat is on. Choose another, or send again.
-- **A chat says when its agent did not take back its model.** After a restart an agent could say yes to the model or the effort a chat was on and stay on its own, and your next message ran there. It is now refused once and names both. Choose another, or send again.
-- **What a chat may do is said in one word.** The details card read "Access · No extra limits" while the message box read "Auto" for the same chat. The card now says the message box's word. Where you have limited a chat further, the card says that as before.
-- **A worktree keeps the name of the chat that did the work.** Under Work in › Continue earlier work, a later chat, often one that only read the work, could still take the name: after the worktree had been moved, or when the first chat's record there had ended.
-- **Restart to Update says that it is working.** After the press macOS unpacks the new version, for minutes, with nothing on screen, so the press looked dead. The sidebar, the application menu and Settings now read **Updating, restarts by itself**, and a second press does nothing. With chats at work it first asks, as Quit does, also with **Keep agents running** on, since the restart stops them. Quitting while it unpacks asks about working chats like any quit, and nothing restarts after it. If the install fails, or no restart comes in ten minutes, the offer comes back with the reason and the next press tries again.
-- **Dex says when its project folder needs opening.** After a disk was replaced or the folder was closed, Dex looked ready, tried three times and then sent you to the computer's permissions, which had nothing to do with it. Its page and the phone now say **Dex's project folder needs to be opened again on this computer**, with **Open folder** on the computer. Nothing is asked of a model until then, your message stays in the box, and an interrupted reply goes on by itself.
-- **A project whose folder is another one now says so.** After a disk was replaced or a folder was copied back, a project could read **Folder not found** although it was there, or show nothing while every action in it was refused. It now reads **Folder changed**, and **Open again** in its menu puts it right.
-- **Wrapping a Team cleans up after it, and says what stays.** The branches HarnessDesk made for the Team's worktrees go with them once all their commits are on the branch the change was merged into, and so does the empty folder they leave. The review says how many branches go. What stays is named there and on the receipt in the same words: whose it was, why, and what you can do about it. A branch in the middle of a rebase or a bisect stays, also when Archive or **Session branches…** would delete it. All three check again at the moment a branch goes that its work is still where it was merged, so a Reset just before keeps it. A wrap that was cut off while it archived clears its worktrees at the next start. Other Teams no longer wait while one is wrapped. The buttons read **Reading receipt…** and **Wrapping…** while they work.
-- **A draft set aside no longer says it was not sent.** When you restored a refused message over something you had typed since, your newer words waited above the message box as **Message not sent.**, though nobody had tried to send them. They now read **Draft kept.**, with **Restore** to swap them back.
+This beta keeps more of your work and says more plainly what is going on, on the Mac, in the browser and on the phone. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.
+
+**What an agent asks you**
+
+- **Words you are typing no longer answer a request.** They stay in, or go back to, the message box. On every request 1 is no and 2 is yes, this once; answers that last have no number key. Escape no longer answers a request or ends the turn.
+- **A request on a phone or in a browser says all that Allow will do:** the file it reads, the address it opens, both names of a moved file, the folder a command runs in, and which folders an agent may read or write and for how long. When something is missing or can't be shown, the card says so and you allow it on the computer. **Decline** works from anywhere.
+- **A request to use a connected tool shows what the tool is given,** such as the title and text of an issue it is to save. What doesn't fit opens on the computer.
+- **Changes on a phone or in a browser show each line of code exactly as it is in the file.** Where a key or a folder of your computer is left out, the line says so, and an edit with a hidden part is allowed on the computer.
+- **An edit inside the project is no longer marked High risk** only because the agent asked for it as a permission. Files that run later, such as `package.json` or CI settings, keep the mark.
+- **What you answered stays in the conversation,** where it was asked. Codes, logins and card numbers you typed are not kept.
+
+**Nothing lost when HarnessDesk closes**
+
+- **Words you had not sent are in the message box again after a quit or a crash,** for up to 30 days, also in New session and New Team. After a crash the last second or two of typing can be missing. Pasted pictures are not kept.
+- **Replies you typed while an agent worked are kept when HarnessDesk closes.** They wait above the message box and go when you press **Send now** or **Continue**.
+- **A message set with Send later is still there after a quit, an update or a crash,** and goes at its time. If the app was closed at that time, it waits for you instead of going late.
+- **After a restart a conversation never comes back with wider permissions than you left it with.** If that can't be told, your next message waits and says which one it was on.
+- **A chat says when its agent did not take back its model or effort after a restart.** Your next message waits once, so nothing runs on another model unnoticed.
+- **An answer that Quit or Stop cut off still says so after a restart,** and still offers **Continue**.
+- **An answer that was on the screen is kept when HarnessDesk closes unexpectedly,** up to its last save a few seconds before. A chat whose agent closed by itself says that, not "Stopped", and Dex no longer reads such work as finished.
+- **The window opens again where you left it,** at the size and place it had.
+- **Work that goes on after its turn is no longer ended by a refresh.** A dev server, a test run or a sub-agent keeps running when HarnessDesk refreshes its agent or lets a quiet chat rest. Changing effort or output style while Claude works no longer stops it either. Quit and **Restart to Update** ask first and name what stops for good.
+- **Stop also ends sub-agents that go on after a reply,** from the phone, the browser and Dex as in the window. It is for the turn you saw, never for the next one.
+
+**Git and worktrees**
+
+- **Drop, Apply and "Apply and drop" act on the stash you see,** even when an agent has stashed something since.
+- **"Commit and merge" does both from the notice.** It names the files and the branch, and stops when either has changed since.
+- **"Bring it back" says what is in the way,** with the files, before the worktree goes, and takes only what you were shown. Switching away from commits that are on no branch asks for a branch name first.
+- **A project whose folder is another one now says so.** After a disk was replaced or a folder was copied back, it reads **Folder changed**, and **Open again** puts it right.
+- **Removing a worktree says what goes with it.** It counts every commit that is on no branch, names staged files and a submodule's own commits, and asks again when something is added. **Prune** keeps a record that still holds such work.
+- **A copy of a chat starts in the project's main folder,** never in another chat's worktree.
+- **A conversation comes back even when its worktree's folder is gone.** The worktree is made again from its branch. When that can't be done, the conversation opens in the main checkout and says why.
+- **A file that Git has only in part no longer blocks a worktree,** and a slow new worktree says what it waits for.
+
+**Teams**
+
+- **A Team that stands still says why** on your phone and in the browser, in the same words as the app, and can be stopped or run again from there.
+- **A Team's card is no longer finished without commits** that Git cannot read or that a rebase left out: the Team stops and says so first.
+- **A branch a Team works on is not renamed under it.** A card whose worktree is on another branch gives the command that puts it right, and then goes on.
+- **Wrapping a Team cleans up after it.** Branches HarnessDesk made for it go once their work is merged, and the review says what stays and why.
+
+**Dex**
+
+- **Dex goes on when a project's folder is gone,** and answers your newest message first.
+- **Write to Dex while it works.** Your messages wait in a list you can change, and go one by one as it finishes. If Dex asks you something, they wait until you answer or press **Continue**. On the phone and in the browser this is as before.
+- **Dex says why it was refused,** and when its own project folder needs opening.
+- **An answer to Dex that is sent twice counts once.** After a dropped connection it no longer says that the question was already answered.
+- **Dex goes on after you change what runs it,** also when a saved key can't be read.
+
+**On the phone and in the browser**
+
+- **Change a chat's model and effort from the phone or a paired browser.** A new model never leaves the agent asking less than before. On the iPhone this comes with a later version of the app.
+- **Picking another agent for a new session shows its models, effort and permissions,** or says why it cannot start.
+- **Long answers and your own long messages show whole,** up to 32,000 characters.
+- **Links and file names in an answer can be read there.** Keys, addresses that let somebody in and folders outside the project stay hidden, and each hidden part is marked. Short sign-in codes stay hidden too, and code that only looks up a token is readable.
+- **A phone's Sessions list no longer fills with chats whose folder is gone,** and a phone that drops off while you pair it can come back with the same code for two minutes.
+
+**The sidebar**
+
+- **A chat or Team that waits for you is in sight whatever its project,** also when the open project fills the list.
+- **A project you add with Open Folder stays until you remove it.** Folders that are gone are counted together and can be forgotten. Two clones of one repository are one project from the start.
+- **A question says that it waits for your answer,** not your approval, and the bell shows how many things need you.
+- **Removing a project says when its Approvals choice goes too.**
+
+**Also**
+
+- **A chat without a name gets a short one** instead of its whole first sentence. The agent is asked once, with the first message and the start of its answer. **Name chats automatically** in Settings › General turns it off. A name you gave is never replaced.
+- **A refused change of agent names the setting in the way,** and which one to choose.
+- **Search finds an old conversation by its name,** on every page of the list and of every agent.
+- **Remove project works again after a chat changed agents.**
+- **A test run no longer buries the answer under its refused pushes.** Hundreds of **Not pushed** lines fold to one.
 
 ## 0.8.0-beta.7 — 2026-12-27
 
