@@ -213,6 +213,37 @@ test('a check that ran beside a file nobody committed is not shown to a reviewer
   assert.match(await d.host.teamPlane.runCheck(reviewer.id, { name: 'verify' }, scopeOf(reviewer)), /^verify failed \(exit 1\)/)
 })
 
+for (const during of [true, false]) test(`a Team the person stopped ${during ? 'during its check' : 'after its check'} waits for nobody on a phone`, async (t) => {
+  const flow = [
+    'version: 2', 'name: Write, then check', 'roles:',
+    '  writer: { kind: agent, uses: implementer, grant: edit, isolate: true }',
+    `  verify: { kind: check, run: "node ${during ? 'slow' : 'value'}.mjs", exits: { "0": pass }, otherwise: fail, timeout: 60 }`,
+    '  close: { kind: person, outcomes: [closed] }',
+    'seed: { role: writer, title: Write it }', 'rules:',
+    '  - { id: verify, on: writer, when: { every: [done] }, then: { role: verify, title: Check it } }',
+    '  - { id: close, on: verify, when: { every: [pass] }, then: { role: close, title: Close it } }',
+    '',
+  ].join('\n')
+  const d = await desk(t, flow)
+  const [writer] = await d.until('the writer claiming', (all) => all[0]?.state === 'claimed')
+  const lane = (await d.repo.git('worktree', 'list', '--porcelain')).split('\n').filter((line) => line.startsWith('worktree '))[1]!.slice('worktree '.length)
+  await writeFile(join(lane, 'value.txt'), 'committed\n')
+  assert.match(await d.host.teamPlane.commitWork(writer!.id, 'The value', scopeOf(writer!)), /^Committed 1 file/)
+  await d.host.teamPlane.complete(writer!.id, { outcome: 'done' }, scopeOf(writer!))
+  await d.until('the check', (all) => all.some((one) => one.role === (during ? 'verify' : 'close')))
+  if (during) for (const end = Date.now() + 15_000; !(await d.host.call('evidence/board', { room: d.goal }) as BoardEvidence).cards.some((one) => one.running.length > 0);) {
+    assert.ok(Date.now() < end, 'the check started')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  await d.host.call('flow/execution/stop', { run: d.host.flowsPlane.executionsFor(d.goal)[0]!.id, reason: 'Enough for today' })
+  const seen = async () => {
+    const view = await d.host.call('goal/read', { goal: d.goal }) as GoalView
+    const { rows } = await d.host.call('phone/teams/list', {}) as { readonly rows: readonly { readonly id: string; readonly status: string }[] }
+    return [view.stage, view.stageReason, rows.find((one) => one.id === d.goal)?.status]
+  }
+  assert.deepEqual(await seen(), ['idle', 'stopped', 'stopped'])
+})
+
 test('a passing run_check never opens a rule guarded on that check', async (t) => {
   const d = await desk(t)
   const { reviewer } = await toReview(d)
