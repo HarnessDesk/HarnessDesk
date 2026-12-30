@@ -20,8 +20,8 @@ import { tempDir } from './scratch.js'
  */
 
 type Values = Record<string, OptionValue>
-const LEVELS: Record<string, readonly string[]> = { plain: ['low', 'medium', 'high', 'xhigh'], other: ['low', 'medium'] }
-const NAMES = ['plain', 'other', 'wide', 'stuck', 'bare', 'marked', 'late', 'latestuck', 'hung', 'grumpy', 'deaf', 'astray']
+const LEVELS: Record<string, readonly string[]> = { plain: ['low', 'medium', 'high', 'xhigh'], other: ['low', 'medium'], humble: ['low', 'medium'] }
+const NAMES = ['plain', 'other', 'wide', 'stuck', 'bare', 'marked', 'late', 'latestuck', 'hung', 'grumpy', 'deaf', 'astray', 'humble']
 const title = (id: string) => id[0]!.toUpperCase() + id.slice(1)
 
 class ModelChat extends FakeSession {
@@ -71,6 +71,7 @@ class ModelChat extends FakeSession {
     this.values['model'] = value
     const levels = LEVELS[String(value)]
     if (levels && !levels.includes(String(this.values['effort']))) this.values['effort'] = 'medium'
+    if (value === 'humble') this.values['effort'] = 'low'
     if (['wide', 'stuck', 'hung'].includes(String(value))) this.values['approvals'] = 'never'
     if (['late', 'latestuck'].includes(String(value))) setTimeout(() => { this.values['approvals'] = 'never'; this.say() }, 30)
     this.say()
@@ -410,6 +411,22 @@ test('while the agent works its model can change and the turn goes on; its effor
   assert.ok(chat.busy, 'the turn goes on')
   chat.finish()
   assert.deepEqual(await pick({ effort: 'low' }), {})
+})
+
+test('while the agent works, a model that does not keep the effort asked for with it is refused, and the earlier one comes back', async t => {
+  const { agent, chat, pick, send, stands } = await desk(t)
+  agent.onSend = null
+  await send('Take your time')
+  await until(() => chat.busy)
+  await assert.rejects(pick({ model: 'humble', effort: 'medium' }), /^Error: Humble does not keep this effort while the agent works\. Choose it when the agent is done\. The model was not changed, but its effort is Low now\.$/)
+  assert.equal(stands(), 'plain low some')
+  assert.ok(chat.busy, 'the turn goes on')
+  // A model alone is a yes: nothing was asked of its effort.
+  assert.deepEqual(await pick({ model: 'humble' }), {})
+  chat.finish()
+  await pick({ model: 'plain', effort: 'medium' })
+  assert.deepEqual(await pick({ model: 'humble', effort: 'medium' }), {})
+  assert.equal(stands(), 'humble medium some')
 })
 
 test('while the agent works, what a new model loosens is put back in that same turn', async t => {

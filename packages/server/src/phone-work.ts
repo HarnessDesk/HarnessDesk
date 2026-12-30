@@ -2303,8 +2303,8 @@ export class PhoneWork {
         const effort = selectOf(hold.options(), 'thought_level'), value = effortId(levelsOf(hold.options()), params.effort)
         if (!effort || value === undefined) return refuse('That effort is not available for this model.')
         if (effort.currentValue === value) return {}
-        // The effort it had, which the new model did not keep, is not one the person asked to change.
-        if (working()) return params.effort === had ? {} : refuse('The agent is working. Change its effort when it is done.')
+        // The effort was asked for with the model, also where it is the one the session had.
+        if (working()) return refuse(params.effort === had ? `${scrub(choice?.label ?? '', 60) || 'This model'} does not keep this effort while the agent works. Choose it when the agent is done.` : 'The agent is working. Change its effort when it is done.')
         still()
         await put(effort, value)
         await askAsBefore()
@@ -2322,7 +2322,8 @@ export class PhoneWork {
         await hold.keep()
         const said = scrub(error instanceof Error ? error.message : '', 260) || 'The desk could not do that.'
         if (!moved) return refuse(`${said} ${effort()?.currentValue === from.effort ? 'The effort was not changed.' : 'The earlier effort could not be put back.'}`)
-        return refuse(selectOf(hold.options(), 'model')?.currentValue === from.model ? `${said} The model was not changed.`
+        const left = effort(), other = left && from.effort !== undefined && left.currentValue !== from.effort ? left.choices.find(one => one.value === left.currentValue)?.label ?? left.currentValue : null
+        return refuse(selectOf(hold.options(), 'model')?.currentValue === from.model ? `${said} The model was not changed${other ? `, but its effort is ${scrub(other, 40)} now` : ''}.`
           : `${said} The earlier model could not be put back. Look at this session on the computer before you send anything.`)
       }
     }))
