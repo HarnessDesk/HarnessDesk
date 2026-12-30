@@ -50,7 +50,7 @@ import { childrenOfSession } from '../lib/subagent-flow'
 
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
-import { currentIsWorktree, folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, onlyChangedAgentsHold, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
+import { currentIsWorktree, folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, onlyChangedAgentsHold, projectGroupRootOf, projectRootOf, repositoryOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { backgroundFailureLabel } from '../lib/tasks'
 import { countOf, wentWithPackages } from '../lib/archived'
 import { whereNamesDiffer } from '../lib/name-cut'
@@ -1308,8 +1308,8 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
       ? snapshot.unavailableWorkspaceFolder === projectWorkspace.realPath
       : projectWorkspace !== null && snapshot.foldersGone.has(projectWorkspace.path)
     const emptyAt = new Map<string, number>()
-    if (current && !snapshot.listPrefs.agent && !holding && (searching || !currentGone)) {
-      emptyAt.set(projectWorkspace?.repo?.root ?? current, list.length)
+    if (current && projectWorkspace && !snapshot.listPrefs.agent && !holding && (searching || !currentGone)) {
+      emptyAt.set(repositoryOf(projectWorkspace, current), list.length)
       list.push({ root: current, name: folderName(current), sessions: [], updatedAt: 0, folders: [current] })
     }
     // An added folder keeps its row, with no conversation in it, until the person
@@ -1322,8 +1322,8 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
         if (!forgotten.has(workspace.path)) lost.push(workspace.path)
         continue
       }
-      // Two folders of one repository are one project, as they are once it has conversations.
-      const repository = workspace.repo?.root ?? own, at = emptyAt.get(repository), row = at === undefined ? undefined : list[at]
+      // Two folders of one repository, or two clones of it, are one project, as they are once it has conversations.
+      const repository = repositoryOf(workspace, own), at = emptyAt.get(repository), row = at === undefined ? undefined : list[at]
       if (at !== undefined && row) {
         list[at] = { ...row, folders: [...row.folders, own] }
         continue
@@ -1990,7 +1990,9 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<DropTarget | null>(null)
   const [announcement, setAnnouncement] = useState('')
-  const rowRoom = useRowRoom(treeRef, hold.held, near.filter(group => group !== currentGroup && (waits(group) || !nearSet.has(group))).map(group => group.root).join('\0'))
+  // Chats stays folded, so its heading is what has to be seen when something in it waits.
+  const cameUp = [...near.filter(group => group !== currentGroup && (waits(group) || !nearSet.has(group))), ...(waits(noFolderGroup) ? [noFolderGroup] : [])]
+  const rowRoom = useRowRoom(treeRef, hold.held, cameUp.map(group => group.root).join('\0'))
   const opening = useRevealOpened(treeRef, activeKey)
 
   // A worktree's work keeps its conversation in sight until it is known to be done: the one it was made for, else those that came later.

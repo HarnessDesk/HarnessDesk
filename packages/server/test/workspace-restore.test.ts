@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdir, realpath, rmdir, symlink, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -82,6 +83,19 @@ test('only a folder the person added says so, until they remove it', async t => 
   await d.host.call('workspace/forget', { path: site })
   await d.open(site)
   assert.deepEqual(await added(), [notes])
+})
+
+test('a saved folder says which repository it is a clone of, as it did when it was opened', async t => {
+  const d = await desk(t)
+  const [first, second, plain] = [await d.makeFolder('site'), await d.makeFolder('site-2'), await d.makeFolder('plain')]
+  for (const path of [first, second]) {
+    execFileSync('git', ['init', '-q'], { cwd: path })
+    execFileSync('git', ['remote', 'add', 'origin', 'https://example.com/acme/site.git'], { cwd: path })
+  }
+  for (const path of [first, second, plain]) await d.open(path)
+  const saved = await d.host.call('workspace/recent', {})
+  assert.deepEqual(saved.map(entry => [entry.path, entry.repo ?? null]), [[plain, null],
+    ...[second, first].map(path => [path, { root: path, worktree: false, origin: 'example.com/acme/site' }])])
 })
 
 test('restoring a removed project is silent even if its directory is gone', async t => {

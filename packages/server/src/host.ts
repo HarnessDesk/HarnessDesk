@@ -9369,6 +9369,7 @@ export class Host {
       sessionIndex: {
         get: (runtime, id) => this.#sessionIndex.get(runtime, id),
         everIn: (path) => this.#sessionIndex.everIn(path),
+        repo: (path) => this.#sessionIndex.repo(path),
         folder: (runtime, id) => this.#sessionIndex.folder(runtime, id),
         folderSince: (runtime, id) => this.#sessionIndex.folderSince(runtime, id),
         copyFolderSince: (from, to) => this.#sessionIndex.copyFolderSince(from, to),

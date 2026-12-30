@@ -865,7 +865,8 @@ of the person, wherever it runs.
 - It comes into view when the pointer leaves the list, by the rule above. Until
   then the folded row has the mark, beside its count.
 - A long project fills the list, and what came up would stand below its edge. The
-  long one gives back as many of the rows it was lent as that takes, once. Rows
+  long one gives back as many of the rows it was lent as that takes, once, for
+  the folded **Chats** heading too when something in it waits. Rows
   opened with **Show more** are the person's and stay.
 - A project the person folded, and **Chats**, stay folded and carry the mark. A
   fold made by hand is theirs.
@@ -896,8 +897,9 @@ Ten folders opened one after the other left one row, the last, and the number on
   A folder added before this has the mark once it is opened that way again.
 - An added project without conversations or a Team folds no other away. It is
   shown beside the open one only while there are two projects in all.
-- Two added folders of one repository are one project, as they are once it has
-  conversations.
+- Two added folders of one repository, or two clones of it, are one project, as
+  they are once it has conversations. Git is not asked for this: the desk keeps
+  the remote it read when each folder was opened.
 - The disk is asked which added folders are still there. One that is gone is no
   project: it is counted in "3 folders are gone", where it can be forgotten.
 - Not listed for this: a worktree, which is a checkout of a project; and a folder saved before the desk measured what it opens, which

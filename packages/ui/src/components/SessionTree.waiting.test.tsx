@@ -166,6 +166,19 @@ it('folds no project with chats because of added ones without any', async () => 
   expect(mark('Other projects')).toBe('2 other projects')
 })
 
+it('lists two clones of one repository once, before either has a chat and after', async () => {
+  const clone = (path: string) => ({ repo: { root: path, worktree: false, origin: 'github.com/acme/site' } })
+  const workspaces = [folder('/notes'), added('/site', clone('/site')), added('/site-2', clone('/site-2')), added('/other', { repo: { root: '/other', worktree: false, origin: 'github.com/acme/other' } })]
+  const publish = await draw(stateWith([chat('note', '/notes')], { workspaces, ...prefs({ othersOpen: true }) }))
+  expect(projects()).toEqual(['/notes', '/site', '/other'])
+  expect(mark('Other projects')).toBe('2 other projects')
+  publish(stateWith([chat('note', '/notes'), { ...chat('banner', '/site-2'), ...clone('/site-2') }], { workspaces, ...prefs({ othersOpen: true }) }))
+  expect(projects()).toHaveLength(3)
+  // The open one too, while it has no chat.
+  publish(stateWith([chat('note', '/notes')], { workspaces, workspace: workspaces[2]!, ...prefs({ othersOpen: true }) }))
+  expect(projects()).toEqual(['/site-2', '/notes', '/other'])
+})
+
 /** A column `rowsHigh` rows high, whose content is as high as the rows drawn in it. */
 const measureColumn = () => {
   const isBody = (element: Element) => element.getAttribute('data-region') === 'sidebar-content'
@@ -206,6 +219,17 @@ it('makes room for one that comes up as another goes, though there are as many a
   expect(place('snake')).toBeGreaterThan(0)
   expect(place('snake')).toBeLessThanOrEqual(20)
   expect(place('Other projects')).toBeLessThanOrEqual(20)
+})
+
+it('makes room for the folded Chats when the first chat without a folder asks', async () => {
+  measureColumn(); rowsHigh = 20
+  const history = Array.from({ length: 40 }, (_, index) => chat(`note ${index}`, '/notes', 100 - index)), chatsFolderRoots = ['/chats']
+  const publish = await draw(stateWith(history, { chatsFolderRoots }))
+  expect(container.querySelectorAll('[data-left-row]')).toHaveLength(20)
+  publish(stateWith([...history, chat('loose', '/chats/one')], { chatsFolderRoots, approvals: waitsIn('loose') }))
+  expect(mark('Chats')).toBe('Needs you')
+  expect(line('loose')).toBeNull()
+  expect(place('Chats')).toBeLessThanOrEqual(20)
 })
 
 const press = (element: Element, type: string) => act(async () => { element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true })) })
