@@ -173,6 +173,17 @@ describe('a permission card is titled in words', () => {
     expect(document.querySelector('[data-slot="approval-meta"]')?.textContent).toBe('Addresshttp://127.0.0.1:5173/')
   })
 
+  it('keeps a tool\'s own sentence above what it was given', () => {
+    mount(ask({
+      type: 'permission',
+      summary: 'Save an issue',
+      facts: [{ label: 'Title', value: 'Fix the cart' }],
+      options: [{ id: 'deny', label: 'Deny', intent: 'deny' }, { id: 'allow', label: 'Allow', intent: 'approve' }],
+    }))
+    expect(document.body.textContent).toMatch(/Save an issue[^]*TitleFix the cart/)
+    expect(document.body.textContent?.split('Save an issue').length).toBe(2)
+  })
+
   it('says how many of a tool\'s inputs are not on the card, opens them, and can still be allowed', () => {
     mount(ask({
       type: 'permission',

@@ -1582,6 +1582,8 @@ test('a bridge-proven desk tool permission keeps its structured provenance on th
     const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
     assert.equal(approval.type, 'permission')
     assert.deepEqual(approval.flowBoardTool, { server: 'harnessdesk', tool: 'mcp__harnessdesk__claim_next' })
+    // A Lead's standing rule reads such a request only without facts.
+    assert.equal(approval.facts, undefined)
     await session.respondToApproval(approval.id, { type: 'option', optionId: 'yes' })
     await tape.until((event) => event.type === 'turn/completed')
   } finally {
@@ -1757,8 +1759,8 @@ test('a server’s tool shows everything it is given, and says what its card lea
   assert.deepEqual(cut!.facts, [{ label: 'Body', value: `${long.slice(0, 500)}…`, full: long }, { label: 'Rows', value: `${JSON.stringify([long]).slice(0, 500)}…`, full: JSON.stringify([long]) }])
   assert.deepEqual(listed!.facts, [{ label: 'Input', value: '["a","b"]' }])
   assert.deepEqual([plain, parts, seven, fifteen, cut, listed].map(one => one!.unsaid), Array(6).fill(undefined))
-  // Titled as its server and its name. A sentence with a colon in it is none.
-  const titled = await permissionsFor(['tracker: save_issue', 'plugin_shop_tracker: save-issue', 'save_issue (tracker MCP Server)', 'mcp__tracker__save_issue', 'Fetch: the page', 'Save the issue'].map((title, at) => ask(20 + at, { title: 'Fix the cart' }, { title })))
+  // Titled as its server and its name, whatever kind it calls itself. A sentence with a colon in it is none.
+  const titled = await permissionsFor(['tracker: save_issue', 'plugin_shop_tracker: save-issue', 'save_issue (tracker MCP Server)', 'mcp__tracker__save_issue', 'Fetch: the page', 'Save the issue'].map((title, at) => ask(20 + at, { title: 'Fix the cart' }, { title, kind: 'read' })))
   assert.deepEqual(titled.map(one => one.facts?.length), [1, 1, 1, 1, undefined, undefined])
   // A file it is given is not one it asks to change: limits decline a request by its `File` facts.
   const [file] = await permissionsFor([ask(30, { file: 'a.md', file_2: 'b.md' })])
@@ -1769,6 +1771,36 @@ test('a server’s tool shows everything it is given, and says what its card lea
     ask(0, undefined, { toolCallId: 'tc-noticed' }), ask(0, { priority: 1 }, { toolCallId: 'tc-noticed' }),
   ])
   assert.deepEqual([noticed, again].map(one => one!.facts), [[{ label: 'Title', value: 'Fix the cart' }, { label: 'Priority', value: '2' }], [{ label: 'Title', value: 'Fix the cart' }, { label: 'Priority', value: '1' }]])
+})
+
+test('a tool titled in words shows what it is given, under its sentence', async () => {
+  let at = 0
+  const words = (title: string | undefined, rawInput: unknown, kind = 'other') => ({ toolCallId: `tc-words-${at++}`, ...(title === undefined ? {} : { title }), ...(kind ? { kind } : {}), rawInput })
+  const factsOf = async (...asked: object[]) => (await permissionsFor(asked)).map(one => one.facts?.map(fact => `${fact.label}: ${fact.value}`))
+  const input = { title: 'Fix the cart', labels: ['bug'], assignee: null }, shown = ['Title: Fix the cart', 'Labels: ["bug"]', 'Assignee: (none)']
+  assert.deepEqual(await factsOf(words('Save an issue', input), words('Save an issue', input, ''), words(undefined, input)), [shown, shown, shown])
+  const [other, many] = await permissionsFor([words('Save an issue', input), words('Save an issue', Object.fromEntries(Array.from({ length: 14 }, (_, step) => [`step_${step + 1}`, step])))])
+  assert.deepEqual([other!.summary, other!.asks, other!.unsaid], ['Save an issue', undefined, undefined])
+  assert.deepEqual([many!.facts?.length, many!.facts?.at(-1)?.value], [13, '2 more inputs are not shown here'])
+  // What the sentence ends in is not said twice.
+  const page = 'https://example.com/a?b=1'
+  assert.deepEqual(await factsOf(
+    words(`Fetch ${page}`, { url: page, prompt: 'List the prices' }, 'fetch'), words('Search "red carts"', { query: 'red carts' }, 'fetch'), words('Search "red carts"', { query: 'red carts', allowed_domains: ['example.com'] }, 'fetch'),
+    words('Load skill: deploy', { skill: 'deploy', args: '--now' }), words('Fix the cart', { title: 'Fix the cart' }), words(`Open ${page}?`, { url: page }),
+  ), [['Prompt: List the prices'], undefined, ['Allowed domains: ["example.com"]'], ['Args: --now'], undefined, undefined])
+  // Anything it may mean something else by stays: a part of a longer one, a plain word, a name that says what is done with it, and what stands earlier in it.
+  assert.deepEqual(await factsOf(
+    words(`Fetch ${page}2`, { url: page }, 'fetch'), words('Delete the issue', { name: 'issue' }), words('Send to: jane', { remove: 'jane' }), words('Go to step: 2', { step: 2 }), words('Rename "b" to "a"', { path: 'b', title: 'c' }), words('Do not fix the cart', { title: 'fix the cart' }),
+  ), [[`Address: ${page}`], ['Name: issue'], ['Remove: jane'], ['Step: 2'], ['Path: b', 'Title: c'], ['Title: fix the cart']])
+  // Its kind may stand on the call's own notice. One that reads, searches or thinks says it in its sentence.
+  const noticed = await permissionsFor([
+    { notice: { toolCallId: 'tc-page', title: `Fetch ${page}`, kind: 'fetch' } }, { toolCallId: 'tc-page', title: `Fetch ${page}`, rawInput: { url: page, prompt: 'List the prices' } },
+    { notice: { toolCallId: 'tc-read', title: 'Read a.ts', kind: 'read' } }, { toolCallId: 'tc-read', title: 'Read a.ts', rawInput: { file_path: '/tmp/w/a.ts' } },
+    words('Find `*.ts`', { pattern: '*.ts' }, 'search'), words('Look around', { prompt: 'Look around the code' }, 'think'), words('Run it', { command: 'npm test' }, 'execute'), words('Edit a file', { file_path: 'a.ts' }, 'edit'),
+  ])
+  assert.deepEqual(noticed.map(one => one.facts?.map(fact => fact.label)), [['Prompt'], undefined, undefined, undefined, undefined, ['File']])
+  // One word is the tool's name, not a sentence: a phone offers no Allow for it.
+  assert.deepEqual(await factsOf(words('Monitor', { command: 'npm test' }), words('Look at the picture', { file: '/tmp/a.png' })), [undefined, ['Input file: /tmp/a.png']])
 })
 
 test('an agent that writes that it left out a part of an input has not said it', async () => {

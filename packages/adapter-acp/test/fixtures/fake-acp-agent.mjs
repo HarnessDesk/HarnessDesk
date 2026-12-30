@@ -732,7 +732,7 @@ const runPrompt = async (id, params) => {
   if (text.includes('use the desk tool with provenance')) {
     const { outcome } = await request('session/request_permission', {
       sessionId: state.id,
-      toolCall: { toolCallId: 'tc-desk', title: 'Mcp', kind: 'other' },
+      toolCall: { toolCallId: 'tc-desk', title: 'Claim the next card', kind: 'other', rawInput: { board: 'release' } },
       options: [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }],
       _meta: { harnessdesk: { flowBoardTool: { server: 'harnessdesk', tool: 'mcp__harnessdesk__claim_next' } } },
     })

@@ -174,18 +174,27 @@ const listOf = (facts: readonly Beside[]): string => facts.map(fact => `${fact.l
 /** A tool titled by its wire name — `server__tool`, `mcp__server__tool`, `server: tool` or `tool (server MCP Server)` — and nothing else. */
 const WIRE_TOOL_TITLE = /^(?:mcp__)?[A-Za-z0-9][A-Za-z0-9._-]*?__[A-Za-z0-9][A-Za-z0-9_-]*$|^[\w-]+: [\w.-]+$|^[A-Za-z0-9][A-Za-z0-9_-]* \([^()]+ MCP Server\)$/
 
+/** Names under which a value means what a sentence that ends in it means. Any other says what is done with it, and stays. */
+const SAID_NAME = /^(?:address|(?:file )?path|input file|query|prompt|skill|title|name|description)$/i
+/** Whether a sentence ends in this very value: it is all of it, or stands after a colon, in quotes, or as an address or a whole path. */
+const saysInput = (sentence: string, label: string, value: string): boolean => SAID_NAME.test(label) && sentence.includes(value) &&
+  new RegExp(String.raw`(?:^|: |["'\`“‘]${/^(?:[a-z][\w+.-]*:\/\/|[/~]|[a-z]:\\)\S*$/i.test(value) ? String.raw`|\s` : ''})${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["'\`”’]?\??$`).test(sentence)
+
 /**
- * Everything a tool titled only by its wire name was given, from its own input, under the name each part came with, for
- * the card to show: an external browser request read `<server>__new_page` and nothing else, with the address it would
- * open behind the dimmed transcript (blind test K28). An object or a list is one line of JSON, and what is empty says
- * so. What does not fit is said, and opens on the desk; no other card can be answered then. They grant nothing.
+ * Everything a tool was given, from its own input, under the name each part came with, for the card to show under a
+ * title that does not say it: an external browser request read `<server>__new_page` and nothing else, with the address
+ * it would open behind the dimmed transcript (blind test K28), and "Save an issue" did not say which. An object or a
+ * list is one line of JSON, and what is empty says so. What does not fit is said, and opens on the desk; no other card
+ * can be answered then. What a sentence says already is not said twice. They grant nothing.
  */
-export const permissionInputFacts = (title: string | undefined, rawInput: unknown): readonly Beside[] => {
-  if (!title || !WIRE_TOOL_TITLE.test(title.trim()) || rawInput === undefined || rawInput === null) return []
+export const permissionInputFacts = (title: string | undefined, rawInput: unknown, kind?: string): readonly Beside[] => {
+  const sentence = title?.trim() ?? '', wire = WIRE_TOOL_TITLE.test(sentence)
+  // One word is no sentence: it says what kind of tool it is. A call that reads, searches or thinks says in its sentence what it does.
+  if (rawInput === undefined || rawInput === null || !wire && (sentence !== '' && !/\s/.test(sentence) || !/^(?:other|fetch)$/.test(kind || 'other'))) return []
   // A file it is given is not one it asks to change, which is what a `File` fact means to a conversation's limits.
   const all = Object.entries(objectOf(rawInput) ?? { input: rawInput }).map(([key, given]) => factOf(labelOf(key).replace(/^File(?=$| \d+$)/, 'Input file'),
     given === null || given === undefined ? '(none)' : typeof given === 'string' ? given.trim() || '(empty)'
-      : typeof given === 'object' && Object.keys(given).length === 0 ? '(empty)' : JSON.stringify(given)))
+      : typeof given === 'object' && Object.keys(given).length === 0 ? '(empty)' : JSON.stringify(given))).filter(({ label, value, full = value }) => wire || !saysInput(sentence, label, full))
   const more = all.splice(BESIDE_MAX)
   return more.length ? [...all, { label: 'Also', value: `${more.length} more ${more.length === 1 ? 'input is' : 'inputs are'} not shown here`, full: listOf(more) }] : all
 }

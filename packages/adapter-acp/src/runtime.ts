@@ -8678,7 +8678,7 @@ class AcpSession implements AgentSession {
     // plan, not a grant of access (#2383): the card is titled as such.
     const plan = bare && !command && permissionSwitchesMode(request.toolCall, pendingTool)
     const given = permissionInput(request.toolCall, pendingTool, earlier)
-    const inputFacts = bare && !command && !plan ? permissionInputFacts(request.toolCall.title ?? undefined, given) : []
+    const inputFacts = bare && !command && !plan ? permissionInputFacts(request.toolCall.title ?? undefined, given, permissionKind(request.toolCall, pendingTool, earlier)) : []
     // A run that asks for more keeps its sentence. The command is named under it where the sentence does not say it.
     const title = request.toolCall.title?.trim() ?? ''
     const beside = runs?.wider && !inputFacts.length
