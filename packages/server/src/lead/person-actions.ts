@@ -19,7 +19,7 @@ const requestOf = (approval: Approval): string => {
   switch (approval.type) {
     case 'command': return approval.kind === 'stdin' ? `send input to ${approval.command}: ${approval.input ?? ''}` : `run ${approval.command}`
     case 'permission': return approval.summary
-    case 'fileChange': return `change ${approval.changes.map(({ path, kind }) => kind.type === 'update' && kind.movePath ? `${path} and move it to ${kind.movePath}` : path).join(', ')}${approval.grantRoot ? `, and write anywhere in ${approval.grantRoot} for this session` : ''}`
+    case 'fileChange': return `${approval.changes.map(({ path, kind }) => `${kind.type === 'add' ? 'create' : kind.type === 'delete' ? 'delete' : 'change'} ${path}${kind.type === 'update' && kind.movePath ? ` and move it to ${kind.movePath}` : ''}`).join(', ')}${approval.grantRoot ? `, and write anywhere in ${approval.grantRoot} for this session` : ''}`
     case 'userInput': return `answer ${approval.tool}`
     case 'elicitation': return approval.message
   }
@@ -59,18 +59,20 @@ export class LeadPersonActions {
       const owned = seat && state.runs.find(run => run.teamId === seat.board)
       if (!owned) continue
       for (const approval of record.approvals.values()) {
-        let raw = requestOf(approval)
+        const raw = requestOf(approval)
         let request = wellFormed(raw.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' '))
         // Grants need the complete scope: exact command/folder, tool, or a path with its whole diff.
         let key = !hasPendingLeadPlan(state) && contract.project && leadPlanRuns(state).some(run => run.runId === owned.runId) && state.steps.some(step => step.attemptId === owned.correlationId && step.contractDigest === contract.digest) ? leadWorkerApprovalKey(approval, contract.project.path) : null
         if (key && !pathSafe(key, contract.project.path)) key = null
         const rawDiff = approval.type === 'fileChange' && approval.changes.length === 1 ? approval.changes[0]!.diff : undefined
         const scope = [approval.reason, ...(approval.extraGrants ?? []).map(fact => `${fact.label}: ${fact.value}`)].filter(Boolean).join('\n')
-        const content = approval.type === 'command' ? `Command: ${approval.command}\nWorking folder: ${approval.cwd}${approval.kind === 'stdin' ? `\nInput: ${approval.input ?? ''}` : ''}` : rawDiff
+        // An agent can ask to run a command as a permission. Without its line or its folder nobody can say yes to it.
+        const runs = approval.type === 'command' || approval.type === 'permission' && approval.asks === 'command' ? approval : undefined
+        const content = runs ? `Command: ${runs.command}\nWorking folder: ${runs.cwd}${runs.type === 'command' && runs.kind === 'stdin' ? `\nInput: ${runs.input ?? ''}` : ''}` : rawDiff
         const details = [content, scope].filter(value => value !== undefined && value !== '').join('\n') || undefined
-        const whole = !approval.unsaid && !(approval.type === 'fileChange' && approval.changes.some(changeUnsaid)) && (approval.type === 'command' || rawDiff !== undefined || approval.type === 'permission' && !approval.filesystem?.length && !approval.network?.length && !approval.facts?.length) &&
+        const whole = !approval.unsaid && !(approval.type === 'fileChange' && approval.changes.some(changeUnsaid)) && (!runs || !!runs.command?.trim() && !!runs.cwd) && (approval.type === 'command' || rawDiff !== undefined || approval.type === 'permission' && !approval.filesystem?.length && !approval.network?.length && !approval.facts?.length) &&
           (!details || details.length <= LEAD_APPROVAL_DETAIL_CHARS)
-        if (key) request = raw = key.kind === 'fileChange' ? `change ${key.path}` : approval.type === 'permission' ? approval.summary : raw
+        if (key) request = raw
         let safe = whole && request === raw && request.length <= 240 && !leadContainsSecret([raw, details ?? '']) &&
           (!details || !/[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Cc}\t\r\n]/u.test(details))
         try { await this.assertPublic([raw, details ?? '']) } catch { safe = false }
