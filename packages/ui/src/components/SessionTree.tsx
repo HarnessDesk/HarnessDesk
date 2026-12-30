@@ -1984,7 +1984,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<DropTarget | null>(null)
   const [announcement, setAnnouncement] = useState('')
-  const rowRoom = useRowRoom(treeRef, hold.held, near.filter(group => !nearSet.has(group)).length)
+  const rowRoom = useRowRoom(treeRef, hold.held, near.filter(group => group !== currentGroup && (waits(group) || !nearSet.has(group))).map(group => group.root).join('\0'))
   const opening = useRevealOpened(treeRef, activeKey)
 
   // A worktree's work keeps its conversation in sight until it is known to be done: the one it was made for, else those that came later.

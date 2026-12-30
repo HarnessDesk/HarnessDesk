@@ -312,7 +312,8 @@ const WorkspaceRows = ({
             : held > 0 && `${held} in a Team or still working ${held === 1 ? 'stays' : 'stay'}.`,
           !remove && linked > 0 && (linked === 1 ? '1 chat that changed agents stays.' : `${linked} chats that changed agents stay.`),
           now.some((summary) => summary.worktree?.state === 'present') && 'Their worktrees go as Settings › Archive says.',
-          !blocked && kept.length > 0 && stayingChats(snapshot, kept)].filter(Boolean).join(' ')}
+          !blocked && kept.length > 0 && stayingChats(snapshot, kept),
+          remove && !blocked && snapshot.workspaces.some(entry => snapshot.approvalsAllowFolders.has(entry.path) && groupHolding([group], entry)) && 'Its Approvals choice goes too.'].filter(Boolean).join(' ')}
         </MenuNote>}
         <div className={styles.confirmActions}>
           <Button

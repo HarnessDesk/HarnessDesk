@@ -1,4 +1,4 @@
-import type { FolderWhereabouts } from '@harnessdesk/protocol'
+import type { FolderWhereabouts, WorkspaceEntry } from '@harnessdesk/protocol'
 
 import { shortPath } from './paths'
 
@@ -17,12 +17,20 @@ export const absentFolderChip = (where: AbsentFolder): string =>
  * `Use …` opens the folder found, exactly as opening it from Settings › Workspaces does. A folder that changed is
  * opened where it is: only the person can say that it is the one they mean.
  */
-export const folderWayBack = (where: AbsentFolder, home: string): { readonly kind: 'use'; readonly label: string; readonly path: string } | { readonly kind: 'locate'; readonly label: string } =>
-  where.state === 'changed' ? { kind: 'use', label: 'Open again', path: where.found }
-    : where.found ? { kind: 'use', label: `Use ${shortPath(where.found, home)}`, path: where.found } : { kind: 'locate', label: 'Locate folder…' }
+export const folderWayBack = (where: AbsentFolder, home: string): { readonly kind: 'use'; readonly label: string; readonly path: string; readonly from: string } | { readonly kind: 'locate'; readonly label: string } =>
+  where.state === 'changed' ? { kind: 'use', label: 'Open again', path: where.found, from: where.path }
+    : where.found ? { kind: 'use', label: `Use ${shortPath(where.found, home)}`, path: where.found, from: where.path } : { kind: 'locate', label: 'Locate folder…' }
 
-/** Takes the way back: opens the folder found, or raises the folder picker every Open Folder uses. */
-export const takeFolderWayBack = (store: { openWorkspace: (path: string) => Promise<boolean>; requestFolderPicker: () => void }, way: ReturnType<typeof folderWayBack>): void => {
-  if (way.kind === 'use') void store.openWorkspace(way.path)
-  else store.requestFolderPicker()
+/**
+ * Takes the way back: opens the folder found, or raises the folder picker every Open Folder uses. A project the person
+ * added is still one they added where it is found.
+ */
+export const takeFolderWayBack = (store: {
+  getSnapshot: () => { readonly workspaces: readonly WorkspaceEntry[] }
+  openWorkspace: (path: string, how?: { readonly added: true }) => Promise<boolean>
+  requestFolderPicker: () => void
+}, way: ReturnType<typeof folderWayBack>): void => {
+  if (way.kind === 'locate') return store.requestFolderPicker()
+  const added = store.getSnapshot().workspaces.some(entry => entry.added && (entry.path === way.from || entry.realPath === way.from))
+  void (added ? store.openWorkspace(way.path, { added }) : store.openWorkspace(way.path))
 }

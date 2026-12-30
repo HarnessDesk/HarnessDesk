@@ -192,6 +192,22 @@ it('makes room for a project that comes up when the open one fills the list', as
   expect(container.querySelectorAll('[data-left-row]')).toHaveLength(shown)
 })
 
+it('makes room for one that comes up as another goes, though there are as many as before', async () => {
+  measureColumn(); rowsHigh = 20
+  const history = [...Array.from({ length: 40 }, (_, index) => chat(`note ${index}`, '/notes', 100 - index)), chat('price', '/shop', 7), chat('snake', '/game', 5),
+    ...['rent', 'fuel', 'food', 'fees'].map((id, index) => chat(id, '/tax', 4 - index))]
+  const workspaces = ['/notes', '/tax'].map(path => folder(path))
+  const publish = await draw(stateWith(history, { workspaces, approvals: waitsIn('price', 'snake') }))
+  expect(projects()).toEqual(['/notes', '/shop', '/game'])
+  publish(stateWith(history, { workspaces, approvals: waitsIn('snake') }))
+  // The one answered goes with the change of project, and the one left behind, with all its rows, stays.
+  publish(stateWith(history, { workspace: folder('/tax'), workspaces, approvals: waitsIn('snake') }))
+  expect(projects()).toEqual(['/tax', '/notes', '/game'])
+  expect(place('snake')).toBeGreaterThan(0)
+  expect(place('snake')).toBeLessThanOrEqual(20)
+  expect(place('Other projects')).toBeLessThanOrEqual(20)
+})
+
 const press = (element: Element, type: string) => act(async () => { element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true })) })
 
 it('leaves a project where it is while the person types in it or has the keyboard there', async () => {

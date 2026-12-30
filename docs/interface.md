@@ -812,7 +812,7 @@ join the project another session placed their folder in. The current project
 stays open; the rest fold under **Other projects**, except one where a
 conversation or a Team waits for you: it stands with the current one, and so
 does the one you came from, until you change project again. While the pointer is
-over the list, or the keyboard in that project, it does not move, and
+over the list, or the keyboard in that project, it does not come up, and
 **Other projects** carries the **Needs you** mark instead. A project you folded,
 and **Chats** while folded, carry that mark too.
 A project you added with **Open Folder** stays in the list with or without
@@ -1465,7 +1465,8 @@ working; the question says how many, and Remove project waits for them.
 A chat that changed agents cannot be archived yet. **Remove project…** goes past
 it: the question says how many such chats stay and where (**Other projects**,
 **Pinned** for a pinned one, search for one whose folder is gone). Remove forgets
-every saved folder that names the project and takes its pin off. The files and
+every saved folder that names the project, its Approvals choice (the question says
+so where there is one) and its pin. The files and
 those chats stay as they are.
 
 A worktree removed by hand (History › Worktrees › Remove, or git itself)

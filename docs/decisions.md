@@ -597,7 +597,7 @@ of the person, wherever it runs.
   from. Folding it with the answer took it from under their eyes, made it come
   and go with every request, and stepping into it folded away the project they
   had been in.
-- It does not move while the keyboard is in it: a name being typed there would
+- It does not come up while the keyboard is in it: a name being typed there would
   be lost.
 - It comes into view when the pointer leaves the list, by the rule above. Until
   then the folded row has the mark, beside its count.
