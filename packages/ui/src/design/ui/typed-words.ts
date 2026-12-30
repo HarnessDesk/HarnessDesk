@@ -50,8 +50,10 @@ let left: HTMLElement | null = null
 let arrived = Number.NEGATIVE_INFINITY
 let pressedAt = Number.NEGATIVE_INFINITY
 let tabbedAt = Number.NEGATIVE_INFINITY
-/** The card the person went to, by a press or with Tab, until they answer it. On any other a digit may be meant for the box. */
+/** The card the person went to, by a press or with Tab, until its request is answered or gone. On any other a digit may be meant for the box. */
 let went: Element | null = null
+/** The last press was somewhere else than on a card. */
+let strayed = false
 /** The digit that waits to see whether a word follows, and what it says if none does. */
 let held: { readonly card: Element; readonly digit: string; readonly answer: (() => void) | undefined; readonly timer: ReturnType<typeof setTimeout> } | null = null
 let answered = { at: Number.NEGATIVE_INFINITY, digit: '' }
@@ -147,6 +149,7 @@ if (typeof window !== 'undefined') {
     tabbedAt = Number.NEGATIVE_INFINITY
     answered = { at: Number.NEGATIVE_INFINITY, digit: '' }
     const card = within(event.target, SURFACE)
+    strayed = !card
     if (!card) went = null
     if (!card || pressRefused(event)) return
     went = card
@@ -163,6 +166,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('focusin', (event) => {
     const card = within(event.target, SURFACE)
     if (!card) { left = null; went = null; return }
+    strayed = false
     const from = within(event.relatedTarget, TYPING)
     // A terminal is no place for words that were typed on a card.
     if (from && !card.contains(from)) left = within(from, ELSEWHERE) ? null : from
@@ -207,6 +211,22 @@ export const askForKeyboard = (card: HTMLElement, handBack: boolean): (() => voi
     const at = document.activeElement
     if (handBack && from instanceof HTMLElement && (!at || at === document.body || card.contains(at))) from.focus()
   }
+}
+
+/**
+ * Gives the keyboard back to the box it left for a card, unless the person has
+ * taken it somewhere else, or a dialog stands there.
+ */
+export const giveBack = (card: Element): void => {
+  const at = document.activeElement
+  if (!left || boxOf(card) !== left || covered(card) || covered(left)) return
+  if (card.contains(at) || !strayed && (!at || at === document.body)) left.focus()
+}
+
+/** The request on a card is answered or withdrawn. Nobody went to the one that takes its place, and a begun message goes on. */
+export const requestGoes = (card: Element): void => {
+  if (went && card.contains(went)) went = null
+  if (left && hasWords(left)) giveBack(card)
 }
 
 /**
