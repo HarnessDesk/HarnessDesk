@@ -51,7 +51,8 @@ export { ExtensionKernel, failureText, hookFailureReason, mergePermissions, type
 export { MAX_HOOK_TIMEOUT_MS } from './services.js'
 export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './permissions.js'
 export { appStoreConnectJwt, describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL, setPluginSecretVault, setTokenEndpointPolicy, type HttpAuth, type PluginSecretDescription, type PluginSecretVault, type SecretsApi, type SecretsOwner } from './secrets.js'
-export { ContributionStore, DESK_TOOL_INSPECTION, type DeskHookInvocation } from './store.js'
+export { ContributionStore, type DeskHookInvocation } from './store.js'
+export { DESK_TOOL_INSPECTION } from '@harnessdesk/protocol'
 export { admitToolWorkspace, canonicalRoot, canonicalScopeQuery, TOOL_CHECKOUT_CHANGED, toolWorkspaceFor, withToolWorkspace } from './workspace-scope.js'
 export {
   MANIFEST_FILENAME,

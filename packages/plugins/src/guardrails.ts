@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
-import { DESK_TOOL_INSPECTION, type DeskHookInvocation, type HarnessContext, type HarnessPlugin } from '@harnessdesk/cordis-host'
+import type { DeskHookInvocation, HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
+import { DESK_TOOL_INSPECTION } from '@harnessdesk/protocol'
 
 import { PerSession } from './session-state.js'
 
