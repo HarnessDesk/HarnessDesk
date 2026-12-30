@@ -1822,7 +1822,9 @@ aside or commits of a submodule in that record alone. Prune keeps such a record 
 is in it; Remove names it and asks.
 
 A worktree of your own with submodules is not removed here unless it has uncommitted files
-you agree to discard, because nothing looks for commits that only a submodule has.
+you agree to discard. The question then also names the commits in its submodules that are on
+no branch they fetched, on whatever branch those were made, and asks again when one is added.
+When they cannot be looked for, the worktree stays and the reason is shown.
 
 The inventory includes paths inside submodules, including files saved in an
 uninitialized submodule directory. If the inventory changes

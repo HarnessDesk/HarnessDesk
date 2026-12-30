@@ -8,12 +8,13 @@ import type { WorktreeCommit } from '@harnessdesk/protocol'
 import { errnoOf } from './errno.js'
 import { withGitMutation } from './git-mutation.js'
 import { commonDir } from './git-ops.js'
+import { gitSaid } from './git-reason.js'
 import { readCheckout, type CheckoutReader } from './git-read.js'
 import { canonicalPlace, samePath } from './path-identity.js'
 import { existsSync, lstat, lstatSync, readdir, readFile, renameSync, rmSync, stat, writeFileSync } from './plain-fs.js'
-import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, markIn } from './worktree-entry.js'
+import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, markIn, type Checkout } from './worktree-entry.js'
 import { removalAt, setAsideOf } from './worktree-removal.js'
-import { looseCommit, shortCommit, stagedAs, stagedOnly, unnamedCommits, unpushedCommits } from './worktree-written.js'
+import { COMMITS_NAMED, looseCommit, saidCommits, shortCommit, stagedAs, stagedOnly, unnamedCommits, unpushedCommits } from './worktree-written.js'
 
 /**
  * A worktree whose folder is not there, though Git still has its record. Git
@@ -99,6 +100,25 @@ const onlyIn = async (root: string, entry: string, unread: (error: HistoryUnread
       ...(await stagedIn(git)).map(file => `staged ${sub.name}/${file}`)]))
   }
   return { own: [...own, ...within], staged, ...(commit ? { commit } : {}) }
+}
+
+/**
+ * The commits in the repositories of a worktree's submodules that no branch has which was fetched, whatever the submodule
+ * stands on. `there` are the ones in its folder; one that was taken out again is still in Git's entry. All of them go with the
+ * worktree. `named` are the first, each with its submodule. One that cannot be read is an error: it would go unsaid.
+ */
+export const submoduleCommits = async ({ folder, entry }: Checkout, there: readonly { readonly name: string; readonly entry: string }[]): Promise<{ readonly ids: readonly string[]; readonly named: readonly string[] }> => {
+  const left = (await submodulesIn(join(entry, 'modules'))).filter(one => !there.some(known => samePath(known.entry, one.entry)))
+  const ids: string[] = [], named: string[] = []
+  for (const { name, entry: own } of [...there, ...left]) {
+    await readCheckout({ folder, entry: own }, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, async git => {
+      const found = await unpushedCommits(git, read)
+      ids.push(...found.map(id => `${id} ${name}`)); named.push(...(await saidCommits(git, found)).map(({ id, says }) => `${id} in ${name}: ${says}`))
+    }).catch((error: unknown) => {
+      throw new Error(`The worktree stays, because the commits only its submodule ${name} has could not be looked for: ${error instanceof HistoryUnread ? `${error.reason}.` : gitSaid(error)} To delete it all the same, run git worktree remove --force in a terminal.`, { cause: error })
+    })
+  }
+  return { ids, named: named.slice(0, COMMITS_NAMED) }
 }
 
 /**

@@ -314,6 +314,16 @@ it('names those files beside uncommitted work, and sends both answers', async ()
   expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, true, 'reviewed', 'part-2')
 })
 
+it('names the commits only a submodule has beside a changed file', async () => {
+  const { store } = await rig({ modified: 1, untracked: 0, unpushedCommits: 0, files: ['a.txt'], ignored: [], ignoredCount: 0, submoduleCommits: { named: ['1a2b3c4d5e in lib: Not pushed'], count: 1 } })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('a.txt')
+  expect(text).toContain('This also deletes 1 commit of a submodule that was not pushed')
+  expect(text).toContain('1a2b3c4d5e in lib: Not pushed')
+  await act(async () => button('Discard changes and remove')!.click())
+  expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, true, 'reviewed')
+})
+
 it('names the commits no branch has, and the answer covers them', async () => {
   const { store } = await rig({ modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0, commits: ['1a2b3c4d5e On task: autostash'] })
   const text = document.body.textContent ?? ''

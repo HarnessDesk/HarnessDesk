@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import type { BigIntStats } from 'node:fs'
 import { lstat, readdir, readFile, realpath, rm } from './plain-fs.js'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
@@ -15,7 +15,7 @@ import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@ha
 import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, commitsOnlyAt, commitsSaid, holdsSubmodules, mainEntryFolder, partlyInGitAt, readGitWorktreeList, readyToAdd, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
 
 import { gitReason } from './git-reason.js'
-import { onlyInRecord, ownInRecord } from './worktree-gone.js'
+import { onlyInRecord, ownInRecord, submoduleCommits } from './worktree-gone.js'
 import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
 import { assertNoOtherDisk } from './worktree-mounts.js'
 import { prepareRemoval, whileLooking, whileRemoving } from './worktree-removal.js'
@@ -330,6 +330,8 @@ const inventoryStaged = async (source: InventoryGit, signal: AbortSignal) => {
 interface InventoryChecks {
   readonly listings: (() => Promise<void>)[]
   readonly final: (() => Promise<void>)[]
+  /** The submodules in its folder, by their folder and their repository. */
+  readonly submodules: { readonly folder: string; readonly entry: string }[]
 }
 
 /** Reads one checkout, and keeps its reader open until `then` has run the checks that come last. */
@@ -511,8 +513,9 @@ const readCheckoutInventory = async <T>(
       }
       return readLinks(at + 1)
     }
-    const folder = join(root, link)
-    return readCheckoutInventory(folder, source.gitDir ? await disk(() => gitDirOf(folder)) : null, signal, disk, checks, options, depth + 1, async child => {
+    const folder = join(root, link), own = source.gitDir ? await disk(() => gitDirOf(folder)) : null
+    if (own) checks.submodules.push({ folder, entry: own })
+    return readCheckoutInventory(folder, own, signal, disk, checks, options, depth + 1, async child => {
       digest.update('\0submodule\0').update(link).update('\0').update(identity).update('\0').update(child.stateId)
       for (const change of child.changes) changes.push({ path: `${link}/${change.path}`, status: change.status })
       for (const file of child.ignored) ignored.push(`${link}/${file}`)
@@ -553,7 +556,7 @@ const readCheckoutInventory = async <T>(
 })
 
 const readInventory = async (path: string, signal: AbortSignal, disk: InventoryDisk, options: InventoryOptions): Promise<GitWorktreeInventory> => {
-  const checks: InventoryChecks = { listings: [], final: [] }
+  const checks: InventoryChecks = { listings: [], final: [], submodules: [] }
   // Any checkout but a worktree (the main one, a folder Git lost) is found by Git as before.
   const entry = options.entry ?? await worktreeEntryOf(path).then(found => found.entry, () => null)
   const held = await readCheckoutInventory(path, entry, signal, disk, checks, options, 0, async found => {
@@ -571,13 +574,17 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
   // What only Git's entry for the worktree names goes with it as the files do, and no status lists it: a yes covers those that were shown.
   // One Git cannot read keeps this way out, and the question says so.
   const history = await commitsOnlyAt({ folder: path, entry }).catch(() => ({ commits: [], ids: [], unread: 'Git could not read its history' })), { ids, unread } = history
-  if (!ids.length && unread === undefined) return shown
+  // Discard says of any repository inside that its commits go.
+  const top = await realpath(path), inside = options.exactIgnored ? { ids: [], named: [] }
+    : await submoduleCommits({ folder: path, entry }, checks.submodules.map(({ folder, entry }) => ({ name: relative(top, folder), entry })))
+  if (!ids.length && unread === undefined && !inside.ids.length) return shown
   return {
     ...shown,
     ...commitsSaid(history),
     ...(unread === undefined ? {} : { commitsUnread: unread }),
+    ...(inside.ids.length ? { submoduleCommits: { named: inside.named, count: inside.ids.length } } : {}),
     // Of all of them, not of those it names: what comes beyond the list was not shown either.
-    stateId: createHash('sha256').update(JSON.stringify([held.stateId, ids, unread ?? null])).digest('hex'),
+    stateId: createHash('sha256').update(JSON.stringify([held.stateId, ids, unread ?? null, inside.ids])).digest('hex'),
   }
 }
 
@@ -692,11 +699,11 @@ const find = async (worktrees: readonly GitWorktree[], path: string): Promise<Gi
  */
 const recordInventory = async (root: string, path: string): Promise<GitWorktreeInventory> => {
   const { entries, own, staged, unread } = await ownInRecord(root, path), names = (kind: string) => own.filter(one => one.startsWith(kind)).map(one => one.slice(kind.length))
-  const changes = names('staged ').map(file => ({ path: file, status: 'M ' })), ids = names('commit ')
+  const changes = names('staged ').map(file => ({ path: file, status: 'M ' })), all = names('commit '), ids = all.filter(one => !one.includes(' in ')), inside = all.filter(one => one.includes(' in '))
   const said = ids.length ? (await Promise.all(entries.map(entry => commitsOnlyAt({ folder: root, entry })))).flatMap(({ commits }) => commits) : []
   const commits = ids.slice(0, COMMITS_NAMED).map(id => said.find(line => line.startsWith(`${id} `)) ?? id)
   return {
-    changes, ignored: [], changeCount: changes.length, ignoredCount: 0, ...commitsSaid({ commits, ids }), ...(unread === undefined ? {} : { commitsUnread: unread }),
+    changes, ignored: [], changeCount: changes.length, ignoredCount: 0, ...commitsSaid({ commits, ids }), ...(inside.length ? { submoduleCommits: { named: inside.slice(0, COMMITS_NAMED), count: inside.length } } : {}), ...(unread === undefined ? {} : { commitsUnread: unread }),
     stateId: own.length || unread !== undefined ? createHash('sha256').update(JSON.stringify([own, staged, unread ?? null])).digest('hex') : 'gone',
   }
 }
@@ -882,6 +889,7 @@ const said = (held: GitWorktreeInventory): string => {
   }
   const commits = held.commitCount ?? held.commits?.length ?? 0
   if (commits > 0) parts.push(`${commits} commit${commits === 1 ? '' : 's'} no branch has`)
+  if (held.submoduleCommits) parts.push(`${held.submoduleCommits.count} commit${held.submoduleCommits.count === 1 ? '' : 's'} of a submodule that no branch it fetched has`)
   if (held.commitsUnread !== undefined) parts.push('commits that could not be looked for')
   return parts.join(' and ')
 }
@@ -941,7 +949,7 @@ const removeInRepository = async (
     // caller actually saw. `force` says "discard tracked work"; this says
     // "and here is exactly what I was shown" — without it, a boolean minted
     // from a stale count is standing authority over whatever is there now.
-    if (held.changeCount === 0 && held.ignoredCount === 0 && !held.commits && held.commitsUnread === undefined) return held
+    if (held.changeCount === 0 && held.ignoredCount === 0 && !held.commits && !held.submoduleCommits && held.commitsUnread === undefined) return held
     if (!expect) {
       throw new Error(
         `${target} has ${said(held)} in it. Read what is there and confirm the removal against it.`,
@@ -997,7 +1005,7 @@ const removeInRepository = async (
     if (partly && partly.id !== partlyInGit) throw new WorktreePartlyInGitError(partly.files)
     discard = (await look(null)).changeCount > 0 && force
     if (!discard && await holdsSubmodules(here)) {
-      throw new Error(`The worktree at ${target} contains submodules, so nothing was deleted. Commits only a submodule has would go too, and nobody looked for them. To delete it all the same, run git worktree remove --force in a terminal.`)
+      throw new Error(`The worktree at ${target} contains submodules, so nothing was deleted. To delete it all the same, run git worktree remove --force in a terminal.`)
     }
     await assertHead(entry, here)
   } else if ((await look(null)).changeCount > 0 && !force) throw new Error(`Only Git’s record of ${target} has files that were staged there. Confirm the removal against them.`)

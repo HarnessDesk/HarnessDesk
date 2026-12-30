@@ -335,6 +335,8 @@ it('names a file Git has only in part, and asks again with the one that has come
 it.each([
   [{ commits: ['1a2b3c4d5e On draft: autostash', '2b3c4d5e6f index on draft'] }, ['This also deletes 2 commits that are on no branch', '1a2b3c4d5e On draft: autostash']],
   [{ commits: ['1a2b3c4d5e On draft: autostash', '2b3c4d5e6f index on draft'], commitCount: 23 }, ['This also deletes 23 commits that are on no branch', '2b3c4d5e6f index on draft', 'and 21 more']],
+  [{ submoduleCommits: { named: ['1a2b3c4d5e in lib: Not pushed'], count: 1 } }, ['This also deletes 1 commit of a submodule that was not pushed', '1a2b3c4d5e in lib: Not pushed', 'Push it from the submodule first']],
+  [{ submoduleCommits: { named: ['1a2b3c4d5e in lib: Not pushed'], count: 23 } }, ['This also deletes 23 commits of submodules that were not pushed', 'and 22 more']],
   [{ commitsUnread: 'the record is damaged' }, ['There may be commits here that are on no branch', 'because the record is damaged']],
 ])('names the commits only the worktree has before it goes: %j', async (held, said) => {
   const request = vi.fn(async (method: string) => {

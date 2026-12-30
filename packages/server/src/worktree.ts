@@ -26,7 +26,7 @@ import { finishAside, WorktreeStaysAway } from './worktree-gone.js'
 import { cutOffContents, shownAt, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeContents, type WorktreeLook } from './worktree-contents.js'
 import { worstFirst } from './worktree-output.js'
 import { prepareRemoval, WorktreeAsideError } from './worktree-removal.js'
-import { COMMITS_NAMED, looseCommit, noteWritten, partlyInGit, shortCommit, unnamedCommits, branchHistories, type RefAt } from './worktree-written.js'
+import { looseCommit, noteWritten, partlyInGit, saidCommits, shortCommit, unnamedCommits, branchHistories, type RefAt } from './worktree-written.js'
 
 export { samePath } from './path-identity.js'
 
@@ -1100,8 +1100,7 @@ export const commitsOnlyAt = async (at: Checkout): Promise<CommitsOnlyThere> => 
   try {
     return await readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, async view => {
       const ids = await unnamedCommits(view, read => read())
-      const said = ids.length ? (await view.run(['log', '--no-walk=unsorted', '--format=%H %s', ...ids.slice(0, COMMITS_NAMED)])).split('\n').filter(Boolean) : []
-      return { ids, commits: said.map(line => `${shortCommit(line)} ${line.slice(line.indexOf(' ') + 1)}`.trim()) }
+      return { ids, commits: (await saidCommits(view, ids)).map(({ id, says }) => `${id} ${says}`.trim()) }
     })
   } catch (error) {
     if (error instanceof HistoryUnread) return { commits: [], ids: [], unread: error.reason }

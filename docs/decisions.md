@@ -2587,7 +2587,11 @@ them, so a forced removal took them without a word. The two Remove questions sho
 them with the list Discard shows. The yes is sent as `force`. With nothing
 uncommitted it covers the commits alone, and a submodule still refuses. A worktree of
 the person's own is removed by Git, which got that `--force` as well and took the submodule
-with the commits only it had. It is now passed only for files the question counted.
+with the commits only it had. It is now passed only for files the question counted. Such a
+file must not let a submodule's commits go unsaid either: one made on the submodule's own
+branch shows in no status once it stands where the project has it. So each submodule's
+repository is read, also one no longer in the folder, and the question names what no branch it
+fetched has. One that cannot be read keeps the worktree: it is the only copy.
 A question names twenty of those commits, counts all of them and is held to all of them.
 Until 2026-12-29 the reading stopped at twenty as well, so with twenty newer ones there an
 older one went uncounted, also when it had come after the question.

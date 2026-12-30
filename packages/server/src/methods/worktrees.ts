@@ -88,8 +88,8 @@ export const worktreeMethods = {
       assertWorktreeInPlace(params.path)
       const held = await inventory(params.path, { allChanges: true, allIgnored: true })
       const removalBlocked = await worktreeRemovalBlock(params.path, canonicalPath(params.path), ctx.state.directory)
-      const { commits, commitCount, commitsUnread, stateId } = held
-      return { ...await ctx.worktrees.changes(params.path, held, { toAsk: true }), ...(commits ? { commits } : {}), ...(commitCount === undefined ? {} : { commitCount }), ...(commitsUnread === undefined ? {} : { commitsUnread }), stateId, removalBlocked }
+      const { commits, commitCount, commitsUnread, submoduleCommits, stateId } = held
+      return { ...await ctx.worktrees.changes(params.path, held, { toAsk: true }), ...(commits ? { commits } : {}), ...(commitCount === undefined ? {} : { commitCount }), ...(commitsUnread === undefined ? {} : { commitsUnread }), ...(submoduleCommits ? { submoduleCommits } : {}), stateId, removalBlocked }
     }
     // Read first: what comes in between is then in the answer and not in the id, and the press asks again.
     const shown = await worktreeEntryOf(params.path).then(shownAt).catch(() => null)

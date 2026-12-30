@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 import { add, inventory, inventoryOf, list, move, prune, remove, setLock } from '../src/git-worktree.js'
@@ -281,6 +282,78 @@ for (const whose of ['ours', 'the person’s own'] as const) test(`a yes to the 
   assert.equal((await git(sub, 'log', '-1', '--format=%s', 'work')).trim(), 'Not pushed')
 })
 
+/** A worktree with a submodule that is where the project has it, one changed file, and both ways to look at it and remove it. */
+const withSubmodule = async (whose: 'History' | 'History, own' | 'conversation', ...init: string[]) => {
+  const { repo, beside, state } = await seedRepo()
+  const origin = join(beside, 'origin')
+  await git(beside, 'clone', '-q', repo, origin)
+  await git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', pathToFileURL(origin).href, 'inside')
+  await git(repo, 'commit', '-qm', 'Submodule')
+  await git(origin, 'commit', '-q', '--allow-empty', '-m', 'Later')
+  const { path } = whose === 'History, own' ? await add(repo, 'mine', { kind: 'new', branch: 'mine' }, state) : await new Worktrees(state).create(repo, { name: 'Task' })
+  await git(path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '-q', ...init, 'inside')
+  await writeFile(join(path, 'a.txt'), 'changed\n')
+  const ctx = {
+    state: { directory: state }, workspaces: { confineGitRoot: async () => repo, openRoots: async () => [repo] }, worktrees: new Worktrees(state),
+    registry: { snapshot: () => [] }, sessionWorktrees: { removedByHand: async () => {} },
+    stillRunning: new StillRunning(() => [], { openedIn: () => [], activity: async () => ({ ids: [] }) }),
+  } as unknown as HostContext
+  const sub = join(path, 'inside'), start = (await git(sub, 'rev-parse', 'HEAD')).trim()
+  /** A commit on a branch of its own, and the submodule back where the project has it: no status tells. */
+  const commit = async (what: string): Promise<string> => {
+    await git(sub, 'switch', '-q', '-C', 'work')
+    await git(sub, 'commit', '-q', '--allow-empty', '-m', what)
+    const made = (await git(sub, 'rev-parse', 'HEAD')).trim()
+    await git(sub, 'checkout', '-q', start)
+    return made
+  }
+  return { path, sub, commit,
+    look: async () => whose === 'conversation' ? worktreeMethods['worktree/changes'](ctx, { path, forRemoval: true }) : gitMethods['git/worktreeInventory'](ctx, { root: repo, path }),
+    go: async (expect: string | undefined) => {
+      const yes = { path, force: true, ...(expect ? { expect } : {}) }
+      return whose === 'conversation' ? worktreeMethods['worktree/remove'](ctx, yes) : gitMethods['git/worktreeRemove'](ctx, { root: repo, ...yes })
+    } }
+}
+for (const whose of ['History', 'History, own', 'conversation'] as const) {
+  test(`${whose}: beside a changed file, the question names a commit only a submodule has, and holds the yes to it`, async () => {
+    const { path, sub, commit, look, go } = await withSubmodule(whose), before = await look()
+    assert.equal(before.submoduleCommits, undefined)
+    const made = await commit('Not pushed')
+    await assert.rejects(go(before.stateId), /changed/)
+    assert.equal(await gone(path), false)
+    const held = await look()
+    assert.deepEqual(held.submoduleCommits, { named: [`${made.slice(0, 10)} in inside: Not pushed`], count: 1 })
+    const next = await commit('Nor this')
+    await assert.rejects(go(held.stateId), /changed/)
+    // Taken out of the folder again, its repository still goes with the worktree.
+    await git(path, 'submodule', 'deinit', '-q', '-f', 'inside')
+    const last = await look()
+    assert.deepEqual(last.submoduleCommits?.named, [`${next.slice(0, 10)} in inside: Nor this`, `${made.slice(0, 10)} in inside: Not pushed`])
+    assert.equal(await gone(join(sub, '.git')), true)
+    await go(last.stateId)
+    assert.equal(await gone(path), true)
+  })
+
+  test(`${whose}: a submodule whose commits cannot be looked for keeps the worktree, with the reason`, async () => {
+    const { path, sub, look, go } = await withSubmodule(whose), before = await look()
+    await rm(join((await git(sub, 'rev-parse', '--absolute-git-dir')).trim(), 'logs'), { recursive: true })
+    const why = /The worktree stays, because the commits only its submodule inside has could not be looked for: Git has no record of the commits .* run git worktree remove --force in a terminal\./
+    await assert.rejects(look(), why)
+    await assert.rejects(go(before.stateId), why)
+    assert.equal(await gone(path), false)
+  })
+}
+
+test('a submodule of which only the last commit was fetched has none of its own', async () => {
+  const { path, sub, look, go } = await withSubmodule('conversation', '--depth', '1')
+  assert.equal((await git(sub, 'rev-parse', '--is-shallow-repository')).trim(), 'true')
+  assert.equal((await git(sub, 'rev-list', 'HEAD', '--not', '--remotes')).trim().split('\n').length, 1, 'no branch it fetched has it')
+  const held = await look()
+  assert.equal(held.submoduleCommits, undefined)
+  await go(held.stateId)
+  assert.equal(await gone(path), true)
+})
+
 test('a folder of the person’s own does not go while only its record has a commit, unless they were shown it', async () => {
   const { repo, state } = await seedRepo()
   const { path } = await add(repo, 'mine', { kind: 'new', branch: 'mine' }, state)
@@ -365,7 +438,7 @@ for (const [what, does] of Object.entries(ONLY_THERE)) test(`a worktree whose fo
   await assert.rejects(remove(repo, path, true, 'gone', state), /draft changed since you looked/)
   assert.ok(at(await list(repo, state), '/draft'))
   const held = await inventoryOf(repo, path, state)
-  assert.ok([...held.changes.map(change => change.path), ...held.commits ?? []].some(one => one.startsWith(name)), JSON.stringify(held))
+  assert.ok([...held.changes.map(change => change.path), ...held.commits ?? [], ...held.submoduleCommits?.named ?? []].some(one => one.startsWith(name)), JSON.stringify(held))
   assert.deepEqual(await remove(repo, path, true, held.stateId, state), { branch: held.commits && what.includes('rebase') ? null : 'draft' })
   assert.equal(at(await list(repo, state), '/draft'), undefined)
 })

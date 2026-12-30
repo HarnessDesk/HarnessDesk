@@ -622,6 +622,8 @@ export interface GitWorktreeInventory {
   readonly commitCount?: number
   /** Why those could not be looked for, as the end of "because …". */
   readonly commitsUnread?: string
+  /** Those in the repositories of its submodules that no branch has which was fetched, the first twenty by id, submodule and first line. */
+  readonly submoduleCommits?: { readonly named: readonly string[]; readonly count: number }
   /** An initialized submodule or another repository was found inside, when discarding a kept worktree looked for one. */
   readonly holdsRepository?: boolean
   readonly stateId: string
@@ -781,6 +783,8 @@ export interface WorktreeChanges {
   readonly commitCount?: number
   /** Why it cannot be told whether such commits go, as the end of "because …". */
   readonly commitsUnread?: string
+  /** Those in the repositories of its submodules that no branch has which was fetched, the first twenty by id, submodule and first line. */
+  readonly submoduleCommits?: { readonly named: readonly string[]; readonly count: number }
   /** For the questions before a removal: files Git calls clean though it does not have all that is in them. */
   readonly partlyInGit?: PartlyInGit
 }
