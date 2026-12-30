@@ -74,6 +74,7 @@ const Card = ({ state, merged, error }: { state: WorktreeMergeState; merged?: Pa
 
 export const MERGE_BACK_FRAMES = [
   ['uncommitted', 'The turn ended with work not committed', () => <Card state={{ ...STATE, ahead: 0, uncommitted: ['src/api/checkout.ts', 'src/api/retry.ts', 'src/api/checkout.test.ts'] }} />],
+  ['uncommitted-with-commits', 'Work not committed, on a branch with commits', () => <Card state={{ ...STATE, ahead: 2, uncommitted: ['src/api/retry.ts'] }} />],
   ['uncommitted-many', 'More files than fit, in a project with commit hooks', () => <Card state={{ ...STATE, ahead: 0, leavesOut: ['hooks'], uncommitted: Array.from({ length: 40 }, (_, at) => `packages/storefront/src/features/checkout/steps/step-${at + 1}.ts`) }} />],
   ['uncommitted-refused', 'Nothing was committed, and why', () => <Card error="Nothing was committed: Git has no name and email for you here. Set user.name and user.email in Git, then try again." state={{ ...STATE, ahead: 0, uncommitted: ['src/api/checkout.ts'] }} />],
   ['committed-not-merged', 'Committed, and the merge was refused', () => <Card error="Committed as 1a2b3c4, not merged into main. Your local changes to src/api/checkout.ts would be overwritten by the merge. Commit or stash those changes in the checkout being merged into, then merge again." state={STATE} />],

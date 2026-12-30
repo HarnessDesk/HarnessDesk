@@ -121,7 +121,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     const base = from.base ?? ''
     setMergingInto(base)
     try {
-      const outcome = await store.mergeWorktreeBack(at, base, mergeBackShown(from, !commit), commit)
+      const outcome = await store.mergeWorktreeBack(at, base, mergeBackShown(from), commit)
       if (outcome.kind === 'merged') setMerged(outcome)
       setWritten(null)
       await reread(at)

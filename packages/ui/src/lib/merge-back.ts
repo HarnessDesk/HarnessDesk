@@ -131,11 +131,13 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
     // question — commit, then merge — with a way back out of the merge.
     const files = state.uncommitted, named = files.length <= FILES_NAMED, without = leftOut(state)
     const count = `${files.length > 0 ? `${plural(files.length, 'file')} ` : ''}not committed`
+    // The press merges the whole branch, so what is committed there already is said as well.
+    const along = named && state.ahead > 0 ? `, and ${plural(state.ahead, 'commit')} ${state.ahead === 1 ? 'goes' : 'go'} in with ${files.length > 1 ? 'them' : 'it'}` : ''
     return {
       kind: 'uncommitted',
       tone: 'neutral',
       message: `This work is not in ${base} yet.`,
-      detail: `${state.merging ? `Conflicts resolved, ${count}` : count}${named ? '' : ', too many to name here'}.${named && without ? ` ${without}` : ''}`,
+      detail: `${state.merging ? `Conflicts resolved, ${count}` : count}${named ? along : ', too many to name here'}.${named && without ? ` ${without}` : ''}`,
       ...(named ? { files, commitMessage: state.mergeMessage?.split('\n')[0] || commitSubject(name, files) } : {}),
       choices: [
         ...(named ? [{ id: 'commit' as const, label: `Commit and merge to ${base}`, primary: true }] : []),
@@ -194,11 +196,11 @@ export const mergeBackPendingView = (base: string, outlasting = false): MergeBac
 })
 
 /**
- * What a press on the notice goes with: the work it was read for, so nothing that came since goes in unseen. `counted`
- * is for a notice that says how the work stands against the base, and asks again when that has moved.
+ * What a press on the notice goes with: the work it was read for, so nothing that came since goes in unseen. With
+ * commits to merge the notice says how many the base does not have, and asks again when the base has moved.
  */
-export const mergeBackShown = (state: WorktreeMergeState, counted: boolean): WorktreeMergeSeen => ({
-  branch: state.branch ?? '', tip: state.tip ?? '', mergeHead: state.mergeHead, ...(counted && state.baseTip ? { baseTip: state.baseTip } : {}),
+export const mergeBackShown = (state: WorktreeMergeState): WorktreeMergeSeen => ({
+  branch: state.branch ?? '', tip: state.tip ?? '', mergeHead: state.mergeHead, ...(state.ahead > 0 && state.baseTip ? { baseTip: state.baseTip } : {}),
 })
 
 /** The state a dismissal is held against: new work shows the notice again. */

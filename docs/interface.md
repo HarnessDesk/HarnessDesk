@@ -1724,7 +1724,8 @@ one of HarnessDesk's own worktrees with work that is not in the branch it was
 cut from (the **From** its draft showed; for an older worktree, the branch the
 main checkout is on), a notice over the composer asks, and each step after the
 answer arrives as the same notice changing. Work not committed yet: the notice
-names every changed file and has the commit's message, proposed from the
+names every changed file, says how many commits already on the branch go in with
+them, and has the commit's message, proposed from the
 conversation's name, and **Commit and merge to main** commits exactly those
 files and merges them in one press. The desk makes that commit, so it works with
 an agent that may not write the project's Git data; it runs no commit hook and

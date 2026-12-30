@@ -283,7 +283,7 @@ it('sends what the card was read for, though the worktree has moved on, and then
   expect(vi.mocked(store.mergeWorktreeBack).mock.calls[0]![2]).toEqual(SHOWN)
   expect(text()).toContain(why)
   await act(async () => button('Commit and merge to main')!.click())
-  expect(vi.mocked(store.mergeWorktreeBack).mock.calls[1]![2]).toEqual({ branch: 'other', tip: 'c2c2c2c', mergeHead: null })
+  expect(vi.mocked(store.mergeWorktreeBack).mock.calls[1]![2]).toEqual({ branch: 'other', tip: 'c2c2c2c', mergeHead: null, baseTip: 'a0a0a0a' })
 })
 
 it('does not carry an armed merge to another branch the worktree was switched to during the turn', async () => {
@@ -328,6 +328,13 @@ it('does not run a merge already asked for once the work changes the project’s
   await settle({ ...RESOLVED, changesHooks: ['.hooks/post-merge'] }, false)
   expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
   expect(text()).toContain("This work changes the project's Git hooks")
+})
+
+it('says how many commits already on the branch the press takes along', async () => {
+  const { store } = await rig({ state: { ...UNCOMMITTED, ahead: 2 } })
+  expect(text()).toContain('2 files not committed, and 2 commits go in with them.')
+  await act(async () => button('Commit and merge to main')!.click())
+  expect(vi.mocked(store.mergeWorktreeBack).mock.calls[0]![2]).toEqual(COUNTED)
 })
 
 it('says what this commit leaves out that the person’s own would not', async () => {

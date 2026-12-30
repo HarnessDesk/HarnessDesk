@@ -33,7 +33,7 @@ const seenIn = ({ branch, tip, mergeHead, baseTip }: WorktreeMergeState, counted
 /** Every press here is made for what is there right then, but where a test says what it was made for. */
 class Pressed extends Worktrees {
   override async mergeBack(...[path, base, commit, seen]: Parameters<Worktrees['mergeBack']>) {
-    return super.mergeBack(path, base, commit, seen ?? await this.mergeState(path).then((state) => state.tip ? seenIn(state, !commit) : undefined, () => undefined))
+    return super.mergeBack(path, base, commit, seen ?? await this.mergeState(path).then((state) => state.tip ? seenIn(state, state.ahead > 0) : undefined, () => undefined))
   }
 }
 
