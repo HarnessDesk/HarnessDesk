@@ -2574,7 +2574,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'app/state/set': shape({ patch: windowPreferences, noticeBase: optional(shape({ inbox: optional(arrayOf(isObject)), noticePolicy: optional(isObject) })) }),
   'app/unsent/get': goalShape({}),
   'app/unsent/keep': goalShape({ key: atMost(8192, isFilled), draft: (value, path = '') => value === null ? null : isObject(value, path),
-    again: optional(literalTrue) }),
+    again: optional(literalTrue), over: optional(arrayOf(atMost(64))) }),
   'app/approvals/remember': shape({ path: isString, allow: isBoolean }),
   'app/here': goalShape({}),
   'app/browsers': isObject,

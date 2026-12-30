@@ -2,7 +2,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionId, sessionKey, type RuntimeInfo, type Session, type SessionKey, type UnsentMessage } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, unsentPrint, unsentText, type RuntimeInfo, type Session, type SessionKey, type UnsentMessage } from '@harnessdesk/protocol'
 
 import { Composer } from '../components/Composer'
 import { FrontDoor } from '../components/FrontDoor'
@@ -26,14 +26,16 @@ const chat = (id: string) => ({ id: sessionId(id), runtime: AGENT, cwd: PROJECT.
 let desk: Map<string, UnsentMessage['draft']>
 /** Holds the desk's answer about what it kept back until it is let go. */
 let slow: Promise<void> | null
-let down: boolean
+let down: boolean | 'on the way'
+/** The desk takes what it is told, and its answer never comes. */
+let unheard: boolean
 /** The boxes the desk let go of, as the host remembers them. */
 let gone: Set<string>
 let windows: Root[]
 
 beforeEach(() => {
   sessionStorage.clear()
-  desk = new Map(); slow = null; down = false; gone = new Set(); windows = []
+  desk = new Map(); slow = null; down = false; unheard = false; gone = new Set(); windows = []
 })
 afterEach(() => {
   for (const root of windows) act(() => root.unmount())
@@ -50,11 +52,12 @@ const open = async (before = () => {}): Promise<AppStore> => {
   sessionStorage.clear()
   before()
   const store = new AppStore('ws://localhost:0/')
-  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { key: string; draft: UnsentMessage['draft'] | null; again?: true }) => {
-    if (down) throw new Error('The connection closed.')
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { key: string; draft: UnsentMessage['draft'] | null; again?: true; over?: readonly string[] }) => {
+    if (down) throw Object.assign(new Error('The connection closed.'), down === 'on the way' ? { unanswered: true } : {})
     if (method === 'app/unsent/get') { const kept = [...desk].map(([key, draft]) => ({ key, draft })); await slow; return kept }
-    if (method === 'app/unsent/keep' && params.again && (gone.has(params.key) || desk.has(params.key))) return { kept: false, gone: true }
-    if (method === 'app/unsent/keep') { gone[params.draft ? 'delete' : 'add'](params.key); if (params.draft) desk.set(params.key, JSON.parse(JSON.stringify(params.draft))); else desk.delete(params.key); return { kept: true } }
+    const held = desk.get(params.key), print = (one: object | null) => one && unsentPrint(unsentText(one))
+    if (method === 'app/unsent/keep' && (held ? (params.again || !params.draft) && !params.over!.includes(print(held)!) : params.again && gone.has(params.key) && params.over![0] === print(params.draft))) return { kept: false, gone: true }
+    if (method === 'app/unsent/keep') { gone[params.draft ? 'delete' : 'add'](params.key); if (params.draft) desk.set(params.key, JSON.parse(JSON.stringify(params.draft))); else desk.delete(params.key); if (unheard) throw Object.assign(new Error('The connection closed.'), { unanswered: true }); return { kept: true } }
     return []
   }) as never)
   Object.assign(store.getSnapshot(), {
@@ -206,6 +209,76 @@ it.each(['connects again', 'is loaded again'])('a window that %s with its old wo
   store.drafts.setLive(one, { text: 'written here since', attachments: [] })
   await settle(300)
   expect(desk.get(one)).toMatchObject({ live: { text: 'written here since' } })
+})
+
+it.each(['with a refused message beside it', 'whose last answer from the desk was lost'])('an old draft %s leaves the newer words of another window after a reload', async (kind) => {
+  const store = await open()
+  if (kind.includes('refused')) {
+    store.drafts.addRecoverable(one, { text: 'refused', attachments: [{ name: 'a.ts', path: '/project-a/a.ts', kind: 'file' }], detail: 'The agent refused it.' })
+    await settle(300)
+  } else unheard = true
+  store.drafts.setLive(one, { text: 'old words', attachments: [] })
+  await settle(300)
+  const own = stored()
+  unheard = false
+  const other = await open()
+  other.drafts.setLive(one, { text: 'old words, and newer ones', attachments: [] })
+  await settle(300)
+  const again = await open(own)
+  expect(again.drafts.live(one)?.text).toBe('old words')
+  expect(desk.get(one)).toMatchObject({ live: { text: 'old words, and newer ones' } })
+})
+
+it('words written after a send and lost on the way are on the desk once it is back', async () => {
+  const store = await open()
+  store.drafts.setLive(one, { text: 'sent', attachments: [] })
+  await settle(300)
+  store.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  down = 'on the way'
+  store.drafts.setLive(one, { text: 'the next message', attachments: [] })
+  await settle(300)
+  down = false
+  handlers(store).onStatus('reconnecting')
+  handlers(store).onStatus('open')
+  await settle()
+  expect(desk.get(one)).toMatchObject({ live: { text: 'the next message' } })
+})
+
+it.each(['', ' while another waits under Restore'])('a message sent in one window%s leaves the paragraph another one added to it', async (waits) => {
+  const store = await open()
+  if (waits) store.drafts.addRecoverable(one, { text: 'refused', attachments: [], detail: 'The agent refused it.' })
+  store.drafts.setLive(one, { text: 'the same words', attachments: [] })
+  await settle(300)
+  const other = await open()
+  other.drafts.setLive(one, { text: 'the same words, and a paragraph', attachments: [] })
+  await settle(300)
+  store.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  handlers(store).onStatus('reconnecting')
+  handlers(store).onStatus('open')
+  await settle()
+  expect(desk.get(one)).toMatchObject({ live: { text: 'the same words, and a paragraph' } })
+  expect([store, other].map(window => window.drafts.live(one)?.text)).toEqual([undefined, 'the same words, and a paragraph'])
+  other.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  expect(desk.get(one)?.['live']).toBeUndefined()
+  expect(desk.size).toBe(waits ? 1 : 0)
+})
+
+it('words sent before the desk has answered for them are gone from it all the same', async () => {
+  const store = await open()
+  store.drafts.setLive(one, { text: 'half', attachments: [] })
+  await settle(300)
+  unheard = true
+  store.drafts.setLive(one, { text: 'half a sentence', attachments: [] })
+  await settle(300)
+  expect(desk.get(one)).toMatchObject({ live: { text: 'half a sentence' } })
+  unheard = false
+  store.drafts.setLive(one, { text: 'half a sentence, whole', attachments: [] })
+  store.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  expect(desk.size).toBe(0)
 })
 
 it('what was typed while the desk was away is kept after the window is loaded again', async () => {

@@ -4458,10 +4458,13 @@ export interface HostMethods {
   'app/unsent/get': { params: Record<string, never>; result: readonly import('./unsent.js').UnsentMessage[] }
   /**
    * Window only. What one box holds now, or null once it was sent or cleared. `kept` is false for one too long to keep.
-   * `again` marks words the desk had from this window or gave it, and that did not change in it since. They are refused,
-   * with `gone`, where another window sent or cleared the box meanwhile, or wrote on in it.
+   * `over` are the prints (`unsentPrint`) of what the window knows the desk can hold there: first what it last
+   * confirmed, '' for nothing, then what it was told since. `again` marks what nobody just wrote: told as the
+   * window connects, or after a send or a change under Restore. It is refused, with `gone`, over words that `over`
+   * does not name, since another window wrote those, and for the confirmed words in a box that was sent or cleared meanwhile.
+   * A null clears only words that `over` names: others stay, with `gone`, and without `over` whatever is there stays.
    */
-  'app/unsent/keep': { params: { readonly key: string; readonly draft: import('./unsent.js').UnsentMessage['draft'] | null; readonly again?: true }; result: { readonly kept: boolean; readonly gone?: true } }
+  'app/unsent/keep': { params: { readonly key: string; readonly draft: import('./unsent.js').UnsentMessage['draft'] | null; readonly again?: true; readonly over?: readonly string[] }; result: { readonly kept: boolean; readonly gone?: true } }
   /**
    * Window only. Remembers Allow without asking (`allow`) or Ask me for one
    * saved project's next conversations, read and changed on the host in one

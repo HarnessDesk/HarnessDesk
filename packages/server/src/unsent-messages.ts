@@ -1,5 +1,5 @@
 import type { RuntimeId, SessionId, UnsentMessage } from '@harnessdesk/protocol'
-import { sessionKey } from '@harnessdesk/protocol'
+import { sessionKey, unsentPrint, unsentText } from '@harnessdesk/protocol'
 
 import { HomeFileReadError, readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
 
@@ -46,14 +46,17 @@ export class UnsentMessages {
 
   /**
    * Keeps what a box holds now, or with null forgets it. `false` when it is too long to be kept; its older version goes
-   * too, since that would come back as if it were the last. `gone` for words told again that were sent or cleared, or that
-   * another window has written on since.
+   * too, since that would come back as if it were the last. `gone` for words nobody just wrote (`again`), over
+   * others than it last knew here (`over`), or that were sent or cleared, and for a clear where others than `over` are.
    */
-  keep(key: string, draft: UnsentMessage['draft'] | null, again = false): Promise<boolean | 'gone'> {
+  keep(key: string, draft: UnsentMessage['draft'] | null, { again, over }: { readonly again?: boolean; readonly over?: readonly string[] } = {}): Promise<boolean | 'gone'> {
     return this.#next(async () => {
       if (this.#closed) return false
       const entries = await this.#read()
-      if (draft !== null && again && (this.#gone.has(key) || entries.has(key))) return 'gone'
+      const held = entries.get(key), print = (one: UnsentMessage['draft']): string => unsentPrint(unsentText(one))
+      const refused = held ? (again || (draft === null && over)) && !over?.includes(print(held.draft))
+        : again && draft !== null && this.#gone.has(key) && (!over || over[0] === print(draft))
+      if (refused) return 'gone'
       const size = draft === null ? 0 : JSON.stringify(draft).length
       if (draft === null || size > UNSENT_LIMITS.each) {
         this.#gone.delete(key)

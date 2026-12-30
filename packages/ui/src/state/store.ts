@@ -2675,9 +2675,9 @@ export class AppStore {
   async #keepDrafts(): Promise<void> {
     await this.drafts.connect({
       read: () => this.transport.request('app/unsent/get', {}),
-      keep: async (key, draft, again) => {
-        const answer = await this.transport.request('app/unsent/keep', { key, draft, ...(again ? { again } : {}) })
-        return answer?.kept !== false || answer.gone === true
+      keep: async (key, draft, again, over) => {
+        const answer = await this.transport.request('app/unsent/keep', { key, draft, over, ...(again ? { again } : {}) })
+        return answer?.gone ? 'gone' : answer?.kept !== false
       },
     }).catch(() => {})
   }

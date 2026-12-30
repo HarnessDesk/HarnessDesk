@@ -173,7 +173,7 @@ describe('draft reload storage', () => {
       const missing = [new Drafts().live(a)?.text ?? '', told.at(-1) ?? ''].map((kept) => text.length - kept.length)
       expect(Math.max(...missing), `${at} ms`).toBeLessThanOrEqual(10)
     }
-    expect(wrote.mock.calls.length).toBeLessThanOrEqual(6)
+    expect(wrote.mock.calls.filter(([name]) => name === storageKey).length, 'the words; the short prints beside them go with each').toBeLessThanOrEqual(6)
     vi.advanceTimersByTime(300)
     expect([new Drafts().live(a)?.text, told.at(-1)]).toEqual([text, text])
   })

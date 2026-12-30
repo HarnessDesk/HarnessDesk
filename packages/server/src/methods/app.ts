@@ -54,7 +54,7 @@ export const appMethods = {
 
   'app/unsent/get': ctx => ctx.unsent.list(),
   'app/unsent/keep': async (ctx, params) => {
-    const kept = await ctx.unsent.keep(params.key, params.draft, params.again)
+    const kept = await ctx.unsent.keep(params.key, params.draft, params.draft ? params : { ...params, over: params.over ?? [] })
     return kept === 'gone' ? { kept: false, gone: true } : { kept }
   },
 

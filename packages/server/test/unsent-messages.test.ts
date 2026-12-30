@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile, readdir, rmdir, stat, writeFile } from 'node:fs
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { sessionKey, type UnsentMessage } from '@harnessdesk/protocol'
+import { sessionKey, unsentPrint, unsentText, type UnsentMessage } from '@harnessdesk/protocol'
 
 import { UNSENT_LIMITS, UnsentMessages, unsentTrouble } from '../src/unsent-messages.js'
 import { FAKE_RUNTIME_ID, FakeRuntime } from './fixtures/fake-runtime.js'
@@ -31,7 +31,7 @@ test('words written and not sent are there after a quit, in a file only their ow
   const kept = await again.call('app/unsent/get', {}) as readonly UnsentMessage[]
   assert.deepEqual(Object.fromEntries(kept.map(one => [one.key, one.draft])), { a: words('half a sentence'), b: words('another') })
 
-  await again.call('app/unsent/keep', { key: 'a', draft: null })
+  await again.call('app/unsent/keep', { key: 'a', draft: null, over: [unsentPrint(unsentText(words('half a sentence')))] })
   assert.doesNotMatch(await readFile(file(first.stateDir), 'utf8'), /half a sentence/, 'sent or cleared, they are out of the file at once')
   assert.deepEqual((await again.call('app/unsent/get', {}) as readonly UnsentMessage[]).map(one => one.key), ['b'])
   again.close()
@@ -79,7 +79,7 @@ test('words sent in one window do not come back from another that still has them
   const one = await Client.connect(h.server), other = await Client.connect(h.server)
   await one.call('app/unsent/keep', { key: 'a', draft: words('hello') })
   await other.call('app/unsent/get', {})
-  await one.call('app/unsent/keep', { key: 'a', draft: null })
+  await one.call('app/unsent/keep', { key: 'a', draft: null, over: [unsentPrint(unsentText(words('hello')))] })
   assert.deepEqual(await other.call('app/unsent/keep', { key: 'a', draft: words('hello'), again: true }), { kept: false, gone: true })
   assert.deepEqual(await one.call('app/unsent/get', {}), [])
 
@@ -92,10 +92,43 @@ test('an old copy another window still has does not replace newer words', async 
   const home = tempDir('hd-unsent-'), one = new UnsentMessages(file(home))
   await one.keep('a', words('old words'))
   await one.keep('a', words('old words, and newer ones'))
-  assert.equal(await one.keep('a', words('old words'), true), 'gone')
+  assert.equal(await one.keep('a', words('old words'), { again: true }), 'gone')
   assert.deepEqual((await one.list()).map(entry => entry.draft), [words('old words, and newer ones')])
   assert.equal(await one.keep('a', words('written there since')), true)
   await one.close()
+})
+
+test('a window that connects again replaces only the words it knew of', async () => {
+  const home = tempDir('hd-unsent-'), one = new UnsentMessages(file(home))
+  const print = (draft: object) => unsentPrint(unsentText(draft)), typed = { recoverable: [], live: { attachments: [], text: 'typed while away' } }
+  await one.keep('a', words('of another window'))
+  assert.equal(await one.keep('a', typed, { again: true, over: [print(words('old words'))] }), 'gone')
+  assert.deepEqual((await one.list()).map(entry => entry.draft), [words('of another window')])
+  // The same content in another order has the same print.
+  const same = Object.fromEntries(Object.entries(words('of another window')).reverse())
+  assert.equal(await one.keep('a', typed, { again: true, over: [print(same)] }), true)
+  // Sent there: the copy the desk had stays gone, new words do not, nor any that may never have come.
+  await one.keep('a', null)
+  assert.equal(await one.keep('a', typed, { again: true, over: [print(typed)] }), 'gone')
+  assert.equal(await one.keep('a', typed, { again: true, over: ['', print(typed)] }), true)
+  await one.keep('a', null)
+  assert.equal(await one.keep('a', words('new since'), { again: true, over: [print(typed)] }), true)
+  await one.close()
+})
+
+test('clearing a box takes only the words it names', async t => {
+  const h = await start({ catalogRefreshMs: 0 })
+  t.after(() => stop(h))
+  const one = await Client.connect(h.server), held = async () => (await one.call('app/unsent/get', {}) as readonly UnsentMessage[]).map(entry => entry.draft)
+  const old = words('the same words'), newer = words('the same words, and a paragraph'), over = [unsentPrint(unsentText(old))]
+  await one.call('app/unsent/keep', { key: 'a', draft: old })
+  await one.call('app/unsent/keep', { key: 'a', draft: newer })
+  assert.deepEqual(await one.call('app/unsent/keep', { key: 'a', draft: null, over }), { kept: false, gone: true })
+  assert.deepEqual(await one.call('app/unsent/keep', { key: 'a', draft: null }), { kept: false, gone: true }, 'an older window names none')
+  assert.deepEqual(await held(), [newer])
+  assert.deepEqual(await one.call('app/unsent/keep', { key: 'a', draft: null, over: [...over, unsentPrint(unsentText(newer))] }), { kept: true })
+  assert.deepEqual(await held(), [])
+  one.close()
 })
 
 test('a backup holds none of it', async t => {
