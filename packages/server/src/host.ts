@@ -15008,7 +15008,15 @@ export class Host {
       try { return await complete(live, authority) }
       finally { fence.work--; release() }
     })
-    return this.#withRuntimeActivity(runtime, open, String(id)).finally(() => { fence.callers--; release() })
+    return this.#withRuntimeActivity(runtime, open, String(id)).catch((error: unknown) => {
+      // An agent that goes down ends every open it is in the middle of. Why it is down says more than that this open is over.
+      throw error instanceof OpenUnavailableError && runtime.health().state === 'unavailable' ? this.#agentDown(runtime) : error
+    }).finally(() => { fence.callers--; release() })
+  }
+
+  #agentDown(runtime: AgentRuntime): AgentDownError {
+    const health = runtime.health()
+    return new AgentDownError(`${runtime.info.presentation.name} is not running${health.state === 'unavailable' && health.message ? `: ${health.message}` : '.'}`)
   }
 
   async #reattach(runtime: AgentRuntime, id: SessionId, route?: ResolvedModelRoute): Promise<AgentSession> {
@@ -15031,9 +15039,7 @@ export class Host {
     if (health.state !== 'ready' && health.state !== 'idle') {
       // Not a restart this can heal: the agent is not running at all, and
       // saying why beats offering to reopen something into nothing.
-      throw new AgentDownError(
-        `${name} is not running${health.state === 'unavailable' && health.message ? `: ${health.message}` : '.'}`,
-      )
+      throw this.#agentDown(runtime)
     }
     if (!runtime.info.capabilities.resume) {
       throw new SessionGoneError(
