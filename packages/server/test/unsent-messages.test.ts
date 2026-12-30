@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile, readdir, rmdir, stat, writeFile } from 'node:fs
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { sessionKey, type UnsentMessage } from '@harnessdesk/protocol'
+import { sessionKey, unsentPrint, unsentText, type UnsentMessage } from '@harnessdesk/protocol'
 
 import { UNSENT_LIMITS, UnsentMessages, unsentTrouble } from '../src/unsent-messages.js'
 import { FAKE_RUNTIME_ID, FakeRuntime } from './fixtures/fake-runtime.js'
@@ -92,9 +92,27 @@ test('an old copy another window still has does not replace newer words', async 
   const home = tempDir('hd-unsent-'), one = new UnsentMessages(file(home))
   await one.keep('a', words('old words'))
   await one.keep('a', words('old words, and newer ones'))
-  assert.equal(await one.keep('a', words('old words'), true), 'gone')
+  assert.equal(await one.keep('a', words('old words'), { again: true }), 'gone')
   assert.deepEqual((await one.list()).map(entry => entry.draft), [words('old words, and newer ones')])
   assert.equal(await one.keep('a', words('written there since')), true)
+  await one.close()
+})
+
+test('a window that connects again replaces only the words it knew of', async () => {
+  const home = tempDir('hd-unsent-'), one = new UnsentMessages(file(home))
+  const print = (draft: object) => unsentPrint(unsentText(draft)), typed = { recoverable: [], live: { attachments: [], text: 'typed while away' } }
+  await one.keep('a', words('of another window'))
+  assert.equal(await one.keep('a', typed, { again: true, over: [print(words('old words'))] }), 'gone')
+  assert.deepEqual((await one.list()).map(entry => entry.draft), [words('of another window')])
+  // The same content in another order has the same print.
+  const same = Object.fromEntries(Object.entries(words('of another window')).reverse())
+  assert.equal(await one.keep('a', typed, { again: true, over: [print(same)] }), true)
+  // Sent there: the copy the desk had stays gone, new words do not, nor any that may never have come.
+  await one.keep('a', null)
+  assert.equal(await one.keep('a', typed, { again: true, over: [print(typed)] }), 'gone')
+  assert.equal(await one.keep('a', typed, { again: true, over: ['', print(typed)] }), true)
+  await one.keep('a', null)
+  assert.equal(await one.keep('a', words('new since'), { again: true, over: [print(typed)] }), true)
   await one.close()
 })
 

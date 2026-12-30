@@ -1,5 +1,5 @@
 /** Conversation and project drafts, their one reload mirror, and what the desk keeps of them over a quit. */
-import type { RuntimeId, SessionKey, UnsentMessage, WorkspaceEntry } from '@harnessdesk/protocol'
+import { unsentPrint, unsentText, type RuntimeId, type SessionKey, type UnsentMessage, type WorkspaceEntry } from '@harnessdesk/protocol'
 import { isChatFolder } from '../lib/chats'
 import { newSessionRootOf } from '../lib/projects'
 
@@ -63,10 +63,10 @@ interface StoredDrafts {
 export interface DeskDrafts {
   read(): Promise<readonly UnsentMessage[]>
   /**
-   * What one box holds now, or null for nothing. `again` for words that did not change here since the desk had them:
-   * another window can have sent them. False when it is too long to be kept.
+   * What one box holds now, or null for nothing. `again` as the window connects, and `over` what it last knew the desk
+   * to hold there. False when it is too long to be kept, `gone` where another window's words or its Send stand.
    */
-  keep(key: string, draft: UnsentMessage['draft'] | null, again: boolean): Promise<boolean>
+  keep(key: string, draft: UnsentMessage['draft'] | null, again: boolean, over: readonly string[]): Promise<boolean | 'gone'>
 }
 
 interface StorageLike {
@@ -77,8 +77,8 @@ interface StorageLike {
 
 const STORAGE_KEY = 'harnessdesk:drafts:v1'
 const LEGACY_STORAGE_KEY = 'harnessdesk:recoverable-drafts:v1'
-/** A print of what the desk last had of each box, beside the mirror: a reload tells by it which words are still untold. */
-const TOLD_KEY = 'harnessdesk:drafts:told:v1'
+/** `#known`, beside the mirror, for a reload. */
+const KNOWN_KEY = 'harnessdesk:drafts:known:v1'
 const WRITE_DELAY_MS = 250
 /** Typing that never pauses is written this long after its first unwritten change at the latest. */
 const WRITE_LATEST_MS = 1_000
@@ -110,12 +110,6 @@ const defaultStorage = (): StorageLike | null => {
   } catch {
     return null
   }
-}
-
-const printOf = (text: string): string => {
-  let sum = 0
-  for (let at = 0; at < text.length; at += 1) sum = (Math.imul(sum, 31) + text.charCodeAt(at)) | 0
-  return `${text.length}:${sum}`
 }
 
 const copyDraft = (draft: Draft): Draft => ({
@@ -202,9 +196,12 @@ export class Drafts {
   #desk: DeskDrafts | null = null
   /** What the desk holds of each box, as text; null until it has said so. What differs from it is told. */
   #told: Map<string, string> | null = null
-  /** What the desk had of a box when this window was loaded, or when the desk last went away: told as it is, it is told again. */
-  readonly #older = new Map<string, string>()
-  readonly #prints = new Map<string, string>()
+  /**
+   * Prints of what the desk can hold of each box by this window's knowledge: first what it last confirmed, '' for
+   * nothing, then what it was told since. Written before the desk is told, so an answer that never comes, or a reload,
+   * leaves nothing out.
+   */
+  readonly #known = new Map<string, readonly string[]>()
   /** The boxes this window's own storage had: a reload, which knows them better than the desk. */
   readonly #mirrored: ReadonlySet<SessionKey>
   readonly #adoptedListeners = new Set<() => void>()
@@ -222,7 +219,7 @@ export class Drafts {
     this.#onTooLong = options.onTooLong
     this.#read()
     this.#mirrored = new Set(this.#entries.keys())
-    this.#readPrints()
+    this.#readKnown()
     const unassigned = this.live(LEGACY_NEW_SESSION_DRAFT_KEY)
     if (unassigned) {
       this.addRecoverable(UNSCOPED_RECOVERY_KEY, {
@@ -278,25 +275,28 @@ export class Drafts {
     }
   }
 
-  #readPrints(): void {
-    let prints: unknown = null
-    try { prints = JSON.parse(this.#storage?.getItem(TOLD_KEY) ?? 'null') } catch { /* None: every box is told as new. */ }
-    if (!prints || typeof prints !== 'object') return
-    for (const [key, draft] of Object.entries(this.#serialized())) {
-      const text = JSON.stringify(draft), print = printOf(text)
-      if ((prints as Record<string, unknown>)[key] !== print) continue
-      this.#older.set(key, text)
-      this.#prints.set(key, print)
-    }
+  #readKnown(): void {
+    try {
+      const known = JSON.parse(this.#storage?.getItem(KNOWN_KEY) ?? 'null') as Record<string, unknown> | null
+      for (const [key, prints] of Object.entries(known ?? {})) if (this.#mirrored.has(key as SessionKey) && Array.isArray(prints)) this.#known.set(key, prints.map(String))
+    } catch { /* Nothing is known: the desk's own words stand until somebody writes here. */ }
   }
 
-  /** The desk has just this of these boxes now, or nothing. */
-  #deskHas(boxes: Iterable<readonly [string, string | undefined]>): void {
-    for (const [key, text] of boxes) {
-      if (text === undefined) this.#prints.delete(key)
-      else this.#prints.set(key, printOf(text))
-    }
-    try { this.#storage?.setItem(TOLD_KEY, JSON.stringify(Object.fromEntries(this.#prints))) } catch { /* A reload tells these words as new. */ }
+  #knows(key: string, prints: readonly string[]): void {
+    this.#known.set(key, prints)
+    try { this.#storage?.setItem(KNOWN_KEY, JSON.stringify(Object.fromEntries(this.#known))) } catch { /* As above, after a reload. */ }
+  }
+
+  /** The desk answered: it holds this, or nothing of this window's. What it was told before no longer counts. */
+  #confirmed(key: string, print: string, holds: boolean): void {
+    const known = this.#known.get(key) ?? []
+    this.#knows(key, [holds ? print : '', ...known.slice(known.indexOf(print) + 1)])
+  }
+
+  /** It was refused, or never went out. */
+  #neverHad(key: string, print: string): void {
+    const known = this.#known.get(key) ?? [], last = known.lastIndexOf(print)
+    this.#knows(key, known.filter((_, at) => at !== last))
   }
 
   #serialized(): Record<string, StoredDrafts> {
@@ -345,19 +345,19 @@ export class Drafts {
     const before = this.#told
     this.#desk = desk
     this.#told = null
-    for (const [key, text] of before ?? []) this.#older.set(key, text)
     let kept: readonly UnsentMessage[]
     try { kept = await desk.read() } catch (error) {
       if (this.#desk === desk && !this.#told) this.#told = before
       throw error
     }
     if (this.#desk !== desk || !Array.isArray(kept)) return
-    const told = new Map<string, string>()
+    const told = new Map<string, string>(), own = this.#serialized()
     for (const { key: name, draft } of kept) {
-      const key = name as SessionKey
+      const key = name as SessionKey, text = unsentText(draft), adopts = this.#adopted === 0 && !this.#mirrored.has(key) && !this.#forgotten.has(key)
       if (this.#adopted > 0 && !before?.has(name) && !this.#entries.has(key)) continue
-      told.set(name, JSON.stringify(draft))
-      if (this.#adopted > 0 || this.#mirrored.has(key) || this.#forgotten.has(key)) continue
+      told.set(name, text)
+      if (adopts || (own[name] && unsentText(own[name]) === text)) this.#knows(name, [unsentPrint(text)])
+      if (!adopts) continue
       const stored = parseStored(draft, () => ++this.#nextId)
       if (!stored) continue
       const entry = this.#entry(key)
@@ -366,11 +366,10 @@ export class Drafts {
       entry.recoverable = [...[...stored.recoverable, ...beside].map((item) => ({ createdAt: Date.now(), ...item, id: ++this.#nextId })), ...entry.recoverable]
     }
     this.#told = told
-    const own = this.#serialized()
-    this.#deskHas([...told].filter(([key, text]) => JSON.stringify(own[key]) === text))
     this.#adopted++
     for (const listener of this.#adoptedListeners) listener()
     this.#emitRecoverableChange()
+    this.#tell(this.#serialized(), true)
     this.#write()
   }
 
@@ -380,19 +379,26 @@ export class Drafts {
   }
 
   /** Tells the desk of each box that no longer holds what the desk has. One it did not take is told again with the next change. */
-  #tell(stored: Readonly<Record<string, StoredDrafts>>): void {
+  #tell(stored: Readonly<Record<string, StoredDrafts>>, again = false): void {
     const desk = this.#desk, told = this.#told
     if (!desk || !told) return
     for (const key of new Set([...told.keys(), ...Object.keys(stored)])) {
-      const draft = stored[key], text = draft && JSON.stringify(draft), before = told.get(key)
+      const draft = stored[key], text = draft && unsentText(draft), before = told.get(key)
       if (text === before) continue
       const hold = (value: string | undefined): void => { if (value === undefined) told.delete(key); else told.set(key, value) }
       hold(text)
-      const again = text !== undefined && this.#older.get(key) === text
-      if (!again) this.#older.delete(key)
-      desk.keep(key, draft ? { ...draft } : null, again).then(
-        (kept) => { this.#older.delete(key); this.#deskHas([[key, kept ? text : undefined]]); if (!kept) this.#onTooLong?.() },
-        () => { if (told.get(key) === text) hold(before) },
+      const print = text === undefined ? '' : unsentPrint(text), over = this.#known.get(key) ?? ['']
+      this.#knows(key, [...over, print])
+      desk.keep(key, draft ? { ...draft } : null, again, over).then(
+        (kept) => {
+          if (kept === 'gone' && draft) this.#neverHad(key, print)
+          else this.#confirmed(key, print, kept === true && draft !== undefined)
+          if (kept === false) this.#onTooLong?.()
+        },
+        (error: { unanswered?: true } | null) => {
+          if (told.get(key) === text) hold(before)
+          if (!error?.unanswered) this.#neverHad(key, print)
+        },
       )
     }
   }

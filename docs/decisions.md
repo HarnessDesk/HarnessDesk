@@ -9427,14 +9427,16 @@ app opens each time on a new port, so no storage of the window's outlives it.
   in that box wait under Restore. A window that lost the desk for a moment knows
   better than the desk, so words sent meanwhile do not come back.
 - **Another window's old copy is refused.** Two windows can hold the same words. One
-  that connects again tells what the desk lacks, and says of words that did not change in
-  it that it tells them `again`. The desk refuses those for a box that was sent or cleared
-  since the desk started, or its sent words would come back after the next quit. It refuses
-  them too for a box that holds something else by now: an untouched copy is never newer.
-  Written anew, the same words are kept. A window that is loaded again knows its untouched
-  words by a print of what the desk last had, kept beside its own copy, so what it wrote
-  while the desk was away still goes there. Of two windows that both wrote in one box, the
-  one that wrote last is kept, as before.
+  that connects again tells what the desk lacks, marked `again`, and names what it last knew
+  the desk to hold there by short prints (`over`). The desk refuses it for a box that holds
+  anything else by now, since another window wrote that. It refuses words it had confirmed
+  for a box that was sent or cleared since the desk started, or they would come back after
+  the next quit; words it may never have got are taken.
+  What a window wrote while the desk was away replaces only words it knew, and so still goes
+  there. The prints are kept beside the window's own copy for a reload, and written before the
+  desk is told, so an answer that is lost leaves nothing unknown. The same content has the same
+  print in whatever order it was put together. Written anew, words are kept: of two windows
+  that both write in one box, the one that wrote last is kept, as before.
 - **Typing that never pauses is kept too, a second behind.** A window writes its drafts at
   a pause of a quarter of a second, and some people make none for a whole passage: a
   killed app had lost all of it. The first unwritten change is now written a second later
