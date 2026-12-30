@@ -65,6 +65,7 @@ This beta keeps more of your work and says more plainly what is going on, on the
 - **Long answers and your own long messages show whole,** up to 32,000 characters.
 - **Links and file names in an answer can be read there.** Keys, addresses that let somebody in and folders outside the project stay hidden, and each hidden part is marked. Short sign-in codes stay hidden too.
 - **A phone's Sessions list no longer fills with chats whose folder is gone,** and a phone that drops off while you pair it can come back with the same code for two minutes.
+- **When a macOS prompt or System Settings covers the app you use from your phone, the phone says so** instead of asking you to tap somewhere else. An app you had hidden with ⌘H opens again.
 
 **The sidebar**
 
