@@ -261,6 +261,13 @@ export const stagedOnly = async (git: CheckoutReader, disk: Disk): Promise<strin
   return [...now].filter(file => !seen || seen.has(file)).sort()
 }
 
+/** These as they are staged, each with its mode, object and stage: what a name alone does not say. */
+export const stagedAs = async (git: CheckoutReader, files: readonly string[]): Promise<string[]> => {
+  const wanted = new Set(files), found: string[] = []
+  if (wanted.size) await git.fields(['ls-files', '--stage', '-z'], record => { if (wanted.has(record.slice(record.indexOf('\t') + 1))) found.push(record) })
+  return found
+}
+
 /** Every commit a branch's own history names. `common` is the repository's own Git folder. */
 export const branchHistory = (common: string, branch: string): Promise<ReadonlySet<string>> => loggedIn(join(common, 'logs', 'refs', 'heads', branch), 'the branch', read => read())
 

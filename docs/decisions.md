@@ -2665,7 +2665,8 @@ mount folder stays, looks deleted. And the record alone can hold work.
   not gone**, as after `git worktree move`. Neither Clear nor Restore does anything, and both say where.
 - **History looks at the same before it drops a record.** Prune asks nothing, so it keeps one that
   has something of its own and says what that is. Remove is about one record, so its question
-  names it, and that yes, held to what was named, is the only thing that takes it.
+  names it, and that yes, held to what was named, is the only thing that takes it. A staged
+  file is held by its content, mode and stage, because another one can stand under its name.
 - `git worktree prune` is never used: it drops the record of every folder that is
   out of reach at that moment. A folder whose parent cannot be read, a locked record and one
   whose mark names another conversation are left alone as before.

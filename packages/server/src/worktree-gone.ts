@@ -13,7 +13,7 @@ import { canonicalPlace, samePath } from './path-identity.js'
 import { existsSync, lstat, lstatSync, readdir, readFile, renameSync, rmSync, stat, writeFileSync } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, markIn } from './worktree-entry.js'
 import { removalAt, setAsideOf } from './worktree-removal.js'
-import { looseCommit, shortCommit, stagedOnly, unnamedCommits, unpushedCommits } from './worktree-written.js'
+import { looseCommit, shortCommit, stagedAs, stagedOnly, unnamedCommits, unpushedCommits } from './worktree-written.js'
 
 /**
  * A worktree whose folder is not there, though Git still has its record. Git
@@ -86,18 +86,19 @@ const submodulesIn = async (folder: string, top = folder): Promise<{ readonly na
 }
 
 const read = <T>(work: () => Promise<T>): Promise<T> => work()
-/** What only this entry has, so that it would go with it. `unread` hears of a history that cannot be told, which is an error otherwise. */
-const onlyIn = async (root: string, entry: string, unread: (error: HistoryUnread) => void = error => { throw error }): Promise<Pick<GoneWorktree, 'own' | 'commit'>> => {
+/** What only this entry has, so that it would go with it, and what exactly is `staged` of it. `unread` hears of a history that cannot be told, which is an error otherwise. */
+const onlyIn = async (root: string, entry: string, unread: (error: HistoryUnread) => void = error => { throw error }): Promise<Pick<GoneWorktree, 'own' | 'commit'> & { readonly staged: readonly string[] }> => {
   const told = (commits: Promise<string[]>): Promise<string[]> => commits.catch((error: unknown) => { if (!(error instanceof HistoryUnread)) throw error; unread(error); return [] })
   const look = <T>(at: string, work: (git: CheckoutReader) => Promise<T>) => readCheckout({ folder: root, entry: at }, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, work)
+  const staged: string[] = [], within: string[] = []
+  const stagedIn = async (git: CheckoutReader): Promise<string[]> => { const files = await stagedOnly(git, read); staged.push(...await stagedAs(git, files)); return files }
   const [commit, own] = await look(entry, async git => [await looseCommit(git, read),
-    [...(await told(unnamedCommits(git, read))).map(id => `commit ${shortCommit(id)}`), ...(await stagedOnly(git, read)).map(file => `staged ${file}`)]] as const)
-  const within: string[] = []
+    [...(await told(unnamedCommits(git, read))).map(id => `commit ${shortCommit(id)}`), ...(await stagedIn(git)).map(file => `staged ${file}`)]] as const)
   for (const sub of await submodulesIn(join(entry, 'modules'))) {
     within.push(...await look(sub.entry, async git => [...(await told(unpushedCommits(git, read))).map(id => `commit ${shortCommit(id)} in ${sub.name}`),
-      ...(await stagedOnly(git, read)).map(file => `staged ${sub.name}/${file}`)]))
+      ...(await stagedIn(git)).map(file => `staged ${sub.name}/${file}`)]))
   }
-  return { own: [...own, ...within], ...(commit ? { commit } : {}) }
+  return { own: [...own, ...within], staged, ...(commit ? { commit } : {}) }
 }
 
 /**
@@ -146,16 +147,19 @@ export const goneWorktree = async (path: string, { root, names, contested }: Gon
  * The same look for History, which drops a record because a person says so, by the path of its worktree and whoever
  * made that. `unread` is why the commits cannot be told; anything else that cannot be read is an error, and the record stays.
  */
-export const ownInRecord = async (root: string, path: string): Promise<{ readonly entries: readonly string[]; readonly own: readonly string[]; readonly unread?: string }> => {
-  const common = await commonDir(root), link = join(canonicalPlace(path), '.git'), own: string[] = []
+export const ownInRecord = async (root: string, path: string): Promise<{ readonly entries: readonly string[]; readonly own: readonly string[]; readonly staged: readonly string[]; readonly unread?: string }> => {
+  const common = await commonDir(root), link = join(canonicalPlace(path), '.git'), own: string[] = [], staged: string[] = []
   const entries = common ? (await entriesOf(common)).filter(one => samePath(one.link, link)).map(one => one.entry) : []
   let unread: string | undefined
   try {
-    for (const entry of entries) own.push(...(await onlyIn(root, entry, error => { unread ??= error.reason })).own)
+    for (const entry of entries) {
+      const only = await onlyIn(root, entry, error => { unread ??= error.reason })
+      own.push(...only.own); staged.push(...only.staged)
+    }
   } catch (error) {
     throw new Error(`It could not be told what only Git’s record of ${path} has, so the record stays.`, { cause: error })
   }
-  return { entries, own, ...(unread === undefined ? {} : { unread }) }
+  return { entries, own, staged, ...(unread === undefined ? {} : { unread }) }
 }
 
 const ASIDE = 'harnessdesk-worktrees'

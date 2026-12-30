@@ -691,13 +691,13 @@ const find = async (worktrees: readonly GitWorktree[], path: string): Promise<Gi
  * commits nothing else names. Its files keep the names they had there.
  */
 const recordInventory = async (root: string, path: string): Promise<GitWorktreeInventory> => {
-  const { entries, own, unread } = await ownInRecord(root, path), names = (kind: string) => own.filter(one => one.startsWith(kind)).map(one => one.slice(kind.length))
+  const { entries, own, staged, unread } = await ownInRecord(root, path), names = (kind: string) => own.filter(one => one.startsWith(kind)).map(one => one.slice(kind.length))
   const changes = names('staged ').map(file => ({ path: file, status: 'M ' })), ids = names('commit ')
   const said = ids.length ? (await Promise.all(entries.map(entry => commitsOnlyAt({ folder: root, entry })))).flatMap(({ commits }) => commits) : []
   const commits = ids.slice(0, COMMITS_NAMED).map(id => said.find(line => line.startsWith(`${id} `)) ?? id)
   return {
     changes, ignored: [], changeCount: changes.length, ignoredCount: 0, ...commitsSaid({ commits, ids }), ...(unread === undefined ? {} : { commitsUnread: unread }),
-    stateId: own.length || unread !== undefined ? createHash('sha256').update(JSON.stringify([own, unread ?? null])).digest('hex') : 'gone',
+    stateId: own.length || unread !== undefined ? createHash('sha256').update(JSON.stringify([own, staged, unread ?? null])).digest('hex') : 'gone',
   }
 }
 

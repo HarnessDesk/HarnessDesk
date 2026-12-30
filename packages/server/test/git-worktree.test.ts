@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import { chmod, link, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
@@ -367,6 +367,30 @@ for (const [what, does] of Object.entries(ONLY_THERE)) test(`a worktree whose fo
   const held = await inventoryOf(repo, path, state)
   assert.ok([...held.changes.map(change => change.path), ...held.commits ?? []].some(one => one.startsWith(name)), JSON.stringify(held))
   assert.deepEqual(await remove(repo, path, true, held.stateId, state), { branch: held.commits && what.includes('rebase') ? null : 'draft' })
+  assert.equal(at(await list(repo, state), '/draft'), undefined)
+})
+
+for (const [what, since] of Object.entries({
+  'another content': (blob: string) => `100644 ${blob} 0\ta.txt\n`,
+  'another mode': (_: string, shown: string) => `100755 ${shown} 0\ta.txt\n`,
+  'a conflict in it': (blob: string, shown: string) => `0 ${'0'.repeat(shown.length)} 0\ta.txt\n100644 ${shown} 2\ta.txt\n100644 ${blob} 3\ta.txt\n`,
+})) test(`a worktree whose folder is gone: a yes to a staged file does not cover ${what} staged under its name since`, async () => {
+  const { repo, state } = await seedRepo()
+  const { path } = await add(repo, 'draft', { kind: 'new', branch: 'draft' }, state)
+  await writeFile(join(path, 'a.txt'), 'an hour of work\n')
+  await git(path, 'add', 'a.txt')
+  const entry = (await git(path, 'rev-parse', '--absolute-git-dir')).trim(), shown = (await git(path, 'rev-parse', ':a.txt')).trim()
+  await writeFile(join(repo, 'later'), 'a day of work\n')
+  const blob = (await git(repo, 'hash-object', '-w', 'later')).trim()
+  await rm(path, { recursive: true })
+  const held = await inventoryOf(repo, path, state)
+  assert.deepEqual(held.changes.map(change => change.path), ['a.txt'])
+
+  execFileSync('git', [`--git-dir=${entry}`, 'update-index', '--index-info'], { input: since(blob, shown), env })
+  await assert.rejects(remove(repo, path, true, held.stateId, state), /draft changed since you looked/)
+  const again = await inventoryOf(repo, path, state)
+  assert.deepEqual(again.changes.map(change => change.path), ['a.txt'])
+  await remove(repo, path, true, again.stateId, state)
   assert.equal(at(await list(repo, state), '/draft'), undefined)
 })
 
