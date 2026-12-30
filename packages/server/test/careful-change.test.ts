@@ -23,6 +23,12 @@ test('what counts as more without asking', () => {
   // The value it was on is not in the new list, or its mark is only in the old one.
   const other = list('mode', 'mode', 'auto', ['auto', 'yolo'])
   assert.deepEqual([named([mode('code')], [other]), named([mode('yolo')], [other])], [['mode'], []])
+  // One of the two is in the other model's list only: that list's order and marks count for it.
+  const of = (value: string, ids: readonly string[], ordered = true) => list('mode', 'mode', value, ids, ordered ? { carefulOrder: ids } : {
+    choices: ids.map(one => ({ value: one, label: one, ...(one === 'never' ? { risk: 'high' as const } : one === 'auto' ? { risk: 'elevated' as const } : {}) })) })
+  const all = ['ask', 'edits', 'auto'], few = ['ask', 'edits']
+  assert.deepEqual([named([of('auto', all)], [of('edits', few)]), named([of('edits', few)], [of('auto', all)])], [[], ['mode']])
+  assert.deepEqual([named([of('auto', all, false)], [of('never', ['ask', 'never'], false)]), named([of('auto', all, false)], [of('ask', ['ask', 'never'], false)])], [['mode'], []])
   // The control is gone, or another came: nothing says how the agent asks now.
   assert.deepEqual(named([asks('some')], []), ['approvals'])
   assert.deepEqual(named([asks('never')], []), [], 'it could not do more than it did')
