@@ -434,6 +434,12 @@ export const groupByProject = (
   })
 }
 
+/** What makes an open or saved folder the same project as another, by the rule the conversations are grouped by: its remote, else its repository, else itself. */
+export const repositoryOf = (workspace: WorkspaceEntry, own: string): string => {
+  const origin = normalizedRepoKey(workspace.repo?.origin)
+  return origin !== null ? `${ORIGIN}${origin}` : `${ROOT}${workspace.repo?.root ?? own}`
+}
+
 export const currentIsWorktree = (workspace: WorkspaceEntry): boolean =>
   workspace.repo ? workspace.repo.worktree : isWorktreePath(workspace.path)
 

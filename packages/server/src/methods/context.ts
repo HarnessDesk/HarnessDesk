@@ -206,7 +206,7 @@ export interface HostContext {
   /** Set while an assistant's request is answered: what it may still do, and the projects it may read. */
   readonly assistant?: import('../assistant-door.js').AssistantRequest
   observe(listener: (event: WireNotification) => void): () => void
-  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'get' | 'everIn' | 'removeSimulator' | 'turnReverted' | 'setTurnReverted' | 'folder' | 'folderSince' | 'copyFolderSince'> & {
+  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'get' | 'everIn' | 'removeSimulator' | 'turnReverted' | 'setTurnReverted' | 'folder' | 'folderSince' | 'copyFolderSince' | 'repo'> & {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     /** The listed conversations whose name matches, on any page of `list`, of every registered agent. */
     named(query: string, limit: number): { readonly data: readonly SessionSummary[]; readonly complete: boolean }

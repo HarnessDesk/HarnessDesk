@@ -897,8 +897,9 @@ Ten folders opened one after the other left one row, the last, and the number on
   A folder added before this has the mark once it is opened that way again.
 - An added project without conversations or a Team folds no other away. It is
   shown beside the open one only while there are two projects in all.
-- Two added folders of one repository are one project, as they are once it has
-  conversations.
+- Two added folders of one repository, or two clones of it, are one project, as
+  they are once it has conversations. Git is not asked for this: the desk keeps
+  the remote it read when each folder was opened.
 - The disk is asked which added folders are still there. One that is gone is no
   project: it is counted in "3 folders are gone", where it can be forgotten.
 - Not listed for this: a worktree, which is a checkout of a project; and a folder saved before the desk measured what it opens, which

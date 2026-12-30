@@ -125,7 +125,7 @@ const runningIn = (sessions: readonly unknown[], more: object = {}): StillRunnin
 
 const contextWith = (overrides: object): HostContext => ({
   state: { directory: tempDir('hd-methods-state-') },
-  logger: { warn: () => {} }, conversations: { project: (session: unknown) => session }, grants: { view: () => null, hold: async () => {} },
+  logger: { warn: () => {} }, conversations: { project: (session: unknown) => session }, sessionIndex: { repo: () => null }, grants: { view: () => null, hold: async () => {} },
   stillRunning: runningIn([]), briefs: { readOnly: () => false }, sessionWorktrees: { namesAt: async () => [], removedByHand: async () => {}, inMain: () => undefined }, ...overrides,
 }) as unknown as HostContext
 

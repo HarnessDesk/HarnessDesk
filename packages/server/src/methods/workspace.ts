@@ -28,7 +28,7 @@ import {
   sameWorkspaceFolder,
   sha256,
 } from '../workspace.js'
-import type { MethodsUnder } from './context.js'
+import type { HostContext, MethodsUnder } from './context.js'
 
 /**
  * Folders and files. Every path the renderer names is confined to an open
@@ -60,18 +60,21 @@ const withinKillable = <T>(read: (signal: AbortSignal) => Promise<T>, ms: number
   })
 }
 
-const recordedGitRoots = (entry: WorkspaceRecord) => {
+/** What was measured when the folder was opened. Git is not asked again: which remote it has is read from the index, where the opening left it. */
+const recordedGitRoots = (ctx: Pick<HostContext, 'sessionIndex'>, entry: WorkspaceRecord) => {
   const identity = entry.shellIdentity
   if (!isShellProjectIdentity(identity)) return {}
   if (identity.gitCommonDir === null) return { checkoutRoot: null, repo: null }
+  const known = entry.realPath ? ctx.sessionIndex.repo(entry.realPath)?.repo : null
   return {
     checkoutRoot: identity.checkoutRoot,
-    repo: { root: identity.project, worktree: !samePath(identity.project, identity.checkoutRoot) },
+    repo: { root: identity.project, worktree: !samePath(identity.project, identity.checkoutRoot),
+      ...(known?.origin && samePath(known.root, identity.project) ? { origin: known.origin } : {}) },
   }
 }
 
-const rememberedWorkspace = (entry: WorkspaceRecord) => savedWorkspaceBinding(entry)
-  ? { ...entry, ...recordedGitRoots(entry), git: null }
+const rememberedWorkspace = (ctx: Pick<HostContext, 'sessionIndex'>, entry: WorkspaceRecord) => savedWorkspaceBinding(entry)
+  ? { ...entry, ...recordedGitRoots(ctx, entry), git: null }
   : { ...entry, realPath: undefined, requiresOpen: true as const, git: null }
 
 export const workspaceMethods = {
@@ -80,7 +83,7 @@ export const workspaceMethods = {
     // when it directly names the measured directory, without following an alias.
     const latest = ctx.state.state.workspaces[0]
     if (!latest) return []
-    const remembered = () => ctx.state.state.workspaces.map(rememberedWorkspace)
+    const remembered = () => ctx.state.state.workspaces.map(entry => rememberedWorkspace(ctx, entry))
     const path = savedWorkspaceFolder(latest) ?? latest.path
     const checked = await measureWorkspaceFolder(path, ctx.workspaces.readFolder)
     if (ctx.state.state.workspaces[0] !== latest) return remembered()
@@ -109,7 +112,7 @@ export const workspaceMethods = {
     const after = await measureWorkspaceFolder(path, ctx.workspaces.readFolder)
     if (ctx.state.state.workspaces[0] !== current || after.settled !== 'value' || !sameWorkspaceFolder(after.value, observed)) return remembered()
     const latestGit = git.settled === 'value' ? git.value : null
-    const recorded = recordedGitRoots(current)
+    const recorded = recordedGitRoots(ctx, current)
     return [
       {
         ...current,
@@ -117,7 +120,7 @@ export const workspaceMethods = {
         repo: (repo.settled === 'value' ? repo.value : null) ?? recorded.repo ?? null,
         checkoutRoot: (checkoutRoot.settled === 'value' ? checkoutRoot.value : null) ?? recorded.checkoutRoot ?? null,
       },
-      ...ctx.state.state.workspaces.slice(1).map(rememberedWorkspace),
+      ...ctx.state.state.workspaces.slice(1).map(entry => rememberedWorkspace(ctx, entry)),
     ]
   },
 
