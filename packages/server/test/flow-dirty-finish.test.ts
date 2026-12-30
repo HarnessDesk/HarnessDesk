@@ -400,6 +400,29 @@ test('commit_work is refused while another committing card works in the same che
   assert.match(await rig.team.commitWork(1, 'Mine', rig.sessionOf('seat-1')), /^Committed 1 file/)
 })
 
+test('a Team that stopped with its card open keeps its work out of another Team\'s commit, until it is stopped for good', async (t) => {
+  const rig = await goalRig(t)
+  await rig.start(WRITER_EDIT, [agent('writer', ['done'])])
+  const other = await rig.start(WRITER_EDIT, [agent('writer', ['done'])])
+  await rig.flows.flush()
+  // The second writer leaves a file, and ends its turns without a commit until its Run gives up on it.
+  rig.heads.set('/repo', { at: 'sha-0', dirty: true, dirtyPaths: ['theirs.md'] })
+  const session = rig.sessionOf('seat-2'), theirCard = rig.board(other.goal).intents[0]!.id
+  for (let turn = 0; turn < 4; turn++) {
+    await rig.team.complete(theirCard, { outcome: 'done' }, session)
+    await rig.flows.reArm(session.runtime, session.sessionId)
+    await rig.flows.flush()
+  }
+  assert.equal(rig.flows.executionsFor(other.goal)[0]!.state, 'stalled')
+  const answer = await rig.team.commitWork(1, 'Mine', rig.sessionOf('seat-1'))
+  assert.match(answer, /^Refused: another card in this checkout stopped before it was finished, .*nothing was committed\./)
+  assert.deepEqual(rig.commits, [])
+  // The person ends that Run: what it left is theirs to look at, and holds nobody up.
+  await rig.executions.stop(other.id)
+  await rig.flows.flush()
+  assert.match(await rig.team.commitWork(1, 'Mine', rig.sessionOf('seat-1')), /^Committed 1 file/)
+})
+
 test('one checkout named through a link is still one checkout', async (t) => {
   const rig = await goalRig(t)
   await rig.start(WRITER_EDIT, [agent('writer', ['done'])])
