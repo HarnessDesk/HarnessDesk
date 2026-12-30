@@ -123,14 +123,15 @@ export interface UnplacedPicks {
 
 /**
  * Ends what a hold says of a model or an effort: one the agent is on after all, or one the person chose since. An effort is
- * its model's, so it stays held until that one is in place.
+ * its model's, so it stays held until that one is in place, and goes with it where that one no longer has it.
  */
 export const settleRun = (held: UnplacedPicks, options: readonly ConfigOption[], chose?: ConfigOption): void => {
   for (const [id, one] of held.permissions) {
     if (!one.category) continue
     const now = options.find(option => option.id === id), right = now && standsOn(now, one.value, one.from)
     if (chose && (chose.id === id || chose.id === 'model' || chose.category === 'model') ||
-      right && (one.category === 'model' || ![...held.permissions.values()].some(other => other.category === 'model'))) held.permissions.delete(id)
+      (one.category === 'model' ? right : (right || !now || now.type === 'select' && !now.choices.some(choice => choice.value === one.value)) &&
+        ![...held.permissions.values()].some(other => other.category === 'model'))) held.permissions.delete(id)
     else held.permissions.set(id, { ...one, now: right ? undefined : now?.type === 'select' ? now.choices.find(choice => choice.value === now.currentValue)?.label ?? now.currentValue : '' })
   }
 }
