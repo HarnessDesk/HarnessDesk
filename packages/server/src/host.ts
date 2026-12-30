@@ -9941,7 +9941,7 @@ export class Host {
           this.#pushQueue(record)
         },
         drain: (record) => this.#drain(record),
-        ownResume: (record) => { this.#ownResumes.add(record) },
+        ownResume: (record) => this.#ownResume(record),
         nextId: () => this.#nextQueuedId(),
         retiredPersonSeat: (record) => this.#retiredPersonSeat(record),
         busy: (record) => this.#queueBusy(record),
@@ -14598,8 +14598,15 @@ export class Host {
    *   cannot make the agent's own, perhaps wider, permission the remembered one with nobody told.
    */
   readonly #unplacedPicks = new Map<string, UnplacedPicks>()
-  /** Queues the person asked to go on, until the message at the head is tried (`ownResume`). */
-  readonly #ownResumes = new WeakSet<SessionRecord>()
+  /** The message at the head of each queue the person asked to go on, until it is tried. */
+  readonly #ownResumes = new WeakMap<SessionRecord, string>()
+
+  /** The person's Resume is their word for the message that goes next, and for no other. Where nothing is due it is no word at all. */
+  #ownResume(record: SessionRecord): void {
+    const now = Date.now(), next = this.#priorityReply(record) ?? record.queue.messages.find(one => !one.held && isDueQueued(one, now))?.id
+    if (next === undefined) this.#ownResumes.delete(record)
+    else this.#ownResumes.set(record, next)
+  }
 
   /** A choice the person made of `chose` settles the part of a hold it answers, and nothing else of it. */
   #settleUnplaced(key: string, chose: ConfigOption): void {
@@ -15839,6 +15846,7 @@ export class Host {
     this.#queuedNow.delete(record)
     this.#reasonsNext.delete(record)
     this.#reasonsJoining.delete(recordKey(record))
+    this.#ownResumes.delete(record)
     // Held now, not at the turn's end: an agent may report a stopped turn as a clean one.
     if (record.queue.messages.length === 0) return
     this.registry.pauseQueue(record, STOPPED_TURN)
@@ -16130,7 +16138,9 @@ export class Host {
           const goes = (): string | undefined => {
             // Refused here for its permission, the message is still on the disk: only what goes is taken off.
             // The person's Resume counts for the message at the head as their Send now does, once; a resume by anything else leaves no mark.
-            const handoff = this.#beginSegmentSend(record, current, scope, true, this.#ownResumes.delete(record) || explicit)
+            const resumed = this.#ownResumes.get(record) === sending.id
+            this.#ownResumes.delete(record)
+            const handoff = this.#beginSegmentSend(record, current, scope, true, resumed || explicit)
             this.#handOver(record, sending)
             taken = true
             return handoff
@@ -21150,7 +21160,7 @@ export class Host {
           else this.registry.releaseHolds(record)
           this.registry.resumeQueue(record, () => true)
           this.#pushQueue(record)
-          this.#ownResumes.add(record)
+          this.#ownResume(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
           if (!this.#queueBusy(record)) void this.#drain(record)
           return

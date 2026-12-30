@@ -394,6 +394,19 @@ test('a Resume pressed before a hold existed is no word about it', async (t) => 
   assert.ok(at.record(created.id)!.queue.messages.some(message => message.id === queuedId), 'and the message is still there')
 })
 
+for (const from of ['the window', 'a phone'] as const) test(`a Resume from ${from} with nothing to send is no word about a hold nobody was told of yet`, async (t) => {
+  const { second, chat } = await heldAfterRestart(t)
+  const due = Date.now() + 4_000
+  const { queuedId } = await second.client.call('turn/queue', { ...chat, input: [{ type: 'text', text: 'later' }], sendAt: due }) as { queuedId: string }
+  if (from === 'the window') await second.client.call('turn/queue/flush', chat)
+  else await second.client.call('workspace/session/queue', { id: `${chat.runtime}:${chat.sessionId}`, action: 'continue' })
+  await assert.rejects(second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] }), (error: Error) => PERMISSION_HELD.test(error.message))
+  assert.ok(Date.now() < due, 'told before the time')
+  await until('its time', async () => second.record(chat.sessionId)?.queue.status === 'paused' || (await second.ran()).length > 1)
+  assert.equal((await second.ran()).length, 1, 'nothing ran under the wider permission unseen')
+  assert.ok(second.record(chat.sessionId)!.queue.messages.some(message => message.id === queuedId), 'and the message is still there')
+})
+
 test('continue from the person\'s phone or browser sends the message at the head past a hold it was told of', async (t) => {
   const { second, chat } = await heldAfterRestart(t)
   await second.client.call('turn/queue', { ...chat, input: [{ type: 'text', text: 'later' }], sendAt: Date.now() + 150 })
