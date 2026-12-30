@@ -1401,13 +1401,13 @@ const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTrunc
   return [...byFile].map(([key, file]) => {
     const shown = codeLines(key, cwd)
     let hidden = false
-    const read = (lines: readonly string[]): string[] => shown(lines).map(line => {
+    const read = (lines: readonly string[], kinds?: readonly PhoneDiffLine['kind'][]): string[] => shown(lines, kinds).map(line => {
       if (line.hidden) hidden = true
       if (line.cut) noteTruncated()
       return line.text
     })
     const hunks = file.hunks.map(({ header, lines }) => {
-      const texts = read(lines.map(line => line.text))
+      const texts = read(lines.map(line => line.text), lines.map(line => line.kind))
       return { header: read([header])[0]!, lines: lines.map((line, index) => ({ ...line, text: texts[index]! })) }
     })
     return { ...file, hunks, ...(hidden ? { hidden: true as const } : {}) }

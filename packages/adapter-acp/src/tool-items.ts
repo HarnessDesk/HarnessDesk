@@ -153,7 +153,7 @@ const PATCHED_FILE = /^--- .*\r?\n\+\+\+ (?:b\/)?([^\t\r\n]+).*\r?\n@@|^\*\*\* (
 const CHANGE_KIND = /^(?:type|kind|action|operation)$/i, CHANGE_SAID = /^(?:add|create|edit|insert|modify|replace|update|write)$/i
 /** How deep an edit's own parts are read; anything below is named whole. */
 const EDIT_DEPTH = 4
-const EDIT_KIND = /^(?:edit|delete|move)$/
+export const EDIT_KIND = /^(?:edit|delete|move)$/
 const KIND_SAID: Readonly<Record<string, string>> = { execute: 'Runs a command', fetch: 'Reads from the web' }
 /** The longest command line a permission card shows; a longer one keeps the card's title and summary only, or opens behind the start of it. */
 export const COMMAND_SHOWN_CHARS = 65_536

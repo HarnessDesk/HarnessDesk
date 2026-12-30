@@ -370,6 +370,27 @@ test('a value on the lines under its name is hidden to the end of its block', ()
   assert.equal(screened('a.ts', 'type A = { token: |\n  Held }').may, true)
 })
 
+test('a string on the line under its name is hidden in a program', () => {
+  for (const [path, name, value, wanted] of [
+    ['a.ts', 'const apiKey =', "  'kite-blue-orbit'", `  '${MARK}'`], ['a.ts', '  password:', '    "correct horse battery", // for now', `    "${MARK}", // for now`],
+    ['a.ts', 'const apiKey: string | undefined =', '  `kite-blue-orbit`;', `  \`${MARK}\`;`], ['a.rs', 'pub const API_KEY: &str =', '    "kite-blue-orbit";', `    "${MARK}";`],
+    ['a.ts', 'const token = // the shop’s own', "  'kite-blue' +", `  '${MARK}' +`], ['a.ts', "  'x-api-key':", "    'kite-blue-orbit', user: 'jane',", `    '${MARK}', user: 'jane',`],
+    ['a.ts', '  cookie:', "    'session=kite-blue' // since 20261229", `    '${MARK}' // since 20261229`],
+  ] as const) {
+    assert.deepEqual(codeLines(path, cwd)([name, value]).map(line => line.text), [name, wanted], name)
+    // The general screen takes the lines of an untyped `name =` whole. The others are read with the mark.
+    assert.deepEqual(screened(path, `${name}\n${value}`), { may: false, read: /(?:apiKey|token) =/.test(name) ? '' : `${name}\n${wanted}` }, name)
+  }
+  // A new value stands under the old one in a change, and under the name in the file.
+  const diff = "@@ -1,3 +1,3 @@\n password:\n-  'kite-blue'\n+  'orbit-red'\n 'use strict'\n"
+  assert.deepEqual(checkoutChanges([{ path: 'a.ts', diff }], cwd, leadContainsSecret).files[0]!.hunks[0]!.lines.map(line => line.text), ['password:', `  '${MARK}'`, `  '${MARK}'`, "'use strict'"])
+  for (const [path, text] of [
+    ['a.ts', 'const apiKey =\n  `${env.API_KEY}`'], ['a.ts', 'const apiKey =\n  process.env.API_KEY'], ['a.ts', "const title =\n  'A quiet desk'"], ['a.ts', "const apiKey = read(\n  'settings.json')"],
+    ['a.ts', "type Token =\n  'word' | 'sign'"], ['a.py', 'class Token:\n    "A sign-in and how long it lasts."'], ['a.ts', "// The token:\n'use strict'"], ['a.ts', "const token =\n  read(\n  'settings.json')"],
+    ['a.ts', "  token: string\n  'last-seen': number"],
+  ] as const) assert.deepEqual(codeLines(path, cwd)(text.split('\n')).map(line => line.text).join('\n'), text)
+})
+
 test('statements that never end are left to the general screen in good time', () => {
   const line = 'token=('.repeat(280), started = performance.now()
   const diff = Array.from({ length: 200 }, (_, at) => `@@ -${at + 1} +${at + 1},2 @@\n+${line}\n+${line}\n`).join('')
