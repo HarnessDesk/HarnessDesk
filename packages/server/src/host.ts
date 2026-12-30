@@ -17373,8 +17373,8 @@ export class Host {
 
   /** A reopened body can still carry the runtime's earlier name. */
   #withIndexedTitle<T extends Session | SessionSummary>(session: T): T {
-    const title = this.#sessionIndex.get(session.runtime, session.id)?.title
-    return title != null && title !== session.title ? { ...session, title } : session
+    const title = this.#sessionIndex.title(session.runtime, session.id)
+    return title !== null && title !== session.title ? { ...session, title } : session
   }
 
   /**

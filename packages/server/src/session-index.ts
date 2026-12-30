@@ -260,6 +260,8 @@ export class SessionIndex {
   readonly #db: DatabaseSync
   #browserProfiles: Map<string, { runtime: RuntimeId; id: SessionId }> | undefined
   readonly #get: StatementSync
+  /** What a row says of itself alone. A list asks this of every row it shows, and the whole row costs many times as much. */
+  readonly #own: StatementSync
   readonly #write: StatementSync
   readonly #onChange: ((change: SessionIndexChange) => void) | undefined
   readonly #pending = new Map<string, { runtime: RuntimeId; id: SessionId; summary: SessionSummary | null; archived: boolean | null; resolveRepos: boolean }>()
@@ -304,6 +306,7 @@ export class SessionIndex {
       // The rule the check before a reply uses, so the list never calls replaced what a reply is taken by.
       Number(typeof saved === 'string' && typeof read === 'string' && !otherFolderIdentity(saved, read)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
+    this.#own = this.#db.prepare('SELECT title,archived,removed_at FROM sessions WHERE runtime = ? AND id = ?')
     this.#write = this.#db.prepare(`INSERT INTO sessions
       (runtime,id,origin,title,preview,cwd,repo_root,created_at,updated_at,archived,team_id,status,git)
       VALUES (?,?,?,?,?,?,(SELECT repo_root FROM repos WHERE cwd = ?),?,?,?,?,?,?)
@@ -992,13 +995,13 @@ export class SessionIndex {
     this.#notify(runtime, id, resolveRepos)
   }
 
-  #archivedOf(row: Row | undefined): boolean | null {
+  #archivedOf(row: Pick<Row, 'archived' | 'removed_at'> | undefined): boolean | null {
     return row && row.removed_at === null && row.archived !== null ? Boolean(row.archived) : null
   }
 
   /** Null where the index keeps no such conversation, or its agent has not said yet. */
   archived(runtime: RuntimeId, id: SessionId): boolean | null {
-    return this.#archivedOf(this.#row(runtime, id))
+    return this.#archivedOf(this.#own.get(runtime, id) as Pick<Row, 'archived' | 'removed_at'> | undefined)
   }
 
   /** Only an already indexed, retained conversation can receive authority facts. */
@@ -1042,6 +1045,11 @@ export class SessionIndex {
   get(runtime: RuntimeId, id: SessionId): SessionSummary | null {
     const row = this.#row(runtime, id)
     return row ? summaryOf(row) : null
+  }
+
+  /** The name saved with a conversation, or null where it has none or is not kept here. */
+  title(runtime: RuntimeId, id: SessionId): string | null {
+    return (this.#own.get(runtime, id) as Pick<Row, 'title'> | undefined)?.title ?? null
   }
 
   /** What the list calls a conversation: its title, or its first message. Null when it has neither. */
