@@ -370,6 +370,20 @@ test('a value on the lines under its name is hidden to the end of its block', ()
   assert.equal(screened('a.ts', 'type A = { token: |\n  Held }').may, true)
 })
 
+test('a number under a token’s name is its value, and a count of tokens is not', () => {
+  for (const line of ['const token = 48151623;', 'let accessToken: number = 481516', 'login({ token: 481516, user })', 'session.token = saved ?? 481516', 'x_auth_token = 48_15_16', 'const tokenSecret = 48151623', 'const token_value = 48151623']) {
+    const [shown] = codeLines('a.ts', cwd)([line])
+    assert.equal(shown!.text, line.replace(/[\d_]{6,}(?!\w)/, MARK), line)
+    assert.equal(screened('a.ts', line).may, false, line)
+    assert.doesNotMatch(screened('a.ts', line).read, /48/, line)
+  }
+  for (const line of ['const maxTokens = 4096', 'const max_token = 128000', 'tokenCount = 481516', 'TOKEN_LIMIT: 200_000,', 'const costPerToken = 4096', 'const pricePerToken = 0.00015', 'const token = 0.1234', 'const EOS_TOKEN = 50256', 'tokenExpiresIn: 86400', 'const token = 0', 'const usage = { inputTokens: 1200, tokenBudget: 64000 }',
+    'const token = await getToken(481516)', 'const token = cache.get(id, { ttl: 86400 })']) {
+    assert.deepEqual(codeLines('a.ts', cwd)([line]), [{ text: line, hidden: false, cut: false }], line)
+    assert.deepEqual(screened('a.ts', line), { may: true, read: line }, line)
+  }
+})
+
 test('a string on the line under its name is hidden in a program', () => {
   for (const [path, name, value, wanted] of [
     ['a.ts', 'const apiKey =', "  'kite-blue-orbit'", `  '${MARK}'`], ['a.ts', '  password:', '    "correct horse battery", // for now', `    "${MARK}", // for now`],

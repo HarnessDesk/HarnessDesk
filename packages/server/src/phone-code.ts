@@ -168,6 +168,19 @@ const stringAt = (line: string): (to: number) => string => {
 const ALONE = /^\s*$/
 const ALONE_IN_A_LIST = /^\s*,?\s*$/
 
+/** Before `token`, a word that says how many there are, or which of a model's own one is. */
+const COUNTED = /^(?:max|min|per|num|n|count|total|first|last|next|prev|previous|start|end|eos|bos|pad|unk|sep|cls|mask)$/
+/**
+ * Whether a number under a secret's name is the secret. `token` counts as well: a name that ends in it is the token's own
+ * (`accessToken`), and one with another word after it (`tokenCount`, `token_limit`) or a counting one before it
+ * (`max_token`, `costPerToken`) says how many. Any other secret's name in it (`tokenPassword`) decides.
+ */
+const numberIsSecret = (name: string): boolean => {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean), at = words.lastIndexOf('token')
+  if (at < 0) return !/token/i.test(name)
+  return phoneSecretName(words.filter(word => word !== 'token').join('_')) || (words.slice(at + 1).every(word => word === 'value') && !words.slice(0, at).some(word => COUNTED.test(word)))
+}
+
 /**
  * The secrets in a program's own words after a secret's name: what is written out as a string or a number, up to where
  * the statement, the argument or the code itself (`end`) ends. Names, calls and types stay, so a person sees what the
@@ -175,11 +188,12 @@ const ALONE_IN_A_LIST = /^\s*,?\s*$/
  * set as a shell or a settings file sets it (`name=value`, `name: value`), as such a file's text in a program does.
  */
 const writtenOut = (line: string, from: number, end: number, name: string, alone: RegExp | null, spans: Span[]): number => {
+  const numbers = numberIsSecret(name), ofToken = /token/i.test(name)
   let depth = 0, at = from
   if (alone) {
     BARE.lastIndex = from
     const word = BARE.exec(line)?.[0]
-    if (word && alone.test(line.slice(from + word.length, from + word.length + 80)) && !IS_NAME.test(word) && !TYPE.test(word) && !saysNothing(word)) {
+    if (word && alone.test(line.slice(from + word.length, from + word.length + 80)) && !IS_NAME.test(word) && !TYPE.test(word) && !saysNothing(word) && (numbers || !/^[\d_.]+$/.test(word))) {
       spans.push({ from, to: from + word.length })
       return from + word.length
     }
@@ -201,8 +215,8 @@ const writtenOut = (line: string, from: number, end: number, name: string, alone
     const word = BARE.exec(line)?.[0]
     if (!word) { at++; continue }
     const next = at + word.length, called = line[next] === '('
-    // How many tokens is a number, and a password can be one.
-    const says = /^[\d_.]+$/.test(word) ? word.length > 3 && !/token/i.test(name) : word.length > 5 && /\d/.test(word)
+    // In a call after a token's name, a number says how the token is got: `getToken({ ttl: 86400 })`.
+    const says = /^[\d_.]+$/.test(word) ? word.length > 3 && numbers && (!ofToken || (depth === 0 && !word.includes('.'))) : word.length > 5 && /\d/.test(word)
     if (says && !called && !IS_NAME.test(word)) spans.push({ from: at, to: next })
     at = next
   }
