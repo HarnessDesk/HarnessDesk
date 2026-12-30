@@ -315,6 +315,7 @@ test('a program that looks a token up is read and may be allowed', () => {
     ['a.ts', 'tokens.filter(token => token.live)'], ['a.tsx', '<Row token={token} onClose={close} />'], ['a.ts', 'open(`/callback?token=${token}`)'], ['a.ts', "open('/callback?token=' + encodeURIComponent(token))"],
     ['a.ts', 'const token =\n  await getToken()'], ['a.ts', 'const token = cache.get(user.id)\n  ?? (await getToken())'], ['a.ts', 'const token = await getToken(\n  user.id, // whose it is\n)\nreturn token'],
     ['a.py', 'token = get_token(user)  # per user'], ['a.swift', 'let token = try await session.token()'], ['a.go', 'token = next.Token'],
+    ['a.ts', 'call(path, { authorization: `Bearer ${data.token}`, origin: \'\' })'], ['a.ts', 'send({ cookie: req.headers.cookie, body })'], ['a.ts', 'interface Sent { authorization: string; cookie?: string }'],
     ['a.sh', 'TOKEN=$TOKEN'], ['a.toml', 'token = ""'],
   ] as const) assert.deepEqual(screened(path, text), { may: true, read: text }, text)
 })
@@ -326,6 +327,7 @@ test('a secret written out stays hidden, wherever its statement puts it', () => 
     ['a.ts', `const token = live\n  ? '${VALUE}' : other`], ['a.ts', `const token = \`\n${VALUE}\n\``], ['a.ts', `const token = first ||\n  second ||\n  '${VALUE}'`], ['a.py', `token = """\n${VALUE}\n"""`],
     ['a.ts', `// token = ${VALUE}`], ['a.ts', `say("token = ${VALUE}")`], ['a.ts', `open('/callback?token=${VALUE}')`], ['a.ts', `const token = await getToken() // ${KEY.replace('sk-', 'sk-ant-')}`],
     ['a.ts', 'password = correct horse battery'], ['a.ts', 'const password = 48151623'], ['a.sh', `TOKEN=${VALUE}`], ['a.sh', `TOKEN=$(echo ${VALUE})`], ['a.toml', `token = """\n${VALUE}\n"""`], ['a.sh', `TOKEN=\\\n${VALUE}`],
+    ['a.ts', `call({ authorization: 'Bearer ${VALUE}' })`], ['a.ts', `call({ cookie: 'session=${VALUE}', body })`], ['a.ts', `call({ authorization: live ? header : '${VALUE}' })`], ['a.yaml', `authorization: ${VALUE}`],
     ['a.yaml', 'args: token=hunter'], ['a.ts', `const token =// why\n  '${VALUE}'`], ['a.yaml', `args: token=''\n  + '${VALUE}'`], ['a.py', `say("token = """\n${VALUE}\n""")`],
   ] as const) {
     const one = screened(path, text)
@@ -366,4 +368,11 @@ test('a value on the lines under its name is hidden to the end of its block', ()
   assert.deepEqual(swapped, { may: false, read: ['token: |', `  ${MARK}`, 'token: |', '  ${TOKEN}', 'user: jane'].join('\n') })
   // In a program such a sign is its own.
   assert.equal(screened('a.ts', 'type A = { token: |\n  Held }').may, true)
+})
+
+test('statements that never end are left to the general screen in good time', () => {
+  const line = 'token=('.repeat(280), started = performance.now()
+  const diff = Array.from({ length: 200 }, (_, at) => `@@ -${at + 1} +${at + 1},2 @@\n+${line}\n+${line}\n`).join('')
+  assert.deepEqual(checkoutChanges([{ path: 'a.ts', diff }], cwd, leadContainsSecret).files[0]!.hunks, [])
+  assert.ok(performance.now() - started < 15_000, 'without a limit this takes minutes')
 })

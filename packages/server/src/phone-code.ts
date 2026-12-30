@@ -250,8 +250,8 @@ const namedSpans = (line: string, program: boolean): Span[] => {
 
 /** Words a program puts between two others. Any other two side by side are a person's words, or a value of several. */
 const BETWEEN = /^(?:await|async|new|try|yield|return|typeof|void|not|and|or|if|else|unless|for|in|of|is|as|instanceof|satisfies|function|func|fn|lambda|const|let|var|val|mut)$/
-/** The most lines one statement is followed over, and the longest line that is read for it. */
-const STATEMENT_LINES = 40, READ_LINE = 2_000
+/** The most lines one statement is followed over, the longest line that is read for it, and how many times over a hunk may be read in all. */
+const STATEMENT_LINES = 40, READ_LINE = 2_000, TIMES_OVER = 60
 /** A line that goes on with the statement above it. */
 const GOES_ON = /^\s*(?:[?:.|&+]|\/(?![/*]))/
 const withoutNote = (line: string): string => { const note = notesIn(line).at(-1); return note?.to === line.length ? line.slice(0, note.from) : line }
@@ -276,15 +276,18 @@ const statement = (text: string, from: number): { readonly words: string; readon
 }
 
 /**
- * A file's lines for the general screen, which goes by a secret's name and an `=` alone. Where what follows is a
+ * A file's lines for the general screen, which goes by a secret's name and its sign alone. Where what follows is a
  * program's own words (`token = await getToken()`), or stands for a value (`TOKEN=$TOKEN`), that sign is taken out.
  * Nothing else is touched: a value written out, on a later line of the statement too, keeps its sign, and so does
  * whatever this is not sure of.
  */
 export const withoutLookups = (path: string, lines: readonly string[]): string[] => {
   const program = PROGRAM.test(path)
+  let room = Math.min(4_000_000, TIMES_OVER * lines.reduce((sum, line) => sum + line.length + 1, 0))
   const looksUp = (at: number, index: number, from: number): boolean => {
-    const line = lines[at]!, open = stringAt(line)(index)
+    const line = lines[at]!
+    if ((room -= line.length * 4) < 0) return false
+    const open = stringAt(line)(index)
     let value = from
     if (open) {
       // In a string only what it is put together from says nothing: `?token=${token}`, or `'?token=' + token`.
@@ -295,7 +298,7 @@ export const withoutLookups = (path: string, lines: readonly string[]): string[]
     } else if (notesIn(line).some(note => note.from <= index && index < note.to)) return false
     let text = program ? withoutNote(line) : line, read = statement(text, value)
     for (let next = at + 1; program && next < lines.length && (read.open || GOES_ON.test(lines[next]!)); next++) {
-      if (next - at > STATEMENT_LINES || lines[next]!.length > READ_LINE) return false
+      if (next - at > STATEMENT_LINES || lines[next]!.length > READ_LINE || (room -= text.length + lines[next]!.length) < 0) return false
       text += ` ${withoutNote(lines[next]!).trim()}`
       read = statement(text, value)
     }
@@ -307,13 +310,14 @@ export const withoutLookups = (path: string, lines: readonly string[]): string[]
       !namedSpans(text, program).some(span => span.from >= index)
   }
   return lines.map((line, at) => {
-    if (line.length > READ_LINE || !line.includes('=')) return line
+    if (line.length > READ_LINE) return line
     let shown = line
     for (const { index, prefix } of assignmentKeys(line)) {
-      const sign = /=[ \t]*$/.exec(prefix)
-      if (!sign || !phoneSecretName(prefix.replace(AFTER_NAME, ''))) continue
+      // A program's `authorization: header` is read as well; in a settings file what stands there is the value.
+      const sign = (program ? /[=:][ \t]*$/ : /=[ \t]*$/).exec(prefix), name = prefix.replace(AFTER_NAME, '')
+      if (!sign || !(phoneSecretName(name) || COOKIE_HEADER.test(name))) continue
       // `===` and `=>` are one sign.
-      const start = index + sign.index, to = start + /^[=>]+/.exec(line.slice(start))![0].length
+      const start = index + sign.index, to = start + /^(?:[=>]+|:)/.exec(line.slice(start))![0].length
       if (looksUp(at, index, Math.max(to, index + prefix.length))) shown = `${shown.slice(0, start)}${' '.repeat(to - start)}${shown.slice(to)}`
     }
     return shown
