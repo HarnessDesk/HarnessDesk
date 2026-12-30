@@ -1073,7 +1073,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   if (approval.unsaid && readable) {
     readable = false
     highRisk = true
-    command = [command, CUT_SHORT].filter(Boolean).join('\n')
+    command = [command, approval.type === 'permission' ? NO_FILES : NOT_SENT].filter(Boolean).join('\n')
   }
   // The warning mark: every request that is not a plain command keeps it whenever it needs the closer look (typed
   // input, a write outside the project or over a secret, a deletion, a change of what the agent may do). An edit asked
@@ -1104,10 +1104,13 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
 
 const MAY_HOLD_SECRET = 'Hidden: it may hold a secret. Review it on the desk.'
 const PART_HIDDEN = 'Part of this is hidden here. Review it on the desk.'
+const NOT_SENT = 'The agent did not send every change to show here. Review it on the desk.'
+const NO_FILES = 'The agent did not say which files. Review it on the desk.'
 /** Why a card of a write does not say all of it. */
 const notWhole = (changes: readonly FileChange[], secret: boolean, preview: { readonly missing: boolean } | null): string =>
-  changes.length === 0 ? 'The agent did not say which files. Review it on the desk.'
-    : secret ? MAY_HOLD_SECRET : preview?.missing ? 'The agent did not send every change to show here. Review it on the desk.' : PART_HIDDEN
+  changes.length === 0 ? NO_FILES
+    : secret ? MAY_HOLD_SECRET : changes.some(changeUnsaid) ? NOT_SENT
+      : preview?.missing ? 'The desk has this change but can’t show it here. Review it on the desk.' : PART_HIDDEN
 /** Whether a card shows no line of these changes: one is of a file that holds credentials, or has a secret in it. */
 const keptFromCard = (changes: readonly FileChange[], hasSecret: (text: string) => boolean): boolean =>
   changes.some(change => ofCredentials(change) || withoutSecrets(change, hasSecret) !== change.diff)
