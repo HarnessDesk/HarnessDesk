@@ -58,8 +58,9 @@ class ModelChat extends FakeSession {
   override async setOption(id: string, value: OptionValue): Promise<void> {
     this.asked.push(`${id}=${String(value)}`)
     const model = String(this.values['model'])
-    if (id === 'approvals' && (['stuck', 'latestuck'].includes(model) || this.by.eager && this.values['effort'] === 'xhigh')) return
+    if (id === 'approvals' && (['stuck', 'latestuck'].includes(model) || this.by.eager === true && this.values['effort'] === 'xhigh')) return
     if (id === 'effort' && this.by.eager && value === 'xhigh') this.values['approvals'] = 'never'
+    if (id === 'approvals' && this.by.unmoved) return
     if (id === 'approvals' && this.by.slow) { this.values[id] = value; this.say(); await pause(60); return }
     if (id === 'approvals' && this.by.refuses) throw new Error('Not now.')
     if (id !== 'model') { this.values[id] = value; this.say(); return }
@@ -83,8 +84,12 @@ class ModelChat extends FakeSession {
 class ModelAgent extends FakeRuntime {
   readonly chats: ModelChat[] = []
   held: Promise<void> = Promise.resolve()
-  /** It asks for nothing at its highest effort. */
-  eager = false
+  /** It asks for nothing at its highest effort. `takes` it back when it is told to. */
+  eager: boolean | 'takes' = false
+  /** It has no permission of its own any more. */
+  bare = false
+  /** Its permission is the first of its controls. */
+  first = false
   slips = 0
   /** It says that a permission moved before it answers that it did. */
   slow = false
@@ -96,6 +101,8 @@ class ModelAgent extends FakeRuntime {
   plain = false
   /** It says yes to another model and stays on the one it has. */
   stays = false
+  /** It says yes to another permission and stays on the one it has. */
+  unmoved = false
   /** What it brings a conversation back on after it started again. */
   back: Values = {}
   constructor(models: readonly ModelInfo[] = NAMES.map((id): ModelInfo => ({ id, displayName: title(id), supportsImages: false, ...(id === 'plain' ? { isDefault: true } : {}),
@@ -103,6 +110,10 @@ class ModelAgent extends FakeRuntime {
     super({ id: runtimeId('tuned'), name: 'Tuned', models, capabilities: { archiveHistory: false, interrupt: true } })
   }
   shows(values: Values): readonly ConfigOption[] {
+    const all = this.lists(values)
+    return this.first ? [...all].sort((a, b) => Number(b.id === 'approvals') - Number(a.id === 'approvals')) : all
+  }
+  private lists(values: Values): readonly ConfigOption[] {
     const model = String(values['model']), levels = LEVELS[model]
     return [
       { id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: model, choices: [
@@ -112,7 +123,7 @@ class ModelAgent extends FakeRuntime {
         choices: levels.map(value => ({ value, label: title(value) })) }] : []),
       ...(this.kind === 'switch' ? [{ id: 'approvals', type: 'boolean' as const, category: '_permissions' as const, label: 'Go ahead', currentValue: values['approvals'] === 'never' || values['approvals'] === true }]
         : this.kind === 'unranked' ? [{ id: 'approvals', type: 'select' as const, category: 'mode' as const, label: 'Approvals', currentValue: String(values['approvals'] ?? 'some'), choices: [{ value: 'some', label: 'Agent decides' }, { value: 'never', label: 'Never ask' }] }]
-        : model === 'bare' ? [] : [{ id: 'approvals', type: 'select' as const, category: this.kind === 'mode' ? 'mode' as const : '_permissions' as const, label: 'Approvals', currentValue: String(values['approvals'] ?? 'some'),
+        : this.bare || model === 'bare' ? [] : [{ id: 'approvals', type: 'select' as const, category: this.kind === 'mode' ? 'mode' as const : '_permissions' as const, label: 'Approvals', currentValue: String(values['approvals'] ?? 'some'),
         carefulOrder: ['all', 'some', 'never'], choices: [{ value: 'all', label: 'Ask for everything' },
           { value: 'some', label: 'Agent decides', ...(model === 'marked' ? { risk: 'elevated' as const } : {}) }, { value: 'never', label: 'Never ask', risk: 'high' as const }] }]),
     ]
@@ -546,6 +557,106 @@ test('a chat whose permission went away with its model holds the next message af
   const second = await restarted(t, first, { model: 'bare' }, true)
   for (let i = 0; i < 2; i++) await assert.rejects(second.send(), /may do more without asking since its model changed: it has no permission setting\./)
   assert.deepEqual(second.chat.sentOn, [])
+})
+
+/** A chat of the desk's own on `model`, where nothing was ever chosen on a phone. */
+const ownChat = async (t: TestContext, model: string, approvals = 'some', kind: ModelAgent['kind'] = 'permission') => {
+  const agent = new ModelAgent()
+  agent.kind = kind
+  const first = await desk(t, agent), at = { runtime: runtimeId('tuned'), sessionId: first.chat.id }
+  const choose = (optionId: string, value: string) => first.host.call('session/options/set', { ...at, optionId, value } as never)
+  await choose('model', model)
+  if (first.chat.values['approvals'] !== approvals) await choose('approvals', approvals)
+  first.chat.asked.length = 0
+  return { ...first, at, choose }
+}
+
+test('a model that is set again as a chat is opened does not loosen the stricter permission the agent brought it back on', async t => {
+  const first = await ownChat(t, 'wide')
+  await first.send('Go on')
+  assert.equal(first.chat.sentOn.at(-1), 'wide some')
+  // Its agent brings it back on another model, and asks more than it did.
+  const second = await restarted(t, first, { model: 'plain', approvals: 'all' })
+  assert.equal(second.stands(), 'wide all')
+  await second.send()
+  assert.deepEqual(second.chat.sentOn, ['wide all'], 'and nobody is asked anything')
+})
+
+test('a stricter permission that will not come back under the model of the chat is said before the next message', async t => {
+  const first = await ownChat(t, 'plain')
+  first.chat.values['model'] = 'stuck'
+  await first.send('Go on')
+  const second = await restarted(t, first, { model: 'plain', approvals: 'all' })
+  assert.equal(second.stands(), 'stuck never')
+  await assert.rejects(second.send(), /^Error: This conversation came back on Ask for everything and is on Never ask now\. Choose another, or send again to go on as it is\.$/)
+  assert.deepEqual(second.chat.sentOn, [])
+  // Written down while it is held, the chat is still the stricter one.
+  await second.host.call('session/options/set', { ...second.at, optionId: 'model', value: 'stuck' } as never)
+  await until(() => kept(first.root)['approvals'] === 'all')
+  await second.send()
+  assert.deepEqual(second.chat.sentOn, ['stuck never'])
+})
+
+for (const eager of ['takes', true] as const) test(`an effort that is set again as a chat is opened does not loosen its permission either${eager === true ? ', and where it will not go back it is said' : ''}`, async t => {
+  const first = await ownChat(t, 'plain')
+  // It asks for nothing at its highest effort, and lists its permission before its effort.
+  first.agent.first = true
+  await first.choose('effort', 'xhigh')
+  await first.send('Go on')
+  assert.equal(first.chat.sentOn.at(-1), 'plain some')
+  await first.host.dispose()
+  const agent = new ModelAgent()
+  agent.onSend = chat => chat.finish()
+  Object.assign(agent, { eager, first: true, back: { approvals: 'all' } })
+  const { host } = await hostWith(t, agent, first.root), send = () => host.call('turn/send', { ...first.at, input: [{ type: 'text', text: 'Go on' }] } as never)
+  await host.call('session/resume', first.at as never)
+  if (eager === true) await assert.rejects(send(), /came back on Ask for everything and is on Never ask now/)
+  else await send()
+  assert.deepEqual(agent.chats[0]!.sentOn, eager === true ? [] : ['plain all'])
+})
+
+/** The desk stays open; the chat's handle goes, and its agent brings the chat back on `back`. */
+const reopened = async (t: TestContext, approvals: string, back: Values, unmoved: boolean, kind?: ModelAgent['kind']) => {
+  const { agent, at, chat, choose, host, root } = await ownChat(t, 'other', approvals, kind)
+  await host.call('session/close', at as never)
+  agent.sessions.delete(String(chat.id))
+  agent.back = back
+  agent.unmoved = unmoved
+  await host.call('session/resume', at as never)
+  const again = agent.chats[1]!
+  return { again, at, choose, host, root, send: () => host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Go on' }] } as never) }
+}
+
+for (const kind of ['permission', 'unranked'] as const) test(`while the desk stays open too, an agent that says yes to the permission of a chat and stays on a wider one stops the next message (${kind})`, async t => {
+  const { again, choose, root, send } = await reopened(t, 'some', { approvals: 'never' }, true, kind)
+  assert.deepEqual(again.asked, ['model=other', 'approvals=some'])
+  await assert.rejects(send(), /^Error: Fake Runtime did not take back the permission this conversation was on \(Agent decides\)\. Choose another, or send again to go on as it is\.$/)
+  assert.deepEqual(again.sentOn, [])
+  await choose('effort', 'low')
+  await until(() => existsSync(join(root, 'session-picks.json')) && kept(root)['approvals'] === 'some')
+  await send()
+  assert.deepEqual(again.sentOn, ['other never'])
+})
+
+test('while the desk stays open too, a chat that comes back without its permission says so before the next message', async t => {
+  const { agent, at, chat, host, root } = await ownChat(t, 'other')
+  await until(() => existsSync(join(root, 'session-picks.json')) && kept(root)['approvals'] === 'some')
+  await host.call('session/close', at as never)
+  agent.sessions.delete(String(chat.id))
+  agent.bare = true
+  await host.call('session/resume', at as never)
+  const send = () => host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Go on' }] } as never)
+  await assert.rejects(send(), /^Error: Fake Runtime no longer offers the permission this conversation was on \(Agent decides\)\. Choose another, or send again to go on as it is\.$/)
+  await send()
+  assert.equal(agent.chats[1]!.sentOn.length, 1)
+})
+
+test('while the desk stays open, a chat that comes back as it was, or that asks more, goes on without a question', async t => {
+  for (const [approvals, back, unmoved, stands] of [['some', { approvals: 'never' }, false, 'other some'], ['some', { approvals: 'all' }, true, 'other all'], ['never', {}, false, 'other never'], ['some', {}, true, 'other some']] as const) {
+    const { again, send } = await reopened(t, approvals, back, unmoved)
+    await send()
+    assert.deepEqual(again.sentOn, [stands])
+  }
 })
 
 test('what the person chooses at the desk after a change from a phone is what the chat comes back to', async t => {

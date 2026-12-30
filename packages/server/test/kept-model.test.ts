@@ -163,7 +163,7 @@ test('a permission that cannot be put back holds the next message and says so', 
   await until('the chat to be let go', () => !at.record(created.id)?.live)
   await until('the agent to stop', () => at.runtime.health().state === 'idle')
   await assert.rejects(at.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] }),
-    (error: Error) => /no longer offers the permission this conversation was on \(auto_edit\)\. It is on YOLO now\. Choose another, or send again to go on as it is\./.test(error.message))
+    (error: Error) => /no longer offers the permission this conversation was on \(Auto Edit\)\. It is on YOLO now\. Choose another, or send again to go on as it is\./.test(error.message))
   assert.equal((await at.ran()).length, 1, 'nothing ran under a wider permission unseen')
   await at.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
   await until('the second message', async () => (await at.ran()).length === 2)
