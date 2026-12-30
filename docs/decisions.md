@@ -3476,8 +3476,9 @@ its files come from. A submodule the card itself added or moved, which
 somebody else has staged stays staged and holds up nothing. And the tool refuses while another open card whose Seat may
 commit works in the same checkout, since "changed since my claim" would then
 include that card's work too; isolating the role is the way through. A card
-whose Run stopped before it was finished counts as well, once it was claimed:
-what it left is still there for it to go on with. Stopping that Run for good,
+whose Run stopped before it was finished counts as well, once it was claimed,
+also when its agent has let go of it or given it to the person: what it left is
+still there for it to go on with. Stopping that Run for good,
 or a newer Run that takes the work over, ends that.
 
 When a merge is in progress, Git requires a commit of the whole index rather

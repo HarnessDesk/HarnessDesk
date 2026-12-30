@@ -2809,8 +2809,8 @@ export class FlowExecutions {
    * at `cwd` — any run's. Folders are compared by their real paths, the way
    * the host compares folders, so one checkout named through a link
    * (`/tmp` and `/private/tmp`) is still one checkout. A stalled run's card
-   * counts once it was claimed: what it left is still there, for that card to
-   * go on with. Not when a newer run has taken the work over.
+   * counts once it was claimed, also when its agent has given it back or to
+   * the person: what it left is still there, for that card to go on with. Not when a newer run has taken the work over.
    */
   async #committerSharing(cwd: string, goal: string, card: number): Promise<'working' | 'stopped' | null> {
     const mine = await realPathOf(cwd)
@@ -2828,7 +2828,7 @@ export class FlowExecutions {
           const binding = bindings[index]
           if (!binding || !mayCommit(binding.agent, binding.grant)) continue
           const intent = intents.find((one) => one.id === other)
-          if (!intent || done(intent) || (stalled && !intent.claim && this.#team.dirtyPathsBefore(run.goal, other) === undefined)) continue
+          if (!intent || done(intent) || (stalled && !this.#team.everClaimed(run.goal, other))) continue
           const { seat } = this.#seatForCard(run, other)
           if (!seat || seat.closed || (await realPathOf(seat.checkout.cwd)) !== mine) continue
           if (!stalled) return 'working'
