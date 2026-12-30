@@ -2534,6 +2534,20 @@ test('a load whose replay has no user message still writes the history once', as
   assert.deepEqual(shown, ['tool_call: Read a.ts', 'tool_call_update: toolu_r1', 'agent_message_chunk: Read it.'])
 })
 
+test('a load leaves out the line Claude Code writes in the agent\'s place after a stop, and keeps the same words said by a model', async (t) => {
+  const filler = 'No response requested.'
+  const answer = (model: string, text: string) => ({ type: 'assistant', message: { role: 'assistant', model, content: [{ type: 'text', text }] } })
+  const chunk = (sessionUpdate: 'user_message_chunk' | 'agent_message_chunk', text: string) => ({ sessionUpdate, content: { type: 'text' as const, text } })
+  const entries = [said('Read the page'), said('[Request interrupted by user]'), answer('<synthetic>', filler), said('Continue'), answer('claude-x', filler)]
+  const shown = ['user_message_chunk: Read the page', 'user_message_chunk (notice): Interrupted', 'user_message_chunk: Continue', `agent_message_chunk: ${filler}`]
+  assert.deepEqual(await loadWith(t, '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f81', entries, [
+    chunk('user_message_chunk', 'Read the page'), chunk('user_message_chunk', '[Request interrupted by user]'), chunk('agent_message_chunk', filler),
+    chunk('user_message_chunk', 'Continue'), chunk('agent_message_chunk', filler),
+  ]), shown)
+  // The adapter underneath replays nothing: the bridge's own replay leaves it out too.
+  assert.deepEqual(await loadWith(t, '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f82', entries, []), shown)
+})
+
 test('a load names what Claude Code added once, keeps the person\'s same words theirs, and shows an echo once', async (t) => {
   const added = 'Caveat: the hook said the tests are slow.'
   const echo = '<local-command-stdout>Set model to opus</local-command-stdout>'

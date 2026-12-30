@@ -1159,6 +1159,8 @@ type LoadReplay = {
   readonly kinds: StoredTexts
   /** Echoed command output already shown once. */
   readonly noticed: Set<string>
+  /** How many of Claude Code's own fillers (`FILLER`) are still to be replayed. */
+  fillers: number
   /** The turns Claude Code started itself that are still to be replayed, in order. */
   readonly own: StoredOwnTurn[]
   /** The replay sent any part of the history: the history is its, and the bridge sends none. */
@@ -1167,6 +1169,16 @@ type LoadReplay = {
 
 const storedKindOf = (entry: Record<string, unknown>): StoredKind | undefined =>
   entry.isCompactSummary === true ? 'compact' : entry.isMeta === true ? 'meta' : undefined
+
+/**
+ * What Claude Code writes in the agent's place where a conversation is taken up after a stop, so that its record always
+ * has an answer between two messages of the person. No model said it and it was never shown while the chat was live.
+ */
+const FILLER = 'No response requested.'
+const isFiller = (entry: Record<string, unknown>): boolean => {
+  const { model, content } = (entry['message'] ?? {}) as { model?: unknown; content?: unknown }
+  return entry['type'] === 'assistant' && model === '<synthetic>' && Array.isArray(content) && content.length === 1 && String((content[0] as { text?: unknown } | null)?.text).trim() === FILLER
+}
 
 /** The stored transcript's entries, or none: only the `.jsonl` file is read, never a sidecar folder of the same id. */
 const storedEntries = (sessionId: string): readonly Record<string, unknown>[] => {
@@ -1401,6 +1413,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         if (reread === null) return
         next = reread
       } else if (loading) {
+        const said = params.update.sessionUpdate === 'agent_message_chunk' && params.update.content.type === 'text' ? params.update.content.text : ''
+        if (loading.fillers > 0 && said.trim() === FILLER) {
+          loading.fillers -= 1
+          return
+        }
         for (const text of reportsBefore(params.update, loading)) {
           await notify({ sessionId: params.sessionId, update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text }, _meta: OWN_TURN_NOTICE } })
         }
@@ -1807,7 +1824,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     // once (#2090).
     const entries = storedEntries(request.sessionId)
     const own = storedOwnTurns(entries, isInterruption)
-    const loading: LoadReplay = { kinds: storedKinds(entries), noticed: new Set(), own: leftOut(own), heard: false }
+    const loading: LoadReplay = { kinds: storedKinds(entries), noticed: new Set(), fillers: entries.filter(isFiller).length, own: leftOut(own), heard: false }
     this.#loading.set(request.sessionId, loading)
     let response: LoadSessionResponse
     try {
@@ -2440,7 +2457,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
             await send({ sessionUpdate: 'tool_call_update', toolCallId: toolResult.tool_use_id, status: 'completed', content: result.map((item) => ({ type: 'content', content: item })) as never })
           }
         }
-      } else if (entry.type === 'assistant' && Array.isArray(content)) {
+      } else if (entry.type === 'assistant' && Array.isArray(content) && !isFiller(entry)) {
         for (const block of content) {
           const value = block as { type?: string; id?: string; name?: string; input?: unknown; text?: string }
           if (value.type === 'tool_use' && value.id) {
