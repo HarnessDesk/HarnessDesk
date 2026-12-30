@@ -172,7 +172,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { commandFolder, foldToolNotice, COMMAND_SHOWN_CHARS, EDIT_KIND, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionKind, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
+import { commandFolder, foldToolNotice, COMMAND_SHOWN_CHARS, EDIT_KIND, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionInput, permissionInputFacts, permissionInputOmitted, permissionKind, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -708,39 +708,6 @@ export const toolNameOf = (
   const kept = already?.trim()
   if (kept && !GENERIC_TITLES.has(kept.toLowerCase())) return kept
   return title ?? kept ?? update.kind ?? 'tool'
-}
-
-/** A tool titled by its wire name — `server__tool`, `mcp__server__tool` or `tool (server MCP Server)` — and nothing else. */
-const WIRE_TOOL_TITLE = /^(?:mcp__)?[A-Za-z0-9][A-Za-z0-9._-]*?__[A-Za-z0-9][A-Za-z0-9_-]*$|^[A-Za-z0-9][A-Za-z0-9_-]* \([^()]+ MCP Server\)$/
-
-/** The most of a tool's input a permission card shows, and the longest value it shows whole. */
-const INPUT_FACTS_MAX = 6
-const INPUT_FACT_CHARS = 500
-
-/**
- * What a tool titled only by its wire name was asked to do, from its own
- * input: the plain values (an address, a name, a number), as label and
- * value, for the card to show. An external browser request read
- * `<server>__new_page` and nothing else, with the address it would
- * open behind the dimmed transcript (blind test K28). Display facts only:
- * they grant nothing.
- */
-export const permissionInputFacts = (title: string | undefined, rawInput: unknown): { label: string; value: string }[] => {
-  if (!title || !WIRE_TOOL_TITLE.test(title.trim()) || typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) return []
-  const facts: { label: string; value: string }[] = []
-  for (const [key, value] of Object.entries(rawInput as Record<string, unknown>)) {
-    if (facts.length === INPUT_FACTS_MAX) break
-    const text = typeof value === 'string' ? value.trim() : typeof value === 'number' || typeof value === 'boolean' ? String(value) : ''
-    if (!text) continue
-    const label = /^(url|uri|href)$/i.test(key) ? 'Address' : key
-      .replace(/[_-]+/g, ' ')
-      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .trim()
-      .toLowerCase()
-      .replace(/^./, (first) => first.toUpperCase())
-    facts.push({ label, value: text.length > INPUT_FACT_CHARS ? `${text.slice(0, INPUT_FACT_CHARS)}\u2026` : text })
-  }
-  return facts
 }
 
 export const permissionReason = (toolCall: AcpToolCallUpdate): string | null => {
@@ -8710,16 +8677,16 @@ class AcpSession implements AgentSession {
     // Leaving plan mode with the plan the agent wrote is a review of that
     // plan, not a grant of access (#2383): the card is titled as such.
     const plan = bare && !command && permissionSwitchesMode(request.toolCall, pendingTool)
-    const inputFacts = bare && !command && !plan
-      ? permissionInputFacts(request.toolCall.title ?? undefined, request.toolCall.rawInput ?? earlier?.rawInput)
-      : []
+    const given = permissionInput(request.toolCall, pendingTool, earlier)
+    const inputFacts = bare && !command && !plan ? permissionInputFacts(request.toolCall.title ?? undefined, given) : []
     // A run that asks for more keeps its sentence. The command is named under it where the sentence does not say it.
     const title = request.toolCall.title?.trim() ?? ''
     const beside = runs?.wider && !inputFacts.length
       ? permissionBeside(request.toolCall, pendingTool, earlier, [], this.#cwd).filter(({ label, value }) => label === 'Command' && title !== value && !title.includes(`\`${value}\``))
       : inputFacts
     // A command it does not carry, or an edit, a deletion or a move of no file it names: there is nothing on the card to say yes to.
-    const unsaid = runs ? !runs.line && 'command' : bare && EDIT_KIND.test(permissionKind(request.toolCall, pendingTool, earlier) ?? '')
+    const unsaid = runs ? !runs.line && 'command' : bare && (EDIT_KIND.test(permissionKind(request.toolCall, pendingTool, earlier) ?? '') ||
+      permissionInputOmitted(title, permissionReason(request.toolCall), given) && 'input')
     const turn = this.#currentTurn
     const toolCallId = request.toolCall.toolCallId
     // Keep the command and its eventual output when the site shares its id.

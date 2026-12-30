@@ -163,6 +163,43 @@ const BESIDE_MAX = 12
 
 type Beside = { readonly label: string; readonly value: string; readonly full?: string }
 
+/** An input's own name as words: `page_size` is "Page size". */
+const labelOf = (key: string): string => /^(?:url|uri|href)$/i.test(key) ? 'Address' : /[/\\]/.test(key) ? key
+  : key.replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim().toLowerCase().replace(/^./, first => first.toUpperCase())
+/** A value under its name. A long one is cut, and the whole of it opens behind. */
+const factOf = (label: string, value: string, most = BESIDE_CHARS): Beside =>
+  ({ label, ...(value.length > most ? { value: `${value.slice(0, BESIDE_CHARS)}\u2026`, full: value } : { value }) })
+const listOf = (facts: readonly Beside[]): string => facts.map(fact => `${fact.label}: ${fact.full ?? fact.value}`).join('\n')
+
+/** A tool titled by its wire name — `server__tool`, `mcp__server__tool`, `server: tool` or `tool (server MCP Server)` — and nothing else. */
+const WIRE_TOOL_TITLE = /^(?:mcp__)?[A-Za-z0-9][A-Za-z0-9._-]*?__[A-Za-z0-9][A-Za-z0-9_-]*$|^[\w-]+: [\w.-]+$|^[A-Za-z0-9][A-Za-z0-9_-]* \([^()]+ MCP Server\)$/
+
+/**
+ * Everything a tool titled only by its wire name was given, from its own input, under the name each part came with, for
+ * the card to show: an external browser request read `<server>__new_page` and nothing else, with the address it would
+ * open behind the dimmed transcript (blind test K28). An object or a list is one line of JSON, and what is empty says
+ * so. What does not fit is said, and opens on the desk; no other card can be answered then. They grant nothing.
+ */
+export const permissionInputFacts = (title: string | undefined, rawInput: unknown): readonly Beside[] => {
+  if (!title || !WIRE_TOOL_TITLE.test(title.trim()) || rawInput === undefined || rawInput === null) return []
+  const all = Object.entries(objectOf(rawInput) ?? { input: rawInput }).map(([key, given]) => factOf(labelOf(key),
+    given === null || given === undefined ? '(none)' : typeof given === 'string' ? given.trim() || '(empty)'
+      : typeof given === 'object' && Object.keys(given).length === 0 ? '(empty)' : JSON.stringify(given)))
+  const more = all.splice(BESIDE_MAX)
+  return more.length ? [...all, { label: 'Also', value: `${more.length} more ${more.length === 1 ? 'input is' : 'inputs are'} not shown here`, full: listOf(more) }] : all
+}
+
+/** What a call was given, as its notice, an earlier request and this one say it together. */
+export const permissionInput = (update: AcpToolCallUpdate, previous: ToolItemState | undefined, earlier: PermissionInput | undefined): unknown =>
+  update.rawInput !== undefined && update.rawInput !== null && !objectOf(update.rawInput) ? update.rawInput
+    : { ...objectOf(previous?.call.id === update.toolCallId ? previous.call.args : undefined), ...earlier?.rawInput, ...objectOf(update.rawInput) }
+
+/** What an agent writes in place of a part it leaves out: `[Payload omitted due to length]`. */
+const OMITTED = /\[(?:[\w-]+ ){0,3}(?:omitted|truncated)\b[^\]]*\]/i
+/** Whether the agent wrote, anywhere in what it says of the call, that a part of it is left out. */
+export const permissionInputOmitted = (title: string, reason: string | null, rawInput: unknown): boolean =>
+  [title, reason ?? '', JSON.stringify(rawInput) ?? ''].some(text => OMITTED.test(text))
+
 /** Everything an input holds that is no part of a change to these files, under the name it came with. */
 const besideIn = (input: Record<string, unknown>, shown: (path: string) => boolean, edits: boolean, depth = 0): Beside[] => Object.entries(input).flatMap(([key, given]): Beside[] => {
   const text = given === null || given === undefined ? '' : typeof given === 'string' ? given.trim() : ''
@@ -178,9 +215,7 @@ const besideIn = (input: Record<string, unknown>, shown: (path: string) => boole
   const command = COMMAND_INPUT.test(key)
   const value = typeof given === 'string' ? text
     : command && Array.isArray(given) ? given.map(part => typeof part === 'string' ? part : JSON.stringify(part)).join(' ') : JSON.stringify(given)
-  const label = command ? 'Command' : /^(?:url|uri|href)$/i.test(key) ? 'Address' : /[/\\]/.test(key) ? key
-    : key.replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim().toLowerCase().replace(/^./, first => first.toUpperCase())
-  return [{ label, ...(value.length > (command ? COMMAND_SHOWN_CHARS : BESIDE_CHARS) ? { value: `${value.slice(0, BESIDE_CHARS)}\u2026`, full: value } : { value }) }]
+  return [command ? factOf('Command', value, COMMAND_SHOWN_CHARS) : factOf(labelOf(key), value)]
 })
 
 /**
@@ -203,7 +238,7 @@ export const permissionBeside = (update: AcpToolCallUpdate, previous: ToolItemSt
   // What it runs comes first, and is never among those left out for their number.
   const all = [...facts.values()].sort((a, b) => Number(b.label === 'Command') - Number(a.label === 'Command'))
   const more = all.splice(BESIDE_MAX)
-  if (more.length) all.push({ label: 'Also', value: `${more.length} more`, full: more.map(fact => `${fact.label}: ${fact.full ?? fact.value}`).join('\n') })
+  if (more.length) all.push({ label: 'Also', value: `${more.length} more`, full: listOf(more) })
   return all.length || other === undefined ? all : [{ label: 'Also', value: KIND_SAID[other] ?? 'Uses another tool' }]
 }
 
