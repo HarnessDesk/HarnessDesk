@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { COMPACTION_NOTICE, isCompactionSummary, isNoticeTurn, preserveDeskContext, preserveNoticeItems, splitContextContent, typedUserText, withDeskContextFrom, type AgentItem, type ItemId, type Session, type Turn, type UserMessageItem } from '@harnessdesk/protocol'
-import { isCutOff } from './cut-turn.js'
+import { isCutOff, stopsOnce } from './cut-turn.js'
 import { linkOf, messageKey, messageWords, noticeWords } from './reconcile-prose.js'
 import { cutOverlay } from './transcripts.js'
 
@@ -724,5 +724,5 @@ export function adoptNativeReplay(read: Session, held: Pick<Session, 'turns'>, s
     out.push(ending ? endedAs(whole, ending) : whole)
     out.push(...(turnsAfter.get(t) ?? []))
   })
-  return { ...read, turns: out }
+  return { ...read, turns: stopsOnce(out) }
 }

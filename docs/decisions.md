@@ -9363,7 +9363,11 @@ turn the host saw start and never end (a crash) reads as cut at the last save,
 and a stopped turn stays stopped. The cut notice offers Continue on the last
 turn, which sends the conversation on as the next message would. With messages
 held it lets those go instead and adds none: a message of its own only waited
-behind them, and nothing started. The desktop
+behind them, and nothing started. An agent can write a line of its own where it
+was stopped ("Interrupted" in Claude Code's record), and a replay gives that line a
+turn. Under a turn that says itself that it was stopped, that line is left out: it
+told the same stop twice, and as the last turn it took the Continue. Where
+nothing else tells of the stop it stays. The desktop
 asks before a quit that would stop a message being sent, a new chat's first one
 included, a running turn, or a background task or sub-agent that outlasted its turn
 (how many conversations, Quit or Cancel). It says that the first message of a
