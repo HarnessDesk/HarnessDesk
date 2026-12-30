@@ -255,7 +255,9 @@ If that folder was only moved elsewhere, Git says "not a git repository" in it u
       }
       renameSync(entry, aside)
     } catch (error) {
-      if (!existsSync(aside)) rmSync(away, { recursive: true, force: true })
+      // `force` passes over a folder that isn't there, and in some versions not over a file standing where it would be:
+      // what is said is why the record stayed, not why the empty folder did.
+      try { if (!existsSync(aside)) rmSync(away, { recursive: true, force: true }) } catch { /* Looked at again by the next one. */ }
       if (error instanceof Error && 'syscall' in error) throw new WorktreeStaysAway('Git’s record of its worktree could not be moved aside', undefined, { cause: error })
       throw error
     }
