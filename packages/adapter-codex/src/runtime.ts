@@ -2171,7 +2171,7 @@ export class CodexRuntime implements AgentRuntime {
         }
         if (item.type === 'commandExecution') {
           const session = this.#sessions.get(notification.params.threadId)
-          session?.recordCommand(item.id, item.command)
+          session?.recordCommand(item.id, { command: item.command, cwd: item.cwd })
           // What Stop ends with the turn: a command it started that Codex still runs.
           session?.noteCommandItem(item.id, notification.params.turnId, item.processId ?? null,
             notification.method === 'item/started' && item.status === 'inProgress')

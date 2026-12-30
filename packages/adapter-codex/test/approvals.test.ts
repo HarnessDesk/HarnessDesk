@@ -73,7 +73,7 @@ test('a stdin approval (0.153.0) is input to the running command, never a comman
       cwd: '/w',
       availableDecisions: ['accept', 'cancel'],
     }),
-    'npm run release',
+    { command: 'npm run release', cwd: '/w' },
   )
   assert.equal(approval.type, 'command')
   if (approval.type !== 'command') return
@@ -637,4 +637,22 @@ test('a request that leaves out its command or a file’s text says that it does
   const change = (...changes: unknown[]) => mapFileChangeApproval('ask', params as unknown as CodexProtocol.v2.FileChangeRequestApprovalParams, changes as never).approval
   const add = { path: '/w/a.ts', kind: { type: 'add' } }
   assert.deepEqual([change({ ...add, diff: '' }).unsaid, change({ ...add, diff: '' }, add).unsaid, change(null).unsaid], [undefined, true, true])
+})
+
+test('a command whose request leaves its folder out has the one its item said', () => {
+  const asked: AgentEvent[] = []
+  const router = new ApprovalRouter(event => asked.push(event))
+  const responder = { reply: () => {}, fail: () => {} } as unknown as ServerRequestResponder
+  const folder = (over: object, item = true): string | undefined => {
+    router.handle({ id: asked.length, method: 'item/commandExecution/requestApproval', params: params({ command: 'pnpm test', ...over }) } as unknown as CodexProtocol.ServerRequest,
+      responder, () => undefined, (_, id) => item && id === 'item-1' ? { command: 'pnpm test', cwd: '/w' } : undefined)
+    const last = asked.at(-1)
+    return last?.type === 'approval/requested' && last.approval.type === 'command' ? last.approval.cwd : undefined
+  }
+  assert.equal(folder({}), '/w')
+  assert.equal(folder({ cwd: null }), '/w')
+  assert.equal(folder({ cwd: '/w/web' }), '/w/web', 'the request goes first')
+  // A step inside a command can have moved since, and neither says where to.
+  assert.equal(folder({ approvalId: 'step-1' }), '')
+  assert.equal(folder({}, false), '', 'neither says it')
 })

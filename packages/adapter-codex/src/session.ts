@@ -45,6 +45,7 @@ import {
   type LikeParams,
   type ThreadState,
 } from './mapping/options.js'
+import type { StartedCommand } from './mapping/approvals.js'
 import { CODEX_RUNTIME_ID, mapSummary, mapUsage, nameFromMessage, stripContext } from './mapping/session.js'
 
 /**
@@ -145,7 +146,7 @@ export class CodexSession implements AgentSession {
    */
   readonly #fileChanges = new Map<string, readonly CodexProtocol.v2.FileUpdateChange[]>()
   /** Command items by id, for the stdin approvals that only name the item. */
-  readonly #commands = new Map<string, string>()
+  readonly #commands = new Map<string, StartedCommand>()
   /**
    * The commands a turn has started that Codex still runs, by item id, with
    * the turn that started them and the process id Codex gave them — what Stop
@@ -503,11 +504,11 @@ export class CodexSession implements AgentSession {
    * started has to be remembered here for the dialog to say where the input
    * is going.
    */
-  recordCommand(itemId: string, command: string): void {
-    this.#commands.set(itemId, command)
+  recordCommand(itemId: string, started: StartedCommand): void {
+    this.#commands.set(itemId, started)
   }
 
-  commandOf(itemId: string): string | undefined {
+  commandOf(itemId: string): StartedCommand | undefined {
     return this.#commands.get(itemId)
   }
 

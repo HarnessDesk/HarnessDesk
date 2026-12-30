@@ -384,7 +384,7 @@ async function changes(ctx: HostContext, params: HostParams<'brief/changes'>): P
   const open = (path: string) => !projects || projectHolding(resolve(checkout.repository, path), projects) !== null
   const files = checkout.files.filter(file => open(file.path) && open(movedFrom(file.diff) ?? file.path))
   const shown = projects ? checkoutChanges(files, session.cwd, holdsSecret, CHANGES_BYTES, path => text => holdsSecret(text, settingsFile(path)))
-    : checkoutChanges(files, session.cwd, leadContainsSecret, CHANGES_BYTES)
+    : checkoutChanges(files, session.cwd, leadContainsSecret, CHANGES_BYTES, () => leadContainsSecret)
   const sign = { context: ' ', add: '+', remove: '-' } as const
   return {
     run,

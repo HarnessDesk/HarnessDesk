@@ -1698,6 +1698,17 @@ test('a command permission carries the line as the agent sent it, line breaks an
   assert.equal(approval!.cwd, '/tmp/w')
 })
 
+test('a request to edit that names no file says that it does not', async () => {
+  const [bare, later, named, board, other] = await permissionsFor([
+    { toolCallId: 'tc-bare', title: 'Edit a file', kind: 'edit' },
+    { notice: { toolCallId: 'tc-later', title: 'Edit', kind: 'edit' } }, { toolCallId: 'tc-later', title: 'Edit a file' },
+    { toolCallId: 'tc-named', title: 'Edit a file', kind: 'edit', rawInput: { file_path: 'a.ts', old_string: 'a', new_string: 'b' } },
+    { toolCallId: 'tc-board', title: 'notes__edit_page', kind: 'edit', rawInput: { page: 'Plan' } },
+    { toolCallId: 'tc-other', title: 'Write outside the workspace', kind: 'other' },
+  ])
+  assert.deepEqual([bare, later, named, board, other].map(one => one!.unsaid), [true, true, undefined, undefined, undefined])
+})
+
 test('a permission that is not only a command carries no line', async () => {
   const [approval] = await permissionsFor([{ toolCallId: 'tc-escalate', title: 'Escalate to run `npm publish`', kind: 'execute', rawInput: { command: 'npm publish' } }])
   assert.equal(approval!.asks, undefined)

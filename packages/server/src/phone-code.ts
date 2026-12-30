@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import {
   AFTER_NAME, assignmentKeys, COMMAND_HEX_RUN, COMMAND_NAME_WORD, COOKIE_HEADER, KEY, LONG_RUN, OAT02_KEY, phoneSecretName, secretValueLength, SHORT_KEY, withoutUrlCredentials,
 } from './phone-redact.js'
-import { HIDDEN_HERE } from './phone-reading.js'
+import { HIDDEN_HERE, invitationsIn } from './phone-reading.js'
 
 /**
  * A line of a file as a phone or a browser shows it, for a person who decides on it: every character is the file's
@@ -78,6 +78,9 @@ const signInSpans = (line: string): Span[] => {
   })
   return spans
 }
+
+const LINK = /[a-z][a-z0-9+.-]{0,30}:(?:\\*\/){2}[^\s"'`<>()|,;]+/gi
+const invitationSpans = (line: string): Span[] => [...line.matchAll(LINK)].flatMap(({ 0: link, index }) => invitationsIn(link).map(({ from, to }) => ({ from: index + from, to: index + to })))
 
 const LOCAL_PART = /[^\s@<>()[\]{}"'`,;:=|\\/]/
 /** A name of a computer, or its number: `name@4.17.21` is a version. */
@@ -243,6 +246,84 @@ const namedSpans = (line: string, program: boolean): Span[] => {
   return spans
 }
 
+// ------------------------------------------------------------------------ a program's own words, for the general screen
+
+/** Words a program puts between two others. Any other two side by side are a person's words, or a value of several. */
+const BETWEEN = /^(?:await|async|new|try|yield|return|typeof|void|not|and|or|if|else|unless|for|in|of|is|as|instanceof|satisfies|function|func|fn|lambda|const|let|var|val|mut)$/
+/** The most lines one statement is followed over, the longest line that is read for it, and how many times over a hunk may be read in all. */
+const STATEMENT_LINES = 40, READ_LINE = 2_000, TIMES_OVER = 60
+/** A line that goes on with the statement above it. */
+const GOES_ON = /^\s*(?:[?:.|&+]|\/(?![/*]))/
+const withoutNote = (line: string): string => { const note = notesIn(line).at(-1); return note?.to === line.length ? line.slice(0, note.from) : line }
+
+/** The words of the statement or argument at `from`, its strings left out, and whether it goes on after `text`. */
+const statement = (text: string, from: number): { readonly words: string; readonly open: boolean; readonly inString: boolean } => {
+  let words = '', depth = 0
+  for (let at = from; at < text.length; at++) {
+    const char = text[at]!
+    if (char === '"' || char === "'" || char === '`') {
+      const end = closes(text, at + 1, char)
+      if (end >= text.length) return { words, open: true, inString: true }
+      words += '""'
+      at = end
+      continue
+    }
+    if ('([{'.includes(char)) depth++
+    else if ((')]}'.includes(char) && --depth < 0) || ((char === ',' || char === ';') && depth === 0)) return { words, open: false, inString: false }
+    words += char
+  }
+  return { words, open: depth > 0 || /(?:^|[=(:?&|+.<]|\b(?:await|new))\s*$/.test(words), inString: false }
+}
+
+/**
+ * A file's lines for the general screen, which goes by a secret's name and its sign alone. Where what follows is a
+ * program's own words (`token = await getToken()`), or stands for a value (`TOKEN=$TOKEN`), that sign is taken out.
+ * Nothing else is touched: a value written out, on a later line of the statement too, keeps its sign, and so does
+ * whatever this is not sure of.
+ */
+export const withoutLookups = (path: string, lines: readonly string[]): string[] => {
+  const program = PROGRAM.test(path)
+  let room = Math.min(4_000_000, TIMES_OVER * lines.reduce((sum, line) => sum + line.length + 1, 0))
+  const looksUp = (at: number, index: number, from: number): boolean => {
+    const line = lines[at]!
+    if ((room -= line.length * 4) < 0) return false
+    const open = stringAt(line)(index)
+    let value = from
+    if (open) {
+      // In a string only what it is put together from says nothing: `?token=${token}`, or `'?token=' + token`.
+      const end = closes(line, from, open)
+      if (end >= line.length || /["'`]/.test(line[end + 1] ?? '')) return false
+      if (end > from) return line.startsWith('${', from) && !namedSpans(line, program).some(span => span.from >= from)
+      value = end + 1
+    } else if (notesIn(line).some(note => note.from <= index && index < note.to)) return false
+    let text = program ? withoutNote(line) : line, read = statement(text, value)
+    for (let next = at + 1; program && next < lines.length && (read.open || GOES_ON.test(lines[next]!)); next++) {
+      if (next - at > STATEMENT_LINES || lines[next]!.length > READ_LINE || (room -= text.length + lines[next]!.length) < 0) return false
+      text += ` ${withoutNote(lines[next]!).trim()}`
+      read = statement(text, value)
+    }
+    // A settings file has no statement that goes on. One that seems to is not read.
+    if (!program && (read.open || GOES_ON.test(lines[at + 1] ?? ''))) return false
+    const words = read.words.trim()
+    return words !== '' && !read.inString && !/(?<!\.)#|\/[/*]|[@~^%\\]|\w-\w/.test(words) &&
+      ![...words.matchAll(/([\w$]+)[ \t]+(?=([\w$]+))/g)].some(([, one, two]) => !BETWEEN.test(one!) && !BETWEEN.test(two!)) &&
+      !namedSpans(text, program).some(span => span.from >= index)
+  }
+  return lines.map((line, at) => {
+    if (line.length > READ_LINE) return line
+    let shown = line
+    for (const { index, prefix } of assignmentKeys(line)) {
+      // A program's `authorization: header` is read as well; in a settings file what stands there is the value.
+      const sign = (program ? /[=:][ \t]*$/ : /=[ \t]*$/).exec(prefix), name = prefix.replace(AFTER_NAME, '')
+      if (!sign || !(phoneSecretName(name) || COOKIE_HEADER.test(name))) continue
+      // `===` and `=>` are one sign.
+      const start = index + sign.index, to = start + /^(?:[=>]+|:)/.exec(line.slice(start))![0].length
+      if (looksUp(at, index, Math.max(to, index + prefix.length))) shown = `${shown.slice(0, start)}${' '.repeat(to - start)}${shown.slice(to)}`
+    }
+    return shown
+  })
+}
+
 // ------------------------------------------------------------------------ folders of this computer
 
 /** What parts a path, as it is or as a string, a pattern or a link writes it. */
@@ -363,6 +444,20 @@ const inKey = (lines: readonly string[]): boolean[] => {
   return inside
 }
 
+/** The name a settings file sets by the lines under it: `token: |`. */
+const BLOCK_OPENS = /^\s*(?:-\s+)*["']?([\w.-]+)["']?\s*:\s+(?:!\S+\s+)?[|>][-+\d]{0,2}\s*(?:#.*)?$/
+/** For each line of a hunk, whether it is of such a value whose name is a secret's: every line further in than the name, up to one that is not. */
+const inBlock = (lines: readonly string[]): boolean[] => {
+  let under = -1
+  return lines.map(line => {
+    const deep = line.search(/\S/)
+    if (under >= 0 && (deep < 0 || deep > under)) return deep >= 0 && !STANDS_FOR_ONE.test(line.trim())
+    const name = BLOCK_OPENS.exec(line)?.[1]
+    under = name && phoneSecretName(name) ? /^\s*(?:-\s+)*/.exec(line)![0].length : -1
+    return false
+  })
+}
+
 export interface CodeLine { readonly text: string; readonly hidden: boolean; readonly cut: boolean }
 
 /** A character nobody sees, or that turns the order of the ones around it. One that joins two pictures into one is seen. */
@@ -379,7 +474,7 @@ export const codeLines = (path: string, folder: string, here: ThisComputer = THI
   const program = PROGRAM.test(path), paths = pathSpans(folder, here)
   const kept = (line: string): Span[] => {
     const signIns = line.includes('@') ? signInSpans(line) : []
-    return [...keySpans(line), ...signIns, ...addressSpans(line, signIns), ...namedSpans(line, program), ...paths(line)].filter(span => span.to > span.from)
+    return [...keySpans(line), ...signIns, ...addressSpans(line, signIns), ...(line.includes(':') ? invitationSpans(line) : []), ...namedSpans(line, program), ...paths(line)].filter(span => span.to > span.from)
   }
   const clean = (line: string): CodeLine => {
     const spans = kept(line), unseen = [...line.matchAll(UNSEEN)]
@@ -414,7 +509,8 @@ export const codeLines = (path: string, folder: string, here: ThisComputer = THI
     return { text: text.slice(0, end) + LINE_GOES_ON, hidden: marks.length > 0, cut: true }
   }
   return lines => {
-    const keys = inKey(lines.map(line => line.replace(UNSEEN, '')))
-    return lines.map((line, index) => keys[index] && line.trim() ? { text: HIDDEN_HERE, hidden: true, cut: false } : clean(line))
+    const bare = lines.map(line => line.replace(UNSEEN, '')), keys = inKey(bare), blocks = program ? [] : inBlock(bare)
+    return lines.map((line, index) => keys[index] && line.trim() ? { text: HIDDEN_HERE, hidden: true, cut: false }
+      : blocks[index] ? { text: `${/^\s*/.exec(line)![0]}${HIDDEN_HERE}`, hidden: true, cut: false } : clean(line))
   }
 }

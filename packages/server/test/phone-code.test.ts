@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { approvalId, itemId, runtimeId, sessionId, turnId, type AgentItem, type Approval, type FileChange, type PhoneSessionChanges, type PhoneWorkFileChange, type Session } from '@harnessdesk/protocol'
 import { browserDeskResult } from '../src/browser-desk.js'
 import { codeLines, thisComputer } from '../src/phone-code.js'
+import { leadContainsSecret } from '../src/lead/secrets.js'
 import { assessApproval, buildThread, checkoutChanges } from '../src/phone-thread.js'
 
 const HOME = '/Users/jane'
@@ -296,4 +297,82 @@ test('code is cleaned in time that grows with its length', () => {
     checkoutChanges([{ path: 'a.ts', diff: `@@ -0,0 +1 @@\n+${line}\n` }], cwd, () => false)
     assert.ok(performance.now() - started < 1_500, `${line.slice(0, 12)}: ${Math.round(performance.now() - started)} ms`)
   }
+})
+
+/** New lines of a file under the desk's own screen, as a request and as a chat's changes: whether they may be allowed, and what is read. */
+const screened = (path: string, text: string, removed = '') => {
+  const lines = text.split('\n'), old = removed ? removed.split('\n') : []
+  const diff = `@@ -${old.length ? 1 : 0},${old.length} +1,${lines.length} @@\n${[...old.map(line => `-${line}`), ...lines.map(line => `+${line}`)].join('\n')}\n`
+  const asked = assessApproval({ id: approvalId('ap'), sessionId: sessionId('chat'), requestedAt: 1, type: 'fileChange', changes: [{ path, kind: { type: 'update' }, diff }],
+    options: [{ id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'no', label: 'Deny', intent: 'deny' }] } as unknown as Approval, cwd, { home: HOME, seat: 'Agent', hasSecret: leadContainsSecret })!
+  return { may: asked.readable, read: checkoutChanges([{ path, diff }], cwd, leadContainsSecret).files[0]!.hunks.flatMap(hunk => hunk.lines.map(line => line.text)).join('\n') }
+}
+
+test('a program that looks a token up is read and may be allowed', () => {
+  for (const [path, text] of [
+    ['a.ts', 'const token = await getToken()'], ['a.ts', 'const token = await getToken({ refresh: true, user: user.id })'], ['a.ts', 'export const secret = process.env.API_SECRET'],
+    ['a.ts', "let token = ''"], ['a.ts', 'let token = null, tries = 0'], ['a.ts', 'user.password = form.password;'], ['a.ts', 'if (token === expected || token == null) return next()'],
+    ['a.ts', 'tokens.filter(token => token.live)'], ['a.tsx', '<Row token={token} onClose={close} />'], ['a.ts', 'open(`/callback?token=${token}`)'], ['a.ts', "open('/callback?token=' + encodeURIComponent(token))"],
+    ['a.ts', 'const token =\n  await getToken()'], ['a.ts', 'const token = cache.get(user.id)\n  ?? (await getToken())'], ['a.ts', 'const token = await getToken(\n  user.id, // whose it is\n)\nreturn token'],
+    ['a.py', 'token = get_token(user)  # per user'], ['a.swift', 'let token = try await session.token()'], ['a.go', 'token = next.Token'],
+    ['a.ts', 'call(path, { authorization: `Bearer ${data.token}`, origin: \'\' })'], ['a.ts', 'send({ cookie: req.headers.cookie, body })'], ['a.ts', 'interface Sent { authorization: string; cookie?: string }'],
+    ['a.sh', 'TOKEN=$TOKEN'], ['a.toml', 'token = ""'],
+  ] as const) assert.deepEqual(screened(path, text), { may: true, read: text }, text)
+})
+
+test('a secret written out stays hidden, wherever its statement puts it', () => {
+  const VALUE = 'k3y-Q7x9-Wm2p' // hd-secrets-ok: made up
+  for (const [path, text] of [
+    ['a.ts', `const token = '${VALUE}'`], ['a.ts', `const token =\n  '${VALUE}'`], ['a.ts', `const token = await getToken('${VALUE}')`], ['a.ts', `const token = [\n  '${VALUE}',\n]`],
+    ['a.ts', `const token = live\n  ? '${VALUE}' : other`], ['a.ts', `const token = \`\n${VALUE}\n\``], ['a.ts', `const token = first ||\n  second ||\n  '${VALUE}'`], ['a.py', `token = """\n${VALUE}\n"""`],
+    ['a.ts', `// token = ${VALUE}`], ['a.ts', `say("token = ${VALUE}")`], ['a.ts', `open('/callback?token=${VALUE}')`], ['a.ts', `const token = await getToken() // ${KEY.replace('sk-', 'sk-ant-')}`],
+    ['a.ts', 'password = correct horse battery'], ['a.ts', 'const password = 48151623'], ['a.sh', `TOKEN=${VALUE}`], ['a.sh', `TOKEN=$(echo ${VALUE})`], ['a.toml', `token = """\n${VALUE}\n"""`], ['a.sh', `TOKEN=\\\n${VALUE}`],
+    ['a.ts', `call({ authorization: 'Bearer ${VALUE}' })`], ['a.ts', `call({ cookie: 'session=${VALUE}', body })`], ['a.ts', `call({ authorization: live ? header : '${VALUE}' })`], ['a.yaml', `authorization: ${VALUE}`],
+    ['a.yaml', 'args: token=hunter'], ['a.ts', `const token =// why\n  '${VALUE}'`], ['a.yaml', `args: token=''\n  + '${VALUE}'`], ['a.py', `say("token = """\n${VALUE}\n""")`],
+  ] as const) {
+    const one = screened(path, text)
+    assert.equal(one.may, false, text)
+    assert.doesNotMatch(one.read, /Q7x9|abcdefghij|correct horse|48151623|hunter/, text)
+  }
+  // One that is taken out counts as much as one that is put in.
+  const swapped = screened('a.ts', 'const token = await getToken()', `const token = '${VALUE}'`)
+  assert.equal(swapped.may, false)
+  assert.doesNotMatch(swapped.read, /Q7x9/)
+})
+
+test('a link that lets somebody in is hidden in a file as it is in an answer', () => {
+  for (const [line, wanted] of [
+    [`const link = 'https://example.com/invite/orbit'`, `const link = 'https://example.com/invite/${MARK}'`], [`open("https://acme.dev/join/happy-tiger?from=mail")`, `open("https://acme.dev/join/${MARK}")`],
+    [`see https://acme.dev/password-reset/kitten/now.`, `see https://acme.dev/password-reset/${MARK}`], [`<a href="https://acme.dev/t/invite-happy-tiger">`, `<a href="https://acme.dev/t/${MARK}">`],
+    [`open('acme://invite/orbit')`, `open('acme://invite/${MARK}')`], [`"url": "https:\\/\\/acme.dev\\/invite\\/orbit"`, `"url": "https:\\/\\/acme.dev\\/invite\\/${MARK}"`],
+    [`go('https://acme.dev/start?invite=orbit&page=2')`, `go('https://acme.dev/start?invite=${MARK}&page=2')`],
+  ] as const) {
+    assert.deepEqual(codeLines('a.ts', cwd)([line]), [{ text: wanted, hidden: true, cut: false }], line)
+    assert.equal(screened('a.ts', line).may, false, line)
+  }
+  // A page about it, a route that is filled in later, and a program's own path are the file's words.
+  for (const line of [
+    `const link = 'https://acme.dev/login'`, `go('https://acme.dev/signup/start')`, `open(\`https://acme.dev/invite/\${code}\`)`, `get('https://acme.dev/invite/:code')`, `url: https://acme.dev/invite/{code}/accept`,
+    `app.get('/invite/orbit', show)`, `see https://acme.dev/docs/reset-password.html`, `fetch('https://api.acme.dev/v1/sessions/current')`, `go('https://acme.dev/invite?share=true&page=2')`, `https://acme.dev/reset/password`,
+    `https://acme.dev/oauth/token/`, `https://acme.dev/auth/login/callback`, `https://acme.dev/keys/42`,
+  ]) assert.deepEqual(codeLines('a.ts', cwd)([line]), [{ text: line, hidden: false, cut: false }], line)
+})
+
+test('a value on the lines under its name is hidden to the end of its block', () => {
+  const lines = ['name: shop', 'auth:', '  - token: |', '      kite-blue', '', '      orbit  ', '    user: jane-doe', '  password: >-', '    correct horse', '  secret: |', '    ${{ secrets.DEPLOY }}', '  note: |', '    ordinary words']
+  const wanted = ['name: shop', 'auth:', '  - token: |', `      ${MARK}`, '', `      ${MARK}`, '    user: jane-doe', '  password: >-', `    ${MARK}`, '  secret: |', '    ${{ secrets.DEPLOY }}', '  note: |', '    ordinary words']
+  assert.deepEqual(codeLines('deploy.yaml', cwd)(lines).map(line => line.text), wanted)
+  assert.deepEqual(screened('deploy.yaml', lines.join('\n')), { may: false, read: wanted.join('\n') })
+  // The block of a line that is taken out ends where the new one begins.
+  const swapped = screened('deploy.yaml', 'token: |\n  ${TOKEN}\nuser: jane', 'token: |\n  kite-blue')
+  assert.deepEqual(swapped, { may: false, read: ['token: |', `  ${MARK}`, 'token: |', '  ${TOKEN}', 'user: jane'].join('\n') })
+  // In a program such a sign is its own.
+  assert.equal(screened('a.ts', 'type A = { token: |\n  Held }').may, true)
+})
+
+test('statements that never end are left to the general screen in good time', () => {
+  const line = 'token=('.repeat(280), started = performance.now()
+  const diff = Array.from({ length: 200 }, (_, at) => `@@ -${at + 1} +${at + 1},2 @@\n+${line}\n+${line}\n`).join('')
+  assert.deepEqual(checkoutChanges([{ path: 'a.ts', diff }], cwd, leadContainsSecret).files[0]!.hunks, [])
+  assert.ok(performance.now() - started < 15_000, 'without a limit this takes minutes')
 })

@@ -53,6 +53,23 @@ test('a request that leaves out its command, its files or its lines is decided a
   }
 })
 
+test('lines this computer has and a card cannot show are not said to be missing', () => {
+  const HERE = 'The desk has this change but can’t show it here. Review it on the desk.', SENT = 'The agent did not send every change to show here. Review it on the desk.'
+  for (const [name, one, words] of [
+    ['lines without a place in the file', write(edit('src/a.ts', { diff: '-a\n+b\n' })), HERE],
+    ['the same, asked as a permission', asked(edit('src/a.ts', { diff: '-a\n+b\n' })), HERE],
+    ['a file that is no text', write(edit('a.png', { diff: 'Binary files a/a.png and b/a.png differ' })), HERE],
+    ['no lines at all', asked(edit('src/a.ts', { diff: '' })), SENT],
+    ['one of each', asked(edit('src/a.ts', { diff: '-a\n+b\n' }), edit('src/b.ts', { diff: '' })), SENT],
+  ] as const) {
+    atDesk(one, name)
+    assert.equal(said(one).at(-1), words, name)
+  }
+  const bare = card({ type: 'permission', summary: 'Edit a file', cwd: CWD, unsaid: true, options: [allow, deny] })
+  atDesk(bare, 'an edit of no file')
+  assert.deepEqual(said(bare), ['Edit a file', 'The agent did not say which files. Review it on the desk.'])
+})
+
 test('a change that says all it does without lines may be allowed as before', () => {
   onCard(write(edit('src/empty.ts', { kind: { type: 'add' }, diff: '' })), 'a new empty file')
   onCard(asked(edit(`${CWD}/src/old.ts`, { kind: { type: 'delete' }, diff: '' })), 'a deletion')

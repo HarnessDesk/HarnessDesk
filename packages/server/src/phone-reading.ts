@@ -224,6 +224,29 @@ export const plainLink = (link: string, holds: (text: string) => boolean): boole
   return plainParts(parts, /^(?:www\.)?(?:github|gitlab)\.com$/i.test(host), manual) && (known || ((values === '' || plainQuery(values)) && (at === '' || LINE_MARK.test(at) || (/[=&]/.test(at) ? plainQuery(at) : manual && !at.includes('/') ? plainPart(at) && !isBareNumber(at) : plainParts(at, false, manual)))))
 }
 
+/** A place filled in later (`:code`, `${code}`, `{code}`, `*`), a yes, a no or nothing, and what is too short for a key. */
+const FILLED_IN = /^(?:[:*$%{[<….].*|true|false|null|.{1,3})?$/is
+/** What a program or a site has after such a word that lets nobody in: `/login/callback`, `/token/refresh`. */
+const STEPS = new Set('callback success complete done expired failed refresh introspect link links password email'.split(' '))
+/**
+ * What in a link of a file lets somebody in: what stands after `/invite/`, to the link's end, or is the value of such a
+ * name in its query. Only that is taken from code, where an answer keeps no more than the host: a line of a file is
+ * read to be decided on, and most of its links are its own addresses.
+ */
+export const invitationsIn = (link: string): { readonly from: number; readonly to: number }[] => {
+  const [, scheme = '', places = '', query = ''] = /^([a-z][a-z0-9+.-]*:(?:\\*\/){2})([^?#]*)(.*)$/is.exec(link) ?? []
+  if (!places || /^file:/i.test(scheme) || /^(?:www\.)?(?:github|gitlab)\.com\b/i.test(places) || plainLink(link, () => false)) return []
+  const letsIn = (value: string): boolean => !FILLED_IN.test(value) && !namesThing(value) && !opensDoor(value) && !STEPS.has(value.toLowerCase())
+  let before = ''
+  for (const { 0: part, index } of places.matchAll(/[^\\/]+/g)) {
+    if (index > 0 && ((opensDoor(before) && letsIn(part)) || (/^(?:invite|join)[-_]./i.test(part) && holdsDoor(part) && !/[{$]/.test(part)))) return [{ from: scheme.length + index, to: link.length }]
+    // A program's own link begins with what it is for: `app://invite/…`.
+    before = index > 0 || (!/^https?:/i.test(scheme) && !part.includes('.')) ? part : ''
+  }
+  return [...query.matchAll(/([?&][\w.-]+=)([^&#]*)/g)].filter(({ 1: name, 2: value }) => opensDoor(name!.slice(1, -1)) && letsIn(value!))
+    .map(({ 1: name, 2: value, index }) => ({ from: link.length - query.length + index + name!.length, to: link.length - query.length + index + name!.length + value!.length }))
+}
+
 /** The line, or lines, a place names in its file: `:12`, `:12:4`, `:12-20`, `#L12-L20`. */
 const PLACE_LINE = /(?::\d{1,7}(?::\d{1,5})?(?:-\d{1,7}(?::\d{1,5})?)?|#L\d{1,7}(?:C\d{1,5})?(?:-L?\d{1,7}(?:C\d{1,5})?)?)$/
 const DRIVE = /^[A-Za-z]:[\\/]/
