@@ -194,15 +194,19 @@ export const stdinInputOf = (composed: string): string => {
   return rest.replace(/^[ \t]/, '')
 }
 
+/** A command an item announced when it began: its line and its folder. */
+export interface StartedCommand { readonly command: string; readonly cwd: string }
+
 export const mapCommandApproval = (
   requestId: string,
   params: CodexProtocol.v2.CommandExecutionRequestApprovalParams,
   /**
-   * The command the approval's item started, for a stdin approval. Codex does
-   * not repeat it — the request names the item, and the item was announced
-   * when the command began — so the caller looks it up.
+   * The command the approval's item started, and where. A stdin approval does
+   * not repeat it, and any other may leave its folder out — the request names
+   * the item, and the item was announced when the command began — so the
+   * caller looks it up.
    */
-  runningCommand?: string,
+  started?: StartedCommand,
 ): { approval: Approval; raw: Map<string, unknown> } => {
   const { options, raw } = buildOptions(
     withPlainNo(params.availableDecisions ?? DEFAULT_COMMAND_DECISIONS),
@@ -227,7 +231,7 @@ export const mapCommandApproval = (
         ...(extraGrants.length ? { extraGrants } : {}),
         type: 'command',
         kind: 'stdin',
-        command: runningCommand ?? '(a running command)',
+        command: started?.command ?? '(a running command)',
         cwd: params.cwd ?? '',
         input,
         actions: [],
@@ -236,16 +240,18 @@ export const mapCommandApproval = (
       raw,
     }
   }
+  // A step inside a command (`approvalId`) may have moved since, so its item's folder says nothing of it.
+  const cwd = params.cwd ?? (params.approvalId == null ? started?.cwd : undefined)
   return {
     approval: {
       ...base(params, requestId),
       ...(extraGrants.length ? { extraGrants } : {}),
       type: 'command',
       // On Windows, as a person would type it: each backslash once (#2699).
-      command: params.command?.trim() ? typedCommand(params.command, params.cwd) : '(unknown command)',
+      command: params.command?.trim() ? typedCommand(params.command, cwd) : '(unknown command)',
       ...(params.command?.trim() ? {} : { unsaid: true as const }),
-      cwd: params.cwd ?? '',
-      actions: mapCommandActions(params.commandActions ?? [], params.cwd),
+      cwd: cwd ?? '',
+      actions: mapCommandActions(params.commandActions ?? [], cwd),
       options,
     },
     raw,
