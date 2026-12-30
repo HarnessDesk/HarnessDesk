@@ -3882,9 +3882,10 @@ export interface HostMethods {
   }
   /**
    * Checks a branch out (creating it when `create`); refuses on a dirty tree.
-   * Also refuses, with the code `commitsLeft` and `{ count, at }`, when the
-   * checkout is on no branch and has commits no branch, tag or remote has:
-   * `leave` is that `at`, the person's yes to leaving them.
+   * Also refuses, with the code `commitsLeft` and `{ count, at, leave }`, when
+   * the checkout is on no branch and has commits no branch, tag or remote has.
+   * `at` is the newest. Sent back, `leave` is the person's yes to leaving
+   * exactly those: with others there, it is refused again.
    */
   'git/checkout': {
     params: { readonly root: string; readonly branch: string; readonly create?: boolean; readonly leave?: string }

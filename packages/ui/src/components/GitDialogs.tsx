@@ -782,10 +782,10 @@ export const KeepCommitsDialog = ({
         await store.transport.request('git/createBranch', { root, name: branch, at: left.at })
         setKept(`${branch} ${left.at}`)
       }
-      store.notice('info', await go(keep ? undefined : left.at))
+      store.notice('info', await go(keep ? undefined : left.leave))
       onDone(true)
     } catch (raised) {
-      // An agent may have committed there since: those are counted too.
+      // An agent may have committed there since, or a branch that had some is gone: those are counted too.
       const more = commitsLeft(raised)
       if (more) setLeft(more)
       else setError(reason(raised))

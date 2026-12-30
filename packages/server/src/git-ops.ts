@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
@@ -457,28 +458,31 @@ const tipFor = async (root: string, branch: string): Promise<string | null> => {
 /**
  * The commits a switch to `to` leaves on nothing: HEAD is on no branch, and no
  * branch, tag or remote has them, nor has `to`. Null when there are none.
+ * `leave` stands for exactly these: a branch or tag that goes makes them more
+ * while HEAD is where it was.
  */
-export const commitsLeft = async (root: string, to: string): Promise<{ readonly count: number; readonly at: string } | null> => {
+interface CommitsLeft { readonly count: number; readonly at: string; readonly leave: string }
+export const commitsLeft = async (root: string, to: string): Promise<CommitsLeft | null> => {
   if (await git(root, ['symbolic-ref', '-q', 'HEAD']).then(() => true, () => false)) return null
   const at = (await git(root, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim()
-  const count = Number((await git(root, ['rev-list', '--count', at, '--not', '--branches', '--tags', '--remotes', to, '--'])).trim())
-  return count > 0 ? { count, at } : null
+  const left = (await git(root, ['rev-list', at, '--not', '--branches', '--tags', '--remotes', to, '--'])).trim()
+  return left ? { count: left.split('\n').length, at, leave: createHash('sha256').update(left).digest('hex').slice(0, 32) } : null
 }
 
-/** Said before such a switch. The person's yes to leaving them names `at`, so a commit made since is asked about again. */
+/** Said before such a switch. The person's yes to leaving them is `leave`, so any other commit is asked about again. */
 export class CommitsLeftError extends Error {
   readonly wireCode = 'commitsLeft'
-  constructor(readonly wireData: { readonly count: number; readonly at: string }) {
+  constructor(readonly wireData: CommitsLeft) {
     const one = wireData.count === 1
     super(`${one ? '1 commit' : `${wireData.count} commits`} here ${one ? 'is' : 'are'} on no branch. Name a branch to keep ${one ? 'it' : 'them'} before switching.`)
     this.name = 'CommitsLeftError'
   }
 }
 
-/** Before HEAD goes to `to`. `leave` is the `at` of the refusal the person said yes to. */
+/** Before HEAD goes to `to`. `leave` is that of the refusal the person said yes to. */
 export const assertNoCommitLeft = async (root: string, to: string, leave?: string): Promise<void> => {
   const left = await commitsLeft(root, to)
-  if (left && left.at !== leave) throw new CommitsLeftError(left)
+  if (left && left.leave !== leave) throw new CommitsLeftError(left)
 }
 
 /**
