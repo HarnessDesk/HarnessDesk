@@ -78,7 +78,7 @@ This beta keeps more of your work and says more plainly what is going on, on the
 
 - **A chat without a name gets a short one** instead of its whole first sentence. The agent is asked once, with the first message and the start of its answer. **Name chats automatically** in Settings › General turns it off. A name you gave is never replaced.
 - **A refused change of agent names the setting in the way,** and which one to choose.
-- **Search finds an old conversation by its name,** on every page of the list and of every agent.
+- **Search finds an old conversation by its name,** on every page of the list and of every agent, also one of a Team that is gone. It finds HarnessDesk's own conversations only: a chat you had in Codex or Claude Code itself comes in through Settings › Conversations › Imported.
 - **Remove project works again after a chat changed agents.**
 - **A test run no longer buries the answer under its refused pushes.** Hundreds of **Not pushed** lines fold to one.
 
