@@ -111,16 +111,34 @@ for (const pinned of [true, false]) test(`the transcript keeps its place as the 
 test('long answer labels fit on one line at 14px when the card has room', async ({ page }) => {
   await page.goto('/preview.html?frame-wall=conversation&frame-approval-dock=edit')
   const card = page.locator('[data-slot="conversation-dock"] [data-slot="approval-card"]')
-  for (const name of ['Decline with a reason…', 'Yes, allow all edits during this session', 'Allow once']) {
-    const button = card.getByRole('button', { name, exact: true })
-    await expect(button).toBeVisible()
-    expect(await button.evaluate(element => {
+  const names = ['Decline with a reason…', 'Yes, allow all edits during this session', 'Allow once']
+  for (const name of names) await expect(card.getByRole('button', { name, exact: true })).toBeVisible()
+  /** What the row of answers lacks to hold every label on one line. */
+  const lacking = await card.getByRole('button', { name: 'Allow once', exact: true }).evaluate(element => {
+    const row = element.parentElement!
+    const answers = [...row.querySelectorAll<HTMLElement>('button')]
+    const before = answers.map(answer => answer.style.cssText)
+    for (const answer of answers) answer.style.cssText = 'white-space: nowrap !important; flex: none !important; width: max-content !important; max-width: none !important; transition: none !important'
+    const need = answers.reduce((sum, answer) => sum + answer.getBoundingClientRect().width, 0) + (answers.length - 1) * parseFloat(getComputedStyle(row).columnGap)
+    answers.forEach((answer, index) => { answer.style.cssText = before[index]! })
+    return need - row.clientWidth
+  })
+  // A Linux machine draws the four labels a few per cent wider than a Mac, and the card is no wider there: one of them
+  // may take a second line, for that much and no more.
+  expect(lacking).toBeLessThanOrEqual(24)
+  const lines: number[] = []
+  for (const name of names) {
+    const read = await card.getByRole('button', { name, exact: true }).evaluate(element => {
       const range = document.createRange()
       const words = [...element.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())!
       range.selectNodeContents(words)
       return { lines: range.getClientRects().length, font: getComputedStyle(element).fontSize }
-    }), name).toEqual({ lines: 1, font: '14px' })
+    })
+    expect(read.font, name).toBe('14px')
+    lines.push(read.lines)
   }
+  if (lacking <= 0) expect(lines).toEqual([1, 1, 1])
+  else expect(lines.reduce((sum, count) => sum + count, 0), `${lacking}px too little`).toBeLessThanOrEqual(4)
 })
 
 test('Side by side puts the one pending request in its tile and hands words to the shared composer', async ({ page }) => {

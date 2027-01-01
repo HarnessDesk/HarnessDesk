@@ -67,18 +67,25 @@ for (const theme of ['light', 'dark'] as const) {
           const box = node.getBoundingClientRect()
           const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
           let contained = true
+          // What the row could not hold. Words a Linux machine draws a few per cent wider than a Mac's may lack that
+          // much, with an ellipsis, and only once the words have all the room there is beside the status.
+          const lacking = node.scrollWidth - node.clientWidth
+          const status = node.closest('[role="group"]')!.querySelector('[data-slot="list-row-trail"]')!.getBoundingClientRect()
+          const free = status.left - box.right
           while (walker.nextNode()) {
             if (!walker.currentNode.textContent?.trim()) continue
             const range = document.createRange()
             range.selectNodeContents(walker.currentNode)
             for (const rect of range.getClientRects()) {
-              contained &&= rect.left >= box.left - 1 && rect.right <= box.right + 1 && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
+              contained &&= rect.left >= box.left - 1 && rect.right <= box.right + lacking + 1 && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
             }
           }
           const style = getComputedStyle(node)
-          return { contained, whitespace: style.whiteSpace, ellipsis: style.textOverflow }
+          return { contained, lacking, free, whitespace: style.whiteSpace, ellipsis: style.textOverflow }
         })
         expect(geometry.contained).toBe(true)
+        expect(geometry.lacking, `${nickname} at ${width}px`).toBeLessThanOrEqual(12)
+        if (geometry.lacking > 1) expect(geometry.free, `${nickname} has no room left at ${width}px`).toBeLessThanOrEqual(9)
         expect(geometry.whitespace).toBe('nowrap')
         expect(geometry.ellipsis).toBe('ellipsis')
         // Compact model metadata and the name share the row's centred face.
