@@ -63,7 +63,7 @@ test('browser CI uses the planner’s shard count and leaves time for setup and 
   assert.match(browser, /^    name: "Browser tests: \$\{\{ matrix\.shard\.name \}\}"$/m)
   // The matrix is the plan's own nonempty list, so the deal and the matrix cannot disagree.
   assert.match(browser, /^        shard: \$\{\{ fromJSON\(needs.changes.outputs.shards\) \}\}$/m)
-  assert.match(browser, /^    timeout-minutes: 40$/m)
+  assert.match(browser, /^    timeout-minutes: 55$/m)
   // Dealt by measured time, not by Playwright's count of tests (script/ci-browser-shards.mjs):
   // every shard of a run reads the same matrix, selection and count, and an empty deal must never run the whole suite.
   assert.match(browser, /^      UI_SYSTEM_MATRIX: \$\{\{ needs.changes.outputs.matrix \}\}$/m)

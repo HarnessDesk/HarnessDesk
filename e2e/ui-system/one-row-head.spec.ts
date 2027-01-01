@@ -147,17 +147,15 @@ test('the bar takes the name over exactly where it is narrow', async ({ page }) 
   await expect(bar.getByRole('heading', { level: 1 })).toHaveText('General')
 })
 
-for (const width of [1440, 480]) test(`every Settings page starts at one distance from its name at ${width}`, async ({ page }) => {
-  const starts: Record<string, number> = {}, due: Record<string, number> = {}
-  for (const section of ['profile', 'general', 'appearance', 'notifications', 'shortcuts', 'workspaces', 'history', 'storage', 'archive', 'runtimes', 'models', 'hooks', 'extensions', 'permissions', 'browser', 'phone', 'lead']) {
-    await openFrame(page, `frame-wall=settings&frame-section=${section}`, 'light', width)
-    await expect(pageName(page)).toHaveCount(1)
-    await settleFrameBar(barOf(page))
-    const head = await readOneRowHead(page.locator('[data-page-destination="settings"]:visible [data-slot="page"]').first())
-    starts[section] = Math.round(head.first!.top - (head.row ?? head.bar).bottom)
-    due[section] = head.own && head.first!.section ? 2 * START : START
-  }
-  expect(starts, 'a section 32 under a head on the page, everything else 16').toEqual(due)
+const SETTINGS_PAGES = ['profile', 'general', 'appearance', 'notifications', 'shortcuts', 'workspaces', 'history', 'storage', 'archive', 'runtimes', 'models', 'hooks', 'extensions', 'permissions', 'browser', 'phone', 'lead']
+// A test for each: on a busy runner one that opened them all ran out of its time.
+for (const width of [1440, 480]) for (const section of SETTINGS_PAGES) test(`every Settings page starts at one distance from its name at ${width}: ${section}`, async ({ page }) => {
+  await openFrame(page, `frame-wall=settings&frame-section=${section}`, 'light', width)
+  await expect(pageName(page)).toHaveCount(1)
+  await settleFrameBar(barOf(page))
+  const head = await readOneRowHead(page.locator('[data-page-destination="settings"]:visible [data-slot="page"]').first())
+  expect(Math.round(head.first!.top - (head.row ?? head.bar).bottom), 'a section 32 under a head on the page, everything else 16')
+    .toBe(head.own && head.first!.section ? 2 * START : START)
 })
 
 test('the keyboard goes along with an act that moves between a centred page and the bar', async ({ page }) => {

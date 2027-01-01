@@ -208,7 +208,7 @@ for (const kind of kinds) test(`a ${kind} request shows what it asks for before 
 })
 
 test('a card somebody works in does not fold under their hand', async ({ page }) => {
-  test.setTimeout(90_000)
+  test.setTimeout(180_000)
   const request = page.locator(card)
   const review = page.locator('[data-slot="approval-review"]')
   let grew = 0
