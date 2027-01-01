@@ -80,13 +80,13 @@ for (const theme of ['light', 'dark'] as const) for (const width of [2200, 1440,
     await measureDestination(page, `frame-wall=settings&frame-detail=${child}`, 'settings', theme, width, { more: 'absent' })
     const bar = page.locator('[data-slot="top-bar"]:visible')
     await expect(bar.locator('[data-topbar="place"] button')).toHaveCount(0)
-    const heading = child === 'runtime' || child === 'account' ? 'Alpha' : child === 'project' ? 'Workspaces' : 'Skills'
+    const heading = child === 'runtime' || child === 'account' ? 'Alpha' : child === 'project' ? 'HarnessDesk' : 'Skills'
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
   })
   test(`E2 Add runtime ${width} ${theme}`, async ({ page }) => {
     await measureDestination(page, 'frame-wall=settings&frame-section=runtimes&frame-focus=add', 'settings', theme, width, { more: 'absent' })
     const settings = page.locator('[data-page-destination="settings"]:visible')
-    await expect(settings.getByText('Runtimes keep their own accounts, configuration and history. Each role uses its first ready runtime in seat order, so adding one can change future Team seats.', { exact: true })).toBeVisible()
+    await expect(settings.getByText('Adding one can change which runtime a Team’s roles start on.', { exact: true })).toBeVisible()
   })
 }
 

@@ -996,6 +996,8 @@ const previewRepositoryStatus = (root: string): GitStatus | null => {
 class PreviewStore {
   /** No page was closed in a fixture, so a blank pane offers an address, not a reopen. */
   readonly hasClosedBrowserTabs = false
+  /** A waiting message half changed here is there again after another page, as in the app. */
+  readonly queueEdits: AppStore['queueEdits'] = new Map()
   hasClosedBrowserTabsFor(_profile: string | null): boolean { return false }
 
   /** Preview fixtures share the renderer's explicit synthetic clock. */
@@ -1352,6 +1354,7 @@ class PreviewStore {
 
   /** The rig keeps all of its Team records in memory, including empty history. */
   async loadGoals(): Promise<void> {}
+  async loadTeamRuns(): Promise<void> {}
   async previewGoalWrap(goal: string, choices: WrapChoices): Promise<WrapPreview> {
     const { id: _id, wrappedAt: _at, ...receipt } = PREVIEW_WRAPPED
     return { stamp: 'preview', branchesGo: 2, receipt: { ...receipt, goal, summary: choices.summary, members: PREVIEW_KEPT_MEMBERS, kept: PREVIEW_KEPT } }
@@ -1416,6 +1419,10 @@ class PreviewStore {
     return { outcome: frameId === current ? 'tapped' as const : 'stale' as const, frame: this.simulatorFrame(udid) }
   }
 
+  /** Nothing is archived here, so ⌘Z is left to the page. */
+  takeBackLast(): boolean { return false }
+  /** Nor is there anything of a project in Settings › Archive for the sidebar to count. */
+  async countArchivedIn(): Promise<number> { return 0 }
   async loadFeatures(): Promise<void> {}
   async setFeature(feature: 'lead' | 'mobile', enabled: boolean): Promise<void> {
     const features = this.#snapshot.features ?? { lead: false, mobile: false }
@@ -1944,9 +1951,9 @@ class PreviewStore {
   openFrontDoor = (context: StartContext, goal?: { readonly id: string; readonly revision: number }): void =>
     this.patch({ frontDoor: { context, goal: goal ?? null, preview: null } })
   closeFrontDoor = (): void => this.patch({ frontDoor: null })
-  confirmFrontDoorIndependent = (role: string): void => {
+  confirmFrontDoorIndependent = (id: string): void => {
     const front = this.#snapshot.frontDoor
-    if (front && !front.independent?.includes(role)) this.patch({ frontDoor: { ...front, independent: [...(front.independent ?? []), role] } })
+    if (front && !front.independent?.includes(id)) this.patch({ frontDoor: { ...front, independent: [...(front.independent ?? []), id] } })
   }
   previewFrontDoor = async (input: FrontDoorPreviewInput, options: { readonly publish?: boolean } = {}): Promise<FrontDoorPreview> => {
     const preview = frontDoorPreviewFor(input)

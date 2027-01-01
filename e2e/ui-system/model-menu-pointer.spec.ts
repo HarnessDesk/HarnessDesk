@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openBox } from './composer-box'
 
 /*
   A model is taken by clicking it — in the "More models" flyout and in the
@@ -17,6 +18,7 @@ async function openMenu(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/preview.html?composer')
   await control(page).scrollIntoViewIfNeeded()
+  await openBox(page.locator('[data-preview="composer"]'))
   await control(page).click()
   await expect(page.getByRole('menuitem', { name: /^More models/ })).toBeVisible()
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 
 import { approvalId, runtimeId, sessionKey, sessionId, turnId, type AgentItem, type FileChange, type SessionId, type SessionQueue, type Turn } from '@harnessdesk/protocol'
 
-import { AgentIcon, AlertIcon, BranchIcon, CaretIcon, CheckIcon, CrossIcon, FilterIcon, FolderGoneIcon, FolderIcon, MoreIcon, NotSoIcon, PinIcon, PlusIcon, PluginIcon, SearchIcon, SettingsIcon, TeamIcon, TerminalIcon, TodoDoneIcon, TodoPendingIcon, UnknownIcon, UsageIcon, UserIcon } from '../../components/Icons'
+import { AgentIcon, AlertIcon, BranchIcon, CaretIcon, CheckIcon, CrossIcon, FilterIcon, FolderGoneIcon, FolderIcon, MoreIcon, NotSoIcon, PinIcon, PlusIcon, PluginIcon, SearchIcon, SettingsIcon, TeamIcon, TerminalIcon, TodoDoneIcon, TodoPendingIcon, UnknownIcon, UsageIcon, UserIcon, SendIcon } from '../../components/Icons'
 import { libraryNoticeResults } from '../../preview/notice-fixture'
 import { MessageQueue } from '../../components/MessageQueue'
 import { RuntimeMark } from '../../components/RuntimeBrandIcons'
@@ -80,7 +80,12 @@ import {
   ChoiceList,
   ComposerChip,
   ComposerDropHint,
+  ComposerFacts,
+  ComposerGap,
+  ComposerSend,
   ComposerShell,
+  ComposerText,
+  ComposerTools,
   CodeBlock,
   CodeText,
   CopyButton,
@@ -225,8 +230,8 @@ const MESSAGE_CATALOG_STATES = ['default'] as const
 const MESSAGE_CATALOG_RHYTHM = ['transcript'] as const
 /** `PaneColumn`'s own shapes: the reading column both the transcript's scroll
  *  box and the room's stream share, the bars strip above the transcript's
- *  composer, the sidebar's rail, and the jobs strip nested in the bars. */
-const PANECOLUMN_CATALOG_INSET = ['reading', 'bars', 'rail', 'jobs'] as const
+ *  composer, and the sidebar's rail. */
+const PANECOLUMN_CATALOG_INSET = ['reading', 'bars', 'rail'] as const
 /** `PaneColumn` has no variant, size or state of its own — `inset` carries
  *  the whole contract — so these three match the manifest's own `['default']`. */
 const PANECOLUMN_CATALOG_VARIANTS = ['default'] as const
@@ -991,7 +996,7 @@ const LegacyNoticeHosts = () => {
           <DecisionNotice
             message="Alpha reached its usage limit."
             detail="No reset time known"
-            choices={[{ id: 'switch', label: 'Continue in Beta', primary: true }, { id: 'wait', label: 'Wait until reset', disabled: true, title: 'No reset time known' }, { id: 'stop', label: 'Stop' }]}
+            choices={[{ id: 'switch', label: 'Switch now', disabled: true, title: 'No other account or agent has room' }, { id: 'stop', label: 'Stop' }]}
             always={{ label: 'Always do this for Alpha' }}
             onChoose={() => {}}
           />
@@ -1007,12 +1012,6 @@ const LegacyNoticeHosts = () => {
       </Case>
       <Case label="composer tail: plain queue status without a tinted strip">
         <ComposerTail variant="plain"><Text role="meta">2 agents working · Sends after their turns</Text></ComposerTail>
-      </Case>
-      <Case label="composer tail: on one card, for a composer that floats over tiles">
-        <ComposerTail variant="floating">
-          <Text role="meta">Waits for their turns</Text>
-          <TurnWorkLive settled>Alpha: delivered · Beta: queued</TurnWorkLive>
-        </ComposerTail>
       </Case>
       <Case label="composer: an Agent asks, and the strip sharing the stack">
         <div style={{ width: 'min(var(--hd-column), 100%)' }}>
@@ -1282,7 +1281,7 @@ const QUEUE_BOARD_TIMED: SessionQueue = {
 } as unknown as SessionQueue
 type QueueBoardStore = Pick<AppStore,
   'subscribe' | 'getSnapshot' | 'moveQueued' | 'updateQueued' | 'unqueue' | 'clearQueue' |
-  'flushQueue' | 'sendQueuedNow' | 'addRecoverableDraft'
+  'flushQueue' | 'sendQueuedNow' | 'addRecoverableDraft' | 'queueEdits'
 >
 
 /** An isolated MessageQueue store for one explorer board mount. */
@@ -1307,6 +1306,7 @@ export const createQueueBoardStore = (initial: SessionQueue = QUEUE_BOARD_QUEUE)
       return () => listeners.delete(listener)
     },
     getSnapshot: () => snapshot,
+    queueEdits: new Map(),
     moveQueued: async (id, to, key) => {
       const queue = matchingQueue(key)
       if (!queue) return
@@ -1447,6 +1447,10 @@ const QueueBoard = () => (
       <ComposerShell className="relative min-h-20">
         <ComposerChip tone="brand" removeLabel="Remove report.pdf" onRemove={() => {}}>report.pdf</ComposerChip>
         <ComposerDropHint>Drop images to attach</ComposerDropHint>
+      </ComposerShell>
+      <ComposerShell resting facts={<ComposerFacts title="Mode, permissions and model"><Text role="muted" ink="muted">Plan</Text><Text role="muted" ink="muted">When it asks</Text></ComposerFacts>}>
+        <ComposerText aria-label="A message box at rest" placeholder="Type a reply" />
+        <ComposerTools><ComposerGap /><ComposerSend aria-label="Send from the resting box" disabled><SendIcon size={15} /></ComposerSend></ComposerTools>
       </ComposerShell>
     </div>
     </Specimen>
@@ -2142,8 +2146,7 @@ const MessageBoard = () => (
       `scrollbar-gutter` reservation already supplies the rest for either. <code>bars</code>
       differs for a stated reason: the strip above the transcript's composer is not
       itself a scroll box, so it adds that gutter back explicitly. <code>rail</code> is
-      the sidebar's own row indent, and <code>jobs</code> a smaller strip nested inside
-      <code>bars</code>. The small number in the corner of each is read off the
+      the sidebar's own row indent. The small number in the corner of each is read off the
       rendered box's own computed style, not written here.
     </p>
   </div>

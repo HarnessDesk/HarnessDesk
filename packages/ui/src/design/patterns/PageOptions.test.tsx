@@ -11,8 +11,8 @@ test('a page head names the page once beside its own choices and verb', async ()
     await act(async () => root.render(<PageOptions title="Library" action={{ label: 'New skill', run: () => {} }} />))
     const heading = host.querySelector('h1')
     expect(heading?.textContent).toBe('Library')
-    expect(heading?.getAttribute('data-role')).toBe('page')
-    expect(heading?.parentElement?.querySelector('button')?.textContent).toBe('New skill')
+    expect(heading?.getAttribute('data-role')).toBe('section')
+    expect(host.querySelector('[data-page-head] button')?.textContent).toBe('New skill')
     expect(host.querySelectorAll('h1')).toHaveLength(1)
   } finally { await act(async () => root.unmount()); host.remove() }
 })
@@ -49,7 +49,7 @@ test('the page act ends the row and a disabled act keeps its reason', async () =
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
-test('a page head is one bar tall, the sidebar brand row\'s counterpart', () => {
+test('where no bar is drawn a page head is as tall as one', () => {
   expect(css).toMatch(/\.head\s*\{[^}]*min-height:\s*var\(--hd-bar-h\)/)
 })
 
@@ -65,14 +65,16 @@ test('the page act is filled, and one that is not what the page is for says so',
   } finally { void act(() => root.unmount()); host.remove() }
 })
 
-test('the page act is the page height beside a title and the tool row height in a row of tabs', () => {
+test('an act is as tall as what it stands beside: 28 in the bar and in a row of tools, 32 beside a field', () => {
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
   const button = () => host.querySelector<HTMLButtonElement>('[data-slot="page-options"] button')!
   try {
     void act(() => root.render(<PageOptions title="Teams" action={{ label: 'New Team', run: () => {} }} />))
-    expect(button().className).toContain('h-(--hd-btn-h) ')
+    expect(button().className).toContain('h-(--hd-btn-h-sm)')
     void act(() => root.render(<PageOptions action={{ label: 'Stop run…', quiet: true, run: () => {} }} />))
     expect(button().className).toContain('h-(--hd-btn-h-sm)')
+    void act(() => root.render(<PageOptions search={{ label: 'Search', value: '', change: () => {} }} action={{ label: 'Refresh', run: () => {} }} />))
+    expect(button().className).toContain('h-(--hd-btn-h) ')
   } finally { void act(() => root.unmount()); host.remove() }
 })

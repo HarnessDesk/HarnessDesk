@@ -175,14 +175,18 @@ const Lead = ({ message, size = 'md', line }: { message: NoticeMessage; size?: '
  * (`onMute`), the way to stop it for good, the same escalation a banner has:
  * the × opens Dismiss / Stop showing this rather than closing outright.
  */
-const Dismiss = ({ onDismiss, onMute }: { onDismiss: () => void; onMute?: (() => void) | undefined }) => {
+const Dismiss = ({ onDismiss, onMute, column = false }: {
+  onDismiss: () => void; onMute?: (() => void) | undefined
+  /** Keeps its place in the column of the box's coin and of what ends the other lines over the box. */
+  column?: boolean
+}) => {
   const [menuAt, setMenuAt] = useState<MenuPoint | null>(null)
   return (
     <>
       <Button
         variant="muted"
         size="icon-xs"
-        edge="end"
+        {...(column ? {} : { edge: 'end' as const })}
         type="button"
         className={styles.dismiss}
         aria-label="Dismiss"
@@ -378,7 +382,7 @@ const ComposerNoticeRow = ({ message, secondaryAction, onDismiss, onMute }: { me
           {secondaryAction && <ActionButton action={secondaryAction} variant="outline" />}
         </div> : null}
       </div>
-      {onDismiss ? <Dismiss onDismiss={onDismiss} onMute={onMute} /> : null}
+      {onDismiss ? <Dismiss column onDismiss={onDismiss} onMute={onMute} /> : null}
     </div>
   )
 }
@@ -591,12 +595,10 @@ export const ComposerNoticeStack = ({ children }: { children: ReactNode }) => (
  * page's own ground. It styles its direct children, so any line can ride in
  * it, and two or more join: no gap, only the outer corners round.
  *
- * `plain` draws no strip, for lines that read on from a transcript. `floating`
- * puts them on one card as wide as their words, for a composer over tiles.
+ * `plain` draws no strip, for lines that read on from a transcript.
  */
-export const ComposerTail = ({ children, variant = 'default' }: { children: ReactNode; variant?: 'default' | 'plain' | 'floating' }) => variant === 'floating'
-  ? <Card variant="raised" spacing="compact" className={styles.tail} data-slot="composer-tail" data-tail={variant}>{children}</Card>
-  : <div className={styles.tail} data-slot="composer-tail" data-variant={variant}>
+export const ComposerTail = ({ children, variant = 'default' }: { children: ReactNode; variant?: 'default' | 'plain' }) =>
+  <div className={styles.tail} data-slot="composer-tail" data-variant={variant}>
     {children}
   </div>
 
@@ -874,7 +876,7 @@ export const ACTION_TOAST_MS = 10_000
  */
 export const showToast = (
   message: Omit<NoticeMessage, 'id'> & { id?: string },
-  how: { readonly persist?: boolean; readonly stay?: boolean; readonly expiresAt?: number } = {},
+  how: { readonly persist?: boolean; readonly stay?: boolean; readonly expiresAt?: number; readonly growing?: { readonly onGone: () => void }; readonly onGone?: () => void } = {},
 ): void => {
   const key = message.id ?? `toast-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const place = message.place
@@ -882,6 +884,9 @@ export const showToast = (
     onClick={() => { place.onSelect(); toast.dismiss(key) }}>{place.label}</Button></> : message.body
   const options = {
     ...(message.id || place ? { id: key } : {}),
+    // `toast.css` keeps the buttons of one that grows where they are; `onDismiss` hears a swipe, a × and a dismissal.
+    ...(how.growing ? { className: 'hd-toast-grows', onDismiss: how.growing.onGone } : {}),
+    ...(how.onGone ? { onDismiss: how.onGone } : {}),
     ...(how.expiresAt === undefined ? {} : { duration: Math.max(0, how.expiresAt - Date.now()) }),
     // A failure stays long enough to be read and can be closed at once; it is
     // kept in the inbox, so leaving is not losing it.

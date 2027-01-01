@@ -21,6 +21,29 @@ for (const theme of ['light', 'dark']) test(`a moved attempt offers another revi
   await expect(dialog).toHaveCount(0)
 })
 
+for (const theme of ['light', 'dark'] as const) test(`a race that waits for a pick says so in one line over the shared box in ${theme}`, async ({ page }) => {
+  await page.goto('/preview.html?comparison-verdict=person-choice')
+  await page.getByRole('combobox', { name: 'theme', exact: true }).selectOption(theme)
+  const frame = page.locator('[data-frame-id="comparison-person-choice"]')
+  const waiting = frame.locator('[data-shared-composer] [data-comparison-waiting]')
+  await expect(waiting).toHaveCount(1)
+  await expect(waiting).toHaveRole('status')
+  await expect(waiting).toContainText('Your pick is next')
+  const strip = (await waiting.boundingBox())!, box = (await frame.locator('[data-shared-composer] [data-slot="composer"]').boundingBox())!
+  expect(strip.height, 'one low line').toBe(36)
+  expect([strip.x, strip.width], "the box's own width").toEqual([box.x, box.width])
+  expect(strip.y + strip.height).toBeLessThanOrEqual(box.y)
+  // Nothing goes on until it is answered, so it offers its answer and no way to put it away.
+  await expect(waiting.getByRole('button')).toHaveText(['Pick an attempt…'])
+  // Where one chat fits, the names over it say which attempt is which.
+  await frame.locator('[data-side-by-side-container]').evaluate(node => { node.style.width = '700px' })
+  const names = frame.locator('[data-slot="side-by-side-names"]').getByRole('tab')
+  await expect(names).toHaveCount(2)
+  await expect(names.nth(0)).toContainText(/^A/)
+  await expect(names.nth(1)).toContainText(/^B/)
+  await expect(frame.locator('[data-comparison-waiting]')).toBeVisible()
+})
+
 for (const theme of ['light', 'dark'] as const) {
   test(`the decision scrolls long recorded text above the shared composer in ${theme}`, async ({ page }) => {
     await page.goto('/preview.html?comparison-verdict=long-reason')

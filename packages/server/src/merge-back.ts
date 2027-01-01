@@ -7,9 +7,11 @@ import type { WorktreeMergeBack, WorktreeMergeSeen, WorktreeMergeState } from '@
 
 import { commitCardWork, leftOutOfCommit, type CardCommit } from './card-commit.js'
 import { concluding, concludingMessage } from './git.js'
-import { conflictedFiles, merge, mergeAbort, stoppedMerge } from './git-actions.js'
+import { conflictedFiles, diffRange, isAncestor, merge, mergeAbort, stoppedMerge } from './git-actions.js'
 import { HARDENED_GIT_CONFIG, gitFiltersOff, gitMergeDriversOff } from './git-hardening.js'
-import { MERGE_PREVIEW_FAILURE } from './git-ignored.js'
+import { MERGE_PREVIEW_FAILURE, previewUnread } from './git-ignored.js'
+import { gitSaid } from './git-reason.js'
+import { isSha } from './git-revision.js'
 import { withGitMutation } from './git-mutation.js'
 import { readGit } from './git-read.js'
 import { parsePorcelain } from './porcelain.js'
@@ -101,6 +103,49 @@ const newestSubjects = async (root: string, base: string, tip: string): Promise<
  */
 const mergeTarget = async (main: string, branch: string | null): Promise<string | null> =>
   (branch ? await startBranchOf(main, branch) : null) ?? await branchOf(main)
+
+/**
+ * Where the worktree's branch and the one it merges into last met, with that
+ * one's name. From there to its HEAD is what a merge would bring: what came in
+ * from the other branch lies before it, and so does what is merged already.
+ * Null in a folder that is no worktree of the desk's, or with nowhere to merge.
+ */
+export const mergeBase = async (cwd: string, options: { readonly stateDir: string }): Promise<{ readonly sha: string; readonly into: string } | null> => {
+  const top = (await git(cwd, ['rev-parse', '--show-toplevel']).catch(() => '')).replace(/\r?\n$/, '')
+  const at = top ? await locate(top, options.stateDir).catch(() => null) : null
+  if (!at?.branch) return null
+  const into = await mergeTarget(at.main, at.branch)
+  if (!into || into === at.branch) return null
+  const sha = (await git(at.main, ['--no-replace-objects', 'merge-base', `refs/heads/${into}`, `refs/heads/${at.branch}`]).catch(() => '')).trim()
+  return sha ? { sha, into } : null
+}
+
+/**
+ * What came between `from` and `to` and not from the branch that is at
+ * `without`: of a worktree two conversations work in, what the later one did,
+ * also after the branch both merge into was brought in. Measured from what
+ * `from` is with that branch merged into it. Where that is itself a conflict,
+ * how it was settled cannot be told from new work, and it says so.
+ */
+export const diffWithout = async (root: string, from: string, to: string, without: string): Promise<string> => {
+  for (const id of [from, to, without]) if (!isSha(id)) throw new Error(`"${id}" is not a commit id.`)
+  if (await isAncestor(root, without, from)) return diffRange(root, from, to)
+  if (await isAncestor(root, from, without)) return diffRange(root, without, to)
+  let tree: string
+  try {
+    const config = [...HARDENED_GIT_CONFIG, '-c', 'merge.renormalize=false', ...(await gitFiltersOff(root)), ...(await gitMergeDriversOff(root))]
+    tree = (await run('git', ['-C', root, ...config, '--no-replace-objects', 'merge-tree', '--write-tree', '--no-messages', from, without], { timeout: 60_000, maxBuffer: 8 * 1024 * 1024 })).stdout.trim()
+  } catch (error) {
+    throw new Error('What came in from the other branch could not be told apart from what was done here.', { cause: error })
+  }
+  return (await readGit(root, ['--no-replace-objects', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', tree, to], { timeout: 20_000, maxBuffer: 32 * 1024 * 1024 })).stdout
+}
+
+/** Whether a person can open everything that a merge of the worktree at `path`, at `tip`, would bring: read as Changes reads it. */
+export const mergeOpens = async (path: string, tip: string, options: { readonly stateDir: string }): Promise<boolean> => {
+  const met = await mergeBase(path, options)
+  return met !== null && diffRange(path, met.sha, tip).then(() => true, () => false)
+}
 
 /** Every changed or new file, by name: a renamed one under both, since a commit takes the old one away. */
 const uncommittedIn = async (target: string): Promise<string[]> =>
@@ -232,7 +277,7 @@ export const trialMerge = async (main: string, base: string, branch: string): Pr
   } catch (error) {
     const failed = error as { code?: number | string; stdout?: string; stderr?: string }
     // `-z`: the tree, then each conflicted path, NUL-terminated and unquoted.
-    if (failed.code === 1 && typeof failed.stdout === 'string') {
+    if (failed.code === 1 && typeof failed.stdout === 'string' && !previewUnread(failed.stderr)) {
       const [, ...files] = failed.stdout.split('\0')
       const named = [...new Set(files.filter((path) => path.length > 0))]
       if (named.length > 0) return named
@@ -316,7 +361,7 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
   if ((await trialMerge(main, base, branch)).length === 0) {
     // `merge` holds the main checkout's lock, pins the branch it resolved,
     // and refuses if the main checkout switched branch since it was read.
-    const outcome = await merge(main, branch, base, { at: tip })
+    const outcome = await merge(main, branch, base, { at: tip }).catch((error: unknown) => refusedAtCheck(main, folder, tip, error))
     // It landed, whatever conflicts the main checkout's own edits met on coming back: a note beside the success.
     if (outcome.merged || outcome.conflicts.length === 0) {
       const commit = outcome.merged?.commit ?? (await git(main, ['rev-parse', `refs/heads/${base}`])).trim()
@@ -345,6 +390,19 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
     conflicts: files,
     summary: `${base} would not merge cleanly, so ${folder} is unchanged. ${base} is merged into this worktree instead, with ${files.length} file${files.length === 1 ? '' : 's'} to resolve.`,
   }
+}
+
+/**
+ * A hook that refuses the merge (`pre-merge-commit`, `commit-msg`) leaves it staged and underway in the main checkout.
+ * This call started it, so it takes it back out, and says what the hook said. Any other refusal changed nothing there.
+ */
+const refusedAtCheck = async (main: string, folder: string, tip: string, error: unknown): Promise<never> => {
+  const left = await stoppedMerge(main).catch(() => null)
+  if (left?.mergeHead !== tip) throw error
+  // Git's advice to commit the merge by hand is about a merge that is taken back out here.
+  const said = gitSaid(error instanceof Error && error.cause !== undefined ? error.cause : error).replace(/\s*Not committing merge; use 'git commit' to complete the merge\./, '')
+  await mergeAbort(main, left)
+  throw new Error(`A Git hook in ${folder} refused the merge, so ${folder} is as it was. It said: ${said}`, { cause: error })
 }
 
 /** What the press is for once `base` was merged into the worktree: that merge, when it is right on top of what was shown. */

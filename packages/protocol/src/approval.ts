@@ -122,6 +122,8 @@ export interface PermissionApproval extends ApprovalBase {
    * cards use it for display. Policy and the Lead read the summary.
    */
   readonly command?: string
+  /** The agent sent the line, and it is longer than a card shows: `command` is absent for that, and nothing was left out. */
+  readonly commandTooLong?: true
   readonly options: readonly ApprovalOption[]
 }
 
@@ -173,6 +175,8 @@ export interface QuestionOption {
 export interface UserInputApproval extends ApprovalBase {
   readonly type: 'userInput'
   readonly tool: string
+  /** The agent takes an explicit no-answer response for this form. */
+  readonly canDecline?: true
   readonly questions: readonly {
     readonly id: string
     readonly question: string
@@ -187,6 +191,8 @@ export interface UserInputApproval extends ApprovalBase {
      * this field knew how to answer.
      */
     readonly text?: true
+    /** The form accepts this question left blank. */
+    readonly optional?: true
   }[]
 }
 
@@ -244,8 +250,12 @@ export interface ApprovalOption {
    */
   readonly once?: boolean
   readonly grant?: 'session-tool' | 'session-server' | 'permanent'
-  /** For an `approve` that goes on holding: until the turn ends, not for the one step alone. */
-  readonly lasts?: 'turn'
+  /**
+   * For an `approve` that goes on holding past the one step it is asked for: until the turn ends, as long as the
+   * conversation is there, or for the project. Whoever asks says so, also the desk of its own questions. A card gives
+   * such an answer no number and no fill, and never calls it once.
+   */
+  readonly lasts?: 'turn' | 'conversation' | 'project'
   /**
    * For a `deny` whose own words promise the person a say ("No, and tell me what to do differently"): a card asks for
    * those words before it answers. The agent takes none with the choice, so they follow as the person's next message.

@@ -55,11 +55,26 @@ it('the card a Run stopped on is the person’s to decide, until a later Run ans
     document: { format: 'agents', flow: { roles: [{ id: 'propose', kind: 'agent' }] } }, rounds: [{ role: 'propose', cards: [card.id] }] } as unknown as FlowExecution
   const flowStep = flowStepOf(card, undefined, [ended])
   expect(flowStep?.unrouted).toBe('disagree')
-  expect(place({ intent: card, flowStep })).toEqual({ column: 'needs', why: 'answered disagree; no step follows' })
+  expect(place({ intent: card, flowStep })).toEqual({ column: 'needs', why: 'No next step' })
   const again = { ...ended, id: 'run-2', state: 'running', startedAt: 20, end: null, rounds: [{ role: 'propose', cards: [2] }] } as unknown as FlowExecution
   const later = flowStepOf(card, undefined, [ended, again])
   expect(later?.unrouted).toBeUndefined()
   expect(place({ intent: card, flowStep: later })).toEqual({ column: 'ready', why: null })
+})
+
+it('the Board names a stop no step follows in the same short words as the Team’s page', () => {
+  const why = (role: object, patch: Partial<Intent>, reason: string | null = null) => {
+    const card = intent({ role: 'step', ...patch })
+    const ended = { id: 'run-1', goal: 'g', state: 'settled', startedAt: 10, reason, end: { kind: 'unrouted', card: card.id, outcome: card.outcome },
+      document: { format: 'agents', flow: { roles: [{ id: 'step', ...role }], rules: [{ id: 'check-work', on: 'step', when: { every: ['committed'], evidence: [{ diff: true }] } }] } },
+      rounds: [{ role: 'step', cards: [card.id] }] } as unknown as FlowExecution
+    return place({ intent: card, flowStep: flowStepOf(card, undefined, [ended]) }).why
+  }
+  const check = { kind: 'check', check: { run: 'x', exits: { 0: 'pass' }, otherwise: 'fail' } }
+  expect(why(check, { outcome: 'fail' })).toBe('Check failed')
+  expect(why(check, { outcome: 'pass', handoff: null })).toBe('No next step')
+  expect(why({ kind: 'agent', grant: 'edit' }, { outcome: 'committed' },
+    `"Tidy — the cart" (#1) answered committed; no rule continues from it, so this waits for you — check-work did not apply: card #1's checkout has no committed change since its step began, so there is no diff`)).toBe('Nothing changed')
 })
 
 describe('a card of a Run that a newer Run continues (#2953)', () => {
@@ -210,6 +225,15 @@ describe('finished work, on its facts', () => {
     expect(place({ evidence: cardEvidence(1, [prView('open', { freshness: behind })]) })).toEqual({ column: 'needs', why: 'PR #12 out of date' })
     expect(place({ evidence: cardEvidence(1, [prView('open', { freshness: unknown })]) })).toEqual({ column: 'needs', why: 'PR #12 unknown' })
     expect(place({ evidence: cardEvidence(1, [diffView({ freshness: behind })]) })).toEqual({ column: 'needs', why: 'nothing checked' })
+  })
+
+  it('a finished review the desk asked for is its own answer, whatever it said', () => {
+    const member = { runtime: 'codex' as never, sessionId: 's' }
+    const ask = { kind: 'review' as const, card: 1, commit: 'abc', branch: null, round: 1, for: [member], writers: [member] }
+    for (const outcome of ['approve', 'request-changes']) {
+      expect(place({ intent: intent({ state: 'done', outcome, ask }) })).toEqual({ column: 'ready', why: null })
+    }
+    expect(place({ intent: intent({ state: 'done', ask: { ...ask, kind: 'fix' } }) })).toEqual({ column: 'needs', why: 'nothing checked' })
   })
 
   it('finished with nothing checked, it Needs you and says so', () => {

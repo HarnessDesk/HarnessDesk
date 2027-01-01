@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { agentClosedMessage, runtimeId, sessionKey, type AgentItem, type RuntimeInfo, type Session, type SessionId, type Turn, type TurnError } from '@harnessdesk/protocol'
+import { agentClosedMessage, noConnectionMessage, runtimeId, sessionKey, type AgentItem, type RuntimeInfo, type Session, type SessionId, type Turn, type TurnError } from '@harnessdesk/protocol'
 
 import { Conversation } from '../components/Conversation'
 import { TurnTail } from '../components/TurnTail'
@@ -40,7 +40,7 @@ const CASES: readonly (readonly [string, TurnError | null])[] = [
   ['rateLimit', { message: 'Too many requests. Wait a moment, then send again.', code: 'rateLimit' }],
   ['versionGate', { message: 'This model requires a newer version of the agent.', code: 'versionGate' }],
   ['runtimeUnavailable', { message: 'Alpha exited mid-turn.', code: 'runtimeUnavailable' }],
-  ['network', { message: 'connect ECONNREFUSED 127.0.0.1:443', code: 'network' }],
+  ['network', { message: noConnectionMessage('Alpha'), code: 'network' }],
   ['unknown', { message: 'Internal error: the model backend timed out.', code: 'unknown' }],
   ['interrupted', { message: 'Stopped before it finished. Send a message to continue.', code: 'interrupted' }],
   ['quit mid-turn', { message: 'Stopped when HarnessDesk quit. Send a message to continue.', code: 'interrupted' }],

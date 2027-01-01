@@ -12,6 +12,7 @@ import { isDesktop } from '../lib/desktop'
 import { absentFolder, folderWayBack, takeFolderWayBack } from '../lib/folder-whereabouts'
 import { folderToOpenAgain, missingSessionFolder } from '../lib/session-folders'
 import { recreatableWorktree } from '../lib/session-worktree'
+import { presentWorktree, worktreesAsked } from '../lib/worktree-words'
 import { useFolderWhereabouts } from './useFolderWhereabouts'
 import type { AppSnapshot } from '../state/store'
 import { useSnapshot, useStore } from '../state/context'
@@ -76,6 +77,7 @@ export const WorkspaceMenu = ({
   at,
   onClose,
   onNewWorktree,
+  onTaking,
 }: {
   group: ProjectGroup
   /** Whether `group` is the folder the app has open right now. */
@@ -88,6 +90,8 @@ export const WorkspaceMenu = ({
   onClose: () => void
   /** Raises the new-worktree dialog; it belongs to the list, not to a row. */
   onNewWorktree: (root: string) => void
+  /** Rows are about to leave the list, on this project's question; what it answers is called once they have. */
+  onTaking?: (root: string) => () => void
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
@@ -119,6 +123,7 @@ export const WorkspaceMenu = ({
           actualRoot={actualRoot}
           teamHere={teamHere}
           onNewWorktree={onNewWorktree}
+          onTaking={onTaking}
           onMove={sortable.move}
         />
       </ContextMenu>
@@ -160,7 +165,7 @@ const stayingChats = (snapshot: AppSnapshot, rows: readonly SessionSummary[]): s
   const listed = rows.every(row => row.folderReplaced !== undefined || recreatableWorktree(row) || !missingSessionFolder(row, snapshot))
   const where = !listed ? `; search finds ${one ? 'it' : 'them'}`
     : pinned === rows.length ? ', under Pinned' : pinned > 0 ? ', under Pinned and Other projects' : ', under Other projects'
-  return `${one ? '1 chat that changed agents stays' : `${rows.length} chats that changed agents stay`}${where}.`
+  return `${one ? '1 conversation that changed agents stays' : `${rows.length} conversations that changed agents stay`}${where}.`
 }
 
 const WorkspaceRows = ({
@@ -169,6 +174,7 @@ const WorkspaceRows = ({
   actualRoot,
   teamHere,
   onNewWorktree,
+  onTaking,
   onMove,
 }: {
   group: ProjectGroup
@@ -176,6 +182,7 @@ const WorkspaceRows = ({
   actualRoot: string
   teamHere: boolean
   onNewWorktree: (root: string) => void
+  onTaking: ((root: string) => () => void) | undefined
   onMove: (root: string, to: number) => void
 }) => {
   const store = useStore()
@@ -185,6 +192,8 @@ const WorkspaceRows = ({
   const [archiving, setArchiving] = useState<readonly SessionSummary[] | null>(null)
   // What the question names is what goes, though the rows leave the list one by one meanwhile.
   const [asked, setAsked] = useState<readonly SessionSummary[] | null>(null)
+  // What the desk knows of their worktrees, read with them.
+  const [facts, setFacts] = useState<Awaited<ReturnType<typeof store.readWorktreeFacts>> | null>(null)
   const [readFailed, setReadFailed] = useState(false)
   const reading = useRef<AbortController | null>(null)
   useEffect(() => () => reading.current?.abort(), [])
@@ -250,7 +259,7 @@ const WorkspaceRows = ({
   const { isRepo: hasGit, git } = projectMenuGit(snapshot, actualRoot, current, openEntry, group)
   const isRepo = !needsOpen && !gitUnavailable && (hasGit || Boolean((current ? snapshot.workspace : openEntry)?.repo) ||
     group.sessions.some((summary) => Boolean(summary.repo)))
-  const wordFor = (count: number): string => count === 1 ? '1 session' : `${count} sessions`
+  const wordFor = (count: number): string => count === 1 ? '1 conversation' : `${count} conversations`
   const ask = (question: 'archive' | 'remove'): void => {
     reading.current?.abort()
     const request = new AbortController()
@@ -258,8 +267,12 @@ const WorkspaceRows = ({
     setAsked(null)
     setReadFailed(false)
     setConfirming(question)
-    void store.readProjectSessions(group, request.signal).then(rows => {
-      if (!request.signal.aborted) setAsked(rows)
+    void store.readProjectSessions(group, request.signal).then(async rows => {
+      const paths = [...new Set(rows.flatMap(row => presentWorktree(row)?.path ?? []))]
+      const found = paths.length ? await store.readWorktreeFacts(paths) : null
+      if (request.signal.aborted) return
+      setFacts(found)
+      setAsked(rows)
     }).catch(() => {
       if (!request.signal.aborted) setReadFailed(true)
     })
@@ -294,25 +307,26 @@ const WorkspaceRows = ({
     const going = wordFor(now.length)
     // A pin says "keep this where I see it", so a question that takes pinned ones says that it does.
     const goingPinned = now.filter(row => snapshot.listPrefs.pinnedSessions.includes(sessionKey(row.runtime, row.id))).length
+    const worktrees = facts && !(remove && blocked) && worktreesAsked({ going: now, staying, ...facts })
     return (
-      <div className={styles.confirm} role="group" aria-label={remove ? 'Remove project' : 'Archive sessions'}>
+      <div className={styles.confirm} role="group" aria-label={remove ? 'Remove project' : 'Archive conversations'}>
         <PopoverGroupLabel>
-          {remove ? `Remove ${group.name}?` : now.length === 0 ? 'Archive sessions' : `Archive ${going}?`}
+          {remove ? `Remove ${group.name}?` : now.length === 0 ? 'Archive conversations' : `Archive ${going}?`}
         </PopoverGroupLabel>
         {asked === null ? <MenuNote><span role="status">
-          {readFailed ? 'The project’s sessions could not be counted.' : 'Counting project sessions…'}
+          {readFailed ? 'The project’s conversations could not be counted.' : 'Counting project conversations…'}
         </span></MenuNote> : <MenuNote>
           {[remove
             ? blocked ? 'Finish the work in this project before removing it.'
               : kept.length > 0 ? ['Files stay.', now.length > 0 && `${going} ${now.length === 1 ? 'moves' : 'move'} to Archive.`].filter(Boolean).join(' ')
                 : now.length === 0 ? 'The folder leaves this list. Its files stay.'
                   : `The folder leaves this list and its files stay. ${going} ${now.length === 1 ? 'moves' : 'move'} to Archive.`
-            : now.length === 0 ? 'No sessions are available to archive.' : now.length === 1 ? 'It moves to Archive.' : 'They move to Archive.',
+            : now.length === 0 ? 'No conversations are available to archive.' : now.length === 1 ? 'It moves to Archive.' : 'They move to Archive.',
           goingPinned > 0 && (now.length === 1 ? 'It is pinned.' : `${goingPinned} of them ${goingPinned === 1 ? 'is' : 'are'} pinned.`),
           remove ? waiting > 0 && `${waiting} in a Team or still working ${waiting === 1 ? 'stays' : 'stay'}.`
             : held > 0 && `${held} in a Team or still working ${held === 1 ? 'stays' : 'stay'}.`,
-          !remove && linked > 0 && (linked === 1 ? '1 chat that changed agents stays.' : `${linked} chats that changed agents stay.`),
-          now.some((summary) => summary.worktree?.state === 'present') && 'Their worktrees go as Settings › Archive says.',
+          !remove && linked > 0 && (linked === 1 ? '1 conversation that changed agents stays.' : `${linked} conversations that changed agents stay.`),
+          worktrees,
           !blocked && kept.length > 0 && stayingChats(snapshot, kept),
           remove && !blocked && snapshot.workspaces.some(entry => snapshot.approvalsAllowFolders.has(entry.path) && groupHolding([group], entry)) && 'Its Approvals choice goes too.'].filter(Boolean).join(' ')}
         </MenuNote>}
@@ -336,8 +350,10 @@ const WorkspaceRows = ({
                 return
               }
               setArchiving(now)
+              const taken = onTaking?.(group.root)
               const opened = store.getSnapshot().workspace
-              void store.archiveSessions(now, row => canArchiveProjectSession(store.getSnapshot())(row)).then(async complete => {
+              const stillCan = (row: SessionSummary): boolean => canArchiveProjectSession(store.getSnapshot())(row)
+              void (remove ? store.archiveSessions(now, stillCan, { forgetting: true }) : store.archiveSessions(now, stillCan)).then(async complete => {
                 if (!remove || !complete) return
                 // Every saved folder that names the project, the open one too: one left behind still names it.
                 const { workspace, workspaces } = store.getSnapshot()
@@ -349,6 +365,7 @@ const WorkspaceRows = ({
               }).finally(() => {
                 setArchiving(null)
                 close()
+                taken?.()
               })
             }}
           >
@@ -506,7 +523,7 @@ const WorkspaceRows = ({
 
       <MenuItem
         icon={<ArchiveIcon size={14} />}
-        label="Archive sessions…"
+        label="Archive conversations…"
         keepOpen
         onSelect={() => ask('archive')}
       />

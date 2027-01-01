@@ -77,7 +77,7 @@ test('long prompts leave both attempt names readable on Tasks', async ({ page })
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/preview.html?comparison-verdict=review-again&long-attempt')
   const frame = page.locator('[data-frame-id="comparison-review-again"]')
-  await frame.locator('[data-team-page="board"]').click()
+  await frame.locator('[data-bar-tab="board"]').click()
   for (const [id, letter] of [[1, 'A'], [2, 'B']] as const) {
     const card = frame.locator(`[data-slot="board-card"][data-task-target="${id}"]`)
     await expect(card.getByRole('heading').getByText(`Attempt ${letter}`, { exact: true })).toBeVisible()

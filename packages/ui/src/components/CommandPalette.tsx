@@ -35,6 +35,7 @@ import { handOverToComposer } from '../lib/compose'
 import { mergeBackOffer } from '../lib/merge-back-offer'
 import { availableCommands } from '../state/commands'
 import { installedApps } from '../state/app-pages'
+import { folderRefusal } from '../lib/session-folders'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot, AppStore } from '../state/store'
 import { sidebarPlacement } from '../state/workbench'
@@ -572,12 +573,13 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           store.toggleSidebar()
         },
       },
-      {
+      // Not for a conversation whose folder is gone: there is no tree to review.
+      ...(folderRefusal(snapshot, inFront) ? [] : [{
         // The full-window review of the working tree — folder groups, hunks,
         // and revise-this-hunk. "Show changes" above opens the side panel;
         // this is the workspace.
         id: 'review',
-        group: 'Actions',
+        group: 'Actions' as const,
         label: 'Review changes',
         icon: <DiffIcon size={14} />,
         keywords: 'review diff hunks working tree staged full window workspace',
@@ -585,7 +587,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           close()
           window.dispatchEvent(new CustomEvent('harnessdesk:review'))
         },
-      },
+      }]),
       {
         id: 'usage',
         group: 'Actions',
@@ -805,7 +807,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       // Share the sidebar's indexed title authority, with a live title or
       // first ask filling in metadata the index has not received yet.
       const livePreview = live ? live.preview ?? firstAsk(live) : undefined
-      const label = indexedSessionLabel(summary, { title: live?.title, preview: livePreview })
+      const label = indexedSessionLabel(summary, live && { ...live, preview: livePreview })
       const labelMatches = needle ? highlightAll(needle, label) : []
       // The transcript store's own matching line wins over one re-derived
       // from the preview: it is from the conversation's content. A title hit

@@ -7,6 +7,7 @@ import { after, beforeEach, test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
 import { commit, commitDiff, createBranch, forgetKnown, log, refs } from '../src/git-history.js'
+import './fixtures/own-git.js'
 
 /**
  * The history reader against a real repository, built once: two branches, a

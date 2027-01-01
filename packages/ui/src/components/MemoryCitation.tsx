@@ -1,6 +1,7 @@
 import { useDestinationActive } from '../panels/destination-page'
 import { useEffect, useRef, useState } from 'react'
 
+import { seatRunsWords } from '@harnessdesk/protocol'
 import type {
   GitFileStatus,
   GitLogPage,
@@ -349,7 +350,7 @@ const CitationDetail = ({ root, citation }: { readonly root: string; readonly ci
             {snapshot.seats.map((seat) => (
               <Row
                 key={seat.id}
-                title={seat.agent ? `${seat.agent.name} · ${seat.seatLabel}` : seat.seatLabel}
+                title={seat.agent ? `${seat.agent.name} · ${seatRunsWords(seat)}` : seatRunsWords(seat)}
               />
             ))}
           </Rows>

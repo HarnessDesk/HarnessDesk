@@ -11,6 +11,7 @@ import { HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.
 import { mountedIn, MOUNTS_UNTOLD, MountsUntold, otherDiskAt } from './worktree-mounts.js'
 import { whileLooking } from './worktree-removal.js'
 import { each, isHollow, isWorst, ownOnTop, ownWithin, Tracked, worstFirst, type Found } from './worktree-output.js'
+import { besidesReports } from './worktree-reports.js'
 import { rewritten, shortCommit, trackedFile, unnamedCommits, type Disk, type TrackedFile } from './worktree-written.js'
 
 /**
@@ -34,10 +35,12 @@ import { rewritten, shortCommit, trackedFile, unnamedCommits, type Disk, type Tr
  * aside, and no setting can point it at another one.
  */
 export interface WorktreeContents {
-  /** `output`: nothing, or only packages and build output. */
+  /** `output`: nothing, or only packages, build output and test reports. */
   readonly holds: 'output' | 'own' | 'unknown'
   /** The packages and build output there, as Git names them. */
   readonly output: readonly string[]
+  /** With `trash`: the folders with nothing but a test report in them (`worktree-reports.ts`). They go to the Trash. */
+  readonly reports?: readonly string[]
   /** What Git does not keep and nothing makes again, by name. */
   readonly own: readonly string[]
   /** Files with changes that are not committed, untracked ones included. */
@@ -70,7 +73,8 @@ export const whyKept = ({ changed, own, reason }: WorktreeContents): string => r
 export class WorktreeHeldError extends Error {
   /** `worktreeLate`: a batch asks once more for one that was only not read in time. */
   readonly wireCode: string | undefined
-  constructor(readonly contents: WorktreeContents) {
+  /** `trashed`: the test reports the Trash took before it was refused. */
+  constructor(readonly contents: WorktreeContents, readonly trashed: readonly string[] = []) {
     super(`The worktree was kept, because ${whyKept(contents)}.`)
     this.wireCode = contents.late ? 'worktreeLate' : undefined
   }
@@ -98,6 +102,8 @@ export interface LookOptions {
   readonly toShow?: boolean
   /** Only a few words of a question wait for it. That it ran out of time says nothing about the disk, and holds up no other look. */
   readonly glance?: boolean
+  /** There is a Trash, and whoever asks puts the test reports in it. Without it they are the person's own like any other folder. */
+  readonly trash?: boolean
   /** The branch is deleted after the worktree, and its history of commits with it. */
   readonly branchGoes?: boolean
 }
@@ -141,7 +147,7 @@ const keyOf = async (git: CheckoutReader, contents: WorktreeContents, inside: re
     facts.set(path, !info ? [] : [info.mode, info.dev, info.ino, ...folder ? [] : [info.size, info.mtimeNs, info.ctimeNs]].map(String))
     if (folder && (theirs.has(path) || !listed.has(path))) folders.push(path)
   }
-  const listed = new Set([...contents.output, ...inside].map(path => path.replace(/\/$/, '')))
+  const output = [...contents.output, ...contents.reports ?? []], listed = new Set([...output, ...inside].map(path => path.replace(/\/$/, '')))
   // A repository in build output was only named. Here it counts to its last file.
   const theirs = new Set([...contents.changed, ...contents.own].map(path => path.replace(/\/$/, '')))
   await each([...listed], add)
@@ -151,7 +157,7 @@ const keyOf = async (git: CheckoutReader, contents: WorktreeContents, inside: re
     await each(folders.splice(0), async folder => { for (const name of await disk(() => readdir(join(git.root, folder)))) below.push(`${folder}/${name}`) })
     await each(below, add)
   }
-  return createHash('sha256').update(JSON.stringify([head, staged, contents.output, [...facts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)])).digest('hex')
+  return createHash('sha256').update(JSON.stringify([head, staged, output, [...facts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)])).digest('hex')
 }
 
 /**
@@ -286,7 +292,7 @@ const STATUS = ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untra
 
 /** `seen` hears of every file and folder looked at in packages and build output. */
 const readContents = async (git: CheckoutReader, disk: Disk, options: LookOptions, seen?: (path: string) => void): Promise<WorktreeContents> => {
-  const output: string[] = [], own: string[] = [], whole: string[] = []
+  const output: string[] = [], own: string[] = [], whole: string[] = [], reports: string[] = []
   // `matching` names a folder only when a rule ignores the folder itself, and Git does not look into it.
   const [status, unseen] = await Promise.all([git.run(STATUS), unreported(git, disk)])
   own.push(...unseen.own)
@@ -295,10 +301,11 @@ const readContents = async (git: CheckoutReader, disk: Disk, options: LookOption
   const tracked = new Tracked(git.root, unseen.files, disk)
   for (const entry of entries) {
     if (entry.index !== '!') continue
-    const found = await ignoredEntry(git, entry.path.replace(/\/$/, ''), tracked, disk, seen)
+    const path = entry.path.replace(/\/$/, ''), made = await ignoredEntry(git, path, tracked, disk, seen)
+    const found = made ?? (options.trash && entry.path.endsWith('/') && !await sharesIgnored(git, path) ? await besidesReports(git.root, path, disk, seen) : null)
     if (found === null) (entry.path.endsWith('/') ? whole : own).push(entry.path)
     else if (found.own.length) { own.push(...found.own); repository ||= found.repository }
-    else output.push(entry.path)
+    else (made ? output : reports).push(entry.path)
   }
   // Asked after the build output, which can take seconds: something may have been saved in one meanwhile.
   await each(whole, async path => { if (!await isHollow(git.root, path.slice(0, -1), disk)) own.push(path) })
@@ -313,13 +320,17 @@ const readContents = async (git: CheckoutReader, disk: Disk, options: LookOption
   if (untold.length && (own.length || changed.length)) own.push(...untold)
   else if (untold.length) throw new Unreadable(`only the Git filter of ${named(untold)} can tell whether it holds more than the commit`)
   // Going through build output can take seconds. Work saved meanwhile is what must not go, so Git looks last.
-  if (!options.toShow && output.length && !own.length && !changed.length) {
+  if (!options.toShow && (output.length || reports.length) && !own.length && !changed.length) {
     const again = await git.run(STATUS)
     if (again !== status) return await readContents(git, disk, options, seen)
   }
   own.sort()
-  return { holds: own.length || changed.length ? 'own' : 'output', output, own, changed, repository }
+  return { holds: own.length || changed.length ? 'own' : 'output', output, own, changed, repository, ...(reports.length ? { reports } : {}) }
 }
+
+/** Git names a folder below an ignored one only where that one has a tracked file in it. */
+const sharesIgnored = async (git: CheckoutReader, path: string): Promise<boolean> => dirname(path) !== '.' &&
+  git.run(['check-ignore', '--no-index', '-q', '--', dirname(path)]).then(() => true, (error: { code?: unknown }) => { if (error.code === 1) return false; throw error })
 
 /**
  * What the status leaves out: a repository inside a tracked folder, a

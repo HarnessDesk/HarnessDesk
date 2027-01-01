@@ -128,7 +128,7 @@ const LibraryHarness = ({ initialFlow = null }: { readonly initialFlow?: 'import
   </DestinationPageScope><TopBarOutlet owner="destination:library" fallback={{place:'Fallback',more:()=>null}} /></TopBarProvider>
 }
 const chooseKind = async (kind: 'skill' | 'mcp') => {
-  const choice = [...document.body.querySelectorAll<HTMLElement>('[aria-label="Customize sections"] [role="radio"]')].find(node => node.textContent === (kind === 'skill' ? 'Skills' : 'MCP'))
+  const choice = [...document.body.querySelectorAll<HTMLElement>('[aria-label="Customize sections"] [role="tab"]')].find(node => node.textContent === (kind === 'skill' ? 'Skills' : 'MCP'))
   expect(choice).toBeTruthy()
   await act(async () => choice!.click())
 }
@@ -341,10 +341,11 @@ it('skills do not offer a count with nothing to show', async () => {
   expect(filterRow('Everything')).toBeTruthy()
 })
 
-it('skills keep a single controls row beneath the title and show active Filter count', async () => {
+it('skills keep one row of controls, with search in the bar, and show active Filter count', async () => {
   await mount(library([entry('good', ['reaches', 'reaches']), partialEntry('empty', ['hollow', 'absent'])]))
   const controls = container.querySelector('[data-slot="library-skills-controls"]')!
-  expect(controls.querySelector('[aria-label="Search skills"]')).toBeTruthy()
+  expect(controls.querySelector('input')).toBeNull()
+  expect(document.body.querySelector('[aria-label="Search skills"]')).toBeTruthy()
   expect(controls.querySelector('[title="View"]')).toBeTruthy()
   expect(controls.contains(filterTrigger())).toBe(true)
   await chooseFilter('Empty on disk')
@@ -358,7 +359,7 @@ it('skills keep a single controls row beneath the title and show active Filter c
 
 it('skills use ToggleGroups for chips and view without outlined view or Agent dropdowns', async () => {
   await mount(library([entry('good', ['reaches', 'reaches'])]))
-  expect(container.querySelectorAll('[role="radiogroup"]')).toHaveLength(2)
+  expect(container.querySelectorAll('[role="radiogroup"]')).toHaveLength(1)
   expect(container.querySelector('[title="Declared by"]')).toBeNull()
   expect(container.querySelector('[title="View"][data-slot="popover-trigger"]')).not.toBeNull()
   expect(container.querySelector('[data-slot="native-select"]')).toBeNull()
@@ -2406,8 +2407,8 @@ it('a count with nothing to show is not offered', async () => {
 it('the first body options own search, filter and view; the selected filter can be left', async () => {
   await mount(library([entry('good', ['reaches', 'reaches'], { kind: 'mcp' }), partialEntry('empty', ['hollow', 'absent'], { kind: 'mcp' })]))
   await chooseKind('mcp')
-  const options = [...document.body.querySelectorAll('[data-slot="page-options"]')].find(one => one.querySelector('[aria-label="Search servers"]'))!
-  expect(options.querySelector('[aria-label="Search servers"]')).not.toBeNull()
+  const options = document.body.querySelector('[data-page-controls]:has([title="How to show the library"])')!
+  expect(document.body.querySelector('[aria-label="Search servers"]')).not.toBeNull()
   expect(options.querySelector('[data-slot="popover-trigger"][title="How to show the library"]')).not.toBeNull()
   expect(options.contains(filterTrigger())).toBe(true)
   expect(document.body.querySelector('[data-slot="library-toolbar"]')).toBeNull()
@@ -2425,7 +2426,7 @@ it('the first body options own search, filter and view; the selected filter can 
 it('uses one menu trigger form for the view, filter and agent choices', async () => {
   await mount(library([entry('good', ['reaches', 'reaches'], { kind: 'mcp' })]))
   await chooseKind('mcp')
-  const options = [...document.body.querySelectorAll('[data-slot="page-options"]')].find(one => one.querySelector('[aria-label="Search servers"]'))!
+  const options = document.body.querySelector('[data-page-controls]:has([title="How to show the library"])')!
   const triggers = [...options.querySelectorAll<HTMLElement>('[data-slot="popover-trigger"]')]
 
   expect(triggers.map((trigger) => trigger.getAttribute('title'))).toEqual([

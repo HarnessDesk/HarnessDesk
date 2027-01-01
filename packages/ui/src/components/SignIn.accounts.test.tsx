@@ -83,7 +83,7 @@ const detail = (): HTMLElement => {
   return pane
 }
 
-const mount = async (over: Partial<AppSnapshot>, on = 'codex', onClose: () => void = () => {}, overrides: Partial<AppStore> = {}, roster = true): Promise<AppStore> => {
+const mount = async (over: Partial<AppSnapshot>, on = 'codex', onClose: () => void = () => {}, overrides: Partial<AppStore> = {}, roster = true, again = false): Promise<AppStore> => {
   const snapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -105,7 +105,7 @@ const mount = async (over: Partial<AppSnapshot>, on = 'codex', onClose: () => vo
   await act(async () => {
     root.render(
       <StoreProvider store={store}>
-        <SignIn runtime={on as never} roster={roster} onClose={onClose} />
+        <SignIn runtime={on as never} roster={roster} again={again} onClose={onClose} />
       </StoreProvider>,
     )
   })
@@ -974,4 +974,38 @@ it('names a key account by name too, while addresses are hidden, when an address
   } as never)
   expect(container.textContent).toContain('grace')
   expect(container.textContent).not.toContain('@')
+})
+
+describe('opened from an error that says the sign-in was refused', () => {
+  const listed = { accountsByRuntime: { codex: status([{ kind: 'chatgpt', label: 'dev@example.com' }], ['browser']), [SECOND.id]: status([], ['browser']) } }
+  const buttons = () => [...container.querySelectorAll('button')].map((node) => node.textContent?.trim() ?? '')
+
+  it('offers the ways in for the account that is still listed, and signs nobody out', async () => {
+    const signOutAgent = vi.fn(async () => {})
+    const store = await mount(listed as never, 'codex', () => {}, { signOutAgent }, false, true)
+    expect(container.querySelector('[role=dialog]')?.getAttribute('aria-label')).toBe('Sign in to Codex')
+    expect(container.textContent).toContain('The sign-in for dev@example.com was refused.')
+    expect(buttons()).not.toContain('Done')
+    const way = [...container.querySelectorAll('button')].find((node) => node.textContent?.includes('Sign in browser'))!
+    await act(async () => way.click())
+    expect(store.startLogin).toHaveBeenCalledWith('codex', 'm0')
+    expect(signOutAgent).not.toHaveBeenCalled()
+  })
+
+  it('says it is done once that sign-in worked', async () => {
+    await mount({ ...listed, signedInSince: new Set(['codex']) } as never, 'codex', () => {}, {}, false, true)
+    expect(container.querySelector('[role=dialog]')?.getAttribute('aria-label')).toBe('Signed in to Codex')
+    expect(buttons()).toContain('Done')
+  })
+
+  it('opens the key field for a key that was refused', async () => {
+    await mount({ runtimes: [PRIMARY], accountsByRuntime: { codex: status([{ kind: 'apiKey', label: 'Key' }], ['apiKey']) } } as never, 'codex', () => {}, {}, false, true)
+    expect(container.querySelector('[role=dialog]')?.getAttribute('aria-label')).toBe('Sign in to Codex')
+    expect(container.querySelector('input[type=password]')).not.toBeNull()
+  })
+
+  it('leaves the account as it is when the agent lists no way in', async () => {
+    await mount({ runtimes: [PRIMARY], accountsByRuntime: { codex: status([{ kind: 'chatgpt', label: 'dev@example.com' }], []) } } as never, 'codex', () => {}, {}, false, true)
+    expect(container.querySelector('[role=dialog]')?.getAttribute('aria-label')).toBe('Signed in to Codex')
+  })
 })

@@ -26,7 +26,7 @@ it('retains a Customize skill inventory and its expanded skill while visiting in
   const root = createRoot(container)
   try {
     await act(async () => root.render(<ReleaseStills />))
-    expect(container.querySelector('[data-page-destination="library"] h1')?.textContent).toBe('Customize')
+    expect(container.querySelector('[data-topbar="name"] h1')?.textContent).toBe('Customize')
     await selectLibraryMatrix(container)
     expect(container.querySelector('[data-slot="library-matrix"]')).toBeTruthy()
     const skill = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.startsWith('code-review'))

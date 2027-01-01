@@ -307,3 +307,14 @@ it('names a file Git has only in part, and asks again when another one has come 
   expect(store.bringWorktreeHome).toHaveBeenLastCalledWith(TREE.path, 'two', 'now')
   expect(onClose).toHaveBeenCalledOnce()
 })
+
+it('takes down what a refused move said when the dialog closes: there is nothing left to review', async () => {
+  const { store } = await rig()
+  const withdrawn = vi.fn()
+  store.withdrawNotice = withdrawn
+  expect(withdrawn).not.toHaveBeenCalled()
+
+  await act(async () => root.render(null))
+
+  expect(withdrawn.mock.calls).toEqual([[`worktree-review:${TREE.path}`]])
+})

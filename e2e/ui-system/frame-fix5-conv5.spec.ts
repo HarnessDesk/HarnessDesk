@@ -74,9 +74,9 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
   for (const [item0, theme] of (['light', 'dark'] as const).entries()) for (const [item1, width] of ([1280, 720]).entries()) test(`R11.2 command approval separates one primary action and shortcut keys [item ${[item0, item1].join('-')}]`, async ({ page }) => {
 
     await openFrame(page, 'frame-wall=conversation&frame-fix5-command-approval=1', theme, width)
-    const dialog = page.getByRole('dialog')
+    const dialog = page.locator('[data-slot="conversation-dock"] [data-slot="approval-card"]')
     await expect(dialog).toBeVisible()
-    const allow = dialog.getByRole('button', { name: 'Allow', exact: true })
+    const allow = dialog.getByRole('button', { name: 'Allow once', exact: true })
     const session = dialog.getByRole('button', { name: 'Allow for this session', exact: true })
     await expect(allow).toBeVisible()
     await expect(session).toBeVisible()

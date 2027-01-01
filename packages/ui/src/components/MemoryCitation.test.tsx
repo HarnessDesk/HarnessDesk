@@ -46,7 +46,7 @@ const RECEIPT: GoalReceipt = {
 
 const SEAT: SeatRecord = {
   id: 'seat-1', agent: { id: 'reviewer', name: 'Reviewer', origin: 'user' }, role: null, board: null,
-  seatLabel: 'Claude · Opus 5', passedOver: [], standing: { kind: 'ceiling', level: 'edit' }, ceiling: null,
+  seatLabel: 'Claude · Opus 5', ran: { on: [{ model: 'Opus 5', effort: null }], workedMs: 0 }, passedOver: [], standing: { kind: 'ceiling', level: 'edit' }, ceiling: null,
   checkout: { project: '/work/project', cwd: '/work/project', branch: 'main', head: null },
   session: { runtime: 'one', sessionId: 'sid' }, openedAt: 1, closed: null, restored: null,
 } as unknown as SeatRecord

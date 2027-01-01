@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -18,6 +19,7 @@ import {
   type CarryOnItem,
   type RuntimeInfo,
   type Session,
+  type SessionSummary,
 } from '@harnessdesk/protocol'
 
 import { CarryOnIncidents, type CarryOnRecord } from '../src/carry-on/incidents.js'
@@ -99,10 +101,11 @@ const prefer = async (r: Rig, onLimit: 'ask' | 'handoff', otherAgents = true): P
 }
 
 /** A conversation on the primary whose one turn hits the account's limit. */
-const stuck = async (r: Rig, text = 'Fix the failing build on main.'): Promise<Session> => {
+const stuck = async (r: Rig, text = 'Fix the failing build on main.', called?: (id: Session['id']) => Promise<void>): Promise<Session> => {
   const session = (await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })) as Session
   await r.client.call('turn/send', { runtime: PRIMARY, sessionId: session.id, input: [{ type: 'text', text }] })
   await r.client.until(() => r.sent.some(one => one.session === String(session.id)), 5_000, 'the first turn to start')
+  await called?.(session.id)
   r.primary.sessions.get(session.id)!.fail('You have hit your usage limit.', 'credits')
   return session
 }
@@ -197,6 +200,7 @@ test('a sibling over the same store takes the thread over: the stuck account let
 test('another agent is handed the conversation in one capped packet, with a link each way', async t => {
   const r = await rig(t, { sibling: false })
   await prefer(r, 'handoff')
+  await r.client.call('runtime/models', { runtime: PRIMARY })
   const session = await stuck(r, `Fix the failing build on main.\n${'detail '.repeat(20_000)}`)
 
   await r.client.until(() => r.sent.some(one => one.runtime === OTHER), 10_000, 'the handoff on the other agent')
@@ -204,14 +208,17 @@ test('another agent is handed the conversation in one capped packet, with a link
   r.other.sessions.get(sessionId(first.session))!.finish()
   r.other.stored.set(first.session, r.host.registry.get(OTHER, sessionId(first.session))!.session.turns.map(turn => ({ ...turn, items: turn.items.filter(item => item.type !== 'carryOn') })))
   assert.ok(first.text.includes(HANDOFF_PREFIX), 'the first message is the handoff packet')
-  assert.ok(first.text.length <= MOVE_TEXT_CHARS, `the packet is capped (${first.text.length})`)
   assert.match(first.text, /Fix the failing build on main\./)
   assert.doesNotMatch(first.text, new RegExp(String(session.id)), 'no host pointer reaches the agent')
   const opened = (await r.client.call('session/read', { runtime: OTHER, sessionId: first.session as never })) as Session
   const message = opened.turns[0]?.items.find(item => item.type === 'userMessage')
-  const part = message?.type === 'userMessage' ? message.content[0] : undefined
+  const [part, own] = message?.type === 'userMessage' ? message.content : []
   assert.ok(part?.type === 'text')
+  assert.ok(part.text.length <= MOVE_TEXT_CHARS, `the packet is capped (${part.text.length})`)
   assert.equal(part.deskContext?.prefixLength, part.text.length, 'the packet is the desk’s, not words the person typed')
+  assert.ok(own?.type === 'text' && own.text.startsWith('Fix the failing build on main.\ndetail '), 'their message goes after it')
+  assert.equal(own.deskContext?.prefixLength, 0, 'as the person’s own words')
+  assert.ok(splitContextContent(message?.type === 'userMessage' ? message.content : []).text === own.text, 'and is what their bubble shows')
 
   await r.client.until(() => changes(r).some(one => one.state === 'moved'), 5_000, 'the moved incident')
   const moved = changes(r).findLast(one => one.state === 'moved')!
@@ -222,10 +229,61 @@ test('another agent is handed the conversation in one capped packet, with a link
   await r.client.until(() => r.client.events.some(event => event.type === 'item/completed' && event.sessionId === session.id && event.item.type === 'carryOn' && event.item.phase === 'left'), 10_000, 'the left marker')
   const left = markers((await r.client.call('session/read', { runtime: PRIMARY, sessionId: session.id })) as Session)
   assert.deepEqual(left.find(one => one.phase === 'left')?.link, { runtime: OTHER, sessionId: first.session }, 'the old one points to the new')
+  assert.deepEqual([left[0]?.from.model, left[0]?.to?.model], ['Fake One', 'Fake One'], 'both models by their names')
   await r.client.until(() => r.client.events.some(event => event.type === 'item/completed' && String(event.sessionId) === first.session && event.item.type === 'carryOn' && event.item.phase === 'arrived'), 10_000, 'the accepted arrival marker')
   await r.client.until(() => r.client.notifications.some(message => 'method' in message && message.method === 'carryOn/changed' && message.params.key.runtime === PRIMARY && message.params.key.sessionId === session.id && message.params.incident === null), 10_000, 'the handoff markers to be durably cleared')
   const arrived = markers((await r.client.call('session/read', { runtime: OTHER, sessionId: first.session as never })) as Session)
   assert.deepEqual(arrived.find(one => one.phase === 'arrived')?.link, { runtime: PRIMARY, sessionId: session.id }, 'and the new one points back')
+})
+
+test('the chat another agent goes on in keeps the name the person gave, not the one its first agent did', async t => {
+  const r = await rig(t, { sibling: false })
+  await prefer(r, 'handoff')
+  await r.client.call('runtime/models', { runtime: PRIMARY })
+  const title = 'Fix the failing build on main, the one that fails only on the first run of the day'
+  await stuck(r, undefined, async id => {
+    r.primary.emit({ type: 'session/title', sessionId: id, title: 'Build repair' })
+    await r.client.call('session/setTitle', { runtime: PRIMARY, sessionId: id, title })
+  })
+  await r.client.until(() => r.sent.some(one => one.runtime === OTHER), 10_000, 'the handoff on the other agent')
+  const next = r.sent.find(one => one.runtime === OTHER)!.session
+  const row = (await r.client.call('session/index', {}) as { data: readonly SessionSummary[] }).data.find(one => String(one.id) === next)
+  assert.deepEqual([row?.title, row?.named], [title, true])
+})
+
+test('the chat another agent goes on in was last written to from where the first one was, so its answer reaches the phone too', async t => {
+  const r = await rig(t, { sibling: false })
+  await prefer(r, 'handoff')
+  const senders = () => {
+    const db = new DatabaseSync(join(r.stateDir, 'sessions.sqlite'), { readOnly: true })
+    try { return new Map(db.prepare('SELECT runtime, surface FROM chat_senders').all().map(row => [row.runtime, row.surface])) } finally { db.close() }
+  }
+  await stuck(r, undefined, async id => {
+    // What the phone's door notes as its words go to the agent.
+    const db = new DatabaseSync(join(r.stateDir, 'sessions.sqlite'))
+    try { db.prepare("INSERT INTO chat_senders(runtime,id,surface) VALUES (?,?,'phone') ON CONFLICT(runtime,id) DO UPDATE SET surface='phone'").run(PRIMARY, id) } finally { db.close() }
+  })
+  await r.client.until(() => r.sent.some(one => one.runtime === OTHER), 10_000, 'the handoff on the other agent')
+  assert.equal(senders().get(OTHER), 'phone')
+})
+
+test('a file sent with the last message goes along as its path, and a skill is named as left behind', async t => {
+  const r = await rig(t, { sibling: false })
+  await prefer(r, 'handoff')
+  const cwd = join(r.stateDir, 'project')
+  await mkdir(cwd)
+  await writeFile(join(cwd, 'app.ts'), 'export {}')
+  const session = (await r.client.call('session/create', { runtime: PRIMARY, options: { cwd } })) as Session
+  const file = { type: 'mention', name: 'app.ts', path: join(cwd, 'app.ts') } as const
+  await r.client.call('turn/send', { runtime: PRIMARY, sessionId: session.id, input: [file, { type: 'skill', name: 'review', path: '/agent/skills/review' }] })
+  await r.client.until(() => r.primary.sessions.get(session.id)?.busy === true, 5_000, 'the first turn to start')
+  r.primary.sessions.get(session.id)!.fail('You have hit your usage limit.', 'credits')
+  await r.client.until(() => r.sent.some(one => one.runtime === OTHER), 10_000, 'the handoff on the other agent')
+  const there = sessionId(r.sent.find(one => one.runtime === OTHER)!.session)
+  const message = r.host.registry.get(OTHER, there)!.session.turns[0]!.items.find(item => item.type === 'userMessage')
+  assert.ok(message?.type === 'userMessage')
+  assert.deepEqual(message.content.slice(1), [file])
+  assert.match(splitContextContent(message.content).injections[0]!.text, /Not passed on with it: the skill “review”\./)
 })
 
 /** A conversation whose account ran out and has its allowance back `ms` after it did. */

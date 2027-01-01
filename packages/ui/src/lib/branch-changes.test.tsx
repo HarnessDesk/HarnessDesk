@@ -5,11 +5,13 @@ import { sessionKey } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
-import { branchFailed, branchFiles, committedStatus, useBranchChanges, type BranchRead } from './branch-changes'
+import { branchFailed, branchFiles, committedStatus, committedTitle, useBranchChanges, type BranchRead } from './branch-changes'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const KEY = sessionKey('fixture', 'one')
+/** One object, as a store answers until something changes. */
+const EMPTY = emptySnapshot()
 
 it('reads a committed file\'s status from its diff header', () => {
   expect(committedStatus('diff --git a/a b/a\nnew file mode 100644\n--- /dev/null\n+++ b/a')).toBe('added')
@@ -28,7 +30,7 @@ it('keeps one read per conversation and folder: a new HEAD replaces it, and a fa
     const name = `${String(params.to)}.md`
     return { diff: `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-a\n+b` }
   })
-  const store = { subscribe: () => () => {}, getSnapshot: () => emptySnapshot(), transport: { request } } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => EMPTY, transport: { request } } as unknown as AppStore
   const seen: BranchRead[] = []
   const Probe = ({ head }: { head: string }) => { seen.push(useBranchChanges(KEY, '/w', head)); return null }
   const host = document.createElement('div'); const root = createRoot(host)
@@ -55,10 +57,36 @@ it('keeps one read per conversation and folder: a new HEAD replaces it, and a fa
   await act(async () => root.unmount())
 })
 
+it('shows no longer what the other branch has got meanwhile, with HEAD where it was', async () => {
+  const MET = 'a'.repeat(40), HEAD = 'b'.repeat(40)
+  let met = MET
+  const request = vi.fn(async (method: string) => method === 'git/isAncestor' ? { ancestor: true } : method === 'session/reviewBase' ? { sha: MET, source: 'recorded', met: { sha: met, into: 'main' } }
+    : { diff: 'diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1 +1 @@\n-a\n+b' })
+  const listeners = new Set<() => void>()
+  let snapshot = EMPTY
+  const store = { subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) }, getSnapshot: () => snapshot, transport: { request } } as unknown as AppStore
+  const seen: BranchRead[] = []
+  const Probe = ({ sweep }: { sweep: string }) => { seen.push(useBranchChanges(KEY, '/merged', HEAD, false, sweep)); return null }
+  const root = createRoot(document.createElement('div'))
+  const show = async (sweep: string) => { await act(async () => root.render(<StoreProvider store={store}><Probe sweep={sweep} /></StoreProvider>)); await act(async () => { await Promise.resolve() }) }
+  await show('0')
+  expect(branchFiles(seen.at(-1))).toHaveLength(1)
+  expect(committedTitle(seen.at(-1))).toBe('Not in main yet')
+  // Asked again with nothing moved, the patch is not read again.
+  await show('1')
+  expect(request.mock.calls.filter(([method]) => method === 'git/diffRange')).toHaveLength(1)
+  // The desk merges: it lists the worktrees again, and nothing else here moves.
+  met = HEAD
+  await act(async () => { snapshot = { ...snapshot, worktrees: [] }; listeners.forEach(fn => fn()) })
+  await act(async () => { await Promise.resolve() })
+  expect(branchFiles(seen.at(-1))).toEqual([])
+  await act(async () => root.unmount())
+})
+
 it('reads nothing when the start is HEAD itself', async () => {
   const BASE = 'a'.repeat(40)
   const request = vi.fn(async (method: string) => method === 'session/reviewBase' ? { sha: BASE, source: 'recorded' } : { ancestor: true, diff: '' })
-  const store = { subscribe: () => () => {}, getSnapshot: () => emptySnapshot(), transport: { request } } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => EMPTY, transport: { request } } as unknown as AppStore
   const seen: BranchRead[] = []
   const Probe = () => { seen.push(useBranchChanges(KEY, '/other', BASE)); return null }
   const host = document.createElement('div'); const root = createRoot(host)

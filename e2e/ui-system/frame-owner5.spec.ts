@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { FRAME } from '../../packages/ui/src/design/frame'
+import { selectBarView } from './bar-places'
 import { installFramePreviewFixture } from './frame-preview-fixture'
 
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
@@ -183,7 +184,7 @@ test('Owner 5 terminal stays available on project pages and retains its shells a
     ['Dashboard', 'dashboard'], ['Agents', 'agents'], ['Teams', 'teams'], ['Customize', 'library'], ['Customize · Plugins', 'plugins'],
   ] as const) {
     await page.getByRole('navigation', { name: 'Workspace actions' }).getByRole('button', { name: destination === 'plugins' ? 'Customize' : label, exact: true }).click()
-    if (destination === 'plugins') await page.getByRole('radiogroup', { name: 'Customize sections', exact: true }).getByRole('radio', { name: 'Plugins', exact: true }).click()
+    if (destination === 'plugins') await selectBarView(page.locator('body'), 'plugins')
     await expectProjectPage(destination)
     if (destination === 'plugins') {
       await page.keyboard.press('Meta+[')

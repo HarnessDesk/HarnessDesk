@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openBox } from './composer-box'
 import { openFrame } from './frame-contract-helpers'
 
 const widestSplit = async (page: Page) => {
@@ -10,10 +11,10 @@ const widestSplit = async (page: Page) => {
 test('a pending decision stays in reach when Changes takes the main area', async ({ page }) => {
   await openFrame(page, 'frame-wall=conversation&frame-browser-ask=browser', 'light', 1280)
   await page.locator('[data-work-tool="changes"]:visible').click()
-  const dialog = page.locator('[data-frame-region="main"]').getByRole('dialog')
-  const allowOnce = { name: 'Allow once', exact: true }
-  const decision = page.getByRole('button', allowOnce)
-  await expect(dialog.getByRole('button', allowOnce)).toBeVisible()
+  const dialog = page.locator('[data-frame-region="main"] [data-slot="approval-card"]')
+  const allowTurn = { name: 'Allow for this turn', exact: true }
+  const decision = page.getByRole('button', allowTurn)
+  await expect(dialog.getByRole('button', allowTurn)).toBeVisible()
   await expect(decision).toHaveCount(1)
   await page.setViewportSize({ width: 760, height: 850 })
   const side = page.locator('[data-frame-region="right"]')
@@ -22,20 +23,20 @@ test('a pending decision stays in reach when Changes takes the main area', async
   await expect(decision).toHaveCount(1)
   await expect(card.getByText('Run JavaScript in the page', { exact: true })).toBeVisible()
   await expect(card.locator('[data-slot="approval-code"]')).toHaveText('document.title')
-  const once = card.getByRole('button', allowOnce)
+  const once = card.getByRole('button', allowTurn)
   await once.focus()
   await expect(once).toBeFocused()
   await expect(once).toBeInViewport()
   expect(await page.locator('[data-slot="fixed-shell"]').evaluate(node => node.scrollLeft)).toBe(0)
   await page.setViewportSize({ width: 1280, height: 850 })
-  await expect(dialog.getByRole('button', allowOnce)).toBeVisible()
+  await expect(dialog.getByRole('button', allowTurn)).toBeVisible()
   await expect(decision).toHaveCount(1)
 })
 
 for (const theme of ['light', 'dark'] as const) {
   test(`browser permission keeps each pair of answers together in a narrow split in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=conversation&frame-browser-ask=resize', theme, 1280)
-    const scope = page.locator('[data-slot="approval-dialog-scope"]')
+    const scope = page.locator('[data-slot="approval-card"][data-chat-request]')
     await expect(scope).toBeVisible()
     await expect(scope.getByText('Resize the page to 375 × 812 px', { exact: true })).toBeVisible()
     await expect(scope.getByText('It can read and change every site open in it, including sign-ins.', { exact: true })).toBeVisible()
@@ -97,6 +98,7 @@ for (const theme of ['light', 'dark'] as const) test(`the model keeps its name a
   await page.setViewportSize({ width: 1280, height: 840 })
   await page.locator('[data-work-tool="browser"]:visible').click()
   await widestSplit(page)
+  await openBox(page)
   const track = page.locator('[data-composer-track="model"]:visible')
   const model = track.getByRole('button', { name: /GPT-6\.2-Sol/ })
   const label = model.locator('[data-role="row"]')

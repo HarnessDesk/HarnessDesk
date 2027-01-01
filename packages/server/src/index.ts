@@ -34,4 +34,4 @@ export { startPhoneLink, type RunningPhoneLink } from './phone-link.js'
 export { openClientDoor, type ClientDoor, type ClientDoorOptions } from './client-door.js'
 export { LeadFileJournal, openLeadFileJournal, type LeadJournalReport } from './lead/journal.js'
 
-export { PROTOCOL_VERSION, sessionLabel } from '@harnessdesk/protocol'
+export { PROTOCOL_VERSION } from '@harnessdesk/protocol'

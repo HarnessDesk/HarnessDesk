@@ -104,7 +104,7 @@ export interface GoalRig {
   /** What `runCheck` answers for a command, keyed by its exact text; unset commands "pass" (exit 0). */
   /** Every checkout `checkoutAt` cut for a `run_check`, in order. */
   readonly checkouts: string[]
-  readonly checkOutcomes: Map<string, { readonly exit: number | null; readonly timedOut: boolean; readonly tail: string }>
+  readonly checkOutcomes: Map<string, { readonly exit: number | null; readonly timedOut: boolean; readonly tail: string; readonly cut?: true }>
   /** When true, every check's evidence append reports as failed (`problem` set, `evidence` null). */
   checkEvidenceFails: boolean
   /** Checks run until their signal aborts, as a long command a pause or a stop kills; told when one starts. */
@@ -258,7 +258,7 @@ export const goalRig = async (
     commitPaths: ['notes.md'],
     logs: [] as string[],
     checkouts: [] as string[],
-    checkOutcomes: new Map<string, { exit: number | null; timedOut: boolean; tail: string }>(),
+    checkOutcomes: new Map<string, { exit: number | null; timedOut: boolean; tail: string; cut?: true }>(),
     checkEvidenceFails: false,
     checksRunUntilStopped: null,
     waitCheck: null,

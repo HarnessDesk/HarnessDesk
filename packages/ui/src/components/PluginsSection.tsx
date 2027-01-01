@@ -70,6 +70,7 @@ import {
   Rows,
   Switch,
   Text,
+  SettingsBack,
   Toolbar,
 } from '../design'
 import { SchemaForm } from './SchemaForm'
@@ -638,7 +639,8 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
           {plugin.identity.source.kind !== 'builtin' && <MenuItem label="Uninstall…" icon={<TrashIcon size={16} />} danger
             onSelect={() => { setUninstalling(true); close() }} />}
         </>} />
-      <PageOptions title={plugin.identity.name}><Toolbar><Button variant="ghost" onClick={onBack}>Back to Plugins</Button>{pluginGlyph(plugin, 16)}</Toolbar></PageOptions>
+      <PageOptions title={plugin.identity.name} />
+      <Toolbar><SettingsBack onClick={onBack}>Back to Plugins</SettingsBack></Toolbar>
       {plugin.identity.description && <PageExplanation>{plugin.identity.description}</PageExplanation>}
       {updating && <InstallPlugin source={updating} onClose={() => setUpdating(null)} />}
       {uninstalling && <UninstallPlugin pluginId={plugin.identity.id} name={plugin.identity.name}
@@ -998,27 +1000,23 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
   return (
     <>
       <DestinationBar place="Customize" />
-      <PageOptions title="Customize" action={tab === 'list' ? { label: 'Add plugin', run: () => setInstalling(true) } : undefined} />
-      <CustomizeNavigation section="plugins" />
-      <PageOptions search={tab === 'list' ? { label: 'Search plugins', value: query, change: setQuery }
+      <PageOptions title="Customize" action={tab === 'list' ? { label: 'Add plugin', run: () => setInstalling(true) } : undefined}
+        search={tab === 'list' ? { label: 'Search plugins', value: query, change: setQuery }
           : { label: 'Search capabilities', value: capQuery, change: setCapQuery }}
-        choices={[
-          { id: 'section', label: 'Plugin sections', value: section, mode: 'menu', showCount: true,
-            items: [
-              { value: 'installed', label: 'Installed', count: livePlugins(snapshot.plugins).length },
-              { value: 'capabilities', label: 'Capabilities', count: snapshot.contributions.length },
-            ], change: value => setTab(value === 'installed' ? 'list' : 'capabilities') },
-          ...(tab === 'list' ? [] : [
-            { id: 'kind', label: 'Filter by kind', value: capKind, items: [{ value: 'all', label: 'All kinds' }, ...CAP_KINDS],
-              change: (value: string) => setCapKind(value as CapabilityContribution['kind'] | 'all') },
-            { id: 'where', label: 'Where it applies', value: capWhere,
-              items: [{ value: 'anywhere', label: 'Anywhere' }, { value: 'here', label: 'Applies here' }],
-              change: (value: string) => setCapWhere(value as 'anywhere' | 'here') },
-          ]),
-        ]} />
-      <PageExplanation>{pluginToolsReach
-        ? 'Tools, guardrails, context and panels for every runtime in this workspace.'
-        : `Tools, guardrails, context and panels. ${runtime.presentation.name} does not take them in the session request, so they reach it only through its own configuration.`}</PageExplanation>
+        choices={[{ id: 'section', label: 'Plugin sections', value: section, mode: 'menu', showCount: true,
+          items: [
+            { value: 'installed', label: 'Installed', count: livePlugins(snapshot.plugins).length },
+            { value: 'capabilities', label: 'Capabilities', count: snapshot.contributions.length },
+          ], change: value => setTab(value === 'installed' ? 'list' : 'capabilities') }]} />
+      <CustomizeNavigation section="plugins" />
+      {tab !== 'list' && <PageOptions choices={[
+        { id: 'kind', label: 'Filter by kind', value: capKind, items: [{ value: 'all', label: 'All kinds' }, ...CAP_KINDS],
+          change: (value: string) => setCapKind(value as CapabilityContribution['kind'] | 'all') },
+        { id: 'where', label: 'Where it applies', value: capWhere,
+          items: [{ value: 'anywhere', label: 'Anywhere' }, { value: 'here', label: 'Applies here' }],
+          change: (value: string) => setCapWhere(value as 'anywhere' | 'here') },
+      ]} />}
+      {!pluginToolsReach && <PageExplanation>{`${runtime.presentation.name} does not take plugin tools in the session request, so they reach it only through its own configuration.`}</PageExplanation>}
 
       {active && installing && <InstallPlugin onClose={() => setInstalling(false)} />}
       {active && projectInstall && <InstallPlugin source={projectInstall.source} projectPlugin={projectInstall.id} onClose={() => setProjectInstall(null)} />}
@@ -1050,7 +1048,6 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
         </>
       ) : (
         <>
-          <PageExplanation>Everything plugins add right now.</PageExplanation>
           {byKind.length === 0 && (
             <Rows>
               <EmptyState variant="row"

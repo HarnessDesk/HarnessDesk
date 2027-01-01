@@ -96,6 +96,16 @@ enough:
   It also says when Claude Code goes back to work by itself after a background command, and when it is
   done (`ownTurns`), and puts the report that started such a turn back into the replay, where the loader
   leaves it out. See [the decision](decisions.md#work-an-agent-goes-back-to-by-itself-is-a-turn--2026-12-22).
+  It passes on Claude Code's own word that a request is being sent again
+  (`_harnessdesk/turn/retrying`), and ends a turn whose sign-in was refused with a 401 twice in a row. When a
+  declined turn is done again on another model it says which (`_harnessdesk/turn/model`), and sends Claude Code's
+  line about it as a notice on the turn
+  (`AGENT_WORD_NOTICE`, the one kind the adapter takes from a peer: the desk and the phone always show it). See
+  [the decision](decisions.md#a-retry-is-not-part-of-the-conversation-and-a-refused-sign-in-ends-the-wait--2026-12-30).
+  A turn that gave up is failed with `errorKind` `no_connection`, `no_answer` or `own_words` and Claude Code's words,
+  which `adapter-acp` says in the desk's sentence and cleans. The message Claude Code wrote in the answer's place, known
+  by its id, is left out live; a replay has the desk's sentence there, and the host puts the failure it saved back. See
+  [the decision](decisions.md#a-lost-connection-is-said-in-the-desks-words--2026-12-30).
 - **`cursor-acp`** — a real bridge onto `cursor-agent --print
   --output-format stream-json` (the npm `cursor-agent-acp` is a stub that
   ends every turn immediately). It decomposes Cursor's model catalogue into
@@ -266,12 +276,24 @@ first, for that shell and what it starts. Profile files run with the user’s or
 `ZDOTDIR` between profiles so steering survives login PATH resets; system
 startup code that uses it for completion caches can place those caches in
 the stand-in directory. Known reads take a shell fast path;
-non-write verbs pass through, and aliases are read from real git configuration.
-Aliases expanding to writes use the same parser; opaque shell aliases and
-unsupported mutations refuse in Ask and Always modes.
+non-write verbs pass through, and aliases are read from real git configuration,
+with the settings the command itself carries. What a name stood for in the
+stand-in goes to the host with the call, because the host cannot see that
+process's environment; a command the stand-in took for a write is never run
+because the host reads it otherwise.
+Aliases expanding to writes use the same parser; opaque shell aliases,
+unsupported mutations and a name whose meaning could not be read refuse in Ask
+and Always modes. The stand-in is written with the path of the real executable,
+so a program that starts Git with an environment of its own finds it too; a push
+from there is held like any other.
 An unreachable steering socket refuses a write. Shells carry a separate
 steering-only caller token, rejected by the general tool and MCP maps; real
-binary children do not inherit the desk tool tokens. A disconnected caller
+binary children do not inherit the desk tool tokens. The report afterwards
+reads the finished command and the repository's own log of pushes
+(`push-traces.ts`), as it was when the command began and as it is at its end. An
+entry new since then is the command's own where its words name that push and it
+ended well; otherwise it is said as made while the command ran. The app's Push
+runs through `personPushes`, which makes its entries known. A disconnected caller
 cancels its held card before invocation. Forge body files are read only after
 admission, as bounded regular files confined to the checkout, with nonblocking
 opens and a 64 KiB cap. Recorded command text omits bodies and URL userinfo.
@@ -387,11 +409,12 @@ sample.
   conversation reopens it (`resumeSession`, free of tokens). Only an agent that
   is *down*, one that keeps nothing to resume from, or one that cannot say
   which folder the conversation worked in refuses — and then it says which,
-  rather than asking for a resume the interface does not offer. The folder is
-  the agent's word or nothing: an ACP conversation reopens in the folder its
-  agent's `session/list` records — or, for an agent that keeps no listing, the
-  one it accepted when this run of the app opened the conversation — never in
-  the host's own working directory.
+  rather than asking for a resume the interface does not offer. The folder of
+  an ACP conversation is the one the desk's own row has, once its agent's
+  `session/list` says that the conversation is there. For one the desk only
+  knows from that list it is the folder the list records, and for an agent that
+  keeps no listing the one it accepted when this run of the app opened the
+  conversation. It is never the host's own working directory.
 - **History imports** (`history-import.ts`) — on-request, cancellable metadata
   scans in the existing `sessions.sqlite`. The `history/*` methods expose import,
   status, cancellation, title-filtered pages, removal and cached-body clearing.
@@ -405,6 +428,9 @@ sample.
   agent interactions, such as command executions"; Cursor keeps nothing
   readable; ACP replay is lossy. The host's copy is what a reopened
   conversation shows, enriched with tokens remembered across restarts.
+  Where an agent vouches that a read replays its whole record (`completeReplay`,
+  Claude Code), the copy is not touched at all: what the record has behind it is
+  added at the end (`adopt-replay.ts`, [the decision](decisions.md#opening-a-chat-never-changes-what-the-desk-has-of-it--2026-12-30)).
   Closed, quiet conversations can retain only metadata and reopen state in the
   registry. Releasing a body requires an exact SQLite write, independent
   readback and unchanged record authority; a successful write alone is not
@@ -412,6 +438,13 @@ sample.
   observed material protected. New generations cannot replace an older
   generation's unacknowledged body. Host recovery descriptors have a separate
   8 MiB logical serialized budget; a failed reservation keeps the body loaded.
+  A read that opens nothing (a phone's, a browser's) may bring the agent's
+  record into the saved copy of a released conversation; it renews that
+  descriptor, and the next event goes on from whatever copy is kept then.
+  While no copy can be read, new activity is shown over what is there
+  (`historyPending`), and is set aside (`heard-since.ts`) to be joined and saved
+  at the next event, opening or quit: the copy as it is, the agent's record
+  weighed against it as at any opening, then what was said since.
   Reading a closed conversation returns its full durable transcript without
   retaining the body in the next sync. Working conversations keep their live
   bodies, approvals and queued input. Removed workspace folders are excluded
@@ -533,8 +566,9 @@ sample.
   six-value lane environment is supplied by the host to each new/resumed agent
   process whose runtime can take it per session; the renderer never reads or
   invents it. A lane needs only its checkout from a runtime — the cwd, from the
-  desk's own lane record, is the confinement; released lanes also refuse browser
-  tools — so a runtime that cannot take the variables is still seated in its
+  desk's own lane record, is the confinement; a released lane also refuses browser
+  tools, except one the desk freed by itself (`freed`: its Team is wrapped), whose
+  conversation opens as any other, without lane ports — so a runtime that cannot take the variables is still seated in its
   lane, and its standing order tells it the values to pass explicitly.
   A settled Run keeps its Seats open for follow-ups. A Seat that held work
   releases its live session after all its cards are done and it has no turn,
@@ -821,7 +855,7 @@ flow across several domains through the context the host really builds.
 State lives in `~/.harnessdesk/` (overridable by `HARNESSDESK_HOME`):
 `state.json` (workspaces and UI preferences), `agents.json` (the ACP registry
 and fallback commands), `credentials.json`, `usage.sqlite` (the spend ledger),
-`sessions.sqlite` (the conversation index, turn metadata, items, search and paused replies),
+`sessions.sqlite` (the conversation index, turn metadata, items, search, paused replies, and, for each turn, what was changed before it and where its work was committed),
 `sessions-YYYY-MM-DD.sqlite` (the newest three daily snapshots, and those from
 before a damaged `sessions.sqlite` as long as its copy is there),
 `transcripts/` (legacy files retained after the list-only seed),
@@ -832,7 +866,7 @@ folders when no project is chosen), `logs/` (`host.ndjson`, set aside at 10 MB a
 `names.json`, `session-picks.json` (the model, effort and permission mode each
 conversation was last on; while a model changed from a phone is watched, its
 permissions as they stood before), `chat-names.json` (the names agents gave when
-asked), `team/`, `acp-registry.json`, `downloads/`,
+asked, and the words a person chose for a chat, to know them by), `team/`, `acp-registry.json`, `downloads/`,
 `attachment-trust.json` and `attachments/seats/` (a person's local approvals
 and every Seat's frozen attachment history), and `goals/memory-archive/`
 (retained citation snapshots, beside `goals/` itself).
@@ -1172,6 +1206,10 @@ and backups explicitly report refused projects while including healthy ones
 Capture does bounded work, and none when nothing it reads has changed. The reader checks the repository's metadata once for a batch of reads, at the batch's first read, and keeps what Git says about an object id (its type, a commit's parents, the patch between two commits) but never an answer about a missing object and never past a failed check. A reconcile pass is skipped while the commits, ref moves, facts and Seats it reads are as it last left them; it reads at most 128 ranges, eight to a batch with a turn for the event loop after each, and leaves the rest for the next pass. A range it could not read waits for something to change and never starts a pass by itself. A scan that found nothing new writes no checkpoint, and the checkpoint in force is read without reading those it superseded, so an idle desk's journal stops growing. The private view is a folder in the state directory: it is removed when its reader closes, when an admission is abandoned and when the process exits, and at startup the plane sweeps those in its own state folder that nothing owns ([why](decisions.md#provenance-capture-does-bounded-work-and-leaves-nothing-behind)).
 
 An association needs a locally observed diff fact, a matching checkout and a compatible Seat lifetime. Reconciliation adds links to immutable original observations; it does not move checks or reviews to a rewritten commit. Capture preferences belong to this machine, default to on, and are shared by a project's linked checkouts.
+
+## What a Seat ran on
+
+A Seat's record says what was asked for (`seat`) and what was read back when it was kept (`seatLabel`). Neither follows the conversation, so the host writes each turn of an open Seat beside it in the evidence store (`SeatBook.keepTurn`): the model and effort from the live controls, each with when the desk learned it and whether the agent did anything on it (`agentDidWork`, or a `turn/model` move an adapter reports: Codex's reroute, and Claude Code doing a declined turn again, which `packages/claude-acp/src/model-wire.ts` brings across ACP as `_harnessdesk/turn/model`, with whether what the first model wrote was taken back), and the time worked from the turn's own measure or the desk's clock, less its connection gaps. A turn is written as it begins, as it first does work on a model, and as it is settled, whenever it stops running — completed, cut by a quit, or gone with its agent. `SeatRecord.ran` is folded from those lines (`ranOf`), so every reader of the store has it, and travels wherever the record does; a wrap freezes it into the receipt. Every surface reads it through `packages/protocol/src/seat-ran.ts` ([why](decisions.md#what-a-member-ran-on-is-kept-from-its-turns-not-from-what-was-asked--2026-12-31)).
 
 ## The run record
 

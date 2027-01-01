@@ -186,7 +186,24 @@ const spanOf = (id: string): { from: number; to: number } | undefined => {
   return match && from <= to ? { from, to } : undefined
 }
 const within = (at: number | undefined, span: { from: number; to: number }) => at !== undefined && at >= span.from && at <= span.to
-const clip = (text: string, max: number) => { const flat = text.replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat }
+const clip = (text: string, max: number) => {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  if (flat.length <= max) return flat
+  const end = (flat.codePointAt(max - 2) ?? 0) > 0xffff ? max - 2 : max - 1
+  return `${flat.slice(0, end)}…`
+}
+
+/** The receipt uses an option's exact label only for an option that was picked. */
+const ownAnswer = (text: string, options: LeadAsk['options']): string => {
+  const clean = text.replace(/\p{Cc}/gu, ' ')
+  let shown = clip(clean, 60)
+  while (shown.length > 1 && options.some(option => option.label === shown)) shown = clip(clean, shown.length - 1)
+  if (options.some(option => option.label === shown)) {
+    shown = '…'
+    while (options.some(option => option.label === shown)) shown += '…'
+  }
+  return shown
+}
 const refused = () => Object.assign(new Error('lead-ask-expired'), { wireCode: 'lead-ask-expired' })
 const replaced = () => Object.assign(new Error('A newer question replaced this one.'), { wireCode: 'lead-ask-replaced' })
 /** The question an assistant message asks the person, as `leadMessageAsk` reads it; nothing for any other message. */
@@ -304,7 +321,7 @@ export const leadAskOption = <T extends { readonly label: string }>(options: rea
 
 /** How long after an answer or an expiry the same words, sent without the question's id, are still taken for a late tap. */
 export const LEAD_LATE_TAP_MS = 10 * 60_000
-interface ExpiryNote { readonly text: string; readonly after: string | undefined; readonly note: string; messageId?: string }
+interface QuestionNote { readonly text: string; readonly after: string | undefined; readonly note: string; messageId?: string }
 export class LeadPresenceStore {
   /** Called after admissions and background producers have stopped, before releasing the owner. */
   async idle(): Promise<void> { await this.#tail }
@@ -313,7 +330,7 @@ export class LeadPresenceStore {
   #stored: Stored = fresh()
   #loaded = false
   #unreadable = false
-  /** The record changed on load (reports settled) and is written with the next write even if nothing else changes. */
+  /** Recovery changed the record on load, so the next write must save it. */
   #settled = false
   /** The report questions the thread already held when this store opened: the only ones an upgrade may settle. */
   readonly #before: ReadonlySet<string>
@@ -346,8 +363,22 @@ export class LeadPresenceStore {
           ...(samples.length ? { spend: samples } : {}), ...(absence ? { away: absence } : {}) }
       } catch { await this.#setAside(); this.#stored = fresh() }
     } else if (read.kind === 'io') return
+    this.#recoverUnsentAnswers()
     this.#settleOldReports()
     this.#loaded = true
+  }
+  /** Give back a claim made before a crash if the retained journal shows no person message reached it. */
+  #recoverUnsentAnswers(): void {
+    const messages = this.ports.messages()
+    const lastPerson = messages.findLastIndex(message => message.role === 'user' && !message.wake &&
+      (message.source === undefined || message.source === 'person'))
+    for (const message of messages.slice(lastPerson + 1)) {
+      const record = this.#stored.asks[message.id]
+      if (!record?.answer || !askOf(message)) continue
+      delete record.answer
+      delete record.retryAnswerMessageId
+      this.#settled = true
+    }
   }
   /**
    * A report question the thread held when this store opened, with no record of its own, was asked while no build that
@@ -838,8 +869,8 @@ export class LeadPresenceStore {
     if (!after || after.id !== this.#stored.asks[message.id]?.retryAnswerMessageId || leadAskOption(ask.options, after.text)?.id !== option.id) return null
     return message.id
   }
-  /** Notes for the model about messages the person sent after a question ran out; each belongs to one message. */
-  #notes: ExpiryNote[] = []
+  /** Notes for the model about the question a person was answering or had talked past. */
+  #notes: QuestionNote[] = []
 
   #lastPersonMessage(): { id: string; text: string } | undefined {
     const messages = this.ports.messages()
@@ -858,10 +889,10 @@ export class LeadPresenceStore {
   }
 
   /**
-   * A line for the turn that answers the person's message, when it arrived after a question went stale; read once. The turn for
-   * a newer message supersedes an older note, and a scheduled or proactive turn never takes one.
+   * A line for the turn that answers the person's message, read once. The turn for a newer message supersedes
+   * an older note, and a scheduled or proactive turn never takes one.
    */
-  takeExpiryNote(proactive = false): string | undefined {
+  takeQuestionNote(proactive = false): string | undefined {
     if (proactive) return undefined
     const latest = this.#lastPersonMessage()
     if (!latest) { this.#notes = []; return undefined }
@@ -876,18 +907,30 @@ export class LeadPresenceStore {
   }
 
   /**
-   * Called before the person's text is sent. A text that is the label of an option of the newest open question is an
-   * answer to it: an expired question refuses it, so a stale tap does nothing, and the first answer wins, so a second
-   * device is refused. A tap names its question; one that names none the thread holds is refused. Other words after an
-   * expired question carry a note to the model that nothing was done. Returns a step to run once the send is over.
+   * Words naming a question answer it, whether they match an option or give an answer of their own. Without an id,
+   * only a matching option answers the newest question. An expired question refuses the answer, and the first
+   * answer wins when two devices reply. Other words after an
+   * expired question carry a note to the model that nothing was done. `null` says the words are a message of their own:
+   * they never answer a question that is open, and are held to one that has just closed as words without an id are.
+   * Returns a step to run once the send is over.
    */
-  async beforeSend(device: LeadDeviceRef | undefined, text: string, askId?: string): Promise<((sent: boolean, messageId?: string) => Promise<void>) | null> {
+  async beforeSend(device: LeadDeviceRef | undefined, text: string, ask?: string | null): Promise<((sent: boolean, messageId?: string) => Promise<void>) | null> {
     const by = device?.label ?? 'Desktop'
+    const askId = ask ?? undefined
     // A thread that holds no question sends its words as words, whatever state the presence file is in.
     if (!askId && !this.#newestAsk()) return null
     // The question is chosen inside the write queue, after every write ahead of this one: a newer question that landed
     // while these words waited takes them, never the one it replaced.
-    return this.#write(() => {
+    let note: QuestionNote | undefined
+    const noteFor = (body: string) => {
+      const entry: QuestionNote = { text, after: this.#lastPersonMessage()?.id, note: body }
+      note = entry
+      return (sent: boolean, messageId?: string) => {
+        if (!sent) this.#notes = this.#notes.filter(held => held !== entry)
+        else if (messageId) entry.messageId = messageId
+      }
+    }
+    const settle = await this.#write(() => {
       this.#observeAsks()
       // A tap names the question it answers, so a later message in the thread cannot turn it into plain words. Typed
       // words without an id go to the newest question only.
@@ -900,38 +943,39 @@ export class LeadPresenceStore {
       const stale = !open ? this.#newestAsk() : undefined
       const target = open ?? stale
       if (!target) return null
-      // A tap is its option. Typed words are an answer only when they are the option itself, folded, and never when they
-      // say again the request the question was asked about: a repeat from another device answers nothing.
+      // A named answer can give its own words. Without an id, a matching option is an answer unless the person
+      // repeated the request the question was asked about.
       const tapped = askId || !this.#repeatsAskedRequest(target.id, text) ? leadAskOption(target.ask.options, text) : undefined
       if (stale && !tapped) return null
       const record = this.#stored.asks[target.id], now = this.ports.now()
       const expired = !record?.answer && record?.expiresAt !== undefined && record.expiresAt <= now
-      const option = tapped
+      const option = tapped?.label ?? (askId ? ownAnswer(text, target.ask.options) : undefined)
       // Untagged words are held to a refusal only while they can still be a late tap: the question is the Lead's last word
       // and its answer or expiry is recent. A tap that names its question is refused whenever it arrives.
       const since = record?.answer?.at ?? (expired ? record!.expiresAt : undefined)
       const lastAssistant = [...this.ports.messages()].reverse().find(message => message.role === 'assistant')
       const fresh = askId !== undefined || (lastAssistant?.id === target.id && since !== undefined && now - since <= LEAD_LATE_TAP_MS)
       if (option && record?.answer) { if (fresh) throw Object.assign(new Error(`Already answered on ${record.answer.by}`), { wireCode: 'lead-ask-answered' }); return null }
+      if (ask === null && !expired) return null
       // A tap on a question a newer one replaced does nothing: the person is answering the newer one, or nothing.
       if (option && askId && record && this.#replacedBy(target.id, record, now)) throw replaced()
       if (stale) { if (expired && option && fresh) throw refused(); return null }
       if (!option || (expired && !fresh)) {
         if (!expired || askId) return null
-        const entry: ExpiryNote = { text, after: this.#lastPersonMessage()?.id, note: `The question ${quoteLeadWorkText(target.ask.question, 120)} expired at ${new Date(record!.expiresAt!).toISOString()}; nothing was done. The person's message above is a new request, not an answer to it.` }
-        this.#notes = [...this.#notes, entry].slice(-8)
-        return async (sent: boolean, messageId?: string) => {
-          if (!sent) this.#notes = this.#notes.filter(held => held !== entry)
-          else if (messageId) entry.messageId = messageId
-        }
+        const settleNote = noteFor(`The question ${quoteLeadWorkText(target.ask.question, 120)} expired at ${new Date(record!.expiresAt!).toISOString()}; nothing was done. The person's message above is a new request, not an answer to it.`)
+        return async (sent: boolean, messageId?: string) => { settleNote(sent, messageId) }
       }
       if (expired) throw refused()
-      const claim = { option: option.label, by, at: now }
+      const settleNote = askId && !tapped
+        ? noteFor(`The person's message above answers your question ${quoteLeadWorkText(target.ask.question, 120)}.`)
+        : undefined
+      const claim = { option, by, at: now }
       if (record) record.answer = claim
       // A send that did not go through gives the answer back, so the question stays open for another try.
       return async (sent: boolean, messageId?: string) => {
+        settleNote?.(sent, messageId)
         if (!sent) await this.#write(() => { if (record && this.#stored.asks[target.id]?.answer?.at === claim.at && this.#stored.asks[target.id]?.answer?.by === by) delete this.#stored.asks[target.id]!.answer }).catch(() => {})
-        else if (target.ask.retryOf && messageId) {
+        else if (tapped && target.ask.retryOf && messageId) {
           this.#retryCommits.add(target.id)
           try {
             await this.#write(() => {
@@ -947,6 +991,8 @@ export class LeadPresenceStore {
         this.ports.changed?.()
       }
     })
+    if (note) this.#notes = [...this.#notes, note].slice(-8)
+    return settle
   }
   /** Whether `text` says again the person's request the question `id` was asked about. */
   #repeatsAskedRequest(id: string, text: string): boolean {

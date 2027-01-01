@@ -12,7 +12,7 @@ import { isRuntimeDown, reopenAgainAfter, REOPEN_WAITS_MS } from './reopen-again
 import { shownOutcome } from '@harnessdesk/client/views'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
-import { automaticRoundNumber, automaticRoundsClosed, validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep, WRITER_FEEDBACK_LIMIT, writeReviewCheckOf, splitCardTitle, REVIEW_AGAIN_NOTE, REVISE_NOTE } from '@harnessdesk/protocol'
+import { automaticRoundNumber, automaticRoundsClosed, validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep, WRITER_FEEDBACK_LIMIT, writeReviewCheckOf, splitCardTitle, REVIEW_AGAIN_NOTE, REVISE_NOTE, CHECK_OUTPUT_LEAD, CHECK_OUTPUT_END_LEAD, WAITS_FOR_YOU } from '@harnessdesk/protocol'
 import type {
   CeilingLevel,
   CompiledFlow,
@@ -79,7 +79,7 @@ import { decideLoop, FINDINGS_PAUSE, QUESTION_STOP, roundLimit } from './finding
 import { ensureDirectory, syncDirectory } from './directory-sync.js'
 import { strayedAdvice, type Named, type Strayed } from './card-commit.js'
 import { handedCheckout, writes } from './flow-handed.js'
-import { INDEPENDENT_PROVIDER, independentProviderReason, type FlowIndependenceRuntimes } from './flow-provider.js'
+import { INDEPENDENT_PROVIDER, independentProviderReason, saidOfSeat, type FlowIndependenceRuntimes } from './flow-provider.js'
 import { mayCommit, resolveCheckGuard, reviewsIn } from './flow-policy.js'
 import type { FindingJournal, FindingJournalEntry } from './findings/journal.js'
 import type { PublicationEntry, PublicationJournal, StoredPublication } from './findings/publication.js'
@@ -128,7 +128,7 @@ export type StoredFlowExecution = FlowExecution & {
   /** Each check round's plan, by round number, written when the round's cards were: see `CheckPlan`. */
   checkPlans?: Readonly<Record<string, CheckPlan>>
   /** Mapped check results whose card completion is still pending, saved with the finished operation. */
-  checkCompletions?: Readonly<Record<string, { readonly outcome: string; readonly tail: string; readonly handoff?: string }>>
+  checkCompletions?: Readonly<Record<string, { readonly outcome: string; readonly tail: string; readonly handoff?: string; readonly cut?: true }>>
   /** Each agent round's seating against the work it is handed, by round number, written before any of its Seats opens: see `SeatPlan`. */
   seatPlans?: Readonly<Record<string, SeatPlan>>
   /** Each finding command a Seat of this run made, by operation key, journaled before its record is appended. */
@@ -302,7 +302,7 @@ export interface FlowStartRequest {
   readonly sourcePath: string | null
   readonly attended?: boolean
   readonly overrides?: Readonly<Record<string, readonly FlowSeat[]>>
-  /** From the preview token only: roles the person confirmed as independent at start. */
+  /** From the preview token only: the questions about independence the person said yes to (`FlowProblem.confirm.id`). */
   readonly independent?: readonly string[]
   readonly independentRuntimes?: FlowIndependenceRuntimes
   readonly compiled: CompiledFlow
@@ -598,7 +598,7 @@ export interface FlowExecutionPort {
     where: { readonly cwd: string; readonly timeoutSec: number; readonly flowContext?: string; readonly signal?: AbortSignal; readonly onStarted?: () => void },
     /** `advisory`: a Seat's `run_check` — recorded so no rule counts it (#1082). */
     card: { readonly goal: string; readonly card: number; readonly name: string; readonly round: number; readonly advisory?: true },
-  ): Promise<{ readonly result: { readonly exit: number | null; readonly timedOut: boolean; readonly tail: string }; readonly evidence: string | null; readonly problem: string | null }>
+  ): Promise<{ readonly result: { readonly exit: number | null; readonly timedOut: boolean; readonly tail: string; readonly cut?: true }; readonly evidence: string | null; readonly problem: string | null }>
   /** The durable results of a Flow check card, in append order. */
   checkResults?(goal: string, card: number): Promise<{ readonly records: readonly EvidenceRecord[]; readonly complete: boolean }>
   /** Admission checks only the host's verified recorded process identity, never the checkout. */
@@ -948,12 +948,12 @@ export type RuleDecision =
   | { readonly kind: 'fire'; readonly rule: FlowPolicyRule; readonly evidence: readonly string[] }
   | { readonly kind: 'wait'; readonly rule: FlowPolicyRule; readonly reason?: string; readonly pullRequestWait?: number }
   /** `passed`: each guarded rule whose answers matched but whose evidence contradicted it, and why. */
-  | { readonly kind: 'none'; readonly passed?: readonly { readonly rule: string; readonly reason: string }[] }
+  | { readonly kind: 'none'; readonly passed?: readonly { readonly rule: string; readonly reason: string; readonly unchanged?: number }[] }
 
 /** What one rule's evidence guard decided, however it was computed. `reason` says what it waits for, or what contradicted it. */
 export type RuleEvidence =
   | { readonly state: 'matched'; readonly evidence: readonly string[] }
-  | { readonly state: 'no-match'; readonly reason?: string }
+  | { readonly state: 'no-match'; readonly reason?: string; readonly unchanged?: number }
   | { readonly state: 'waiting'; readonly reason?: string; readonly pullRequestWait?: number }
 
 /**
@@ -969,7 +969,7 @@ export const decide = async (
   outcomes: readonly (string | null)[],
   evidence: (rule: FlowPolicyRule) => Promise<RuleEvidence>,
 ): Promise<RuleDecision> => {
-  const passed: { rule: string; reason: string }[] = []
+  const passed: { rule: string; reason: string; unchanged?: number }[] = []
   for (const rule of policy.rules) {
     if (rule.on !== role) continue
     const answers = rule.when && (rule.when.every?.length || rule.when.any?.length)
@@ -983,7 +983,7 @@ export const decide = async (
       return { kind: 'wait', rule, ...(found.reason ? { reason: found.reason } : {}),
         ...(found.pullRequestWait !== undefined ? { pullRequestWait: found.pullRequestWait } : {}) }
     }
-    if (found.reason) passed.push({ rule: rule.id, reason: found.reason })
+    if (found.reason) passed.push({ rule: rule.id, reason: found.reason, ...(found.state === 'no-match' && found.unchanged !== undefined ? { unchanged: found.unchanged } : {}) })
   }
   return passed.length > 0 ? { kind: 'none', passed } : { kind: 'none' }
 }
@@ -2563,6 +2563,7 @@ export class FlowExecutions {
         : result.reason
       return { state: 'waiting', reason, pullRequestWait: subject.card }
     }
+    if (result.state === 'no-match' && result.unchanged !== undefined) return { state: 'no-match', reason: result.reason!, unchanged: result.unchanged }
     return result.reason ? { state: result.state, reason: result.reason } : { state: result.state }
   }
 
@@ -5365,12 +5366,20 @@ export class FlowExecutions {
     return out
   }
 
-  #confirmedReviewers(run: StoredFlowExecution, role: string, predecessors: readonly string[], actual: readonly (string | null)[]): readonly string[] {
-    if (!run.independent?.includes(role) || !run.independentRuntimes) return []
+  /** The agent the person said yes to on each seat of this role, by its place; a seat they said nothing of holds none. */
+  #confirmedReviewers(run: StoredFlowExecution, role: string, predecessors: readonly string[], actual: readonly (string | null)[]): readonly (string | undefined)[] {
+    if (!run.independent?.length || !run.independentRuntimes) return []
     const expected = new Set(predecessors.flatMap(id => run.independentRuntimes?.[id] ?? []))
     const observed = new Set(actual)
     if (expected.size === 0 || expected.size !== observed.size || [...expected].some(runtime => !observed.has(runtime))) return []
-    return run.independentRuntimes[role] ?? []
+    return (run.independentRuntimes[role] ?? []).map((runtime, index) => saidOfSeat(run.independent, role, index) ? runtime : undefined)
+  }
+
+  /** Whether a yes stands for this open seat on `runtime`: its own, by its card's place in the round, or every seat's where that is not recorded. */
+  #saidOf(run: StoredFlowExecution, role: string, seat: string, confirmed: readonly (string | undefined)[], runtime: string): boolean {
+    const card = run.operations.find((one) => one.kind === 'seat' && one.seat === seat)?.card
+    const place = run.rounds.find((one) => one.role === role && one.seats.includes(seat))?.cards.findIndex((one) => one === card) ?? -1
+    return place >= 0 ? confirmed[place] === runtime : confirmed.includes(runtime) && confirmed.every((one) => one !== undefined)
   }
 
   /**
@@ -5966,8 +5975,8 @@ export class FlowExecutions {
         const output = outcome.result.tail.slice(-TAIL_LIMIT)
         await this.#put(this.#operation({ ...current, checkCompletions: {
           ...current.checkCompletions, [key]: { outcome: said, tail: output.slice(0, 400),
-            ...(failed && output ? { handoff: output } : {}) },
-        } }, key, { kind: 'check', state: 'finished', card, seat: null }))
+            ...(failed && output ? { handoff: output, ...(outcome.result.cut || outcome.result.tail.length >= TAIL_LIMIT ? { cut: true as const } : {}) } : {}) },
+        } }, key, { kind: 'check', state: 'finished', card, seat: null, exit: outcome.result.exit, timedOut: outcome.result.timedOut }))
         return this.#completeCheckCard(id, key, card)
       }
       if (!background) return complete()
@@ -5998,7 +6007,9 @@ export class FlowExecutions {
     const run = this.#get(id)
     const result = run.checkCompletions?.[key]
     if (!result) return true
-    const context = result.handoff ? `Check output:\n${result.handoff}` : null
+    // Where only the end of the output was kept the card says so: its first line may be a fragment.
+    const lead = result.cut ? CHECK_OUTPUT_END_LEAD : CHECK_OUTPUT_LEAD
+    const context = result.handoff ? `${lead}${result.handoff}` : null
     await this.#team.intentAction(run.goal, card, 'done', result.tail || undefined, result.outcome, context, undefined,
       run.intake ? { kind: 'trigger', trigger: run.intake.trigger } : { kind: 'flow', name: run.document.flow.name })
     // The board can roll back an unsuccessful save without throwing. Keep the result pending until it is durable.
@@ -6338,7 +6349,13 @@ export class FlowExecutions {
       const from = cards.length > 1 ? 'them' : 'it'
       const why = (found.decision.passed ?? []).map((one) => `${one.rule} did not apply: ${one.reason}`).join('; ')
       const rules = policyOf(run).rules.filter((rule) => rule.on === last.role)
-      const card = cards.find((card) => !rules.some((rule) => guardHolds(rule.when ?? {}, [card.outcome ?? null]))) ?? cards[0]!
+      // A card that committed nothing, where a rule takes its answer and was passed over for that.
+      const unchanged = cards.find((card) => (found.decision.kind === 'none' ? found.decision.passed ?? [] : []).some((one) => {
+        const when = rules.find((rule) => rule.id === one.rule)?.when
+        return one.unchanged === card.id && [...(when?.every ?? []), ...(when?.any ?? [])].includes(card.outcome ?? '')
+      }))
+      const card = cards.find((card) => !rules.some((rule) => guardHolds(rule.when ?? {}, [card.outcome ?? null])))
+        ?? unchanged ?? cards[0]!
       const complete = cards.every((card) => card.state === 'done' && card.outcome != null) &&
         (Object.hasOwn(policyOf(run).complete ?? {}, last.role)
           ? completesRound(policyOf(run), last.role, cards.map(card => card.outcome ?? null))
@@ -6347,8 +6364,8 @@ export class FlowExecutions {
       const landed = byPerson && !cards.some((card) => card.outcome === 'merged') && policyOf(run).roles.some((role) => role.id === last.role && role.kind === 'person' && role.outcomes.includes('merged'))
         ? await this.#landedBefore(run, last, [...new Set(cards.flatMap((card) => card.dependsOn))]) : null
       const stays = landed ? `; revision ${landed.at.slice(0, 7)} stays on ${landed.branch}` : ''
-      await this.#finish(id, 'settled', complete ? `${answered}${stays}; this run is complete.` : `${answered}${stays}; no rule continues from ${from}, so this waits for you${why ? ` — ${why}` : ''}`,
-        complete ? { kind: 'complete' } : { kind: 'unrouted', card: card.id, outcome: card.outcome ?? 'nothing' })
+      await this.#finish(id, 'settled', complete ? `${answered}${stays}; this run is complete.` : `${answered}${stays}; no rule continues from ${from}, ${WAITS_FOR_YOU}${why ? ` — ${why}` : ''}`,
+        complete ? { kind: 'complete' } : { kind: 'unrouted', card: card.id, outcome: card.outcome ?? 'nothing', ...(unchanged === card ? { unchanged: true as const } : {}) })
       return
     }
     await this.#open(id, found.decision.rule.then, { key: `after:${last.n}:${found.decision.rule.id}`, evidence: found.decision.evidence }, found.completed)
@@ -6739,7 +6756,7 @@ export class FlowExecutions {
     if (role.independentOf.length > 0) {
       const writers = await this.#writerSeats(run, role.independentOf)
       const confirmed = this.#confirmedReviewers(run, role.id, role.independentOf, writers.map(one => one.runtime))
-      const reason = independentProviderReason(provider, new Set(writers.map(one => one.provider)), confirmed.includes(target))
+      const reason = independentProviderReason(provider, new Set(writers.map(one => one.provider)), this.#saidOf(run, role.id, String(seat.id), confirmed, target))
       if (reason) return reason.kind === 'sameProvider' ? 'it shares a provider with the work this seat must be independent of' : unknown
     }
     const policy = policyOf(run)
@@ -6753,7 +6770,7 @@ export class FlowExecutions {
       for (const id of new Set(run.rounds.filter((one) => one.role === other.id).flatMap((one) => one.seats))) {
         const reviewer = this.#port.seatOf(id)
         if (!reviewer) continue
-        const reason = independentProviderReason(await this.#port.providerOf(reviewer.session.runtime, reviewer.checkout.cwd), new Set([provider]), confirmed.includes(reviewer.session.runtime))
+        const reason = independentProviderReason(await this.#port.providerOf(reviewer.session.runtime, reviewer.checkout.cwd), new Set([provider]), this.#saidOf(run, other.id, id, confirmed, reviewer.session.runtime))
         if (reason) return reason.kind === 'sameProvider' ? 'it shares a provider with a seat that must be independent of this one' : unknown
       }
     }

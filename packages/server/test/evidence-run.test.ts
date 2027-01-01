@@ -162,6 +162,18 @@ test('only the last of a long output is kept, and without its colour codes', asy
   assert.equal(run.tail.length, TAIL_LIMIT)
   assert.ok(run.tail.includes('colour-sentinel'))
   assert.equal(run.tail.includes('\x1b'), false)
+  assert.equal(run.cut, true, 'it says only the end was kept')
+})
+
+test('an output whose start was dropped as it arrived begins on a whole line, however little is left without its colours', async () => {
+  const cwd = tempDir('hd-run-')
+  // Far more than is held while it arrives, nearly all of it colour codes: what is left is shorter than what is kept.
+  await writeFile(join(cwd, 'colours.cjs'), "process.stdout.write(('head ' + '\\x1b[31m\\x1b[0m'.repeat(20) + 'tail\\n').repeat(400))\n")
+  const run = await runCommand(`${JSON.stringify(process.execPath)} colours.cjs`, { cwd, timeoutSec: 30 })
+  assert.equal(run.exit, 0)
+  assert.ok(run.tail.length < TAIL_LIMIT, String(run.tail.length))
+  assert.match(run.tail, /^head tail\n/)
+  assert.equal(run.cut, true, 'it says only the end was kept, however short that reads')
 })
 
 test('the retained tail has no Unicode C1, string, or incomplete terminal controls', async () => {

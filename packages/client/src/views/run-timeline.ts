@@ -4,7 +4,7 @@ import { reviewPublication, runPublication, type ReviewPublication } from './rev
 import { wordOf } from './words.js'
 import { shownOutcome } from './answer-words.js'
 import { pendingFlowCards, runNeedsAttention } from './run-attention.js'
-import { runStory } from './run-story.js'
+import { runStory, type RunStory } from './run-story.js'
 import { runStopper, stoppedTitle } from './run-stopper.js'
 import { reviewRound, roundWords } from './review-round.js'
 
@@ -43,6 +43,8 @@ export interface RunHeader {
    * every other Run, whose pull request (or nothing yet) says the rest.
    */
   answer: { revision: string } | null
+  /** Set when the Run stopped on an answer no step follows (`runStory`): what a failed check printed, and the host's record. */
+  unrouted: NonNullable<RunStory['unrouted']> | null
 }
 /** One attempt of a round of competitors, as the judge's pick reads it. */
 export interface RunAttempt {
@@ -251,7 +253,8 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
   const header: RunHeader = { run: execution.id, flow: execution.document.flow.name, state: execution.state, needsYou, publication,
     revision: execution.revision ?? null, continues: execution.continues ?? null, end: execution.end,
     interruptedCheck: !execution.providers && execution.state === 'stalled' ? execution.operations.find(one => one.kind === 'check' && one.state === 'uncertain')?.card ?? null : null,
-    answer: null }
+    answer: null,
+    unrouted: execution.end?.kind === 'unrouted' ? runStory({ execution, cards: input.cards }).unrouted ?? null : null }
   const rows: RunTimelineRow[] = [row('start', 'start', 'Start', { detail: input.origin ?? null, since: execution.startedAt ?? null })]
   if (execution.brief) rows.push(row('brief', 'brief', 'Brief', { detail: execution.brief }))
   const sorted = [...execution.rounds].sort((a, b) => a.n - b.n)

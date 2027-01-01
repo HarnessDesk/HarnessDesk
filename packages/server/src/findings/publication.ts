@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import {
-  DESK_POST_MARKER, SUMMONS_WORD, type EvidenceRecord, type EvidenceView, type FindingAnchor, type FindingId, type FindingPost, type FindingRoundPublication, type FindingView, type SeatRecord,
+  DESK_POST_MARKER, SUMMONS_WORD, seatRunsWords, type EvidenceRecord, type EvidenceView, type FindingAnchor, type FindingId, type FindingPost, type FindingRoundPublication, type FindingView, type SeatRecord,
 } from '@harnessdesk/protocol'
 import { renderSignature } from '@harnessdesk/plugins'
 
@@ -381,27 +381,35 @@ export const chainOf = (segments: readonly string[], from = ''): string =>
   segments.reduce((chain, segment) => sha256(`${chain}\u0000${segment}`), from)
 export const APPEND_JOIN = '\n\n'
 
-/** The signature seat a Seat record makes: its immutable readback, never the conversation's current options. */
-export const forgeSeatOf = (seat: SeatRecord, team: string | null = null, round: number | null = null): Parameters<typeof renderSignature>[1] => ({
-  agent: seat.agent?.name ?? seat.seatLabel.split(' · ')[0] ?? seat.seat.runtime,
-  version: null,
-  model: seat.seat.model ?? null,
-  effort: seat.seat.effort ?? null,
-  thinking: seat.seat.thinking ?? false,
-  label: seat.seatLabel,
-  role: seat.board ? seat.role : null,
-  team: seat.board ? team : null,
-  round: seat.board ? round : null,
-})
+/**
+ * The signature seat a Seat record makes: what the desk recorded its turns ran
+ * on by then, never the conversation's current options. A record from before
+ * turns were kept signs as it did, so what waits to be posted still reads the same.
+ */
+export const forgeSeatOf = (seat: SeatRecord, team: string | null = null, round: number | null = null): Parameters<typeof renderSignature>[1] => {
+  const ran = seat.ran?.on.at(-1)
+  return {
+    agent: seat.agent?.name ?? seat.seatLabel.split(' · ')[0] ?? seat.seat.runtime,
+    version: null,
+    model: ran ? ran.model : seat.recordsTurns ? null : seat.seat.model ?? null,
+    effort: ran ? ran.effort : seat.recordsTurns ? null : seat.seat.effort ?? null,
+    thinking: seat.seat.thinking ?? false,
+    label: ran || seat.recordsTurns ? seatRunsWords(seat) : seat.seatLabel,
+    role: seat.board ? seat.role : null,
+    team: seat.board ? team : null,
+    round: seat.board ? round : null,
+  }
+}
 
 /** Who made a claim, in words, from the Seat record; never an id, never the agent's own text. */
 const whoOf = (seat: SeatRecord | null): string =>
-  seat ? `${inert(seat.agent?.name ?? 'A flow Seat')} (${inert(seat.seatLabel)})` : 'A Seat this desk no longer has a record of'
+  seat ? `${inert(seat.agent?.name ?? 'A flow Seat')} (${inert(seat.ran?.on.length || seat.recordsTurns ? seatRunsWords(seat) : seat.seatLabel)})` : 'A Seat this desk no longer has a record of'
 
 /** What a body is rendered from: records by id, Seats by id, and the person's review signature template. */
 export interface BodySources {
   readonly records: ReadonlyMap<string, EvidenceRecord>
-  seat(id: string): SeatRecord | null
+  /** The Seat's record as it stood at `at` (`SeatBook.asOf`). */
+  seat(id: string, at: number): SeatRecord | null
   readonly template: string
   teamOf?(board: string): string | null
   reviewRoundOf?(seat: SeatRecord, round: number | null): number | null
@@ -429,7 +437,7 @@ const STATE_WORDS: Readonly<Record<'open' | 'repaired' | 'withdrawn', string>> =
 export const renderBody = (entry: Pick<PublicationEntry, 'key' | 'evidence'> & { readonly finding?: string; readonly review?: string }, sources: BodySources): string | null => {
   const event = sources.records.get(entry.evidence[0] ?? '')
   if (!event) return null
-  const seat = event.seat ? sources.seat(event.seat) : null
+  const seat = event.seat ? sources.seat(event.seat, event.observedAt) : null
   const lines = opening(entry.key, seat, sources.template, sources, event.round ?? null)
   const where = event.fact.kind === 'finding' || event.fact.kind === 'review' ? event.fact.at : null
   if (!where) return null
@@ -507,7 +515,7 @@ const summaryParts = (entry: Pick<SummaryPublication, 'key' | 'round' | 'at' | '
   for (const id of entry.summary.reviews) {
     const record = sources.records.get(id)
     if (!record || record.fact.kind !== 'review' || record.fact.at !== entry.at) return null
-    const seat = record.seat ? sources.seat(record.seat) : null
+    const seat = record.seat ? sources.seat(record.seat, record.observedAt) : null
     const signature = seat && sources.template.trim() !== '' ? renderSignature(sources.template, forgeSeatOf(seat, seat.board ? sources.teamOf?.(seat.board) ?? null : null, sources.reviewRoundOf?.(seat, record.round ?? null) ?? null)) : ''
     const count = raised.filter((one) => one.record.seat === record.seat).length
     answers.push([
@@ -516,7 +524,7 @@ const summaryParts = (entry: Pick<SummaryPublication, 'key' | 'round' | 'at' | '
     ].join('\n'))
   }
   const findings = raised.map(({ record, event }): SummaryFinding => {
-    const seat = record.seat ? sources.seat(record.seat) : null
+    const seat = record.seat ? sources.seat(record.seat, record.observedAt) : null
     const id = record.fact.kind === 'finding' ? record.fact.id : ''
     return {
       finding: id,
@@ -760,7 +768,7 @@ export interface PublicationsPort {
   facts(goal: string): Promise<readonly EvidenceView[]>
   /** The project's finding records and views, read under the ledger's own queue. */
   ledger(project: string): Promise<{ readonly records: readonly EvidenceRecord[]; readonly views: readonly FindingView[]; readonly unreadable: number }>
-  seat(id: string): SeatRecord | null
+  seat(id: string, at: number): SeatRecord | null
   /** The person's review signature template, as the Git plugin's settings hold it. */
   template(): string
   teamOf?(board: string): string | null
@@ -1253,7 +1261,7 @@ export class Publications implements FindingPublisher {
     const byId = new Map<string, EvidenceRecord>()
     for (const record of records) byId.set(record.id, record)
     for (const view of facts) byId.set(view.record.id, view.record)
-    return { records: byId, seat: (id) => this.#port.seat(id), template: this.#port.template(), teamOf: (board) => this.#port.teamOf?.(board) ?? null, reviewRoundOf: (seat, round) => this.#port.reviewRoundOf?.(seat, round) ?? null }
+    return { records: byId, seat: (id, at) => this.#port.seat(id, at), template: this.#port.template(), teamOf: (board) => this.#port.teamOf?.(board) ?? null, reviewRoundOf: (seat, round) => this.#port.reviewRoundOf?.(seat, round) ?? null }
   }
 
   async #read(run: string, key: string): Promise<PublicationEntry | null> {

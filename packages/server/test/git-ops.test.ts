@@ -12,11 +12,11 @@ import { runtimeId, sessionId, turnId, type AgentItem, type FileChange, type Tur
 
 import { diff, status } from '../src/git.js'
 import { SessionIndex } from '../src/session-index.js'
-import { TranscriptStore } from '../src/transcripts.js'
 import { sessionMethods } from '../src/methods/sessions.js'
 import type { HostContext } from '../src/methods/context.js'
-import { DirtyTreeError, RevertError, applyTurn, checkout, listBranches, reapplyTurn, revertTurn, turnCommit, turnCommits } from '../src/git-ops.js'
+import { DirtyTreeError, RevertError, applyTurn, checkout, listBranches, reapplyTurn, revertTurn, turnCommit, turnCommits, turnProof } from '../src/git-ops.js'
 import { ConfinedTree } from '../src/confined-tree.js'
+import { NEVER_ANSWERS, REFUSES, failingGit } from './fixtures/failing-git.js'
 
 /**
  * Reverting a turn and switching branches against a real repository. The
@@ -901,7 +901,8 @@ test('what a partly committed turn left uncommitted is named, and Undo refuses t
     ]),
     startedAt: at(2), completedAt: at(5),
   }
-  const held = { sha: first.sha, commits: [first.sha], uncommitted: ['gone.txt', '/elsewhere/notes.txt'] }
+  // The file outside the repository could never have been in the commit, so it is not named.
+  const held = { sha: first.sha, commits: [first.sha], uncommitted: ['gone.txt'] }
   assert.deepEqual(await turnCommits(dir, turn), held)
   const runtime = runtimeId('demo')
   const id = sessionId('partly')
@@ -911,9 +912,90 @@ test('what a partly committed turn left uncommitted is named, and Undo refuses t
     sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
   } as unknown as HostContext
   const params = { runtime, sessionId: id, turnId: turn.id }
-  assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { ...held, reverted: false })
   await assert.rejects(sessionMethods['session/revertTurn'](ctx, params), /Part of these edits is committed.*Changes/)
   assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'one\n2\nthree\n')
+})
+
+test('a status Git cannot give costs the names left out, never the proof, and Undo still refuses', { skip: process.platform === 'win32' }, async (t) => {
+  const { dir, created } = await formatted(t)
+  const made = await commitAt(dir, 3, 'Search puts the title first')
+  const turn = { ...turnOf([created, step('c1', 3, 'git commit -qm "Search puts the title first"')]), startedAt: at(2), completedAt: at(5) }
+  // A Git that reads everything but a status, as one that fails on a huge tree or does not answer in time does.
+  await failingGit(t, 'status', REFUSES)
+  // Not through `git`, whose environment was read before the PATH changed.
+  await assert.rejects(run('git', ['-C', dir, 'status']))
+  assert.deepEqual(await turnCommits(dir, turn), { sha: made.sha, commits: [made.sha], uncommitted: [], unread: true })
+  await assert.rejects(undo(dir, turn), /These edits are committed/)
+})
+
+/** A press of Undo on this turn, in a chat of this folder. */
+const undo = (dir: string, turn: Turn): Promise<unknown> => {
+  const runtime = runtimeId('demo')
+  const id = sessionId('pressed')
+  const ctx = {
+    runtimes: { resolve: () => ({ info: { id: runtime } }) },
+    registry: { get: () => ({ runtime, session: { id, cwd: dir, turns: [turn] } }) },
+    sessionIndex: { turnReverted: () => false, setTurnReverted: () => {}, folderSince: () => undefined, folder: () => undefined },
+    audit: { append: () => {} },
+  } as unknown as HostContext
+  return sessionMethods['session/revertTurn'](ctx, { runtime, sessionId: id, turnId: turn.id })
+}
+
+test('a Git that never says what a commit holds is not taken for no commit', { skip: process.platform === 'win32' }, async (t) => {
+  // Only a step proves this commit, so what it holds has to be read.
+  const { dir, created } = await formatted(t)
+  const made = await commitAt(dir, 3, 'Search puts the title first')
+  const turn = { ...turnOf([created, step('c1', 3, 'git commit -qm "Search puts the title first"')]), startedAt: at(2), completedAt: at(5) }
+  const restore = await failingGit(t, 'diff-tree', NEVER_ANSWERS)
+  await assert.rejects(turnProof(dir, turn))
+  await assert.rejects(undo(dir, turn), /Git did not answer/)
+  await restore()
+  assert.equal((await turnProof(dir, turn))?.sha, made.sha)
+})
+
+for (const [command, ends, how] of [
+  ['log', REFUSES, 'refuses to read the history'],
+  ['rev-parse', NEVER_ANSWERS, 'never says where the repository is'],
+  ['apply', NEVER_ANSWERS, 'never says whether the edits are in a commit'],
+] as const) {
+  test(`a Git that ${how} is not taken for no commit, and Undo writes nothing`, { skip: process.platform === 'win32' }, async (t) => {
+    const { dir, write, edit } = await shared(t)
+    await write({ 2: 'two' })
+    const made = await commitAt(dir, 3, 'the turn')
+    const turn = { ...turnOf([edit, step('c1', 3, 'git commit -qam "the turn"')]), startedAt: at(2), completedAt: at(5) }
+    const restore = await failingGit(t, command, ends)
+    await assert.rejects(turnProof(dir, turn))
+    await assert.rejects(undo(dir, turn), /Git did not answer/)
+    assert.match(await readFile(join(dir, 'a.txt'), 'utf8'), /two/)
+    await restore()
+    assert.equal((await turnProof(dir, turn))?.sha, made.sha)
+  })
+}
+
+test('a Git too old for the history search proves nothing, as before, and does not stop Undo', { skip: process.platform === 'win32' }, async (t) => {
+  const { dir, write, edit } = await shared(t)
+  await write({ 2: 'two' })
+  await commitAt(dir, 3, 'the turn')
+  const turn = { ...turnOf([edit]), startedAt: at(2), completedAt: at(5) }
+  await failingGit(t, 'log', 'echo "fatal: unrecognized argument: --since-as-filter=@1" >&2; exit 128')
+  assert.equal(await turnProof(dir, turn), null)
+  await undo(dir, turn)
+  assert.doesNotMatch(await readFile(join(dir, 'a.txt'), 'utf8'), /two/)
+})
+
+test('a commit is searched for only from where HEAD was, when that is told, and a search stops when asked', async (t) => {
+  const { dir, write, edit } = await shared(t)
+  const start = (await git(dir, 'rev-parse', 'HEAD')).trim()
+  await write({ 2: 'two' })
+  const made = await commitAt(dir, 3, 'the turn')
+  await writeFile(join(dir, 'other.txt'), 'other\n')
+  const later = await commitAt(dir, 4, 'other work')
+  const turn = { ...turnOf([edit]), startedAt: at(2), completedAt: at(5) }
+  assert.equal((await turnProof(dir, turn))?.sha, made.sha)
+  assert.equal((await turnProof(dir, turn, { from: start }))?.sha, made.sha)
+  // Already looked at with that commit in HEAD: nothing after it holds the edits for the first time.
+  assert.equal(await turnProof(dir, turn, { from: later.sha }), null)
+  await assert.rejects(turnProof(dir, turn, { stopped: () => true }))
 })
 
 /** A file long enough for two edits that leave each other alone, and the turn that changed its second line. */
@@ -1002,10 +1084,10 @@ test('what the turn edited again after it was staged is not committed, and what 
   const again = fileChange(dir, [{ path: file, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-as formatted\n+edited again, never staged\n' }])
   const turn = { ...turnOf([created, again, step('c1', 3, 'git commit -qm "my work"')]), startedAt: at(2), completedAt: at(5) }
   await utimes(file, at(2, 50) / 1000, at(2, 50) / 1000)
-  assert.deepEqual((await turnCommits(dir, turn))?.uncommitted, ['order.test.txt'])
+  assert.deepEqual((await turnCommits(dir, turn, { until: at(5) }))?.uncommitted, ['order.test.txt'])
   await writeFile(file, 'the next day\n')
   await utimes(file, at(9) / 1000, at(9) / 1000)
-  assert.deepEqual((await turnCommits(dir, turn))?.uncommitted, [])
+  assert.deepEqual((await turnCommits(dir, turn, { until: at(5) }))?.uncommitted, [])
 })
 
 test('a step that names no commit claims none of those made in its seconds', async (t) => {
@@ -1033,14 +1115,6 @@ test('a merge that brought the turn in proves it committed, and its files are no
   assert.deepEqual(await turnCommits(dir, turn), { sha: merge, commits: [], uncommitted: [] })
   // The step that made the commit still names it, on the branch it was made on.
   assert.deepEqual(await turnCommits(dir, { ...turn, items: [edit, step('c1', 4, 'git commit -qam "the turn"')] }), { sha: merge, commits: [own.sha], uncommitted: [] })
-  const runtime = runtimeId('demo')
-  const id = sessionId('merged')
-  const ctx = {
-    runtimes: { resolve: () => ({ info: { id: runtime } }) },
-    registry: { get: () => ({ runtime, session: { id, cwd: dir, turns: [turn] } }) },
-    sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
-  } as unknown as HostContext
-  assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, { runtime, sessionId: id, turnId: turn.id }), { sha: merge, reverted: false })
 })
 
 test('status distinguishes a repository before and after its first commit', async () => {
@@ -1121,7 +1195,8 @@ test('the turn endpoint refuses committed Undo even from a card that has not ref
     const ctx = {
       runtimes: { resolve: () => ({ info: { id: runtime } }) },
       registry: { get: () => ({ runtime, session: { id, cwd: dir, turns: [turn] } }) },
-      sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
+      sessionIndex: { turnReverted: () => false, turnWork: () => [], folderSince: () => undefined, folder: () => undefined },
+      lookForCommits: () => {},
       audit: { append: () => {} },
     } as unknown as HostContext
     const params = { runtime, sessionId: id, turnId: turn.id }
@@ -1129,8 +1204,8 @@ test('the turn endpoint refuses committed Undo even from a card that has not ref
     assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: null, reverted: false })
     await git(dir, 'add', '.')
     await git(dir, 'commit', '-qm', 'record turn')
-    const sha = (await git(dir, 'rev-parse', 'HEAD')).trim()
-    assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha, commits: [sha], reverted: false })
+    // Committed after the turn: nothing was kept of it, so the card still offers Undo, and Undo looks.
+    assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: null, reverted: false })
     await assert.rejects(sessionMethods['session/revertTurn'](ctx, params), /committed.*Repository/)
     assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'one\n2\nthree\n')
     assert.equal((await git(dir, 'status', '--porcelain')).trim(), '')
@@ -1161,39 +1236,24 @@ for (const aggregated of [false, true]) {
   })
 }
 
-for (const released of [false, true]) {
-  test(`turn commit reads durable evidence without reopening a runtime (released=${released})`, async () => {
-    const dir = await repo()
-    const home = await mkdtemp(join(tmpdir(), 'hd-commit-stored-'))
-    const transcripts = new TranscriptStore(join(home, 'transcripts'))
-    try {
-      const runtime = runtimeId('demo')
-      const id = sessionId('stored-turn')
-      const turn = turnOf([fileChange(dir, [
-        { path: join(dir, 'a.txt'), kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n' },
-      ])])
-      transcripts.record({ id, runtime, cwd: dir, status: { type: 'idle' }, createdAt: 1, updatedAt: 2, itemsLoaded: true, turns: [turn] })
-      const ctx = {
-        runtimes: { resolve: () => ({ info: { id: runtime } }) },
-        registry: { get: () => released ? undefined : { session: { cwd: dir, turns: [] } } },
-        transcripts,
-        sessionIndex: { turnReverted: () => false, folderSince: () => undefined, folder: () => undefined },
-      } as unknown as HostContext
-      const params = { runtime, sessionId: id, turnId: turn.id }
-      await writeFile(join(dir, 'a.txt'), 'one\n2\nthree\n')
-      assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: null, reverted: false })
-      await git(dir, 'add', '.')
-      await git(dir, 'commit', '-qm', 'record stored turn')
-      const made = (await git(dir, 'rev-parse', 'HEAD')).trim()
-      assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: made, commits: [made], reverted: false })
-      assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, { ...params, turnId: turnId('unknown') }), { sha: null, reverted: false })
-    } finally {
-      await transcripts.close()
-      await rm(home, { recursive: true, force: true })
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
-}
+test('the kept answer of a turn is read with no agent, no chat loaded and no repository', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-commit-kept-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const runtime = runtimeId('demo')
+  const id = sessionId('kept-turn')
+  const index = new SessionIndex(join(home, 'sessions.sqlite'))
+  t.after(() => index.close())
+  const session = { runtime, id, cwd: join(home, 'gone'), turns: [], createdAt: 1, updatedAt: 2, status: { type: 'idle' as const } }
+  index.upsert(session, { origin: 'desk' })
+  const ctx = { runtimes: { resolve: () => ({ info: { id: runtime } }) }, sessionIndex: index, lookForCommits: () => {} } as unknown as HostContext
+  const read = () => sessionMethods['session/turnCommit'](ctx, { runtime, sessionId: id, turnId: turnId('t1') })
+  assert.deepEqual(await read(), { sha: null, reverted: false })
+  assert.equal(index.turnBegan(runtime, id, 't1', 10), true)
+  assert.equal(index.turnBegan(runtime, id, 't1', 20), false)
+  assert.deepEqual(await read(), { sha: null, reverted: false })
+  index.keepTurnCommits(runtime, id, 't1', { sha: 'abc1234', commits: ['abc1234'], before: ['notes.md'], head: 'def5678', said: { sha: 'abc1234' } })
+  assert.deepEqual(await read(), { sha: 'abc1234', commits: ['abc1234'], before: ['notes.md'], reverted: false })
+})
 
 test('turn Undo survives reopening the session index and Redo clears it', async (t) => {
   const dir = await repo()
@@ -1213,6 +1273,7 @@ test('turn Undo survives reopening the session index and Redo clears it', async 
   const context = () => ({
     runtimes: { resolve: () => ({ info: { id: runtime } }) },
     registry: { get: () => open ? { runtime, session } : undefined },
+    lookForCommits: () => {},
     transcripts: { recover: async () => session },
     sessionIndex: index,
     audit: { append: () => {} },

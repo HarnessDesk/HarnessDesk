@@ -81,7 +81,7 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
     window.addEventListener(event, open)
     return () => window.removeEventListener(event, open)
   }, [onOpen, findFile])
-  const branch = useBranchChanges(session ?? null, root, git?.headSha)
+  const branch = useBranchChanges(session ?? null, root, git?.headSha, false, '', true)
   const committed = useMemo(() => branchFiles(branch).map(file => ({ path: file.path, status: committedStatus(file.diff) })), [branch])
   const changes = explorerChanges(root, git, committed)
   const filter = git ? effectiveExplorerFilter(state.filter, changes.size > 0) : 'all'

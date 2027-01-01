@@ -10,6 +10,8 @@ import {
   ConfirmDialog, FlowCanvasToolbar, FlowCanvasWorkspace, FlowCanvasSurface, FlowCanvasContent, MenuItem, ToolSection, ToolBody, ToolGroup, ToolProse, ToolBodyControls, ToolFold,
 } from '../design'
 import { useSnapshot, useStore } from '../state/context'
+import { sidebarPlacement } from '../state/workbench'
+import { WindowControls } from './WindowControls'
 import { shortSha } from '../lib/evidence'
 import { boundInputIds, boundInputValues, defaultRole, defaultRule, emptyShapePolicy, renameRoleReferences, roleRemovable, sourceFlowName, stepAsks, stepSummary, uniqueId, withGraphPositions, ROLE_KIND_WORDS } from '../lib/shapes'
 import { agentName } from '../lib/agents'
@@ -929,9 +931,10 @@ const ShapePageBar = ({ title, rail, onRail, onBack, onRename, onDuplicate, onDe
   readonly canWrite: boolean
   readonly deleteReason: string | false
 }) => {
-  const scope = useDestinationPage()
+  const scope = useDestinationPage(), away = sidebarPlacement(useSnapshot()) !== 'column'
   useTopBar(scope.owner, {
-    place: title,
+    lead: <WindowControls />, corner: away,
+    place: title, heading: true,
     placeMenu: close => <>
       <MenuItem label="Rename" icon={<PencilIcon size={16} />} disabled={!canWrite && 'Wait for the current change to be checked.'} onSelect={() => { onRename(); close() }} />
       <MenuItem label="Duplicate" icon={<CopyIcon size={16} />} disabled={!canWrite && 'Wait for the current change to be checked.'} onSelect={() => { onDuplicate(); close() }} />

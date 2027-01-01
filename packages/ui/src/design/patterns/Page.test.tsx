@@ -24,10 +24,15 @@ it.each(['reading', 'wide', 'canvas'] as const)('keeps the %s page gutter on all
   }
 })
 
-it('starts a page that opens with its title at the body top, so the title stands on the wordmark line', () => {
-  const rule = css.slice(css.indexOf(".page:has(> [data-slot='page-options']"), css.indexOf('--page-top: 0px'))
-  expect(rule).toContain(".page:has(> [data-slot='page-options']:first-child > [data-page-head])")
-  expect(rule).toContain(".page:has(> :first-child > [data-slot='page-options']:first-child > [data-page-head])")
+it('starts every page 16 under the bar that names it', () => {
+  expect(css).toMatch(/\.page\s*\{\s*--page-top:\s*var\(--hd-space-4\)/)
+})
+
+it('takes the strip of a scrollbar out of its end gutter, so both sides stand alike', () => {
+  const container = document.createElement('div'), root = createRoot(container)
+  act(() => root.render(<Page width="reading">content</Page>))
+  expect((container.firstElementChild as HTMLElement).style.paddingInlineEnd).toBe('calc(var(--hd-page-gutter) - var(--page-scrollbar, 0px))')
+  act(() => root.unmount())
 })
 
 it('separates page blocks by the page stack step', () => {
@@ -93,7 +98,7 @@ it('lets a canvas page use the shared page top inset without changing its frame'
     expect(page.dataset['topInset']).toBe('page')
     expect(page.dataset['width']).toBe('canvas')
     expect(page.dataset['inset']).toBe('canvas')
-    expect(page.style.paddingTop).toBe('var(--page-top, calc(var(--hd-page-gutter) - var(--hd-space-2) + var(--hd-space-px)))')
+    expect(page.style.paddingTop).toBe('var(--hd-space-4)')
   } finally {
     act(() => root.unmount())
     container.remove()

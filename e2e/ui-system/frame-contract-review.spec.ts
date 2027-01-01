@@ -17,14 +17,15 @@ test('E9 Changes review content uses the shared page gutter inside its canvas', 
   expect(Math.round(firstBlock.x - canvasBox.x)).toBe(FRAME.page.gutter)
 })
 
-test('E9 Changes review starts with its body view choice before the filter', async ({ page }) => {
+test('E9 Changes review has its view choice in the bar and its filter in the page', async ({ page }) => {
   await openFrame(page, 'frame-wall=changes-review', 'light')
   const measured = page.locator('[data-page-destination="changes-review"]:visible [data-page-measure="wide"]')
-  const firstRow = measured.locator(':scope > *').first()
-  await expect(firstRow.getByTitle('Changes views', { exact: true })).toBeVisible()
+  const bar = page.locator('[data-slot="top-bar"]:visible')
+  await expect(bar.getByRole('heading', { name: 'Changes', exact: true, level: 1 })).toBeVisible()
+  await expect(bar.getByTitle('Changes views', { exact: true })).toBeVisible()
+  await expect(bar.getByRole('button', { name: 'Back to the conversation', exact: true })).toBeVisible()
   await expect(measured.getByRole('searchbox', { name: 'Filter files', exact: true })).toHaveCount(1)
-  await expect(page.locator('[data-slot="top-bar"]:visible').getByRole('tab')).toHaveCount(0)
-  await expect(firstRow.locator('[data-slot="row-title"]')).toHaveCount(0)
+  await expect(bar.getByRole('tab')).toHaveCount(0)
 })
 
 test('E9 review is opened as a page with a clear label', async ({ page }) => {
@@ -46,7 +47,7 @@ test('R10 nav4 Changes review uses page top gutter and Escape returns to work', 
   const topBar = (await page.locator('[data-slot="top-bar"]:visible').locator('..').boundingBox())!
   const firstBlock = (await review.locator('[data-page-measure="wide"] > *').first().boundingBox())!
   const topOffset = firstBlock.y - (topBar.y + topBar.height)
-  expect(Math.round(topOffset)).toBe(FRAME.page.gutter - FRAME.page.canvasGutter + 1)
+  expect(Math.round(topOffset)).toBe(FRAME.page.gutter - FRAME.page.canvasGutter)
   await page.keyboard.press('Escape')
   await expect(review).toHaveCount(0)
   await expect(page.locator('[data-slot="retained-work"]:visible')).toHaveCount(1)
@@ -94,8 +95,8 @@ test('E8 review More contains only Terminal and opens the reviewed folder', asyn
 test('E8 working staged and filtered reviews keep exact paths and counts', async ({page}) => {
   await openFrame(page,'frame-wall=changes-review','light')
   const body=page.locator('[data-page-destination="changes-review"]:visible')
-  await expect(body.getByText('2 files · +3 −1 since the last commit',{exact:true})).toBeVisible()
-  await expect(body.locator('[data-review-file]')).toHaveCount(2)
+  await expect(body.getByText('3 files · +4 −1 since the last commit',{exact:true})).toBeVisible()
+  await expect(body.locator('[data-review-file]')).toHaveCount(3)
   await page.getByRole('searchbox',{name:'Filter files',exact:true}).fill('src/a')
   await expect(body.locator('[data-review-file]')).toHaveCount(1)
   await expect(body.locator('[data-review-file="src/a.ts"]')).toBeVisible()
@@ -135,8 +136,8 @@ for(const scene of ['empty','not-repository'] as const)test(`E8 review preserves
   await expect(review.getByText(scene==='empty'?'No changes yet':'This folder is not a git repository, so there is nothing to compare against.',{exact:true})).toBeVisible()
   if(scene==='empty')await expect(review.getByRole('searchbox',{name:'Filter files',exact:true})).toHaveCount(0)
   if(scene==='empty'){
-    // Never a dead end: the way back is on the page, and is the one Escape takes.
-    await review.getByRole('button',{name:'Back to the conversation',exact:true}).click()
+    // Never a dead end: the way back is in the bar over the page, and is the one Escape takes.
+    await page.locator('[data-slot="top-bar"]:visible').getByRole('button',{name:'Back to the conversation',exact:true}).click()
     await expect(page.locator('[data-page-destination="changes-review"]:visible')).toHaveCount(0)
   }
 })

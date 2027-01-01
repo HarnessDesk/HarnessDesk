@@ -16,6 +16,10 @@ let root: Root
 const mount = async (scene: ComparisonScene, setup?: (store: ReturnType<typeof comparisonVerdictStore>) => void) => {
   const store = comparisonVerdictStore(scene)
   setup?.(store)
+  // Wide enough for both attempts: each has its own head then, and a race's outcome stands there.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, 0, this.dataset.slot === 'side-by-side-grid' ? 1200 : 0, 0)
+  })
   const read = vi.spyOn(store, 'loadBoardEvidence')
   const candidates = vi.spyOn(store, 'flowReviewCandidates')
   const decide = vi.spyOn(store, 'decideFlowReview')
@@ -43,7 +47,10 @@ it('reads comparison evidence on Side by side and maps the Run’s outcomes to c
 })
 it('opens the Board’s same attempt dialog from a waiting person judge', async () => {
   const { candidates, decide } = await mount('person')
-  expect(box.querySelector('[data-slot="comparison-notice"]')?.textContent).toContain('Your pick is next')
+  // One line over the box they share, and nothing to put it away with: the race waits for it.
+  const waiting = box.querySelector('[data-shared-composer] [data-comparison-waiting]')!
+  expect(waiting.textContent).toBe('Your pick is nextPick an attempt…')
+  expect(waiting.getAttribute('role')).toBe('status')
   expect(box.textContent).not.toContain('Not kept')
   await click('Pick an attempt…')
   expect(candidates).toHaveBeenCalledWith('run-comparison', 5)
@@ -59,7 +66,7 @@ it('opens the Board’s same attempt dialog from a waiting person judge', async 
 })
 for (const scene of ['before', 'no-pass'] as const) it(`shows no result for ${scene}`, async () => {
   await mount(scene)
-  expect(box.querySelector('[data-slot="comparison-notice"]')).toBeNull()
+  expect(box.querySelector('[data-comparison-waiting]')).toBeNull()
   expect([...box.querySelectorAll('[data-slot="side-by-side-tile"] header')].some(one => /Picked|Not kept/.test(one.textContent ?? ''))).toBe(false)
 })
 

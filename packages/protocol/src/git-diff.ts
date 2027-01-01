@@ -95,7 +95,8 @@ export const classifier = (hasHunk: boolean): { readonly kind: (raw: string) => 
  */
 export const withoutCr = (text: string): string => (text.endsWith('\r') ? text.slice(0, -1) : text)
 
-export const parseDiff = (diff: string): DiffLine[] => {
+/** `lineEnds` leaves the `\r` on a changed or context line, for a reader who has to say that a change is one of line ends. */
+export const parseDiff = (diff: string, lineEnds = false): DiffLine[] => {
   const lines: DiffLine[] = []
   const classify = classifier(HUNK_LINE.test(diff))
   let oldNumber: number | null = null
@@ -132,7 +133,7 @@ export const parseDiff = (diff: string): DiffLine[] => {
       const inFirst = inResult ? marks[0] !== '+' : marks[0] === '-'
       const old = inFirst && oldNumber !== null ? oldNumber++ : null
       const now = inResult && newNumber !== null ? newNumber++ : null
-      lines.push({ kind, text: withoutCr(text), oldNumber: kind === 'add' ? null : old, newNumber: now })
+      lines.push({ kind, text: lineEnds ? text : withoutCr(text), oldNumber: kind === 'add' ? null : old, newNumber: now })
     }
   }
 

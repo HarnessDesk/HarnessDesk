@@ -58,13 +58,12 @@ const carriedOn = (id: string): AgentItem =>
 const HANDOFF_BODY = [
   'Alpha · work reached its usage limit, so this conversation carries on here.',
   'The request:\n> Make the checkout client retry a 502 before giving up.',
-  'The last message, whose turn did not finish:\n> Now cover the final failed attempt in the tests.',
   'Recent turns:\n\nThe client now retries a 502 up to three times with a growing pause; the existing tests pass.',
   'Commands run:\n\n$ pnpm test checkout --run\nexit unknown',
-  'Carry on from where it stopped: the change is in the working tree.',
+  'The person’s last message comes right after this. Its turn did not finish: go on with it from where it stopped.',
 ].join('\n\n')
 const handedOff = (id: string): AgentItem =>
-  ({ id: id as never, type: 'userMessage', content: [deskContextContent(wrapContext(`${HANDOFF_PREFIX}Alpha — “Retry the checkout call”`, HANDOFF_BODY))] })
+  ({ id: id as never, type: 'userMessage', content: [deskContextContent(wrapContext(`${HANDOFF_PREFIX}Alpha — “Retry the checkout call”`, HANDOFF_BODY)), { type: 'text', text: COVER, deskContext: { prefixLength: 0 } }] })
 const answer = (id: string, text: string): AgentItem => ({ id: id as never, type: 'assistantMessage', phase: 'final', text })
 const command = (id: string, line: string, exitCode = 0): AgentItem =>
   ({ id: id as never, type: 'command', command: line, cwd: '/workspace/storefront', origin: 'agent', status: exitCode === 0 ? 'completed' : 'failed', actions: [], output: '', exitCode, durationMs: 4_200 })

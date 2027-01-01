@@ -62,27 +62,30 @@ for (const theme of ['light', 'dark'] as const) {
     expect(errors).toEqual([])
   })
 
-  test(`the comparison notice catalogue keeps its shelf in ${theme}`, async ({ page }) => {
+  test(`the strips over the message box share one shell in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })
-    await page.goto('/design.html?view=comparison-notice')
-    await expect(page.getByRole('heading', { name: 'Comparison notice', exact: true })).toBeVisible()
-    const picked = page.locator('[data-catalog-case="picked"]')
-    await expect(picked.getByRole('status')).toContainText('Attempt A picked by Judge')
-    await expect(picked.getByRole('button', { name: 'Merge the picked change' })).toBeVisible()
-    const waiting = page.locator('[data-catalog-case="waiting"]')
+    await page.goto('/design.html?view=composer-strip')
+    const strips = page.locator('[data-slot="composer-strip"]')
+    await expect(strips).toHaveCount(4)
+    const shells = await strips.evaluateAll(nodes => nodes.map(node => {
+      const css = getComputedStyle(node), box = node.getBoundingClientRect()
+      return { left: box.left, width: box.width, height: box.height, line: node.querySelector('[data-part="strip-line"]')!.getBoundingClientRect().height, open: node.hasAttribute('data-open'), corner: css.borderTopLeftRadius, edge: `${css.borderTopWidth} ${css.borderTopColor}`, ground: css.backgroundColor, whole: node.hasAttribute('data-whole') }
+    }))
+    for (const key of ['left', 'width', 'corner', 'edge', 'ground'] as const) expect(new Set(shells.map(shell => shell[key])).size, key).toBe(1)
+    // One line is one low row; only a sentence that has to be read makes its shell grow, or what is opened under the line.
+    for (const shell of shells) {
+      expect(shell.height > 36, JSON.stringify(shell)).toBe(shell.whole || shell.open)
+      if (!shell.whole) expect(shell.line, JSON.stringify(shell)).toBe(36)
+    }
+    expect(shells.filter(shell => shell.whole), 'one sentence is whole').toHaveLength(1)
+    expect(shells.filter(shell => shell.open), 'one strip is open').toHaveLength(1)
+    const waiting = strips.filter({ hasText: 'Your pick is next' })
     await expect(waiting.getByRole('button', { name: 'Pick an attempt…' })).toBeVisible()
-    await expect(waiting.locator('[data-waiting]')).toBeVisible()
-    const longText = page.locator('[data-catalog-case="long-reason"]').getByRole('status')
-    await expect(longText).toBeVisible()
-    expect(await longText.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
-    const shelf = picked.locator('[data-slot="comparison-notice-slot"]')
-    const measured = page.locator('[data-catalog-variant="default"][data-catalog-size="default"]')
-    await expect(measured, 'metrics measure one shelf, without the board captions and other states').toHaveAttribute('data-slot', 'comparison-notice-slot')
-    const before = await shelf.boundingBox()
-    await picked.getByRole('button', { name: 'Dismiss verdict' }).click()
-    await expect(picked.getByRole('status')).toHaveCount(0)
-    expect((await shelf.boundingBox())?.height).toBe(before?.height)
-    await expect(page.locator('[data-catalog-case="empty"] [data-slot="comparison-notice"]')).toHaveCount(0)
+    await expect(waiting.getByRole('button'), 'a race stands still until it is answered: nothing puts it away').toHaveCount(1)
+    // What the line has no room for is cut at its end, after the name, and whole on hover.
+    const goal = strips.filter({ hasText: 'Goal' }), rest = goal.locator('[title]')
+    expect(await rest.evaluate(node => node.scrollWidth > node.clientWidth && node.getAttribute('title') === node.textContent)).toBe(true)
+    expect(await goal.getByText('Goal', { exact: true }).evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
   })
 }
 
@@ -228,12 +231,16 @@ test('coverage does not spend visibility probes on unrelated DOM leaves', async 
 
 test('a published destination bar credits only its active visible registration', async ({ page }) => {
   await page.goto('/preview.html?frame-wall=library')
-  await expect(page.locator('[data-page-destination="library"]:visible h1')).toHaveText('Customize')
+  await expect(page.locator('[data-slot="top-bar"]:visible h1')).toHaveText('Customize')
   await expect(page.locator('[data-slot="top-bar"]:visible [data-topbar-title]')).toHaveCount(0)
   const before = await collectCoverage(page)
   expect(before.covered).toContain('panels/destination-page.tsx#DestinationBar')
   expect(before.covered).toContain('panels/library-bar.tsx#LibraryBar')
   await page.locator('[data-page-destination="library"]').evaluate(node => { (node as HTMLElement).style.opacity = '0' })
+  // What the page puts in the bar is still the page's, and is seen there: only the two together put it out of sight.
+  expect((await collectCoverage(page)).covered).toContain('panels/library-bar.tsx#LibraryBar')
+  await page.locator('[data-slot="top-bar"]:visible').locator('[data-topbar="name"], [data-topbar="views"], [data-topbar="acts"]')
+    .evaluateAll(nodes => nodes.forEach(node => { (node as HTMLElement).style.opacity = '0' }))
   const hidden = await collectCoverage(page)
   expect(hidden.covered).not.toContain('panels/destination-page.tsx#DestinationBar')
   expect(hidden.covered).not.toContain('panels/library-bar.tsx#LibraryBar')
@@ -404,7 +411,7 @@ test.describe('preview coverage', () => {
     await expect(session).toContainText("HarnessDesk can't confirm which server is asking.")
     await expect(session).not.toContainText('list_intents')
     // The card draws the refusal first and the plain yes last, and only those two answer to a number: a grant takes a press of its own.
-    await expect(session.locator('button')).toHaveText(['Reject1', 'Deny with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow once2'])
+    await expect(session.locator('button')).toHaveText(['Decline1', 'Decline with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow once2'])
     await expect(session.getByRole('button', { name: 'Allow all server tools for this session' })).toHaveAttribute('data-variant', 'secondary')
     await expect(session.getByRole('button', { name: 'Allow for this session' })).toHaveAttribute('data-variant', 'secondary')
     await expect(session.getByRole('button', { name: 'Allow once' })).toHaveAttribute('data-variant', 'default')
@@ -412,7 +419,7 @@ test.describe('preview coverage', () => {
     // Every grant on offer ends with the session, so the card says how to turn on a lasting one.
     await expect(session).toContainText(guidance)
 
-    await expect(permanent.locator('button')).toHaveText(['Reject1', 'Deny with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow tool for all future sessions', 'Allow once2'])
+    await expect(permanent.locator('button')).toHaveText(['Decline1', 'Decline with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow tool for all future sessions', 'Allow once2'])
     await expect(permanent.getByRole('button', { name: 'Allow tool for all future sessions' })).toHaveAttribute('data-variant', 'secondary')
     await expect(permanent.getByRole('button', { name: 'Allow once' })).toHaveAttribute('data-variant', 'default')
     await expect(permanent).not.toContainText('To always allow')
@@ -421,7 +428,7 @@ test.describe('preview coverage', () => {
     await expect(none).not.toContainText('security.enablePermanentToolApproval')
     await expect(none.locator('[data-slot="approval-reason"]')).toHaveAttribute('title', 'security.enablePermanentToolApproval')
     await expect(none.getByRole('button', { name: 'Allow for this session' })).toHaveCount(0)
-    await expect(none.locator('button')).toHaveText(['Reject1', 'Deny with a reason…', 'Allow once2'])
+    await expect(none.locator('button')).toHaveText(['Decline1', 'Decline with a reason…', 'Allow once2'])
 
     await page.goto('/design.html')
     await page.getByRole('button', { name: 'Dialog · ConfirmDialog', exact: true }).click()

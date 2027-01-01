@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
-import type { FlowExecution, GoalView } from '@harnessdesk/protocol'
+import type { FlowExecution, GoalReceipt, GoalView } from '@harnessdesk/protocol'
 import { PREVIEW_GOAL } from '../preview/goal-fixture'
-import { wrapDraft } from './wrap-draft'
+import { putAway, recordedDraft, wrapDraft } from './wrap-draft'
 import { teamWordsFixture } from '../preview/team-words-fixture'
 import { teamWordsRepairFixture } from '../preview/team-words-repairs-fixture'
 import { encodeComparisonMerge } from './comparison-merge'
@@ -145,4 +145,26 @@ it('takes a stopped Run’s cards as accepted once the Run that went on from it 
   expect(resolutions(wrapDraft({ ...view, goal: { ...view.goal, at: 'a'.repeat(40) } } as GoalView, wentOn, undefined, [stopped, wentOn]))).toEqual([null, null, 'finished', 'finished'])
   const declined = run('run-1', 1, [1, 2], { end: { kind: 'unrouted', card: 2, outcome: 'disagree' } })
   expect(resolutions(wrapDraft(view, wentOn, undefined, [declined, wentOn]))).toEqual([null, null, 'finished', 'finished'])
+})
+
+it('records a stopped Run’s unaccepted cards as Dropped with that stop, and writes the summary from what it records', () => {
+  const { input, view } = teamWordsFixture()
+  const execution = { ...input.execution, state: 'stalled' as const, end: { kind: 'budget' as const, which: 'rounds' as const, used: 3 } }
+  const facts = wrapDraft(view, execution, undefined)
+  const undecided = view.board.intents.filter(card => !facts.cards.get(card.id)?.resolution)
+  expect(undecided.length).toBeGreaterThan(0)
+  const recorded = recordedDraft(view, facts)
+  for (const card of undecided) expect(recorded.cards.get(card.id)).toEqual({ resolution: 'dropped', reason: 'The Run stopped short (Round budget reached), so this was not accepted.' })
+  for (const card of view.board.intents) expect(recorded.cards.get(card.id)?.resolution).not.toBeNull()
+  // The Run's own lines would call a dropped card committed.
+  for (const card of undecided) expect(recorded.summary).toContain(`#${card.id} · ${card.title} — Dropped`)
+  // Where the facts answer every card, the Run's lines stand.
+  const settled = wrapDraft(view, input.execution, input.evidence ?? undefined)
+  expect(recordedDraft(view, settled).summary).toBe(settled.summary)
+})
+
+it('says once a Team is put away that its test reports are in the Trash', () => {
+  const receipt = { sentence: 'Ship', kept: [], conversations: { archived: 2, stayed: 0, reports: ['output/', 'output/'] } } as unknown as GoalReceipt
+  expect(putAway(receipt, false).message).toBe('“Ship” is put away. No branch or worktree stayed. 2 test reports are in the Trash.')
+  expect(putAway({ ...receipt, conversations: { archived: 2, stayed: 0 } }, false).message).toBe('“Ship” is put away. No branch or worktree stayed.')
 })

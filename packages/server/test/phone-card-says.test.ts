@@ -186,6 +186,8 @@ test('a request for more permission says each place, read or write, and how long
   assert.deepEqual(said(one), ['The tests write outside the project.', 'Read and write: ~/notes', 'Read: /opt/tools', 'Write: ./out', 'No access: /etc', 'Network access', 'Until this turn ends'])
   onCard(one, 'all of it is on the card')
   assert.equal(one.turn.highRisk, true)
+  const until = (lasts: ApprovalOption['lasts']) => said(wider({ network: ['Network access'], options: [{ ...allow, lasts }, deny] })).at(-1)
+  assert.deepEqual([until('conversation'), until('project')], ['For the whole conversation', 'For this project from now on'])
   // A place with no word of what may be done there, and a part the desk could not read.
   atDesk(wider({ filesystem: ['/opt/tools'] }), 'neither read nor write')
   atDesk(wider({ filesystem, access: access.slice(0, 3) }), 'one of several says neither')

@@ -456,6 +456,8 @@ export class CodexSession implements AgentSession {
 
   /** Whose models this conversation is on, by Codex's own name for it. */
   get modelProvider(): string | null { return this.#state.modelProvider ?? null }
+  /** The name of the model service the desk routed this thread to, when it did. */
+  get routeName(): string | null { return this.deps.route?.name ?? null }
 
   #replaceState(next: ThreadState): void {
     const previous = this.#state

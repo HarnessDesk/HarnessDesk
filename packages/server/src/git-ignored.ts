@@ -22,6 +22,12 @@ import { parsePorcelain } from './porcelain.js'
  */
 
 export const MERGE_PREVIEW_FAILURE = 'Git could not preview the merge. No checkout files were changed.'
+
+/**
+ * Whether a merge preview that ended as a conflict (exit 1) could in fact not read what it needed. Git before 2.45
+ * answers so, with files it only guesses, and says what is missing on its error output alone.
+ */
+export const previewUnread = (stderr: string | undefined): boolean => /^(?:error|fatal): /m.test(stderr ?? '')
 const CHECK_FAILURE = 'Git could not check which files are in the way. No checkout files were changed.'
 
 const LEFT_OUT = 'This clone leaves out some of its contents, and without them Git could not check which files are in the way. Try again when the remote it came from can be reached. No checkout files were changed.'
@@ -216,7 +222,7 @@ const previewer = async (root: string, apart = false) => {
     } catch (error) {
       const failed = error as { code?: unknown; stderr?: string }
       if (failed.code === 129 && /unknown option [`'](?:write-tree|allow-unrelated-histories|merge-base|no-messages)['`]/.test(failed.stderr ?? '')) return null
-      if (failed.code !== 1) throw new Stop(MERGE_PREVIEW_FAILURE, { cause: error })
+      if (failed.code !== 1 || previewUnread(failed.stderr)) throw new Stop(MERGE_PREVIEW_FAILURE, { cause: error })
       conflicted = true
     }
     if (!tree || !isSha(tree)) throw new Stop(MERGE_PREVIEW_FAILURE)

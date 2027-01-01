@@ -1275,9 +1275,8 @@ test('the admitted checkout supplies Observe and a changed checkout withdraws th
   const d = await desk(t)
   const other = await makeRepo('hd-consent-reported-project-')
   const reported = await realpath(other.dir)
+  // The window shows the project the call names; the chat is in the other one.
   await d.host.call('workspace/open', { path: reported })
-  const record = d.host.registry.get(FAKE_RUNTIME_ID, d.chat.id)!
-  record.shellCheckout = { project: d.work, cwd: d.work, source: 'own' }
   await d.host.call('consent/policy/set', { project: reported, plugin: 'shipper', action: upload.id, mode: 'act' })
   await d.host.call('consent/policy/set', { project: d.work, plugin: 'shipper', action: upload.id, mode: 'observe' })
   await d.kernel.load({
@@ -1300,7 +1299,8 @@ test('the admitted checkout supplies Observe and a changed checkout withdraws th
 
   const second = call()
   const waiting = await d.card()
-  record.shellCheckout = { project: reported, cwd: reported, source: 'own' }
+  // Its own project is closed while the person reads.
+  await d.host.call('workspace/forget', { path: d.work })
   await d.answer(waiting, 'allow')
   assert.deepEqual(await second, { ok: false, error: 'The tool checkout changed before the call could run.' })
   assert.equal(d.ran.length, 1)

@@ -2,6 +2,7 @@ import { measureDestination, expectPageJourney, expectDestinationTab } from './f
 import { expect, test } from '@playwright/test'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import { selectFrameTab } from './frame-actions'
+import { selectBarView } from './bar-places'
 import { openFrame } from './frame-contract-helpers'
 import { revealPreviewConversation } from './sidebar-preview-actions'
 
@@ -136,7 +137,7 @@ test('E6 Library More offers Terminal in the chosen project', async ({ page }) =
 
 test('Customize Plugins tab uses the same highlighted sidebar entrance', async ({ page }) => {
   await openFrame(page, 'frame-wall=settings&frame-section=library', 'light')
-  await page.getByRole('radiogroup', { name: 'Customize sections', exact: true }).getByRole('radio', { name: 'Plugins', exact: true }).click()
+  await selectBarView(page.locator('body'), 'plugins')
   await expect(page.locator('[data-page-destination="plugins"]:visible')).toHaveCount(1)
   await expect(page.locator('[data-left-column]:visible').getByRole('button', { name: 'Customize', exact: true })).toHaveAttribute('aria-current', 'page')
 })

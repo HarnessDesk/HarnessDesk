@@ -119,7 +119,7 @@ const diffStats = (change: FileChange): string => {
 }
 
 export const titleOf = (session: Session): string =>
-  sessionLabel(session.title, session.preview, 'an untitled conversation')
+  sessionLabel(session, 'an untitled conversation')
 
 /**
  * The goal a previous hand-off carried into this conversation.

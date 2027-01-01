@@ -661,8 +661,15 @@ const fieldViolations = (page: Page, look: 'desk' | 'studio') =>
     }
     const fields = document.querySelectorAll('[data-slot="input"][data-size="default"], [data-slot="search"][data-size="default"] input')
     const fontSizes = new Set<string>()
-    for (const field of fields) {
+    // The window's bar holds its field at the height and size of the buttons beside it, and nothing else does.
+    for (const field of document.querySelectorAll('[data-slot="search"][data-size="bar"] input')) {
       if (!visible(field)) continue
+      const height = Math.round(field.getBoundingClientRect().height), size = getComputedStyle(field).fontSize
+      if (height !== 28 || size !== '13px') out.push({ where: 'the bar', height, size, reason: 'a field in the bar is not 28px/13px' })
+      if (!field.closest('[data-slot="top-bar"]')) out.push({ where: field.getAttribute('aria-label') ?? 'search', reason: 'a bar field outside the bar' })
+    }
+    for (const field of fields) {
+      if (!visible(field) || field.closest('[data-slot="search"][data-size="bar"]')) continue
       measuredDefault += 1
       const inComfortable = comfortable(field)
       if (inComfortable) measuredComfortable += 1

@@ -82,6 +82,8 @@ export interface CommandRun {
   readonly timedOut: boolean
   /** The last of what it printed, both streams in the order they arrived, or why it never started. */
   readonly tail: string
+  /** Only the end of what it printed was kept, so its first line may be a fragment. */
+  readonly cut?: true
 }
 
 /** Colour, cursor and terminal-string codes, and every control but line feeds and tabs. */
@@ -145,6 +147,8 @@ export const runCommand = (
     }
     if (where.processDir && where.processOwner) assertCheckCleanup(where.processDir, where.processOwner)
     let printed = ''
+    // Set once the start of what it printed has been dropped, so what is held begins part-way through a line.
+    let dropped = false
     let settled = false
     let timedOut = false
     let shellExit: number | null = null
@@ -182,10 +186,12 @@ export const runCommand = (
         reject(problem)
         return
       }
-      const text = plain(printed)
+      let text = plain(printed)
+      // Colour codes can leave less than is kept, and then nothing later cuts it: its first line is a fragment, so it goes.
+      if (dropped && text.length < TAIL_LIMIT) text = text.includes('\n') ? text.slice(text.indexOf('\n') + 1) : ''
       const joined = said ? `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${said}` : text
       try { forget?.() } catch { /* Keep the record: startup will reconcile a stale, already-dead group. */ }
-      resolve({ exit, timedOut, tail: joined.slice(-TAIL_LIMIT) })
+      resolve({ exit, timedOut, tail: joined.slice(-TAIL_LIMIT), ...(dropped || joined.length > TAIL_LIMIT ? { cut: true as const } : {}) })
     }
     let waitingForGroup = false
     const finishWhenGroupIsGone = (): void => {
@@ -206,7 +212,9 @@ export const runCommand = (
       look()
     }
     const keep = (chunk: Buffer): void => {
-      printed = (printed + chunk.toString('utf8')).slice(-TAIL_LIMIT * 4)
+      const all = printed + chunk.toString('utf8')
+      dropped ||= all.length > TAIL_LIMIT * 4
+      printed = all.slice(-TAIL_LIMIT * 4)
     }
     const timer = setTimeout(() => {
       timedOut = true

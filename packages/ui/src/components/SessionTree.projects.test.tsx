@@ -532,3 +532,71 @@ it('does not create a project just for a wrapped Team, but retains open Teams',(
  render([session('history','/old-project',{root:'/old-project',worktree:false})],open,{teams:new Map([[team.id,team]]),goals:new Map([[team.id,goal('wrapped')]])})
  expect(container.querySelector('[data-project-root="/old-project"]')).not.toBeNull()
 })
+
+/** Three added projects with one conversation each, over a host that does what the menu asks. */
+const desk = async (names = ['alpha', 'beta', 'gamma']) => {
+  const repo = (name: string) => ({ root: `/work/${name}`, worktree: false })
+  let folders = names.map(name => ({ ...workspace(`/work/${name}`, repo(name)), added: true }))
+  let rows = names.map((name, at) => ({ ...session(`${name} chat`, `/work/${name}`, repo(name)), updatedAt: 10 - at }))
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { status: 'open', activeRuntime: runtime.id, runtimes: [runtime] })
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { path: string; sessionId: string; archived?: string; paths?: string[] }) => {
+    if (method === 'session/index') return { data: params.archived === 'only' ? [] : rows, nextCursor: null }
+    if (method === 'session/archive') { rows = rows.filter(row => row.id !== params.sessionId); return null }
+    if (method === 'workspace/recent') return folders
+    if (method === 'workspace/forget') { folders = folders.filter(folder => folder.path !== params.path); return null }
+    if (method === 'workspace/locate') return params.paths!.map(path => ({ path, state: 'present' }))
+    return null
+  }) as never)
+  store.setOthersOpen(true)
+  await act(async () => {
+    await store.loadWorkspaces()
+    await store.loadHistory()
+    root.render(<StoreProvider store={store}><SessionTree now={2} /></StoreProvider>)
+  })
+  return store
+}
+
+const treeRow = (label: string): HTMLButtonElement | undefined =>
+  [...container.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')]
+    .find(row => row.querySelector('[data-slot="sidebar-menu-label-content"]')?.textContent === label)
+
+const button = (label: string): HTMLButtonElement =>
+  [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')].find(one => one.textContent === label)!
+
+/** Asks a project's menu for a question and answers it, then lets the list draw what is left. */
+const answer = async (project: string, question: string, confirm: string): Promise<void> => {
+  await act(async () => { treeRow(project)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 })) })
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => one.textContent === question)!.click())
+  await act(async () => button(confirm).focus())
+  await act(async () => { button(confirm).click(); await new Promise(resolve => setTimeout(resolve, 100)) })
+}
+
+it.each([
+  { project: 'alpha', next: 'beta' },
+  { project: 'beta', next: 'gamma' },
+  { project: 'gamma', next: 'beta chat' },
+])('puts the keyboard on the row in the place of a removed $project', async ({ project, next }) => {
+  await desk()
+  await answer(project, 'Remove project…', 'Remove')
+  expect(treeRow(project)).toBeUndefined()
+  expect(document.activeElement).toBe(treeRow(next))
+  expect(treeRow(next)!.tabIndex).toBe(0)
+})
+
+it('keeps the keyboard on the project’s row when its conversations are archived and it stays', async () => {
+  await desk()
+  await answer('beta', 'Archive conversations…', 'Archive')
+  expect(treeRow('beta chat')).toBeUndefined()
+  expect(document.activeElement).toBe(treeRow('beta'))
+})
+
+it('leaves the keyboard where the person has put it meanwhile', async () => {
+  const store = await desk()
+  const elsewhere = document.body.appendChild(document.createElement('input'))
+  const forget = store.forgetWorkspace.bind(store)
+  vi.spyOn(store, 'forgetWorkspace').mockImplementation(async path => { elsewhere.focus(); await forget(path) })
+  await answer('beta', 'Remove project…', 'Remove')
+  expect(document.activeElement).toBe(elsewhere)
+  elsewhere.remove()
+})

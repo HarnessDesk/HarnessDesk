@@ -9,8 +9,8 @@ import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
 import { agentClosedMessage, approvalId, itemId, runtimeId, sessionId, stoppedTurnLine, turnId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
 
-import { adoptNativeReplay } from '../src/adopt-replay.js'
-import { CLOSED_CUT_MESSAGE, cutTurn, isCutOff, QUIT_CUT_MESSAGE } from '../src/cut-turn.js'
+import { keepBody } from '../src/adopt-replay.js'
+import { CLOSED_CUT_MESSAGE, closedTurns, cutTurn, isCutOff, QUIT_CUT_MESSAGE } from '../src/cut-turn.js'
 import { TranscriptStore } from '../src/transcripts.js'
 import { Client, halt, start, stop } from './fixtures/harness.js'
 import { FAKE_RUNTIME_ID, type FakeRuntime } from './fixtures/fake-runtime.js'
@@ -274,7 +274,7 @@ test('quitting while a command waits for its approval records that it never star
 })
 
 test('a stop is told once: the line the agent’s own record has for it does not follow the turn the desk knows was stopped', async () => {
-  const items = [item('u', 'userMessage', { content: [{ type: 'text', text: 'Read the page' }] }), item('c', 'command')]
+  const items = [item('u', 'userMessage', { content: [{ type: 'text', text: 'Read the page' }] }), item('toolu_01', 'command')]
   const line = (id: string): Turn => turn(id, [item(`${id}-notice`, 'notice', { text: 'Interrupted' })])
   const next = turn('t3', [item('u3', 'userMessage', { content: [{ type: 'text', text: 'Go on' }] }), item('a3', 'assistantMessage', { text: 'Done' })])
   const stopped = turn('t1', items, { status: 'interrupted', startedAt: T0, completedAt: T0 + 3_000 })
@@ -288,20 +288,20 @@ test('a stop is told once: the line the agent’s own record has for it does not
     await store.flush()
     // Claude Code can write it more than once.
     const replay = session([turn('t1', items), line('t2'), line('t2b')])
-    for (const read of [await store.enrich(replay), store.enrichReplay(replay, session([held])), adoptNativeReplay(replay, { turns: [held] }, T0 + 4_000)!]) {
+    for (const read of [await store.enrich(replay), store.enrichReplay(replay, session([held])), keepBody(replay, { turns: closedTurns([held], T0 + 3_000) })]) {
       assert.deepEqual(read.turns.map(one => String(one.id)), ['t1'], how)
       assert.equal(stoppedTurnLine(read.turns[0]!), says, how)
     }
     // Read once more after the person went on, with what the desk then holds.
     const later = session([turn('t1', items), line('t2'), next])
     assert.deepEqual((await store.enrich(later)).turns.map(one => String(one.id)), ['t1', 't3'], how)
-    assert.deepEqual(adoptNativeReplay(later, { turns: [held, next] }, T0 + 4_000)!.turns.map(one => String(one.id)), ['t1', 't3'], how)
+    assert.deepEqual(keepBody(later, { turns: closedTurns([held, next], T0 + 3_000) }).turns.map(one => String(one.id)), ['t1', 't3'], how)
   })
   // Where the desk saw no stop, the line is all that tells of one.
   await withStore(async (store) => {
     store.record(session([turn('t1', items)]), { now: true })
     await store.flush()
     assert.deepEqual((await store.enrich(session([turn('t1', items), line('t2')]))).turns.map(one => String(one.id)), ['t1', 't2'])
-    assert.deepEqual(adoptNativeReplay(session([turn('t1', items), line('t2')]), { turns: [turn('t1', items)] })!.turns.map(one => String(one.id)), ['t1', 't2'])
+    assert.deepEqual(keepBody(session([turn('t1', items), line('t2')]), { turns: [turn('t1', items)] }).turns.map(one => String(one.id)), ['t1', 'record-t2'])
   })
 })

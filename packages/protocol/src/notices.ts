@@ -6,6 +6,11 @@ import type { Session } from './session.js'
 export const QUEUED_SEND_UNCONFIRMED = 'conversation:queued-send-unconfirmed'
 export const QUEUED_SEND_UNCONFIRMED_MESSAGE = 'The queued message could not be confirmed. Check the conversation before retrying.'
 export const SERVER_PERMISSION_ENDED = 'conversation:server-permission-ended'
+/**
+ * What an agent's program says about a turn in the answer's place: that the model
+ * declined, and which one did the turn again. Shown wherever the answer is.
+ */
+export const AGENT_WORD_NOTICE = 'conversation:agent-word'
 
 const MAX_PENDING_NOTICES_PER_CONVERSATION = 20
 const MAX_PENDING_CONVERSATIONS = 100

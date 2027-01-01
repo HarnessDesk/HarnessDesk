@@ -469,6 +469,7 @@ test('an action folds under the message by the room the message gets, not by the
   await page.locator('[data-notice-case="strip-wrapped"]').evaluate(element => { Object.assign((element as HTMLElement).style, { flex: 'none', width: '900px' }) })
   await expectBeside(long, 'Choose Alpha', 'widened long strip')
   await holder.evaluate(element => { (element as HTMLElement).style.width = '320px' })
+  await expect(short).toHaveAttribute('data-wrapped', '')
   const line = short.locator('[data-slot="notice-message-line"]')
   const [lineBox, linkBox] = await Promise.all([line.boundingBox(), short.getByRole('button', { name: 'Sign in' }).boundingBox()])
   expect(linkBox!.y, 'narrowed short strip: the link is under the message').toBeGreaterThanOrEqual(lineBox!.y + lineBox!.height)

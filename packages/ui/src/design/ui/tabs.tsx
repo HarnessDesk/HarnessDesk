@@ -66,7 +66,7 @@ const Tabs = ({
     {...props}
   >
     {children}
-    {trailing != null && <div className="shrink-0 whitespace-nowrap">{trailing}</div>}
+    {trailing != null && <div data-slot="tabs-trailing" className="shrink-0 whitespace-nowrap">{trailing}</div>}
   </TabsPrimitive.Root>
 )
 

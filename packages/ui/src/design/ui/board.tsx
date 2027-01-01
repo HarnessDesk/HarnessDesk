@@ -472,7 +472,7 @@ const BoardCard = ({
               <span
                 className={cn(
                   'text-xs tabular-nums text-(--hd-muted-foreground)',
-                  actions != null && '[@media(hover:hover)]:group-focus-within/board-card:opacity-0 [@media(hover:hover)]:group-hover/board-card:opacity-0 [@media(hover:hover)]:group-has-[[aria-expanded=true]]/board-card:opacity-0',
+                  actions != null && '[@media(hover:hover)]:group-focus-within/board-card:opacity-0 [@media(hover:hover)]:group-hover/board-card:opacity-0 [@media(hover:hover)]:has-[+_*_[aria-expanded=true]]:opacity-0',
                 )}
               >
                 {aside}

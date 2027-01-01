@@ -1,7 +1,7 @@
 import { validPlay, type PlayEvent } from '../findings/play.js'
 import { randomUUID } from 'node:crypto'
 import { sameCanonicalPath } from '../path-identity.js'
-import { isNativeServerName } from '@harnessdesk/protocol'
+import { CHECK_TAIL_LIMIT, COUNTED_COMMITS, isNativeServerName } from '@harnessdesk/protocol'
 import { isRevisionName } from '../git-revision.js'
 import { canonicalRepository } from '../git-gateway/record.js'
 import type { UsageSample } from '../ledger/insight.js'
@@ -13,7 +13,9 @@ import type {
   Restored,
   SeatCandidate,
   SeatCeiling,
+  SeatRan,
   SeatRecord,
+  SeatRunningOn,
   StandingOrder,
 } from '@harnessdesk/protocol'
 
@@ -52,7 +54,7 @@ export interface LineWhere {
 export const LINE_LIMIT = 64 * 1024
 
 /** The most of what a check printed that a record keeps: enough to say why it failed. */
-export const TAIL_LIMIT = 4_000
+export const TAIL_LIMIT = CHECK_TAIL_LIMIT
 
 /** The longest command a record keeps. A flow's check step may say more than a checks file allows. */
 const RUN_LIMIT = 8_192
@@ -70,7 +72,7 @@ const CI_LIMIT = 500
 export const AGAINST_LIMIT = 64
 
 /** The opening of a Seat: everything its record says but how it ended. */
-export type SeatOpening = Omit<SeatRecord, 'closed'>
+export type SeatOpening = Omit<SeatRecord, 'closed' | 'ran'>
 
 /** The one closing a Seat gets. */
 export interface SeatClosing {
@@ -133,12 +135,109 @@ export interface SeatConsult {
   readonly usage?: ConsultUsage | null
 }
 
+/** A model a turn was on, as the desk learned it. */
+export interface SeatTurnOn extends SeatRunningOn {
+  /** When the desk learned it: words built from the record as of a time take no later knowledge. */
+  readonly at: number
+  /** The agent said, thought or did something while on it. */
+  readonly did?: true
+  /** It names what the entry before it was on, which the agent had not yet said. */
+  readonly naming?: true
+}
+
+/**
+ * One turn of a Seat: what it was on and how long it worked. Written when it
+ * begins (`endedAt` null), so a desk that stops mid-turn still knows; again as
+ * the agent does its first work on a model or moves to another; and when it
+ * ends. Each writing holds the whole turn so far.
+ */
+export interface SeatTurn {
+  readonly seat: string
+  readonly turn: string
+  readonly startedAt: number
+  readonly endedAt: number | null
+  /** The time it worked, without time it had no connection. Null while it runs. */
+  readonly workedMs: number | null
+  /** Each model it was on, in order. */
+  readonly on: readonly SeatTurnOn[]
+}
+
+/** The most models one turn may have moved through, as a record keeps them. */
+export const TURN_MODELS_LIMIT = 16
+
+export const seatTurnOf = (value: unknown): SeatTurn | null =>
+  isRecord(value) && isId(value['seat']) && isFilled(value['turn']) && isTime(value['startedAt']) &&
+  orNull(value['endedAt'], isTime) && orNull(value['workedMs'], isTime) &&
+  isListOf(value['on'], TURN_MODELS_LIMIT, (one) => isRecord(one) && orNull(one['model'], isText) && orNull(one['effort'], isText) && isTime(one['at']) &&
+    (one['did'] === undefined || one['did'] === true) && (one['naming'] === undefined || one['naming'] === true))
+    ? (value as unknown as SeatTurn)
+    : null
+
+/** How much a writing of a turn tells: an ending more than any beginning, and then the fuller one. */
+const told = (turn: SeatTurn): number => (turn.endedAt === null ? 0 : 1e6) + turn.on.length * 100 + turn.on.filter((one) => one.did).length
+
+/** Takes one writing of a turn into its Seat's turns; false where it adds nothing. An ending is never written over. */
+export const foldTurn = (turns: Map<string, SeatTurn>, turn: SeatTurn): boolean => {
+  const known = turns.get(turn.turn)
+  if (known && (known.endedAt !== null || told(turn) <= told(known))) return false
+  turns.set(turn.turn, turn)
+  return true
+}
+
+/**
+ * The models a turn counts for: those the agent did work on. Read as of `at`
+ * while the turn was still running, also the one it was on then — whoever wrote
+ * something at that moment was on it — and nothing learned later. A turn the
+ * desk never saw end is running only where `here` says this process runs it:
+ * one lost in a crash would else be running for ever, and name a model that
+ * had done nothing in whatever is written after.
+ */
+const countedOn = (turn: SeatTurn, at: number | undefined, here: boolean): readonly SeatTurnOn[] => {
+  const known = turn.on.filter((one) => at === undefined || one.at <= at).reduce<SeatTurnOn[]>((out, one) => {
+    const last = out.at(-1)
+    if (one.naming && last) out[out.length - 1] = { ...one, ...(last.did ? { did: true as const } : {}) }
+    else out.push(one)
+    return out
+  }, [])
+  const running = at !== undefined && (turn.endedAt === null ? here : turn.endedAt >= at)
+  return known.filter((one, index) => one.did || (running && index === known.length - 1))
+}
+
+/**
+ * A Seat's turns as its `ran`: the models they did work on, once each and the
+ * last one last, and the time they worked. Time is null where any turn's is
+ * unknown — one the desk never saw end, or any turn of a Seat older than this
+ * record. `at` reads it as of then (`countedOn`).
+ */
+export const ranOf = (
+  seat: Pick<SeatRecord, 'recordsTurns' | 'restored'>,
+  turns: readonly SeatTurn[],
+  running: (turn: SeatTurn) => boolean = () => false,
+  at?: number,
+): SeatRan | undefined => {
+  if (turns.length === 0 && (!seat.recordsTurns || seat.restored)) return undefined
+  const on = new Map<string, SeatRunningOn>()
+  let workedMs: number | null = seat.recordsTurns ? 0 : null
+  let runningSince: number | undefined
+  for (const turn of [...turns].sort((a, b) => a.startedAt - b.startedAt)) {
+    for (const { model, effort } of countedOn(turn, at, running(turn))) {
+      const key = JSON.stringify([model, effort])
+      on.delete(key)
+      on.set(key, { model, effort })
+    }
+    if (turn.endedAt === null && running(turn)) runningSince = turn.startedAt
+    else if (workedMs !== null) workedMs = turn.workedMs === null ? null : workedMs + turn.workedMs
+  }
+  return { on: [...on.values()], workedMs, ...(runningSince === undefined ? {} : { runningSince }) }
+}
+
 /** One line of a store, as this build reads it. */
 export type StoredLine =
   | { readonly type: 'play'; readonly record: PlayEvent }
   | { readonly type: 'seat'; readonly record: SeatOpening }
   | { readonly type: 'seat-closed'; readonly closing: SeatClosing }
   | { readonly type: 'seat-consult'; readonly consult: SeatConsult }
+  | { readonly type: 'seat-turn'; readonly turn: SeatTurn }
   | { readonly type: 'evidence'; readonly record: EvidenceRecord }
 
 /** A new record's id. */
@@ -230,6 +329,7 @@ export const seatOpeningOf = (value: unknown): SeatOpening | null => {
     orNull(value['board'], isFilled) &&
     orNull(value['role'], isFilled) &&
     isTime(value['openedAt']) &&
+    (value['recordsTurns'] === undefined || value['recordsTurns'] === true) &&
     optionalNull(value['restored'], isRestored)
   return ok ? (value as unknown as SeatOpening) : null
 }
@@ -316,6 +416,7 @@ export const factOf = (value: unknown): Evidence | null => {
           isCount(value['removed']) &&
           isSha(value['from']) &&
           isSha(value['to']) &&
+          (value['commits'] === undefined || isListOf(value['commits'], COUNTED_COMMITS, isSha)) &&
           (value['dirty'] === undefined || typeof value['dirty'] === 'boolean')
         )
       case 'finding':
@@ -514,6 +615,11 @@ export const lineOf = (value: unknown, where: LineWhere): StoredLine | null => {
       const consult = seatConsultOf(value['consult'])
       return consult ? { type: 'seat-consult', consult } : null
     }
+    case 'seat-turn': {
+      if (where.file !== 'seats') return null
+      const turn = seatTurnOf(value['turn'])
+      return turn ? { type: 'seat-turn', turn } : null
+    }
     case 'evidence': {
       if (where.file !== 'evidence') return null
       const record = evidenceRecordOf(value['record'])
@@ -531,16 +637,25 @@ export const lineText = (line: StoredLine): string => `${JSON.stringify({ v: LIN
 export const idOfLine = (line: StoredLine): string =>
   line.type === 'seat-closed' ? `closed:${line.closing.seat}`
     : line.type === 'seat-consult' ? `${line.consult.closedAt === null ? 'consult' : 'consult-closed'}:${line.consult.runtime}:${line.consult.sessionId}`
-      : line.record.id
+      : line.type === 'seat-turn' ? `${line.turn.endedAt === null ? `turn-${told(line.turn)}` : 'turn-ended'}:${line.turn.seat}:${line.turn.turn}`
+        : line.record.id
 
 /**
- * Every Seat, with how it ended. A second closing of the same seat changes
- * nothing: the first one is when the desk let it go.
+ * Every Seat, with how it ended and what its turns ran on. A second closing of
+ * the same seat changes nothing: the first one is when the desk let it go. No
+ * turn read here is known to be running; the desk's own book knows that.
  */
 export const foldSeats = (lines: readonly StoredLine[]): SeatRecord[] => {
   const closings = new Map<string, SeatClosing>()
   for (const line of lines) {
     if (line.type === 'seat-closed' && !closings.has(line.closing.seat)) closings.set(line.closing.seat, line.closing)
+  }
+  const turns = new Map<string, Map<string, SeatTurn>>()
+  for (const line of lines) {
+    if (line.type !== 'seat-turn') continue
+    const held = turns.get(line.turn.seat) ?? new Map<string, SeatTurn>()
+    foldTurn(held, line.turn)
+    turns.set(line.turn.seat, held)
   }
   const seen = new Set<string>()
   const out: SeatRecord[] = []
@@ -548,7 +663,8 @@ export const foldSeats = (lines: readonly StoredLine[]): SeatRecord[] => {
     if (line.type !== 'seat' || seen.has(line.record.id)) continue
     seen.add(line.record.id)
     const closing = closings.get(line.record.id)
-    out.push({ ...line.record, closed: closing ? { at: closing.at, why: closing.why } : null })
+    const ran = ranOf(line.record, [...turns.get(line.record.id)?.values() ?? []])
+    out.push({ ...line.record, ...(ran ? { ran } : {}), closed: closing ? { at: closing.at, why: closing.why } : null })
   }
   return out
 }

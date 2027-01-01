@@ -2,7 +2,7 @@ import { ShapeSave } from './ShapeSave'
 import { escapeControls } from '../lib/escape-controls'
 import { useEffect, useMemo, useState } from 'react'
 import type { AuthoringDocument, FlowOrigin } from '@harnessdesk/protocol'
-import { ActionError, Button, Chip, Field, Note, Page, SectionHead, Textarea } from '../design'
+import { ActionError, Button, Chip, Field, Note, Page, PageOptions, SettingsBack, Textarea, Toolbar } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { flowProjectRoots } from '../lib/flow-catalogue'
 import { projectRootOf } from '../lib/projects'
@@ -59,18 +59,18 @@ export const FlowPage = ({ root, id, origin = 'project', name, onBack, start }: 
   if (!opened && !active) return null
   if (id !== null && (read?.identity !== identity || read.revision !== revision)) return <>
     <DestinationBar place={name ?? 'Flows'} />
+    <PageOptions title={name ?? 'Flow'} />
     {problem ? <ActionError>{problem}</ActionError> : <Note role="status">{name ? `Reading ${name}…` : 'Reading Flow…'}</Note>}
   </>
   return <>
     {readOrigin === 'plugin' && read && id !== null ? <>
       <DestinationBar place={name ?? 'Plugin Flow'} />
       <Page width="wide">
-        <SectionHead name={name ?? id} action={<>
-          <Chip tone="neutral">Plugin</Chip>
-          <Button variant="outline" size="sm" onClick={onBack}>Back to Flows</Button>
+        <Toolbar><SettingsBack onClick={onBack}>Back to Flows</SettingsBack><Chip tone="neutral">Plugin</Chip></Toolbar>
+        <PageOptions title={name ?? id}>
           <Button variant="outline" size="sm" disabled={!read.document.pluginSource} onClick={() => setUpdating(true)}>Customize…</Button>
           <Button variant="outline" size="sm" disabled={!read.document.pluginSource || !!read.document.runProblem} onClick={() => setTeamDraft({ identity, source: read.document.source, root })}>Start a Team</Button>
-        </>} />
+        </PageOptions>
         <Note>{read.document.runProblem ?? 'This plugin source is read-only. Customize saves a separate copy.'}</Note>
         <Field label="Source">{control => <Textarea {...control} variant="code" rows={24} readOnly value={escapeControls(read.document.source, { keepLayout: true })} />}</Field>
         {active && updating && read.document.pluginSource && <ShapeSave input={{

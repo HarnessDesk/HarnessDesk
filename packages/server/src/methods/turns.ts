@@ -8,6 +8,7 @@ import { outlastedTurn } from '../stop-reach.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { leaveArchiveToSend } from './sessions.js'
 import { withCutTasks } from '../registry.js'
+import { assertMayAskMerge } from './worktrees.js'
 
 const WORDS_TOO_LATE = 'That turn has ended. Your words were not added.'
 
@@ -32,7 +33,7 @@ const typedAnswersFit = (ctx: HostContext, params: HostParams<'approval/respond'
 
 /** Host callers may scope the actual handle after dispatch reopens it. */
 export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>,
-  admitLive?: DispatchAdmission<AgentSession>, person = false, effectStarted?: EffectStarted, own = person): Promise<HostResult<'turn/send'>> {
+  admitLive?: DispatchAdmission<AgentSession>, person = false, effectStarted?: EffectStarted, own = person, sender: 'phone' | 'desktop' | undefined = person ? 'desktop' : undefined): Promise<HostResult<'turn/send'>> {
   // An unopened conversation is resolved by dispatch; it cannot have earned a
   // person-turn marker at admission. Do not force it open just to take a snapshot.
   const existing = person ? ctx.registry.get(params.runtime, params.sessionId) : undefined
@@ -43,14 +44,14 @@ export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>
   const turnId = await ctx.sessions.dispatch(params, live => {
     const record = ctx.sessions.record(params)
     if (held && record !== held) throw new Error('The conversation changed before its message could be sent.')
-    return ctx.queue.sendNow(record, recordDeskInput(params.input), live, effectStarted, admitLive, personSeat, older, own)
+    return ctx.queue.sendNow(record, recordDeskInput(params.input), live, effectStarted, admitLive, personSeat, older, own, sender)
   })
   return { turnId: String(turnId) }
 }
 
 /** Shared ordinary queue dispatch. Only host callers can supply the effect receipt. */
 export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue'>, effectStarted?: EffectStarted,
-  admitLive?: DispatchAdmission<AgentSession>, person = false, releaseUnconfirmed = person): Promise<HostResult<'turn/queue'>> {
+  admitLive?: DispatchAdmission<AgentSession>, person = false, releaseUnconfirmed = person, sender: 'phone' | 'desktop' | undefined = person ? 'desktop' : undefined): Promise<HostResult<'turn/queue'>> {
   ctx.sessions.assertDispatchable(params)
   const record = ctx.sessions.record(params)
   const personSeat = person ? ctx.queue.retiredPersonSeat(record) : null
@@ -69,11 +70,13 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
   const now = Date.now()
   const due = record.queue.messages.some(message => isDueQueued(message, now))
   if (params.sendAt === undefined && !ctx.queue.busy(record) && !due) {
-    await ctx.queue.sendNow(record, recordDeskInput(params.input), undefined, effectStarted, admitLive, personSeat, undefined, person)
+    await ctx.queue.sendNow(record, recordDeskInput(params.input), undefined, effectStarted, admitLive, personSeat, undefined, person, sender)
     return { queuedId: null, sent: true }
   }
   admitLive?.assertDispatch?.()
   const message = ctx.registry.enqueue(record, ctx.queue.nextId(), recordDeskInput(params.input), effectStarted, admitLive, personSeat ?? undefined, params.sendAt, person)
+  ctx.queue.noteQueued(record, message)
+  if (sender) ctx.sessions.noteChatSender?.(params, sender)
   // An admitted new reply can release an unconfirmed send when there was nothing due ahead of it.
   if (!due && record.queue.unconfirmedSend && releaseUnconfirmed) ctx.registry.resumeQueue(record)
   // A refusal's reason is the answer to what the agent just asked, so it goes next: ahead of what was already waiting,
@@ -149,16 +152,22 @@ export const turnMethods = {
 
   'turn/steer': async (ctx, params) => {
     const input = recordDeskInput(params.input), turn = params.turn as TurnId | undefined
+    const joined = params.relayed === true ? undefined : ctx.registry.get(params.runtime, params.sessionId)
+    const note = joined && await ctx.queue.noteJoining(joined, input)
     try {
       await ctx.sessions.dispatch(params, live => params.relayed === true
         ? live.steer(input, { relayed: true })
         : ctx.flows.withPersonSteer(params.runtime, params.sessionId, input, joinOnly => {
           // Looked at right before the words go: the turn can end while they wait for their place.
           if (turn !== undefined && !ctx.registry.get(params.runtime, params.sessionId)?.running.has(turn)) throw turnOver()
+          ctx.sessions.noteChatSender?.(params, 'desktop')
           return live.steer(input, joinOnly || turn !== undefined ? { joinOnly: true } : undefined)
         }))
+      void ctx.queue.settleNote(note, true)
     } catch (error) {
-      if (turn !== undefined && steerRejection(error) === 'ended') throw Object.assign(new Error(WORDS_TOO_LATE), { wireCode: 'notRunning' })
+      void ctx.queue.settleNote(note, !steerRejection(error))
+      // Each agent words this its own way; the person reads the desk's.
+      if (steerRejection(error) === 'ended') throw turn === undefined ? turnOver() : Object.assign(new Error(WORDS_TOO_LATE), { wireCode: 'notRunning' })
       throw error
     }
     return null
@@ -179,6 +188,11 @@ export const turnMethods = {
     const send = async (began?: () => void) => {
       await leaveArchiveToSend(ctx, { runtime: params.runtime, sessionId: id })
       return queueTurn(ctx, params, began, undefined, true)
+    }
+    if (params.merge) {
+      const { merge } = params, chat = { runtime: params.runtime, sessionId: id }
+      await assertMayAskMerge(ctx, chat, merge.path)
+      return ctx.mergesWhenDone.askWith(chat, merge, () => send())
     }
     return params.start === undefined ? send() : sendFirst(ctx.state.directory, params.start, sessionKey(params.runtime, id), ctx.clientSignal, send)
   },
@@ -304,7 +318,11 @@ export const turnMethods = {
     try {
       typedAnswersFit(ctx, params)
       if (ctx.ceilings.answerHeld(params.runtime, params.sessionId, params.approvalId, params.decision, delivery)) return null
-      if (await ctx.questions.answerStopped(params.runtime, params.sessionId, params.approvalId, params.decision, delivery)) return null
+      const stopped = await ctx.questions.answerStopped(params.runtime, params.sessionId, params.approvalId, params.decision, delivery)
+      if (stopped === 'expired') return ctx.registry.hasApproval(params.runtime, sessionId, approvalId)
+        ? { outcome: 'expired', pending: true }
+        : { outcome: 'expired' }
+      if (stopped) return null
     } catch (error) {
       if (!delivering) throw Object.assign(error instanceof Error ? error : new Error('Approval preflight failed.'), { approvalNotDelivered: true })
       throw error

@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { FRAME } from '../../packages/ui/src/design/frame'
+import { pageName } from './bar-places'
 import { settleFrameBar } from './frame-actions'
 import { openReused } from './frame-snapshot-batch'
 import type { WallDestination } from './frame-wall-destinations'
@@ -33,12 +34,13 @@ export interface LeadReading {
   /** The overlay's Return to main, before it was pressed: the bar's other buttons, and whether it showed. */
   readonly returnToMain: { readonly barButtons: number; readonly visible: boolean } | null
   readonly leadButtons: readonly (string | null)[]
+  readonly barWidth: number
   readonly workTools: number
   readonly barTitles: number
   readonly settingsHeadings: readonly string[]
   readonly barHeight: number | null
-  /** The page's own title column, when it has one. */
-  readonly content: { readonly canvas: boolean; readonly headings: number; readonly headingX: number | null; readonly edge: number } | null
+  /** The page under the bar, when it has a column: its measure, how often the bar and the page itself name it, and where the name starts. */
+  readonly content: { readonly measure: string | null; readonly headings: number; readonly pageHeads: number; readonly headingX: number | null; readonly edge: number; readonly leadRight: number | null } | null
   /** The bar's title, when the page has no title column of its own. */
   readonly title: { readonly attached: boolean; readonly width: number; readonly intrinsic: number; readonly x: number } | null
   readonly placeX: number | null
@@ -68,7 +70,7 @@ export const titleFits = ({ width, intrinsic }: { width: number; intrinsic: numb
  * Settle the bar, step an overlay aside with Return to main, and read the
  * lead's buttons: `expectLead`'s half of the visit.
  */
-export const readLeadButtons = async (bar: Locator, settings: boolean, away: boolean): Promise<Pick<LeadReading, 'returnToMain' | 'leadButtons'>> => {
+export const readLeadButtons = async (bar: Locator, settings: boolean, away: boolean): Promise<Pick<LeadReading, 'returnToMain' | 'leadButtons' | 'barWidth'>> => {
   await settleFrameBar(bar)
   let returnToMain: LeadReading['returnToMain'] = null
   const overlay = bar.page().getByRole('button', { name: /^Back to (conversation|editor|work)$/ })
@@ -79,8 +81,10 @@ export const readLeadButtons = async (bar: Locator, settings: boolean, away: boo
     if (returnToMain.visible) await overlay.click()
   }
   const lead = bar.locator('[data-topbar="lead"]').getByRole('button')
-  await settle(expect(lead).toHaveCount(!away ? 0 : settings ? 1 : 3))
-  return { returnToMain, leadButtons: await lead.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent?.trim() ?? null)) }
+  await settleFrameBar(bar)
+  const barWidth = (await bar.locator('..').boundingBox())!.width
+  await settle(expect(lead).toHaveCount(!away ? 0 : settings ? 2 : barWidth < FRAME.bar.narrow ? 1 : 3))
+  return { returnToMain, barWidth, leadButtons: await lead.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent?.trim() ?? null)) }
 }
 
 /** The work conversation's place origin, which every non-work lead is held to. */
@@ -102,16 +106,16 @@ export const readOpenedLead = async (page: Page, destination: WallDestination, s
   const { away } = LEAD_STATES[state]
   const bar = windowBar(page)
   // Staging: the agent page's body arrives after the frame.
-  if (destination.id === 'e4-agent-detail') await expect(page.locator('[data-page-destination]:visible h1')).toHaveText('Code reviewer')
+  if (destination.id === 'e4-agent-detail') await expect(pageName(page)).toHaveText('Code reviewer')
   const settings = await page.locator('[data-page-destination="settings"]:visible').count() === 1
-  const { returnToMain, leadButtons } = await readLeadButtons(bar, settings, away)
+  const { returnToMain, leadButtons, barWidth } = await readLeadButtons(bar, settings, away)
   if (away) await settle(expect(bar.locator('[data-work-tool]')).toHaveCount(0))
   const workTools = await bar.locator('[data-work-tool]').count()
   let settingsHeadings: string[] = [], barHeight: number | null = null
   const barTitle = bar.locator('[data-topbar-title]')
   if (settings) {
     await settle(expect(barTitle).toHaveCount(0))
-    const headings = page.locator('[data-page-destination="settings"]:visible h1')
+    const headings = pageName(page)
     await settle(expect(headings).toHaveText(/\S/))
     settingsHeadings = await headings.allTextContents()
     barHeight = (await bar.locator('..').boundingBox())!.height
@@ -120,14 +124,21 @@ export const readOpenedLead = async (page: Page, destination: WallDestination, s
   const column = page.locator('[data-page-destination]:visible [data-slot="page"]').first()
   if (await column.count()) {
     await settle(expect(barTitle).toHaveCount(0))
-    const canvas = await column.getAttribute('data-width') === 'canvas'
-    const heading = column.getByRole('heading', { level: 1 })
-    await settle(expect(heading).toHaveCount(canvas ? 0 : 1))
-    const headings = await heading.count()
+    const heading = pageName(page)
+    await settle(expect(heading).toHaveCount(1))
+    const headings = await bar.locator('[data-topbar="name"]').getByRole('heading', { level: 1 }).count()
+    const lastLead = bar.locator('[data-topbar="lead"]').getByRole('button').last()
+    const lead = await lastLead.count() ? await lastLead.boundingBox() : null
     content = {
-      canvas, headings,
-      headingX: !canvas && headings === 1 ? (await heading.boundingBox())!.x : null,
-      edge: await column.evaluate(node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft)),
+      measure: await column.evaluate(node => node.getAttribute('data-measure') ?? node.getAttribute('data-width')),
+      headings, pageHeads: await column.getByRole('heading', { level: 1 }).count(),
+      leadRight: lead ? lead.x + lead.width : null,
+      headingX: await heading.count() === 1 ? (await heading.boundingBox())!.x : null,
+      // A canvas keeps its own thin frame around blocks that stand on a page's gutter.
+      edge: await column.evaluate(node => {
+        const frame = node.querySelector(':scope > [data-page-measure]') ?? node
+        return frame.getBoundingClientRect().left + parseFloat(getComputedStyle(frame).paddingLeft)
+      }),
     }
   }
   const barTitles = await barTitle.count()
@@ -142,5 +153,5 @@ export const readOpenedLead = async (page: Page, destination: WallDestination, s
     }
     placeX = (await bar.locator('[data-topbar="place"]').boundingBox())!.x
   }
-  return { destination: destination.id, settings, returnToMain, leadButtons, workTools, barTitles, settingsHeadings, barHeight, content, title, placeX }
+  return { destination: destination.id, settings, returnToMain, leadButtons, barWidth, workTools, barTitles, settingsHeadings, barHeight, content, title, placeX }
 }

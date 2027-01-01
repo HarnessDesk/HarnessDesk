@@ -30,7 +30,7 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
     ...(opened ? { goals: new Map([['room', { goal: { state: 'open' }, members: [], pastMembers: opened }]]) } : {}),
     // Each attempt's seat, released when it finished: the model is read from the seat the run recorded for its card.
     ...(seated ? {
-      goals: new Map([['room', { goal: { state: 'open' }, members: [], pastMembers: [{ id: 'seat-1', seat: unnamed ? { runtime: 'alpha' } : { runtime: 'alpha', model: 'alpha-large' }, seatLabel: 'Alpha · Alpha Large · High' }, { id: 'seat-2', seat: { runtime: 'alpha', model: 'alpha-small' } }] }]]),
+      goals: new Map([['room', { goal: { state: 'open' }, members: [], pastMembers: [{ id: 'seat-1', seat: unnamed ? { runtime: 'alpha' } : { runtime: 'alpha', model: 'alpha-small' }, seatLabel: 'Alpha · Alpha Small · High', ran: { on: [{ model: 'Alpha Large', effort: null }], workedMs: 0 } }, { id: 'seat-2', seat: { runtime: 'alpha', model: 'alpha-large' }, seatLabel: 'Alpha', ran: { on: [{ model: 'Alpha Small', effort: null }], workedMs: 0 } }] }]]),
       models: [{ id: 'alpha-large', displayName: 'Alpha Large' }, { id: 'alpha-small', displayName: 'Alpha Small' }],
     } : {}) }
   const request = vi.fn(async (method: string, _params?: unknown) => {

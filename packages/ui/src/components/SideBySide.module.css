@@ -16,8 +16,6 @@
 }
 
 .tile {
-  /* An approval belongs to this tile's paint layer. Its dialog z-order must
-     not cover the shared dock's addressing menu or the Team's popovers. */
   isolation: isolate;
   display: flex;
   flex-direction: column;
@@ -31,68 +29,6 @@
   transform: translateX(-101%);
   position: absolute;
   inset: 0;
-}
-
-.header {
-  flex-wrap: nowrap; /* desk: wrap -> nowrap, the approved single-line tile header */
-  min-width: 0;
-  overflow: hidden;
-}
-
-.header > :nth-child(2) {
-  flex: 0 1 auto;
-  min-width: 0; /* desk: 72px -> 0, the identity yields to the state and controls */
-}
-
-.member {
-  display: flex; /* desk: grid -> flex, name and model share the one header line */
-  align-items: center;
-  min-width: 0;
-  gap: var(--hd-space-2);
-}
-
-.mark {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-}
-
-.nickname {
-  min-width: 0;
-  flex: 0 1 auto;
-}
-
-.model {
-  min-width: 0;
-  flex: 0 1000 auto; /* desk: 2 → 1000, the model gives way whole before the name loses a letter */
-}
-
-.state {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--hd-space-1-5);
-  flex: none;
-  white-space: nowrap;
-}
-
-.view {
-  margin-inline-start: auto; /* desk: the globe belongs at the header's trailing edge */
-  flex: none;
-}
-
-.body {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-/* Panels reach the bottom behind the floating composer. Their transcript
-   padding and approval viewport clear its measured height independently. */
-.body[data-clear-composer] {
-  --shared-composer-h: var(--composer-h, 0px);
 }
 
 .dock {
@@ -121,13 +57,13 @@
   max-height: 100%;
 }
 
+/* From the first chat's words to the last one's. */
 .composer {
-  max-width: var(--hd-column);
+  --box-measure: var(--hd-composer-shared-max);
+  max-width: var(--box-measure); /* desk: 736 → 960 at most, from the first chat's words to the last one's */
   margin-inline: auto;
 }
 
-.strip {
-  flex: none;
-  min-width: 0;
-  overflow-x: auto;
+.composer > [data-slot='comparison-decision'] {
+  margin-block-end: var(--hd-space-2);
 }

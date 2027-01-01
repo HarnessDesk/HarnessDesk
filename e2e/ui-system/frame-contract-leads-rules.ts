@@ -1,45 +1,46 @@
 import { expect } from '@playwright/test'
 import { FRAME } from '../../packages/ui/src/design/frame'
+import { namesItself } from './bar-places'
 import { LEAD_STATES, titleFits, type LeadReading, type LeadState } from './frame-contract-leads-snapshot'
 
 /**
- * B10: a non-work page's title follows its content column, and the fixed lead
- * follows the window's state — as pure functions over a lead reading
+ * B10: a non-work page's name stands over its content column, in the bar or in a centred page's own head, and
+ * the fixed lead follows the window's state — as pure functions over a lead reading
  * (`frame-contract-leads-snapshot.ts`). Each assertion and message is the one
  * the live check made; `lead-contract-rules.spec.ts` breaks each of them.
  */
 
 /** An overlay steps aside first; the lead carries exactly the window's controls. */
-export const checkLeadButtons = (reading: Pick<LeadReading, 'returnToMain' | 'leadButtons' | 'settings'>, away: boolean) => {
+export const checkLeadButtons = (reading: Pick<LeadReading, 'returnToMain' | 'leadButtons' | 'settings' | 'barWidth'>, away: boolean) => {
   if (reading.returnToMain) {
     expect(reading.returnToMain.barButtons, 'the overlay bar has no buttons but Return to main').toBe(0)
     expect(reading.returnToMain.visible, 'Return to main is visible').toBe(true)
   }
-  // Settings carries its own way out; every other destination carries history while the sidebar is away.
-  const names = !away ? [] : reading.settings ? ['Show sidebar', 'Back'] : ['Show sidebar', 'Back', 'Forward']
+  // Settings carries its own way out; every other destination carries history while the sidebar is away: in the
+  // lead, and in More under one width. The width alone decides, so it is the same on every page.
+  const names = !away ? [] : reading.settings ? ['Show sidebar', 'Back'] : reading.barWidth < FRAME.bar.narrow ? ['Show sidebar'] : ['Show sidebar', 'Back', 'Forward']
   expect(reading.leadButtons).toHaveLength(names.length)
   expect(reading.leadButtons).toEqual(names)
 }
 
-/** The current Settings route names itself in the content column only. */
+/** The current Settings route is named once, and no work title stands in the bar. */
 export const checkQuietSettings = (reading: LeadReading) => {
-  expect(reading.barTitles, 'Settings puts no title in the bar').toBe(0)
+  expect(reading.barTitles, 'Settings puts no work title in the bar').toBe(0)
   expect(reading.settingsHeadings, 'the Settings page has one title').toHaveLength(1)
   expect(reading.settingsHeadings[0]).toMatch(/\S/)
   expect(reading.barHeight).toBe(FRAME.bar.height)
 }
 
-/** A page with a title column titles itself there, on the column's text edge. */
+/** A page is named once, over its text edge: by a centred page itself, else by the bar, where the name follows the window's controls when they stand in front. */
 export const checkContentTitle = (reading: LeadReading) => {
   const content = reading.content
   if (!content) return false
-  expect(reading.barTitles, 'a page with its own title column puts none in the bar').toBe(0)
-  if (content.canvas) {
-    expect(content.headings, 'a canvas page has no title').toBe(0)
-    return true
-  }
-  expect(content.headings, 'the title column has one title').toBe(1)
-  expect(content.headingX!).toBeCloseTo(content.edge, 1)
+  expect(reading.barTitles, 'a page has no work title beside its name').toBe(0)
+  const own = namesItself(content.measure, reading.barWidth)
+  expect(content.pageHeads, own ? 'a centred page names itself once' : 'the page draws no head beside the name in the bar').toBe(own ? 1 : 0)
+  expect(content.headings, own ? 'the bar leaves the name to the page' : 'the bar names the page once').toBe(own ? 0 : 1)
+  if (own || content.leadRight === null) expect(content.headingX!, "the name stands over the page's text edge").toBeCloseTo(content.edge, 0)
+  else expect(content.headingX!, "the name follows the window's controls").toBeGreaterThanOrEqual(content.leadRight)
   return true
 }
 

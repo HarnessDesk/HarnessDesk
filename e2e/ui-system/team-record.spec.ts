@@ -116,7 +116,8 @@ for (const theme of ['light', 'dark'] as const) {
         answerLeft: box(answer.querySelector('[data-slot="member-name"] [data-slot="member-mark"]')!).left - box(answer.querySelector('[data-slot="member-description"]')!).left
       }
     })
-    expect(measure.top).toBe(4)
+    // Receipt is a view of the Team like the others: it starts where every page does, 16 under the bar.
+    expect(measure.top).toBe(FRAME.page.gutter - FRAME.page.canvasGutter)
     expect(measure.summaryTop).toBe(0)
     expect(measure.headGap).toBe(16)
     expect(Math.abs(measure.cost)).toBeLessThan(2)
@@ -366,7 +367,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme })
     await page.goto(`/preview.html?team-record&isolate&theme=${theme}`)
     const frame = page.locator('#team-record-person')
-    await expect(frame.locator('[data-team-page="overview"]')).toHaveAttribute('aria-selected', 'true')
+    await expect(frame.locator('[data-bar-tab="overview"]')).toHaveAttribute('aria-selected', 'true')
     await selectTeamPage(frame, 'receipt')
     await expect(frame.locator('[data-receipt-summary]')).toBeVisible()
     await expect(frame.locator('aside')).toHaveCount(0)

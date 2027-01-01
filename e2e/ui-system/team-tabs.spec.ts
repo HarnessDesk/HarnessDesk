@@ -1,51 +1,55 @@
-import { selectTeamPage } from './team-frame-actions'
+import { settleFrameBar, VIEW_ROW } from './bar-places'
+import { selectTeamPage, teamBar } from './team-frame-actions'
 import { expect, test } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
+import { FRAME } from '../../packages/ui/src/design/frame'
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [1440, 360]) {
-    test(`Team tabs and View sit below the title with small gaps at ${width} in ${theme}`, async ({ page }) => {
+    test(`Team views and the chat layout share the bar at ${width} in ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 1000 })
       await page.emulateMedia({ colorScheme: theme })
       await page.goto(`/preview.html?comparison-verdict=combined&theme=${theme}`)
       const frame = page.locator('[data-frame-id="comparison-combined"]')
-      const tabs = frame.getByRole('tablist', { name: 'Team views', exact: true })
       await selectTeamPage(frame, 'room')
-      const view = frame.getByRole('button', { name: /^(Together|Split)$/ })
-      const tiles = frame.locator('[data-slot="side-by-side-tile"]')
+      const header = teamBar(frame), tiles = frame.locator('[data-slot="side-by-side-tile"]')
       await expect(tiles).toHaveCount(2)
-      await page.evaluate(() => document.fonts.ready)
-      const bar = (await frame.locator('[data-slot="top-bar"]').locator('..').boundingBox())!
-      const tabBox = (await tabs.boundingBox())!
-      const viewBox = (await view.boundingBox())!
-      const tileBox = (await tiles.first().boundingBox())!
-      const step = await tabs.evaluate(node => parseFloat(getComputedStyle(node).getPropertyValue('--hd-space-2')))
+      await settleFrameBar(header)
+      const bar = (await header.locator('..').boundingBox())!, title = (await header.locator('[data-topbar-title]').boundingBox())!
+      expect.soft(bar.height).toBe(FRAME.bar.height)
+      expect.soft(await header.locator('..').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+      // The split takes the whole view: nothing stands between it and the bar.
       const body = (await frame.locator('[data-slot="room-body"]').boundingBox())!
-      // The title owns the full first row. View shares the tabs' row when it fits.
-      const head = (await frame.locator('[data-page-head]').boundingBox())!
-      const gaps = { above: head.y - bar.y - bar.height, tabs: tabBox.y - head.y - head.height, below: tileBox.y - tabBox.y - tabBox.height }
-      expect.soft(gaps.above).toBe(step)
-      expect.soft(gaps.tabs).toBe(step)
-      expect.soft(body.y - tabBox.y - tabBox.height).toBe(step)
-      // Narrow Side by side adds its decision and Seat picker before the tile.
-      if (width === 1440) expect.soft(gaps.below).toBe(step)
-      expect.soft(viewBox.y).toBeGreaterThanOrEqual(head.y + head.height)
-      if (viewBox.y < tabBox.y + tabBox.height) {
-        expect.soft(viewBox.y + viewBox.height / 2).toBeCloseTo(tabBox.y + tabBox.height / 2, 0)
-        expect.soft(viewBox.x).toBeGreaterThanOrEqual(tabBox.x + tabBox.width)
+      expect.soft(body.y).toBeCloseTo(bar.y + bar.height, 0)
+      if (width === 1440) {
+        expect.soft((await tiles.first().boundingBox())!.y).toBeCloseTo(bar.y + bar.height, 0)
+        const views = (await header.getByRole('tablist', { name: 'Team views', exact: true }).boundingBox())!
+        const layout = (await header.getByRole('button', { name: /^(Together|Split)$/ }).boundingBox())!
+        expect.soft(views.x).toBeGreaterThanOrEqual(title.x + title.width)
+        expect.soft(layout.x).toBeGreaterThanOrEqual(views.x + views.width)
+        expect.soft(layout.y + layout.height / 2).toBeCloseTo(views.y + views.height / 2, 0)
+        expect.soft(layout.x + layout.width).toBeLessThanOrEqual(bar.x + bar.width)
+        await expect(header.getByRole('tab')).toHaveCount(3)
       } else {
-        expect.soft(width).toBe(360)
-        expect.soft(viewBox.y - tabBox.y - tabBox.height).toBe(step)
+        // Too narrow for all of it: the layout is the first rows of More, and one button says the view that is on.
+        await expect(header.getByRole('button', { name: /^(Together|Split)$/ })).toHaveCount(0)
+        await expect(header.getByRole('tab')).toHaveCount(0)
+        const view = header.getByRole('button', { name: 'Team views: Chat', exact: true })
+        await expect(view).toBeVisible()
+        const box = (await view.boundingBox())!
+        expect.soft(box.x).toBeGreaterThanOrEqual(title.x + title.width)
+        expect.soft(box.x + box.width).toBeLessThanOrEqual(bar.x + bar.width)
+        await view.click()
+        expect.soft((await page.getByRole('menuitemradio').allInnerTexts()).map(text => text.split('\n')[0]!.trim())).toEqual(['Work', 'Tasks', 'Chat'])
+        await page.keyboard.press('Escape')
+        await header.getByRole('button', { name: 'More', exact: true }).click()
+        await expect(page.getByRole('menuitemradio', { name: 'Split', exact: true })).toHaveAttribute('aria-checked', 'true')
+        await expect(page.getByRole('menuitemradio', { name: 'Together', exact: true })).toHaveAttribute('aria-checked', 'false')
+        await page.keyboard.press('Escape')
       }
-      const gutter = await tabs.evaluate(node => parseFloat(getComputedStyle(node).getPropertyValue('--hd-space-6')))
-      const room = (await frame.locator('[data-slot="team-room"]').boundingBox())!
-      expect.soft(tabBox.x - room.x).toBe(gutter)
-      expect.soft(room.x + room.width - viewBox.x - viewBox.width).toBe(gutter)
-      expect.soft(await tabs.evaluate(node => getComputedStyle(node).overflowX)).toBe('auto')
-      await expect(tabs.getByRole('tab')).toHaveCount(3)
-      // Every destination stays reachable even when the strip must scroll.
+      // Every destination stays reachable at both widths.
       await selectTeamPage(frame, 'findings')
-      await expect(frame.locator('[data-slot="task-navigation"]').getByRole('button', { name: /^Findings(?:\s|$)/ })).toHaveAttribute('aria-pressed', 'true')
+      await expect(frame.locator(VIEW_ROW).getByRole('button', { name: /^Findings(?:\s|$)/ })).toHaveAttribute('aria-pressed', 'true')
     })
   }
 
@@ -58,8 +62,8 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(frame.locator('[data-slot="side-by-side-tile"]')).toHaveCount(2)
     const directory = process.env.TEAM_TABS_SHOTS_DIR
     for (const tab of ['room', 'overview']) {
-      if (tab === 'overview') await frame.locator('[data-team-page="overview"]').click()
-      await expect(frame.locator(`[data-team-page="${tab}"]`)).toHaveAttribute('data-active', '')
+      if (tab === 'overview') await selectTeamPage(frame, 'overview')
+      await expect(frame.locator(`[data-bar-tab="${tab}"]`)).toHaveAttribute('data-active', '')
       await page.evaluate(() => document.fonts.ready)
       if (directory) {
         mkdirSync(directory, { recursive: true })

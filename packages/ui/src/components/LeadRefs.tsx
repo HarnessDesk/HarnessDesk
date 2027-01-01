@@ -48,7 +48,7 @@ const chatTarget = (id: string, desk: LeadRefDesk): { target: LeadRefTarget; tit
   if (!desk.runtimes.some(one => one.id === runtime)) return null
   const known = desk.sessions.get(sessionKey(runtime, session))
   if (!known && !desk.chats.has(id)) return null
-  return { target: { kind: 'chat', runtime, session }, title: (known && sessionLabel(known.title, known.preview, '')) || null }
+  return { target: { kind: 'chat', runtime, session }, title: (known && sessionLabel(known, '')) || null }
 }
 
 /**

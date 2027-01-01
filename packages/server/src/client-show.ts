@@ -16,6 +16,10 @@ type Shown = HostResult<'client/project/show'>
  */
 const NOT_SHOWN = 'HarnessDesk did not go to this folder: it is not a project you may work in there. If the person wants it to be one, they can add it in HarnessDesk, or you can call open with it, which needs Start work.'
 
+/** One saved before HarnessDesk kept which folder a project is. Said as it stands: it is on the list, and `projects` names it, but nobody can tell a caller that it is still that folder. */
+const fromOlder = (name: string): string =>
+  `HarnessDesk did not go to ${name}: the project was added by an older version, which did not keep which folder it is. Ask the person to open it in HarnessDesk once. After that you can go there, and the tools of its chats work.`
+
 /** The projects on the desk that the caller may be shown, each with where its folder is. */
 const projectsFor = ({ state, assistant }: HostContext) => {
   const reached = assistant && new Set(assistant.projects())
@@ -50,7 +54,7 @@ export async function showClientProject(ctx: HostContext, { folder: named }: Hos
   }
   if (project) {
     // One from before HarnessDesk kept which folder it opened is opened again by the person, not by a caller.
-    const note = savedWorkspaceBinding(project.one) ? show({ page: 'project', path: project.path }) : 'The person has to open this project in HarnessDesk themselves.'
+    const note = savedWorkspaceBinding(project.one) ? show({ page: 'project', path: project.path }) : fromOlder(project.name)
     return { project: { path: project.path, name: project.name }, ...(note ? { note } : {}) }
   }
   if (!assistant) return { project: null, note: 'This folder is not a project on this desk. Add it with harnessdesk open.' }

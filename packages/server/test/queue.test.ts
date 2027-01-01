@@ -1120,6 +1120,184 @@ test('Send now keeps its choice while reopening a conversation', async t => {
   assert.deepEqual(queueOf(client)?.messages.map(text), ['Second choice'])
 })
 
+/** Holds every message on its way to the agent, as an agent that is still starting does, until `go`. */
+const holdSend = (live: FakeSession): { reached: Promise<void>; go: () => void } => {
+  const send = live.send.bind(live)
+  let go = (): void => {}
+  const reached = new Promise<void>(resolve => {
+    live.send = async (...args) => {
+      await new Promise<void>(done => { go = done; resolve() })
+      live.send = send
+      return send(...args)
+    }
+  })
+  return { reached, go: () => go() }
+}
+
+/** What the person must never read for this: an agent's words for having no turn to add to, or to stop. */
+const plainly = (error: unknown): boolean => {
+  assert.equal((error as Error).message, 'A message is still on its way to the agent.')
+  return true
+}
+
+for (const steer of [true, false]) for (const chat of ['new', 'reopened'] as const) {
+  test(`Send now waits while the first message of a ${chat} chat has no turn yet, where the agent can${steer ? '' : 'not'} be steered`, async (t) => {
+    const harness = await start({}, undefined, new FakeRuntime({ capabilities: { steer } }))
+    t.after(() => stop(harness))
+    const client = await Client.connect(harness.server)
+    t.after(() => client.close())
+    const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
+    const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+    const record = harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!
+    let live = harness.runtime.sessions.get(session.id) as FakeSession
+    if (chat === 'reopened') {
+      await client.call('turn/send', { ...at, input: [{ type: 'text', text: 'before' }] })
+      await client.until(() => record.running.size === 1)
+      live.finish()
+      await client.until(() => record.session.status.type === 'idle')
+      await client.call('session/close', at)
+      await client.until(() => !record.live)
+      // The agent gives the conversation back on a new handle, whose first send is held like any other.
+      const resume = harness.runtime.resumeSession.bind(harness.runtime)
+      harness.runtime.resumeSession = async (...args) => {
+        const opened = await resume(...args)
+        live = opened as FakeSession
+        held = holdSend(live)
+        return opened
+      }
+    }
+    let held = chat === 'new' ? holdSend(live) : null
+    const first = client.call('turn/queue', { ...at, input: [{ type: 'text', text: 'first' }] })
+    await client.until(() => held !== null)
+    await held!.reached
+    const { queuedId } = await client.call('turn/queue', { ...at, input: [{ type: 'text', text: 'second' }] }) as { queuedId: string }
+    await client.until(() => queueOf(client)?.messages.length === 1)
+    assert.equal(queueOf(client)?.delivering, true, 'the queue says a message is on its way, so Send now is not offered')
+
+    await assert.rejects(client.call('turn/queue/now', { ...at, id: queuedId }), plainly)
+    assert.deepEqual([queueOf(client)?.status, queueOf(client)?.messages.map(text)], ['waiting', ['second']])
+
+    held!.go()
+    await first
+    await client.until(() => record.running.size === 1 && queueOf(client)?.delivering === undefined)
+    // With a turn to act on, it does what it says.
+    await client.call('turn/queue/now', { ...at, id: queuedId })
+    await client.until(() => queueOf(client)?.messages.length === 0)
+  })
+}
+
+test('Send now waits between a turn’s end and the next one’s beginning', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const [, third] = await queueTwo(client, session.id)
+  assert.equal(queueOf(client)?.delivering, undefined)
+  const held = holdSend(live)
+  live.finish()
+  await held.reached
+  await client.until(() => queueOf(client)?.messages[0]?.state === 'sending')
+  assert.equal(queueOf(client)?.delivering, true)
+
+  await assert.rejects(client.call('turn/queue/now', { ...at, id: third! }), plainly)
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+
+  held.go()
+  await client.until(() => queueOf(client)?.messages.length === 1 && queueOf(client)?.delivering === undefined)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'second'])
+})
+
+test('an agent that has no turn to add to is never quoted at the person', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const [, third] = await queueTwo(client, session.id)
+  live.steer = async () => { throw new Error('Cannot steer: no turn is currently running in this session.') }
+  const over = { message: 'The turn ended before it could take the message.' }
+  await assert.rejects(client.call('turn/queue/now', { ...at, id: third! }), over)
+  await assert.rejects(client.call('turn/steer', { ...at, input: [{ type: 'text', text: 'and this' }] }), over)
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+})
+
+test('Send now stays off for an agent that takes longer to start than a send counts as busy', async (t) => {
+  const harness = await start({ sendAcceptDeadlineMs: 1_000 })
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const record = harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!
+  live.finish()
+  await client.until(() => record.session.status.type === 'idle')
+  await client.call('session/close', at)
+  await client.until(() => !record.live)
+  const resume = harness.runtime.resumeSession.bind(harness.runtime)
+  let open = (): void => {}
+  const starting = new Promise<void>(resolve => {
+    harness.runtime.resumeSession = async (...args) => {
+      await new Promise<void>(done => { open = done; resolve() })
+      return resume(...args)
+    }
+  })
+  const first = client.call('turn/queue', { ...at, input: [{ type: 'text', text: 'first' }] })
+  await starting
+  try {
+    const { queuedId } = await client.call('turn/queue', { ...at, input: [{ type: 'text', text: 'second' }] }) as { queuedId: string }
+    // Well past the time a send counts as busy, with the agent still not there.
+    await new Promise(resolve => setTimeout(resolve, 1_500))
+    assert.equal(queueOf(client)?.delivering, true)
+    await assert.rejects(client.call('turn/queue/now', { ...at, id: queuedId }), plainly)
+    assert.deepEqual(queueOf(client)?.messages.map(text), ['second'])
+  } finally {
+    open()
+  }
+  await first
+  await client.until(() => queueOf(client)?.delivering === undefined)
+})
+
+test('Send now is offered again, in the end, where the agent never answers', async (t) => {
+  const harness = await start({ sendAcceptDeadlineMs: 1_000, sendOutLimitMs: 2_000 })
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const held = holdSend(harness.runtime.sessions.get(session.id) as FakeSession)
+  const first = client.call('turn/queue', { ...at, input: [{ type: 'text', text: 'first' }] })
+  await held.reached
+  try {
+    await client.call('turn/queue', { ...at, input: [{ type: 'text', text: 'second' }] })
+    await client.until(() => queueOf(client)?.delivering === true)
+    await client.until(() => queueOf(client)?.messages.length === 1 && queueOf(client)?.delivering === undefined)
+  } finally {
+    held.go()
+  }
+  await first
+})
+
+test('Send now adds nothing to a review turn, and never quotes the agent about it', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const [, third] = await queueTwo(client, session.id)
+  const record = harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!
+  harness.runtime.emit({ type: 'item/started', sessionId: session.id, turnId: [...record.running][0]!,
+    item: { id: 'review-1' as never, type: 'review', phase: 'entered', review: 'uncommitted changes' } })
+  let asked = 0
+  live.steer = async () => { asked += 1; throw Object.assign(new Error('cannot steer a review turn'), { rpcCode: -32600 }) }
+  await assert.rejects(client.call('turn/queue/now', { ...at, id: third! }), { message: 'A review is running, and takes no message until it ends.' })
+  assert.equal(asked, 0)
+  assert.deepEqual([queueOf(client)?.status, queueOf(client)?.messages.map(text)], ['waiting', ['second', 'third']])
+})
+
 // The composer's send button says this before the press: how many wait before it, and that nothing goes yet.
 test('a message sent from the window to a held queue waits behind the others, and lets none of them go', async (t) => {
   const harness = await start()

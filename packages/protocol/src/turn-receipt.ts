@@ -165,7 +165,7 @@ export const formatWorkDuration = (ms: number): string => {
  * — a fixture's `1`, a timestamp still in seconds — gets no duration at all.
  * "Working…" is true; "Working for 496541h 26m" is the epoch showing through.
  */
-export const turnElapsedMs = (turn: Pick<Turn, 'status' | 'startedAt' | 'completedAt' | 'durationMs'>, now: number): number | null => {
+export const turnTimeMs = (turn: Pick<Turn, 'status' | 'startedAt' | 'completedAt' | 'durationMs'>, now: number): number | null => {
   if (turn.status === 'inProgress') return elapsedSinceStamp(turn.startedAt, now)
   // A completed turn under a second is a replay stamped with load time, or
   // a duration the runtime never kept; "Worked for 0s" over two minutes of
@@ -173,6 +173,49 @@ export const turnElapsedMs = (turn: Pick<Turn, 'status' | 'startedAt' | 'complet
   const kept = typeof turn.durationMs === 'number' ? turn.durationMs : null
   const measured = kept ?? elapsedSinceStamp(turn.startedAt, believableInstant(turn.completedAt) ?? now)
   return measured !== null && measured >= 1000 ? measured : null
+}
+
+/**
+ * The stretches of a turn without a connection, from the desk's record. One
+ * still open lasts until now while the turn runs; on a turn that is over it
+ * ends where the turn did, and counts for nothing where nothing says when.
+ */
+export const offlineSpans = (turn: Pick<Turn, 'status' | 'completedAt' | 'connectionGaps'>, now: number): readonly { readonly from: number; readonly to: number }[] =>
+  (turn.connectionGaps ?? []).flatMap(gap => {
+    const to = gap.backAt ?? gap.endedAt ?? (turn.status === 'inProgress' ? now : believableInstant(turn.completedAt))
+    return to !== null && to > gap.wentAt ? [{ from: gap.wentAt, to }] : []
+  })
+
+/** How long a turn was without a connection: 0 where there is no record. */
+export const turnOfflineMs = (turn: Pick<Turn, 'status' | 'completedAt' | 'connectionGaps'>, now: number): number =>
+  offlineSpans(turn, now).reduce((sum, span) => sum + span.to - span.from, 0)
+
+/**
+ * How long a turn worked, or has worked so far: its time (`turnTimeMs`) less
+ * the time it had no connection. Every surface that says "Worked for" reads it
+ * here, so the desk and the phone say one figure.
+ */
+export const turnElapsedMs = (turn: Pick<Turn, 'status' | 'startedAt' | 'completedAt' | 'durationMs' | 'connectionGaps'>, now: number): number | null => {
+  const time = turnTimeMs(turn, now)
+  if (time === null) return null
+  const offline = turnOfflineMs(turn, now)
+  if (offline === 0) return time
+  const worked = Math.max(0, time - offline)
+  return turn.status === 'inProgress' || worked >= 1000 ? worked : null
+}
+
+/** A wait shorter than this is left out of the time worked and not remarked on. */
+export const WAIT_WORTH_SAYING_MS = 10_000
+
+/**
+ * "4m 0s without a connection", said beside the time worked; null when there was no wait worth saying. A line that
+ * words its other times another way passes its own `format`.
+ */
+export const connectionWaitWords = (
+  turn: Pick<Turn, 'status' | 'completedAt' | 'connectionGaps'>, now: number, format: (ms: number) => string = formatWorkDuration,
+): string | null => {
+  const offline = turnOfflineMs(turn, now)
+  return offline >= WAIT_WORTH_SAYING_MS ? `${format(offline)} without a connection` : null
 }
 
 const plural = (count: number, one: string, many = `${one}s`): string =>

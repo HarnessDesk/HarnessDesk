@@ -7,6 +7,7 @@ import { StoreProvider } from '../state/context'
 import { draftsOf, newSessionDraftKey } from '../state/drafts'
 import { previewStore, runtime } from './harness'
 import '../styles/app.css'
+import { draftIdOf } from '../state/snapshot'
 
 // Four programs installed but not added, so a ready desk shows two and folds the rest.
 const names = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon']
@@ -56,7 +57,11 @@ store.addAgent = async ({ template }) => {
   store.patch({ runtimes: [...store.getSnapshot().runtimes, added] })
   return added.id
 }
-store.selectRuntime = async id => { store.patch({ activeRuntime: id }) }
+// As the real store does: what a person picked for the draft is kept when a runtime is added afterwards.
+store.selectRuntime = async (id, { welcomeAdd = false } = {}) => {
+  const snapshot = store.getSnapshot()
+  store.patch({ activeRuntime: id, ...(welcomeAdd ? {} : { draftRuntimeChoices: new Map(snapshot.draftRuntimeChoices).set(draftIdOf(snapshot), 'person') }) })
+}
 store.notice = (level, message) => store.resultNotice(level, message)
 // `repo`: the folder is a committed repository, so a draft defaults to a new worktree, as on most real desks.
 const folderName = query.has('long-folder') ? 'storefront-international-checkout' : 'storefront'

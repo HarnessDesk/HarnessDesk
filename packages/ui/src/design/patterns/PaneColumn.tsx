@@ -1,5 +1,4 @@
-import { PageTitle } from './PageOptions'
-import { forwardRef, useEffect, useState, type ComponentProps, type RefCallback, type RefObject, type ReactNode } from 'react'
+import { forwardRef, useEffect, useState, type ComponentProps, type RefCallback, type RefObject } from 'react'
 
 /**
  * The inline and bottom inset a scrolling pane's own reading column keeps —
@@ -18,12 +17,10 @@ import { forwardRef, useEffect, useState, type ComponentProps, type RefCallback,
  * it again in this padding double-counted it, narrowing the transcript 16px
  * against the composer under it below the column's own cap (#1016 review).
  *
- * The other two remain distinct, each for a stated reason:
- * - `bars`: the strip above the transcript's composer is not itself a scroll
- *   box, so nothing gives it the gutter for free — it adds the scrollbar's
- *   own width back explicitly, the one place that math is still correct.
- * - `jobs`: a background-jobs strip nested inside `bars`, at its own smaller
- *   scale (`var(--hd-space-3)`), not the reading column's edge at all.
+ * `bars` remains distinct for a stated reason: what stands above the
+ * transcript's composer is not itself a scroll box, so nothing gives it the
+ * gutter for free. It adds the scrollbar's own width back explicitly, the one
+ * place that math is still correct.
  *
  * `rail` is the sidebar's own indent (`--hd-rail-inset`, a token this file
  * owns rather than a class string a screen composes around it). `canvas`
@@ -36,7 +33,7 @@ import { forwardRef, useEffect, useState, type ComponentProps, type RefCallback,
  */
 
 type ReadingInset = 'reading'
-type StaticInset = 'bars' | 'docked' | 'jobs' | 'rail' | 'canvas'
+type StaticInset = 'bars' | 'docked' | 'rail' | 'canvas'
 export type PaneColumnInset = ReadingInset | StaticInset
 
 /** Each inset's own inline (left/right) padding. Never a screen's prop — the
@@ -45,8 +42,7 @@ const dockGutter = 'calc(var(--hd-space-6) + var(--hd-scrollbar-width, 8px))'
 const INLINE: Record<PaneColumnInset, string> = {
   reading: 'var(--hd-space-6)',
   bars: dockGutter,
-  docked: dockGutter,
-  jobs: 'var(--hd-space-3)',
+  docked: `var(--approval-column-inline, ${dockGutter})`,
   rail: 'var(--hd-rail-inset)',
   canvas: 'var(--hd-space-2)',
 }
@@ -57,7 +53,7 @@ const INLINE: Record<PaneColumnInset, string> = {
  *  always sets `clearComposer`, which computes its own vertical pair. */
 const VERTICAL: Partial<Record<PaneColumnInset, string>> = {
   reading: 'var(--hd-space-2)',
-  docked: 'var(--hd-space-2)',
+  docked: 'var(--approval-column-block, var(--hd-space-2))',
   canvas: 'var(--hd-space-2)',
 }
 
@@ -83,6 +79,8 @@ export type PaneColumnProps =
       /** The scroll box around it keeps a scrollbar's strip at the end only, so
        *  the end inset gives that much back and both edges stay the page's. */
       besideScrollbar?: boolean
+      /** The first thing under the window's bar: it starts where every page does (`Page`). */
+      underBar?: boolean
     })
   | (PaneColumnCommonProps & {
       inset: StaticInset
@@ -90,25 +88,33 @@ export type PaneColumnProps =
       clearComposer?: never
       page?: never
       besideScrollbar?: never
+      underBar?: never
     })
 
 /** `data-slot`/`data-inset` are for a test or a screen's own CSS to read, the
  *  same convention the rest of `design/patterns` stamps. A prose `page`
- *  keeps the full reading inset above and below its content; `Page` may set
- *  `--page-top` to start a page that opens with its title at the top. */
+ *  keeps the full reading inset above and below its content; `Page` sets
+ *  `--page-top`, so a page starts 16px under the bar that names it. */
 export const PaneColumn = forwardRef<HTMLDivElement, PaneColumnProps>(
-  ({ inset, clearComposer = false, page = false, besideScrollbar = false, style, ...props }, ref) => (
+  ({ inset, clearComposer = false, page = false, besideScrollbar = false, underBar = false, style, ...props }, ref) => (
     <div
       ref={ref}
       data-slot="pane-column"
       data-inset={inset}
       style={{
         padding: clearComposer
-          ? `calc(8px + var(--hd-notice-inset, 0px)) ${INLINE[inset]} ${CLEAR_COMPOSER}`
-          : page ? `var(--page-top, ${INLINE.reading}) ${INLINE[inset]} ${INLINE.reading}` : `${VERTICAL[inset] ?? '0'} ${INLINE[inset]}`,
+          ? `calc(var(--thread-top, 8px) + var(--hd-notice-inset, 0px)) var(--thread-end, ${INLINE[inset]}) ${CLEAR_COMPOSER} ${INLINE[inset]}`
+          : page ? `var(--page-top, ${INLINE.reading}) ${INLINE[inset]} ${INLINE.reading}` : inset === 'reading' ? `${VERTICAL.reading} ${INLINE.reading} calc(${VERTICAL.reading} + var(--box-air, 0px))` // the air a resting box under it opens into
+            : `${VERTICAL[inset] ?? '0'} ${INLINE[inset]}`,
         // Scrolling a turn into view stops above the floating composer, not behind it.
         ...(clearComposer ? { scrollPaddingBottom: CLEAR_COMPOSER } : {}),
+        // A chat in a split starts its words, and what stands over its box, under its own name: the tile says
+        // where each side is (`SideBySide`). A chat with the window to itself has both alike, its column centred.
+        // A request that is being reviewed says its own, narrower inset (`--approval-column-inline`), and that one wins.
+        ...(inset === 'bars' ? { paddingInline: `var(--dock-start, ${dockGutter}) var(--dock-end, ${dockGutter})` } : {}),
+        ...(inset === 'docked' ? { paddingInline: `var(--approval-column-inline, var(--dock-start, ${dockGutter})) var(--approval-column-inline, var(--dock-end, ${dockGutter}))` } : {}),
         ...(besideScrollbar ? { paddingInlineEnd: `calc(${INLINE.reading} - var(--hd-scrollbar-width, 8px))` } : {}),
+        ...(underBar ? { paddingTop: 'var(--hd-space-4)' } : {}),
         ...style,
       }}
       {...props}
@@ -116,29 +122,6 @@ export const PaneColumn = forwardRef<HTMLDivElement, PaneColumnProps>(
   ),
 )
 PaneColumn.displayName = 'PaneColumn'
-
-/** Tabs under a pane's top bar keep the reading gutter and a small vertical
- * step. Tabs yield and scroll; their current view and action stay beside them.
- *
- * With a `title` the pane gives its h1 the full measure. Tabs and actions
- * share the next row when they fit and wrap independently when they don't.
- * The head declares the page inset: its h1 stands on the pane's gutter while
- * the cards under it keep their own inner column. */
-export const PaneTabsRow = ({ children, controls, title }: { readonly children: ReactNode; readonly controls?: ReactNode; readonly title?: ReactNode }) => {
-  const actions = controls != null && <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">{controls}</div>
-  return title != null
-    ? <PaneColumn inset="reading" className="flex shrink-0 flex-col gap-2" data-pane-tabs-row="" data-pane-head="" data-content-inset="page">
-      <PageTitle title={title} />
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <div className="min-w-0 max-w-full">{children}</div>
-        {actions}
-      </div>
-    </PaneColumn>
-    : <PaneColumn inset="reading" className="flex shrink-0 items-start gap-2" data-pane-tabs-row="">
-      <div className="min-w-0">{children}</div>
-      {actions}
-    </PaneColumn>
-}
 
 /**
  * The transcript's composer floats over its own scrolling column, so the
@@ -173,6 +156,7 @@ export const useComposerHeightVar = (root: RefObject<HTMLElement | null>): RefCa
 /** A notice in the transcript or composer follows the same capped reading measure. */
 export const ReadingMeasure = ({ style, ...props }: ComponentProps<'div'>) => <div
   data-slot="reading-measure"
+  data-reading-measure=""
   style={{ width: '100%', maxWidth: 'var(--hd-column)', marginInline: 'auto', ...style }}
   {...props}
 />

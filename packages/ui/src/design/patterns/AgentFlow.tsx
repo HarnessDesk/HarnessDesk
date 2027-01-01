@@ -37,6 +37,8 @@ export interface AgentFlowChild {
   readonly phaseWord: string
   /** What it was asked, shown when the row is opened. Plain text. */
   readonly prompt?: string | null
+  /** Shown open whatever its fold says: it holds what is being looked for. */
+  readonly revealed?: boolean
   /** Model, elapsed time and tokens, already joined. */
   readonly facts?: string | null
   /** Opens the child's own conversation; absent where it has none. */
@@ -52,7 +54,8 @@ const ChildLight = ({ phase, word }: { phase: AgentFlowPhase; word: string }) =>
 )
 
 const ChildRow = ({ child }: { child: AgentFlowChild }) => {
-  const [open, setOpen] = useState(false)
+  const [opened, setOpen] = useState(false)
+  const open = opened || Boolean(child.revealed)
   const name = (
     <>
       <Text role="row" truncate>{child.name}</Text>

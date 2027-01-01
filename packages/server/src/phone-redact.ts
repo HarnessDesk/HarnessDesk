@@ -245,12 +245,35 @@ export const textTokens = function* (text: string, work?: Work, tokens: RegExp =
  */
 export const withoutUrlCredentials = (text: string, edit?: Edit, work?: Work): string => {
   let out = '', taken = 0
+  // The run of characters with no white space in it that was last read to its end, and its last `@`: read once, however
+  // many links stand in it.
+  let runEnd = 0, runAt = -1
+  /** Where who signs in ends when a `/` is in the password, which no link may hold and people type all the same. */
+  const pastSlash = (rest: number, slash: number): number => {
+    const colon = rest + text.slice(rest, slash).indexOf(':')
+    // A name, then what may be no port: `host:8080/…` and `[::1]:8080/…` are places.
+    if (colon <= rest || text[rest] === '[') return -1
+    if (rest >= runEnd) {
+      runAt = -1
+      let at = rest
+      for (; at < text.length && !isSpace(text, at) && !/["\\'<>`]/.test(text[at]!); at += 1) { if (text[at] === '@') runAt = at; if (work) work.steps += 1 }
+      runEnd = at
+    }
+    if (runAt < slash) return -1
+    // A host after the last `@`: a dot in it, a port, or this computer. `/@vite/client` is a path.
+    const after = text.slice(runAt + 1, runAt + 260)
+    const host = /^(?:localhost(?![\w.-])|[\w-]+(?:\.[\w-]+)+|[\w-]+(?=:\d))/.exec(after)?.[0]
+    if (!host) return -1
+    // Digits could be a port, so they are a password only before a host that names its own.
+    return /^\d*$/.test(text.slice(colon + 1, slash)) && !/^:\d/.test(after.slice(host.length)) ? -1 : runAt
+  }
   for (let after = 0;;) {
     const scheme = nextScheme(text, after, work)
     if (!scheme) break
     // Who signs in: everything up to an `@`, with no white space and no `/` in it.
     let end = scheme.rest
     while (end < text.length && text[end] !== '/' && text[end] !== '@' && !isSpace(text, end)) { end += 1; if (work) work.steps += 1 }
+    if (text[end] === '/') { const at = pastSlash(scheme.rest, end); if (at >= 0) end = at }
     if (end === scheme.rest || text[end] !== '@') { after = scheme.rest; continue }
     out += `${text.slice(taken, scheme.rest)}…@`
     edit?.(scheme.start, end + 1, scheme.rest - scheme.start + 2)
@@ -283,9 +306,9 @@ const withoutSecretValues = (text: string, edit?: Edit): string => {
   return result + text.slice(at)
 }
 
-const KEY = /\b(?:sk|pk|rk|ghp|gho|ghs|ghu|ghr|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{12,}/g
+const KEY = /\b(?:sk|pk|rk|gsk|ghp|gho|ghs|ghu|ghr|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{12,}/g
 /** A cloud access key id and a signed web token: both shorter than a long run, and both a credential by their shape alone. */
-const SHORT_KEY = /\bAKIA[A-Z0-9]{16}\b|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/g
+const SHORT_KEY = /\bAKIA[A-Z0-9]{16}\b|\bAIza[A-Za-z0-9_-]{30,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/g
 const OAT02_KEY = /\b(?:sk-ant-oat0[12]-|oat02-)[A-Za-z0-9_-]{20,}\b/g
 const LONG_RUN = /\b[A-Za-z0-9+/_=-]{40,}\b/g
 
@@ -414,7 +437,9 @@ export const withoutAddresses = (text: string, work?: { steps: number }): string
     // through the run, so nothing is searched for outside it.
     let end = sign + 1, dot = -1
     for (; end < text.length && part(end); end += 1) if (text[end - 1] === '.' && end - 1 > sign + 1) dot = end - 1
-    if (start === sign || dot < 0) continue
+    // This computer has no dot: a name and a password before it say the same.
+    const here = dot < 0 && /^localhost(?![\w.-])/.test(text.slice(sign + 1, sign + 11)) && text.slice(start, sign).includes(':')
+    if (start === sign || dot < 0 && !here) continue
     out += `${text.slice(taken, start)}…`
     taken = end
   }
@@ -650,7 +675,8 @@ const readableLink = (link: string, reading: Reading | undefined, target: boolea
 const shorten = (text: string, limit: number, noteTruncated?: () => void): string => {
   if (text.length <= limit) return text
   noteTruncated?.()
-  return `${text.slice(0, limit - 1).trimEnd()}…`
+  const end = (text.codePointAt(limit - 2) ?? 0) > 0xffff ? limit - 2 : limit - 1
+  return `${text.slice(0, end).trimEnd()}…`
 }
 
 /**

@@ -86,6 +86,18 @@ conversation roots. These are lexical labels, not access decisions. Turn counts 
 current working tree. Both the turn card and Changes summarize outside files;
 filtering Changes narrows its displayed turn total and outside count.
 
+Where a conversation's folder is gone, its turn cards keep their files and
+counts and drop **Undo**, **Redo** and **Review**, saying why in one line: "Undo
+and Review need this chat’s folder, which is gone." The file rows cannot be
+opened, and a sentence about what a commit left out or took in is still said,
+with nothing to press. **Undo the last turn** and **Request independent review…** are greyed in
+the conversation's menu with **This chat’s folder is gone**, as is **Review
+uncommitted changes**; **Commit the changes** and the palette's **Review
+changes** are not offered, and the Changes panel's **Open review** is greyed.
+The same holds where the agent still has the conversation open and its message
+box stays. Putting the folder back, with **Recreate worktree** where the branch
+is still there, brings them back.
+
 **Revise this hunk…** on the review page returns to the conversation, puts the
 quoted hunk into its message box and leaves the cursor there, even when the
 review was opened from a docked Changes panel.
@@ -143,11 +155,82 @@ match and lists the files and changed lines it did not cover under **Not in the
 walkthrough**. A replaced line counts as covered with the lines that replaced it. **Files** still has the whole change, and its keys still step
 through files.
 
-The walkthrough is saved for the conversation's working-tree or staged
-comparison. If the comparison changes, **Out of date** appears and the old
+It covers everything, or what is staged; from a narrower view, **Walkthrough**
+goes to everything first. The walkthrough is saved for the comparison it explains. If the comparison changes, **Out of date** appears and the old
 explanation stays readable. Locations that can no longer be matched lose
 their links. **Write it again** asks for the new comparison. If the answer
 could not be read, **Try again** sends a new request.
+
+The menu at the head of the review page names what is shown:
+
+- **Everything since this conversation started**: its commits, and what is not
+  committed, staged files included. Where part of its work is merged already it
+  is **Everything not in main yet**. A folder with no conversation has **Not
+  committed** in its place.
+- **New since your last message**: what the last answer changed, committed or
+  not, as one comparison. What lay uncommitted before that message is not in it,
+  also when the answer committed it.
+- **New after your message at 14:32**, one for each message that others have
+  followed while the page is open: what was new after it when you wrote again.
+  Two in one minute have the second too, one from another day its date.
+- Each commit made in the conversation's folder since it started, by its first
+  line, newest first, up to 50, and each merge made since your last message.
+- **Not committed**: each file once against the last commit, whatever part of it
+  is staged.
+- **Staged**.
+
+An entry with nothing in it is left out. Once work was sent back and answered,
+the page opens on **New since your last message** and says so, with **Show
+everything** beside it. When that answer changed nothing, or the agent still
+works, it opens on everything. In a folder that is slow to read the page does
+not wait: after a second and a half it opens with what is known, fills in the
+rest, and offers **Show what is new** when that is there.
+
+What is being read stays until you choose something else. A message sent from
+the page, a note on a line too, is your last message from then on. What you were
+reading stays open, and is named by the time of the message it follows. Every
+such answer with something in it is in the menu as long as the page is open,
+also one you did not look at, so what was done between two notes is in one of
+them. **Show everything** is one press away from each. A view you chose that has
+emptied says so and stays as well. The choice is kept on the way to the
+conversation and back, until there is another answer. The filter, the file list,
+**J** and **K**, line notes and **Revise this hunk…** work in every view. In one
+commit, what is quoted names the commit, because its lines are numbered as they
+were in it. From an earlier answer it says the time the lines are from, and that
+the file may have changed since.
+
+*Your last message* is the last one you sent that has gone to the agent, and it
+counts from the moment you pressed Send: what a running turn did while the
+message waited is new, because you had not seen it. What an agent, a Flow or the
+desk sends (**Write a walkthrough** too) does not count. Changing the words of a
+waiting message does not move the moment.
+
+An amended commit or a rebase shows only what is new in it. What came in with a
+merge, a pull or a rebase is left out, a helper's branch that the answer merged
+itself too; one line names it and leads to the merge, or to History where there
+is no merge commit. Where it cannot be told apart (a merge settled by hand,
+another branch checked out, a rebase that is half done) the entry is not
+offered, and the page says why. The message never waits for the files to be
+noted. Where the agent touched something before they were, or the folder took too
+long to read, the page says that edits from before may be among the new ones. In
+a folder you or another conversation work in too, edits made there since the
+message are among them.
+
+The page says what it cannot tell. **Commits made in this folder** stands over
+everything, what is new and a commit where commits may be yours or another
+conversation's: everywhere but in a worktree that this conversation alone worked
+in, and there too when one was made while its agent was not at work. When the
+commit the conversation started from is not behind the branch any more, after an
+amend, a rebase or a reset, the page says that what was committed since cannot
+be shown in one piece and where the commits are; it never says that nothing
+changed.
+
+In **History**, a selected commit has **Open review**, which opens that commit
+on the review page with all its files. It is there to read only, with no notes
+and nothing to revise, when it is known to be from before the conversation, made
+elsewhere and brought in, or not on this branch now, and the page says which. A
+commit of the conversation's own that is merged by now, a merge it made, and one
+past the end of the list are its own. Of any other nothing is said.
 
 The review page keeps its file list — the filter, the totals and the files by
 folder — in a column beside the diffs, and the column stays in view while the
@@ -338,8 +421,23 @@ shown only while HEAD is after that start (`git/isAncestor`): in a project
 folder the conversation shares, a checkout of another branch or a reset would
 otherwise pass that branch's difference off as the conversation's work. Its
 name says "since this conversation started" rather than "on this branch"
-because in a shared folder the person's own commits land there too. A read
-that fails says **Could not read the committed changes** instead of
+because in a shared folder the person's own commits land there too. In one of
+HarnessDesk's own worktrees with a branch to merge into, the section is
+**Not in main yet** instead, and is exactly what the merge would bring: it is
+measured from where the two branches last met (`met` beside the start). So what
+came in with **Bring main in first** is not shown as this conversation's work,
+and what is merged already is not shown again. With nothing left it reads **No
+changes that main does not have**. Where another conversation committed in that
+worktree before this one began, a writer before its reviewer or a chat before
+the one that carries on, the two are kept apart: what this conversation
+committed is listed under its own name, and **Not in main yet** below it only
+says how much the whole branch holds, with **Show**. **See changes** opens it,
+since the merge takes all of it, and **Open review** then opens on it too.
+**Review** on an earlier turn's card finds that turn's commits when they are
+merged by now, and lists them as **This turn’s commits**. Only what is about a
+merge is measured this way. The walkthrough, the independent review, the
+phone's changes, a brief's changes and the Explorer's filter go by what the
+conversation did since it started, merged or not. A read that fails says **Could not read the committed changes** instead of
 "No changes yet". The review page and the Explorer's Changed filter show the
 committed files too, and each of those diffs takes line notes. Every review
 page carries **Back to the conversation** (or **Back to the Team**) at its head,
@@ -411,7 +509,7 @@ follows the system preference.
 
 ### The window's edge rows
 
-`--hd-bar-h` (46px) is the height of every row that touches the top or bottom of
+`--hd-bar-h` (44px) is the height of every row that touches the top or bottom of
 the window: the conversation's header, a tool's header, a panel's tab strip, a
 panel's status line, the account row. They meet across column borders, and a
 rule that steps where two of them touch is the first thing the eye finds. Their
@@ -580,8 +678,10 @@ with a team**.
 **⌘F finds in the conversation**: a bar under its header counts the matches in
 the transcript, collapsed work and tool output included (a fold that holds a
 match opens while the bar does, and folds back when it closes), Enter and ⇧Enter
-walk them and Escape closes. A conversation chosen from ⌘K because of a word in
-it opens with that word already found. The Browser pane keeps ⌘F for its page.
+walk them and Escape closes. In a long conversation the turns out of sight are
+counted from what they say, so the bar reads **Searching…** for a moment and then
+the count, and going to a match draws its turn. A conversation chosen from ⌘K
+because of a word in it opens with that word already found. The Browser pane keeps ⌘F for its page.
 A focused terminal keeps it for its own output and scrollback, in a find bar in
 that pane; on Windows and Linux its key there is Ctrl+Shift+F, and Ctrl+F goes
 to the shell. Settings › Keyboard shortcuts lists it under In the terminal.
@@ -597,6 +697,21 @@ tile. **⇧⌘↑ and ⇧⌘↓** step to the start of the message you sent that
 transcript (or the one before it, when already at its start) and to the next one; they answer in the conversation the
 keyboard is in, and not while focus is in a text field, where they select to
 either end. ⌥⌘↑ and ⌥⌘↓ stay the sidebar's.
+
+**A conversation stays where it is read.** At its end it follows an answer as it
+is written. Scrolling up, selecting, or going to a message or a match lets go,
+and from then on only two things take the reader to the end: **Jump to latest**,
+and a message they send themselves, from any box or button in the app. A turn that
+a queue, a schedule, an agent or a phone started leaves them where they are.
+
+**A long conversation opens on its end.** From 128 turns on, the last sixteen are
+drawn at once and the rest keeps its room, so the scrollbar and every place in
+the chat are right from the start. The others are put in while nobody types,
+scrolls, drags or waits for an answer; one that is scrolled to, chosen or found is
+there at once. The dashes beside it (**Jump to a message**) stand for the whole
+chat: one for each thing said while they fit, and past that spread evenly from the
+first to the last. Selecting all, copying, printing and a screen reader have the
+whole chat.
 
 **⌥⌘↑ and ⌥⌘↓** step to the previous and next conversation, and **⌘1 to ⌘9**
 go to the nth, in the order the sidebar lists them: Pinned, then each open
@@ -675,11 +790,11 @@ chosen folder starts immediately in a fresh host-created directory under the
 chats folder; it opens no picker. The control's hover title names that location.
 Choosing **No folder** clears a prior choice without losing the draft.
 New Team opens the shared dialog with its task, searchable Flow picker, roles
-and optional Done when. Runtime, model and effort use the shared choice menus.
-The automatic runtime supplies its models immediately; changing a model or
-effort makes that seat explicit. **How it runs** is the same drawing the Team
-opens with, whole and without canvas controls, and each step's pickers stand in
-one column above it. Escape closes an open picker before the dialog. Just a Team opens a shared board without fixed steps. Its card stays
+and optional Done when. A seat's runtime, model and effort are three lists open
+side by side in one panel. The automatic runtime supplies its models
+immediately; changing a model or effort makes that seat explicit. **How it runs** is the same drawing the Team
+opens with, whole and without canvas controls, and each step's seat button stands
+in one column above it. Escape closes an open panel before the dialog. Just a Team opens a shared board without fixed steps. Its card stays
 in the first position while the project’s Flows load, so the same click still
 chooses it when the catalogue arrives.
 **Most used** appears only for Flows that have actually been started on this
@@ -741,8 +856,8 @@ conversation history all remain in the same sidebar column.
 **State belongs to the row.** A running conversation names its activity on hover — Planning, Editing, Testing,
 Running or Thinking — and shows a spinner. Needs you and
 an error take priority over the spinner; branch, worktree and pin facts stay on hover. A conversation waiting for an approval,
-a held queue or an answer carries the **Needs you** mark beside its own title;
-on hover it says whether your approval or your answer is waited for. Neither state
+a held queue, an answer or a merge that stopped carries the **Needs you** mark beside its own title;
+on hover it says whether your approval or your answer is waited for, or that the merge you asked for stopped. Neither state
 moves it into a separate band. A running conversation that has been quiet
 shows a still clock. Its hover says how long it has had no activity and that
 it may still be working. A request waiting for you comes first, followed by
@@ -750,7 +865,9 @@ a failure (a failed background task only once nothing else is running), then a m
 **Show more** counts only quiet conversations hidden under it. The quiet mark is left out of the Needs you count and
 shortcut. A conversation that changed agents keeps its original row and shows
 the newest agent's activity. Stored conversations say when they last ran on
-hover instead. Unread loose-conversation output stays in the Inbox.
+hover instead. A conversation comes up its list when a turn of it ends, however
+long ago it began; reading one moves nothing. Unread loose-conversation output
+stays in the Inbox.
 
 **Teams and their Seats.** Each active Team, and each finished Team until it is
 wrapped, sits inside its project, one indent step beside the project's loose
@@ -861,8 +978,9 @@ If a different directory takes the original one's place, those actions become
 unavailable. For an older conversation whose linked directory cannot be verified,
 open the intended project to use its terminal.
 
-One line counts the gone folders, including roots known only from Teams. Its menu can forget them without
-deleting conversations or Teams. Missing-folder Teams stay reachable through
+One line counts the gone folders, including roots known only from Teams. It names
+a single missing folder, lists paths on hover and shows up to five in its menu.
+The menu can forget these folders without deleting conversations or Teams. Missing-folder Teams stay reachable through
 search and the Teams page; their boards, Goals and receipts are kept.
 
 A conversation is named by its title or the first thing you asked, passing
@@ -1245,6 +1363,14 @@ you stop sends no completion alert. A Run that needs your attention keeps
 its existing alert. **Settings › Notifications › Goals ready to wrap**
 also controls Team completion alerts on your phone.
 
+When you write to the Lead or to a chat from a phone, its answer is an alert
+too: the first line, under the Lead's or the chat's name. A phone that has the
+app in front gets none, and no phone gets one while the phone you wrote from is
+in front or the conversation is being looked at in a window, or a chat on
+another phone or in a browser. Writing in it from the computer ends them until
+you write from a phone again. **Settings › Notifications › On your phone ›
+Finished chats** turns off those of chats; the Lead's answers keep coming.
+
 A paired phone can page through active and archived sessions, open their
 redacted conversations, and, with Run granted, start a session, reply or stop
 a running turn. Starting uses the desk's selected agent and an admitted project
@@ -1308,11 +1434,81 @@ attention counts. A face that totals several accounts carries no initial.
 ### Archive, Remove and Delete everywhere
 
 Archive keeps a conversation and its search while taking it off the sidebar.
+**Settings › Archive** names a Team's member with its Team after it,
+**Implementer · Fix the sign-in retry**, and its search finds the Team's name.
 Remove from HarnessDesk forgets the desk's copy and leaves the runtime's files
 alone. Both are one click, followed by a toast with Undo. Remove's toast lasts
 about eight seconds; its body is kept during that window, then dropped. A running
 conversation is stopped before removal. The Remove tooltip says whether the
 runtime keeps its own copy or HarnessDesk holds the only readable record.
+
+**Remove's toast goes on to say what becomes of the conversation's worktree**,
+since no row points at it afterwards. The toast and its Undo come at once; the
+desk then looks into the folder, within a few seconds, changing nothing, and the
+same toast says what it found. That toast grows upward with **Undo** staying
+where it was, at its foot; one swiped away is not brought back. One that will stay says why: "with uncommitted
+work", or that it has files that are only there (an ignored `.env`, a nested
+repository) or commits on no branch. "With nothing uncommitted" is said only of
+one with nothing to lose. One that another conversation works in stays "for
+now": it goes with that one, if that one is removed too. One with nothing of its
+own still goes when Undo ends, and says so. One that could not be looked into
+says the rule. A worktree on no branch is never said to keep a branch. Where the
+folder stays, or may, the toast links to **Settings › Workspaces**, which then
+lists the worktrees of that project, whether or not it is the open one.
+
+**A project's Archive conversations… and Remove project… say what becomes of the
+worktrees before they are answered**, in one or two sentences: how many go, how
+many stay and why, and what happens to their branches. Commits that are not
+merged keep the branch, never the folder. It is read from what the desk already
+has: what **Settings › Archive** says, which worktrees had nothing uncommitted
+after their last turn, where each stands now (one on no branch stays, a
+read-only Test checkout still at its commit goes, one that has left it stays),
+and which a conversation that stays still works in. One that could not be read
+is not said to stay. No branch is spoken of
+where none that goes is on one. Whatever it counts as going, it says the
+exception: uncommitted work, or files that are only there, keep a folder, also
+one that was clean after its last turn.
+
+**The notice afterwards says what was done**, not what the setting said: the
+worktrees that stayed, each counted by what it stayed for (uncommitted work,
+files only there, commits on no branch, in use, Settings › Archive, or not
+checked), and those removed, with what became of their branches. When all that
+stayed belong to one project, its link is to **Settings › Workspaces** and the
+sentence says that the conversations are in Settings › Archive. Otherwise the
+link is Archive, which lists kept worktrees of any project; it does not list
+those that Settings › Archive keeps, also while something still runs in them, so
+then there is no link.
+
+**A project with nothing in its list says when its conversations are in the
+archive**: "180 conversations are in Settings › Archive. ⌘N starts a new one.",
+the page's name a link. "No conversations yet" is only for one with none there
+either. While the archive has not been read, or cannot be, the line says
+nothing. It is read again only when a conversation has gone into the archive,
+come out of it or been deleted, in this window or another.
+
+**⌘Z (Ctrl+Z on Windows and Linux) does what that Undo does**, for the newest
+archive or removal first, one action a press; several archived at once are one
+action. An archive can be taken back after its toast has left, for as long as
+the window stays open and the conversation stays archived; a removal only for
+its eight seconds. What the toast's own Undo, the Archive page or another window
+has already brought back is passed over.
+
+When taking back fails, the message that says so offers **Try again**, and ⌘Z is
+still for that one rather than an older one; several archived at once offer only
+those still archived. A removal's second try has only what is left of its eight
+seconds, and its message leaves when they are over, staying in the
+notification center.
+
+Pressed while an archive or a removal is still on its way, ⌘Z is for that one,
+several archived at once included: it is taken back as soon as it is done,
+pressing again meanwhile reaches nothing older, and if it fails nothing is taken
+back.
+
+Text comes first: in a field or an editor with something to undo the key is the
+text's, so an empty message box never typed in, or emptied by sending, lets it
+through. A terminal keeps it always. While a dialog, menu or popover is open,
+the key takes back only what is still on its way, such as a project being
+archived from its menu. Settings › Keyboard shortcuts lists it under Sessions.
 Archive's toast also says where the conversation went, **It is in Settings ›
 Archive**, as a link that opens that page; a place to go, not a second button.
 Unsent diff notes stay in the window when you restore an archived conversation
@@ -1327,6 +1523,18 @@ the confirmation shows the error and HarnessDesk keeps its copy for retry.
 If the files are on another disk, the confirmation points to Archive as a
 way to hide the conversation.
 
+**Delete on several selected conversations** moves the ones that can go. It asks
+once: the title says how many of the selection that is, and the confirmation
+lists each one that stays, by the name on its row, with the reason its own
+greyed row gives. What stays is still selected afterwards, so Archive is at
+hand. When none can go, **Delete** stays greyed and its line says why and what
+works instead: Archive, or, when the selection holds a chat that changed agents
+(which cannot be archived yet either), unselecting that chat first. When every
+selected chat changed agents, nothing works instead and the line says only why.
+Remove from HarnessDesk acts on one conversation, so this line does not offer it.
+**Archive** is greyed when the selection holds a chat that changed agents, and
+says so on hover, in the bar as in the menu.
+
 **Worktrees follow the conversation.** Archive removes its managed worktree when
 there is nothing in it but what Git has, installed packages and build output,
 and it is known where each file comes from;
@@ -1334,8 +1542,19 @@ Remove waits until Undo ends, and Delete everywhere removes it after the runtime
 accepts. A branch always stays. When packages went too, the notice says "Its
 worktree was removed with its packages and build output; the branch stays", and
 Undo brings the worktree back without them. Delete everywhere says the same, and
-so does Remove once its Undo has ended, with the conversation's name. Uncommitted work, a file Git ignores
-that is not packages or build output (an `.env`, a log, a folder of pictures), a
+so does Remove once its Undo has ended, with the conversation's name.
+A folder with nothing but a Playwright report in it does not keep the worktree
+either. It goes to the Trash, and the notice says so: "Its test report (output/) is in
+the Trash." **Wrap this Team**, **Discard** in Archive and Remove's notice name it before
+it goes. One file in there that is not known to be Playwright's own, such as a note, a
+picture a test took or any file in the report's `data` folder, keeps the worktree and is
+named. So does a Trash that refuses, and where the desk has no Trash (without the desktop
+app) the folder is named as before. Archive and Delete from a phone or a browser, and a
+phone's wrap of a Lead's Team, take no report: neither shows what went to the Trash, so the
+worktree stays and waits in Archive on the computer. When a report is in the Trash and the worktree stays
+all the same, the warning says both.
+Uncommitted work, a file Git ignores
+that is not packages, build output or such a report (an `.env`, a log, a folder of pictures), a
 key or settings file inside build output, a
 detached checkout or another active conversation keeps the checkout, and the
 notice names the files. A folder with nothing but empty folders in it does not. What cannot be read keeps it too, with the reason.
@@ -1488,6 +1707,17 @@ every saved folder that names the project, its Approvals choice (the question sa
 so where there is one) and its pin. The files and
 those chats stay as they are.
 
+**When the question is answered, the keyboard goes to a row.** It stays on the
+project's row where that row stays; otherwise it goes to the next row that did,
+which is now in its place, or to the one before it when nothing followed. After
+a mouse no ring is drawn. A focus the person has put somewhere else meanwhile is
+left there.
+
+**A conversation archived here is off the screen everywhere it was**, also in the
+panes kept for a folder that is not the one open, so a project removed and
+opened again does not come back with it. One opened from Archive afterwards is
+kept like any other.
+
 A worktree removed by hand (History › Worktrees › Remove, or git itself)
 while its conversation stays is different: opening the conversation does not
 undo that removal. The conversation stays under the project it came from, and
@@ -1508,23 +1738,26 @@ checkout's branch has every commit on it. An unmerged branch always stays, and
 a worktree Archive would keep anyway stays under every choice.
 
 Wrapping a Team archives its idle conversations too. A working member stays,
-and the receipt counts how many stayed. While the summary is written and
-**Review receipt** still waits, the dialog names the cards that need a choice
-or a reason. Reading the receipt and wrapping take seconds in a real project,
-so the pressed button says so: **Reading receipt…**, **Wrapping…**.
+and the receipt counts how many stayed. In today's form (**Change what is
+recorded**), while **Review receipt** still waits, the dialog names the cards
+that need a choice or a reason. Reading the receipt and wrapping take seconds in
+a real project, so the dialog says so: **Checking what goes and what stays…**,
+**Reading receipt…**, **Wrapping…**.
 
 The branches the desk cut for the Team's lanes (`harnessdesk/lane-…`) go with
 their worktrees once every commit on them is on the branch the change was
-merged into. The review says how many go, beside **Wrap Team**: “2 merged
-branches are deleted with it.” Under **Kept**, the receipt names what stays,
-the same before the press and after it. A row is one reason and the lanes it is
+merged into. The question says how many go, under **Goes**, and a receipt
+reviewed from the form says it beside **Wrap Team**. **Stays** in the question,
+and **Kept** on the receipt, say what stays, the same before the press and after
+it. A row is one reason and the lanes it is
 true of, by whose they were: “Writer’s worktree: files that are nowhere else”.
 Below it stands what you can do, where there is something, and the
 names. A lane whose worktree stays is that one row, its branch included.
 Nothing kept, no section. A branch stays as well while a rebase or a bisect
 goes back to it. One you renamed or made in a lane is yours, stays too, and is
 named there.
-A Team wrapped by an older version shows its **Retained lanes** as recorded.
+A Team wrapped by an older version keeps its receipt as recorded; its lanes'
+ports are freed by the same rule as any other's.
 
 **Every runtime can archive, whether or not it has an archive.** When a runtime
 supports archiving natively (like Codex), HarnessDesk triggers it directly. For
@@ -1547,9 +1780,9 @@ the runtime has taken no message in, which it could not reopen: a first message
 it rejected, or only a warning, does not count as one.
 
 **The deletion destination is declared before the click.** A runtime that erases
-its record for good keeps Delete everywhere greyed, with a tooltip directing
-you to delete it there. An unavailable runtime or one with no delete operation
-keeps its reason on the tooltip too. Menu rows have no second line.
+its record for good keeps Delete everywhere greyed, and its line says that it
+erases it, so you delete it there. An unavailable runtime, one with no delete
+operation and a chat that changed agents each say their reason the same way.
 
 **The archive is a page in Settings, not a slot in the sidebar.** Archiving is
 something you do from a conversation; *going to the archive* is a trip somebody
@@ -1637,6 +1870,73 @@ way on. A turn the agent ended because the person declined its last step is
 headed by what was declined and where it was going, on one line (**You
 declined New page · 127.0.0.1:5173**), not **Stopped**, which is the person's
 own Stop.
+
+A turn whose sign-in the agent's service refused reads **Codex is signed out.**,
+by the agent's own name, with one button, **Sign in**, which opens that agent's
+page in Sign in. An agent often still names the account whose sign-in was
+refused, so opened from here the page says which one that was and offers its ways
+in, for that account too, until one works. The status, the address and the
+service's own text are never shown. What the agent had said before stays. Once
+somebody has signed in, or saved a key, the button is **Try again**, which sends
+the turn's message again; sending any other message works too. Signing out or
+removing the key makes it **Sign in** again. An agent HarnessDesk cannot sign in to gets
+the sentence alone. Nothing signs anybody in or out by itself. An agent that goes
+by a key the person set reads **The provider rejected the configured API key.**
+instead, with the same button. A model service
+the person set up with a key of its own is not the agent's account: refused, it
+reads **The model service Acme did not accept its key.**, with **Try again** and
+no Sign in. A refusal for another reason, such as a blocked network, a region or
+a model the account may not use, keeps that reason.
+
+While an agent sends a failed request again by itself, the line under
+**Working for …** says so in place of the step: **Trying again, 3 of 5…**, or
+**Trying again…** when the agent does not count. It is one line that changes, it
+is not part of the conversation, and it is gone when the turn goes on, with an
+answer, a step the agent starts, the plan, a changed file or a question, or
+ends. What happens on this computer meanwhile, such as a running command
+printing or a message you add, leaves it.
+
+When the agent says nothing answers, the line reads **No connection. Trying
+again…**, with no count. Codex says so; Claude Code's retries never do, so its
+line stays **Trying again…**, with the count.
+
+**Time without a connection is not work.** The desk notes when the line starts
+to say **No connection** and when the agent is heard again, or that the turn
+ended first, and keeps that with the turn across a restart. **Working for** and
+**Worked for** leave those stretches out, and the clock stands still during
+them; so do a Team's live line, an agent's card and the Team overview. A wait of
+10 seconds or more is said beside the time: **Worked for 2m 0s · 4m 0s without a
+connection**. The turn's hover clock says the same. Trajectory shows **No
+connection** as its own part of where the time went, apart from **Model and
+waiting**, and a step's own time leaves the wait out; the elapsed time there and
+on each turn's heading still covers the whole turn. The desk can only mark the
+connection as back when the agent sends something, so the few moments before it
+does are counted as waiting. A turn with no such record, including every turn
+from before the desk kept one, reads as before. So does a turn the desk had to
+rebuild from the agent's own history, which knows nothing of the waits.
+
+The phone is sent the same figures in its thread's words, with two limits the
+desk cannot lift. The open chat on the phone times a running turn by itself, so
+its clock goes on through a wait and is right once the turn ends or the chat is
+opened again. And a turn that only answered draws there as its time alone,
+without the wait beside it. A Run's and its steps' durations, and the activity
+spans the phone is sent for a Team, still cover the whole time.
+
+If the agent gives up for want of
+a connection, the turn ends with **No connection. Claude Code stopped
+trying.**, by the agent's own name, and where the service was there and too slow,
+with **No answer in time. Claude Code stopped trying.** Both offer **Try again**
+and, one press away, **Provider details**: why, such as the port or a proxy's
+own reason, cleaned by the rules that guard what leaves for a phone, so no keys,
+sign-ins or folders of this computer, and of a link only where it leads. The
+address and token of the desk's own gateway are never shown anywhere. Where
+Codex is on a model service of the person's own, the sentence names it: **No
+connection to the model service Acme. Codex stopped trying.** The agent's error
+is never its answer; what it had already said stays. A certificate it will not
+accept, or a network that asks to be signed in to, keeps Claude Code's own
+words, said once, since they say what to do. The failure is still there after
+the chat is opened again. A chat the desk has no copy of shows the sentence
+where the answer would be.
 
 Opening a conversation from the sidebar, command palette or a conversation
 link opens its folder as the workspace, including a worktree whose repository
@@ -1744,19 +2044,89 @@ hooks, where Git would run them at the merge, is not merged by a press, committe
 or not: the notice names them and offers **Review first**, and the merge is the
 person's own. When the project's folder was moved or
 deleted, no merge is offered: the notice says where it was and where this chat's
-files are, with **Show files** and **Archive**. Committed work: **Merge into main**, with
-**Bring main in first** when main has moved. The merge is tried before it is
+files are, with **Show files** and **Archive**. Committed work: **Merge into main**, and
+**See changes**, which opens every file the merge would bring in Changes. When
+main has moved, **Bring main in first** stands by the words that say so. No
+merge is offered of commits that cannot be opened first: the button comes once
+they have been read, and when they cannot be, the notice says that and offers
+**Open History** in its place. **See changes** and **Review first** open this
+conversation's own work, its commits or what is not committed, whatever Changes
+showed before: a task, History, or another member of a Team. A worktree that
+stops answering takes the merge away the same way, with where it was. One that
+was deleted leaves one line, also when the chat is first opened after a start:
+*This chat's folder is gone, so its changes cannot be shown or merged here.*
+Once its agent has been asked, the note on the removed worktree stands in place
+of the message box, with **Recreate worktree**. A merge asked for ahead is held
+to the same: where the branch's commits cannot be read, **Let the agent resolve
+it** is not offered and the desk refuses it with its message, and what the turn
+left is read once more before it is merged. The merge is tried before it is
 made, so a merge that would conflict never touches the main checkout — the
 person may have edits open there. It merges main into the worktree instead and
 stops there, where **Let the agent resolve it** hands the agent the files and
-merges once its turn ends, **Resolve myself** opens Changes, and **Abort
+has the result merged once its turn ends, **Resolve myself** opens Changes, and **Abort
 merge** puts the worktree back. Merged: **Done** (the filled button, because
 nobody asked to send anything out), **Push main**, or **Remove the
 worktree…**, which is the removal dialog. **Not now** keeps the notice away
 until there is new work. It waits while a conversation in the worktree is
 working, and while anything this chat started still runs after its turn (a
 background task, a server, sub-agents): neither the offer to merge nor a merge
-already asked for goes ahead until that ends. The Git pane's conflict bar also offers **Abort merge**. When the main
+already asked for goes ahead until that ends.
+
+A merge asked for with **Let the agent resolve it** is made by the desk, once,
+whichever page is open and with the window closed. When main has moved
+meanwhile it is brought in as the button brings it in. The chat then says
+**Merged into main**, its row is **New** as after any finished turn, and the
+computer's notification says so too (Settings › Notifications, *Finished
+turns*). When it cannot be made — a new conflict, files not committed, a Git
+hook that refuses it, a turn that was stopped or failed, another branch, a chat
+still working in the main checkout — nothing is merged. The chat says why over
+what there is to do now, its row and the Inbox say **Needs you**, the
+notification goes out under *Needs you*, and the desk does not try again by
+itself. With the window in front and another page open, a toast says it there,
+with **Open**. An answer on the notice, a new message in the chat, or a merge by
+hand settles it.
+
+**Anything the person does in that chat after asking calls the merge off.** That
+is **Don't merge** on the waiting line, which stays there as long as the merge
+waits, also while a server the agent left running holds it up; **Stop**, for the
+turn, its sub-agents or a background command, however the agent then reports the
+turn; a message sent, queued or put into the running turn; a change to the
+messages waiting; taking back a turn; aborting the merge in Changes; and
+archiving or removing the chat. Messages that waited before it was asked for stay
+part of what it waits for, and so does answering what the agent asks, except for a
+refusal with a reason or one that ends the turn. While the merge waits, the message
+box says that sending a message calls it off, and so do the send buttons on hover.
+Called off, the chat says so at once: the waiting line becomes "Not merged into
+main: you wrote since." with **Merge when this turn ends**, which asks for it again.
+It then waits as before, and is called off as before. The line stands for that turn
+and the messages waiting behind it, and no longer: a server left running does not
+keep it, and a later turn says nothing of it. After **Stop** it only says why, with no
+button. When the turn ends, the ordinary notice takes its place and
+says why beside its offer. Only one of these stands at a time. It raises no Needs you
+and no notification: the person did it. Once Git has begun the merge it is made.
+
+**A merge can be asked for ahead only of a turn that nobody has stopped**, the first
+time as well as again: what a stopped turn left half done is merged by no press made
+ahead, however its agent reports it. An answer that cancels the turn stops it, with a
+reason or without; **Cancel** on a browser hand-off does not. A **Stop** that is refused
+still calls the merge off, and it can be asked for again in that turn. Until a stopped
+turn has ended the desk refuses, sends no message and says why. The next turn is another
+matter. **Send now** stops the turn where the agent takes no words during one: **Merge
+when this turn ends** goes away with it and is back in the next message's turn. Where
+messages are held, **Let the agent resolve it** is refused as well, since its message
+would wait behind them: send them or take them back first. A merge whose message was not
+sent in the end is not made, and says so.
+
+A merge still to be made counts as work when HarnessDesk quits. After a restart it
+is not made: the chat says that HarnessDesk closed before it was made as soon as it
+is opened, needs you, and offers what it would have offered once the worktree has
+been read. When the chat goes on instead, by **Continue** or a message, that line
+stays from the press on, before the agent has begun and while it works, with **Merge
+when this turn ends**. If the message does not go, or a turn began by itself before the
+person came, the merge needs them again afterwards. A phone and a paired
+browser are told only that a merge stopped: they show no merge that waits.
+
+The Git pane's conflict bar also offers **Abort merge**. When the main
 checkout has moved to another branch, the merge leaves it there: the start
 branch only fast-forwards (main is merged into the worktree first when it has
 moved on), **Push** is not offered from a checkout on another branch, and a
@@ -2050,28 +2420,73 @@ Once a turn's work is committed, its changed-files card counts the commits
 rather than the edits: every file of each, with Git's own added and removed
 lines, a file once however many commits touched it. It shows **Committed
 <short revision>**, or **Committed in 2 commits** with the revisions on hover,
-and hides Undo. The card may miss a commit but never claims somebody else's, so
-a commit counts only on proof (`session/turnCommit`, then `git/commit` for the
-files): it holds the recorded edits, or a step of the turn made it. A step made
-it when Git printed it there, or when the step ran a commit command that did
-not fail and names the commit's whole subject or shows its id, in that step's
-seconds. That a commit was made during the turn proves nothing, and neither does
-a log that shows one from before that step. A chat an agent replays without the
-times of its steps finds a commit by what Git printed for a commit command or by
-the subject the command names; without any times, that subject has to be the
-only one in the history. When only a merge holds the edits, the card says **Committed** and lists
-the turn's own edits, since the rest of a merge is other work.
-The turn's own files come first, and an edited file that is in none of the
-commits keeps its own row and figures. Files the turn neither reported nor named
-in a command are not called its edits: the title then drops **Edited**, and a
-line says how many there are. Another line says how many files the turn left
-with edits that are not committed, and not what anybody changed later; Changes is where those edits are discarded. A commit of
-more than a hundred files lists the first hundred and leaves the rest to Review.
-When a commit is amended the card follows it, and when it is gone, or cannot be
-read, the card goes back to the turn's own edits. Undoing a commit belongs to the
+and hides Undo.
+
+The desk works this out when the turn has ended and keeps it with the turn; the
+window and a paired phone read what is kept, and nothing waits for it. It waits
+for the turn's background work first, the sub-agents and tasks the agent left
+going, but not for a server or a plugin's job, and not past the next message.
+While it waits, a commit the turn made still shows as **Committed**; the
+sentences follow once the wait is over. What the card says beside the commit is
+about the turn as it ended: a file changed or deleted afterwards is not held
+against it.
+
+The commit itself can come later. When a window shows a chat, comes back to it,
+or a turn there starts or stops, the desk reads HEAD once in the background. If
+it has moved, it looks again at the turns without a commit, and at those whose
+commit HEAD no longer holds after a reset, an amend or a switch of branch; so
+"do it" followed by "now commit it", or your own commit, turns the first card to
+**Committed**. A turn with nothing kept, from before this or left waiting when
+the desk closed, is looked at the same way. A commit found later gets
+**Committed** and no sentence. A phone reading a chat never starts a look.
+
+A Git that failed or did not answer in time is not "not committed": the desk
+keeps nothing of it and tries again at the next look, and a turn's end that
+could not be read is worked out then, sentences and all, unless the desk has
+been closed meanwhile. Undo asks Git itself when pressed, refuses committed
+edits, and writes nothing when Git does not answer. On a Git older than 2.37 no
+card says **Committed**, since the history search needs it.
+
+The card may miss a commit but never claims somebody else's, so a commit counts
+only on proof (`session/turnCommit`, then `git/commit` for the files): it holds
+the recorded edits, or a step of the turn made it. A step made it when Git
+printed it there, or when the step ran a commit command that did not fail and
+names the commit's whole subject or shows its id, in that step's seconds. That
+a commit was made during the turn proves nothing, and neither does a log that
+shows one from before that step. A chat an agent replays without the times of
+its steps finds a commit by what Git printed for a commit command or by the
+subject the command names; without any times, that subject has to be the only
+one in the history. When only a merge holds the edits, the card says
+**Committed** and lists the turn's own edits, since the rest of a merge is
+other work. The turn's own files come first, and an edited file that is in none
+of the commits keeps its own row and figures. Files the turn neither reported
+nor named in a command are not called its edits: the title then drops
+**Edited**, and hovering such a file says that the desk cannot tell whether the
+turn changed it. That is not a warning, and neither is a file a command wrote
+instead of the edit tool.
+
+A sentence stands under the card's head only for what to look at, names the
+files (three, then how many more), and opens them in Changes when pressed:
+
+- **Not in the commit: …** — files that differ from the last commit as the turn
+  ends, among those its edit tool wrote and those a command of it names as
+  written. Ignored files and files outside the repository are never named.
+  Changes is where such an edit is discarded.
+- **In the commit, changed before this turn: …** — a committed file that already
+  held changes when the turn began. A file last written while an earlier turn of
+  the same chat ran is that chat's own work and is not named, so "now commit it"
+  says nothing.
+
+Each needs proof, and without it nothing is said. The desk reads which files
+hold changes as each turn begins. It cannot tell who saves a file while a turn
+runs, and a script that writes files without naming them leaves nothing to tell
+them by. A paired phone is sent the same sentences, naming up to ten files; the
+iPhone app does not draw them yet. A commit of more than a hundred files lists
+the first hundred and leaves the rest to Review. Undoing a commit belongs to the
 Repository pane. Edits without commit evidence keep the existing Undo and Redo
-actions. A workspace refresh rechecks each card's own checkout, including a
-conversation in another worktree.
+actions; where a command also changed files the card does not list, Undo's hover
+names them and says they stay. A workspace refresh rechecks each card's own
+checkout, including a conversation in another worktree.
 
 **Under every finished turn, a summary**: files changed (Review → the Changes tool),
 commands run, tests passed or failed, what broke, and "waiting for your
@@ -2106,8 +2521,9 @@ and **Send** to answer. When the agent takes an answer of the person's own, a
 field sits under the choices, **Type your own answer**, or **Type your answer**
 on a question with no choices. For a question with one answer, typing and
 choosing replace each other; for one with several, the typed answer goes
-after the chosen ones. A blank field sends nothing. **Send** and
-**Cancel** have no number key. A card
+after the chosen ones. **Send** needs a choice or typed answer. A form that
+supports skipping offers **Decline**. **Send**, **Cancel** and **Decline** have
+no number key. A card
 that opens while a sentence is being typed waits for a pause before it takes
 the keyboard, and words typed on it go back to the box they were for. Enter in
 the field sends a card of one question once something is typed, and does
@@ -2131,7 +2547,8 @@ unconfirmed, check whether the attachments arrived before restoring them.
 A site the agent has not been allowed to use opens the ordinary docked
 approval, titled with the question itself: **Allow *agent* to use
 example.com?**, where the name is the runtime's presentation name. The answers
-are **Allow once**, which lasts for the turn, **Allow in this conversation**,
+are **Allow for this turn**, on which the turn's later calls of the kind go
+through, **Allow in this conversation**,
 **Always allow example.com** (the site by name), which is saved and listed in
 Settings › Browser › Sites, and **Don't allow**, which lasts for the turn and
 reaches the agent as a sentence it can read, so it can ask in chat instead.
@@ -2152,7 +2569,7 @@ made?**, and is never kept.
 
 A raw protocol call asks **Allow *agent* full developer access to this
 conversation's browser?**, with the reason *It can read and change every site
-open in it, including sign-ins.* Its answers are **Allow once**, **Allow in
+open in it, including sign-ins.* Its answers are **Allow for this turn**, **Allow in
 this conversation** and **Don't allow**: there is no Always, and Settings never
 lists it. A [saved sign-in](browser-control.md#saved-sign-ins) asks separately
 for one account on the current site. The person can allow one use or allow
@@ -2192,7 +2609,9 @@ A gateway push arrives as the ordinary docked approval, titled **Push
 `branch` to `owner/repo`**. Repository, Branch and Head are `ApprovalMeta`
 facts. Its reason explains the host's own copy and recorded push; its answers
 are **Push**, **Push this branch without asking** and **Don't push**. A first
-push pins the project's repository. A rewrite always asks again.
+push pins the project's repository, and one that makes the branch lets the
+conversation push there again without asking; the card says so, and **Push**
+is then neither filled nor on a number. A rewrite always asks again.
 
 An agent's own command in Ask mode gets a docked steering card. `ApprovalCode`
 shows the command, `ApprovalMeta` shows Repository, Branch, Head and what it
@@ -2208,7 +2627,12 @@ PR publication reads **Merged**, its PR chip and the **Merged** state pill.
 Always mode adds a notice row saying **Sent through HarnessDesk · your choice
 for this project**. A successful concrete write made outside the gateway
 gets **A push went around HarnessDesk**, or **A forge write went around
-HarnessDesk**, in the conversation's existing warning notice placement.
+HarnessDesk**, in the conversation's existing warning notice placement, then
+the command. Where it is not certain that the command made the push, the notice
+says what is known: **A push was made while this command ran**, the branch that
+moved, then the command. One push is said once, and one made with the app's own
+Push button is not said. The command is cut to one line, without the user and
+password of an address, a header or another secret.
 Mentioning git in prose and dry runs do not raise this warning.
 
 Notes on git and forge writes that follow each other in a turn and open with the
@@ -2255,6 +2679,14 @@ branch back** uses the existing reclaim decision, bound to the observed head.
 
 ## The composer
 
+A message box nobody writes in is one line. It says what it asks for, what a
+message from it will do (Plan when it is on, the permission, the model) and has
+one coin: Stop while something runs, else Send. Press anywhere on it, or just
+type, and it opens upwards; nothing you are reading moves. It stays open while
+something is in it or you are in it, and rests again once you have sent. A new
+chat's box is open. A Team's box and Dex's are the same, and the one several
+chats share runs from the first chat's words to the last one's.
+
 Type `@` to find a workspace file. While a refined search is pending, the
 previous results stay available and Enter still selects the highlighted file.
 
@@ -2291,12 +2723,15 @@ that is not installed the commands that install it, each with Copy); the
 draft's own carries a **Selected** chip on its name's line (its hover names
 any runtime that is out of quota); each runtime installed on this Mac is a row with **Add**, and a runtime
 an Add makes is asked at once, its chip reading **Checking…** until it answers
-Ready or the reason it cannot run. A runtime installed from a terminal is found
+Ready or the reason it cannot run. Add selects that runtime for the draft unless
+the person has already picked one there. A selected runtime that needs attention
+shows its reason and any action on its row. A runtime installed from a terminal is found
 when the person comes back to the window, here and on every page that calls it
-**Not installed**, without a restart. Below it, the
-folder (**Working in storefront · Change**, or **Choose folder…**) and three
-examples (**Explain this project**, **Find and fix a failing test**, **Add a
-README**) that fill the text box without sending. Last, while the draft
+**Not installed**, without a restart. Above the runtime list are the folder
+(**Working in storefront · Change**, or **Choose folder…**) and three examples
+(**Explain this project**, **Find and fix a failing test**, **Add a README**)
+that fill the text box without sending. An added offer keeps its place in the
+list. Last, while the draft
 defaults to a new worktree, **Changes go to a separate copy, a new worktree,
 until you merge them.**: under everything else, so choosing a folder moves
 nothing on the page. While no runtime can run, the
@@ -2540,27 +2975,68 @@ Escape, Tab or a click outside leave it on the picker.
   reason, such as that it may have arrived, stays with the message until it is
   sent or cleared, also after a reload. When the desk cannot save the message
   while its chat starts, a notice says that closing or reloading would lose it.
-  While it starts the pane reads **Starting the session…**. A worktree that is
-  still in the making after four seconds reads **Writing the worktree’s files…**
-  until it is made. Git cut off for taking too long is said as **Could not make
-  the worktree: git took too long. Try again when the disk is less busy.**, and
-  the notice adds **Your message is back in the box.** when the message returned
-  there by itself.
+  On Send the sidebar shows the first words and a working mark. The pane reads
+  **Starting the session…** until a step takes a second. A named step stays
+  visible for at least half a second while the start continues. A slow worktree
+  reads **Writing the worktree’s files…**. A slow folder open reads **Opening
+  the project…**. The wait after dispatch starts reads **Sending your message…**.
+  Git cut off for taking too long is said as **Could not make the worktree: git
+  took too long. Try again when the disk is less busy.** The message and reason
+  are restored together.
   The Permissions chip names the choice the person moved off the adapter's
   `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
   else the first permission option.
   A missing-permissions
   placeholder appears only when no permission option is declared.
+- In an individual conversation, a request card stands over the goal, the
+  waiting messages and the message box. Git and agent requests share the same
+  order. When several wait, the front card shows **1 of N**. The transcript,
+  queue controls, message box and Stop remain usable while a request waits.
+  The transcript gives up room first. The evidence scrolls inside the card, and a soft edge marks
+  more below. If the pane cannot show what is asked for with the answers, the
+  card is one line with its warning mark that names it (**Run this tool?** and
+  the server and tool, a folder and how many more), and **Review**, filled there,
+  opens the request in the pane. A screen reader is told of each request once,
+  also of one that comes folded, unless the keyboard went to it and read it.
+  What an open card must show is, for every kind: the folder and the first two lines of
+  a command, the first file with four lines of its change, the first question
+  with its choices, a tool's server, name and arguments, an address, every
+  folder and host of wider access, an app and how far access goes, and what the
+  desk says a yes does. In Review no answer that allows is filled or has a
+  number until the end of the request was in view, a long command to its last
+  line. **Back** returns to the
+  conversation. A card somebody pressed or typed in never folds under their
+  hand: when it runs out of room, as when the reason's field opens, it takes the
+  pane as Review does, until it is answered, they press **Back** or go to a
+  field outside it, such as the message box. It never takes the keyboard by
+  opening.
+  Words typed while Review stands over the message box are in the box after it,
+  a number typed after them goes on with them, until the card is pressed, and
+  Backspace takes the last of them back.
+  The request is still available when the transcript or message box cannot draw.
+  Side by side puts a request in its own tile above the shared message box.
+- A step that waits says **Waiting for approval** in the chat, and the request
+  card asks. The turn's own line and the strip of running commands say nothing
+  of it: the turn reads **Work paused**.
+- The answers of a request stand on shared edges. On a wide card one row has
+  Decline and the one-time yes at its ends. On a narrow one three answers stay
+  in one row, without their numbers; where a lasting yes is offered too, it and
+  the reason stand in the row above, and the plain two share the last in halves.
 - An approval card is titled for what it asks. A command reads **Run this
   command?**, including an agent's permission request to run a shell line
   (`asks: 'command'`, set by the adapter for an ACP `execute` call that
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
+- A character nobody sees is written by its number on a request, as a phone's
+  card writes it (`‹U+200B›`): in a command, a path, an address, a tool's input,
+  the lines of a change, and the request's title and own sentence. Where one of these is read by a program, so is a
+  space that is not the keyboard's (`‹U+00A0›`). What runs keeps the character.
 - A request that reaches a path outside the conversation's project lists the
   path under **Outside the project**, and one that reaches a network host lists
   the host under **Network**. A command whose own folder is outside reads
-  **outside the project, in**. Every path and host is shown, none counted away.
+  **outside the project, in**. Every path and host is shown, none counted away,
+  above the command itself, and so are the extra permissions a command asks for.
   The card in the conversation and in the Team's Chat and the Needs-you row
   mark the same things; the phone does not. **No mark says nothing**: a card
   without these lists may reach any file or host.
@@ -2606,7 +3082,10 @@ Escape, Tab or a click outside leave it on the picker.
   what they were a moment ago: the next request in the same place (one
   conversation's card says how many wait, **1 of 2**), the reason field opened or
   closed, an answer added, the row wrapped anew, a card above or below leaving or
-  coming, a scroll, and a dialog, tab or window over the card and gone again. An
+  coming, a scroll, and a dialog, tab or window over the card and gone again. It
+  also starts over when the card's words change under the same request, as when
+  **Outside the project** is found a moment after it opened, and a press or a key
+  that went down before that answers nothing. An
   answer that is only turned on or off starts its own time over and no other's, so
   a second choice picked quickly is kept though the first turned **Send** on. A
   menu that opens over the pointer (the usage limit's **Other agent…**) holds its
@@ -2632,32 +3111,54 @@ Escape, Tab or a click outside leave it on the picker.
   box the person was in, first letter included, and once the request is
   answered that box has the keyboard again. Unless the person went to
   the card by a press or Tab, a number waits 400 ms, and a letter that follows
-  takes it along to the box. The numbers show only while the card has the keyboard. After a click
+  takes it along to the box. The numbers show only while the card has the keyboard and
+  no words stand in the message box. After a click
   on plain text nothing has it, and a number still answers the card over the
   message box in the pane in use, or goes on with a message begun there. **1** is the plain no and **2** is yes, this once, on
   every card that asks for a yes or a no, Lead's too. Nothing else has a number:
-  not an answer that lasts (for this session, always), not **Cancel turn**, not
+  not an answer that lasts (for this turn, this conversation, this session or
+  the project, always), which is never the filled one either, not **Cancel turn**, not
   **Open changes** or **Accept and open PR**. Enter and the space bar press the button that has the focus, once the
-  card has stood.
+  card has stood. A key an input method has, such as the Enter that takes a
+  candidate, sends no answer and no reason.
 - Escape answers no request and never ends the turn, on the card or in the
   message box while a request waits there. **Cancel turn** ends it where the
   agent offers that, and so does **Stop**, which the card can cover.
-- A command always offers a plain **Deny** where it offers **Cancel turn**.
+- A command always offers **Decline** where it offers **Cancel turn**.
 - A tool confirmation reads **Run this tool?**, with the server, tool and
   arguments, and offers **Allow once** and **Decline**. A phone or browser
   can allow the call once when it can show the complete request. A tool
-  question with fields keeps its question and **Cancel** and **Send** choices.
+  question with fields keeps its question and offers **Send** and either
+  **Cancel** or **Decline**.
+  Choices are numbered as labels. **Send** becomes available once an answer
+  is entered or picked. A card with several questions says beside **Send** how
+  many have one (**1 of 3 answered**), can be sent with some left open, and
+  brings the next open one into view as one is answered.
+- An edit request shows the diff with each file, whole: **Hide whitespace
+  changes** is a choice for reading and does not hold here. A change of
+  spaces, tabs or line ends draws them (`·`, `→`, `‹CR›`), and one of the last
+  line's end says **No newline at end of file** at the side without one. Where nothing of a
+  change can be drawn the card says **This change can’t be shown here.** and its
+  yes is neither filled nor on a number. The path is relative to the
+  conversation folder when inside it, with the whole path on hover. A path
+  outside is shown whole. If the agent leaves out part of the request, the
+  card says what is missing. Of several files, the one whose change did not
+  come is named at the top too, or how many of them. A command longer than a card shows (65,536
+  characters) was sent, and the card says **The command is too long to show
+  here.** You can still allow it at the desk. Allow has
+  no number shortcut or primary emphasis on that card.
 - A command, file change or other permission approval that offers a refusal also
-  offers **Deny with a reason…** beside Deny (no number key). The field opens
-  below the request and above the buttons. Enter with words answers with the
-  same refusal Deny gives, then adds **I declined
+  offers **Decline with a reason…** beside Decline (no number key). The field opens
+  below the request and above the buttons, and a reason half written is still
+  there when the request was off the screen or another one stood first. Enter with words answers with the
+  same refusal Decline gives, then adds **I declined
   that: <reason>** in the person's words. An agent that takes a message during a
   turn gets it at once, in the turn that asked; for any other it goes next, on
   the conversation's queue, visible and editable there. Enter on an
-  empty field is plain Deny; Escape closes the field and answers nothing; keys
-  typed in the field are text. If the refusal does not go through, no message is
-  sent; if the message cannot be queued it waits to be restored from the
-  composer. Cards on the phone and in Lead are unchanged.
+  empty field declines without a reason. Escape closes the field and answers
+  nothing. Keys typed in the field are text. If the refusal does not go through,
+  no message is sent. If the message cannot be queued, it waits to be restored
+  from the composer.
   Some agents word the refusal itself that way ("No, and tell me what to do
   differently"). The adapter marks it (`wantsReason`), and the card then opens
   the same field for it and offers no second button.
@@ -2735,16 +3236,27 @@ conversation's Restore list. The failure reason stays beside them, including
 after reopening the view. Restore brings the message back to the composer and
 keeps any newer draft available in the same list.
 
-What is waiting shows in a strip above the composer, with the goal and the
-running jobs: the host's order, with reorder, remove, and edit in place. If an
+What stands over the composer is one line each: the goal, what is waiting, what
+is running, a server, a note. Several of a kind show as how many there are and
+the first of them; press the line to open them under it. A request stands over
+all of these, so none of them moves for it. What is waiting opens to
+the host's order, with reorder, remove, and edit in place. If an
 edit cannot be saved because the original was already sent, the changed words
 remain in a Restore list beside that conversation's composer. A turn that ended any way
-but cleanly **holds** the queue and says why (amber, with *Send now* and
-*Discard*), and the conversation's sidebar row says *Needs you*: firing
+but cleanly **holds** the queue and its line says why, whole, with *Send now*
+for the held message on the line itself and *Discard* once it is open, and the conversation's sidebar row says *Needs you*: firing
 the rest of a queue into a rate limit, a crashed runtime, or a turn the user just
 stopped would spend money on a guess. The queue lives in the host and appears
 in every window. Paused replies you wrote are saved with the conversation and
 stay paused after a restart.
+
+While a message is still on its way to the agent and has no turn yet — the
+first one of a new or reopened chat, or the next one between two turns — a
+waiting row's *Send now* is off, and hovering or focusing it says *A message is
+still on its way to the agent.* During a review turn, on an agent that can be
+steered, it is off the same way and says that the review takes no message until
+it ends. **Add to this turn**, by button or ⌘↵, is offered only while a turn is
+running; until then ⌘↵ queues.
 
 **Send later.** Beside Send, in an open conversation with something typed, the
 clock button times the message instead of sending it: **In 1 hour** (its clock
@@ -2970,10 +3482,10 @@ the right of each row. The rail starts with **Back** and a **Search settings**
 box above every group. **Account** in Preferences opens the account and local
 identity page; the seat at the foot of the rail keeps your current identity.
 
-Standalone pages name themselves once with a visible h1 in the first body row, on the content column's left edge. That row is one bar tall and starts at the body's top, so the title stands on the sidebar wordmark's line. Their chooser or verb sits on the right of the same row, centred on that line, with the page stack gap before the next block. The title scrolls away; the fixed bar keeps its height and tools. Sessions, Teams and edited Flows retain their subject menu in the bar; canvas surfaces have no body title. A Team also heads its body: its name as the h1 with Findings, Review stopped Run and the view's verb (Stop run…) on the same bar-tall line, and its tabs on the line below. The head stays put while the view under it scrolls.
+Every page has one head, the window's bar: the page's name over its first words, its views, then search, its choices and its act, and the window's tools over the right column. It stays while the page scrolls. The page starts 16px under it and draws no title of its own; what the page is for is on the name's hover. Sessions, Teams and edited Flows have their name there with its menu. In a narrow window search and the choices are the page's first row and the tools are in More; where the views do not fit either, the one that is on opens the others. A page drilled into starts with its way back.
 
-The page name is a visible h1 above its description. The Settings top bar
-keeps only the column toggle; it carries no page title or breadcrumb.
+The page's name is the h1 in the bar, over the form's edge. The page starts with
+its first group.
 Permissions shows ceiling rows for runtimes signed in or used in known
 conversations first. Other runtimes sit behind one **Other runtimes · N**
 disclosure, which expands their rows in place and reports its expanded state.
@@ -3088,7 +3600,7 @@ Customize is the single sidebar entrance for Skills, MCP and Plugins. Existing L
 
 The skills page opens as two-column catalogue cards sorted by name, collapsing to one column when the pane narrows. Each card opens the skill’s existing page, leads with its title and a two-line description, and shows its scope and a named runtime count with readers on hover. A card carries at most one finding. No unbounded runtime mark strip competes with the name.
 
-Search and Runtime sit in the compact toolbar. All and nonempty or selected Needs attention are the only visible attention choices; uncommon reach and Declared by filters live under Filter. View offers Cards, List and Runtime comparison. Runtime scope narrows the skill rows and their attention counts; the choices stay in local view memory when navigating to details or Changes made here. Clear the filters clears runtime scope too. Existing reviewed install, update, remove and restore plans remain unchanged.
+Search is in the bar beside Add skill. Runtime, Filter and View stand at the end of the row over the cards. All and nonempty or selected Needs attention are the only visible attention choices; uncommon reach and Declared by filters live under Filter. View offers Cards, List and Runtime comparison. Runtime scope narrows the skill rows and their attention counts; the choices stay in local view memory when navigating to details or Changes made here. Clear the filters clears runtime scope too. Existing reviewed install, update, remove and restore plans remain unchanged.
 
 Empty-directory cleanup and runtime catalogue banners appear only under Needs attention. Its count includes each affected skill once, including wholly empty directories omitted from the cards, plus each runtime catalogue warning. These catalogue-wide diagnostics remain reachable alongside the scoped skill findings. Empty regions retain their existing useful actions and failure reasons; an unknown or unread runtime is not made into a new warning merely to fill a card.
 
@@ -3220,8 +3732,12 @@ no control is focused. One question shows at a time, after a phone's.
   disabled until something more is ticked.
 - **HarnessDesk was closed:** the assistant's `connect` opens it, and the page is
   there when the window is.
-- **Not answered:** the call gives up after 40 seconds and says so. The page
-  stays for ten minutes, and the next call finds the answer.
+- **Not answered:** the assistant is told within two seconds that the page waits,
+  where it shows progress. The call waits five minutes where the assistant lets a
+  call run that long, as Claude Code does, and 40 seconds elsewhere, then says
+  so. An answer in that time is enough: the call goes on by itself, and Don't
+  allow ends it at once. The page stays for ten minutes, and the next call finds
+  the answer.
 - **An agent this desk runs:** no page. It is told to use the desk's own tools.
 - **A host with no window:** the call doesn't wait. It is told that the person
   answers on that computer, in a terminal, with `harnessdesk-host assistants`,
@@ -3353,7 +3869,8 @@ it resets** or **Stop**, with **Use other agents too** (on by default) saying
 whether another agent may be offered at all; turning it off turns that rule back
 to Ask me. Ask me puts a card over the conversation's composer: the
 account that ran out, when it resets, and **Continue in …** naming the other
-agent with the most room, **Wait until reset** and **Stop**, with a link that
+agent with the most room, **Wait until reset** (only when that time is known) and
+**Stop**, with a link that
 lists the rest by what they are — **Other account…**, **Other agent…**, or
 **Choose another…** with the two under their own headings, agents first —
 offering only the ones that can take the work now (an account nearly spent or on
@@ -3369,6 +3886,11 @@ time**. An agent stands for one account there, the first in the person's order t
 is signed in: when that one is out the agent is not offered, and one that already ran
 out on this conversation is not offered again. Their other accounts are in the list.
 A desk that had such a rule from before asks instead, and one line in the bell says so.
+
+Pressing **Continue in …** also goes to the conversation that goes on, once it
+is there. A person who has gone to another conversation or page by then stays where
+they are, and the old conversation links to the new one. A move that a rule made
+takes nobody anywhere.
 
 **Continue with another agent** moves the work by itself to the other agent with
 the most room, up to three times for one conversation, not counting the person's own
@@ -3394,7 +3916,21 @@ The switch is on the agent's page in Settings › Runtimes, under **When an acco
 runs out**, and on Settings › Lead; it is one switch, and it works with the Lead
 off. An agent that may not be left alone shows **Only while you're here** instead.
 A short pause after "too many requests" is part of the turn it follows, and is
-retried whoever is there.
+retried whoever is there. It is not a usage limit: the turn says "… is getting too
+many requests. Try again in a moment." with **Try again**, and no card offers another
+agent unless the retries are refused too. That holds in the first turn after going on,
+too: the marker over it is about the turn before. A window the agent or its provider
+says is spent is a usage limit, whatever number it was refused with, and so is a refusal
+that names a reset more than ten minutes off: the card comes at once. While a card asks
+about a turn, over the composer or on a Team's Work, the turn says the same limit.
+
+The card, the turn and the marks name what ran out when the refusal says it: "Claude
+reached its session limit", "… its weekly limit for Opus", "… used up the budget its
+group shares", and both when both are out: "… its weekly limit and used up its extra
+credits". They add who can raise it, "It can be raised in the account's settings" or "An
+admin can allow more". When only one model is out they add "Another model may still have
+room", and once the card is gone the turn offers **Choose another model**. An agent's reason that
+the desk has no words for is shown as the agent wrote it.
 
 The reset is the meter's, or, when the meter knows
 none, the one the refusal's own words state ("resets in 1h 54m", a clock time,
@@ -3402,21 +3938,27 @@ a provider's retry time), read for that time and never shown raw. One that comes
 while the desk is still reading the meter has come: the desk goes on, or the card
 offers **Continue**, as at any reset. The failed
 turn itself says the limit in the desk's words ("… reached its usage limit. It
-resets at 4:19 PM."), never the agent's refusal text. An agent that reports no
+resets at 4:19 PM."), not in the agent's refusal text, on the failed mark in the sidebar as
+well, and that text is not shown as a reply either. An agent that reports no
 usage of its own reads **Limit reached** in Settings › Runtimes, the account
 menu, Sign in and Setup from such a stated time until that time passes, then
 clears; a refusal that states no time changes no reading. A Seat's card that
 waits for its answer makes its Team read **Needs you**, and the Seat's row
-too, like any card that needs the person. Wait until
-reset is not offered when no reset time is known. A refusal over the
+too, like any card that needs the person.
+A refusal over the
 account's billing or balance is not a limit that resets: the card says the agent
 was refused for its account's billing, says to add credit or carry on with
 another account or agent, and offers no wait; its mark says billing too. A
 same-agent switch keeps the thread where the accounts share their
 history; otherwise the work continues in a new conversation that takes the
 place of the old one in the list. Every switch, wait and stop is marked in the
-conversation, with a link between the two conversations of a handoff, and a
-kept copy goes to the inbox (*Usage limits in a conversation*, which can be
+conversation, naming the model as its agent does and never a bare "default". Of a
+handoff the old conversation shows one line, that it continued with the other agent,
+with **Open**; the refusal is not repeated and why it stopped is on hover. The new one
+links back and says why, and under the folded summary it shows the person's last
+message as theirs, sent again because nothing had answered it, with its files, its notes and,
+for an agent that takes them, its pictures. What can't go along, such as a skill of the
+first agent or a file that is gone, is named in the mark: "Not passed on: …". A kept copy goes to the inbox (*Usage limits in a conversation*, which can be
 muted; the card and the mark cannot). A Team seat's limit is its Team's notice,
 and a Lead chat's the Lead's, never this card. **Order** chooses
 **My order** or **Prefer the account that resets soonest**: with the second, the
@@ -3476,8 +4018,19 @@ arrive in your next conversation." The line starts no turn, is said once per
 plugin, and Settings › Notifications lists it as *Plugins added during a
 conversation*.
 
-**Workspaces** lists every folder opened, each a way into its project's page —
-*Project settings* in the sidebar's project menu opens the same page — which
+**Workspaces** lists the project folders that have been opened, each a way into
+its project's page. A worktree HarnessDesk made for a conversation is not one,
+here or in the composer's project list, whether its folder is still there or
+not; the **Worktrees** section below lists the ones that exist, and a worktree
+made with git and opened is a project like any other. So is a folder you added
+with **Open Folder**, even one that lies where HarnessDesk makes its worktrees or
+is reached through a link there. Each row but the project
+in use (the open folder, or the checkout an open HarnessDesk worktree was cut
+from) has **Forget**, which drops the folder from the list and touches nothing
+on disk. One press does it; it asks first only for a folder set to *Allow
+without asking*, because that choice goes with it.
+
+*Project settings* in the sidebar's project menu opens the same page. The page
 lists the project's own Agents and the folder they are read from, with *Open*
 and *Forget* for a project that is not the one open. Its Memory section stays
 a single "Project memory" row until pressed — no read happens before that —
@@ -3625,7 +4178,8 @@ footer names the displayed count and order.
 
 **A conversation's Seat record.** A conversation seated as an Agent shows its
 Seat record at the head of its Agents inspector, above the sub-agents it
-started: the Agent and where it came from, what it runs on, what was passed
+started: the Agent and where it came from, what it runs on and the time it
+worked (**Seated on** where no turn was kept), what was passed
 over on the way, what its standing order told it it may do, the checkout it
 started in, its board, and when it opened and closed. A Seat restored from a
 backup says so. It is read-only, because the record is: written once when the
@@ -3679,6 +4233,29 @@ standard shell has 12px padding and a 16px left inset; compact and floating
 shells use 8px padding and a 12px left inset. Labelled actions keep enough
 width for their text. The Notice board shows all three hosts; the existing composer,
 sidebar, strip and Inbox hosts retain their presentation until their migration.
+
+A toast about one thing goes when that thing is settled, whether by its own
+button, from another page or from another window, and its Inbox copy goes with
+it. Where that is not certain, it stays. A refusal to remove a worktree goes
+when the worktree is removed or brought home. One that asks for another review
+also goes when its dialog closes; one that says what to do first, such as
+making a branch, is shown in the dialog too and stays after it.
+
+A refusal to open or verify a folder goes when that same folder is opened or
+verified again, not one around it or inside it; a window asks again when it is
+come back to. A refusal to open a conversation goes when it opens, with the row
+kept quietly in the Inbox. One over a conversation's own folder, met following,
+sending to or forking it, goes when a send or a fork gets through, when that
+folder is opened for it, or when **Open again** takes the conversation to the
+folder that is there now. An error that only mentions a folder is an ordinary
+error.
+
+A toast about a page (a folder, a draft's options, a conversation that would
+not open) leaves when you go to another page or project, and the Inbox keeps it
+while it is still so. One with a button that belongs to one place (**Continue
+in a copy** for a conversation held elsewhere, **Use Local** for a draft) steps
+aside and is there again when you come back. Closed with ×, it stays closed
+until you ask again, by opening the conversation or sending the message.
 
 The bell shows how many things need you, the number the desk counts. With none, a
 dot says that something is unread.
@@ -3910,23 +4487,77 @@ Opening or messaging it reconnects to the same conversation. Runtimes without
 both capabilities keep their processes as before.
 
 **New Team… → Just a Team** asks what finishes the work, then optionally seats
-Agents. The ordinary conversation path is unchanged: Enter and Command-N still
+Agents. Each is told how work reaches it there: one that reviews is woken with a
+card once something is committed, so it does not ask for one. The ordinary conversation path is unchanged: Enter and Command-N still
 start a plain conversation immediately. “Give this to…” assigns a loose
 same-project conversation through a durable Seat; stale or busy choices are
 refused without moving it.
 
 Workspaces › Lanes controls the machine-wide defaults for new isolated Seats:
 port start and block width, with the legacy lane-profile preference retained for
-older browser panes. Conversation browsers always isolate by session. Retained descriptors show
-their Goal, Seat and checkout. Releasing ports never claims to remove files.
-Opening **Wrap** prefills **What finished** from the Run's recorded results.
+older browser panes. Conversation browsers always isolate by session. Releasing
+ports never claims to remove files.
+
+**Ports go free by themselves** once a lane's Team is wrapped: at the wrap, at
+the desk's next start once the messages that wait are back, before the next lane
+takes its ports, and whenever this page is read. They stay while something uses
+them: a turn, a terminal at work, a background task or a message set for later
+in the folder, a worktree removal still looking at it, a chat there that is not
+archived (one begun or forked there is given the lane's ports), anything
+listening on a port of the block, whichever address it listens on, or a port
+that did not answer in time. The desk opens without waiting for this, and a new
+lane waits for it a second at most. A conversation whose lane was freed this way
+opens without lane ports. An open Team keeps its ports, also where the folder is gone:
+it can be made again, and the member written to with the numbers it was told.
+
+The rows under the defaults are the lanes that still hold ports with no member
+seated there: one whose member was released or moved from an open Team, and, of
+a wrapped Team, one something still uses. A seated member's lane has no row.
+Each is called by its member and its Team, **Implementer · Fix the sign-in
+retry**, says its ports and what uses them (**a server still listens**,
+**something still runs in its folder**, **a chat there was given them**, **its
+ports could not be checked**, **the Team is still open**), and shows the folder
+on hover. **Release ports** that is refused says why below the rows. Released by
+hand in an open Team, a lane ends: a conversation there does not reopen.
+
+**Wrap** asks one question and takes one press, with nothing to type. **Goes**
+names the merged branches that are deleted and the idle conversations that are
+archived; **Stays** names what is kept and why; **Recorded** counts the cards
+recorded as Finished and lists each other one with its reason. Ids, paths,
+evidence and commits are the receipt itself, under **Details**. **Wrap Team**
+waits until the Team's Runs and evidence have been read and the desk has checked
+what stays. A refusal is said above the question, which is then read again. A
+read that failed offers **Try again**.
+
+What stays is checked for the Team's lanes. Where a member worked in a worktree
+of its own, such as a conversation given to the Team with one, the question says
+that it follows the Archive setting, and neither it nor the notice says that
+nothing is left over.
+
+A card is recorded as Finished only when it was accepted. Every other card is
+recorded as Dropped with the reason the desk knows: the attempt was not kept,
+the card was blocked or set aside, the Run stopped short, or it was not finished
+when the Team was put away. The question then says that unmerged work stays on
+its branch.
+
+**Change what is recorded** opens the form, filled with what the press would
+have recorded: the summary, each card's disposition and reason, one row to set
+all unanswered cards at once, then **Review receipt** and **Wrap Team**. Where
+the Team's Runs or evidence cannot be read, the question offers no press and the
+form starts with nothing chosen.
+
+After the wrap one notice says the Team is put away and what stayed. **Show
+worktrees** leads to Settings › Workspaces when a worktree stayed; otherwise it
+leads to the Team's receipt.
+
+The summary comes from the Run's recorded results where they answer every card.
 Comparison attempts have one line each, identified by card number and title:
 **#1 · … — Merged**, **#2 · … — Not kept**. A referee's pick alone says **Kept**;
 only an observed merge says **Merged**. A verified merge receipt on the Run's
 person card takes precedence over the referee's pick, including when the person
 keeps the other attempt. A Not kept attempt starts with that
-disposition and an editable reason, rather than Finished. Summary, dispositions
-and reasons remain editable before reviewing and confirming the receipt.
+disposition and an editable reason, rather than Finished. Elsewhere the summary
+is one line a card, **Finished**, **Not kept** or **Dropped**.
 
 Wrapped Goals open an immutable receipt in the pane’s reading column. It opens
 on the words that say what finished, then its labelled card groups: titled Work,
@@ -4290,12 +4921,18 @@ reviews the work — so *have another agent review the work* finds **Write and
 review** without knowing its name. Choosing one replaces the picker with a compact selected
 Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
+One press on a role's button opens **Runtime**, **Model** and **Effort** side by
+side (one under another where there is no room), each already open as a list, so
+a choice is one more press and the panel stays until Escape or a press outside.
+Each list scrolls on its own. **Tab** and **Shift+Tab** step from one list to the
+next and on to **Instructions**, landing on what is picked; the arrows move
+within them.
 A role nobody chose a model or an effort for, and that says nothing of thinking,
 starts on what a new conversation
 with that agent in the project would start on: the last ones you chose for the
 agent, else what the agent recommends, else its own setting. The dry run holds
 that value for the role, and it is what runs. The role's button names the model
-and the effort and nothing more, and in the two pickers the row that picks
+and the effort and nothing more, and in the two lists the row that picks
 nothing reads **As in new conversations · *name***. After a choice
 that row still says what picking it gives: the name held for that seat before,
 remembered while the dialog is open; **Default** where nothing was held; and no
@@ -4317,13 +4954,21 @@ Where nothing is held (the agent did not answer in time, or the desk cannot use
 what it said), the seat opens as its agent has it. The button names what the
 agent's own configuration starts it with in the project, read from the agent's
 new-session defaults, and the agent's note on that model shows under **Model**
-when it gives one. The two pickers then name what choosing nothing gives,
+when it gives one. The two lists then name what choosing nothing gives,
 **Default · *model*** and **Default · *effort***, and read just **Default** where
 that is not known. Just a Team and **Seat an Agent in this Team** have no dry run
 to hold a value, so they always read this way. A Team started from an assistant,
 the command line or a trigger, and **Run again**, leave such a role to the
 agent's own configuration. The button keeps one line: a long name is cut and the
 effort stays whole.
+A seat that can be left to choose itself says what that takes, never just
+**Automatic**: **Automatic: *runtime* · *model*** on its button and on the first
+row of **Runtime**, which keeps saying it after something else is picked. Where
+that cannot be said it reads **Automatic: checking…**, **Automatic: nothing can
+run** or **Automatic: not known**, with the reason on the row's second line.
+Where the runtime, asked, names no model it would start with and marks none as
+its default, the model's place reads **model not known**, for Automatic and for
+a runtime picked by name alike.
 **Runtime** also lists each agent installed on this Mac but not yet added, as
 **Add …**: choosing one registers it the way Settings › Runtimes › Add a
 runtime does and seats the role on it, with the rest of the draft kept, so a
@@ -4332,7 +4977,12 @@ leaving the dialog.
 A door only pre-fills the same form with a Flow, project, branch, pull request
 or current source. Changing Flow preserves the task and each Flow's edits.
 Just a Team uses the same dialog and keeps partial creation and seating
-progress if a retry is needed.
+progress if a retry is needed. A press anywhere on an agent's row ticks it. A
+Team's sentence holds 2,000 characters, and with **Done when** left empty the
+task is that sentence: a longer one is counted under its field as it is typed
+(**1,250 characters over the 2,000 limit.**) and beside **Start Team**, and
+**Done when** is counted the same way. With a short **Done when**, the task may
+be any length.
 
 The project's own Flows come first, then frequent starts and the rest. Cards
 use the file's short summary, falling back to its description. **Build your
@@ -4375,28 +5025,34 @@ there whole asks for an approval, as above. A change the person merged outside
 the question stays a merge: **I merged it**, recorded **Merged**.
 A Run begun before HarnessDesk kept its start reads as it did (#2932).
 
-When the reviewer's provider, or the writer's, cannot be read, **One question
-before it starts** asks once, in the person's terms, naming both agents when
-it knows them: is Claude's model made by a different company than Codex's?
-Then why it matters
-(a model from the same company tends to miss the same things), and why it is
-asked at all when the two agents plainly come from different makers: an agent
-can run another company's model, and which one cannot be read. The answer,
-**Yes, a different company** (**{Role} uses another company's model** when
-several roles ask), answers the question as asked; its hover gives the rule.
-A note that follows names the role, never its key. The question names the
-other ways out: sign the agent in, or choose a different agent for the role in
-**Who does what**. It is a warning, not a failure, and Start Team waits for
-the answer. Answering checks the
-seats again and lets the Team start; the Run keeps the answer, so it is not
-asked again on a restart. A failed start refreshes its token and keeps these
-confirmations for a retry; choosing another Flow, or another agent for
-either side of the question, asks again. An edit that keeps both sides'
-agents — a model, an effort, the review rounds — keeps the answer: it was
-about which company runs each side, and bringing it back on a model change
-disabled Start and moved the roles under it. Nor is it asked while a chosen
-Flow is first set up, before its defaults are in.
-**Run again** asks the same way. A writer and reviewer
+Two agents whose makers the desk can read are never asked about. When the
+reviewer's provider, or the writer's, cannot be read — its configuration points
+at another endpoint, or it can run anybody's model — **One question before it
+starts** asks one sentence: **Does Claude use a different company's model from
+Codex here?**, with **Yes** and **No** (**{Role}: Yes** when several roles ask).
+It is a warning, not a failure, and Start Team waits for the answer.
+
+The desk keeps the answer for those two agents, whichever of them reviews, so
+no later Team of theirs asks. **Yes** lets the Team start. **No** passes the
+reviewer over as the same provider as the writer and moves to that step's agent,
+so another can be chosen. Either way a note under the plan says what was
+answered, "You said Claude uses a different company's model from Codex here.",
+with **Change to No** (or **Yes**) beside it. A desk's backup does not carry these answers.
+An answer is about the agents as they were set up then. When one of them gets
+another service address, provider or command, or is removed and added again, the
+question comes back. Another model or an update does not bring it back.
+
+A step with two reviewers asks about one, then about the other, unless the desk
+has that answer already. Where both are the same agent as the writer, the
+question names the seat: **the agent on seat 2 of the reviewer step**.
+
+One agent on both steps can run a different model on each, so that answer is
+kept for this Team alone: a failed start and an edit that keeps both models
+keep it, and another Flow, agent or model asks again. The question is not asked
+while a chosen Flow is first set up, before its defaults are in. Closing New Team
+while an answer is being saved keeps the answer and checks nothing more.
+**Run again** asks the same way, and takes over the earlier Run's yes only while
+the agents, their set-up and, with one agent on both steps, the models are the same. A writer and reviewer
 known to share a provider are still refused.
 
 The form shows placeholder rows while it reads the chosen shape and checks
@@ -4522,8 +5178,10 @@ reads invent no state. Stopped work also needs the person; stopping, wrapping,
 dependencies and unfinished follow-ups stay **Working**. Each attention card's
 first sentence says what it wants and what opening the Team is for: a Run you
 stopped offers running it again or wrapping it, with its unfinished tasks
-counted. A Run that ended on an answer no step follows names the card and the
-answer. A task nobody is working on says why, in its agent's name. Quiet finished work
+counted. A Run that ended on an answer no step follows is tagged **Check
+failed**, **Nothing changed** or **No next step**, and shows the same sentence its
+Team's page does, whole. The Board gives the card it stopped on the same short
+words. A task nobody is working on says why, in its agent's name. Quiet finished work
 stays visible in **Ready to wrap**. **Wrapped · N** folds its retained receipts
 below that column, without reading their Runs until opened. The project
 filter uses the Teams' existing project data.
@@ -4550,8 +5208,12 @@ Unfinished authoring saves keep their existing Resume and Discard actions.
 
 ### A Team's Work
 
-Every Team destination shares one top bar for its title, state and tools.
-The Work, Tasks and Chat tabs sit below it on the reading column's gutter.
+Every Team destination shares one bar: its name and state, then Work, Tasks and
+Chat, then the one thing that can be done in the view (Stop run…, New job,
+Together or Split), then the tools. Findings and View stand over the board in
+one low row. In a narrow window Stop run… is at the end of the Flow's heading and
+New job at the end of the filter row; scrolled out of sight, each leaves its
+mark in the bar. Together and Split are first in More.
 Arrow keys move through these tabs. Work has no attention badge. Tasks counts
 jobs; Chat counts pending replies and held messages. Its warning light pulses
 while a request waits, stays static with reduced motion, and clears when resolved.
@@ -4603,9 +5265,62 @@ and the cards keep the most recent additions that fit.
 Each member row uses its custom name or compact role name. Generated duplicate
 roles receive stable ordinals; the selected runtime mark identifies the agent.
 A second line carries the model, with full identity and task available on hover.
+
+**A member's model and time are what the desk recorded.** Each turn of a Seat
+leaves the model and effort the agent did work on, in the agent's own words, and
+the time it worked. Work, Details, the Run, a comparison, the
+cards' attempt picker, the hover, the Seat record, the receipt, a paired phone,
+a paired browser and `harnessdesk` all read that one record, so a member says
+the same while it works, once its chat is put down, after a restart and after
+the wrap. What an Agent or a Flow asked for is never said as what ran. A Seat
+that ran on two models says the last and keeps the other: **Opus · High,
+earlier Sonnet · High** — also where the agent moved to the other in the middle
+of a turn, as when a model declines and the agent does the turn again on
+another. What the first model wrote and the agent then took back is not its
+work, and a sub-agent that moves does not move the member. The line that says
+the move, and a refusal with no other model to go to, read as notices on the
+turn, not as its answer, on the desk and on a paired phone, and no notice
+setting hides them. A turn in which the agent did nothing, one that failed
+at once or was stopped before anything came, names no model; one that did some work and then
+failed or was stopped does. A model chosen in a chat shows once the agent has
+done something on it, and an agent's automatic choice that names no model says
+none.
+
+The time is what **Worked for** counts in the chat, added up over the Seat's
+turns, the running one included: a wait for an approval or an answer is in it,
+and time without a connection is not.
+
+Where nothing was recorded, less is said. A Seat that has done nothing yet, and
+one kept by an earlier version, say **seated on …**, what was read back when it
+was seated. A chat given a card is seated on what it has then, not on what an
+earlier Seat of it had; where the desk cannot tell, only the agent is named. A
+Seat kept by an earlier version has no time, and neither has one whose turn the
+desk never saw end, after a crash. A paired phone is given the desk's own figure
+for a member's time or none: none where the desk has none, and none past 64
+turns.
 A refusal remains visible beside the action it prevents. Composer option menus
 use the same compact identity and one trailing setting value, then open that
 member's existing option menu.
+
+**Changes in a Team** is the range its Flow recorded, when it has one. Without
+one it is a member's own Changes: what that member committed since it started,
+what is not committed, and the History of its folder, with **Open review** as in
+any chat. It follows the member whose conversation is open. When members work in
+more than one folder, a list beside the tabs names the one on show with its
+branch, and chooses another; on the Team's own pages it starts on the first
+member with a checkout of its own. Members that share one folder have no list.
+It is greyed only while no member has a folder. A task with commits on record
+has **See changes** on its card, and its figure in the List's changes column is
+the same press. It opens the commits those figures count, each under its own
+name, as **Task #3** beside Changes and History, also after the member's folder
+is gone; merges and pulls are in neither. A card recorded before the desk kept
+those commits shows everything between its first and its last, and when
+that differs from the card's figures it gives those, and says that other commits
+may be among them. Opening a member
+leaves the task for that member's changes, and a choice made in the list is
+for the page it was made on.
+A Team with a recorded Flow range keeps its own ways to a card's change.
+
 Empty Board and Chat content keeps one quiet sentence in the reading column.
 The Board toolbar keeps **New job**; an empty Goal also offers **Start with a team** there.
 Board-only Chat marks its mode with a **Board-only** chip in the message box, whose title says agents cannot message each other. Chat’s Send to menu changes the mode, and its **Board-only** switch adds in its title that claims and signals continue. The person can always write there. No line stands above the box for it, in a split Chat or a plain one; refused messages are never queued for release.
@@ -4614,6 +5329,26 @@ Work has no count; Chat's count reflects actual pending replies and held
 messages. Unchecked cards do not add to it. When done cards have no observed check,
 one quiet line says **N cards finished without a check** and offers **Open Board**;
 those cards keep their board column and the Team still offers **Wrap** when ready.
+A card a review of its Team answers for is not one of them: the card says whose
+review it was, and the line says **2 cards approved by Code reviewer**, with no
+press, or **1 card not fully reviewed** when an approval does not cover all of
+it and **1 card sent back, nobody on it** when a review refused it and nobody
+holds the changes, beside the count of unchecked cards
+([what each card says](multi-agent.md#what-a-finished-card-says-of-its-review)).
+
+On a Team without a Flow, a commit its reviewer has not read takes that line's
+place, and Wrap's. It says **Not reviewed yet**, with **Ask for the review**,
+which asks in your name; a press that fails says why on the row. When a review
+asked for changes and its writer was not told, it says **Implementer hasn’t heard
+of the review yet**, with **Tell Implementer**. While the
+reviewer is on it, or was asked and hears when its turn ends, the line is
+**Code reviewer has the review** and offers no press. After the last review the
+desk asks for by itself it says **Code reviewer still asks for changes**, and
+Wrap is back beside it. The name is whoever holds the review, also when you gave
+it to somebody else. **Open task** opens the card it is about. **Wrap…** in
+the Team's menu is there throughout, and setting the review's card aside, or
+marking it done, settles it too. On the Board a card the desk opened for one
+member shows that member before it is taken.
 
 What needs you can be answered from its row. A tool's request for approval
 offers the runtime's own choices. The command and its working folder, files a
@@ -4732,8 +5467,45 @@ and its recorded reason. A spent budget names the limit and how many rounds
 were used. An unrouted answer, stall or spent budget keeps the Run and Team
 **Needs you**.
 
+An answer no step follows is told in one plain sentence on the Team's page, the
+Teams page and a paired phone:
+
+- A check that failed: **The check failed:** and, in the window, one line of its
+  output, cut to 120 characters. Failed means the command ran past its time, or
+  did not exit 0 and answered `fail`, `failed` or the Flow's `otherwise` word; a
+  command that exited 0 never failed. A command stopped for its time says that.
+  Otherwise the line is the first a test runner marked as failed, else the first
+  that reads as a failure, else the last one said. A marked line is never passed
+  over for its words; other passing lines and bare headings are, and npm's own
+  lines are used only when nothing else was said. With no line to quote it is
+  **The check failed.**
+- A step that writes, where a rule names its answer and passed it over because
+  nothing was committed: **The writer said it was done but changed nothing.**
+  (**One writer** where the step had several.) After a review that asked for
+  changes or left findings open, it adds that the review's request is still open.
+- Anything else, a check's own word under `exits` included: **The *Step* step
+  answered “word”, and the Flow has no next step for that answer.**
+
+Each is followed by what can be done: run again from the first step, or decide
+the task on the Board. The Team's page shows what a check that did not exit 0
+printed behind **Show output**, and says there when only the end was kept: the
+desk keeps the last 4,000 characters, and the first line of a cut output is never
+quoted. The host's own record, with its rule ids and card numbers, is behind
+**Details**. **Run again…** starts the Flow from its first step: a check cannot
+be run by itself once its Run has ended.
+
+A paired phone, and the page of a paired browser, are sent nothing of what a
+check printed: they say **The check failed. Its output is on the computer.** A
+device that is not offered **Run again** is told that it goes on at the computer.
+A Run that ended on a check's answer no step follows reads there as needing you,
+never as ready or done.
+
 **Run again…** reads the earlier Run’s saved Flow, inputs and brief into the
-same start preview, with the seat preferences open to change. Its progress
+same start preview, with **Who does what** open to change through the same
+runtime, model and effort lists as **New Team**, plus **This step’s own
+choices** where the Flow's file offers any. **Automatic** there is the Flow's own
+choice; where the earlier Run was saved with a different one, what Automatic
+takes has not been checked yet and the row says so. Its progress
 first names the saved Flow and inputs being read, then the fresh seat and
 input check; Start keeps the current reason beside it until that check finishes.
 **Start** creates a fresh Run on the same Team and records which Run it continues; both
@@ -5219,6 +5991,32 @@ managers' lockfiles, earn none, and a `package.json` with no lockfile earns
 `npm install` only when it declares dependencies. With nothing implied, Save setup
 command opens it. Once saved, Run setup works on a worktree that already
 exists too, so one created without its packages can be set up on demand. Setup uses the same host-selected command shell as Run, including on Windows. Setup output, Stop command and Run again use the existing terminal.
+
+A worktree made for a New session draft, by Run setup or by a Send whose agent
+did not start, stays with that draft: with the words in the project's message
+box, after another chat, another project's New session, a reload or a restart.
+New session shows it again, and Send starts the chat in it. From the press of
+Send it is that message's alone, so a draft typed while the agent starts gets a
+worktree of its own; if the message comes back, so does the worktree, and a
+chat that **Stop** takes away again does not count against it. It belongs to the
+window that made it. Another window leaves it alone while that one is there, and
+takes it up only once that one has closed. After HarnessDesk restarts, a window
+it has not heard from is given ten minutes first, since it may be on another
+computer or asleep; a Send does not wait for that, and makes a new worktree. A
+duplicated tab is a window of its own and does not share the first one's.
+
+Send makes a new worktree when another project, agent, starting branch or
+commit, or place was chosen since, or when the old one cannot be used as it was
+left: a commit, a chat of its own, a file that neither Git nor the setup wrote,
+a folder that cannot be read, or anything at work in it besides the setup
+command. A Send never runs the setup command in the new one. The old one is then
+removed with its branch if it holds only packages and build output; otherwise it
+stays, and one notice says where it is and why. A terminal at its prompt there
+closes only with a folder that goes. The same happens when the draft is thrown
+away: its words erased and the page left, or its message discarded from the
+Inbox. A draft that never had words keeps its worktree for the next visit. A
+file the setup wrote, such as a copied `.env`, does not stop the draft using the
+worktree, but is never removed automatically.
 
 ### Projects with several repositories
 

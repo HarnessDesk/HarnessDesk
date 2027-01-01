@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { existsSync, readdirSync } from 'node:fs'
+import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { ManagerError, NAME_CHATS_PREFERENCE, type AccountStatus, runtimeId, sessionId, sessionLabel, type ManagerSessionOptions, type ModelInfo, type SessionId, type SessionOptions, type SessionSummary, type UserContent } from '@harnessdesk/protocol'
+import { ManagerError, NAME_CHATS_PREFERENCE, type AccountStatus, runtimeId, sessionId, sessionLabel, type ManagerSessionOptions, type ModelInfo, type Session, type SessionId, type SessionOptions, type SessionSummary, type UserContent } from '@harnessdesk/protocol'
 
 import { Host, Logger, StateStore, serve } from '../src/index.js'
 import { cheapestModel, nameFromAnswer } from '../src/chat-namer.js'
@@ -94,7 +94,7 @@ const desk = async (t: TestContext, given: { readonly nameHistory?: boolean; rea
   /** Until no chat waits for a question or is in one: a turn's end counts a chat in before `say` returns. */
   const quiet = () => until('every question over', () => waiting === 0)
   return { host, client, runtime, stateDir, start, say, row, close, quiet,
-    label: async (id: SessionId) => { const one = await row(id); return sessionLabel(one?.title, one?.preview) } }
+    label: async (id: SessionId) => { const one = await row(id); return sessionLabel(one ?? {}) } }
 }
 
 const until = async (what: string, done: () => boolean | Promise<boolean>): Promise<void> => {
@@ -166,6 +166,141 @@ test('a chat the person named is not asked about, and a rename while the agent t
     await quiet()
     assert.equal(runtime.asked.length, 1, 'and it is not asked about again')
   }
+})
+
+/** The first message, and two names for it that read like it: one goes on from it, one is only its beginning. */
+const ASK = 'Release note for 2.14 with the fixes since the last one, for the people who write in and ask'
+const LONGER = 'Release note for 2.14 with the fixes since the last one, for the people who write in and ask, and who helped'
+const BEGINNING = 'Release note for 2.14 with the fixes since the last one'
+
+test('a name the person gave is shown however it begins, in the list, in the chat and after a restart', async t => {
+  for (const nameHistory of [false, true]) for (const title of [LONGER, BEGINNING, ASK]) {
+    const first = await desk(t, { nameHistory, quiet: false }), at = { runtime: first.runtime.info.id }
+    const id = await first.start(), said = `${nameHistory} ${title}`
+    await first.say(id, ASK)
+    const short = await first.label(id)
+    assert.notEqual(short, title)
+    await first.client.call('session/setTitle', { ...at, sessionId: id, title })
+    assert.equal(await first.label(id), title, said)
+    const read = await first.client.call('session/read', { ...at, sessionId: id }) as Session
+    assert.equal(sessionLabel(read), title, `${said}: the chat itself`)
+    const search = async () => (await first.client.call('transcripts/searchPage', { query: 'release note', namesOnly: true }) as { named?: readonly SessionSummary[] }).named?.map(one => sessionLabel(one))
+    assert.deepEqual(await search(), [title], `${said}: a search`)
+    await first.close()
+
+    const again = await desk(t, { nameHistory, quiet: false, stateDir: first.stateDir })
+    assert.equal(await again.label(id), title, `${said}: after a restart`)
+    // What the agent lists it by does not take the name away, nor lends it the mark.
+    again.runtime.history.push({ id, runtime: at.runtime, title: nameHistory ? title : `${ASK} And more of it.`, preview: ASK, cwd: WORK, status: { type: 'idle' }, createdAt: 1, updatedAt: 2 })
+    const listed = (await again.client.call('session/list', at) as { data: readonly SessionSummary[] }).data.find(one => one.id === id)
+    assert.equal(sessionLabel(listed ?? {}), title, `${said}: in the agent’s own list`)
+
+    await again.client.call('session/setTitle', { ...at, sessionId: id, title: '' })
+    assert.equal((await again.row(id))?.named, undefined, `${said}: taken back`)
+    assert.equal(await again.label(id), short)
+  }
+})
+
+test('an agent that lists a chat by its whole message names nothing, also once the person took a name back', async t => {
+  const whole = 'Release note for 2.14 with every fix since the last one and the names of those who helped'
+  const { host, client, runtime, start, say, row, label } = await desk(t, { quiet: false }), at = { runtime: runtime.info.id }
+  const id = await start()
+  await say(id, 'Release note for 2.14\nwith every fix since the last one and the names of those who helped')
+  runtime.emit({ type: 'session/title', sessionId: id, title: whole })
+  assert.equal(await label(id), 'Release note for 2.14')
+  assert.ok(client.events.every(one => one.type !== 'session/title' || one.named === undefined))
+  // The same words, once somebody chose them, are a name, and are the message again when they are taken back.
+  await client.call('session/setTitle', { ...at, sessionId: id, title: whole })
+  assert.equal(await label(id), whole)
+  assert.equal(host.chatTitle(at.runtime, id), whole)
+  await client.call('session/setTitle', { ...at, sessionId: id, title: '' })
+  runtime.emit({ type: 'session/title', sessionId: id, title: whole })
+  assert.equal((await row(id))?.named, undefined)
+  assert.equal(await label(id), 'Release note for 2.14')
+  // An agent that has names says nothing where nobody gave one, so what it does say is taken for a name.
+  const named = await desk(t, { quiet: false, nameHistory: true }), other = await named.start()
+  await named.say(other, 'Release note for 2.14')
+  named.runtime.emit({ type: 'session/title', sessionId: other, title: whole })
+  assert.equal(await named.label(other), whole)
+  assert.ok(named.client.events.some(one => one.type === 'session/title' && one.named === true))
+})
+
+test('a system notification calls a chat what the list calls it', async t => {
+  const first = await desk(t, { quiet: false }), at = { runtime: first.runtime.info.id }, id = await first.start()
+  await first.say(id, ASK)
+  first.runtime.emit({ type: 'session/title', sessionId: id, title: 'Notes about a release' })
+  assert.equal(first.host.chatTitle(at.runtime, id), 'Notes about a release')
+  await first.client.call('session/setTitle', { ...at, sessionId: id, title: 'Mine' })
+  assert.equal(first.host.chatTitle(at.runtime, id), 'Mine')
+  assert.equal(first.host.chatTitle(at.runtime, sessionId('nobody')), null)
+})
+
+test('names from before the mark was kept are known where they go on past the message, and a backup carries the rest', async t => {
+  for (const nameHistory of [false, true]) {
+    const first = await desk(t, { quiet: false, nameHistory }), at = { runtime: first.runtime.info.id }
+    const longer = await first.start(), beginning = await first.start()
+    for (const [id, title] of [[longer, LONGER], [beginning, BEGINNING]] as const) {
+      await first.say(id, ASK)
+      await first.client.call('session/setTitle', { ...at, sessionId: id, title })
+    }
+    const backup = await first.host.call('backup/export', {})
+    assert.deepEqual(backup.chosenNames, [{ ...at, sessionId: longer, name: LONGER }, { ...at, sessionId: beginning, name: BEGINNING }])
+    await first.close()
+
+    const other = await desk(t, { quiet: false, nameHistory }), told = [null, { ...at, sessionId: 'x' }, { runtime: 'a b', sessionId: 'x', name: 'n' }]
+    await other.host.call('backup/import', { backup: { ...backup, chosenNames: [...told, ...backup.chosenNames!] as never } })
+    // An agent that has names keeps them itself, and lists the chat by them here too.
+    if (nameHistory) for (const [id, title] of [[longer, LONGER], [beginning, BEGINNING]] as const)
+      other.runtime.history.push({ id, ...at, title, preview: ASK, cwd: WORK, status: { type: 'idle' }, createdAt: 1, updatedAt: 2 })
+    const listed = async (id: SessionId) => sessionLabel(nameHistory
+      ? (await other.client.call('session/list', at) as { data: readonly SessionSummary[] }).data.find(one => one.id === id) ?? {} : await other.row(id) ?? {})
+    assert.equal(await listed(longer), LONGER)
+    assert.equal(await listed(beginning), BEGINNING, 'the words were chosen, and the backup says so')
+
+    await rm(join(first.stateDir, 'chat-names.json'))
+    const again = await desk(t, { quiet: false, nameHistory, stateDir: first.stateDir })
+    assert.equal(await again.label(longer), LONGER)
+    assert.notEqual(await again.label(beginning), BEGINNING, 'nothing tells it from a line the desk took')
+  }
+})
+
+test('words that could not be written are written with the next ones, also when they are the same', async () => {
+  const folder = tempDir('hd-chat-names-'), path = join(folder, 'chat-names.json'), names = new ChatNames(path)
+  await names.load()
+  const one = { runtime: runtimeId('fake'), id: sessionId('one'), name: 'Mine' }
+  await mkdir(path)
+  await assert.rejects(names.give([one]))
+  assert.equal(names.given(one.runtime, one.id), 'Mine')
+  await rmdir(path)
+  await names.give([one])
+  const kept = new ChatNames(path)
+  await kept.load()
+  assert.equal(kept.given(one.runtime, one.id), 'Mine')
+  // Two at once, of which only the first could be written: the second is not taken for written with it.
+  const second = { ...one, id: sessionId('two'), name: 'Second' }
+  const written = names.give([{ ...one, name: 'First' }]), refused = assert.rejects(names.give([second]))
+  await written
+  rmSync(path)
+  mkdirSync(path)
+  await refused
+  await rmdir(path)
+  await names.give([second])
+  const after = new ChatNames(path)
+  await after.load()
+  assert.deepEqual([after.given(one.runtime, one.id), after.given(one.runtime, second.id)], ['First', 'Second'])
+})
+
+test('words from a backup leave what is known of the chat here as it is', async () => {
+  const names = new ChatNames(join(tempDir('hd-chat-names-'), 'chat-names.json')), at = [runtimeId('fake'), sessionId('one')] as const
+  await names.load()
+  await names.asking(...at)
+  await names.keep(...at, 'Its agent’s name')
+  await names.restore([{ runtime: 'fake', sessionId: 'one', name: ' Mine ' }])
+  assert.deepEqual([names.nameOf(...at), names.tries(...at), names.settled(...at), names.given(...at)], ['Its agent’s name', 1, false, 'Mine'])
+  // Also when the agent names it again.
+  await names.keep(...at, 'Another of its agent’s')
+  await names.restore([{ runtime: 'fake', sessionId: 'one', name: 'Another' }])
+  assert.equal(names.given(...at), 'Mine')
 })
 
 test('a name the agent gives by itself stands, whenever it comes', async t => {

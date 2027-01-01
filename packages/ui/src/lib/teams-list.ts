@@ -98,7 +98,9 @@ export const teamListRow = ({team,goal,execution,overview,total,stopping,leftBeh
  const story = execution ? teamRunStory(execution, team.intents, overview.run) : null
  // The person's own answer ended it: the card says that decision in the Work view's words, never the host's
  // routing note ("answered disagree; no rule continues from it"), so a declined plan never reads as a finished build.
- const ended = story && execution?.state !== 'running' && story.from === 'run' && story.state === 'needs-you' ? story.detail
+ // An answer no step follows says what happened in its title, so the title leads.
+ const ended = story && execution?.state !== 'running' && story.from === 'run' && story.state === 'needs-you'
+  ? story.unrouted ? `${story.title}\n${story.detail}` : story.detail
   : story && execution && story.state === 'stopped' && endedOnPersonAnswer(execution) ? `${story.title}. ${story.detail ?? ''}`.trim() : null
  const rawDetail = wrapped ? null : waiting?.summary ?? blocked?.reason ?? ended ?? (overview.run?.needsYou ? overview.run.findingRun?.reason : null) ?? execution?.pendingReleaseNote ?? (execution?.state === 'running' ? execution.intake?.heldFor : null) ?? after ?? (execution?.reason ? runReasonWords(execution.reason, execution.document.flow.rules) : null) ?? (!settled && round?.round !== null && round?.round !== undefined
   ? `Round ${(execution ? reviewRound(execution, null, round.round)?.now : null) ?? round.round}${round.role ? ` · ${stepName(round.role)}` : ''} · ${workingSeats.length} of ${seats.length} seats working` : null)

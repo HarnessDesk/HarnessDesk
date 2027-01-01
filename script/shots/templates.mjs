@@ -94,14 +94,14 @@ try {
       await newTeam.getByRole('button', { name, exact: true }).click()
       // The first dry run can still be installing the project's suggested
       // check when the task field appears. Open the visible role control;
-      // its runtime and model pickers live inside that configuration.
+      // its runtime and model lists live inside that configuration.
       const primaryRole = template === 'comparison' || contest ? 'Attempt A' : 'Writes'
       const configurePrimary = newTeam.getByRole('button', { name: `Configure ${primaryRole}`, exact: true })
       await expect(configurePrimary).toBeEnabled({ timeout: 30000 })
       await configurePrimary.click()
       const primaryConfiguration = page.getByRole('group', { name: `${primaryRole} configuration`, exact: true })
-      await expect(primaryConfiguration.getByRole('button', { name: `Runtime for ${primaryRole}`, exact: true })).toBeVisible()
-      await expect(primaryConfiguration.getByRole('button', { name: `Model for ${primaryRole}`, exact: true })).toBeVisible()
+      await expect(primaryConfiguration.getByRole('group', { name: `Runtime for ${primaryRole}`, exact: true })).toBeVisible()
+      await expect(primaryConfiguration.getByRole('group', { name: `Model for ${primaryRole}`, exact: true })).toBeVisible()
       await configurePrimary.click()
       const task = template === 'comparison' || contest ? TEMPLATE_TASK : `${TEMPLATE_TASK} for review`
       await newTeam.getByRole('textbox', { name: template === 'comparison' ? 'What should both try?' : 'What should they do?', exact: true }).fill(task)
@@ -124,15 +124,14 @@ try {
         const configureReviewer = newTeam.getByRole('button', { name: `Configure ${reviewRole}`, exact: true })
         await configureReviewer.click()
         const reviewConfiguration = page.getByRole('group', { name: `${reviewRole} configuration`, exact: true })
-        const reviewer = reviewConfiguration.getByRole('button', { name: `Runtime for ${reviewRole}`, exact: true })
-        await reviewer.click()
-        await page.getByRole('menuitemradio', { name: 'Scripted reviewer', exact: true }).click()
+        const reviewer = reviewConfiguration.getByRole('group', { name: `Runtime for ${reviewRole}`, exact: true })
+        await reviewer.getByRole('menuitemradio', { name: 'Scripted reviewer', exact: true }).click()
         // Enabling the optional Judge moves its control from Details into
         // the graph, so inspect the newly rendered role configuration.
         await expect(configureReviewer).toContainText('Scripted reviewer')
         if (await configureReviewer.getAttribute('aria-expanded') !== 'true') await configureReviewer.click()
-        await expect(reviewer).toHaveText('Scripted reviewer')
-        await expect(reviewConfiguration.getByRole('button', { name: `Model for ${reviewRole}`, exact: true })).toBeVisible()
+        await expect(reviewer.getByRole('menuitemradio', { name: 'Scripted reviewer', exact: true })).toHaveAttribute('aria-checked', 'true')
+        await expect(reviewConfiguration.getByRole('group', { name: `Model for ${reviewRole}`, exact: true })).toBeVisible()
         await configureReviewer.click()
       }
       const completion = newTeam.getByRole('region', { name: 'Completion and dry run', exact: true })
@@ -198,7 +197,7 @@ try {
       const tab = async name => {
         const value = ({ Overview: 'overview', Run: 'overview', Board: 'board', Chat: 'room' })[name]
         assert.ok(value, `unknown Team destination ${name}`)
-        const direct = page.locator(`[data-slot="workbench-main"] [data-team-page="${value}"]:visible`)
+        const direct = page.locator(`[data-slot="top-bar"]:visible [data-bar-tab="${value}"]:visible`)
         await direct.click()
         await expect(direct).toHaveAttribute('aria-selected', 'true')
       }
@@ -213,7 +212,7 @@ try {
       }
       const chatView = async name => {
         await tab('Chat')
-        await page.locator('[data-slot="workbench-main"]:visible').getByRole('button', { name: /^(Together|Split)$/ }).click()
+        await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: /^(Together|Split)$/ }).click()
         await page.getByRole('menuitemradio', { name: name === 'Side by side' ? 'Split' : 'Together', exact: true }).click()
       }
       const completedSeats = async expected => {

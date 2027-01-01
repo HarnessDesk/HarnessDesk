@@ -8,12 +8,13 @@ import { sessionLabel } from '../lib/sessions'
 import { storageSize } from '../lib/storage-size'
 import { stayOn, staysOn } from '../lib/worktree-commit'
 import { useSnapshot, useStore } from '../state/context'
+import { worktreeNotice } from '../state/store'
 import { AT_ONCE, discardKept, keptInUse, pointerOf, saidOf, setDiscardBatch, showDiscardBatch, stopDiscarding, useDiscardBatch, type DiscardProblem, type KeptFor, type KeptWorktree } from '../state/kept-worktrees'
 
 type Review = HostResult<'session/keptWorktreeReview'>
 type InUse = HostResult<'session/keptWorktreesInUse'>
-const labelOf = (summary: KeptFor) => sessionLabel(summary.title, summary.preview)
-const titleOf = ({ title }: { readonly title: string | null }) => sessionLabel(title, null)
+const labelOf = (summary: KeptFor) => sessionLabel(summary)
+const titleOf = ({ title }: { readonly title: string | null }) => sessionLabel({ title })
 /** How long one check may hold the button that waits for all of them. */
 const PATIENCE_MS = 5_000
 const FIRST = 2
@@ -255,8 +256,9 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
 
   const candidates = kept.flatMap(({ path, summary, label }) => {
     const review = byPath.get(path)
-    return review?.stamp && !review.gone ? [{ path, summary, label, stamp: review.stamp, bytes: sizes.get(path) ?? null, ...(review.commit ? { commit: review.commit } : {}) }] : []
+    return review?.stamp && !review.gone ? [{ path, summary, label, stamp: review.stamp, bytes: sizes.get(path) ?? null, ...(review.commit ? { commit: review.commit } : {}), ...(review.reports ? { reports: review.reports } : {}) }] : []
   })
+  const reports = [...new Set(confirmed?.flatMap(one => one.reports ?? []))]
   // One look at all of them, then one question: a number that grows under the pointer is not one to press.
   const looked = kept.filter(({ path }) => byPath.has(path)).length
   const late = kept.filter(({ path }) => !byPath.has(path) && slow.has(path)), looking = looked + late.length < kept.length
@@ -276,6 +278,15 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     await look(row, AbortSignal.timeout(30_000))
     setEnding(was => new Set([...was].filter(one => one !== row.path)))
   }
+  /** Rows whose Clear was refused: what that said is settled once the row goes, by any way. */
+  const refused = useRef(new Set<string>())
+  useEffect(() => {
+    for (const path of refused.current) {
+      if (kept.some(row => row.path === path)) continue
+      refused.current.delete(path)
+      store.withdrawNotice?.(worktreeNotice(path))
+    }
+  }, [kept, store])
   /** One whose folder is gone: there is nothing to ask about, so a press takes it off the list. */
   const clear = async (row: Kept[number], { stamp, commit }: Review): Promise<void> => {
     if (!stamp) return
@@ -283,10 +294,12 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     try {
       await store.transport.request('session/discardIgnoredWorktree', { ...pointerOf(row.summary), stamp })
       onDiscarded(new Set([row.path]))
+      store.withdrawNotice?.(worktreeNotice(row.path))
       const branch = row.summary.worktree?.branch
       store.resultNotice('info', `Cleared the worktree of “${row.label}”. ${commit ? staysOn(commit) : `Its branch ${branch ? `${branch} ` : ''}is kept.`}`)
     } catch (error) {
-      store.resultNotice('warning', sanitizeText(error instanceof Error ? error.message : String(error)))
+      refused.current.add(row.path)
+      store.resultNotice('warning', sanitizeText(error instanceof Error ? error.message : String(error)), undefined, undefined, worktreeNotice(row.path))
       await look(row, AbortSignal.timeout(30_000))
     }
     setEnding(was => new Set([...was].filter(one => one !== row.path)))
@@ -355,7 +368,7 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
       {active && confirmed && <ConfirmDialog title={`Discard ${countOf(confirmed.length)}?`}
         tone="destructive" confirmLabel={`Discard ${confirmed.length}`}
         onCancel={() => setConfirmed(null)} onConfirm={() => { pressed.current = true; setConfirmed(null); void discardKept(store, confirmed) }}>
-        <p>{confirmed.length === 1 ? 'It holds' : 'They hold'} only packages and build output{sizeOf(confirmed)}. {confirmed.length > 1 ? stayOn(confirmed.map(({ commit }) => commit)) : confirmed[0]!.commit ? staysOn(confirmed[0]!.commit) : 'Its branch is kept.'}{lateSaid && ` ${lateSaid}, so ${late.length === 1 ? 'it is' : 'they are'} left out.`}</p>
+        <p>{confirmed.length === 1 ? 'It holds' : 'They hold'} only {reports.length ? `packages, build output and test reports (${reports.join(', ')})` : 'packages and build output'}{sizeOf(confirmed)}. {reports.length > 0 && 'The test reports go to the Trash. '}{confirmed.length > 1 ? stayOn(confirmed.map(({ commit }) => commit)) : confirmed[0]!.commit ? staysOn(confirmed[0]!.commit) : 'Its branch is kept.'}{lateSaid && ` ${lateSaid}, so ${late.length === 1 ? 'it is' : 'they are'} left out.`}</p>
       </ConfirmDialog>}
     </Section>
   )

@@ -15,6 +15,7 @@ import { reviewPageStore, type ReviewScene } from './review-page-fixture'
 import { comparisonVerdictStore } from './comparison-verdict-fixture'
 import { signInSeed } from './signin-fixture'
 import { App } from '../app/App'
+import { APPROVAL_CASES } from './approval-cases'
 import { FRAME_WALL_DESTINATIONS, type FrameWallDestination } from './frame-wall-kinds'
 import { accountWithAssistants, assistantAccountAskFixture, assistantAskFixture, assistantProjectFixture, assistantsFixture } from './assistants-fixture'
 import { frameDestinationStore, setFrameConnection } from './frame-destination-store'
@@ -25,7 +26,7 @@ import { sidebarGeometryFixture } from './sidebar-geometry-fixture'
 import { runTeamStore, equivalentRunFixture, type RunScene } from './run-view-fixture'
 import { sidebarStructureFixture } from './sidebar-structure-fixture'
 import { useEffect, useMemo, useState } from 'react'
-import { approvalId, contributionId, pluginInstanceId, GLOBAL_SCOPE, itemId, NO_CAPABILITIES, runtimeId, sessionKey, turnId, type AcpRegistryAgentInfo, type CapabilityContribution, type UiContribution, type UiBlock, type AgentItem, type BackgroundTask, type ConfigOption, type HostMethodName, type HostParams, type LedgerReport, type Turn, type RuntimeId, type RuntimeInfo, type WireNotification } from '@harnessdesk/protocol'
+import { approvalId, contributionId, pluginInstanceId, GLOBAL_SCOPE, itemId, NO_CAPABILITIES, runtimeId, sessionKey, turnId, type Approval, type AcpRegistryAgentInfo, type CapabilityContribution, type UiContribution, type UiBlock, type AgentItem, type BackgroundTask, type ConfigOption, type HostMethodName, type HostParams, type LedgerReport, type Turn, type RuntimeId, type RuntimeInfo, type SessionSummary, type WireNotification } from '@harnessdesk/protocol'
 import { installPanelComponent } from '../slots/PanelBlocks'
 
 installPanelComponent()
@@ -45,7 +46,7 @@ import { StoreProvider, useStore } from '../state/context'
 import type { PaneView } from '../state/layout'
 import type { AppSnapshot, AppStore } from '../state/store'
 import { useTheme } from '../state/theme'
-import { emptyWorkbench } from '../state/workbench'
+import { emptyWorkbench, toggleWorkRail, workRailOpen } from '../state/workbench'
 import { PREVIEW_SESSION_KEY, previewStore, runtime as previewRuntime } from './harness'
 import { teamRecordStore } from './frames-team-record'
 import { teamStartStore } from './frames-team-start'
@@ -281,7 +282,7 @@ export const FrameWall = () => {
     const complete = previewStore()
     const ids = framePageIds(complete.getSnapshot())
     const value = query.get('frame-review-scene')
-    const scene: ReviewScene = value==='empty'||value==='not-repository'||value==='large'||value==='folded'||value==='long' ? value : 'tree'
+    const scene: ReviewScene = value==='empty'||value==='not-repository'||value==='large'||value==='folded'||value==='long'||value==='answered' ? value : 'tree'
     const routeQuery = new URLSearchParams(query)
     if (destination === 'agent') { routeQuery.set('frame-wall','agents'); routeQuery.set('frame-detail','agent') }
     if (destination.startsWith('settings') && destination !== 'settings') { routeQuery.set('frame-wall','settings'); routeQuery.set('frame-section',sectionFor(destination)) }
@@ -709,9 +710,13 @@ export const FrameWall = () => {
     if (query.get('frame-short-title') === '1') {
       const session = snapshot.sessions.get(PREVIEW_SESSION_KEY)
       if (!session) throw new Error('the short-title conversation fixture is missing its session')
-      Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
-        ...session, title: 'Extract the address form', status: { type: 'idle' }, turns: [],
-      }) })
+      // The bar calls a chat what the list calls it, so both are given the short name.
+      const title = 'Extract the address form'
+      const short = (rows: readonly SessionSummary[]) => rows.map(row => row.id === session.id ? { ...row, title } : row)
+      Object.assign(snapshot, {
+        sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, { ...session, title, status: { type: 'idle' }, turns: [] }),
+        history: short(snapshot.history), historyIdentity: short(snapshot.historyIdentity),
+      })
     }
     if (query.get('frame-sidebar-notice') === '1') Object.assign(snapshot, { goalMigrationPending: true })
     if (query.get('frame-conversation-actions') === '1') {
@@ -770,6 +775,8 @@ export const FrameWall = () => {
       }))
       const members = goal.members.map((seat, index) => ({ ...seat,
         seat: { ...seat.seat, model: `Model ${index + 1}` },
+        // What each attempt ran on, which is what a lane's badge says.
+        ran: { on: [{ model: `Model ${index + 1}`, effort: null }], workedMs: 60_000 },
         checkout: { cwd: worktrees[index]!.path, branch: worktrees[index]!.branch, project, head: null },
       }))
       const board = { ...goal.board, name: 'Add a diagnostic command that checks the working directory and describes each missing configuration value' }
@@ -1003,6 +1010,85 @@ export const FrameWall = () => {
         turnId: turnId('waiting-turn'), itemId: command.id, requestedAt: Date.now(), type: 'command', command: command.command,
         cwd: command.cwd, actions: [], options: [{ id: 'allow', label: 'Allow', intent: 'approve' }, { id: 'deny', label: 'Deny', intent: 'deny' }],
       } }] })
+    }
+    const dockCase = query.get('frame-approval-dock')
+    if (destination === 'conversation' && session && dockCase) {
+      const path = 'src/cart.ts'
+      const withBars = query.has('frame-approval-bars')
+      const job = { id: itemId('dock-job'), type: 'command' as const, command: 'pnpm test', cwd: '/work/storefront',
+        status: 'inProgress' as const, origin: 'agent' as const, actions: [] }
+      const turn = { id: turnId('dock-edit-turn'), status: 'inProgress' as const, items: [
+        ...Array.from({ length: 50 }, (_, index) => ({
+          id: itemId(`cart-note-${index}`), type: 'assistantMessage' as const, text: `Cart review note ${index + 1}`,
+        })),
+        ...(withBars ? [job] : []),
+      ] }
+      const key = PREVIEW_SESSION_KEY
+      const base = { id: approvalId('dock-edit'), sessionId: session.id, requestedAt: 1 }
+      const once = [{ id: 'no', label: 'Deny', intent: 'deny' as const }, { id: 'yes', label: 'Allow', intent: 'approve' as const }]
+      const command = Array.from({ length: dockCase === 'command-long' ? 40 : 1 }, (_, index) => `printf 'cart case ${index + 1}\\n'`).join('\n')
+      const lines = dockCase === 'edit' ? 400 : 3
+      const paths = dockCase === 'edit-many' ? [path, ...Array.from({ length: 5 }, (_, index) => `src/cart-${index + 2}.ts`)] : [path]
+      const kind = dockCase.startsWith('kind-') ? APPROVAL_CASES[dockCase.slice('kind-'.length) as keyof typeof APPROVAL_CASES] : undefined
+      const approval: Approval = kind ? { ...kind.approval, id: base.id, sessionId: base.sessionId } : dockCase.startsWith('command') ? { ...base, type: 'command', options: once, actions: [],
+        cwd: '/work/storefront', command, reason: 'Check the checkout before submitting changes. '.repeat(dockCase === 'command-long' ? 15 : 7),
+      } : dockCase.startsWith('question') ? { ...base, type: 'userInput', tool: 'question', questions: [{
+        id: 'quantity', question: 'How many items should the cart keep?', multiSelect: false, text: dockCase === 'question-long' ? true : undefined,
+        options: Array.from({ length: dockCase === 'question-long' ? 6 : 2 }, (_, index) => ({ id: String(index + 1), label: `Keep ${index + 1}` })),
+      }] } : dockCase === 'access' ? { ...base, type: 'permission', summary: 'Allow access to status.example.com?',
+        networkAccess: { host: 'status.example.com' }, network: ['status.example.com'], options: once,
+      } : { ...base, type: 'fileChange', changes: paths.map(path => ({
+        path, diff: [`@@ -1,0 +1,${lines} @@`, ...Array.from({ length: lines }, (_, index) => `+return ${index + 1}`)].join('\n'),
+        kind: { type: 'update' },
+      })), options: [once[0]!, { id: 'session', label: 'Yes, allow all edits during this session', intent: 'approveAlways' }, once[1]!],
+      }
+      const initial = ['Check the empty cart', 'Add a quantity test', 'Run checkout tests'].map((text, index) => ({
+        id: `queued-${index}`, input: [{ type: 'text' as const, text }], state: 'queued' as const, queuedAt: index + 1,
+      }))
+      Object.assign(snapshot, {
+        workbench: workRailOpen(snapshot.workbench) ? toggleWorkRail(snapshot.workbench) : snapshot.workbench,
+        sessions: new Map(snapshot.sessions).set(key, { ...session, goal: withBars ? { objective: 'Check the cart before publishing the storefront update', status: 'active', tokensUsed: 5_000, tokenBudget: 20_000, timeUsedSeconds: 600 } : null,
+          status: { type: 'active' as const }, turns: [...session.turns, turn] }),
+        queues: new Map(snapshot.queues).set(key, { status: 'waiting', messages: dockCase === 'edit' && !query.has('frame-no-queue') || withBars ? initial : [] }),
+        approvals: query.has('frame-approval-arrival') ? [] : [{ key, approval }],
+      })
+      const emit = (event: import('@harnessdesk/protocol').AgentEvent) => {
+        const transport = next.transport as unknown as { handlers: { onEvent(runtime: RuntimeId, event: import('@harnessdesk/protocol').AgentEvent): void } }
+        transport.handlers.onEvent(session.runtime, event)
+      }
+      const request = next.transport.request
+      let sequence = initial.length
+      next.transport.request = (async (method, params, options) => {
+        if (method === 'turn/queue' || method === 'turn/queue/update' || method === 'turn/queue/move' || method === 'turn/queue/cancel') {
+          const messages = [...(next.getSnapshot().queues.get(key)?.messages ?? [])]
+          let queuedId: string | null = null
+          if (method === 'turn/queue') {
+            const { input } = params as HostParams<'turn/queue'>
+            queuedId = `queued-${sequence++}`
+            messages.push({ id: queuedId, input, state: 'queued', queuedAt: Date.now() })
+          } else {
+            const { id } = params as HostParams<'turn/queue/update' | 'turn/queue/move' | 'turn/queue/cancel'>
+            const at = messages.findIndex(row => row.id === id)
+            const row = messages[at]
+            if (row && method === 'turn/queue/update') messages[at] = { ...row, input: (params as HostParams<'turn/queue/update'>).input }
+            else if (row) {
+              messages.splice(at, 1)
+              if (method === 'turn/queue/move') messages.splice((params as HostParams<'turn/queue/move'>).to, 0, row)
+            }
+          }
+          emit({ type: 'session/queue', sessionId: session.id, queue: { messages, status: 'waiting' } })
+          return method === 'turn/queue' ? { queuedId, sent: false } : null
+        }
+        if (method === 'turn/interrupt') {
+          emit({ type: 'turn/completed', sessionId: session.id, turn: { ...turn, status: 'interrupted' } })
+          emit({ type: 'session/status', sessionId: session.id, status: { type: 'idle' } })
+          return null
+        }
+        return request(method, params, options)
+      }) as typeof request
+      if (query.has('frame-approval-arrival')) {
+        window.addEventListener('preview:request-edit', () => emit({ type: 'approval/requested', approval }), { once: true })
+      }
     }
     if (destination === 'conversation' && session && query.get('frame-fix5-live-title') === '1') {
       const task = 'List the storefront files and tell me where the product cards are implemented.'

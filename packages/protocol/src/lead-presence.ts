@@ -150,7 +150,7 @@ export interface LeadAskState {
   readonly id: string
   readonly status: LeadAskStatus
   readonly expiresAt?: number
-  /** Present once answered: the option's label, the device's label and when. */
+  /** The chosen label or a short excerpt of the person's own answer, with its device and time. */
   readonly answer?: { readonly option: string; readonly by: string; readonly at: number }
   /**
    * The newer question that took this one's place before anyone answered it. Its status is then `expired`, so a surface

@@ -166,7 +166,8 @@ async function rig(t: TestContext, granted = true, runtime: FakeRuntime = new Fa
 
 async function answerServer(host: Host, owner: { runtime: RuntimeId; sessionId: SessionId }, optionId: 'allow' | 'standing' | 'refuse') {
   const approvals = () => host.registry.get(owner.runtime, owner.sessionId)?.approvals
-  await until(() => !!approvals()?.size, 1500, 'server permission')
+  // Some twenty reads by git come first, each slow on a busy computer or where a stand-in answers for git.
+  await until(() => !!approvals()?.size, 15_000, 'server permission')
   assert.equal(approvals()!.size, 1)
   const approval = [...approvals()!.values()][0]!
   assert.equal(approval.type, 'permission')

@@ -39,7 +39,7 @@ const RunFrameBody = ({ facts, ...props }: Props) => {
     <RunInspector {...props.inspector} onSelect={props.onSelect} doing={props.doing} selectedRow={props.selectedRow} inspectionOnly={Boolean(facts)} />
   </ToolBody>)
   return <div ref={measured.ref} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-    <TopBarOutlet owner={owner} rightColumnWidth={details && standing ? FRAME.rightPanel.width : undefined} fallback={{ place: 'Recorded Run', tools: <WorkTools />, more: () => null }} />
+    <TopBarOutlet owner={owner} fallback={{ place: 'Recorded Run', tools: <WorkTools />, more: () => null }} />
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <FixedPanelBody data-slot="workbench-main"><Toolbar><WorkViewControlsOutlet owner={owner} />
         <Button variant="ghost" size="sm" aria-label="Run details" onClick={() => store.chooseWorkTool('details', 'run-details')}>Run details</Button>

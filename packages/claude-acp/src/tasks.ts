@@ -28,14 +28,27 @@
  * `background_tasks_changed`, no `task_started`, and a `task_notification`
  * with no `tool_use_id` — only `task_id`, `status`, `output_file`, `summary`.
  * The one announcement of a *start* is the backgrounded call's own tool
- * result, `Command running in background with ID: bdff13a. Output is being
- * written to: <file>`, so that line is read for the task id, which is the
- * join key, and for the file, which is known from the first second. A
- * `TaskOutput` result (`<task_id>…<status>failed</status>`) says how a task
- * ended some seconds before the notification does, and is read for that.
- * Both wires are handled; whichever messages come, the row is named by the
- * block's description, kinded by its tool, and ended by the first thing that
- * says it ended.
+ * result. A `TaskOutput` result says how a task ended some seconds before the
+ * notification does, and is read for that. Both wires are handled; whichever
+ * messages come, the row is named by the block's description, kinded by its
+ * tool, and ended by the first thing that says it ended.
+ *
+ * **Printed words are only words.** A tool result is mostly whatever a
+ * command, a file or a page printed, and it may quote any sentence or tag of
+ * Claude Code's — this file's tests do. So a result starts a task only when it
+ * answers a shell call, and then on Claude Code's structured
+ * `tool_use_result.backgroundTaskId`, which is beside the words and not in
+ * them. That covers a command sent off with `run_in_background` and one moved
+ * to the background while it ran (timed out, or set aside for a message).
+ * A sub-agent's call carries no structured result: there the words count only
+ * for a call that *asked* for the background, whose whole answer is Claude
+ * Code's own, and only when they open it — `Command running in background
+ * with ID: bdff13a. Output is being written to: <file>. …`. A status is read
+ * only from the answer to a `TaskOutput` call, and never from what the task
+ * it read had printed.
+ *
+ * A `task_started` may also announce a command still in the *foreground*
+ * (`is_backgrounded: false`). That is no task here until it is moved.
  *
  * The bridge's own SDK typings know only `task_notification`; the other
  * subtypes are newer than the published types and are read structurally.
@@ -88,6 +101,28 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 const asString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.length > 0 ? value : undefined
 
+/** Claude Code's shell tools: the only calls whose answer can start a task. */
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell'])
+/** The tools that read how a task went: `TaskOutput`, and its older names. */
+const READING_TOOLS = new Set(['TaskOutput', 'BashOutput', 'AgentOutputTool'])
+
+/** A `tool_use` block: what the result and the task messages do not repeat. */
+interface Call {
+  readonly tool: string
+  /** It asked for the background itself. */
+  readonly asked: boolean
+  readonly command?: string
+  readonly description?: string
+  readonly kind: BridgeTask['kind']
+  readonly at: number
+}
+
+/** What a call's block says about the task it started. */
+const namedBy = (call: Call): Partial<Entry> => ({
+  ...(call.description || call.command ? { label: (call.description ?? call.command)! } : {}),
+  ...(call.command ? { command: call.command } : {}),
+})
+
 /**
  * A tool result's words: a string, or the text blocks of an array.
  *
@@ -108,25 +143,38 @@ const resultText = (content: unknown): string => {
 }
 
 /**
- * What a backgrounded call answers, on 2.1.258: the id, and where it writes.
+ * The first words of what a backgrounded call answers. Only ever read at the
+ * start of an answer (see *Printed words are only words* above).
  *
- * Read loosely, because the words are Claude Code's to change. The id is
- * whatever stands between the colon and the next space, less a sentence's
- * trailing period — hex today, but a colon or a dot inside it would still be
- * taken whole. The path runs to the end of its line, less trailing
- * punctuation, because a path with a space in it is a path, not two.
+ * The id is whatever stands between the colon and the next space, less a
+ * sentence's trailing period — hex today, but a colon or a dot inside it would
+ * still be taken whole.
  */
-const STARTED = /Command running in background with ID:\s*(\S+)/i
-const OUTPUT_FILE = /Output is being written to:[ \t]*(.+?)[ \t]*$/im
+const STARTED = /^\s*Command running in background with ID:\s*(\S+)/i
 const TRAILING_PUNCTUATION = /[.,;:]+$/
 const startedIdOf = (text: string): string | undefined => {
   const id = STARTED.exec(text)?.[1]?.replace(TRAILING_PUNCTUATION, '')
   return id && id.length > 0 ? id : undefined
 }
-const outputFileOf = (text: string): string | undefined => {
-  const file = OUTPUT_FILE.exec(text)?.[1]?.replace(TRAILING_PUNCTUATION, '')
-  return file && file.length > 0 ? file : undefined
+
+/**
+ * Where the task writes, out of the sentence that names *this* task — `with ID:
+ * x.` or `(ID: x)`. A moved command's answer opens with what it had printed, so
+ * only a sentence carrying the id Claude Code gave counts, and the last one:
+ * the bridge reads this file and shows it.
+ *
+ * A path with a space in it is a path, not two, and more sentences follow it
+ * on the same line, so it ends at `.output`, or failing that at the sentence's.
+ */
+const outputFileOf = (text: string, id: string): string | undefined => {
+  const named = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const sentence = new RegExp(
+    `(?:with ID:|\\(ID:)\\s*${named}[).][^\\n]*?Output is being written to:[ \\t]*(.+?\\.output(?=[\\s.,;:]|$)|.+?(?=\\.\\s|[.,;:]*[ \\t]*$))`,
+    'gim',
+  )
+  return [...text.matchAll(sentence)].at(-1)?.[1]
 }
+
 /** What a `TaskOutput` read carries about a task, as tags. */
 const TAG_TASK_ID = /<task_id>\s*([A-Za-z0-9_-]+)\s*<\/task_id>/
 const TAG_STATUS = /<status>\s*([a-z]+)\s*<\/status>/
@@ -169,17 +217,16 @@ const stateOf = (status: string | undefined): BridgeTask['state'] | null => {
 export class TaskRegistry {
   readonly #entries = new Map<string, Entry>()
   /**
-   * Commands seen in `tool_use` blocks, waiting for a task to claim them —
-   * with the description the agent gave, the tool it went through, and the
-   * moment it was seen. All three are needed by a notification that arrives
-   * first: a shell that fails in its first millisecond is announced as over
-   * before anything has said it started, and the block is then the only
-   * thing that knows its name, its kind, and when it began.
+   * The `tool_use` blocks a task can come from or be read by, waiting for
+   * their answers — with the command, the description the agent gave, the tool
+   * it went through, and the moment it was seen. A notification that arrives
+   * first needs them too: a shell that fails in its first millisecond is
+   * announced as over before anything has said it started, and the block is
+   * then the only thing that knows its name, its kind, and when it began.
    */
-  readonly #commands = new Map<
-    string,
-    { command: string; description?: string; kind: BridgeTask['kind']; at: number }
-  >()
+  readonly #calls = new Map<string, Call>()
+  /** Announced while still in the foreground: held, unlisted, until one is moved. */
+  readonly #foreground = new Map<string, Partial<Entry>>()
   /** Tasks whose label came from a closing summary, not from a name. */
   readonly #namedBySummary = new Set<string>()
   #now: () => number
@@ -321,17 +368,21 @@ export class TaskRegistry {
       const id = asString(block['id'])
       const input = asRecord(block['input'])
       if (!id || !input) continue
-      if (input['run_in_background'] !== true) continue
+      const tool = asString(block['name']) ?? ''
+      const asked = input['run_in_background'] === true
       const command = asString(input['command']) ?? asString(input['prompt'])
-      if (!command) continue
+      if (!SHELL_TOOLS.has(tool) && !READING_TOOLS.has(tool) && !(asked && command)) continue
       const description = asString(input['description'])
-      const joined = {
-        command,
+      const joined: Call = {
+        tool,
+        asked,
+        ...(command ? { command } : {}),
         ...(description ? { description } : {}),
-        kind: kindOf(asString(block['name'])),
+        kind: kindOf(tool),
         at: this.#now(),
       }
-      this.#commands.set(id, joined)
+      this.#calls.set(id, joined)
+      if (!command) continue
       // A tool use the registry already knows about — the join can arrive
       // either way round, since `task_started` and the assistant message are
       // two messages that race on a stream.
@@ -350,49 +401,72 @@ export class TaskRegistry {
   /**
    * The tool results, which on the newer wire are where a task is announced.
    *
-   * A backgrounded call answers at once with the task's id and the file it
-   * writes to — the only start message 2.1.258 sends — and a later
-   * `TaskOutput` read carries the task's own status, which lands seconds
-   * before the notification. Both are read; on the older wire, which also
-   * sends `task_started`, they merely agree with it.
+   * What each one may say depends on the call it answers: a shell call's can
+   * start a task, a `TaskOutput` call's can end one, and no other says
+   * anything, whatever its words. On the older wire, which also sends
+   * `task_started`, they merely agree with it.
    */
   #observeToolResults(record: Record<string, unknown>): boolean {
     const message = asRecord(record['message'])
     const content = message?.['content']
     if (!Array.isArray(content)) return false
+    const results = content.map(asRecord).filter((block) => block?.['type'] === 'tool_result')
+    // One structured result stands beside one block; beside several it could be any of theirs.
+    const structured = results.length === 1
+      ? asRecord(record['tool_use_result']) ?? asRecord(record['toolUseResult'])
+      : null
     let changed = false
-    for (const raw of content) {
-      const block = asRecord(raw)
-      if (!block || block['type'] !== 'tool_result') continue
-      const toolUseId = asString(block['tool_use_id'])
-      const text = resultText(block['content'])
-      if (!toolUseId || !text) continue
-
-      const started = startedIdOf(text)
-      if (started) {
-        const joined = this.#commands.get(toolUseId)
-        const outputFile = outputFileOf(text)
-        changed =
-          this.#upsert(started, {
-            ...(joined?.description ? { label: joined.description } : joined ? { label: joined.command } : {}),
-            kind: joined?.kind ?? 'command',
-            state: 'running',
-            toolUseId,
-            ...(joined ? { startedAt: joined.at, command: joined.command } : {}),
-            ...(outputFile ? { outputFile } : {}),
-          }) || changed
+    for (const block of results) {
+      const toolUseId = asString(block!['tool_use_id'])
+      const call = toolUseId ? this.#calls.get(toolUseId) : undefined
+      if (!toolUseId || !call) continue
+      const text = resultText(block!['content'])
+      if (READING_TOOLS.has(call.tool)) {
+        this.#calls.delete(toolUseId)
+        changed = this.#observeRead(text, structured) || changed
         continue
       }
+      if (!SHELL_TOOLS.has(call.tool)) continue
 
-      const taskId = TAG_TASK_ID.exec(text)?.[1]
-      if (!taskId) continue
-      const status = stateOf(TAG_STATUS.exec(text)?.[1])
-      const taskType = TAG_TASK_TYPE.exec(text)?.[1]
-      if (status && status !== 'running') {
-        changed = this.#upsert(taskId, { state: status, endedAt: this.#now() }) || changed
+      const started = block!['is_error'] === true ? undefined
+        : structured ? asString(structured['backgroundTaskId'])
+          : call.asked ? startedIdOf(text) : undefined
+      if (!started) {
+        this.#calls.delete(toolUseId)
+        continue
       }
-      if (taskType) changed = this.#upsert(taskId, { kind: kindOf(taskType) }) || changed
+      this.#foreground.delete(started)
+      const outputFile = asString(structured?.['backgroundOutputPath']) ?? outputFileOf(text, started)
+      changed =
+        this.#upsert(started, {
+          ...namedBy(call),
+          kind: call.kind,
+          state: 'running',
+          toolUseId,
+          startedAt: call.at,
+          ...(outputFile ? { outputFile } : {}),
+        }) || changed
     }
+    return changed
+  }
+
+  /**
+   * How a `TaskOutput` read says a task went — about a task already listed: a
+   * read starts none. Without the structured result, the tags are read ahead
+   * of `<output>`, which holds what the task itself printed.
+   */
+  #observeRead(text: string, structured: Record<string, unknown> | null): boolean {
+    const task = asRecord(structured?.['task'])
+    const head = structured ? '' : text.split('<output>')[0]!
+    const id = asString(task?.['task_id']) ?? TAG_TASK_ID.exec(head)?.[1]
+    if (!id || !this.#entries.has(id)) return false
+    const status = stateOf(asString(task?.['status']) ?? TAG_STATUS.exec(head)?.[1])
+    const taskType = asString(task?.['task_type']) ?? TAG_TASK_TYPE.exec(head)?.[1]
+    let changed = false
+    if (status && status !== 'running') {
+      changed = this.#upsert(id, { state: status, endedAt: this.#now() })
+    }
+    if (taskType) changed = this.#upsert(id, { kind: kindOf(taskType) }) || changed
     return changed
   }
 
@@ -437,7 +511,10 @@ export class TaskRegistry {
       const id = task ? asString(task['task_id']) : undefined
       if (!task || !id) continue
       running.add(id)
+      const held = this.#foreground.get(id)
+      this.#foreground.delete(id)
       changed = this.#upsert(id, {
+        ...held,
         ...(asString(task['description']) ? { label: asString(task['description'])! } : {}),
         kind: kindOf(asString(task['task_type'])),
         state: 'running',
@@ -456,34 +533,48 @@ export class TaskRegistry {
     const id = asString(record['task_id'])
     if (!id) return false
     const toolUseId = asString(record['tool_use_id'])
-    const joined = toolUseId ? this.#commands.get(toolUseId) : undefined
-    return this.#upsert(id, {
+    const joined = toolUseId ? this.#calls.get(toolUseId) : undefined
+    const task: Partial<Entry> = {
       ...(asString(record['description']) ? { label: asString(record['description'])! } : {}),
       kind: kindOf(asString(record['task_type'])),
       state: 'running',
       ...(toolUseId ? { toolUseId } : {}),
-      ...(joined ? { command: joined.command } : {}),
-    })
+      ...(joined?.command ? { command: joined.command } : {}),
+    }
+    if (record['is_backgrounded'] === false && !this.#entries.has(id)) {
+      this.#foreground.set(id, { ...task, startedAt: joined?.at ?? this.#now() })
+      return false
+    }
+    this.#foreground.delete(id)
+    return this.#upsert(id, task)
   }
 
   #observeUpdated(record: Record<string, unknown>): boolean {
     const id = asString(record['task_id'])
     const patch = asRecord(record['patch'])
     if (!id || !patch) return false
+    const held = this.#foreground.get(id)
+    let changed = false
+    if (held) {
+      if (patch['is_backgrounded'] !== true) return false
+      this.#foreground.delete(id)
+      changed = this.#upsert(id, held)
+    }
     const state = stateOf(asString(patch['status']))
     const endTime = typeof patch['end_time'] === 'number' ? patch['end_time'] : undefined
-    if (!state && endTime === undefined) return false
+    if (!state && endTime === undefined) return changed
     return this.#upsert(id, {
       ...(state ? { state } : {}),
       ...(endTime !== undefined ? { endedAt: endTime } : {}),
-    })
+    }) || changed
   }
 
   #observeNotification(record: Record<string, unknown>): boolean {
     const id = asString(record['task_id'])
-    if (!id) return false
+    // A command that ran to its end in the foreground was never a task.
+    if (!id || this.#foreground.has(id)) return false
     const toolUseId = asString(record['tool_use_id'])
-    const joined = toolUseId ? this.#commands.get(toolUseId) : undefined
+    const joined = toolUseId ? this.#calls.get(toolUseId) : undefined
     const summary = asString(record['summary'])
     const unnamed = !this.#entries.has(id)
     // A task nothing has named yet takes the block's description if the
@@ -498,7 +589,7 @@ export class TaskRegistry {
       // `label` above only lands on a task nothing has named yet — see `#upsert`.
       ...(asString(record['output_file']) ? { outputFile: asString(record['output_file'])! } : {}),
       ...(toolUseId ? { toolUseId } : {}),
-      ...(joined ? { command: joined.command, kind: joined.kind, startedAt: joined.at } : {}),
+      ...(joined ? { ...(joined.command ? { command: joined.command } : {}), kind: joined.kind, startedAt: joined.at } : {}),
     })
     // Remember when the summary is standing in for a name, so the block —
     // which may still be on its way — can replace it.

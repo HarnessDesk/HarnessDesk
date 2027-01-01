@@ -43,7 +43,7 @@ afterEach(() => {
 })
 
 const mount = ({ steer = true, imageInput = true, cwd, status, approval = question, placement = 'docked' }: {
-  steer?: boolean; imageInput?: boolean; cwd?: string; status?: Session['status']; approval?: typeof question; placement?: 'docked' | 'overlay'
+  steer?: boolean; imageInput?: boolean; cwd?: string; status?: Session['status']; approval?: typeof question; placement?: 'docked' | 'conversation'
 } = {}) => {
   const store = new AppStore('ws://localhost:0/')
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
@@ -79,7 +79,7 @@ const mount = ({ steer = true, imageInput = true, cwd, status, approval = questi
 
 const buttons = () => [...container.querySelectorAll('button')]
 const button = (label: string) => buttons().find(node => node.textContent?.includes(label))!
-const card = () => container.querySelector('[data-slot="approval-card"], [role="dialog"]')!
+const card = () => container.querySelector('[data-slot="approval-card"]')!
 const imageFile = (name = 'layout.png') => new File(['picture'], name, { type: 'image/png' })
 const textField = () => container.querySelector<HTMLInputElement>('[data-slot="approval-typed-answer"]')!
 const type = (field: HTMLInputElement, text: string) => act(() => {
@@ -111,7 +111,7 @@ const readImage = async (attach: () => void) => {
 }
 
 it.each([true, false])('answers before the single follow-up (steer capability %s)', async steer => {
-  const { request, sent } = mount({ steer, placement: steer ? 'overlay' : 'docked' })
+  const { request, sent } = mount({ steer, placement: steer ? 'conversation' : 'docked' })
   let accept!: (value: null) => void
   request.mockImplementation(method => method === 'approval/respond' ? new Promise(resolve => { accept = resolve }) : Promise.resolve(null))
   await readImage(() => { expect(transfer('paste', [imageFile()], textField()).defaultPrevented).toBe(true) })

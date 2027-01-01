@@ -10,7 +10,7 @@ import type { SeatOpening } from '../src/evidence/records.js'
 import { canonical } from '../src/evidence/revision.js'
 import { CommandsSeen, incarnationOf, SEEN_FILE } from '../src/evidence/seen.js'
 import { EvidenceMergeError, EvidenceStore } from '../src/evidence/store.js'
-import { evidenceDesk, makeRepo, writeAgent } from './fixtures/evidence-desk.js'
+import { evidenceDesk, makeRepo, writeAgent, until } from './fixtures/evidence-desk.js'
 import { tempDir } from './scratch.js'
 
 /*
@@ -74,7 +74,12 @@ test('a backup carries every Seat and every fact, and a restore on another desk 
   const a = await evidenceDesk(t, {}, { stateDir: tempDir('hd-backup-evidence-a-'), repo })
   await writeAgent(a.stateDir)
   const session = (await a.host.call('agent/seat', { id: 'scout', cwd: repo.dir })) as Session
-  const seat = (await a.host.call('evidence/seat', { runtime: 'fake', sessionId: String(session.id) })) as SeatRecord
+  // The turn its seating started ends, so that what it ran on and how long travel with it.
+  a.runtime.sessions.get(session.id)!.finish()
+  const seat = await until(async () => {
+    const record = (await a.host.call('evidence/seat', { runtime: 'fake', sessionId: String(session.id) })) as SeatRecord
+    return record.ran?.on.length && record.ran.runningSince === undefined ? record : null
+  }, 'the seating turn to be kept')
   await new EvidenceStore(join(a.stateDir, 'evidence')).append(project, 'evidence', [
     { type: 'evidence', record: fact('fact-1', await repo.git('rev-parse', 'HEAD'), repo.dir) },
   ])
@@ -82,12 +87,12 @@ test('a backup carries every Seat and every fact, and a restore on another desk 
   const backup = (await a.host.call('backup/export', {})) as BackupFile
   assert.deepEqual(
     backup.evidence?.map((one) => [one.project, one.seats.length, one.facts.length, one.unreadable]),
-    [[project, 1, 1, 0]],
+    [[project, 2, 1, 0]],
   )
 
   const b = await evidenceDesk(t, {}, { stateDir: tempDir('hd-backup-evidence-b-'), repo })
   const report = (await b.host.call('backup/import', { backup })) as BackupReport
-  assert.deepEqual(report.evidence, { restored: 2, duplicate: 0, refused: 0, failed: 0 })
+  assert.deepEqual(report.evidence, { restored: 3, duplicate: 0, refused: 0, failed: 0 })
   const restored = (await b.host.call('evidence/seat', { runtime: 'fake', sessionId: String(session.id) })) as SeatRecord
   assert.ok(restored.restored && Number.isFinite(restored.restored.at), 'marked as brought by a backup')
   assert.deepEqual({ ...restored, restored: null }, { ...seat, restored: null }, 'and otherwise the record, whole')
@@ -96,7 +101,7 @@ test('a backup carries every Seat and every fact, and a restore on another desk 
   assert.ok(facts[0]?.type === 'evidence' && facts[0].record.restored, 'a fact from a backup was not observed here')
 
   const again = (await b.host.call('backup/import', { backup })) as BackupReport
-  assert.deepEqual(again.evidence, { restored: 0, duplicate: 2, refused: 0, failed: 0 }, 'twice is the same as once')
+  assert.deepEqual(again.evidence, { restored: 0, duplicate: 3, refused: 0, failed: 0 }, 'twice is the same as once')
 })
 
 test('a Seat a backup brought never says which Agent a conversation on this desk is', async (t) => {

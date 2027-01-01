@@ -25,11 +25,6 @@
   overflow-wrap: anywhere;
 }
 
-.turnDivider {
-  max-width: var(--hd-column);
-  margin: var(--hd-space-4) auto 6px; /* desk: canonical One UI System scale */
-}
-
 .turnTail {
   max-width: var(--hd-column);
   margin: 6px auto var(--hd-space-5); /* desk: canonical One UI System scale */

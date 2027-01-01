@@ -17,7 +17,7 @@ export const reviewStep = (event: KeyboardEvent, entry: Element | undefined | nu
 
 const sameFile = (a: WalkthroughUncovered, b: WalkthroughUncovered) => a.path === b.path && a.part === b.part
 const locationKey = (place: WalkthroughUncovered) => JSON.stringify([place.part, place.path, place.side, place.start, place.end])
-const partName = { committed: 'Committed', working: 'Working tree', staged: 'Staged' } as const
+const partName = { committed: 'Committed', working: 'Not committed', staged: 'Staged' } as const
 
 /** The comparison is named only when the change has several, and the side only when it is the old one. */
 const Location = ({ place, named }: { place: WalkthroughUncovered; named: boolean }) => (

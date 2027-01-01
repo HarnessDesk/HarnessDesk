@@ -15,13 +15,14 @@ import type { SettingsRoute, SettingsSection } from '../state/destinations'
 import { DestinationBar, useDestinationPage, useDestinationActive } from '../panels/destination-page'
 import { Page, PageExplanation, PageControls, PageOptions, RowAction } from '../design'
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   sendBackupImport,
   type ConfigOption,
   type RuntimeId,
   type Worktree,
+  type WorkspaceEntry,
 } from '@harnessdesk/protocol'
 
 import { withCount } from '../lib/with-count'
@@ -95,10 +96,13 @@ import {
   Text,
 } from '../design'
 import { Dialog, ConfirmDialog, EmptyState, MiddleTruncate } from '../design'
+import { FORGET_HINT, isProjectInUse, useForgetProject } from './ForgetProject'
 import type { PolicyRule, RouteInfo, StoredCredential } from '../state/store'
 import { HarnessDeskAccountSection } from './HarnessDeskAccount'
 import { GeneralSection, AppearanceSection, NotificationsSection, ShortcutsSection } from './SettingsYou'
 import { shortPath } from '../lib/paths'
+import { folderName } from '../lib/projects'
+import { WORKTREES_FOCUS } from '../lib/worktree-words'
 import { agentDefault, defaultsFolder, startKey } from '../lib/agent-default'
 import { useAskAgentStart } from '../lib/use-agent-start'
 import { NewSessionDefaults } from './SettingsAgents'
@@ -616,8 +620,6 @@ const PermissionsSection = ({ focus = null }: { readonly focus?: string | null }
 
   return (
     <>
-      <PageExplanation>Ceilings set the most a seat may do. Approvals ask you about an action; rules answer recurring permission requests.</PageExplanation>
-
       <CeilingsSection focus={focus} />
 
       <QuestionWaitSection />
@@ -911,8 +913,7 @@ const ModelsSection = () => {
 
   return (
     <>
-      <PageExplanation>{`Which of ${runtime.presentation.name}’s models the composer offers.`}</PageExplanation>
-
+      <PageExplanation>{`Which of ${runtime.presentation.name}’s models the message box offers.`}</PageExplanation>
       <SectionHead level="label"
         name={withCount('Models', total)}
         action={
@@ -1127,8 +1128,6 @@ const BrowserSection = () => {
 
   return (
     <>
-      <PageExplanation>Where the pages runtimes open appear, and what those pages may keep.</PageExplanation>
-
       <SectionHead level="label" name="Pages open" />
       <Rows role="radiogroup" aria-label="Pages open">
         {PLACEMENTS.map((option) => (
@@ -1263,22 +1262,25 @@ const BrowserSection = () => {
 }
 
 /**
- * Every folder HarnessDesk has opened, each a way into its project's page —
- * and Settings opened on a project (`focus`, from the sidebar's project menu)
- * goes straight there. Open and Forget are on the page: a row that opens
- * something cannot also hold buttons.
+ * The project folders HarnessDesk has opened, each a way into its project's
+ * page — and Settings opened on a project (`focus`, from the sidebar's project
+ * menu) goes straight there. A row's one action is Forget; the project in use
+ * has none. It asks first only where something goes with the folder.
  */
 export const WorkspacesSection = ({focus=null,project,onProject}: {readonly focus?:string|null;readonly project:string|null;readonly onProject:(root:string|null)=>void}) => {
+  const store = useStore()
   const snapshot = useSnapshot()
+  const destinationActive = useDestinationActive()
   const workspaces = projectWorkspaces(snapshot.workspaces, snapshot.chatsFolderRoots)
   const open=project,setOpen=onProject
+  const { forget, question } = useForgetProject(open)
   // Which of two rows for one project is real: the one whose folder is gone says so.
   const whereabouts = useFolderWhereabouts(open ? [] : workspaces.map(workspace => workspace.path))
   if (open) return <ProjectPage key={open} root={open} onBack={() => setOpen(null)} />
 
   return (
     <>
-      <PageExplanation>Every folder HarnessDesk has opened, and each project’s own page. Forgetting one touches nothing on disk.</PageExplanation>
+      <PageExplanation>Forgetting a folder touches nothing on disk.</PageExplanation>
 
       <Section title={withCount('Folders', workspaces.length)}>
       <Rows>
@@ -1287,21 +1289,26 @@ export const WorkspacesSection = ({focus=null,project,onProject}: {readonly focu
         )}
         {workspaces.map((workspace) => {
           const absent = absentFolder(whereabouts(workspace.path))
+          const current = isProjectInUse(snapshot.workspace, workspace)
           return <RowButton
             key={workspace.path}
             kind="record"
             mark={<FolderIcon size={16} />}
             title={workspace.name}
             titleChip={absent ? <Chip tone="warning" size="sm" title={absent.message}>{absentFolderChip(absent)}</Chip>
-              : workspace.path === snapshot.workspace?.path ? <Chip tone="neutral" size="sm">Current</Chip> : undefined}
+              : current ? <Chip tone="neutral" size="sm">Current</Chip> : undefined}
             /* A checkout is told apart by the end of its path, so the middle gives way, and the whole path is on hover. */
             desc={<MiddleTruncate fit="line" title={workspace.path}>{shortPath(workspace.path, snapshot.home)}</MiddleTruncate>} truncateDesc
             onClick={() => setOpen(workspace.path)}
+            chevron={false}
+            action={current ? undefined : <RowAction aria-label={`Forget ${workspace.name} at ${shortPath(workspace.path, snapshot.home)}`}
+              title={FORGET_HINT} onClick={() => forget(workspace)}>Forget</RowAction>}
           />
         })}
       </Rows>
       </Section>
-      <WorktreeRows />
+      {question}
+      <WorktreeRows project={focus?.startsWith(WORKTREES_FOCUS) ? focus.slice(WORKTREES_FOCUS.length) : null} />
       <Section title="Lanes">
         <LaneSettings root={snapshot.workspace?.path} />
       </Section>
@@ -1481,30 +1488,56 @@ const DiagnosticsButton = () => {
  * The current workspace's managed worktrees: the disposable checkouts
  * HarnessDesk made for "new session in a worktree", and the one place to
  * clean them up. Nothing renders when there are none.
+ *
+ * `project`: a notice sent the person here for the worktrees of that project,
+ * open or not. They are read for it, brought into view, and said to be empty
+ * rather than left out.
  */
-const WorktreeRows = () => {
+const WorktreeRows = ({ project }: { readonly project: string | null }) => {
   const destinationActive = useDestinationActive()
 
   const store = useStore()
   const snapshot = useSnapshot()
   const [removing, setRemoving] = useState<Worktree | null>(null)
-  const managed = snapshot.worktrees.filter((entry) => entry.managed)
+  /** The named project's. `trees` is null when they could not be listed. */
+  const [theirs, setTheirs] = useState<{ readonly project: string; readonly trees: readonly Worktree[] | null } | null>(null)
+  const [read, setRead] = useState(0)
+  const listed = project === null ? snapshot.worktrees : theirs?.project === project ? theirs.trees : undefined
+  const managed = (listed ?? []).filter((entry) => entry.managed)
   const names = worktreeRowNames(snapshot, managed)
   useEffect(() => { if (!destinationActive) { setRemoving(null) } }, [destinationActive])
 
   useEffect(() => {
     if (!destinationActive) return
+    if (project === null) {
+      void store.loadWorktrees()
+      return
+    }
+    let live = true
+    void store.transport.request('worktree/list', { root: project }).then(
+      trees => { if (live) setTheirs({ project, trees: trees ?? [] }) },
+      () => { if (live) setTheirs({ project, trees: null }) },
+    )
+    return () => { live = false }
+  }, [destinationActive, store, snapshot.workspace?.path, project, read])
 
-    void store.loadWorktrees()
-  }, [destinationActive, store, snapshot.workspace?.path])
+  // Below the folders, which can be long: whoever was sent here for this list sees it.
+  const here = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (destinationActive && project !== null && listed !== undefined) here.current?.scrollIntoView?.({ block: 'start' })
+  }, [destinationActive, project, listed === undefined])
 
-  if (managed.length === 0) return null
+  if (project === null && managed.length === 0) return null
   return (
-    <Section title={withCount('Worktrees', managed.length)}>
+    <div ref={here}>
+    <Section title={project === null ? withCount('Worktrees', managed.length) : withCount(`Worktrees in ${folderName(project)}`, managed.length)}>
       <Note>
         Separate checkouts on their own branches, so agents can edit side by side. Branches are
         never deleted from here.
       </Note>
+      {project !== null && managed.length === 0 && (
+        <Note role="status">{listed === undefined ? 'Reading…' : listed === null ? 'They could not be listed.' : 'None are there now.'}</Note>
+      )}
       <Rows>
         {managed.map((worktree) => (
           <Row
@@ -1519,8 +1552,9 @@ const WorktreeRows = () => {
           />
         ))}
       </Rows>
-      {destinationActive && removing && <RemoveWorktree worktree={removing} onClose={() => setRemoving(null)} />}
+      {destinationActive && removing && <RemoveWorktree worktree={removing} onClose={() => { setRemoving(null); setRead(was => was + 1) }} />}
     </Section>
+    </div>
   )
 }
 
@@ -1552,6 +1586,21 @@ const WorktreeRows = () => {
  * the props that belong with it — `libraryImport` is set beside the section
  * and read by `LibrarySection` on its own first render.
  */
+/** What each page is for, on its name's hover: the page itself starts with what it holds. */
+const SETTINGS_ABOUT: Partial<Record<SettingsSection, string>> = {
+  profile: 'Manage your HarnessDesk account and access from your phone.',
+  general: 'Defaults for new conversations, and what this Mac’s HarnessDesk keeps.',
+  appearance: 'How HarnessDesk looks. Every change shows as you make it.',
+  notifications: 'Where HarnessDesk tells you things, and which ones.',
+  shortcuts: 'What the window answers to. Keys inside a pane belong to whatever has focus.',
+  workspaces: 'Your project folders, each with its own page.',
+  archive: 'Conversations taken out of the list. Nothing here has been deleted; restore one and it goes back where it was.',
+  storage: 'What takes up space. Clean up cached previews or inactive worktrees.',
+  runtimes: 'What your Agents run on: the runtimes HarnessDesk can start, and the accounts each is signed in as.',
+  permissions: 'Ceilings set the most a seat may do. Approvals ask you about an action; rules answer recurring permission requests.',
+  browser: 'Where the pages runtimes open appear, and what those pages may keep.',
+  phone: 'Pair a phone with this desk, and work from it.',
+}
 const SETTINGS_LABELS = {
   profile: 'Account', general: 'General', appearance: 'Appearance', notifications: 'Notifications', shortcuts: 'Keyboard shortcuts',
   workspaces: 'Workspaces', archive: 'Archive', history: 'Imported', storage: 'Storage', runtimes: 'Runtimes', models: 'Models',
@@ -1572,11 +1621,11 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     : route.kind === 'account' && runtimeExists(route.runtime) && snapshot.accountsByRuntime[route.runtime]?.accounts.some(account => accountKey(route.runtime, account) === route.key)
       ? { kind: 'account', runtime: route.runtime, key: route.key }
     : route.kind === 'add-runtime' ? { kind: 'add' } : { kind: 'list' }
-  // A runtime's page, and an account's under it, is titled by the runtime:
+  // A runtime's page, and an account's under it, is titled by the runtime, and a project's by the project:
   // "Runtimes" over one runtime's page named the list the person had left.
   const viewed = runtimeView.kind === 'agent' || runtimeView.kind === 'account'
     ? snapshot.runtimes.find(info => info.id === runtimeView.runtime) : undefined
-  const settingsTitle = route.kind === 'project' ? SETTINGS_LABELS.workspaces
+  const settingsTitle = route.kind === 'project' ? snapshot.workspaces.find(one => one.path === route.root)?.name ?? folderName(route.root)
     : route.kind === 'skill' || section === 'skills' ? runtime.presentation.skillsLabel ?? SETTINGS_LABELS.skills
     : viewed ? viewed.presentation.name : SETTINGS_LABELS[section]
   const setRuntimeView = (view: RuntimeSettingsView): void => {
@@ -1586,12 +1635,12 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     else onRoute({ kind: 'account', runtime: view.runtime, key: view.key })
   }
   return <Page width="settings">
-    {runtimeView.kind !== 'agent' && <PageOptions title={settingsTitle} action={section === 'runtimes' && runtimeView.kind === 'list'
+    {runtimeView.kind !== 'agent' && <PageOptions title={settingsTitle} about={route.kind === 'section' ? SETTINGS_ABOUT[section] : undefined} action={section === 'runtimes' && runtimeView.kind === 'list'
       ? { label: 'Add a runtime', icon: <PlusIcon />, run: () => onRoute({ kind: 'add-runtime' }) }
       : undefined} />}
     {route.kind === 'section' && section !== 'runtimes' && section !== 'skills' && <DestinationBar place={SETTINGS_LABELS[section]}
       more={() => null} />}
-    {section === 'profile' && <><PageExplanation>Manage your HarnessDesk account and access from your phone.</PageExplanation><HarnessDeskAccountSection /></>}
+    {section === 'profile' && <HarnessDeskAccountSection />}
     {section === 'general' && <GeneralSection rows={<GeneralSectionRows />} />}
     {section === 'appearance' && <AppearanceSection />}
     {section === 'notifications' && <NotificationsSection />}
@@ -1614,7 +1663,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     {section === 'computer' && <ComputerSettingsSection />}
     {section === 'simulator' && <SimulatorSettingsSection />}
     {section === 'lead' && <LeadSettingsSection focus={focus} nonce={nonce} />}
-    {section === 'phone' && <><PageExplanation>Pair a phone with this desk, and work from it.</PageExplanation><PhoneSettingsSection /></>}
+    {section === 'phone' && <PhoneSettingsSection />}
     {section === 'machines' && <MachinesSettings />}
   </Page>
 }

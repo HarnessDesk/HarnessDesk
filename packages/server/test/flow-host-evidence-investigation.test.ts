@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { runStory } from '@harnessdesk/client/views'
 import type { BoardEvidence, FlowExecution } from '@harnessdesk/protocol'
 
 import {
@@ -79,6 +82,33 @@ test('investigation with nothing committed ends saying there was no committed ch
   for (const one of told.filter((each) => each.id === run.id && each.rounds.at(-1)?.state === 'waiting-evidence')) {
     assert.match(one.reason ?? '', /^Rule to-close: /, 'a run waiting on evidence says what for')
   }
+})
+
+const TWO_WRITERS = `version: 2
+name: Two writers
+roles:
+  write: { kind: agent, uses: [implementer], grant: edit, isolate: true, count: 2, independentOf: [] }
+  review: { kind: agent, uses: [code-reviewer], grant: read, independentOf: [write] }
+seed: { role: write, title: Write the change }
+rules:
+  - { id: check-work, on: write, when: { every: [committed], evidence: [{ diff: true }] }, then: { role: review, title: Review the change } }
+budget: { rounds: 4, without-progress: 4 }
+`
+
+test('of two writers, the Run that ends for want of a change names the one that committed nothing', E2E, async (t) => {
+  const d = await desk(t, undefined, { beforeHost: async stateDir => {
+    await writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'),
+      '---\nname: implementer\nceiling: edit\nanswers: [committed]\nproduces: [diff]\nprefer: [fake]\n---\nWrite and commit the change.\n')
+  } })
+  // A dash in the cards' title, which the host's reason quotes before it says why.
+  const run = await start(d, TWO_WRITERS.replace('title: Write the change', 'title: "Write the change — carefully"'), {})
+  const [committed, idle] = await claimed(d, run.goal, 'write', 2)
+  await write(d, committed!, 'the change', 'committed')
+  await answer(d, idle!, 'committed')
+  const done = await settled(d, run.id)
+  assert.deepEqual(done.end, { kind: 'unrouted', card: idle!.id, outcome: 'committed', unchanged: true })
+  const story = runStory({ execution: done, cards: await board(d, run.goal) })
+  assert.equal(story.title, 'One writer said it was done but changed nothing.')
 })
 
 /*

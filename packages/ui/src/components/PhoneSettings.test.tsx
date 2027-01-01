@@ -507,6 +507,10 @@ it('Accessibility missing: the row gives the name newer versions of macOS list i
   const { box } = mountScreen({ ...ready, available: false, reason: 'permissions', permissions: { screenRecording: true, accessibility: false } })
   expect(box.textContent).toContain('Allow Accessibility')
   expect(box.textContent).toContain(ACCESSIBILITY_ELSEWHERE)
+  // As System Settings titles that list on macOS 27.2.1 and on 27.3.1.
+  for (const name of ['Device Control and Data Access', 'System & App Protection Override']) expect(box.textContent).toContain(name)
+  // On 27.3.1 an app that asked is not in the list until it is chosen under the +.
+  expect(box.textContent).toContain('press + there and choose it')
 })
 
 it('on below macOS 14: the reason, with nothing to press', () => {

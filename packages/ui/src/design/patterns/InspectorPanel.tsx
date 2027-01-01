@@ -54,6 +54,7 @@ const GroupLine = ({ left, right, actions, sticky = false, as = 'div' }: { left:
   const Element = as
   return <Element
     data-slot="inspector-group"
+    data-inspector-group=""
     {...(sticky ? { 'data-sticky': '' } : {})}
     className={cn('m-0 flex flex-wrap items-center gap-2 p-(--hd-inset-dense) ps-(--hd-inset-row) pe-(--hd-space-3)', sticky && 'sticky top-0 z-1 bg-(--hd-background)')}
   >

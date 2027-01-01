@@ -550,7 +550,7 @@ test('host pins retain their order and migrate renderer pins only once', async (
 })
 
 
-test('opening and completing a session publish unread facts without changing activity', async () => {
+test('opening and completing a session publish unread facts; only the turn moves it on, and the runtime\'s own time stays', async () => {
   const changed: any[] = []
   const index = new SessionIndex(':memory:', change => changed.push(change))
   try {
@@ -562,7 +562,8 @@ test('opening and completing a session publish unread facts without changing act
     await tick()
     const latest = changed.at(-1).upserted[0]
     assert.ok(latest.lastOpenedAt >= latest.lastCompletedAt)
-    assert.equal(latest.updatedAt, 10)
+    assert.equal(latest.updatedAt, 20, 'dated by its last turn, not by the open')
+    assert.equal(index.get(runtime, idOf('one'))?.updatedAt, 10)
     index.completed(runtime, idOf('one'), latest.lastOpenedAt + 100, 'first')
     assert.equal(index.get(runtime, idOf('one'))?.lastCompletedAt, 20, 'a duplicate completion never restores unread')
     index.completed(runtime, idOf('one'), latest.lastOpenedAt, 'second')
@@ -597,6 +598,27 @@ test('marking a conversation unread stores an open time below its last finished 
     assert.equal(index.get(runtime, idOf('missing')), null, 'nothing is written for an unknown conversation')
     index.upsert(row('gone', 10)); index.completed(runtime, idOf('gone'), 20, 't'); index.remove(runtime, idOf('gone'))
     assert.throws(() => index.markUnread(runtime, idOf('gone')), /not found/i)
+  } finally { index.close() }
+})
+
+test('the sidebar lists, pages, finds and publishes by the later of the runtime\'s time and the last turn the desk saw end', async () => {
+  const changed: any[] = []
+  const index = new SessionIndex(':memory:', change => changed.push(change))
+  try {
+    for (const [id, at] of [['a', 20], ['b', 30], ['c', 10], ['d', 25]] as const) index.upsert(row(id, at), { origin: 'desk', archived: false })
+    // Opened long ago, gone on with now: its agent still gives the time it was opened.
+    index.completed(runtime, idOf('a'), 50, 'turn-a')
+    await tick()
+    assert.deepEqual(changed.at(-1).upserted.map((one: SessionSummary) => [one.id, one.updatedAt]).find(([id]: [string]) => id === 'a'), ['a', 50], 'a window is told the same')
+    assert.equal(index.get(runtime, idOf('a'))?.updatedAt, 20, 'the runtime\'s own time is left alone')
+    const first = index.list({ pageSize: 2 })
+    assert.deepEqual(first.data.map(one => [one.id, one.updatedAt]), [['a', 50], ['b', 30]])
+    const second = index.list({ pageSize: 2, cursor: first.nextCursor! })
+    assert.deepEqual(second.data.map(one => one.id), ['d', 'c'], 'none skipped and none twice')
+    assert.equal(second.nextCursor, null)
+    assert.deepEqual(index.named('Conversation', [runtime], 3).data.map(one => one.id), ['a', 'b', 'd'])
+    index.opened(runtime, idOf('c'))
+    assert.deepEqual(index.list().data.map(one => one.id), ['a', 'b', 'd', 'c'], 'reading one does not move it')
   } finally { index.close() }
 })
 
@@ -876,4 +898,22 @@ test('creation records outlive claims, protect deletion during a hold and surviv
     assert.equal(calls, 1)
     assert.equal(next.created(phone.udid), false)
   } finally { index.close() }
+})
+
+test('the last chat sender survives reopening and a desktop message replaces a phone message', t => {
+  const file = join(tempDir('hd-chat-push-'), 'sessions.sqlite')
+  const saved = row('chat')
+  let index = new SessionIndex(file)
+  t.after(() => index.close())
+  index.upsert(saved, { origin: 'desk', archived: false })
+  const note = (from: 'phone' | 'desktop') => index.noteChatSender(runtime, saved.id, from)
+  const source = () => index.chatSender(runtime, saved.id)
+  const restart = () => { index.close(); index = new SessionIndex(file) }
+  assert.equal(source(), null)
+  note('phone')
+  restart()
+  assert.equal(source(), 'phone')
+  note('desktop')
+  restart()
+  assert.equal(source(), 'desktop')
 })

@@ -7,6 +7,7 @@ import { applySettingsNavigationActions } from './left-column-actions'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
+import { pageName } from './bar-places'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import { WALL_DESTINATIONS, WALL_THEMES, WALL_TIME, WALL_WIDTHS } from './frame-wall-destinations'
 import { applyEditorModeFrameActions } from './editor-mode-frame-actions'
@@ -44,8 +45,8 @@ for (const destination of WALL_DESTINATIONS) {
         await applyPageFrameActions(page, destination)
         if (destination.id === 'agent') {
           // The selected Agent reads its real authoring document asynchronously.
-          await expect(page.locator('[data-slot="top-bar"]:visible [data-topbar-title]')).toContainText('Implementer')
-          await expect(page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Start a conversation as Implementer', exact: true })).toBeVisible()
+          await expect(pageName(page)).toContainText('Implementer')
+          await expect(page.getByRole('button', { name: 'Start a conversation', exact: true })).toBeVisible()
         }
         if (destination.id === 'settings-appearance') {
           await expect(page.getByLabel('Code editor preview').locator('.cm-content')).toContainText('export const plan')
@@ -81,12 +82,10 @@ for (const destination of WALL_DESTINATIONS) {
         for (const bar of await page.locator('[data-slot="top-bar"]:visible').all()) {
           await settleFrameBar(bar)
           const title = bar.locator('[data-topbar-title]')
-          const bodyTitle = page.locator('[data-page-destination]:visible h1')
           const destination = page.locator('[data-page-destination]:visible')
           if (await destination.count()) {
             await expect(title).toHaveCount(0)
-            const canvas = await destination.locator('[data-slot="page"]').first().getAttribute('data-width') === 'canvas'
-            await expect(bodyTitle).toHaveCount(canvas ? 0 : 1)
+            await expect(pageName(page), 'named once, in the bar or on the page').toHaveCount(1)
             continue
           }
           await expectTitleRoom(title)

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { deskContextContent, HANDOFF_PREFIX, itemId, splitContext, wrapContext, type AgentItem, type Turn } from '@harnessdesk/protocol'
+import { deskContextContent, HANDOFF_PREFIX, itemId, leadMessageSource, splitContext, wrapContext, type AgentItem, type Turn, type UserContent } from '@harnessdesk/protocol'
 
 import { CONTINUE_SOURCE, CONTINUE_TEXT } from '../src/carry-on/decide.js'
 
-import { buildCarryOnPacket, carryOnPacket } from '../src/carry-on/handoff.js'
+import { buildCarryOnPacket, carryOnPacket, passOn, unansweredMessage, type PassedOn } from '../src/carry-on/handoff.js'
 import { MOVE_TEXT_CHARS } from '../src/lead/chats.js'
 
 /** The handoff packet of the design's §4: what another agent is given, capped and never refused. */
@@ -42,6 +42,55 @@ test('the packet carries the request, the last message, the turns, the commands 
   assert.match(body, /Files changed:\n- src\/a\.ts/)
   assert.match(body, /Full history: “Fix the build” on Codex\./)
   assert.match(body, /Check the working tree before redoing anything\./)
+})
+
+const failed = (...items: AgentItem[]): Turn => ({ ...turn(...items), status: 'failed' }) as Turn
+const sent = (...content: UserContent[]): AgentItem => ({ id: itemId(`u${next++}`), type: 'userMessage', content }) as AgentItem
+const continued = (): AgentItem => sent(deskContextContent(wrapContext(CONTINUE_SOURCE, CONTINUE_TEXT)))
+const words = (text: string) => ({ text, notes: [], parts: [] })
+
+test('the person’s last message is theirs to be sent again only while nothing has answered it', () => {
+  assert.deepEqual(unansweredMessage([failed(user('Count to 8 for me'))]), words('Count to 8 for me'))
+  assert.deepEqual(unansweredMessage([turn(user('Hello')), failed(user('Count to 8 for me')), failed(continued())]), words('Count to 8 for me'), 'the desk’s own retry is not a message')
+  assert.equal(unansweredMessage([failed(user('Count to 8 for me')), turn(continued(), agent('1 to 8.'))]), null, 'a retry answered it')
+  assert.equal(unansweredMessage([turn(user('Count to 8 for me'), agent('1 to 8.')), failed({ id: itemId('n'), type: 'notice', text: 'A build ended' } as AgentItem)]), null, 'a turn the agent began itself ran out later')
+})
+
+test('a last message with no words is still the last one: what was asked before it is not sent in its place', () => {
+  const before = failed(user('Fix this'))
+  const file = { type: 'mention', name: 'app.ts', path: 'src/app.ts' } as const
+  const note = wrapContext('Notes on the page', 'The button is cut off.')
+  assert.deepEqual(unansweredMessage([before, failed(sent(file))]), { text: '', notes: [], parts: [file] })
+  assert.deepEqual(unansweredMessage([before, failed(sent(deskContextContent(note)))]), { text: '', notes: [note], parts: [] })
+  assert.equal(unansweredMessage([before, failed(sent(deskContextContent(wrapContext(leadMessageSource('Lex'), 'Do the other thing.'))))]), null, 'the Lead asked last')
+  const git = deskContextContent(wrapContext('Git', 'On main.'))
+  assert.deepEqual(unansweredMessage([failed(sent(git, { type: 'text', text: 'Fix this' }))], label => label === 'Git'), words('Fix this'), 'what a plugin adds by itself is not the person’s')
+})
+
+test('what another agent can take goes along, and the rest is named', () => {
+  const file = { type: 'mention', name: 'app.ts', path: 'src/app.ts' } as const, gone = { type: 'mention', name: 'old.ts', path: 'src/old.ts' } as const
+  const skill = { type: 'skill', name: 'review', path: '/agent/skills/review' } as const, picture = { type: 'image', url: 'data:image/png;base64,AAAA', name: 'shot.png' } as const
+  const note = wrapContext('Notes on the page', 'The button is cut off.')
+  const message = { text: 'Fix this', notes: [note], parts: [file, gone, skill, picture] }
+  const exists = (path: string) => path === 'src/app.ts'
+  assert.deepEqual(passOn(message, { images: false, exists }), {
+    content: [deskContextContent(note), file, { type: 'text', text: 'Fix this' }], lost: ['“old.ts”', 'the skill “review”', '“shot.png”'],
+  })
+  assert.deepEqual(passOn({ text: '', notes: [], parts: [picture] }, { images: true, exists }), { content: [picture], lost: [] })
+})
+
+test('a packet the last message follows says so rather than quote it, and says what could not come with it', () => {
+  const turns = [turn(user('Fix the build.'), agent('Done.')), turn(user('Count to 8 for me'))]
+  const text = { type: 'text', text: 'Count to 8 for me' } as const
+  const body = (follows: PassedOn) => splitContext(carryOnPacket(turns, { ...META, follows })).injections[0]!.text
+  assert.match(body({ content: [text], lost: [] }), /The person’s last message comes right after this\. Its turn did not finish: go on with it from where it stopped\. Check the working tree before redoing anything\.$/)
+  assert.doesNotMatch(body({ content: [text], lost: [] }), /The last message, whose turn did not finish|Not passed on/)
+  assert.match(body({ content: [text], lost: ['“shot.png”', 'the skill “review”'] }), /Not passed on with it: “shot\.png”, the skill “review”\./)
+  assert.match(body({ content: [], lost: ['“shot.png”'] }), /The person’s last message was only this, which could not be passed on: “shot\.png”\. Say so, and ask for what is needed\./)
+})
+
+test('the packet says what ran out', () => {
+  assert.match(splitContext(carryOnPacket([turn(user('Fix it.'))], { ...META, limit: { window: 'week', model: 'Large' } })).injections[0]!.text, /because Codex · work reached its weekly limit for Large at/)
 })
 
 test('a file change or command the person declined is not handed over as done', () => {

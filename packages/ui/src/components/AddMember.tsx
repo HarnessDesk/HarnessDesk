@@ -8,7 +8,7 @@ import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeMark } from './RuntimeBrandIcons'
 import { AgentIcon } from './Icons'
-import { TeamSeatControls } from './FlowStart'
+import { automaticOf, TeamSeatControls, type AutomaticSeat } from './FlowStart'
 import styles from './AddMember.module.css'
 
 /** Goal membership has one door: seat an Agent and persist its Seat before its order. */
@@ -29,6 +29,7 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
   const record = isRecord(goal)
   const [roster, setRoster] = useState<readonly AgentEntry[] | null>(null)
   const [plans, setPlans] = useState<ReadonlyMap<string, SeatPlan> | null>(null)
+  const [plansProblem, setPlansProblem] = useState<string | null>(null)
   const [picked, setPicked] = useState<AgentEntry | null>(null)
   const [configured, setConfigured] = useState<FlowSeat>()
   const [refresh, setRefresh] = useState(0)
@@ -44,7 +45,11 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
     )
     store.plansIn(root).then(
       (list) => { if (live) setPlans(new Map(list.map((plan) => [plan.id, plan]))) },
-      () => { if (live) setPlans(new Map()) },
+      (error: unknown) => {
+        if (!live) return
+        setPlansProblem(error instanceof Error ? error.message : String(error))
+        setPlans(new Map())
+      },
     )
     return () => { live = false }
   }, [store, root, refresh])
@@ -63,11 +68,17 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
   const selected = picked
     ? displayedRoster?.find(entry => entry.id === picked.id && matchesAgentDefinition(entry, picked))
     : displayedRoster?.find(entry => selectable(entry) && seatTaken(planFor(entry)) !== null) ?? displayedRoster?.find(selectable)
-  const automatic = selected ? seatTaken(planFor(selected)) : null
+  const selectedPlan = selected ? planFor(selected) : undefined
+  const automatic: AutomaticSeat = selectedPlan ? automaticOf(selectedPlan) : { state: plans === null ? 'checking' : 'unknown' }
+  // Why Automatic takes nothing, or why that is not known, said under the row while nobody has picked.
+  const automaticWhy = configured ? undefined
+    : selectedPlan ? firstReason(selectedPlan, snapshot.runtimes) ?? undefined
+      : plans === null ? undefined : plansProblem ? `Could not check what Automatic takes: ${plansProblem}` : 'The check has no answer for this agent as it is now.'
   const refreshRoster = () => {
     setRosterProblem(null)
     setRoster(null)
     setPlans(null)
+    setPlansProblem(null)
     setRefresh(value => value + 1)
   }
   const seat = async (): Promise<void> => {
@@ -140,9 +151,8 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
             />
           )}
         </div>
-        {selected && <Rows><Row layout="aligned-control" title="Seat setup" control={<TeamSeatControls key={selected.id} manual label={agentName(selected)} root={root}
-          seat={configured} automaticSeat={automatic?.seat}
-          automaticName={automatic ? markFor(automatic, snapshot.runtimes).presentation.name : null}
+        {selected && <Rows><Row layout="aligned-control" title="Seat setup" desc={automaticWhy} control={<TeamSeatControls key={selected.id} manual label={agentName(selected)} root={root}
+          seat={configured} automatic={automatic}
           disabled={busy || record} onChange={seat => { setPicked(selected); setConfigured(seat); setProblem(null) }} />} /></Rows>}
         {problem ? <ActionError>{problem}</ActionError> : null}
       </FormStack>

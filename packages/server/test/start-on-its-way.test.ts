@@ -12,12 +12,13 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 
-import { sessionKey, type FailedStart, type HostMethodName, type Session, type Worktree } from '@harnessdesk/protocol'
+import { itemId, sessionId, sessionKey, turnId, type FailedStart, type HostMethodName, type Session, type Worktree } from '@harnessdesk/protocol'
 
 import { FakeRuntime, FAKE_RUNTIME_ID, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, halt, start, stop, until as waitFor, type Harness } from './fixtures/harness.js'
 import { SessionWorktrees } from '../src/session-worktrees.js'
 import { Worktrees } from '../src/worktree.js'
+import { TranscriptStore } from '../src/transcripts.js'
 import { tempDir } from './scratch.js'
 
 const WORDS = [{ type: 'text' as const, text: 'Fix the parser' }, { type: 'image' as const, url: 'data:image/png;base64,iVBORw0KGgo=', name: 'Parser output' }]
@@ -62,6 +63,7 @@ async function desk(t: TestContext) {
     const client = await Client.connect(on.server)
     return {
       close: () => client.close(),
+      notifications: client.notifications,
       call: <T = unknown>(method: string, params: unknown) => client.call(method as HostMethodName, params) as Promise<T>,
       list: () => client.call('session/startRecovery/list', {}) as Promise<FailedStart[]>,
       told: () => client.notifications.filter(one => 'method' in one && one.method as string === 'session/startRecovery/changed').length,
@@ -531,4 +533,133 @@ test('a new chat from a phone is work while the desk starts it, and needs no win
   runtime.sessions.get(id.slice(id.indexOf(':') + 1) as never)!.finish()
   await until(() => h.host.workInProgress() === 0)
   assert.deepEqual(counts(h), NOTHING)
+})
+
+test('the originating window can link its starting row before any window sees the chat', async t => {
+  const { repo, one, window, message, chatIn } = await desk(t)
+  const two = await window(), first = message({ place: { cwd: repo, whole: true } })
+  await one.call('session/startRecovery/begin', first)
+  const chat = await chatIn(one, first.id, repo)
+  const starts = () => one.notifications.flatMap(notice => {
+    if (!('method' in notice)) return []
+    if (notice.method === 'session/startRecovery/linked') {
+      return notice.params.start === first.id && notice.params.sessionId === chat.id ? ['linked'] : []
+    }
+    return notice.method === 'event' && notice.params.event.type === 'session/started' && notice.params.event.session.id === chat.id ? ['started'] : []
+  })
+  assert.deepEqual(starts().slice(0, 2), ['linked', 'started'])
+  const reloaded = await window()
+  for (const from of [two, reloaded]) {
+    const page = await from.call<{ data: Session[] }>('session/index', { pageSize: 10 })
+    assert.deepEqual(page.data.map(row => row.id), [chat.id])
+    assert.deepEqual(await from.list(), [])
+  }
+})
+
+test('the first ask survives a later metadata event before the message is echoed', async t => {
+  const { runtime, repo, one, window, chatIn } = await desk(t)
+  const chat = await chatIn(one, undefined, repo)
+  const live = runtime.sessions.get(chat.id)!
+  live.send = async () => { throw new Error('The agent stopped before replying.') }
+  const input = [{ type: 'text', text: 'run: pwd; ls' }]
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  await assert.rejects(one.call('turn/queue', { ...address, input }), /stopped before replying/)
+  const indexed = async (from: typeof one) =>
+    (await from.call<{ data: Session[] }>('session/index', {})).data.find(row => row.id === chat.id)
+  assert.equal((await indexed(one))?.preview, input[0]!.text)
+  runtime.emit({ type: 'session/title', sessionId: chat.id, title: null })
+  assert.equal((await indexed(await window()))?.preview, input[0]!.text)
+})
+
+
+test('a definite refusal takes back only its provisional opening so the edited message can name the chat', async t => {
+  const { runtime, repo, one, chatIn } = await desk(t)
+  const chat = await chatIn(one, undefined, repo)
+  const live = runtime.sessions.get(chat.id)!
+  const original = live.send.bind(live)
+  const refusal = gate()
+  live.send = async () => {
+    await refusal.wait()
+    throw Object.assign(new Error('The agent refused the message.'), { rpcCode: -32602 })
+  }
+  const preview = async () => (await one.call<{ data: Session[] }>('session/index', {})).data.find(row => row.id === chat.id)?.preview
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  const sent = one.call('turn/queue', { ...address, input: [{ type: 'text', text: 'Wrong first ask' }] })
+  const refused = assert.rejects(sent, /refused the message/)
+  await until(() => refusal.reached)
+  try { assert.equal(await preview(), 'Wrong first ask') } finally { refusal.open() }
+  await refused
+  assert.equal(await preview(), null)
+  live.send = original
+  const edited = [{ type: 'text', text: 'Correct first ask' }]
+  assert.deepEqual(await one.call('turn/queue', { ...address, input: edited }), { queuedId: null, sent: true })
+  assert.equal(await preview(), edited[0]!.text)
+})
+
+test('a refused opening does not change a title given while the first send waited', async t => {
+  const { runtime, repo, one, chatIn } = await desk(t)
+  const chat = await chatIn(one, undefined, repo)
+  const reply = gate()
+  runtime.sessions.get(chat.id)!.send = async () => {
+    await reply.wait()
+    throw Object.assign(new Error('The agent refused the message.'), { rpcCode: -32602 })
+  }
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  const refused = assert.rejects(one.call('turn/queue', { ...address, input: WORDS }), /refused the message/)
+  await until(() => reply.reached)
+  try { await one.call('session/setTitle', { ...address, title: 'Release checklist' }) } finally { reply.open() }
+  await refused
+  const row = (await one.call<{ data: Session[] }>('session/index', {})).data.find(row => row.id === chat.id)
+  assert.equal(row?.title, 'Release checklist')
+  assert.equal(row?.preview, null)
+})
+
+test('a failed creation cannot take away an earlier indexed chat that its agent announced', async t => {
+  const { runtime, repo, one, chatIn, message } = await desk(t)
+  const old = await chatIn(one, undefined, repo)
+  const first = message({ place: { cwd: repo, whole: true } })
+  await one.call('session/startRecovery/begin', first)
+  runtime.createSession = async (_options, made) => {
+    made?.(old.id)
+    throw new Error('The starting options were refused.')
+  }
+  await assert.rejects(chatIn(one, first.id, repo), /starting options were refused/)
+  assert.equal((await one.call<{ data: Session[] }>('session/index', {})).data.some(row => row.id === old.id), true)
+  assert.ok(!one.notifications.some(entry => 'method' in entry && entry.method === 'session/removed' && entry.params.sessionId === old.id))
+})
+
+test('a failed creation still takes away its own empty announced chat', async t => {
+  const { runtime, repo, one, chatIn, message } = await desk(t)
+  const first = message({ place: { cwd: repo, whole: true } })
+  await one.call('session/startRecovery/begin', first)
+  const create = runtime.createSession.bind(runtime)
+  runtime.createSession = async (options, made) => {
+    await create(options, made)
+    throw new Error('The starting options were refused.')
+  }
+  await assert.rejects(chatIn(one, first.id, repo), /starting options were refused/)
+  assert.deepEqual((await one.call<{ data: Session[] }>('session/index', {})).data, [])
+})
+
+
+test('a failed creation preserves an announced ID known only to saved transcripts', async t => {
+  const { runtime, repo, one, chatIn, message } = await desk(t)
+  const older = await chatIn(one, undefined, repo)
+  const id = sessionId('previously-saved')
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: id }
+  const recover = TranscriptStore.prototype.recover
+  const saved = t.mock.method(TranscriptStore.prototype, 'recover', function (this: TranscriptStore, runtime: Session['runtime'], candidate: Session['id']) {
+    if (candidate !== id) return recover.call(this, runtime, candidate)
+    return Promise.resolve({ ...older, id, turns: [{ id: turnId('previous-turn'), status: 'completed' as const,
+      items: [{ id: itemId('previous-ask'), type: 'userMessage' as const, content: WORDS }] }] })
+  })
+  const first = message({ place: { cwd: repo, whole: true } })
+  await one.call('session/startRecovery/begin', first)
+  runtime.createSession = async (_options, made) => {
+    made?.(id)
+    throw new Error('The starting options were refused.')
+  }
+  await assert.rejects(chatIn(one, first.id, repo), /starting options were refused/)
+  assert.ok(saved.mock.calls.some(call => call.arguments[0] === address.runtime && call.arguments[1] === address.sessionId))
+  assert.ok(!one.notifications.some(entry => 'method' in entry && entry.method === 'session/removed' && entry.params.sessionId === id))
 })

@@ -207,7 +207,7 @@ test('the immediate finish look uses the durable stop even if another card alrea
   const [diff] = (await plane.store.read(project, 'evidence')).lines.flatMap((line) =>
     line.type === 'evidence' && line.record.fact.kind === 'diff' ? [line.record] : [])
   assert.equal(diff?.checkout?.branch, 'work')
-  assert.deepEqual(diff?.fact, { kind: 'diff', files: 1, added: 2, removed: 0, from: since, to: untilCommit, dirty: false })
+  assert.deepEqual(diff?.fact, { kind: 'diff', files: 1, added: 2, removed: 0, from: since, to: untilCommit, commits: [untilCommit], dirty: false })
 })
 
 test('a fact a backup brought never says where the desk looks', async () => {
@@ -525,8 +525,8 @@ test('each of two cards finishing in turn on one shared checkout keeps only its 
   assert.ok(diff1)
   await observer.observe({ room: 'room-1', card: 1, project, cwd: repo.dir, seat: null, since: diff1.from, until: diff1.to })
 
-  assert.deepEqual(await diffsOf(store, project, 1), [{ kind: 'diff', files: 1, added: 1, removed: 0, from: base, to: afterCard1, dirty: false }])
-  assert.deepEqual(await diffsOf(store, project, 2), [{ kind: 'diff', files: 1, added: 1, removed: 0, from: afterCard1, to: afterCard2, dirty: false }])
+  assert.deepEqual(await diffsOf(store, project, 1), [{ kind: 'diff', files: 1, added: 1, removed: 0, from: base, to: afterCard1, commits: [afterCard1], dirty: false }])
+  assert.deepEqual(await diffsOf(store, project, 2), [{ kind: 'diff', files: 1, added: 1, removed: 0, from: afterCard1, to: afterCard2, commits: [afterCard2], dirty: false }])
 })
 
 test('a card still held keeps diffing all the way to HEAD as its checkout moves', async () => {
@@ -543,7 +543,7 @@ test('a card still held keeps diffing all the way to HEAD as its checkout moves'
   const head1 = await repo.git('rev-parse', 'HEAD')
   // Still held: no `until` is given.
   await observer.observe({ room: 'room-1', card: 1, project, cwd: repo.dir, seat: null, since })
-  assert.deepEqual((await diffsOf(store, project, 1)).at(-1), { kind: 'diff', files: 1, added: 1, removed: 0, from: since, to: head1, dirty: false })
+  assert.deepEqual((await diffsOf(store, project, 1)).at(-1), { kind: 'diff', files: 1, added: 1, removed: 0, from: since, to: head1, commits: [head1], dirty: false })
 
   await writeFile(join(repo.dir, 'b.txt'), 'b\n')
   await repo.git('add', '.')
@@ -552,7 +552,7 @@ test('a card still held keeps diffing all the way to HEAD as its checkout moves'
   await observer.observe({ room: 'room-1', card: 1, project, cwd: repo.dir, seat: null, since })
   assert.deepEqual(
     (await diffsOf(store, project, 1)).at(-1),
-    { kind: 'diff', files: 2, added: 2, removed: 0, from: since, to: head2, dirty: false },
+    { kind: 'diff', files: 2, added: 2, removed: 0, from: since, to: head2, commits: [head2, head1], dirty: false },
     'a live card keeps tracking its checkout all the way to HEAD',
   )
 })
@@ -698,7 +698,7 @@ test('isolated lanes keep working unchanged: two cards in their own checkouts ea
 
   await plane.settledFor('room-1')
 
-  assert.deepEqual(await diffsOf(plane.store, project, 1), [{ kind: 'diff', files: 1, added: 1, removed: 0, from: sinceA, to: afterA, dirty: false }])
-  assert.deepEqual(await diffsOf(plane.store, project, 2), [{ kind: 'diff', files: 1, added: 1, removed: 0, from: sinceB, to: afterB, dirty: false }])
+  assert.deepEqual(await diffsOf(plane.store, project, 1), [{ kind: 'diff', files: 1, added: 1, removed: 0, from: sinceA, to: afterA, commits: [afterA], dirty: false }])
+  assert.deepEqual(await diffsOf(plane.store, project, 2), [{ kind: 'diff', files: 1, added: 1, removed: 0, from: sinceB, to: afterB, commits: [afterB], dirty: false }])
   await plane.close()
 })

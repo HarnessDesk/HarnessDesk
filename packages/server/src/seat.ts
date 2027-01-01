@@ -1,4 +1,4 @@
-import type { ConfigOption } from '@harnessdesk/protocol'
+import { namesNothing, type ConfigOption, type SeatRunningOn } from '@harnessdesk/protocol'
 import type { ForgeSeat } from '@harnessdesk/cordis-host'
 
 /**
@@ -108,4 +108,27 @@ export const seatOf = (
 export const seatLabel = (agent: string, model: string | null, effort: string | null): string => {
   const head = model === null ? agent : `${agent} ${model}`
   return effort === null ? head : `${head} · ${effort}`
+}
+
+/**
+ * What a turn runs on, in the agent's own words, for the Seat's record.
+ *
+ * Unlike a signature's parts (`seatOf`), an agent's default choice counts here
+ * when the agent names the model it runs, as Claude Code's does: the name says
+ * what did the work. A choice named "Default" or "Auto" names nothing.
+ */
+export const runningOn = (options: readonly ConfigOption[]): SeatRunningOn => {
+  const named = (id: string): string | null => {
+    const label = currentLabel(options, id)
+    return label === null || namesNothing(label) ? null : label.trim() || null
+  }
+  let model = named('model')
+  let effort = EFFORT_IDS.map(named).find((label) => label !== null) ?? null
+  const folded = model !== null && effort === null ? /^(.*\S)\s*\(([^()]+)\)$/.exec(model) : null
+  const word = folded?.[2]?.trim() ?? ''
+  if (folded && EFFORT_WORDS.test(word)) {
+    model = folded[1] ?? model
+    effort = word.charAt(0).toUpperCase() + word.slice(1)
+  }
+  return { model: model?.slice(0, 200) ?? null, effort: effort?.slice(0, 100) ?? null }
 }

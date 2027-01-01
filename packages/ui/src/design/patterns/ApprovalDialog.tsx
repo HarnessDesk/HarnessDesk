@@ -1,18 +1,12 @@
-import { forwardRef, useLayoutEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 
-import { DecisionActionGroup, DecisionCard, DecisionCardContent } from './DecisionCard'
+import { DecisionActionGroup, DecisionCard } from './DecisionCard'
+import { announceOnce } from '../ui/announce'
 import { Button } from '../ui/button'
-import { askForKeyboard, giveBack, requestGoes } from '../ui/typed-words'
+import { askForKeyboard, composes, giveBack, requestGoes, watchWords } from '../ui/typed-words'
 import { DisclosureChevron } from '../ui/disclosure-chevron'
-import { Keycap } from './Settings'
-import {
-  Dialog,
-  DialogOverlay,
-  DialogPopup,
-  DialogPortal,
-  DialogTitle,
-  DialogViewport,
-} from '../ui/dialog'
+import { Keycap, Text } from './Settings'
+import { useApprovalRoom } from '../ui/approval-room'
 import styles from './ApprovalDialog.module.css'
 
 export type ApprovalDialogAction = {
@@ -88,173 +82,210 @@ export const ApprovalChoiceHint = ({ className, ...props }: ComponentProps<'span
   <span data-slot="approval-choice-hint" className={`${styles.choiceHint} ${className ?? ''}`} {...props} />
 )
 
+/** Longer than this, an answer's words need more than their share of a narrow row. */
+const LONG_LABEL = 14
+
 /**
- * The pane-local approval surface. Base UI owns focus containment, Escape,
- * dismissal semantics, and screen-reader dialog behavior; this pattern keeps
- * the safety policy explicit and keeps the portal inside its conversation.
- * The warning mark hangs in a gutter; title and body share one text column
- * in both placements.
+ * A request shares the reading column with the conversation's waiting
+ * messages and composer. Its evidence scrolls independently of its title
+ * and answers. Team and Workbench cards can also stand in their own stream.
  *
- * A request comes up by itself, so its answers take no press of the pointer
- * until they have stood where they are for a moment (`useAnswerPress`);
- * `focusKey` names the request. A screen has nothing to remember.
- *
- * The overlay leaves the conversation readable: its scrim tints without a
- * blur and takes no pointer, only the surface does, and its layer sits under
- * the menus so the Inbox and other popovers open above a waiting request.
- *
- * `placement="docked"` is the same question as a card in the chat stream:
- * no scrim, no blur, no portal, not a dialog. The conversation scrolls the
- * whole request while the composer remains available below it. One filled
- * button identifies the primary action. A reviewed result leads with the
- * inspection action. Each visible choice retains its keyboard binding.
+ * An answer takes a pointer after the request has stood for a moment.
+ * `focusKey` names the request for both pointer and keyboard handling.
  *
  * `emphasis="even"` is for a grant of access, where no answer is the
  * default: every answer is drawn alike, so a bright "Allow" never outweighs
  * "Don't allow" (blind test K13).
  */
-export const ApprovalDialog = forwardRef<HTMLDivElement, {
+export const ApprovalDialog = forwardRef<HTMLElement, {
   title: string
+  subject?: string
+  summaryTitle?: string
   icon: ReactNode
   queue?: string
   focused: boolean
   focusKey: string
+  /** The chat that is asked, by which its message box is found wherever that stands. */
+  chat?: string
   actions: readonly ApprovalDialogAction[]
+  /** How far the answers of a card with several questions are, said beside the one that sends them. */
+  progress?: string
   beforeActions?: ReactNode
   /** Highlight an inspection action when reviewing a result. */
   dockPrimaryAction?: string
   review?: { disclosure: string; actionId: string; expanded: boolean; toggle: () => void }
-  placement?: 'overlay' | 'docked'
-  /** `even`: no answer is filled; a grant of access has no default answer. */
-  emphasis?: 'primary' | 'even'
-  /** Stand at the pane's top edge: a request nobody can answer must not lie over the composer's Stop. */
-  clearComposer?: boolean
+  placement?: 'conversation' | 'docked'
+  /** `even` groups refusals and grants with no filled answer. `quiet` keeps the usual layout with no filled answer. */
+  emphasis?: 'primary' | 'even' | 'quiet'
+  /** Keep the plain refusal and one-time approval at the edges, with the other answers between them. */
+  fixedAnswers?: { readonly no: string; readonly yes: string; readonly reason?: string }
   surfaceEvents?: Pick<ComponentProps<'div'>, 'onPaste' | 'onDragEnter' | 'onDragOver' | 'onDragLeave' | 'onDrop'>
   children: ReactNode
 }>(({
   title,
+  subject,
+  summaryTitle = title,
   icon,
   queue,
   focused,
   focusKey,
-  actions,
+  chat,
+  actions: given,
+  progress,
   beforeActions,
-  placement = 'overlay',
+  placement = 'conversation',
   emphasis = 'primary',
-  clearComposer,
+  fixedAnswers,
   dockPrimaryAction,
   review,
   surfaceEvents,
   children,
 }, forwardedRef) => {
-  const [portalHost, setPortalHost] = useState<HTMLDivElement | null>(null)
   const [surface, setSurface] = useState<HTMLElement | null>(null)
+  const [openRequest, setOpenRequest] = useState<string | null>(null)
+  const reviewing = openRequest === focusKey
+  const conversation = placement === 'conversation'
+  const { compact, unseen, leave } = useApprovalRoom(conversation ? surface : null, focusKey, reviewing, () => setOpenRequest(focusKey))
+  const actions = unseen ? given.map(action => action.placement === 'proceed' ? { ...action, shortcut: undefined } : action) : given
   const safe = actions.filter((action) => action.placement === 'safe')
   const proceed = actions.filter((action) => action.placement === 'proceed')
-  const primaryProceed = emphasis === 'even' ? undefined : proceed.at(-1)?.id
+  const primaryProceed = emphasis === 'primary' ? proceed.at(-1)?.id : undefined
   const even = emphasis === 'even'
-  const renderActions = (render: (action: ApprovalDialogAction) => ReactNode) => even ? <>
-    <DecisionActionGroup className={styles.evenGroup}>{safe.map(render)}</DecisionActionGroup>
-    <DecisionActionGroup className={styles.evenGroup}>{proceed.map(render)}</DecisionActionGroup>
-  </> : [...safe, ...proceed].map(render)
-
-  /* It takes the keyboard once nobody is writing: a request must not catch the
-     words of a sentence, nor an input method's word half composed. When the card
-     goes, the keyboard goes back to the box the person was in, whoever moved it
-     to the card, so a sentence answered in the middle goes on. What else had it
-     gets it back from an overlay only: docked, `focused` means "take the focus
-     the composer had", and the slot's owner knows where that belongs. These two
-     come first: the box a person was in last goes before what had it earlier. */
-  useLayoutEffect(() => surface ? () => giveBack(surface) : undefined, [surface])
-  useLayoutEffect(() => surface ? () => requestGoes(surface) : undefined, [focusKey, surface])
-  useLayoutEffect(() => focused && surface ? askForKeyboard(surface, placement !== 'docked') : undefined, [focused, focusKey, surface, placement])
-
-  if (placement === 'docked') {
-    const act = even ? undefined : actions.find(action => action.id === dockPrimaryAction)?.id ?? primaryProceed
-    const disclosedAction = review && actions.find(action => action.id === review.actionId)
-    const render = (action: ApprovalDialogAction) => (
-      <Action key={action.id} action={action} size="sm"
-        variant={action.id === act ? 'default' : 'secondary'} />
-    )
-    return (
-      <DecisionCard
-        {...surfaceEvents}
-        ref={(node) => {
-          setSurface(node)
-          if (typeof forwardedRef === 'function') forwardedRef(node as HTMLDivElement | null)
-          else if (forwardedRef) forwardedRef.current = node as HTMLDivElement | null
-        }}
-        data-slot="approval-card"
-        tabIndex={-1}
-        data-layout={review ? 'review' : undefined}
-        className={styles.docked}
-        heading={title}
-        mark={icon && <span className={styles.icon}>{icon}</span>}
-        aside={queue && <span className={styles.queue}>{queue}</span>}
-        choicesSlot="approval-choices"
-        beforeActions={beforeActions}
-        request={focusKey}
-        actions={review ? actions.filter(action => action !== disclosedAction).map(render) : renderActions(render)}
-        options={review && disclosedAction && <div className={styles.disclosure}>
-          <Button variant="ghost" size="sm" aria-expanded={review.expanded} onClick={review.toggle}><DisclosureChevron open={review.expanded} />{review.disclosure}</Button>
-          {review.expanded && <Action action={disclosedAction} variant="quiet" size="sm" />}
-        </div>}
-      >
-        {children}
-      </DecisionCard>
-    )
+  const renderActions = (render: (action: ApprovalDialogAction) => ReactNode) => {
+    if (even) return <>
+      <DecisionActionGroup className={styles.evenGroup}>{safe.map(render)}</DecisionActionGroup>
+      <DecisionActionGroup className={styles.evenGroup}>{proceed.map(render)}</DecisionActionGroup>
+    </>
+    const ordered = [...safe, ...proceed]
+    if (progress) return <>{safe.map(render)}<span data-slot="approval-progress" aria-live="polite"><Text role="meta" numeric>{progress}</Text></span>{proceed.map(render)}</>
+    if (!fixedAnswers) return ordered.map(render)
+    const noAt = ordered.findIndex(action => action.id === fixedAnswers.no)
+    const yes = ordered.at(-1)
+    if (noAt < 0 || !yes || yes.id !== fixedAnswers.yes) return ordered.map(render)
+    const middle = ordered.slice(noAt + 1, -1)
+    const reason = middle[0]?.id === fixedAnswers.reason ? middle.shift() : undefined
+    return <>
+      {noAt > 0 && <DecisionActionGroup className="w-full">{ordered.slice(0, noAt).map(render)}</DecisionActionGroup>}
+      <div className={styles.fixedAnswers} data-layout="fixed-answers" data-long-yes={yes.label.length > LONG_LABEL ? '' : undefined}>
+        {render(ordered[noAt]!)}
+        <DecisionActionGroup className={styles.fixedReason}>{reason && render(reason)}</DecisionActionGroup>
+        <DecisionActionGroup className={styles.fixedMiddle}>{middle.map(render)}</DecisionActionGroup>
+        {render(yes)}
+      </div>
+    </>
   }
 
-  return (
-    <div
-      ref={(node) => {
-        setPortalHost(node)
-        if (typeof forwardedRef === 'function') forwardedRef(node)
-        else if (forwardedRef) forwardedRef.current = node
-      }}
-      className={styles.scope}
-      data-slot="approval-dialog-scope"
-    >
-      <Dialog
-        open
-        modal={false}
-        disablePointerDismissal
-        onOpenChange={(open, details) => {
-          if (open) return
-          if (details.reason === 'escape-key') {
-            details.cancel()
-            details.allowPropagation()
-          }
-        }}
-      >
-        {portalHost ? <DialogPortal container={portalHost} className={styles.portal}>
-          {/* Merge out the primitive's fixed utility: a pane-local scrim must
-              stay inside its scope even when utilities are bundled last. */}
-          <DialogOverlay className={`absolute ${styles.backdrop}`} />
-          <DialogViewport className={styles.viewport} data-clear-composer={clearComposer || undefined}>
-            <DialogPopup
-              {...surfaceEvents}
-              ref={setSurface}
-              className={styles.dialog}
-              initialFocus={false}
-              finalFocus={false}
-              aria-describedby={undefined}
-              tabIndex={-1}
-            >
-              <DecisionCardContent titleAs={DialogTitle} heading={title}
-                mark={icon && <span className={styles.icon}>{icon}</span>}
-                aside={queue && <span className={styles.queue}>{queue}</span>}
-                beforeActions={beforeActions}
-                request={focusKey}
-                actions={renderActions(action => <Action key={action.id} action={action} variant={action.id === primaryProceed ? 'default' : 'secondary'} />)}>
-                {children}
-              </DecisionCardContent>
-            </DialogPopup>
-          </DialogViewport>
-        </DialogPortal> : null}
-      </Dialog>
-    </div>
+  const summaryId = useId()
+  const reviewButton = useRef<HTMLButtonElement>(null)
+  const pressed = useRef(false)
+  /* Whether the focus has come to this request since it stands here. One that finds the focus on the card says nothing by it. */
+  const reached = useRef(false)
+  useLayoutEffect(() => {
+    if (!surface) return
+    const whole = surface.closest('[data-approval-room]') ?? surface
+    reached.current = false
+    const come = (event: Event): void => {
+      const from = (event as FocusEvent).relatedTarget
+      if (event.target === surface || event.target === reviewButton.current || !(from instanceof Node && whole.contains(from))) reached.current = true
+    }
+    whole.addEventListener('focusin', come)
+    return () => whole.removeEventListener('focusin', come)
+  }, [surface, focusKey])
+  useLayoutEffect(() => surface && chat !== undefined
+    ? watchWords(surface, stand => { surface.toggleAttribute('data-words', stand) }) : undefined, [surface, chat])
+  useLayoutEffect(() => surface ? () => giveBack(surface) : undefined, [surface])
+  useLayoutEffect(() => surface ? () => requestGoes(surface) : undefined, [focusKey, surface])
+  useLayoutEffect(() => focused && surface && !compact && !surface.hasAttribute('inert')
+    ? askForKeyboard(surface, conversation) : undefined, [focused, focusKey, surface, conversation, compact])
+  useLayoutEffect(() => {
+    if (!reviewing || !surface) return
+    // Opened under somebody's hand, it leaves the field they are in, and keeps that in view.
+    const at = document.activeElement
+    if (at && at !== surface && surface.contains(at)) at.scrollIntoView?.({ block: 'nearest' })
+    // The keyboard comes with the person who pressed Review. A card that opens by itself takes it from nobody.
+    else if (pressed.current) surface.focus({ preventScroll: true })
+    pressed.current = false
+  }, [surface, reviewing])
+  // Told by its words, once: the focus says them where the card takes it, and folded or beside a sentence it does not.
+  useEffect(() => {
+    if (!surface || chat === undefined) return
+    const whole = surface.closest('[data-approval-room]') ?? surface
+    if (whole.parentElement?.closest('[inert], [aria-hidden="true"]')) return
+    return announceOnce(focusKey, [title, subject?.trim()].filter(Boolean).join(' '), () => reached.current)
+  }, [surface, focusKey, chat])
+  const closeReview = () => {
+    leave()
+    setOpenRequest(null)
+    requestAnimationFrame(() => {
+      const button = reviewButton.current
+      if (button?.getClientRects().length) button.focus({ preventScroll: true })
+    })
+  }
+
+  const attach = useCallback((node: HTMLElement | null) => {
+    setSurface(node)
+    if (typeof forwardedRef === 'function') forwardedRef(node)
+    else if (forwardedRef) forwardedRef.current = node
+  }, [forwardedRef])
+
+  const act = emphasis === 'primary' && !unseen ? actions.find(action => action.id === dockPrimaryAction)?.id ?? primaryProceed : undefined
+  const disclosedAction = review && actions.find(action => action.id === review.actionId)
+  const render = (action: ApprovalDialogAction) => (
+    <Action key={action.id} action={action} size="sm"
+      variant={action.id === act ? 'default' : 'secondary'} />
   )
+  const waiting = queue && <span className={styles.queue}>{queue}</span>
+  const card = (
+    <DecisionCard
+      {...surfaceEvents}
+      ref={attach}
+      data-slot="approval-card"
+      data-chat={chat}
+      data-chat-request={conversation ? '' : undefined}
+      data-focus-ring={conversation ? 'inline' : undefined}
+      onKeyDown={reviewing ? event => {
+        if (event.key === 'Escape' && !event.defaultPrevented && !composes(event.nativeEvent)) {
+          event.preventDefault()
+          closeReview()
+        }
+      } : undefined}
+      tabIndex={-1}
+      data-layout={review ? 'review' : undefined}
+      className={conversation ? `${styles.docked} ${styles.conversation}` : styles.docked}
+      heading={title}
+      mark={icon && <span className={styles.icon}>{icon}</span>}
+      aside={reviewing ? <div className={styles.reviewHeader}>{waiting}<Button variant="quiet" size="sm" onClick={closeReview}>Back</Button></div>
+        : waiting}
+      choicesSlot="approval-choices"
+      beforeActions={beforeActions}
+      request={focusKey}
+      actions={review ? actions.filter(action => action !== disclosedAction).map(render) : renderActions(render)}
+      options={review && disclosedAction && <div className={styles.disclosure}>
+        <Button variant="ghost" size="sm" aria-expanded={review.expanded} onClick={review.toggle}><DisclosureChevron open={review.expanded} />{review.disclosure}</Button>
+        {review.expanded && <Action action={disclosedAction} variant="quiet" size="sm" />}
+      </div>}
+    >
+      {conversation && children ? <div data-approval-evidence-content="">{children}</div> : children}
+    </DecisionCard>
+  )
+  if (!conversation) return card
+  const preview = subject?.trim()
+  const tailLength = preview && preview.length > 24 ? 8 : 0
+  return <div className={styles.request} data-approval-room="" data-approval-reviewing={reviewing ? '' : undefined}>
+    <div className={styles.summary}>
+      {icon && <span className={styles.icon}>{icon}</span>}
+      <span id={summaryId} className={styles.summarySubject} title={preview ? `${summaryTitle} ${preview}` : summaryTitle}>
+        <span className={styles.summaryTitle}>{summaryTitle}</span>
+        {preview && <span className={styles.summaryExcerpt}>
+          <span className={styles.summaryStart}>{tailLength ? preview.slice(0, -tailLength) : preview}</span>
+          {tailLength > 0 && <span className={styles.summaryEnd}>{preview.slice(-tailLength)}</span>}
+        </span>}
+      </span>
+      {waiting}
+      <Button ref={reviewButton} data-slot="approval-review" aria-describedby={summaryId} size="sm" onClick={() => { pressed.current = true; setOpenRequest(focusKey) }}>Review</Button>
+    </div>
+    {card}
+  </div>
 })
 ApprovalDialog.displayName = 'ApprovalDialog'
 

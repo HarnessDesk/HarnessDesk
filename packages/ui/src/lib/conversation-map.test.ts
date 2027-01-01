@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { deskContextContent, wrapContext, type Turn } from '@harnessdesk/protocol'
 
-import { buildMarks, PREVIEW_MAX, RAIL_HYSTERESIS, railFit, shouldRenderMap, stripMarkdown } from './conversation-map'
+import { buildMarks, PREVIEW_MAX, RAIL_HYSTERESIS, railFit, shouldRenderMap, spreadMarks, stripMarkdown } from './conversation-map'
 
 const turn = (id: string, items: Turn['items']): Turn =>
   ({ id, items, startedAt: 0 }) as unknown as Turn
@@ -19,6 +19,24 @@ describe('the conversation map', () => {
       { turn: 't1', kind: 'prompt', preview: 'why does checkout retry' },
       { turn: 't1', kind: 'answer', preview: 'because 502 is not listed' },
     ])
+  })
+
+  it('previews a long growing fence from the first lines of code', () => {
+    const source = 'const sample = 1;\n'.repeat(20_000)
+    const turnWithCode = turn('long', [said('```js\n' + source)])
+    expect(buildMarks([turnWithCode])[0]?.preview)
+      .toBe('const sample = 1; '.repeat(20).slice(0, PREVIEW_MAX))
+  })
+
+  it.each([
+    ['Read the sample.\n\n', '', 'Read the sample.'],
+    ['1. Read the sample.\n\n', '   ', 'Read the sample.'],
+    ['> Read the sample.\n>\n', '> ', 'Read the sample.'],
+  ])('previews a long fence beneath %s', (heading, indent, expected) => {
+    const source = (indent + 'const sample = 1;\n').repeat(20_000)
+    const long = turn('long', [said(heading + indent + '```js\n' + source)])
+    expect(buildMarks([long])[0]?.preview)
+      .toBe((expected + ' ' + 'const sample = 1; '.repeat(20)).slice(0, PREVIEW_MAX))
   })
 
   it('previews the typed words after a composed hand-off packet', () => {
@@ -197,4 +215,28 @@ it('previews a recorded wrapper lookalike as typed words', () => {
     { type: 'text', text: raw, deskContext: { prefixLength: 0 } },
   ] } as never
   expect(buildMarks([turn('typed', [prompt])])[0]?.preview).toContain('Pasted rail words')
+})
+
+it('reads a turn once, so a streamed word does not read the whole chat again', () => {
+  let reads = 0
+  const counted = (id: string): Turn => ({ id, status: 'completed', get items() { reads++; return [asked('why'), said('because')] } }) as unknown as Turn
+  const settled = [counted('t1'), counted('t2')]
+  const first = buildMarks([...settled, turn('live', [said('one')])])
+  const before = reads
+  const next = buildMarks([...settled, turn('live', [said('one more')])])
+  expect(reads).toBe(before)
+  expect(next.slice(0, 4)).toEqual(first.slice(0, 4))
+  expect(next.at(-1)?.preview).toBe('one more')
+})
+
+it('spreads a long chat over the dashes that fit, its first and last words included', () => {
+  const marks = buildMarks(Array.from({ length: 500 }, (_, index) => turn(`t${index}`, [asked(`ask ${index}`), said(`answer ${index}`)])))
+  const shown = spreadMarks(marks, 80)
+  expect(shown).toHaveLength(80)
+  expect(shown[0]?.preview).toBe('ask 0')
+  expect(shown.at(-1)?.preview).toBe('answer 499')
+  const places = shown.map(mark => marks.indexOf(mark))
+  expect(Math.max(...places.slice(1).map((place, index) => place - places[index]!))).toBeLessThanOrEqual(13)
+  // What fits is drawn as it always was.
+  expect(spreadMarks(marks.slice(0, 80), 80)).toEqual(marks.slice(0, 80))
 })

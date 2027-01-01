@@ -32,6 +32,7 @@ import { StoreProvider, PaneProvider, usePane } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { settled } from '../test/press-layout'
 import { TeamRoomPane } from './TeamRoomPane'
+import { Approvals } from './Approvals'
 import { RunDetailsView, RunDockProvider } from '../panels/run-dock'
 import { TopBarProvider, TopBarOutlet, useTopBarMore, WorkDetailsOutlet, useTopBar } from '../panels/top-bar'
 import styles from './TeamRoomPane.module.css'
@@ -69,7 +70,9 @@ vi.mock('./Conversation', () => ({
     const pane = usePane()
     useTopBar(pane?.paneId ?? '', { place: `Member ${String(pane?.sessionKey)}`, more: () => <span>Member actions</span> }, header && pane !== null)
     useTopBarMore(teamMenuOwner ?? '', () => <span>Member actions</span>, Boolean(teamMenuOwner))
-    return <div data-testid="conversation">conversation for {String(pane?.sessionKey)}<div data-slot="composer" /></div>
+    return <div data-testid="conversation">conversation for {String(pane?.sessionKey)}
+      <div data-slot="conversation-dock"><Approvals /><div data-slot="composer" /></div>
+    </div>
   },
 }))
 
@@ -420,11 +423,11 @@ const render = async (store: AppStore, at = ROOM): Promise<void> => {
   await act(async () => {})
 }
 
-it('the Team bar shares work doors and keeps view choices in its body', async () => {
+it('the Team bar holds its three views and shares the work doors', async () => {
   await render(rig().store)
   const bar = container.querySelector('[data-slot="top-bar"]')!
-  expect(bar.querySelector('[role="tablist"]')).toBeNull()
-  expect(container.querySelector('[role="tablist"][aria-label="Team views"]')).not.toBeNull()
+  expect(container.querySelectorAll('[role="tablist"][aria-label="Team views"]')).toHaveLength(1)
+  expect(bar.querySelector('[role="tablist"][aria-label="Team views"]')).not.toBeNull()
   expect([...bar.querySelectorAll('[data-work-tool]')].map(node => node.getAttribute('aria-label'))).toEqual(['Terminal', 'Changes', 'Browser', 'Files'])
   expect(bar.querySelector('[data-topbar-title] button')).not.toBeNull()
 })
@@ -547,7 +550,7 @@ it('keeps one member’s request when that member’s conversation cannot be dra
     await render(store)
     await act(async () => row('Codex').click())
     expect(container.querySelector('[data-slot="fault"]')?.textContent).toBe('This part couldn’t be shown.Try again')
-    expect(container.querySelector('[data-slot="approval-dialog-scope"] [role="dialog"]')?.textContent).toContain('make test')
+    expect(container.querySelector('[data-slot="conversation-dock"] [data-slot="approval-card"]')?.textContent).toContain('make test')
   } finally { undrawable.parts.clear() }
 })
 
@@ -605,17 +608,17 @@ const row = (text: string): HTMLElement => {
   if (text === 'Overview' || text === 'Run') text = 'Work'
   if (text === 'Board') text = 'Tasks'
   if (text === 'Findings') {
-    act(() => container.querySelector<HTMLButtonElement>('[data-team-page="board"]')!.click())
-    return [...container.querySelectorAll<HTMLElement>('[data-slot="task-navigation"] button')].find(one => one.textContent?.startsWith('Findings'))!
+    act(() => container.querySelector<HTMLButtonElement>('[data-bar-tab="board"]')!.click())
+    return [...container.querySelectorAll<HTMLElement>('[data-slot="work-view-row"] button')].find(one => one.textContent?.startsWith('Findings'))!
   }
   if (text === 'Runs' || text === 'Receipt') { topMore(); return menuRow(text === 'Runs' ? 'Run history' : 'Receipt') }
 
   if (text === 'Side by side') {
-    act(() => container.querySelector<HTMLButtonElement>('[data-team-page="room"]')!.click())
+    act(() => container.querySelector<HTMLButtonElement>('[data-bar-tab="room"]')!.click())
     act(() => container.querySelector<HTMLButtonElement>('button[title="Together"], button[title="Split"]')!.click())
     return menuRow('Split')
   }
-  const tab = [...container.querySelectorAll<HTMLElement>('[data-team-page]')].find(one => one.textContent?.startsWith(text))
+  const tab = [...container.querySelectorAll<HTMLElement>('[data-bar-tab]')].find(one => one.textContent?.startsWith(text))
   if (tab) return tab
   const seats = [...memberList().querySelectorAll<HTMLElement>('[data-slot="list-row"]')]
   const found = seats.find(entry => entry.querySelector('[data-slot="list-row-title"]')?.textContent === text) ?? seats.find(entry => entry.textContent?.includes(text) || entry.getAttribute('aria-label')?.includes(text))
@@ -626,7 +629,7 @@ const row = (text: string): HTMLElement => {
 
 /** Selection survives the shell's measured tab-to-menu fold. */
 const expectChatSelected = async (): Promise<void> => {
-  const tab = container.querySelector<HTMLElement>('[role="tab"][data-team-page="room"]')
+  const tab = container.querySelector<HTMLElement>('[role="tab"][data-bar-tab="room"]')
   if (tab) {
     expect(tab.getAttribute('aria-selected')).toBe('true')
     return
@@ -634,7 +637,7 @@ const expectChatSelected = async (): Promise<void> => {
   const trigger = container.querySelector<HTMLButtonElement>('button[title="Destination views"]')
   expect(trigger, 'folded Team destinations remain reachable').not.toBeNull()
   await act(async () => trigger!.click())
-  const chat = document.body.querySelector<HTMLElement>('[role="menuitemradio"][data-team-page="room"]')
+  const chat = document.body.querySelector<HTMLElement>('[role="menuitemradio"][data-bar-tab="room"]')
   expect(chat, 'the folded menu keeps the Chat destination').not.toBeNull()
   expect(chat!.getAttribute('aria-checked')).toBe('true')
   await act(async () => trigger!.click())
@@ -797,7 +800,7 @@ it('keeps the full stalled reason on Run and routes the other destinations there
     if (page !== 'Work') {
       const recovery = [...container.querySelectorAll('button')].find(one => one.textContent === 'Review stopped Run')
       expect(recovery, page).toBeDefined()
-      expect(recovery?.closest('[data-pane-tabs-row]'), page).not.toBeNull()
+      expect(recovery?.closest('[data-slot="work-view-row"]'), page).not.toBeNull()
     }
     expect(container.textContent, page).not.toContain('lane-1')
     expect(container.textContent, page).not.toContain('Goal')
@@ -961,7 +964,7 @@ it.each(['Overview', 'Run'])('stops the %s Run with only its open Seats, from ca
   await render(store)
   if (door === 'Run') { act(() => row('Run').click()); await act(async () => {}) }
   if (door === 'Overview') { act(() => row('Run').click()); await act(async () => {}) }
-  act(() => [...container.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button')].find(one => one.textContent === 'Stop run…')!.click())
+  act(() => [...container.querySelectorAll<HTMLButtonElement>('[data-bar-act] button')].find(one => one.textContent === 'Stop run…')!.click())
   const question = document.body.querySelector('[role="alertdialog"]')!
   expect([...question.querySelectorAll('[data-stop-seat]')].map(one => one.textContent)).toEqual([
     'Alphastops when its current turn ends', 'Betastops now',
@@ -1903,6 +1906,21 @@ it('holds the reader’s place when new things are said, and says how many', asy
   expect(container.textContent).not.toContain('new messages')
 })
 
+it('keeps the end in sight when the box under it grows, and the lines of a reader a little over it', async () => {
+  const seen = new Map<Element, () => void>()
+  vi.stubGlobal('ResizeObserver', class { constructor(private readonly report: () => void) {} observe(on: Element) { seen.set(on, this.report) } unobserve() {} disconnect() {} })
+  const { store } = rig()
+  await render(store)
+  await act(async () => row('Chat').click())
+  const stream = container.querySelector('[data-slot="room-stream"]') as HTMLDivElement
+  Object.defineProperty(stream, 'scrollHeight', { value: 1000, configurable: true })
+  Object.defineProperty(stream, 'clientHeight', { value: 400, configurable: true })
+  const read = (top: number) => { stream.scrollTop = top; act(() => stream.dispatchEvent(new Event('scroll', { bubbles: true }))); act(() => seen.get(stream)!()); return stream.scrollTop }
+  expect(read(600)).toBe(1000)
+  expect(read(550)).toBe(550)
+  vi.unstubAllGlobals()
+})
+
 /**
  * A room with no board at all must not spin.
  *
@@ -2280,6 +2298,24 @@ it('says nothing about board use while the board is empty', async () => {
  * claims below is one of the things that were true of that arrangement and
  * must not become true again.
  */
+it('has Together and Split first in More when the bar has no room for them, and says which is on', async () => {
+  const wide: Record<string, number> = { 'data-topbar-title': 180, 'data-bar-views': 190, 'data-bar-act': 100, 'data-topbar-full-tools': 200 }
+  const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, 0, this.dataset.slot === 'top-bar' ? 456 : Object.entries(wide).find(([name]) => this.hasAttribute(name) && !this.hidden)?.[1] ?? 0, 28)
+  })
+  try {
+    const { store } = rig()
+    await render(store)
+    const chat = [...container.querySelectorAll<HTMLElement>('[data-bar-tab]')].find(one => one.dataset.barTab === 'room')!
+    await act(async () => chat.click())
+    expect(container.querySelector('[data-topbar="acts"] button')).toBeNull()
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-topbar="more"] button')!.click())
+    const rows = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role^="menuitem"]')]
+    expect(rows.slice(0, 2).map(row => row.textContent)).toEqual(['Together', 'Split'])
+    expect(rows.slice(0, 2).map(row => row.getAttribute('aria-checked'))).toEqual(['true', 'false'])
+  } finally { bounds.mockRestore() }
+})
+
 it('names the room once, on a row that is also the window’s handle', async () => {
   const { store } = rig()
   await render(store)
@@ -2291,15 +2327,11 @@ it('names the room once, on a row that is also the window’s handle', async () 
   expect(memberList().querySelectorAll('[data-slot="list-row"]')).toHaveLength(2)
   const toggle = bar.querySelector('button[title="More"]')
   expect(toggle, 'the messaging toggle is on this row').not.toBeNull()
-  // Said once by each of its two owners: the bar's subject menu and the
-  // page's h1, which heads the body above the tabs. The name used to be
-  // printed by the strip above and the rail head below it as well, so a room
-  // called "Checkout rewrite" said so four times before anything was read.
+  // Said once, by the bar: the name with its menu, then the Team's views. The
+  // name used to be printed by a title over the tabs as well, and before that
+  // by a strip above and the rail head below it.
   const named = container.textContent?.split('Checkout rewrite').length ?? 1
-  expect(named - 1, 'the bar and the page head name the room').toBe(2)
-  const head = container.querySelector('[data-pane-head] h1')
-  expect(head?.textContent).toBe('Checkout rewrite')
-  expect(container.querySelector('[data-pane-head]')?.firstElementChild?.contains(head!), 'the h1 comes before the tabs').toBe(true)
+  expect(named - 1, 'the bar names the room').toBe(1)
   // A top row moves the window, like the conversation's header and the
   // sidebar's title bar. Read as a class rather than a computed style: the
   // property is Electron's and jsdom has never heard of it.
@@ -2328,8 +2360,7 @@ it('renders exactly one header, naming the Goal once, with the project’s short
   const headers = container.querySelectorAll('header')
   expect(headers.length, 'exactly one header').toBe(1)
   const bar = headers[0]!
-  expect(container.textContent?.split('Checkout rewrite').length ?? 1, 'named by the bar and the page head').toBe(3)
-  expect(container.querySelectorAll('h1')).toHaveLength(1)
+  expect(container.textContent?.split('Checkout rewrite').length ?? 1, 'named by the bar').toBe(2)
   // The state, on the header's own line, as a chip.
   expect(bar.querySelector('[data-slot="dot"]')?.getAttribute('aria-label')).toBe('Running')
   // The project's short name is visible; its absolute path is not, anywhere.
@@ -2417,6 +2448,8 @@ it("the Chat queue names its working count without repeating a generic working c
   Object.assign(store, { getSnapshot: () => withTurn })
   await render(store)
   await act(async () => row('Chat').click())
+  // At rest the box leaves the tail to who is working; opened, it says when a message goes.
+  act(() => container.querySelector<HTMLElement>('[data-slot="composer"]')!.click())
 
   expect(container.querySelector('[data-slot="room-live-line"]')).toBeNull()
   expect(container.querySelector('[data-slot="room-composer-notice"]')?.textContent).toContain('1 agent working')
@@ -2431,6 +2464,8 @@ it("keeps a concise unboxed queue notice beside the live status in the composer 
   const { store } = rig()
   await render(store)
   await act(async () => row('Chat').click())
+  // At rest the box leaves the tail to who is working; opened, it says when a message goes.
+  act(() => container.querySelector<HTMLElement>('[data-slot="composer"]')!.click())
   const line = container.querySelector<HTMLElement>('[data-slot="room-live-line"]')
   const notice = container.querySelector<HTMLElement>('[data-slot="room-composer-notice"]')
   const tail = container.querySelector('[data-slot="composer-tail"]')
@@ -2464,6 +2499,8 @@ it("the concise Chat queue does not reannounce elapsed seconds", async () => {
   Object.assign(store, { getSnapshot: () => withTurn })
   await render(store)
   await act(async () => row('Chat').click())
+  // At rest the box leaves the tail to who is working; opened, it says when a message goes.
+  act(() => container.querySelector<HTMLElement>('[data-slot="composer"]')!.click())
 
   const live = container.querySelector('[data-slot="room-composer-notice"]')!
   expect(live.getAttribute('aria-live')).toBe('polite')
@@ -2531,8 +2568,10 @@ it('keeps an unrouted settled Run’s reason once in the production Work need', 
   const { store } = rig([CLAUDE], undefined, { intents: [] }, GOAL, new Map([[execution.id, execution]]))
   await render(store)
   const run = container.querySelector('[data-slot="run-need"]')!
-  const story = 'follows “revise”. Run again from the first step, or decide the task yourself on the Board.'
-  expect(run.textContent).toContain('Card #2 answered revise')
+  const story = 'Run again from the first step, or decide the task yourself on the Board.'
+  expect(run.textContent).toContain('A step answered “revise”, and the Flow has no next step for that answer.')
+  // The host's sentence, with its card number, waits under Details.
+  expect(run.textContent).not.toContain(reason)
   expect(run.textContent).toContain(story)
   expect(container.textContent?.split(story)).toHaveLength(2)
 })
@@ -2983,14 +3022,14 @@ it('draws a pending approval in flow, in the composer’s slot — not a dialog,
   expect(live, 'the request card owns its approval status').toBeNull()
   expect(container.querySelector('[data-slot="room-composer-notice"]')?.closest('[hidden]') ?? null).toBeNull()
   expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull()
-  expect(document.querySelector('[data-slot="dialog-overlay"], [data-slot="approval-dialog-scope"]')).toBeNull()
+  expect(document.querySelector('[data-slot="dialog-overlay"], [data-chat-request]')).toBeNull()
   // The thread above it stays in the accessibility tree, and interactive.
   const stream = container.querySelector<HTMLElement>('[data-slot="room-stream"]')!
   expect(stream.closest('[inert]')).toBeNull()
   expect(stream.closest('[aria-hidden="true"]')).toBeNull()
   // Its answers for this once are numbered, denying with a reason is offered beside the deny, and exactly one is the filled act.
   const choices = [...card!.querySelectorAll<HTMLElement>('[data-slot="approval-choices"] button')]
-  expect(choices.map((one) => one.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['No, tell it instead1', 'Deny with a reason…', 'Yes, always', 'Yes2'])
+  expect(choices.map((one) => one.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['No, tell it instead1', 'Decline with a reason…', 'Yes, always', 'Allow once2'])
   expect(choices.filter((one) => one.hasAttribute('data-filled'))).toHaveLength(1)
   // The folder is named like any other folder: the project's short name,
   // the full path on hover.
@@ -3131,7 +3170,7 @@ it('keeps focus in another field when an inline approval clears', async () => {
   expect(document.activeElement, 'the composer keeps its caret on arrival').toBe(box)
 
   const input = elsewhere()
-  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.textContent?.startsWith('Yes2'))!
+  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.getAttribute('aria-label') === 'Allow once')!
   act(() => allow.click())
   await act(async () => {})
   expect(container.querySelector('[data-slot="approval-card"]')).toBeNull()
@@ -3150,7 +3189,7 @@ it('an approval arriving while the person works elsewhere takes no focus, and gi
   await act(async () => {})
   expect(document.activeElement, 'the card does not steal focus').toBe(input)
 
-  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.textContent?.startsWith('Yes2'))!
+  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.getAttribute('aria-label') === 'Allow once')!
   act(() => allow.click())
   await act(async () => {})
   expect(document.activeElement, 'nor hand it to the composer on the way out').toBe(input)
@@ -3431,7 +3470,7 @@ it('draws the chat with no header of its own', async () => {
   // its title, not repeated as a visible line in the stream or rail.
   expect(container.textContent).not.toContain('Everyone in this room reads this')
   expect(container.textContent).not.toContain('Everyone in this room')
-  const rows = [...container.querySelectorAll('[data-team-page="room"]')]
+  const rows = [...container.querySelectorAll('[data-bar-tab="room"]')]
   expect(rows, 'Chat is one section tab').toHaveLength(1)
 })
 
@@ -3571,7 +3610,7 @@ it('stops one Seat only after its question, and keeps it on the Team', async () 
 
 const stoppedGoal = (): GoalView => ({ ...GOAL, members: [
   { id: 'seat-1', openedAt: 1, closed: null, session: { runtime: 'codex', sessionId: 'c1' }, agent: { name: 'Writer' } },
-  { id: 'seat-2', openedAt: 2, closed: { at: 3 }, session: { runtime: 'claude', sessionId: 'k1' }, agent: { name: 'Reviewer' }, seatLabel: 'Claude Code · Haiku' },
+  { id: 'seat-2', openedAt: 2, closed: { at: 3 }, session: { runtime: 'claude', sessionId: 'k1' }, agent: { name: 'Reviewer' }, seatLabel: 'Claude Code · Haiku', ran: { on: [{ model: 'Haiku', effort: null }], workedMs: 1000 } },
 ] } as unknown as GoalView)
 
 it('opens the kept conversation of a stopped Seat, not the Team’s Chat (#2830)', async () => {
@@ -4343,7 +4382,7 @@ it('an unrouted settled Run says Needs you once and keeps its Work need reason',
   const { store } = rig([], undefined, { members: [] }, GOAL, new Map([[execution.id, execution]]))
   await render(store)
   expect(container.querySelector('header [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Needs you')
-  const story = 'Nothing in Build follows “no-pr”. Run again from the first step, or decide the task yourself on the Board.'
+  const story = 'answered “no-pr”, and the Flow has no next step for that answer.'
   expect(container.querySelector('[data-slot="run-need"]')?.textContent).toContain(story)
   expect(container.textContent?.split(story)).toHaveLength(2)
   expect(container.querySelector('[aria-label="Run"] [data-slot="chip"]')).toBeNull()
@@ -4413,7 +4452,7 @@ it.each(['running', 'settled'] as const)('discovers an uncached %s Run when open
 })
 
 const chooseRunsFilter = async (label: string): Promise<void> => {
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-slot="page-options"] button[title="View"]')!.click())
+  await act(async () => container.querySelector<HTMLButtonElement>(':is([data-bar-act], [data-slot="work-view-row"]) button[title="View"]')!.click())
   const choice = [...document.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(one => one.textContent?.startsWith(label))!
   expect(choice).toBeDefined()
   await act(async () => choice.click())
@@ -4587,7 +4626,7 @@ it('opens the current trigger Run directly from Overview even after choosing ano
   await openOverviewRun()
   await pickTeamPage('Runs')
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="Open Run 1:"]')!.click())
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-team-page="overview"]')!.click())
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-bar-tab="overview"]')!.click())
   await openOverviewRun()
 })
 
@@ -4868,7 +4907,7 @@ it("opens a pending Work request in Chat and answers through its existing approv
   expect(row('Chat').textContent).toBe('Chat1')
   const openChat = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Open Chat')!
   await act(async () => openChat.click())
-  const docked = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-card"] button')].find(one => /^Yes\d?$/.test(one.textContent ?? ''))!
+  const docked = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-card"] button')].find(one => one.getAttribute('aria-label') === 'Allow once')!
   await act(async () => docked.click())
   expect(respondToApproval).toHaveBeenCalledExactlyOnceWith(sessionKey('codex', 'c1'), 'a1', { type: 'option', optionId: 'yes' })
 })
@@ -4983,7 +5022,7 @@ it('a receipt that kept no Seat at all shows its zero count', async () => {
    ever had a Run. A Team with no Run used to start on the Agents list, as an open one does, and a person-made Team
    that wrapped read as a list of names with the record behind a way back (#1317). `receiptGoal` is exactly that Team:
    made by a person, never given a Flow. */
-const showing = (): string | null => container.querySelector('[data-team-page][aria-selected="true"]')?.getAttribute('data-team-page') ?? null
+const showing = (): string | null => container.querySelector('[data-bar-tab][aria-selected="true"]')?.getAttribute('data-bar-tab') ?? null
 const KEPT = [{ seat: 'kept', agent: 'Writer', seatLabel: 'Alpha', session: { runtime: 'codex', sessionId: 'c1' } }]
 
 it.each([true, false])('an empty wrapped Chat makes no delivery promise to a kept Seat (messaging: %s)', async messaging => {
@@ -5074,8 +5113,7 @@ it('the Team frame puts worded page tabs and four standing tools in its canonica
  const {store}=rig(undefined,undefined,{},GOAL)
  await render(store)
  const bar=container.querySelector('[data-slot="top-bar"]')!
- expect(bar.querySelectorAll('[role="tab"]')).toHaveLength(0)
- expect([...container.querySelectorAll('[role="tab"][data-team-page]')].map(one=>one.getAttribute('data-team-page'))).toEqual(['overview','board','room'])
+ expect([...bar.querySelectorAll('[role="tab"][data-bar-tab]')].map(one=>one.getAttribute('data-bar-tab'))).toEqual(['overview','board','room'])
  expect([...bar.querySelectorAll('[data-work-tool]')].map(one=>one.getAttribute('data-work-tool'))).toEqual(['terminal','changes','browser','files'])
  expect(bar.querySelector('[data-slot="avatar-stack"]')).toBeNull()
  act(()=>row('Overview').click()); await act(async()=>{})
@@ -5085,10 +5123,10 @@ it('the Team frame puts worded page tabs and four standing tools in its canonica
 it('keeps worded tab counts and no-Run refusal accessible in the canonical bar', async () => {
  const {store}=rig(undefined,undefined,{},GOAL)
  await render(store)
- const board=container.querySelector<HTMLButtonElement>('[data-team-page="board"]')!
+ const board=container.querySelector<HTMLButtonElement>('[data-bar-tab="board"]')!
  expect(board.textContent).toContain('Tasks2')
  expect(board.querySelector('svg')).toBeNull()
- expect(container.querySelector('[data-team-page="run"]')).toBeNull()
+ expect(container.querySelector('[data-bar-tab="run"]')).toBeNull()
  expect(row('Work').getAttribute('aria-selected')).toBe('true')
 })
 
@@ -5127,7 +5165,7 @@ it('keeps Work usable for a Team with no Run', async () => {
  const {store}=rig(); await render(store)
  expect(row('Work').getAttribute('aria-selected')).toBe('true')
  expect(container.textContent).toContain('No Run recorded.')
- expect(container.querySelector('[data-team-page="run"]')).toBeNull()
+ expect(container.querySelector('[data-bar-tab="run"]')).toBeNull()
 })
 
 it('keeps held board messages checked in Chat Send to', async () => {
@@ -5578,7 +5616,7 @@ it('a ready Team without a Run says Done in its header and keeps Overview uncoun
  const {store}=rig([],undefined,{intents:[]},{...GOAL,activity:'ready-to-wrap'})
  await render(store)
  expect(container.querySelector('header [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Done')
- expect(container.querySelector('[data-team-page="overview"]')?.textContent).toBe('Work')
+ expect(container.querySelector('[data-bar-tab="overview"]')?.textContent).toBe('Work')
 })
 
 it('opening another Team tab acknowledges its news through the host', async () => {
@@ -5678,7 +5716,7 @@ it('acknowledges ready, ended Run and unread Seat news arriving while the Team i
 it('keeps generated Seat identity and work context off the compact roster lines', async () => {
  const nickname = 'Implementer · Codex Model A · High'
  const peer = {...CODEX, nickname, model:'model-a', title:'Implementer'}
- const view = {...GOAL, members:[{id:'compact-seat', session:{runtime:'codex',sessionId:'c1'},role:'implementer',openedAt:1,closed:null,agent:{name:'Implementer'},seatLabel:'Codex Model A · High'}]} as unknown as GoalView
+ const view = {...GOAL, members:[{id:'compact-seat', session:{runtime:'codex',sessionId:'c1'},role:'implementer',openedAt:1,closed:null,agent:{name:'Implementer'},seatLabel:'Codex Model A · High',ran:{on:[{model:'Model A',effort:null}],workedMs:0}}]} as unknown as GoalView
  const {store}=rig([peer],undefined,{},view)
  const snapshot={...store.getSnapshot(),models:[{id:'model-a',displayName:'Model A',reasoningLevels:[],supportsImages:false}]} as AppSnapshot
  Object.assign(store,{getSnapshot:()=>snapshot,modelsFor:vi.fn(async()=>[{id:'model-a',displayName:'Model A'}])})
@@ -5705,24 +5743,34 @@ it('preserves a custom Seat nickname while keeping model and status separate', a
  expect(seat.textContent).toContain('Working')
 })
 
-it('updates the Work and Details model after the conversation reports a composer choice', async () => {
+it('names on Work and in Details what the record says a Seat ran on, not the choice its loaded chat now shows', async () => {
  const member = {id:'reviewer', session:{runtime:'codex',sessionId:'c1'}, role:'reviewer', openedAt:1,
-  closed:null, seat:{model:'model-a'}, seatLabel:'Model A'} as unknown as GoalView['members'][number]
+  closed:null, seat:{model:'model-c'}, seatLabel:'Codex · Model C', ran:{on:[{model:'Model A',effort:null}],workedMs:0}} as unknown as GoalView['members'][number]
  const {store}=rig([{...CODEX,nickname:'Reviewer',model:'model-a'}],undefined,{}, {...GOAL,members:[member]})
  const first=store.getSnapshot()
  const key=sessionKey('codex','c1')
  const session=first.sessions.get(key)!
- Object.assign(store,{modelsFor:vi.fn(async()=>[{id:'model-a',displayName:'Model A'}])})
  await render(store)
- expect(container.querySelector('[data-slot="team-overview"]')?.textContent).toContain('Model A')
+ const work=()=>container.querySelector('[data-slot="team-overview"]')!.textContent
+ expect(work()).toContain('Model A')
  expect(memberList().textContent).toContain('Model A')
+ // A model picked for the next turn has not run anything yet, and the asked-for one never did.
  const option = { id:'selected-model', label:'Model', category:'model', type:'select',
-  currentValue:'model-b', choices:[{value:'model-a',label:'Model A'},{value:'model-b',label:'Model B'}] } as const
- const updated={...first,sessions:new Map(first.sessions).set(key,{...session,options:[option]})}
- Object.assign(store,{getSnapshot:()=>updated})
+  currentValue:'model-b', choices:[{value:'model-b',label:'Model B'}] } as const
+ const picked={...first,sessions:new Map(first.sessions).set(key,{...session,options:[option]})}
+ Object.assign(store,{getSnapshot:()=>picked})
  await render(store)
- expect(container.querySelector('[data-slot="team-overview"]')?.textContent).toContain('Model B')
- expect(memberList().textContent).toContain('Model B')
+ expect(work()).not.toContain('Model B')
+ expect(memberList().textContent).not.toContain('Model B')
+ expect(work()).not.toContain('Model C')
+ // Its next turn ran on it, and the chat has since been put down.
+ const goal=picked.goals.get(ROOM)!
+ const after={...picked,sessions:new Map([...picked.sessions].filter(([one])=>one!==key)),goals:new Map(picked.goals).set(ROOM,{...goal,
+  members:[{...member,ran:{on:[{model:'Model A',effort:null},{model:'Model B',effort:null}],workedMs:5000}}]})}
+ Object.assign(store,{getSnapshot:()=>after})
+ await render(store)
+ expect(work()).toContain('Model B, earlier Model A')
+ expect(memberList().textContent).toContain('Model B, earlier Model A')
 })
 
 it('keeps Work and Details seats in seating order when one finishes a turn', async () => {
@@ -5751,15 +5799,15 @@ it('omits empty destination counts and the redundant singular Run history count'
  const snapshot={...store.getSnapshot(),findings:new Map([[ROOM,{rows:[],filter:'all' as const,next:null,loading:false,error:null,problem:null,totals:{all:0}}]])}
  Object.assign(store,{getSnapshot:()=>snapshot})
  await render(store)
- expect(container.querySelector('[data-team-page="run"]')).toBeNull()
- expect(container.querySelector('[data-team-page="board"]')?.textContent).toBe('Tasks')
- expect(container.querySelector('[data-team-page="findings"]')).toBeNull()
+ expect(container.querySelector('[data-bar-tab="run"]')).toBeNull()
+ expect(container.querySelector('[data-bar-tab="board"]')?.textContent).toBe('Tasks')
+ expect(container.querySelector('[data-bar-tab="findings"]')).toBeNull()
 })
 
 it('offers Work Tasks and Chat as the only primary Team destinations', async () => {
   const { store } = rig([], undefined, { members: [] }, GOAL)
   await render(store)
-  expect([...container.querySelectorAll('[data-team-page]')].map(one => one.textContent?.replace(/\d+$/, ''))).toEqual(['Work', 'Tasks', 'Chat'])
+  expect([...container.querySelectorAll('[data-bar-tab]')].map(one => one.textContent?.replace(/\d+$/, ''))).toEqual(['Work', 'Tasks', 'Chat'])
   expect(container.querySelector('[data-slot="team-overview"]')).not.toBeNull()
   await act(async () => row('Tasks').click())
   expect([...container.querySelectorAll('button')].some(one => one.textContent?.startsWith('Findings'))).toBe(true)
@@ -5790,7 +5838,7 @@ it('keeps the drafted composer visible and its audience intact while an approval
  expect(box.value).toBe('Keep this draft while I review')
  expect(audience().textContent).toBe(audienceBefore)
  expect(container.querySelector('[data-slot="room-stream"]')).not.toBeNull()
- const yes=[...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-card"] button')].find(one=>/^Yes\d?$/.test(one.textContent??''))!
+ const yes=[...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-card"] button')].find(one=>one.getAttribute('aria-label')==='Allow once')!
  await act(async()=>yes.click())
  expect(respondToApproval).toHaveBeenCalledOnce()
  expect(box.value).toBe('Keep this draft while I review')
@@ -5822,7 +5870,7 @@ it('offers a way to an approval arriving below the fold without moving the reade
  await act(async()=>raise(PENDING.map(one=>({...one,approval:{...one.approval}}))))
  expect(waiting(),'the same request is not a new arrival').toBeUndefined()
  expect(respondToApproval).not.toHaveBeenCalled()
- const yes=[...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-card"] button')].find(one=>/^Yes\d?$/.test(one.textContent??''))!
+ const yes=[...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-card"] button')].find(one=>one.getAttribute('aria-label')==='Allow once')!
  await act(async()=>yes.click())
  expect(respondToApproval).toHaveBeenCalledWith(sessionKey('codex','c1'),'a1',{type:'option',optionId:'yes'})
  expect(box.value).toBe('Keep this draft while reading earlier messages')
@@ -5869,8 +5917,8 @@ it('keeps duplicate generated Agent names distinct and their real glyphs unframe
 
 it('names two Seats of one Agent on the same model by role and ordinal in Work, never by model', async () => {
  const members=[
-  {id:'first',session:{runtime:'codex',sessionId:'c1'},role:'reviewer',agent:{name:'API reviewer'},seatLabel:'Codex · Model A · High',openedAt:1,closed:null},
-  {id:'second',session:{runtime:'codex',sessionId:'c2'},role:'reviewer',agent:{name:'API reviewer'},seatLabel:'Codex · Model A · High',openedAt:2,closed:null},
+  {id:'first',session:{runtime:'codex',sessionId:'c1'},role:'reviewer',agent:{name:'API reviewer'},seatLabel:'Codex · Model A · High',ran:{on:[{model:'Model A',effort:'High'}],workedMs:0},openedAt:1,closed:null},
+  {id:'second',session:{runtime:'codex',sessionId:'c2'},role:'reviewer',agent:{name:'API reviewer'},seatLabel:'Codex · Model A · High',ran:{on:[{model:'Model A',effort:'High'}],workedMs:0},openedAt:2,closed:null},
  ] as unknown as GoalView['members']
  const peers=[{...CODEX,nickname:'API reviewer · Codex · Model A · High'},{...CODEX,sessionId:'c2',nickname:'API reviewer · Codex · Model A · High 2'}]
  const {store}=rig(peers,undefined,{}, {...GOAL,members})
@@ -5920,13 +5968,13 @@ it('returns from the originating pending approval conversation to Chat without a
   const request = store.getSnapshot().approvals[0]
   const open = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-card"] button')].find(one => one.textContent === 'Open conversation')!
   await act(async () => open.click())
-  const scope = container.querySelector('[data-slot="approval-dialog-scope"]')!
+  const scope = container.querySelector('[data-slot="conversation-dock"] [data-slot="approval-card"]')!
   expect(scope).not.toBeNull()
   expect(scope.closest(`.${styles.columnBody}`)).not.toBeNull()
   expect(row('Chat').closest(`.${styles.columnBody}`)).toBeNull()
   expect(container.querySelector('[data-testid="conversation"]')?.textContent).toContain(String(PENDING[0]!.key))
   await pickTeamPage('Chat')
-  expect(container.querySelector('[data-slot="approval-dialog-scope"]')).toBeNull()
+  expect(container.querySelector('[data-slot="conversation-dock"] [data-slot="approval-card"]')).toBeNull()
   expect(container.querySelector('[data-slot="approval-card"]')).not.toBeNull()
   expect(store.getSnapshot().approvals[0]).toBe(request)
   expect(respondToApproval).not.toHaveBeenCalled()
@@ -5956,7 +6004,7 @@ it('stops a Run that waits for the person from its Run workspace', async () => {
   store.stopFlowExecution = stopping
   await render(store)
   act(() => row('Run').click()); await act(async () => {})
-  const action = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button')].find(one => one.textContent === 'Stop run…')!
+  const action = [...container.querySelectorAll<HTMLButtonElement>('[data-bar-act] button')].find(one => one.textContent === 'Stop run…')!
   expect(action.disabled).toBe(false)
   act(() => action.click())
   const dialog = document.body.querySelector('[role="alertdialog"]')!
@@ -5973,7 +6021,7 @@ it('allows a stopped protected Run to finish cleanup from its Run workspace afte
   store.stopFlowExecution = stopping
   await render(store)
   act(() => row('Run').click()); await act(async () => {})
-  const action = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button')].find(one => one.textContent === 'Stop run…')!
+  const action = [...container.querySelectorAll<HTMLButtonElement>('[data-bar-act] button')].find(one => one.textContent === 'Stop run…')!
   expect(action.disabled).toBe(false)
   expect(container.textContent).toContain('Stopped')
   act(() => action.click())

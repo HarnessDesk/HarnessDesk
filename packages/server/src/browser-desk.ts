@@ -87,7 +87,7 @@ const allowance = byAgent(shape<BrowserAllowance>({
 }))
 const capabilities = shape<BrowserCapabilities>({
   startSession: bool, startFlow: maybe(bool), steer: maybe(bool), queueNow: maybe(bool), tasks: maybe(bool), markUnread: maybe(bool), findings: maybe(bool), checkRetry: maybe(bool),
-  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, changeModel: maybe(bool), agentModels: maybe(bool), denyWithReason: maybe(bool), cancelWithReason: maybe(bool), searchContent: maybe(bool),
+  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, changeModel: maybe(bool), agentModels: maybe(bool), denyWithReason: maybe(bool), cancelWithReason: maybe(bool), searchContent: maybe(bool), questionOptions: maybe(yes),
 })
 
 const grantsOf = (tiers: readonly PhoneTier[]): BrowserGrants => ({ start: tiers.includes('run'), answer: tiers.includes('answer') })
@@ -130,7 +130,10 @@ const turn = oneOf<BrowserTurn>('type', {
   you: shape<Turn<'you'>>({ type: word('you'), id: str, text: str, attachments: list(str), lead: maybe(shape<{ readonly name: string }>({ name: str })), cut: maybe(yes) }),
   agent: shape<Turn<'agent'>>({ type: word('agent'), id: str, markdown: str, notice: maybe(yes), cut: maybe(yes) }),
   work: shape<Turn<'work'>>({ type: word('work'), id: str, seconds: num, summary: str, steps: list(step), running: maybe(yes) }),
-  changes: shape<Turn<'changes'>>({ type: word('changes'), id: str, files: list(change) }),
+  changes: shape<Turn<'changes'>>({
+    type: word('changes'), id: str, files: list(change),
+    notes: maybe(list(shape<NonNullable<Turn<'changes'>['notes']>[number]>({ text: str, paths: list(str) }))),
+  }),
   // What is asked is read whole here or the request is not offered at all: `command` and `why` are never shortened.
   approval: value => {
     const ask = approvalTurn(value)
@@ -141,10 +144,11 @@ const turn = oneOf<BrowserTurn>('type', {
   },
 })
 const question = shape<PhoneQuestionCard>({
-  id: str, questions: every(shape<PhoneQuestionCard['questions'][number]>({ prompt: str, options: every(str), multiple: bool, typed: bool })),
+  id: str, canDecline: maybe(yes),
+  questions: every(shape<PhoneQuestionCard['questions'][number]>({ prompt: str, options: every(str), multiple: bool, typed: bool, optional: maybe(yes) })),
 })
 const queue = shape<PhoneWorkQueue>({
-  held: maybe(str), more: maybe(num), replies: list(shape<PhoneQueuedReply>({ id: str, rev: maybe(str), text: str, photos: maybe(num), sendAt: maybe(num), sending: maybe(yes), canDiscard: maybe(yes) })),
+  held: maybe(str), delivering: maybe(yes), more: maybe(num), replies: list(shape<PhoneQueuedReply>({ id: str, rev: maybe(str), text: str, photos: maybe(num), sendAt: maybe(num), sending: maybe(yes), canDiscard: maybe(yes) })),
 })
 const sessionPermission = shape<PhoneSessionPermission>({
   id: str, name: str, value: str, choices: list(shape<PhoneSessionPermission['choices'][number]>({ value: str, name: str, description: maybe(str), risky: maybe(yes) })),

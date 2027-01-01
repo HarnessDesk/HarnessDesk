@@ -3,11 +3,14 @@ import { installFramePreviewFixture } from './frame-preview-fixture'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import { applyPageFrameActions, type PageFrameActions } from './frame-page-actions'
 import { pageChoiceFor } from './frame-actions'
+import { expectOneRowHead, ownPageName, PAGE_CONTROLS, pageName, settleFrameBar, VIEW_ROW } from './bar-places'
 export const expectSettingsChrome = async (page: Page, width: number): Promise<void> => {
   const bar = page.locator('[data-slot="top-bar"]:visible')
   await expect(bar).toHaveCount(1)
   await expect(bar.locator('[data-topbar-title]')).toHaveCount(0)
-  await expect(page.locator('[data-page-destination="settings"]:visible h1')).toHaveText(/\S/)
+  // Named once: on the page itself, or by the bar once that is narrow.
+  await expect(pageName(page)).toHaveText(/\S/)
+  await expect(ownPageName(page)).toHaveCount((await bar.locator('..').boundingBox())!.width >= FRAME.bar.narrow ? 1 : 0)
   await expect(bar.locator('..')).toHaveJSProperty('clientHeight', FRAME.bar.height)
   if (width >= FRAME.fold.sidebarFloats) {
     await expect(bar.locator('[data-topbar="lead"] button')).toHaveCount(0)
@@ -30,22 +33,17 @@ export const expectSettingsChrome = async (page: Page, width: number): Promise<v
   await expect(bar.getByRole('button', { name: 'Forward', exact: true })).toHaveCount(0)
 }
 /**
- * The title of a page that opens with it centres in a bar-tall row at the
- * body's top, and, while the sidebar shows, its top is the wordmark's top.
+ * A page has one head and one h1, its name, over its first words: in the
+ * window's bar, or in the page's own first row where its column is centred.
+ * What the page holds starts 16 under that head; under a head of its own a
+ * section keeps the 32 it stands from everything before it.
  */
-export const expectTitleOnWordmarkLine = async (page: Page, column: Locator): Promise<void> => {
-  const title = column.locator('[data-page-head] h1').first()
-  const head = column.locator('[data-page-head]').first()
-  const [titleBox, headBox, columnBox] = [(await title.boundingBox())!, (await head.boundingBox())!, (await column.boundingBox())!]
-  expect(headBox.height, 'the title row is one bar tall').toBeGreaterThanOrEqual(FRAME.bar.height)
-  expect(Math.abs(headBox.y - columnBox.y), 'the title row starts at the body top').toBeLessThanOrEqual(1)
-  expect(Math.abs(titleBox.y + titleBox.height / 2 - (headBox.y + headBox.height / 2)), 'the title centres in its row').toBeLessThanOrEqual(1)
-  const wordmark = page.locator('[data-left-brand] [data-role="wordmark"]:visible')
-  if (await wordmark.count()) {
-    const mark = (await wordmark.first().boundingBox())!
-    expect(Math.abs(titleBox.y - mark.y), 'the title stands on the wordmark line').toBeLessThanOrEqual(0.5)
-    expect(titleBox.height).toBeCloseTo(mark.height, 0)
-  }
+export const expectPageHead = async (column: Locator): Promise<void> => {
+  const head = await expectOneRowHead(column)
+  expect(head.names.map(name => [name.inBar, name.role]), "the page's one h1 is its name, in its place").toEqual([[!head.own, head.own ? 'page' : 'section']])
+  const start = FRAME.page.gutter - FRAME.page.canvasGutter
+  expect(head.first!.top - (head.row ?? head.bar).bottom, head.own && head.first!.section ? 'the first section starts 32 under the head' : 'the first block starts 16 under the head')
+    .toBeCloseTo(head.own && head.first!.section ? 2 * start : start, 0)
 }
 export const measureDestination = async (page: Page, query: string, widthKind: 'reading' | 'settings' | 'wide' | 'canvas', theme: 'light' | 'dark', width: number, actions: PageFrameActions = {}): Promise<void> => {
   await installFramePreviewFixture(page)
@@ -82,22 +80,18 @@ export const measureDestination = async (page: Page, query: string, widthKind: '
   }
   const column = page.locator(`[data-page-destination]:visible [data-slot="page"][data-width="${widthKind}"]`).first()
   await expect(column).toBeVisible()
-  if (widthKind !== 'canvas') {
-    const title = column.getByRole('heading', { level: 1 })
-    await expect(title).toHaveCount(1)
-    await expect(title).toHaveAttribute('data-role', 'page')
-    const edge = await column.evaluate(node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft))
-    expect((await title.boundingBox())!.x, 'the content column anchors the page title').toBeCloseTo(edge, 1)
-  }
+  await settleFrameBar(bar)
+  await expectPageHead(column)
   const value = await column.evaluate(element => {
     const css = getComputedStyle(element), box = element.getBoundingClientRect()
     const host = element.parentElement!, outer = host.getBoundingClientRect()
-    // A reserved scrollbar gutter is outside the usable scrollport content.
-    const available = host.clientWidth, viewportLeft = outer.left + host.clientLeft
+    // The scroll box keeps its scrollbar's strip whether or not it scrolls, and
+    // the page takes that much out of its own end inset.
+    const available = outer.width, strip = outer.width - host.clientWidth
     const left = parseFloat(css.paddingLeft), right = parseFloat(css.paddingRight)
     const contentLeft=box.left+left,contentRight=box.right-right
-    return { width: box.width - left - right, available, left, right,
-      top: parseFloat(css.paddingTop), centre: (box.left + box.right) / 2 - (viewportLeft + available / 2),
+    return { width: box.width - left - right, available, strip, left, right,
+      top: parseFloat(css.paddingTop), centre: (contentLeft + contentRight) / 2 - (outer.left + available / 2),
       edges: [...element.children].filter(child => getComputedStyle(child).display !== 'none' && child.getClientRects().length > 0)
         .map(child => {
           const childBox=child.getBoundingClientRect()
@@ -105,19 +99,9 @@ export const measureDestination = async (page: Page, query: string, widthKind: '
         }) }
   })
   const gutter = widthKind === 'canvas' ? FRAME.page.canvasGutter : FRAME.page.gutter
-  // A page that opens with its title starts at the body's top, its title row
-  // one bar tall, so the title stands on the sidebar wordmark's line
-  // (docs/decisions.md, "A page title stands on the wordmark's line").
-  const opensWithTitle = await column.evaluate(node => {
-    const lead = (element: Element | null) => element?.matches('[data-slot="page-options"]') && !!element.querySelector(':scope > [data-page-head]')
-    const first = node.firstElementChild
-    return !!lead(first) || !!lead(first?.firstElementChild ?? null)
-  })
-  const topInset = opensWithTitle ? 0
-    : actions.expectedTopInset === 'page' ? FRAME.page.gutter - FRAME.page.canvasGutter + 1
-    : gutter
-  expect([value.left, value.right, value.top]).toEqual([gutter, gutter, topInset])
-  if (opensWithTitle) await expectTitleOnWordmarkLine(page, column)
+  // Every page starts 16 under the bar that names it; a dense canvas keeps its own frame unless it asks for the page's.
+  const top = widthKind === 'canvas' && actions.expectedTopInset !== 'page' ? gutter : FRAME.page.gutter - FRAME.page.canvasGutter
+  expect([value.left, value.right + value.strip, value.top]).toEqual([gutter, gutter, top])
   const expected = widthKind === 'canvas' ? value.available - 2 * gutter
     : Math.min(FRAME.page[widthKind], value.available - 2 * gutter)
   expect(value.width).toBeCloseTo(expected, 0)
@@ -147,9 +131,9 @@ export const expectDestinationTab = async (page: Page, value: string): Promise<v
     if (value === 'runs' || value === 'receipt') {
       await expect(page.getByRole('button', { name: 'Back to Work', exact: true })).toBeVisible()
     } else {
-      await expect(page.locator(`[data-team-page="${primary}"]:visible`)).toHaveAttribute('aria-selected', 'true')
+      await expect(page.locator(`[data-bar-tab="${primary}"]:visible`)).toHaveAttribute('aria-selected', 'true')
       if (value === 'board' || value === 'findings') {
-        const findings = page.locator('[data-slot="task-navigation"]').getByRole('button', { name: /^Findings(?:\s|$)/ })
+        const findings = page.locator(VIEW_ROW).getByRole('button', { name: /^Findings(?:\s|$)/ })
         await expect(findings).toBeVisible()
         await expect(findings).toHaveAttribute('aria-pressed', String(value === 'findings'))
       }
@@ -157,12 +141,12 @@ export const expectDestinationTab = async (page: Page, value: string): Promise<v
     return
   }
   if (value === 'skill' || value === 'mcp') {
-    await expect(page.getByRole('radiogroup', { name: 'Customize sections', exact: true })
-      .getByRole('radio', { name: value === 'skill' ? 'Skills' : 'MCP', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('[data-slot="top-bar"]:visible').getByRole('tablist', { name: 'Customize sections', exact: true })
+      .getByRole('tab', { name: value === 'skill' ? 'Skills' : 'MCP', exact: true })).toHaveAttribute('aria-selected', 'true')
     return
   }
   const choice = pageChoiceFor(value)
-  await page.locator('[data-slot="page-options"]:visible').getByTitle(choice.title, { exact: true }).click()
+  await page.locator(PAGE_CONTROLS).getByTitle(choice.title, { exact: true }).click()
   const item = page.getByRole('menuitemradio').filter({ has: page.getByText(choice.label, { exact: true }) })
   await expect(item).toHaveAttribute('aria-checked', 'true')
   await page.keyboard.press('Escape')

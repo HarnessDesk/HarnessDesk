@@ -9,7 +9,8 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-gutter: stable both-edges;
+  scrollbar-gutter: var(--thread-gutter, stable both-edges);
+  mask-image: var(--thread-fade, none);
 }
 .dock {
   position: absolute;
@@ -25,14 +26,46 @@
 
 .shell[data-dock-in-flow] {
   --composer-h: 0px;
+  container-type: size;
 }
 
 .shell[data-dock-in-flow] > .dock {
   position: relative;
   inset: auto;
+  flex: none;
   margin-block-end: var(--shared-composer-h, 0px);
   padding-block-start: 0;
   background: var(--hd-background);
+}
+
+/* The box rests: the chat reaches down into the air the box opens into, and
+   its end keeps clear of that air. Opened, the box covers just that much, so
+   no line moves. */
+.shell[data-dock-in-flow][data-box-rests] {
+  --composer-h: var(--box-air, var(--hd-composer-air));
+}
+
+.shell[data-dock-in-flow][data-box-rests] > .dock {
+  margin-block-start: calc(-1 * var(--box-air, var(--hd-composer-air)));
+  padding-block-start: var(--box-air, var(--hd-composer-air));
+  background: linear-gradient(to bottom, transparent var(--box-air, var(--hd-composer-air)), var(--hd-background) var(--box-air, var(--hd-composer-air)));
+}
+
+/* A request's card is measured for the room there is: with its box at rest it
+   has what it will have when somebody writes, so it neither folds nor opens
+   under their hands. */
+.shell[data-dock-in-flow][data-box-rests] > .dock[data-asks] {
+  margin-block-start: 0;
+  background: var(--hd-background);
+}
+
+.shell[data-dock-in-flow][data-box-rests][data-asks] {
+  --composer-h: 0px;
+}
+
+.shell[data-box-rests]:not([data-dock-in-flow]) > .dock {
+  padding-block-start: calc(var(--hd-space-4) + var(--box-air, var(--hd-composer-air)));
+  background: linear-gradient(to bottom, transparent var(--box-air, var(--hd-composer-air)), var(--hd-background) calc(var(--hd-space-4) + var(--box-air, var(--hd-composer-air))));
 }
 
 .shell[data-dock-in-flow]:has(> .dock) .thread {
@@ -44,4 +77,151 @@
   display: none;
 }
 
+/* The transcript yields first. The request uses what remains after the
+   composer, bars and shared composer have taken their own space. The card says
+   on the shell and the tile that it stands there (design/ui/approval-room.ts): asked
+   with :has(), each change in the chat would have the browser look through all
+   of its turns for it. */
+.shell[data-dock-in-flow][data-request] > .dock {
+  flex: 0 1 auto;
+  min-block-size: 0;
+}
+
+.shell[data-request]:not([data-request-compact]) > [data-conversation-body] {
+  min-block-size: calc(2 * var(--hd-line));
+}
+
+.dock > :not([data-inset='docked']) {
+  flex: none;
+}
+
+.dock > [data-inset='docked']:has([data-chat-request]),
+.dock > [data-inset='docked']:has([data-chat-request]) > [data-reading-measure] {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+/* Below the evidence minimum, the summary and composer still have priority. */
+.dock:has([data-approval-compact]) > [data-inset='docked'] {
+  --approval-column-block: var(--hd-space-0-5);
+  flex: none;
+}
+
+.dock[data-folded-bars]:has([data-approval-compact]) > [data-inset='bars'] {
+  flex: 0 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+/* In a short tile, Review borrows the full height of its column. */
+:global([data-slot='side-by-side-tile'][data-request-reviewing]) {
+  --tile-review-rows: 1 / -1;
+  position: absolute;
+  inset: 0 0 var(--tile-review-clearance, var(--composer-h, 0px));
+  background: var(--hd-background);
+  z-index: calc(var(--hd-z-sticky) + 1);
+}
+
+/* Review is an explicit reading view inside this conversation. */
+.shell[data-request-reviewing] > :not(.dock),
+.dock[data-request-reviewing] > :not([data-inset='docked']) {
+  display: none;
+}
+
+.shell[data-dock-in-flow] > .dock:has([data-approval-reviewing]) {
+  flex: 1;
+  margin-block-end: 0;
+  /* There is no box for the resting one's air to be over. */
+  padding-block-start: 0;
+}
+
+.dock:has([data-approval-reviewing]) > [data-inset='docked'] {
+  --approval-column-inline: var(--hd-space-1);
+  --approval-column-block: var(--hd-space-1);
+}
+
+.dock:has([data-approval-reviewing]) [data-approval-room] { flex: 1; }
+
+.dock:has([data-approval-reviewing]) > [data-inset='docked'],
+.dock:has([data-approval-reviewing]) [data-reading-measure] {
+  flex: 1;
+}
+
+.dock:has([data-chat-request]) [data-composer-text] {
+  /* Leave room for a prompt that wraps on the narrowest pane. */
+  max-block-size: min(var(--hd-composer-max), max(25cqh, calc(2 * var(--hd-composer-line) + var(--hd-space-4) + var(--hd-space-1-5))));
+}
+
 .dockLead { display: flex; justify-content: center; padding-block-end: var(--hd-space-2); }
+
+.turnDivider {
+  max-width: var(--hd-column);
+  margin: var(--hd-space-4) auto 6px; /* desk: canonical One UI System scale */
+}
+
+/* A turn far out of sight keeps its place and is neither styled nor laid out.
+   It stays in the document for a selection, a copy and printing. In sight it is
+   never contained: that clips a focus ring and the hover ground of a row that
+   reaches past the column. */
+.turnResting {
+  content-visibility: auto;
+  contain-intrinsic-block-size: var(--turn-height);
+}
+
+/* A block with a turn in sight is no box: its turns stand in the page's stack.
+   With none it is a single one of a known height, so that what changes inside
+   or outside it is laid out without the other. Its turns stay reachable for a
+   screen reader, which content-visibility on the block would take from it. */
+.turnBlock {
+  display: contents;
+}
+
+.turnBlockResting {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hd-page-stack);
+  contain: strict;
+  block-size: calc(var(--turns-height) + var(--turns-between) * var(--hd-page-stack));
+}
+
+/* The turns that are not in the document yet, at the height they will have.
+   Nothing to hold the view by: what is read is measured and kept by hand. */
+.turnsWaiting {
+  flex: none;
+  block-size: calc(var(--turns-height) + var(--turns-between) * var(--hd-page-stack));
+  overflow-anchor: none;
+}
+
+/* A printed chat is the whole chat in page flow, not the window it stood in:
+   the way down to it lets go of its height, what stands beside that way is left
+   out, and no turn rests. A chat behind another page is not what is printed. */
+@media print {
+  :global(html:has([data-live-transcript]:not([hidden] *, [inert] *, [data-hidden] *))),
+  :global(body:has([data-live-transcript]:not([hidden] *, [inert] *, [data-hidden] *))),
+  :global(body :has([data-live-transcript]:not([hidden] *, [inert] *, [data-hidden] *))),
+  :global([data-live-transcript]:not([hidden] *, [inert] *, [data-hidden] *)) {
+    display: block;
+    position: static;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  :global(:has([data-live-transcript]:not([hidden] *, [inert] *, [data-hidden] *)) > :not(head, [data-live-transcript], :has([data-live-transcript]))) {
+    display: none;
+  }
+
+  .turnResting {
+    content-visibility: visible;
+    contain-intrinsic-block-size: none;
+  }
+
+  .turnBlockResting {
+    display: contents;
+    contain: none;
+  }
+}

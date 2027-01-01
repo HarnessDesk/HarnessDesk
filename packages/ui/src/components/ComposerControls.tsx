@@ -3,10 +3,11 @@ import { HOST_APPROVALS_OPTION_ID, runtimeId, sessionKey } from '@harnessdesk/pr
 import { canSwitchConversation } from '../state/conversation'
 import type { ConfigOption, OptionChoice, RuntimeId, RuntimeInfo, SeatAttachmentsRecord, SelectOption } from '@harnessdesk/protocol'
 
-import { Button, Chip, ComposerFact, ComposerTrack, Dialog, Field, Input, IssueMark, Row, RowChoice, Text, TextMark } from '../design'
+import { Button, Chip, ComposerFact, ComposerFacts, ComposerTrack, Dialog, Field, InlineParts, Input, IssueMark, Row, RowChoice, Text, TextMark } from '../design'
 import { Badge } from '../design'
 import { runtimeLabel } from '../lib/accounts'
-import { isChatFolder } from '../lib/chats'
+import { describeContext } from '../lib/context-usage'
+import { isChatFolder, projectWorkspaces } from '../lib/chats'
 import { useInstalledAgents } from '../lib/first-run'
 import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { folderName } from '../lib/projects'
@@ -76,6 +77,30 @@ const OptionMenuContext = createContext<OptionMenuIdentity | null>(null)
 /** A member's existing control menus, with one canonical identity/value submenu row. */
 export const ComposerOptionMenu = ({ children, ...identity }: OptionMenuIdentity & { readonly children: ReactNode }) =>
   <OptionMenuContext.Provider value={identity}>{children}</OptionMenuContext.Provider>
+/** At rest the box says what its controls are set to, and not the controls. */
+const RestContext = createContext(false)
+const RestFact = ({ tone, stale = false, children }: { readonly tone?: ComponentProps<typeof Text>['tone']; readonly stale?: boolean; readonly children: string }) => stale
+  // The mark its control has, and the words in its tone: a saved default that is not in use is a warning.
+  ? <InlineParts wrap={false}><DefaultWarning /><Text role="muted" tone="warning" truncate title={children}>{children}</Text></InlineParts>
+  : <Text role="muted" truncate title={children} {...(tone ? { tone } : { ink: 'muted' as const })}>{children}</Text>
+/**
+ * What a message from a resting box will do: planning only, what the agent may do, which model reads it; and a context
+ * that is nearly full. The line keeps as many as it has room for, from its start, so what warns comes first, and then
+ * what keeps a message here.
+ */
+export const ComposerRestFacts = ({ held = false }: { readonly held?: boolean }) => {
+  const alert = riskTone(optionsBySlot(useComposerOptions()).permissions) === 'alert'
+  const mode = useStaleDefaults('mode').length > 0, permission = useStaleDefaults('permissions').length > 0 || alert, model = useStaleDefaults('model').length > 0
+  const parts = [{ warns: mode, part: <ModeControl key="mode" /> }, { warns: permission, part: <PermissionControl key="permission" /> }, { warns: model, part: <ModelControl key="model" /> }]
+  return <ComposerFacts title="Mode, permissions and model"><RestContext.Provider value>
+    <ContextFact />{parts.map(one => one.warns && one.part)}{held && <RestFact>Board-only</RestFact>}{parts.map(one => !one.warns && one.part)}
+  </RestContext.Provider></ComposerFacts>
+}
+const ContextFact = () => {
+  const usage = useActiveSession()?.usage, agent = useRuntime()?.presentation.name ?? ''
+  const fill = useMemo(() => describeContext(usage, agent)?.fill, [usage, agent])
+  return fill?.tone === 'bad' ? <RestFact tone="danger">{`Context ${fill.percent}% full`}</RestFact> : null
+}
 const OptionTrack = (props: ComponentProps<typeof ComposerTrack>) => useContext(OptionMenuContext) ? <>{props.children}</> : <ComposerTrack {...props} />
 const MemberOptionPopover = ({ identity, children }: { identity: OptionMenuIdentity; children: ComponentProps<typeof Popover>['children'] }) => {
   const close = useMenuClose()
@@ -581,6 +606,7 @@ const RefusedComposerControl = ({
  * choice the interface cannot place gets none, and the trailing check still
  * says which one is on.
  */
+const plans = (choice: OptionChoice | undefined): boolean => choice !== undefined && (/plan/i.test(choice.value) || /plan/i.test(choice.label))
 const choiceIcon = (option: ConfigOption, choice: OptionChoice, agent: Brand | null = null): ReactNode => {
   if (option.category === '_permissions') {
     return choice.risk === 'high' ? (
@@ -592,7 +618,7 @@ const choiceIcon = (option: ConfigOption, choice: OptionChoice, agent: Brand | n
     )
   }
   if (option.category === 'mode') {
-    return /plan/i.test(choice.value) || /plan/i.test(choice.label) ? <PlanIcon size={14} /> : <ZapIcon size={14} />
+    return plans(choice) ? <PlanIcon size={14} /> : <ZapIcon size={14} />
   }
   // A model wears its maker's mark — Claude's, say, even when Cursor offers it.
   if (option.category === 'model') return <ModelMark model={`${choice.value} ${choice.label}`} agent={agent} size={14} />
@@ -763,7 +789,7 @@ const CARRIED_NOTE = 'From your last chat in this project.'
 
 /** Permissions and approvals, plus saved presets that set several at once. */
 export const PermissionControl = () => {
-  const store = useStore()
+  const store = useStore(), resting = useContext(RestContext)
   const key = useSessionKey()
   const runtime = useRuntime()?.id
   const snapshot = useSnapshot()
@@ -774,6 +800,7 @@ export const PermissionControl = () => {
   const options = slots.permissions
   const stale = useStaleDefaults('permissions')
 
+  if (resting && options.length === 0) return lastOn?.permission || stale.length ? <RestFact stale={stale.length > 0}>{lastOn?.permission ?? 'Permissions'}</RestFact> : null
   if (options.length === 0) {
     // Absent is a fact only once the runtime has reported its controls; before
     // that (a draft still probing, a conversation not opened) nothing is known.
@@ -790,6 +817,7 @@ export const PermissionControl = () => {
 
   const tone = riskTone(options)
   const { presets, preset, first, word: current } = namedPermission(all, runtime, snapshot.customPresets)
+  if (resting) return current && (stale.length || current !== 'Permissions') ? <RestFact stale={stale.length > 0} {...(tone === 'calm' ? {} : { tone: tone === 'alert' ? 'danger' : 'warning' })}>{current}</RestFact> : null
   // What the chosen mode does, on hover: a chip reading "Auto" said nothing
   // about what Auto lets through until the menu was opened (blind test round
   // 6, G5). The runtime's own words, in `title` rather than a second line.
@@ -918,7 +946,7 @@ const modelMenuLevels = (choices: readonly OptionChoice[], currentValue?: string
  * menu with no effort row, not a greyed one. Nothing here names a vendor.
  */
 export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> } = {}) => {
-  const store = useStore()
+  const store = useStore(), resting = useContext(RestContext)
   const key = useSessionKey()
   const snapshot = useSnapshot()
   const { ref, folded, tight, fitted, compressModel } = useNarrowToolbar('model')
@@ -1096,11 +1124,13 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
       </OptionTrack>
     )
   }
+  const lastModel = session?.lastOn?.model ? [session.lastOn.model, session.lastOn.effort].filter(Boolean).join(' ') : session?.settings?.model
+  if (resting && !model) return lastModel || stale.length ? <RestFact stale={stale.length > 0}>{lastModel || 'Model'}</RestFact> : null
   if (!model) {
     return (
       <OptionTrack name="model" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label={session?.lastOn?.model ? [session.lastOn.model, session.lastOn.effort].filter(Boolean).join(' ') : session?.settings?.model || 'Model'} reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={false} tight={false}>
+          <MissingOptionControl stale={stale} label={lastModel || 'Model'} reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={false} tight={false}>
             {!folded && <ModelIcon size={13} />}
           </MissingOptionControl>
         </InToolbar>
@@ -1121,6 +1151,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   const unavailable = model.type === 'select' && !selectedChoice(model)
   const name = !session && activeRoute ? activeRoute.name : model.type === 'select' ? selectedChoice(model)?.label ?? model.currentValue : model.label
   const effort = firstLevel && !activeRoute ? currentLabel(firstLevel) : null
+  if (resting) return <RestFact stale={stale.length > 0} {...(unavailable ? { tone: 'warning' } : {})}>{[name, effort].filter(Boolean).join(' ')}</RestFact>
   const statuses = [...new Set((all ?? []).flatMap((option) => option.modelStatus ? [option.modelStatus] : []))]
 
   // The short list: the first few the runtime offers, plus the current one.
@@ -1354,13 +1385,16 @@ const RuntimeBuildNote = () => {
 
 /** The runtime's collaboration modes — plan first, act directly, whatever it offers. */
 export const ModeControl = () => {
-  const menu = useContext(OptionMenuContext)
+  const menu = useContext(OptionMenuContext), resting = useContext(RestContext)
   const { ref, folded, tight } = useNarrowToolbar('mode')
   const live = Boolean(useActiveSession())
   const all = useComposerOptions()
   const modes = optionsBySlot(all).mode
   const stale = useStaleDefaults('mode')
   const mode = modes[0]
+  // Only the mode that keeps a message from doing anything: the rest is what a message is expected to do.
+  if (resting) return stale.length ? <RestFact stale>{mode?.type === 'select' ? currentLabel(mode) : 'Mode'}</RestFact>
+    : mode?.type === 'select' && plans(selectedChoice(mode)) ? <RestFact>{currentLabel(mode)}</RestFact> : null
   if (!mode) {
     if (stale.length === 0) return null
     return (
@@ -1997,9 +2031,11 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   // A worktree still to be cut comes off the project's own checkout, which Details names: the folder chip said the
   // open worktree instead, the parent the new one does not start from (UX round 12-15).
   const source = !carried && start ? start.source : null
-  const projects = new Map([...snapshot.workspaces, ...(workspace ? [workspace] : [])]
-    .filter(project => !project.requiresOpen && !isChatFolder(project.path, snapshot.chatsFolderRoots))
+  const projects = new Map(projectWorkspaces([...snapshot.workspaces, ...(workspace ? [workspace] : [])], snapshot.chatsFolderRoots)
+    .filter(project => !project.requiresOpen)
     .map(project => [project.path, project] as const))
+  // In one of the desk's worktrees the project in use is the checkout it was cut from: the worktree itself is no row.
+  const projectInUse = carried ?? (workspace?.deskWorktree ? workspace.repo?.root : workspace?.path)
   const pickedFolder = carried ?? source
   const folderPath = pickedFolder ?? workspace?.path
   // A worktree named by an id is no folder a person knows: the chip says the project it is of, and the place chip beside it says whose it is.
@@ -2015,7 +2051,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
       <MenuItem label="No folder" selected={!workspace && !carried} title={`Starts in ${snapshot.chatsFolder}`} onSelect={() => store.clearDraftFolder()} />
       {projects.size > 0 && <MenuSeparator />}
       {[...projects.values()].map(project => <MenuItem key={project.path} label={project.name} title={project.path}
-        selected={project.path === (carried ?? workspace?.path)}
+        selected={project.path === projectInUse || project.realPath === projectInUse}
         onSelect={() => chooseProjectForDraft(store, options => store.openWorkspace(project.path, { ...options, chosen: true }))} />)}
       {onChooseProject && <MenuItem label="Choose folder…" icon={<FolderOpenIcon size={14} />} onSelect={onChooseProject} />}
     </Menu>}

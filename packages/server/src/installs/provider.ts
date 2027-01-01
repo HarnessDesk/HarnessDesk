@@ -3,6 +3,8 @@ import { lstat, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
+import { plainAddress, providerSettings } from '@harnessdesk/protocol'
+
 import { ConfinedTree } from '../confined-tree.js'
 import { parseYaml, YamlError } from '../yaml.js'
 import type { KnownAgent } from './known-agents.js'
@@ -196,16 +198,19 @@ const claudeSignInOnly = async (context: ProviderContext, cwd: string | null): P
   })
 }
 
-const claudeProvider = async (context: ProviderContext, cwd?: string): Promise<string | null> => {
-  const env = context.env ?? process.env
-  if (Object.entries(env).some(([name, value]) => claudeOverride(name) && set(value))) return null
+const claudeFiles = (context: ProviderContext, cwd?: string): Promise<Read[]> => {
   const { user, managed } = claudeHomes(context)
-  const reads: Promise<Read>[] = [
+  return Promise.all([
     ...(managed ? [readOwn(managed)] : []),
     readOwn(join(user, 'settings.json')),
     ...(cwd ? [readProject(cwd, '.claude/settings.json'), readProject(cwd, '.claude/settings.local.json')] : []),
-  ]
-  for (const read of await Promise.all(reads)) {
+  ])
+}
+
+const claudeProvider = async (context: ProviderContext, cwd?: string): Promise<string | null> => {
+  const env = context.env ?? process.env
+  if (Object.entries(env).some(([name, value]) => claudeOverride(name) && set(value))) return null
+  for (const read of await claudeFiles(context, cwd)) {
     if (read.kind === 'absent') continue
     if (read.kind === 'unreadable') return null
     let parsed: unknown
@@ -229,9 +234,8 @@ const claudeProvider = async (context: ProviderContext, cwd?: string): Promise<s
  */
 const geminiOverride = (name: string): boolean => /^(GOOGLE|GEMINI)_.*BASE_URL$/.test(name)
 
-const geminiProvider = async (context: ProviderContext, cwd?: string): Promise<string | null> => {
+const geminiFiles = async (context: ProviderContext, cwd?: string): Promise<{ readonly dotenvs: readonly Read[]; readonly settings: readonly Read[] }> => {
   const env = context.env ?? process.env
-  if (Object.entries(env).some(([name, value]) => geminiOverride(name) && set(value))) return null
   const home = env['GEMINI_CLI_HOME']?.trim() || context.home || homedir()
   const dotenvs: Promise<Read>[] = []
   const settings: Promise<Read>[] = [readOwn(join(home, '.gemini', 'settings.json'))]
@@ -252,11 +256,17 @@ const geminiProvider = async (context: ProviderContext, cwd?: string): Promise<s
     }
   }
   dotenvs.push(readOwn(join(home, '.gemini', '.env')), readOwn(join(home, '.env')))
-  for (const read of await Promise.all(dotenvs)) {
+  return { dotenvs: await Promise.all(dotenvs), settings: await Promise.all(settings) }
+}
+
+const geminiProvider = async (context: ProviderContext, cwd?: string): Promise<string | null> => {
+  if (Object.entries(context.env ?? process.env).some(([name, value]) => geminiOverride(name) && set(value))) return null
+  const { dotenvs, settings } = await geminiFiles(context, cwd)
+  for (const read of dotenvs) {
     if (read.kind === 'unreadable') return null
     if (read.kind === 'text' && read.text.split('\n').some((line) => geminiOverride(line.split('=')[0]!.replace(/^\s*export\s+/, '').trim()))) return null
   }
-  for (const read of await Promise.all(settings)) {
+  for (const read of settings) {
     if (read.kind === 'absent') continue
     if (read.kind === 'unreadable' || /base_?url/i.test(read.text) || /"gateway"/.test(read.text)) return null
   }
@@ -403,6 +413,21 @@ const expandDshHome = (path: string, home: string): string => {
 const sameArgs = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((value, at) => value === b[at])
 
+/** The two patch layers DSH reads for this profile; null when its home is one this reader cannot place. */
+const dshFiles = async (context: ProviderContext): Promise<readonly Read[] | null> => {
+  const osHome = context.home ?? homedir()
+  const configured = (context.env ?? process.env)['DSH_HOME']?.trim()
+  const dshHome = configured ? expandDshHome(configured, osHome) : join(osHome, '.dsh')
+  // DSH itself resolves a still-relative home against its own process's
+  // working directory; this reader has no reliable claim to that directory,
+  // so guessing which files it would mean is refused rather than risked.
+  if (!isAbsolute(dshHome)) return null
+  return Promise.all([
+    readOwn(join(dshHome, 'cordis.patch.yml')),
+    readOwn(join(dshHome, 'profiles', 'acp', 'cordis.patch.yml')),
+  ])
+}
+
 const dshProvider = async (context: ProviderContext): Promise<string | null> => {
   const env = context.env ?? process.env
   if ((env[DSH_BASE_URL_ENV] ?? '').trim() !== '') return null
@@ -411,21 +436,33 @@ const dshProvider = async (context: ProviderContext): Promise<string | null> => 
   // different profile altogether — could load an overlay these files never
   // mention, so anything but the template's own args is unknown outright.
   if (context.args === undefined || !sameArgs(context.args, DSH_ACP_ARGS)) return null
-  const osHome = context.home ?? homedir()
-  const configured = env['DSH_HOME']?.trim()
-  const dshHome = configured ? expandDshHome(configured, osHome) : join(osHome, '.dsh')
-  // DSH itself resolves a still-relative home against its own process's
-  // working directory; this reader has no reliable claim to that directory,
-  // so guessing which files it would mean is refused rather than risked.
-  if (!isAbsolute(dshHome)) return null
-  const reads = await Promise.all([
-    readOwn(join(dshHome, 'cordis.patch.yml')),
-    readOwn(join(dshHome, 'profiles', 'acp', 'cordis.patch.yml')),
-  ])
+  const reads = await dshFiles(context)
+  if (reads === null) return null
   for (const read of reads) {
     if (read.kind === 'absent') continue
     if (read.kind === 'unreadable') return null
     if (dshLayerOverrides(read.text)) return null
   }
   return 'deepseek'
+}
+
+/**
+ * What the files and variables above say of an agent's provider and address, for telling one set-up from another
+ * (`AgentRuntime.setupAt`): never a key and never a model. A file that is absent and one that says nothing of either
+ * read the same; one that cannot be read says so. Empty for an agent with no reader.
+ */
+export const providerSettingsOf = async (known: Pick<KnownAgent, 'id'> | undefined, context: ProviderContext, cwd?: string): Promise<readonly string[]> => {
+  const variables = (named: (name: string) => boolean): string[] => Object.entries(context.env ?? process.env)
+    .filter(([name, value]) => named(name) && set(value)).map(([name, value]) => `${name}=${plainAddress(value!)}`).sort()
+  const said = (reads: readonly Read[]): string[] =>
+    reads.flatMap((read) => read.kind === 'text' ? providerSettings(read.text) : read.kind === 'unreadable' ? [read.kind] : [])
+  switch (known?.id) {
+    case 'claude-code': return [...variables(claudeOverride), ...said(await claudeFiles(context, cwd))]
+    case 'gemini': {
+      const { dotenvs, settings } = await geminiFiles(context, cwd)
+      return [...variables(geminiOverride), ...said([...dotenvs, ...settings])]
+    }
+    case 'dsh': return [...variables((name) => name === DSH_BASE_URL_ENV), ...said(await dshFiles(context) ?? [])]
+    default: return []
+  }
 }

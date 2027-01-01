@@ -111,7 +111,9 @@ test('a missing preview body not evicted by this host remains protected', async 
     db.prepare('DELETE FROM turns WHERE runtime=? AND id=?').run(runtime.info.id, external.id)
     db.prepare('DELETE FROM bodies WHERE runtime=? AND id=?').run(runtime.info.id, external.id)
     db.prepare("UPDATE sessions SET body='none',body_bytes=0 WHERE runtime=? AND id=?").run(runtime.info.id, external.id)
-    await assert.rejects(host.call('session/resume', { runtime: runtime.info.id, sessionId: external.id }), (error: Error & { wireCode?: string }) => error.wireCode === 'historyUnavailable')
+    // The agent has the chat open: it is taken up, says that its history is missing, and nothing is written over the gap.
+    const opened = await host.call('session/resume', { runtime: runtime.info.id, sessionId: external.id })
+    assert.equal(opened.historyPending, true)
     assert.equal(record.transcriptIncomplete, true)
     assert.equal(db.prepare('SELECT 1 FROM bodies WHERE runtime=? AND id=?').get(runtime.info.id, external.id), undefined, 'no replay overwrote the unavailable base')
   } finally { db.close() }
@@ -187,6 +189,7 @@ test('an overtaken cache eviction cannot retire a newer descriptor owner', async
   })
   assert.equal((await host.call('history/clearCached', {})).count, 1)
   assert.deepEqual(removed, [], 'a newer body revision keeps its descriptor')
-  await assert.rejects(host.call('session/resume', { runtime: runtime.info.id, sessionId: external.id }), (error: Error & { wireCode?: string }) => error.wireCode === 'historyUnavailable')
+  const opened = await host.call('session/resume', { runtime: runtime.info.id, sessionId: external.id })
+  assert.equal(opened.historyPending, true)
   assert.equal(record.transcriptIncomplete, true)
 })

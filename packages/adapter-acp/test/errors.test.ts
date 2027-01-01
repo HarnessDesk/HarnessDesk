@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { SessionFolderGoneError, type AgentError } from '@harnessdesk/protocol'
+import { SessionFolderGoneError, setReasonCleaner, type AgentError } from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
-import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isBillingRefusal, isNoModelsRefusal, limitRefusalWords, statedLimitReset } from '../src/errors.js'
+import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isBillingRefusal, isNoModelsRefusal, gaveUpOf, limitRefusalWords, refusedLimit, statedLimitReset } from '../src/errors.js'
+
+/** A refused request as the Claude Code bridge hands it on: its words, and what the agent last said of the account's window. */
+const refused = (words: string, rateLimit?: object): AcpError =>
+  new AcpError(`Internal error: API Error: ${words}`, -32603, JSON.stringify({ errorKind: 'rate_limit', ...(rateLimit ? { rateLimit } : {}) }), undefined, { errorKind: 'rate_limit', ...(rateLimit ? { rateLimit } : {}) })
 
 const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   // Structured signals first.
@@ -16,6 +20,7 @@ const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   ['auth words only in the details', new AcpError('Internal error', -32603, 'Not logged in · Please run /login'), 'auth'],
   ['a bridge that sends the words alone', new Error('Please log in to use the agent.'), 'auth'],
   ['an expired sign-in', new AcpError('Internal error', -32603, 'The agent requires re-authentication.'), 'auth'],
+  ['a token that ran out', new AcpError('Internal error', -32603, 'OAuth token has expired. Please run /login.'), 'auth'],
   ['a missing provider key', new Error('Missing API key for the selected provider.'), 'auth'],
   ['a provider that could not find its configured key', new AcpError('Internal error', -32603, 'No API key found.'), 'auth'],
   ['a provider that names the missing key', new AcpError('Internal error', -32603, 'Anthropic API key not found'), 'auth'],
@@ -28,6 +33,15 @@ const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   // Words after, conservatively.
   ['an upstream 401', new AcpError('Internal error', -32603, 'API Error: 401 {"type":"error"}'), 'auth'],
   ['an invalid key', new Error('Invalid API key · Fix external API key'), 'auth'],
+  ['an account out of its window, in the provider’s words', refused('Request rejected (429) · This request would exceed your account\'s rate limit. Please try again later.'), 'credits'],
+  ['the same words while the agent says the window is open', refused('Request rejected (429) · This request would exceed your account\'s rate limit. Please try again later.', { status: 'allowed', resetsAt: 1_900_000_000 }), 'rateLimit'],
+  ['a per-minute limit', refused('Request rejected (429) · This request would exceed your organization\'s rate limit of 50,000 input tokens per minute.'), 'rateLimit'],
+  ['a per-minute limit of the account', refused('Request rejected (429) · This request would exceed your account\'s rate limit of 50,000 input tokens per minute.'), 'rateLimit'],
+  ['a window the agent says is spent', refused('Request rejected (429) · Try again later.', { status: 'rejected', resetsAt: 1_900_000_000 }), 'credits'],
+  ['a spent window whose extra usage is spent too', refused('Request rejected (429) · Try again later.', { status: 'rejected', isUsingOverage: true, overageStatus: 'rejected' }), 'credits'],
+  ['one model’s window, in Claude Code’s words', new AcpError("Internal error: You've hit your Opus limit · resets 5pm", -32603), 'credits'],
+  ['a spent window that goes on into extra usage', refused('Request rejected (429) · Try again later.', { status: 'rejected', isUsingOverage: true }), 'rateLimit'],
+  ['a short throttle', refused('Request rejected (429) · Too many requests'), 'rateLimit'],
   ['an upstream 429', new AcpError('Internal error', -32603, 'API Error: 429 Too Many Requests'), 'rateLimit'],
   ['a rate limit in words', new Error('Rate limit reached, try again shortly'), 'rateLimit'],
   ['a quota', new Error('Quota exceeded for quota metric generate_content_requests'), 'credits'],
@@ -90,10 +104,28 @@ test('statedLimitReset reads a spent window’s reset from the message and the d
   assert.equal(statedLimitReset(new Error('try again in 5 minutes'), 'network', now), undefined, 'only a limit carries a reset')
 })
 
+test('statedLimitReset takes the reset of a spent window from what the agent says of it, and none from one still open', () => {
+  const now = 1_800_000_000_000, resetsAt = 1_800_003_600
+  const spent = refused('Request rejected (429) · Try again later.', { status: 'rejected', resetsAt })
+  assert.equal(statedLimitReset(spent, classifyAcpError(spent), now), resetsAt * 1000)
+  const throttled = refused('Request rejected (429) · Too many requests', { status: 'allowed', resetsAt })
+  assert.equal(statedLimitReset(throttled, classifyAcpError(throttled), now), undefined, 'a throttle does not wait for the window')
+})
+
+test('a refusal that names what ran out says which, and carries it', () => {
+  const opus = new AcpError("Internal error: You've hit your Opus limit · resets 5pm", -32603, undefined, undefined, { errorKind: 'rate_limit', limit: { window: 'week', model: 'Opus' } })
+  assert.deepEqual(refusedLimit(opus, classifyAcpError(opus)), { window: 'week', model: 'Opus' })
+  assert.equal(limitRefusalWords('Alpha', 'credits', opus), 'Alpha reached its weekly limit for Opus. Another model may still have room.')
+  const group = new AcpError('Internal error: Anything', -32603, undefined, undefined, { errorKind: 'rate_limit', limit: { budget: 'group' } })
+  assert.equal(limitRefusalWords('Alpha', classifyAcpError(group) as 'credits', group), 'Alpha used up the budget its group shares.')
+  assert.equal(refusedLimit(new Error("You've hit your usage limit."), 'credits'), undefined, 'nothing more is known')
+  assert.equal(refusedLimit(opus, 'rateLimit'), undefined)
+})
+
 test('limitRefusalWords says a spent window in the host’s words, and keeps a billing refusal’s own reason, cleaned (#2511)', () => {
   const window = new AcpError('Internal error', -32603, '{"type":"GoUsageLimitError","message":"5 hour usage limit reached. It resets in 1h 54m."}')
   assert.equal(limitRefusalWords('Alpha', 'credits', window), 'Alpha reached its usage limit.')
-  assert.equal(limitRefusalWords('Alpha', 'rateLimit', new Error('429 Too Many Requests')), 'Alpha reached a rate limit.')
+  assert.equal(limitRefusalWords('Alpha', 'rateLimit', new Error('429 Too Many Requests')), 'Alpha is getting too many requests. Try again in a moment.')
 
   const balance = new AcpError('Internal error', -32603, '{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the API. Please go to Plans & Billing to upgrade or purchase credits."}}')
   assert.equal(classifyAcpError(balance), 'credits')
@@ -109,6 +141,7 @@ test('isBillingRefusal tells a balance refusal from a spent usage window (blind 
   assert.equal(isBillingRefusal('credits', new Error('Your credit balance is too low to access the API.')), true)
   assert.equal(isBillingRefusal('credits', new Error('5 hour usage limit reached. It resets in 1h 54m.')), false)
   assert.equal(isBillingRefusal('rateLimit', new Error('Insufficient Balance')), false)
+  assert.equal(isBillingRefusal('credits', new Error("You've hit your monthly spend limit · raise it at https://claude.ai/settings/billing")), false, 'a word in an address is not the reason')
 })
 
 test('isAlreadyClosed takes an agent saying the session is gone as a close, and nothing else', () => {
@@ -134,4 +167,21 @@ test('isNoModelsRefusal reads an empty catalogue from the words or the data, and
   assert.equal(isNoModelsRefusal(new AcpError('Internal error', -32603, 'Unknown model: gpt-9')), false)
   assert.equal(isNoModelsRefusal(new AcpError('Authentication required', -32000)), false)
   assert.equal(isNoModelsRefusal('No models are available'), false)
+})
+
+test('a fetch that failed on a certificate is not a lost connection, and one nothing answered is', () => {
+  // The desk hands the adapter its cleaner; what it takes out is tried there.
+  setReasonCleaner((words) => words)
+  const lost = (error: unknown) => gaveUpOf(error, classifyAcpError(error), 'Agent')
+  const none = 'No connection. Agent stopped trying.'
+  assert.deepEqual(lost(new AcpError('Internal error', -32603, 'fetch failed: connect ECONNREFUSED 127.0.0.1:443')),
+    { message: none, reason: 'fetch failed: connect ECONNREFUSED 127.0.0.1:443' })
+  assert.equal(lost(new AcpError('Internal error', -32603, 'fetch failed: unable to verify the first certificate')), null)
+  // The cause is often beside the words, in the error's data.
+  assert.equal(lost(new AcpError('fetch failed', -32603, undefined, undefined, { cause: { code: 'SELF_SIGNED_CERT_IN_CHAIN' } })), null)
+  const told = (errorKind: string, reason: string) => lost(new AcpError('Internal error', -32603, undefined, undefined, { errorKind, reason }))
+  assert.deepEqual(told('no_connection', 'Connection refused'), { message: none, reason: 'Connection refused' })
+  assert.deepEqual(told('no_answer', 'Request timed out'), { message: 'No answer in time. Agent stopped trying.', reason: 'Request timed out' })
+  assert.deepEqual(told('own_words', 'SSL certificate has expired'), { message: 'SSL certificate has expired', reason: '' })
+  assert.equal(lost(new Error('429 too many requests')), null)
 })

@@ -88,6 +88,27 @@ test('a session’s change is one comparison a file, with what is staged in it',
   assert.doesNotMatch(a, /two/, 'a line that came and went is no change')
 })
 
+test('a walkthrough of what is not committed has each file once, what is staged included', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-walkthrough-staged-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', ...args], { cwd: root, encoding: 'utf8' }).trim()
+  git('init', '-q')
+  await writeFile(join(root, 'a.txt'), 'one\n')
+  git('add', '-A')
+  git('commit', '-qm', 'base')
+  await writeFile(join(root, 'a.txt'), 'two\n')
+  await writeFile(join(root, 'staged.txt'), 'new\n')
+  await writeFile(join(root, 'undone.txt'), 'new\n')
+  git('add', '-A')
+  await writeFile(join(root, 'a.txt'), 'three\n')
+  await rm(join(root, 'undone.txt'))
+  const { files } = await captureWalkthrough(root, false, async () => null)
+  assert.deepEqual(files.map(file => [file.part, file.path]), [['working', 'a.txt'], ['working', 'staged.txt']])
+  assert.match(files[0]!.diff, /^-one$/m)
+  assert.match(files[0]!.diff, /^\+three$/m)
+  assert.deepEqual((await captureWalkthrough(root, true, async () => null)).files.map(file => file.path), ['a.txt', 'staged.txt', 'undone.txt'])
+})
+
 test('a malformed stop rejects the whole reply and stale text keeps only unchanged locations clickable', () => {
   assert.equal(checkWalkthroughReply(reply([stop([newName]), { title: 'Incomplete' }]), files), null)
   assert.equal(checkWalkthroughReply('The answer has no fenced payload.', files), null)

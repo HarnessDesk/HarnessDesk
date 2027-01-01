@@ -37,6 +37,8 @@ test('person cards, reviewed results and actions take precedence over activity',
   assert.equal(leadStage({ ...base, chatEffectQueued: true }).stage, 'queued')
   assert.equal(leadStage({ ...base, state: 'running', chatEffectQueued: true }).stage, 'working')
   assert.equal(leadStage({ kind: 'session', archived: true, waiting: true, failed: true, queuePaused: true, running: true, queued: true }).stage, 'idle')
+  // A merge the person asked for that stopped waits for them, before anything that only moves by itself.
+  assert.deepEqual(leadStage({ kind: 'session', archived: false, waiting: false, failed: false, queuePaused: false, running: false, queued: true, mergeStopped: true }), { stage: 'you-blocked', reason: 'merge-stopped' })
   assert.equal(leadStage({ kind: 'team', status: 'working', prepared: true }).stage, 'queued')
   // An open Team with no Seat busy and no run live is idle, not running (blind test, 2026-12-12: a spinner over idle Seats).
   assert.equal(leadStage({ kind: 'team', status: 'working', prepared: false, quiet: true }).stage, 'idle')

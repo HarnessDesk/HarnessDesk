@@ -13,6 +13,7 @@ import { ExtensionKernel, setForgeEngine, type HarnessContext } from '@harnessde
 import { gitPlugin } from '@harnessdesk/plugins'
 import { GitGateway } from '../src/git-gateway/index.js'
 import { ToolGateway } from '../src/tool-gateway.js'
+import './fixtures/own-git.js'
 const codex = fileURLToPath(new URL('../../../adapter-codex/test/fixtures/fake-codex.mjs', import.meta.url))
 const peer = fileURLToPath(new URL('../../../adapter-acp/test/fixtures/fake-acp-agent.mjs', import.meta.url))
 const cursor = fileURLToPath(new URL('../../../cursor-acp/dist/src/main.js', import.meta.url))
@@ -80,6 +81,9 @@ for (const kind of ['codex', 'acp', 'cursor'] as const) {
     await until(() => f.notifications.some(message => message.method === 'event' && message.params.event.type === 'notice' && message.params.event.message.includes('A push went around HarnessDesk')), 'outside banner')
     assert.ok(absolute.some(event => event.type === 'item/completed' && event.item.type === 'command' && event.item.exitCode === 0))
     assert.equal(git(f.remote, 'rev-parse', 'refs/heads/x'), git(f.cwd, 'rev-parse', 'HEAD'))
+    // The command is told of as an item and again with its turn, and its push once.
+    await new Promise(resolve => setTimeout(resolve, 500))
+    assert.equal(f.notifications.filter(message => message.method === 'event' && message.params.event.type === 'notice' && /^A push (?:went|was made)/.test(message.params.event.message)).length, 1)
   })
 }
 for (const kind of ['codex', 'acp'] as const) {

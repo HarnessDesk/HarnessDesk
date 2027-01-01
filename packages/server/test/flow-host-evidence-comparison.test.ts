@@ -232,10 +232,11 @@ for (const second of UNKNOWN) {
     const source = (await comparison(d, 1)).replace('    grant: read\n    independentOf: []', '    grant: read\n    independentOf: [competitor]')
     const asked = await d.host.call('flow/preview', { root: d.root, source, vars: TASK, independent: [] }) as FlowPreview
     assert.equal(asked.token, null, 'nothing starts without an answer')
-    assert.deepEqual(asked.problems.flatMap((problem) => problem.confirm ? [problem.confirm] : []), [{ kind: 'independent', role: 'judge' }])
+    const questions = asked.problems.flatMap((problem) => problem.confirm ? [problem.confirm] : [])
+    assert.deepEqual(questions.map((one) => [one.kind, one.role, one.pair]), [['independent', 'judge', [second.id, 'fake']]])
 
-    const run = await start(d, source, TASK, ['judge'])
-    assert.deepEqual(run.independent, ['judge'], 'the run records the answer')
+    const run = await start(d, source, TASK, questions.map((one) => one.id))
+    assert.deepEqual(run.independent, questions.map((one) => one.id), 'the run records the answer')
     const [competitor] = await claimed(d, run.goal, 'competitor', 1)
     await write(d, competitor!, 'attempt 1')
     const [judge] = await claimed(d, run.goal, 'judge', 1)

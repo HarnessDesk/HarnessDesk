@@ -2,6 +2,8 @@ import { expectTitleRoom } from './title-contract'
 import { expect, test } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { FRAME } from '../../packages/ui/src/design/frame'
+import { settleFrameBar, VIEW_ROW } from './bar-places'
+import { openBox } from './composer-box'
 import { teamBar, teamSeats, selectTeamPage, closeTeamDetails } from './team-frame-actions'
 
 const captureFrame = async (page: import('@playwright/test').Page, name: string) => {
@@ -14,7 +16,7 @@ const captureFrame = async (page: import('@playwright/test').Page, name: string)
   await page.screenshot({ path: `${directory}/${name}.png` })
 }
 
-test('changing a seat model updates Work and Details without moving either seat', async ({ page }) => {
+test('picking a seat model changes neither Work nor Details until a turn runs on it, and moves neither seat', async ({ page }) => {
   await page.goto('/preview.html?team-frame=seat-models&theme=light')
   const team = page.locator('[data-frame-id="team-frame"]')
   const work = team.locator('[data-slot="team-overview"]')
@@ -22,31 +24,37 @@ test('changing a seat model updates Work and Details without moving either seat'
   const order = ['Alpha', 'Beta']
   await expect(details.locator('[data-slot="list-row-title"]')).toHaveText(order)
   await expect(work.locator('[data-seat] button[aria-label^="Open "]')).toHaveText(order)
+  const seat = work.locator('[data-seat="seat-0"]')
+  // Nothing is recorded of a turn here, so Work names no model, whatever the chat is set to.
+  await expect(seat).not.toContainText('model')
+  const said = await seat.innerText()
   await work.getByRole('button', { name: 'Open Alpha' }).click()
+  await openBox(team)
   await team.getByRole('button', { name: 'Standard model', exact: true }).click()
   const choice = page.getByRole('menuitemradio', { name: 'Detailed model', exact: true })
   await choice.click()
   await expect(choice).toBeHidden()
   await expect(team.getByRole('button', { name: 'Detailed model', exact: true })).toBeVisible()
   await selectTeamPage(team, 'overview')
-  await expect(work.locator('[data-seat="seat-0"]')).toContainText('Detailed model')
+  // Work says what the member ran on: a model only picked has run nothing yet.
+  await expect(seat).toHaveText(said, { useInnerText: true })
   // The rail names what each seat is here for; its model is on Work and in the row's own name.
   await expect(details.locator('[data-slot="list-row-subtitle"]')).toHaveText(['Writer', 'Reviewer'])
-  await expect(details.locator('[data-slot="list-row"]').first()).toHaveAccessibleName(/Detailed model/)
+  await expect(details.locator('[data-slot="list-row"]').first()).not.toHaveAccessibleName(/Detailed model/)
   await expect(details.locator('[data-slot="list-row-title"]')).toHaveText(order)
   await expect(work.locator('[data-seat] button[aria-label^="Open "]')).toHaveText(order)
   await captureFrame(page, 'after-seat-model-light')
 })
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`Team frame: one sidebar, segmented tabs and a reversible layout toggle in ${theme}`, async ({ page }) => {
+  test(`Team frame: one sidebar, its views in the bar and a reversible layout toggle in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.emulateMedia({ colorScheme: theme })
     await page.goto(`/preview.html?team-frame=running&theme=${theme}`)
     if (theme === 'dark') await expect(page.locator('body')).toHaveAttribute('data-hd-dark-theme', '')
     else await expect(page.locator('body')).not.toHaveAttribute('data-hd-dark-theme', '')
     const team = page.locator('[data-frame-id="team-frame"]')
-    await expect(team.getByRole('tablist', { name: 'Team views', exact: true }).getByRole('tab')).toHaveCount(3)
+    await expect(teamBar(team).getByRole('tablist', { name: 'Team views', exact: true }).getByRole('tab')).toHaveCount(3)
     await expect(team.locator('[data-slot="team-room"] aside')).toHaveCount(0)
     await expect(page.locator('[data-frame-region="left"]')).toHaveCount(1)
     await expect(page.getByRole('navigation', { name: 'Workspace actions', exact: true })).toHaveCount(1)
@@ -60,14 +68,14 @@ for (const theme of ['light', 'dark'] as const) {
     await expectTitleRoom(header.locator('[data-topbar-title]'))
     await captureFrame(page, `after-frame-running-1440-${theme}`)
     await selectTeamPage(team, 'room')
-    await team.locator('[data-slot="workbench-main"]').getByRole('button', { name: /^(Together|Split)$/ }).click()
+    await header.getByRole('button', { name: /^(Together|Split)$/ }).click()
     await page.getByRole('menuitemradio', { name: 'Split', exact: true }).click()
     await expect(team.locator('[data-slot="side-by-side-tile"]')).toHaveCount(2)
-    await team.locator('[data-slot="workbench-main"]').getByRole('button', { name: /^(Together|Split)$/ }).click()
+    await header.getByRole('button', { name: /^(Together|Split)$/ }).click()
     await expect(page.getByRole('menuitemradio', { name: 'Split', exact: true })).toHaveAttribute('aria-checked', 'true')
     await page.getByRole('menuitemradio', { name: 'Together', exact: true }).click()
     await expect(team.locator('[data-slot="side-by-side-tile"]')).toHaveCount(0)
-    await expect(team.locator('[data-team-page="room"]')).toHaveAttribute('data-active', '')
+    await expect(team.locator('[data-bar-tab="room"]')).toHaveAttribute('data-active', '')
     await header.getByRole('button', { name: 'More', exact: true }).click()
     await expect(page.getByRole('menuitem', { name: 'Fill the window', exact: true })).toBeVisible()
   })
@@ -88,6 +96,7 @@ for (const theme of ['light', 'dark'] as const) {
     await selectTeamPage(team, 'room')
     // A pending request stays in the stream while the Team composer remains available.
     await expect(team.getByRole('heading', { name: 'Grant additional access?', exact: true })).toBeVisible()
+    await openBox(team)
     const audience = team.getByRole('button', { name: 'Send to', exact: true })
     await expect(audience).toHaveCount(1)
     await expect(audience).toBeVisible()
@@ -109,12 +118,12 @@ for (const theme of ['light', 'dark'] as const) {
     const team = page.locator('[data-frame-id="team-frame"]')
     const header = teamBar(team)
     await selectTeamPage(team, 'room')
-    await team.locator('[data-slot="workbench-main"]').getByRole('button', { name: /^(Together|Split)$/ }).click()
+    await header.getByRole('button', { name: /^(Together|Split)$/ }).click()
     const toggle = page.getByRole('menuitemradio', { name: 'Split', exact: true })
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
     await toggle.click()
     await expect(team.locator('[data-slot="side-by-side-tile"]')).toHaveCount(2)
-    await team.locator('[data-slot="workbench-main"]').getByRole('button', { name: /^(Together|Split)$/ }).click()
+    await header.getByRole('button', { name: /^(Together|Split)$/ }).click()
     await expect(toggle).toHaveAttribute('aria-checked', 'true')
     await page.getByRole('menuitemradio', { name: 'Together', exact: true }).click()
     await expect(team.locator('[data-slot="side-by-side-tile"]')).toHaveCount(0)
@@ -142,6 +151,7 @@ for (const theme of ['light', 'dark'] as const) {
     await captureFrame(page, `after-controls-${theme}`)
     await page.keyboard.press('Escape')
     await selectTeamPage(team, 'room')
+    await openBox(team)
     await team.getByRole('button', { name: 'Send to', exact: true }).click()
     const audienceEdges = await Promise.all([
       labelLeft('menuitemradio', 'Everyone in the Team'),
@@ -171,10 +181,10 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 900 })
       const frame = page.locator('[data-frame-id="team-frame"]')
       await selectTeamPage(frame, 'overview')
-      const tab = frame.locator('[data-team-page="overview"]:visible')
+      const tab = frame.locator('[data-bar-tab="overview"]:visible')
       await tab.focus()
       await page.keyboard.press('ArrowRight')
-      const focused = frame.locator('[data-team-page="board"]:visible')
+      const focused = frame.locator('[data-bar-tab="board"]:visible')
       await expect(focused).toBeFocused()
       const ring = await focused.evaluate(node => ({ width: parseFloat(getComputedStyle(node).outlineWidth), box: node.getBoundingClientRect().toJSON() }))
       expect(ring.width).toBeGreaterThan(0)
@@ -224,25 +234,35 @@ test('the Team title uses the fixed shell width and stays inside the bar', async
 for (const theme of ['light', 'dark'] as const) {
   {
 
-    for (const [item0, name] of (['overview', 'board', 'room', 'findings']).entries()) test(`Team frame: the page head stays in the first body row and the tabs follow it under every bar in ${theme} [item ${[item0].join('-')}]`, async ({ page }) => {
+    for (const [item0, name] of (['overview', 'board', 'room', 'findings']).entries()) test(`Team frame: one row names the Team and carries its views and act on every view in ${theme} [item ${[item0].join('-')}]`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme })
       await page.goto(`/preview.html?team-frame=running&theme=${theme}`)
       const team = page.locator('[data-frame-id="team-frame"]')
       await selectTeamPage(team, name)
       const header = teamBar(team)
+      await settleFrameBar(header)
       const bar = (await header.locator('..').boundingBox())!
-      // The Team's name heads the body; the tabs sit one step below it.
-      const head = (await team.locator('[data-page-head]:visible').boundingBox())!
-      const tabs = team.getByRole('tablist', { name: 'Team views' })
-      await expect(tabs).toBeVisible()
-      const controlsRow = team.locator('[data-pane-tabs-row] > :has([role="tablist"])')
-      const box = (await controlsRow.boundingBox())!
-      const step = await tabs.evaluate(node => parseFloat(getComputedStyle(node).getPropertyValue('--hd-space-2')))
-      expect(head.y - bar.y - bar.height, name).toBe(step)
-      expect(box.y - head.y - head.height, name).toBe(step)
-      await expect(header.getByRole('tab')).toHaveCount(0)
-
-
+      const middle = (box: { y: number; height: number }) => box.y + box.height / 2
+      const title = (await header.locator('[data-topbar-title] [data-slot="text"]').boundingBox())!
+      const tabs = header.getByRole('tablist', { name: 'Team views' })
+      const views = (await tabs.boundingBox())!, act = (await header.locator('[data-bar-act]').boundingBox())!
+      expect(bar.height, name).toBe(FRAME.bar.height)
+      expect(middle(views), name).toBeCloseTo(middle(title), 0)
+      expect(middle(act), name).toBeCloseTo(middle(title), 0)
+      expect(views.x, name).toBeGreaterThanOrEqual(title.x + title.width)
+      expect(act.x, name).toBeGreaterThanOrEqual(views.x + views.width)
+      // The Team draws no second head: under the bar comes the view, or the one low row over it.
+      await expect(team.getByRole('tablist', { name: 'Team views' })).toHaveCount(1)
+      const row = team.locator(VIEW_ROW)
+      await expect(row).toHaveCount(name === 'board' || name === 'findings' ? 1 : 0)
+      const body = (await team.locator('[data-slot="room-body"]').boundingBox())!
+      if (await row.count()) {
+        const low = (await row.boundingBox())!
+        const step = await tabs.evaluate(node => parseFloat(getComputedStyle(node).getPropertyValue('--hd-space-3')))
+        expect(low.y - bar.y - bar.height, name).toBeCloseTo(step, 0)
+        expect(low.height, name).toBe(FRAME.bar.iconButton)
+        expect(body.y, name).toBeCloseTo(low.y + low.height, 0)
+      } else expect(body.y, name).toBeCloseTo(bar.y + bar.height, 0)
     })
   }
 
@@ -329,13 +349,13 @@ for (const theme of ['light', 'dark'] as const) {
     expect(await end(team.getByRole('button', { name: 'Full record', exact: true })) - await end(openChat)).toBeCloseTo(13, 0)
     await captureFrame(page, `after-frame-1440-${theme}`)
     await openChat.click()
-    await expect(team.locator('[data-team-page="room"]:visible')).toHaveAttribute('aria-selected', 'true')
+    await expect(team.locator('[data-bar-tab="room"]:visible')).toHaveAttribute('aria-selected', 'true')
     const approval = team.locator('[data-slot="approval-card"]')
     await expect(approval).toHaveCount(1)
     await expect(approval.getByRole('heading', { name: 'Grant additional access?', exact: true })).toBeVisible()
     await expect(approval.locator('[data-slot="approval-meta"][data-kind="person"]')).toContainText('Beta')
     await expect(approval.locator('[data-slot="approval-reason"]')).toHaveText('Beta asks to edit the checkout file before retrying the payment; choose whether to keep the original payment method so this review can continue.')
-    const allow = approval.getByRole('button', { name: 'Allow', exact: true })
+    const allow = approval.getByRole('button', { name: 'Allow once', exact: true })
     await expect(allow).toBeVisible()
     await page.evaluate(() => document.fonts.ready)
     // An answer takes a press once it has stood where it is for 0.6 seconds; that it takes none before then is

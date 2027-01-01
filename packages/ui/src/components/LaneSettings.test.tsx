@@ -15,9 +15,9 @@ afterEach(() => { act(() => root.unmount()); container.remove(); vi.restoreAllMo
 
 const lane = { id: 'l1', goal: 'g1', seat: null, cwd: '/repo/lane', branch: 'lane', ports: { start: 30000, end: 30019 }, browserProfile: 'lane-a', state: 'retained', createdAt: 1 }
 /** A host that holds each save open until the test lets it answer. */
-const mount = (save: (prefs: unknown) => Promise<void> = async () => {}) => {
-  const snapshot = { ...emptySnapshot(), lanePreferences: { start: 30000, width: 20, browserProfile: true }, lanes: [lane] } as unknown as AppSnapshot
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, loadLanePreferences: vi.fn(), saveLanePreferences: vi.fn(save), releaseLane: vi.fn(async () => ({ ...lane, state: 'released' })) } as unknown as AppStore
+const mount = (save: (prefs: unknown) => Promise<void> = async () => {}, more: Record<string, unknown> = {}, release: () => Promise<unknown> = async () => ({ ...lane, state: 'released' })) => {
+  const snapshot = { ...emptySnapshot(), lanePreferences: { start: 30000, width: 20, browserProfile: true }, lanes: [lane], ...more } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, loadLanePreferences: vi.fn(), saveLanePreferences: vi.fn(save), releaseLane: vi.fn(release) } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><LaneSettings root="/repo" /></StoreProvider>))
   return store
 }
@@ -135,5 +135,33 @@ it('releases a retained lane only through the host', async () => {
   act(() => [...document.querySelectorAll('button')].find(one => one.textContent?.includes('Release ports'))!.click())
   await act(async () => {})
   expect(store.releaseLane).toHaveBeenCalledWith('l1')
-  expect(document.body.textContent).toContain('/repo/lane')
+  expect(document.querySelector('[data-slot="row"][title="/repo/lane"]')).not.toBeNull()
+})
+
+/** A wrapped Team whose receipt kept one member under the Agent's name. */
+const wrapped = new Map([['g1', {
+  goal: { id: 'g1', root: '/repo', sentence: 'Fix the sign-in retry', state: 'wrapped', origin: { kind: 'person' }, createdAt: 1 },
+  members: [], board: {},
+  receipt: { seats: ['seat-1'], members: [{ seat: 'seat-1', agent: 'Implementer', seatLabel: 'Alpha High', session: { runtime: 'a', sessionId: 's' } }], answers: [] },
+}]])
+
+it('calls a row by its member and its Team, and says what still uses its ports', () => {
+  mount(undefined, { goals: wrapped, lanes: [{ ...lane, seat: 'seat-1', branch: 'harnessdesk/lane-1', use: 'listening' }] })
+  const row = [...container.querySelectorAll('[data-slot="row"]')].find(one => one.textContent?.includes('Release ports'))!
+  expect(row.querySelector('[data-slot="row-title"]')?.textContent).toBe('Implementer · Fix the sign-in retry')
+  expect(row.querySelector('[data-slot="row-desc"]')?.textContent).toBe('Ports 30000–30019 · a server still listens')
+  expect(row.textContent).not.toContain('harnessdesk/lane-1')
+})
+
+it('still names a member who left the Team before it was wrapped', () => {
+  const left = new Map([['g1', { ...wrapped.get('g1')!, pastMembers: [{ id: 'seat-2', agent: { name: 'Code reviewer' }, seatLabel: 'Beta' }] }]])
+  mount(undefined, { goals: left, lanes: [{ ...lane, seat: 'seat-2' }] })
+  expect(container.textContent).toContain('Code reviewer · Fix the sign-in retry')
+})
+
+it('says why the ports were not released', async () => {
+  mount(undefined, {}, async () => { throw new Error('A port in this lane is still in use. Stop its server before releasing the ports.') })
+  act(() => [...document.querySelectorAll('button')].find(one => one.textContent === 'Release ports')!.click())
+  await act(async () => {})
+  expect(container.textContent).toContain('Stop its server before releasing the ports.')
 })

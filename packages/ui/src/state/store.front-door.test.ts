@@ -137,6 +137,23 @@ it('older preview cannot reenable Start: a stale reply landing after a newer req
   expect(spy).toHaveBeenCalledTimes(2)
 })
 
+it('keeps each answer about two agents beside the others, one write at a time', async () => {
+  const said = (different: boolean, setup = 'now') => ({ different, setup })
+  let kept: Record<string, unknown> = { independentAgents: { '["a","b"]': said(true), '["a","z"]': true } }
+  store.transport.request = vi.fn(async (method: string, params: unknown) => {
+    const read = kept
+    await Promise.resolve()
+    if (method === 'app/state/set') kept = { ...kept, ...(params as { patch: Record<string, unknown> }).patch }
+    return method === 'app/state/get' ? read : kept
+  }) as unknown as typeof store.transport.request
+  await Promise.all([store.sayIndependent(['c', 'a'], 'now', false), store.sayIndependent(['b', 'c'], 'now', true)])
+  expect(kept['independentAgents']).toEqual({ '["a","b"]': said(true), '["a","c"]': said(false), '["b","c"]': said(true) })
+  await store.sayIndependent(['b', 'a'], 'later', false)
+  expect(kept['independentAgents']).toEqual({ '["a","b"]': said(false, 'later'), '["a","c"]': said(false), '["b","c"]': said(true) })
+  store.transport.request = vi.fn().mockRejectedValue(new Error('no')) as unknown as typeof store.transport.request
+  expect(await store.sayIndependent(['a', 'b'], 'now', true)).toBe(false)
+})
+
 // #2316: the person's answer to the dry run's one question goes with every later dry run of
 // this door, whoever asks for it (the form, the shape editor inside it), and reopening asks again.
 it('carries a confirmed independent role into every later dialog dry run until the door reopens', async () => {

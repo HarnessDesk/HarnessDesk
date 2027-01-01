@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { workspaceFolderIdentityKey, type AgentEntry, type FlowSeat, type InsightOrderPreview, type InsightReport } from '@harnessdesk/protocol'
+import { seatRunsWords, workspaceFolderIdentityKey, type AgentEntry, type FlowSeat, type InsightOrderPreview, type InsightReport } from '@harnessdesk/protocol'
 
 import { workspaceForActions } from '../lib/chats'
 import { commonRowNote, metricWords } from '../lib/insight'
@@ -82,8 +82,9 @@ const SeatHistory = ({ root, entry }: { readonly root: string | undefined; reado
   for (const seat of historical) {
     const metric = seatAmounts.get(seat.id)
     const amount = metric?.value == null ? 'No cost recorded' : metricWords(metric, report?.sources ?? [], now).value
-    const key = JSON.stringify([seat.seatLabel, metric?.value ?? null])
-    const row = displayed.get(key) ?? { label: seat.seatLabel, amount, notes: new Set<string>() }
+    const ran = seatRunsWords(seat)
+    const key = JSON.stringify([ran, metric?.value ?? null])
+    const row = displayed.get(key) ?? { label: ran, amount, notes: new Set<string>() }
     const note = noteFor(seat)
     if (note && note !== groupNote) row.notes.add(note)
     displayed.set(key, row)

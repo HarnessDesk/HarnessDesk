@@ -30,14 +30,14 @@ const blockAfter = (opening: string, source = css): string => {
 }
 
 describe("an approval's answers in a narrow pane", () => {
-  it('finds the viewport despite comments, spacing and declaration order', () => {
-    const source = `.viewportExtra { container: wrong / inline-size; }
-      .viewport  /* pane viewport */ { bottom: 0; container: hd-approval / inline-size; z-index: 10; }`
-    expect(blockAfter('.viewport', source)).toMatch(/container:\s*hd-approval\s*\/\s*inline-size/)
+  it('finds the card despite comments, spacing and declaration order', () => {
+    const source = `.dockedExtra { container: wrong / inline-size; }
+      .docked  /* request card */ { bottom: 0; container: hd-approval / inline-size; z-index: 10; }`
+    expect(blockAfter('.docked', source)).toMatch(/container:\s*hd-approval\s*\/\s*inline-size/)
   })
 
   it('are sized by the pane the card sits in', () => {
-    expect(blockAfter('.viewport')).toMatch(/container:\s*hd-approval\s*\/\s*inline-size/)
+    expect(blockAfter('.docked')).toMatch(/container:\s*hd-approval\s*\/\s*inline-size/)
   })
 
   it('share narrow lines and omit decorative keycaps before any answer can be clipped', () => {

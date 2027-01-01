@@ -177,7 +177,7 @@ it('a named Agent uses the reading page and a return action in its first body ro
 })
 it('a missing focused Agent falls back to the roster and wide measure', () => {
   mount('missing-agent')
-  expect(container.textContent).toContain('Reusable roles for your Teams.')
+  expect(container.querySelector('h1')?.textContent).toBe('Agents')
   expect(container.querySelector('[data-slot="page"]')?.getAttribute('data-width')).toBe('wide')
 })
 
@@ -197,7 +197,7 @@ for (const refused of [false, true]) it(`a ${refused ? 'refused' : 'successful'}
     <DestinationPageScope owner="destination:agents" active><AgentsWindow focus="code-reviewer" onFocus={() => {}} /></DestinationPageScope>
     <TopBarOutlet owner="destination:agents" fallback={{ place: 'Agents', more: () => null }} />
   </TopBarProvider></StoreProvider>))
-  const start = container.querySelector<HTMLButtonElement>('[data-slot="page-options"] button')!
+  const start = container.querySelector<HTMLButtonElement>('[data-bar-act] button')!
   expect(start).toBeTruthy()
   expect(start.textContent).toContain('Start a conversation')
   expect(container.querySelector('[data-slot="top-bar"] [data-topbar="verb"] button')).toBeNull()

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { ownPageName } from './bar-places'
 
 test('General gives secondary row actions and choices the same control box', async ({ page }) => {
   await page.goto('/preview.html?frame-wall=settings&frame-section=general')
@@ -76,11 +77,12 @@ test('a sibling Settings page starts at its heading', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 540 })
   await page.goto('/preview.html?frame-wall=settings&frame-section=appearance')
   const settings = page.locator('[data-page-destination="settings"]:visible')
-  await expect(settings.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible()
+  await expect(ownPageName(page)).toHaveText('Appearance')
   await settings.evaluate(element => { element.scrollTop = 250 })
   await expect.poll(() => settings.evaluate(element => element.scrollTop)).toBeGreaterThan(50)
   await page.getByRole('button', { name: 'General', exact: true }).click()
-  await expect(settings.getByRole('heading', { name: 'General', exact: true })).toBeInViewport()
+  await expect(ownPageName(page)).toHaveText('General')
+  await expect(ownPageName(page)).toBeInViewport({ ratio: 1 })
   await expect.poll(() => settings.evaluate(element => element.scrollTop)).toBe(0)
 })
 

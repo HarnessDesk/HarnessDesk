@@ -631,17 +631,17 @@ test('only the newest open ask counts: a later plain message does not revive a s
   const late = await r.store.beforeSend(phone, 'Start it')
   assert.ok(late, 'the Lead spoke after the question, so its label is words now, held with the note')
   await late!(false)
-  assert.equal(r.store.takeExpiryNote(), undefined)
+  assert.equal(r.store.takeQuestionNote(), undefined)
   const settle = await r.store.beforeSend(phone, 'Yes, go ahead')
   assert.ok(settle, 'the words are held for the turn that answers them')
   thread({ id: 'message-4', role: 'assistant', text: 'Anything else?' }, { id: 'message-5', role: 'user', text: 'Yes, go ahead' })
   await settle!(true, 'message-5')
-  const note = r.store.takeExpiryNote()!
+  const note = r.store.takeQuestionNote()!
   assert.match(note, /Start it\?/); assert.match(note, /expired at/); assert.match(note, /nothing was done/); assert.match(note, /new request/)
-  assert.equal(r.store.takeExpiryNote(), undefined, 'a note is read once')
+  assert.equal(r.store.takeQuestionNote(), undefined, 'a note is read once')
   thread({ id: 'message-4', role: 'user', text: 'Not yet' })
   assert.equal(await r.store.beforeSend(phone, 'Later words'), null, 'a question the person already talked past needs no note')
-  assert.equal(r.store.takeExpiryNote(), undefined)
+  assert.equal(r.store.takeQuestionNote(), undefined)
 })
 
 test('an ask’s clock starts when it is appended, not when someone first looks', async t => {
@@ -761,7 +761,27 @@ test('a tap on an ask that expired is refused whatever was said after it, and a 
   r.tick(31 * MIN)
   await assert.rejects(r.store.beforeSend(phone, 'Start it', 'message-3'), code('lead-ask-expired'))
   await assert.rejects(r.store.beforeSend(phone, 'Start it', 'message-99'), code('lead-ask-expired'), 'a tap on a goal that is gone must not become a new instruction')
-  assert.equal(await r.store.beforeSend(phone, 'Not an option', 'message-3'), null)
+  await assert.rejects(r.store.beforeSend(phone, 'Not an option', 'message-3'), code('lead-ask-expired'))
+})
+
+test('words naming a Lead question answer it everywhere once the send lands', async t => {
+  const r = await rig(t)
+  const id = 'message-3', words = 'Review the importer before starting anything'
+  r.setMessages([{ id, role: 'assistant', text: 'Start it?', ask: ask(30) }])
+  await r.store.read(desktop, { active: true })
+  assert.equal(await r.store.beforeSend(phone, words), null)
+  const sending = await r.store.beforeSend(phone, words, id)
+  assert.ok(sending)
+  await sending(false)
+  assert.equal(r.store.openAsk()?.id, id)
+  const retry = await r.store.beforeSend(phone, words, id)
+  assert.ok(retry)
+  await retry(true)
+  assert.equal(r.store.openAsk(), null)
+  assert.deepEqual((await r.store.read(desktop, { active: true })).asks[0]?.answer, {
+    option: words, by: phone.label, at: r.now(),
+  })
+  await assert.rejects(r.store.beforeSend(phone, 'Other words', id), code('lead-ask-answered'))
 })
 
 test('a dismissal made while the paragraph is fetched is not undone', async t => {
@@ -793,13 +813,13 @@ test('the expiry note belongs to one message: a failed send leaves none, a proac
   const failed = await r.store.beforeSend(phone, 'Yes please')
   await failed!(false)
   r.setMessages([asked, { id: 'message-4', role: 'user', text: 'Yes please' }])
-  assert.equal(r.store.takeExpiryNote(), undefined, 'the send failed; the note went with it')
+  assert.equal(r.store.takeQuestionNote(), undefined, 'the send failed; the note went with it')
   r.setMessages([asked])
   const settle = await r.store.beforeSend(phone, 'Yes please')
   r.setMessages([asked, { id: 'message-4', role: 'user', text: 'Yes please' }])
-  assert.equal(r.store.takeExpiryNote(true), undefined, 'a scheduled or proactive turn does not take it')
+  assert.equal(r.store.takeQuestionNote(true), undefined, 'a scheduled or proactive turn does not take it')
   await settle!(true, 'message-4')
-  const note = r.store.takeExpiryNote()!
+  const note = r.store.takeQuestionNote()!
   assert.ok(!note.includes('</host-note>'), 'the question cannot close the note')
   assert.doesNotMatch(note, /below/)
   assert.match(note, /message above/)
@@ -811,8 +831,8 @@ test('the expiry note belongs to one message: a failed send leaves none, a proac
   const one = await r.store.beforeSend(phone, 'First words'), two = await r.store.beforeSend(desktop, 'Second words')
   r.setMessages([asked, { id: 'message-5', role: 'user', text: 'First words' }, { id: 'message-6', role: 'user', text: 'Second words' }])
   await two!(true, 'message-6'); await one!(true, 'message-5')
-  assert.match(r.store.takeExpiryNote()!, /expired at/)
-  assert.equal(r.store.takeExpiryNote(), undefined, 'the older message’s note was superseded, not left for a later turn')
+  assert.match(r.store.takeQuestionNote()!, /expired at/)
+  assert.equal(r.store.takeQuestionNote(), undefined, 'the older message’s note was superseded, not left for a later turn')
 })
 
 test('untagged words that are an option of the newest ask are refused right after the answer, and are plain words once the Lead has spoken again or ten minutes passed', async t => {
@@ -850,9 +870,32 @@ test('untagged words that are an option of the newest ask are refused right afte
   assert.ok(settle, 'a day later the same word is a new request, and the note says the question ran out')
   c.setMessages([asked, { id: 'message-9', role: 'user', text: 'Start it' }])
   await settle!(true, 'message-9')
-  assert.match(c.store.takeExpiryNote()!, /expired at/)
+  assert.match(c.store.takeQuestionNote()!, /expired at/)
   // A tap that names its ask is refused whenever it arrives.
   await assert.rejects(c.store.beforeSend(phone, 'Start it', 'message-3'), code('lead-ask-expired'))
+})
+
+test('words sent as a message of their own never answer an open question, and are held to one that has just closed', async t => {
+  const asked = { id: 'message-3', role: 'assistant', text: 'Start it?', ask: ask(30) }
+  const open = await rig(t)
+  open.setMessages([asked])
+  await open.store.read(desktop, { active: true })
+  assert.equal(await open.store.beforeSend(desktop, 'Start it', null), null)
+  assert.equal((await open.store.read(desktop, {})).asks?.[0]?.status, 'open', 'the question stays open')
+  // The question ran out while the words were typed: its option is not an order, and other words carry the note.
+  open.tick(31 * MIN)
+  await assert.rejects(open.store.beforeSend(desktop, 'Start it', null), code('lead-ask-expired'))
+  const settle = await open.store.beforeSend(desktop, 'yes please', null)
+  open.setMessages([asked, { id: 'message-4', role: 'user', text: 'yes please' }])
+  await settle!(true, 'message-4')
+  assert.match(open.store.takeQuestionNote()!, /expired at/)
+  // Another device answered a moment ago.
+  const other = await rig(t)
+  other.setMessages([asked])
+  await other.store.read(desktop, { active: true })
+  await (await other.store.beforeSend(phone, 'Start it', 'message-3'))!(true)
+  other.setMessages([asked, { id: 'message-4', role: 'user', text: 'Start it' }])
+  await assert.rejects(other.store.beforeSend(desktop, 'Not now', null), code('lead-ask-answered'))
 })
 
 test('a digest link id is checked for its kind, and a link the host cannot vouch for opens the work item instead', async t => {
@@ -1709,4 +1752,55 @@ test('finished work says in the summary how much of it is shown, and waits for t
   assert.deepEqual(items.map(item => [item.kind, item.id]), [['waiting', 'work-1'], ['done', 'work-2'], ['done', 'work-3']])
   assert.match(items[0]!.fact!, /1 of 2/); assert.match(items[1]!.fact!, /1 of 1/)
   assert.equal(items[2]!.fact, 'Not checked', 'and one nobody wrote lines for says that')
+})
+
+test('a long answer is cut before the emoji when the limit falls inside it', async t => {
+  const r = await rig(t)
+  const id = 'message-3', prefix = 'x'.repeat(58)
+  r.setMessages([{ id, role: 'assistant', text: 'Start it?', ask: ask(30) }])
+  const settle = await r.store.beforeSend(phone, prefix + '😺 and the rest', id)
+  await settle!(true)
+  assert.equal((await r.store.read(desktop, { active: true })).asks[0]?.answer?.option, prefix + '…')
+  assert.equal(JSON.parse(await readFile(r.file, 'utf8')).asks[id].answer.option, prefix + '…')
+})
+
+test('an answer in own words cannot be stored as an offered option after clipping', async t => {
+  const r = await rig(t)
+  const id = 'message-3', prefix = 'Release when all the checks pass and the review is complete'
+  assert.equal(prefix.length, 59)
+  const label = prefix + '…'
+  const question = { ...ask(30), options: [{ id: 'release', label }, { id: 'other', label: prefix.slice(0, -1) + '…' }], recommended: 'release' }
+  r.setMessages([{ id, role: 'assistant', text: 'Release?', ask: question }])
+  const settle = await r.store.beforeSend(phone, prefix + ' only if I sign off', id)
+  await settle!(true)
+  const answer = (await r.store.read(desktop, { active: true })).asks[0]?.answer?.option
+  assert.ok(answer?.startsWith('Release when'))
+  assert.ok(!question.options.some(option => option.label === answer))
+})
+
+test('a restart reopens an answer claim only when the retained journal proves the message never landed', async t => {
+  for (const mode of ['unsent', 'sent', 'clock-back', 'trimmed', 'older-undated'] as const) {
+    const r = await rig(t)
+    const id = 'message-3', words = 'After review, please.'
+    const question = { id, role: 'assistant', text: 'Start it?', ask: ask(30), at: r.now() }
+    const history = mode === 'older-undated' ? [{ id: 'old-message', role: 'user', text: 'Review the build' }] : []
+    r.setMessages([...history, question])
+    r.tick(1)
+    assert.ok(await r.store.beforeSend(phone, words, id))
+    // Crash before settling the claim, in either order relative to the journal append.
+    if (mode === 'sent' || mode === 'clock-back')
+      r.setMessages([question, { id: 'reply', role: 'user', text: words, source: 'person', at: r.now() - (mode === 'clock-back' ? 2 : 0) }])
+    if (mode === 'trimmed') r.setMessages([{ id: 'later', role: 'assistant', text: 'Next report', at: r.now() - 1 }])
+    const restarted = r.reopen()
+    await restarted.idle()
+    if (mode === 'trimmed') {
+      await restarted.read(desktop, { active: true })
+      assert.equal(JSON.parse(await readFile(r.file, 'utf8')).asks[id].answer.option, words)
+    } else if (mode === 'sent' || mode === 'clock-back') {
+      await assert.rejects(restarted.beforeSend(phone, words, id), code('lead-ask-answered'))
+    } else {
+      assert.equal(restarted.openAsk()?.id, id)
+      assert.ok(await restarted.beforeSend(phone, words, id))
+    }
+  }
 })

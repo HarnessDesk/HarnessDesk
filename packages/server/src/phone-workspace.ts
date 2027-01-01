@@ -26,14 +26,18 @@ export interface PhoneLiveSession {
   readonly id: SessionId
   readonly unanswered?: boolean
   readonly failed?: boolean
+  readonly failedAt?: number
   readonly queued?: boolean
   readonly queuePaused?: boolean
   readonly unconfirmedSend?: boolean
+  readonly mergeStopped?: boolean
   readonly running: boolean
   /** An approval or a question is waiting on the person. */
   readonly waiting: boolean
   /** Everything it waits with is a question: there is nothing to approve. */
   readonly asking?: boolean
+  /** Start of the oldest request still open in this conversation. */
+  readonly requestAt?: number
   /** The latest turn was interrupted: stopped, not finished. */
   readonly stopped?: boolean
   /** The desk holds its transcript and no agent has it open, as when somebody only read it. */
@@ -59,6 +63,8 @@ export interface PhoneTeamMember {
   /** Whether it holds an open card. */
   readonly holding: boolean
   readonly activity?: PhoneWorkWorker['status'] | 'idle'
+  /** Oldest open approval or question on this Seat. */
+  readonly requestAt?: number
   readonly cost: number | null
   /**
    * The seat's own conversation state. The phone's live list holds only the person's own conversations, so a seat
@@ -80,6 +86,9 @@ export interface PhoneTeamInput {
   /** Dollars of each seat's conversation, live figure first and the stored one otherwise; null where unpriced. */
   readonly costs: readonly (number | null)[]
 }
+
+/** Wait dates are host-side only. Activity dates in the public summary are the last changes. */
+export type PhoneDeskSummary = LeadDeskSummary & { readonly inboxDates?: ReadonlyMap<string, number> }
 
 export interface PhoneWorkspacePorts {
   readonly intervals?: (runtime: RuntimeId, id: SessionId, running: boolean) => PhoneWorkWorker['intervals']
@@ -153,7 +162,7 @@ interface LeadChats {
 export const phoneSubject = (row: SessionSummary, named: boolean): SessionSummary => {
   if (named || !row.fromPhone || !row.title || !row.preview) return row
   const label = /\b(?:jailbreak|prompt injection|policy violation)\b/i
-  const opening = sessionLabel(null, row.preview, '')
+  const opening = sessionLabel({ preview: row.preview }, '')
   if (!opening || !label.test(row.title) || label.test(opening)) return row
   return { ...row, title: scrub(opening, 64) }
 }
@@ -171,12 +180,15 @@ const workTeamStage = (input: PhoneTeamInput, lead: LeadChats | null) => {
   return inactive ? { stage: 'idle' as const, reason: 'idle', inactive } : { ...state, inactive }
 }
 
+const waitsForPerson = (card: GoalView['board']['intents'][number]) =>
+  card.state === 'blocked' && card.blockedBy === 'hand' && card.blockedByAgent?.forPerson
+
 /**
  * A card its seat released as waiting for a person, in the card's own words: what a Team with nothing else to say is
  * waiting on. Its reason is the agent's text, so the caller scrubs it. Null when no card waits so.
  */
 const cardAsk = (view: GoalView): string | null => {
-  const card = view.board.intents.find(one => one.state === 'blocked' && one.blockedBy === 'hand' && one.blockedByAgent?.forPerson)
+  const card = view.board.intents.find(waitsForPerson)
   if (!card) return null
   const reason = card.blockedReason?.trim()
   return reason ? `Card #${card.id} is waiting for you: ${reason}` : `Card #${card.id} is waiting for you, and its seat gave no reason.`
@@ -210,6 +222,8 @@ const sameDay = (a: number, b: number): boolean => localMidnight(a) === localMid
 export class PhoneWorkspace {
   readonly #ports: PhoneWorkspacePorts
 
+  #undatedWaits = new Map<string, number>()
+
   constructor(ports: PhoneWorkspacePorts) { this.#ports = ports }
 
   async #teams(): Promise<readonly PhoneTeamInput[]> {
@@ -236,7 +250,7 @@ export class PhoneWorkspace {
 
   /** The name a chat's row carries, before a number tells it from its namesakes. */
   #labelOf(summary: SessionSummary, one: PhoneLiveSession | undefined): string {
-    return scrub(sessionLabel(summary.title, one?.preview ?? summary.preview, ''))
+    return scrub(sessionLabel(one?.preview == null ? summary : { ...summary, preview: one.preview }, ''))
   }
 
   /** The numbers of chats named alike in one project, by id: the sidebar's, for the same chats. */
@@ -283,7 +297,7 @@ export class PhoneWorkspace {
   }
 
   #sessionStage(one: PhoneLiveSession | undefined, archived = false) {
-    return leadStage({ kind: 'session', archived, waiting: one?.waiting ?? false, failed: one?.failed ?? false, queuePaused: one?.queuePaused ?? false, unconfirmedSend: one?.unconfirmedSend === true, running: one?.running ?? false, queued: one?.queued ?? false, stopped: one?.stopped ?? false })
+    return leadStage({ kind: 'session', archived, waiting: one?.waiting ?? false, failed: one?.failed ?? false, queuePaused: one?.queuePaused ?? false, unconfirmedSend: one?.unconfirmedSend === true, mergeStopped: one?.mergeStopped === true, running: one?.running ?? false, queued: one?.queued ?? false, stopped: one?.stopped ?? false })
   }
 
   /**
@@ -374,26 +388,39 @@ export class PhoneWorkspace {
   }
 
   /** The same own-session index and host stages as Sessions, with no preview/message fallback. */
-  async deskSummary(params: { limit?: number }): Promise<LeadDeskSummary> {
+  async deskSummary(params: { limit?: number }): Promise<PhoneDeskSummary> {
     const limit = clamp(params.limit, 8, 20)
     const inputs = await this.#teams()
     const lead = this.#ports.leadChats?.() ?? null
     const liveSessions = this.#ports.live().filter(one => this.#ports.sessions.isOwn(one.runtime, one.id))
     const live = new Map(liveSessions.map(one => [keyOf(one.runtime, one.id), one]))
     const items: LeadDeskItem[] = []
+    const now = this.#ports.now(), undated = new Map<string, number>(), inboxDates = new Map<string, number>()
+    const waitingAt = (kind: LeadDeskItem['kind'], id: string, wait: string, updatedAt: number, recorded?: number) => {
+      const key = `${kind}:${id}`
+      const waiting = JSON.stringify([key, wait])
+      const seen = this.#undatedWaits.get(waiting)
+      const at = recorded === undefined
+        ? Math.min(seen ?? now, updatedAt > 0 ? updatedAt : now)
+        : Math.min(seen ?? recorded, recorded)
+      if (recorded === undefined || seen !== undefined) undated.set(waiting, at)
+      inboxDates.set(key, Math.min(inboxDates.get(key) ?? at, at))
+    }
     const stateOf = (stage: LeadStage): LeadDeskItem['state'] => isWaitingOnYou(stage) ? 'needs-you'
       : stage === 'working' ? 'running' : 'idle'
     const keep = this.#keep(liveSessions)
     const scan = this.#summarySessions(keep), numbers = this.#numbers(scan.rows, live)
     for (const summary of scan.rows) {
       const one = live.get(keyOf(summary.runtime, summary.id))
-      const { stage, reason } = this.#sessionStage(one)
+      const { stage, reason } = this.#sessionStage(one), updatedAt = lastActivity(summary)
       // Named as the Sessions list names it: an untitled chat by what it was asked, else by its agent.
       const label = this.#labelOf(summary, one), id = `${summary.runtime}:${summary.id}`, number = numbers.get(id)
       const title = label ? `${label}${number ? ` (${number})` : ''}` : `${this.#ports.seatName(summary.runtime) ?? 'Agent'} conversation`
+      if (isWaitingOnYou(stage)) waitingAt('chat', id, reason, updatedAt,
+        reason === 'worker-approval' ? one?.requestAt : reason === 'failed' ? one?.failedAt : undefined)
       items.push({
         id, title,
-        project: this.#projectOf(summary), kind: 'chat', updatedAt: summary.updatedAt,
+        project: this.#projectOf(summary), kind: 'chat', updatedAt,
         state: stateOf(stage), ...(isWaitingOnYou(stage) ? { reason } : {}),
         ...(reason === 'worker-approval' && one?.asking ? { detail: workWaitWords('needs-you') } : {}),
       })
@@ -405,10 +432,21 @@ export class PhoneWorkspace {
       const state = stage === 'you-review' ? 'idle' : stateOf(stage)
       // Why it waits, as the phone's Team row says it: a seat asking first, else a card waiting on the person.
       const detail = reason === 'flow-consent' ? 'Review a Flow step. Continue on desktop.' : state === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id) ?? cardAsk(input.view) ?? '', 160) : ''
-      items.push({ id: input.view.goal.id, title: phoneTeamTitle(input.view.goal.sentence),
-        project: folderName(input.view.goal.root), kind: 'team', updatedAt: teamChangedAt(input.view),
+      const id = input.view.goal.id, updatedAt = teamChangedAt(input.view)
+      if (state === 'needs-you') {
+        const seats = input.members?.filter(member => member.waiting) ?? []
+        const cards = input.view.board.intents.filter(waitsForPerson)
+        for (const seat of seats) waitingAt('team', id, `seat:${seat.seat}`, updatedAt, seat.requestAt)
+        for (const card of cards) waitingAt('team', id, `card:${card.id}`, updatedAt)
+        if (!seats.length && !cards.length || reason === 'stopped' || reason === 'flow-consent') {
+          waitingAt('team', id, reason, updatedAt)
+        }
+      }
+      items.push({ id, title: phoneTeamTitle(input.view.goal.sentence),
+        project: folderName(input.view.goal.root), kind: 'team', updatedAt,
         state, ...(state === 'needs-you' ? { reason } : {}), ...(detail ? { detail } : {}) })
     }
+    this.#undatedWaits = undated
     const empty = () => ({ chats: { running: 0, needsYou: 0, idle: 0 }, teams: { running: 0, needsYou: 0, idle: 0 } })
     const totals = empty(), projects = new Map<string | null, ReturnType<typeof empty>>()
     // Mutate only local counters: returned fields are readonly to consumers.
@@ -435,7 +473,7 @@ export class PhoneWorkspace {
       projects: projectRows.slice(0, 20), projectsMore: Math.max(0, projectRows.length - 20), recent,
       running, runningMore: Math.max(0, totals.chats.running + totals.teams.running - running.length),
       needsYou, ...(flowConsentMore ? { flowConsentMore } : {}), needsYouMore: Math.max(0, totals.chats.needsYou + totals.teams.needsYou - needsYou.length),
-      olderCount: Math.max(0, active + inputs.length - recent.length) }
+      olderCount: Math.max(0, active + inputs.length - recent.length), inboxDates }
   }
 
   /** Cached Dashboard reports only. Runtime activity uses the same own-session index and stages as deskSummary. */
@@ -592,7 +630,7 @@ export class PhoneWorkspace {
     const previous = inRange.totalCost !== null && doubled.totalCost !== null ? money(Math.max(0, doubled.totalCost - inRange.totalCost)) : null
     const costly = this.#ports.sessions.costliestSince(rangeStart, 3).flatMap(({ summary, cost }) => {
       const seat = this.#ports.seatName(summary.runtime)
-      return seat === null ? [] : [{ id: `${summary.runtime}:${summary.id}`, title: scrub(sessionLabel(summary.title, summary.preview, '')) || 'Untitled', project: this.#projectOf(summary), cost: money(cost)! }]
+      return seat === null ? [] : [{ id: `${summary.runtime}:${summary.id}`, title: scrub(sessionLabel(summary, '')) || 'Untitled', project: this.#projectOf(summary), cost: money(cost)! }]
     })
 
     return {
@@ -718,7 +756,7 @@ export class PhoneWorkspace {
         ...(member.readable !== false ? { session: `${member.session.runtime}:${member.session.id}` } : {}),
         ...(member.intervals ? { intervals: member.intervals } : {}),
         id: member.seat, title: scrub(member.title, 80) || 'Seat',
-        seat: { name: this.#ports.seatName(member.session.runtime) ?? 'Agent', ...(this.#ports.agentName ? { agent: this.#ports.agentName(member.session.runtime) } : {}), ...(member.model ? { model: scrub(member.model, 40) } : {}), ...this.#brand(member.session.runtime) },
+        seat: { name: this.#ports.seatName(member.session.runtime) ?? 'Agent', ...(this.#ports.agentName ? { agent: this.#ports.agentName(member.session.runtime) } : {}), ...(member.model ? { model: scrub(member.model, 80) } : {}), ...this.#brand(member.session.runtime) },
         status, ...(idle ? { idle: true as const } : {}),
         cost: micros(member.cost ?? 0),
       }
@@ -814,7 +852,7 @@ export class PhoneWorkspace {
         mostExpensive: this.#ports.sessions.costliestSince(daysAgo(midnight, span - 1), 3).flatMap(({ summary, cost }) => {
           const seat = this.#ports.seatName(summary.runtime)
           const project = this.#projectOf(summary)
-          return seat === null ? [] : [{ id: `${summary.runtime}:${summary.id}`, title: scrub(sessionLabel(summary.title, summary.preview, '')) || 'Untitled', ...(project ? { project } : {}), cost: micros(money(cost) ?? 0) }]
+          return seat === null ? [] : [{ id: `${summary.runtime}:${summary.id}`, title: scrub(sessionLabel(summary, '')) || 'Untitled', ...(project ? { project } : {}), cost: micros(money(cost) ?? 0) }]
         }),
       }
     }

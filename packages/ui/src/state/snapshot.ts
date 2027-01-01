@@ -17,6 +17,7 @@ import type {
   AgentEntry,
   AgentError,
   BackgroundTask,
+  TurnRetry,
   PluginJob,
   Approval,
   BoardEvidence,
@@ -56,6 +57,7 @@ import type {
   TriggerAttention,
   TriggerPreferences,
   Worktree,
+  WorktreeMergeAsked,
   WorkspaceEntry,
   FrontDoorPreview,
   StartContext,
@@ -234,6 +236,8 @@ export interface Notice {
   readonly subject?: string
   /** Under way: it stays on screen until a second notice about the same subject says how it ended. */
   readonly working?: true
+  /** More words may follow in the same toast: its buttons hold their place as it grows, and `onGone` hears it put away. */
+  readonly growing?: { readonly onGone: () => void }
 }
 
 /** An archived conversation that works, waits for an answer or has a message set for later. `stopping`: Stop was pressed in this window. */
@@ -250,6 +254,8 @@ export interface ArchivedRunning {
 }
 
 export interface NoticeAction {
+  /** Hears the toast that carries it put away: closed or swiped by the person, or taken down by the app. */
+  readonly onGone?: () => void
   /** A host-owned Undo window; hovering must not extend it. */
   readonly expiresAt?: number
   readonly label: string
@@ -303,12 +309,13 @@ export type DraftPlace =
   /** An explicit No folder choice also overrides a carried hand-off's cwd. */
   | { readonly kind: 'chats' }
   | { readonly kind: 'test'; readonly root: string; readonly commit: string }
-  | { readonly kind: 'worktree'; readonly root: string; readonly name: string; readonly base?: string; readonly fromDefault?: boolean }
-  | { readonly kind: 'existing'; readonly path: string; readonly branch: string | null }
+  /** `made`, on these two: it stands for the worktree already made for this draft (`lib/draft-worktree`), not for a choice of its own. */
+  | { readonly kind: 'worktree'; readonly root: string; readonly name: string; readonly base?: string; readonly fromDefault?: boolean; readonly made?: true }
+  | { readonly kind: 'existing'; readonly path: string; readonly branch: string | null; readonly made?: true }
 
 export interface TeamFrameRequest {
   readonly serial: number
-  readonly page: 'board' | 'run'
+  readonly page: 'board' | 'run' | 'receipt'
   readonly runView?: 'timeline' | 'flow'
   /** A card waiting on the person's decision: the room opens its answer, not only the Team. */
   readonly decision?: number
@@ -328,8 +335,22 @@ export interface FirstSend {
   readonly attached?: readonly UserContent[]
   /** Sent, while what goes with it is still being read: the words are in the composer until then. */
   readonly preparing?: true
-  /** Its worktree has been in the making for more than a moment: the files are what takes long. */
-  readonly writingWorktree?: true
+  readonly stage?: 'git' | 'worktree' | 'agent' | 'workspace' | 'send'
+}
+
+export interface DraftStart extends FirstSend {
+  readonly pressedAt?: number
+  readonly pane?: string
+  readonly project?: string
+  readonly runtime?: RuntimeId
+  readonly session?: SessionKey
+}
+
+/** Where a window's starting row hands over to the chat. */
+export interface StartedDraftRow {
+  readonly draft: number
+  readonly pressedAt: number
+  readonly updatedAt: number
 }
 
 export interface AppSnapshot {
@@ -579,11 +600,25 @@ export interface AppSnapshot {
    * and a conversation with nothing waiting has no entry.
    */
   readonly queues: ReadonlyMap<SessionKey, SessionQueue>
+  /** The merges asked for ahead of a turn's end, as the host says each stands. One that stopped needs the person; one they called off does not. */
+  readonly merges: ReadonlyMap<SessionKey, WorktreeMergeAsked>
   /** Drafts the host refused, kept by conversation and for this window's lifetime. */
   readonly recoverableDrafts: ReadonlyMap<SessionKey, readonly RecoverableDraft[]>
   readonly failedStarts: readonly FailedStart[]
   readonly archivedRunning: readonly ArchivedRunning[]
   readonly pendingFailedStarts: ReadonlyMap<string, 'local' | 'window'>
+  /**
+   * The retry a running turn is waiting on, by conversation: the newest one
+   * alone, gone as soon as the turn goes on or ends. It is never part of the
+   * transcript, so nothing of it is left to read back.
+   */
+  readonly retries: ReadonlyMap<SessionKey, TurnRetry>
+  /**
+   * Agents somebody signed in to, or saved a key for, since one last refused a
+   * sign-in and with no sign-out after it. A turn that was refused can then be
+   * tried again.
+   */
+  readonly signedInSince: ReadonlySet<RuntimeId>
   /**
    * What each conversation has running in the background, keyed like the
    * sessions. The runtime's own list, relayed by the host; a conversation
@@ -693,7 +728,8 @@ export interface AppSnapshot {
    * reads as taken, and a second send from the same draft waits. Another
    * draft, in another pane or opened by "New session", takes its own.
    */
-  readonly draftsStarting: ReadonlyMap<number, FirstSend>
+  readonly draftsStarting: ReadonlyMap<number, DraftStart>
+  readonly startedDraftRows: ReadonlyMap<SessionKey, StartedDraftRow>
   /**
    * A draft's first message after its conversation exists and before that
    * message is on its transcript, by conversation. The agent can take
@@ -716,11 +752,17 @@ export interface AppSnapshot {
    * is now typing in. A pane missing here holds draft 0.
    */
   readonly draftIds: ReadonlyMap<string, number>
+  readonly draftRuntimeChoices: ReadonlyMap<number, 'person' | 'welcome'>
   readonly draftContextPicker: { readonly draftId: number; readonly id: string } | null
   /** What the desk observed on each room's cards, newest host read by stamp. */
   readonly boardEvidence: ReadonlyMap<string, BoardEvidence>
   /** Rooms whose first evidence read failed before any facts could be established. */
   readonly boardEvidenceFailed: ReadonlySet<string>
+  /**
+   * How often the host has said, since this window opened, that what it keeps of a turn's commits changed, by
+   * `closedTurnFilesKey`: a card on screen reads again each time.
+   */
+  readonly answeredTurns: ReadonlyMap<string, number>
   /** Turn-files cards hidden for this app run, one `closedTurnFilesKey` each. */
   readonly closedTurnFiles: ReadonlySet<string>
   /**
@@ -790,12 +832,12 @@ export interface AppSnapshot {
     readonly goal: { readonly id: string; readonly revision: number } | null
     readonly preview: FrontDoorPreview | null
     /**
-     * Roles the person answered the dry run's one question for: treat them as
-     * independent of the work they review although a provider cannot be read.
-     * Every dry run of this front door carries them, and the token carries
-     * them to the run. Choosing another shape opens the door afresh, so it
-     * asks again; an edit of the same shape keeps an answer while the agents
-     * on both sides of its question stay (`askedPair` in FrontDoor).
+     * The dry run's questions the person said yes to for this Team alone, by
+     * `FlowProblem.confirm.id`: seats to treat as independent of the work they
+     * review although a provider cannot be read. Every dry run of this front
+     * door carries them, and the token carries them to the run. Choosing
+     * another shape opens the door afresh, so it asks again; an edit of the
+     * same shape keeps them, and the desk asks again where the question changed.
      */
     readonly independent?: readonly string[]
   } | null
@@ -1218,10 +1260,13 @@ const EMPTY: AppSnapshot = {
   switchingConversations: new Set(),
   sessions: new Map(),
   queues: new Map(),
+  merges: new Map(),
   recoverableDrafts: new Map(),
   failedStarts: [],
   archivedRunning: [],
   pendingFailedStarts: new Map(),
+  retries: new Map(),
+  signedInSince: new Set(),
   tasks: new Map(),
   flowCatalogEpoch: 0,
   pendingConsent: null,
@@ -1271,12 +1316,15 @@ const EMPTY: AppSnapshot = {
   flowStopProblems: new Map(),
   raceStart: null,
   draftsStarting: new Map(),
+  startedDraftRows: new Map(),
   firstSends: new Map(),
   waitingSends: new Map(),
   draftIds: new Map(),
+  draftRuntimeChoices: new Map(),
   draftContextPicker: null,
   boardEvidence: new Map(),
   boardEvidenceFailed: new Set(),
+  answeredTurns: new Map(),
   closedTurnFiles: new Set(),
   agents: null,
   agentsProblem: null,
@@ -1386,10 +1434,13 @@ export const emptySnapshot = (): AppSnapshot => ({
   switchingConversations: new Set(),
   sessions: new Map(),
   queues: new Map(),
+  merges: new Map(),
   recoverableDrafts: new Map(),
   failedStarts: [],
   archivedRunning: [],
   pendingFailedStarts: new Map(),
+  retries: new Map(),
+  signedInSince: new Set(),
   tasks: new Map(),
   pluginJobs: null,
   foldersGone: new Map(),

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { codexProvider, launchOverridesProvider } from '../src/provider.js'
+import { codexProvider, codexSetup, launchOverridesProvider } from '../src/provider.js'
 
 /*
  * Which vendor a Codex session's models come from, read from Codex's own
@@ -381,4 +381,22 @@ test('a `{` inside one whole quoted string is text, not an inline table', async 
     writeFileSync(join(home, 'config.toml'), plain + line + '\n')
     assert.equal(await codexProvider(home, {}), null, line)
   }
+})
+
+test('what an answer about Codex is kept with: its provider and address, never its model or a key', async (t) => {
+  const said = async (text: string, env: Record<string, string> = {}, overrides: readonly string[] = []) => {
+    const home = folder(t, 'codex-setup-home-')
+    writeFileSync(join(home, 'config.toml'), text)
+    return codexSetup(home, env, overrides)
+  }
+  const own = (url: string, model = 'one') => `model = "${model}"\nmodel_provider = "mine"\n[model_providers.mine]\nbase_url = "${url}"\nexperimental_bearer_token = "hidden"\n`
+  const one = await said(own('https://me:hidden@one.example.com/v1?key=hidden'))
+  assert.equal(await said(own('https://one.example.com/v1', 'two')), one)
+  assert.ok(!one.includes('hidden') && one.includes('https://one.example.com/v1'), one)
+  assert.notEqual(await said(own('https://two.example.com/v1')), one)
+  assert.notEqual(await said(own('https://one.example.com/v1').replaceAll('mine', 'other')), one)
+  assert.notEqual(await said(own('https://one.example.com/v1'), { OPENAI_BASE_URL: 'https://two.example.com' }), one)
+  assert.notEqual(await said(own('https://one.example.com/v1'), {}, ['model_provider="other"']), one)
+  assert.equal(await said(own('https://one.example.com/v1'), {}, ['model="other"']), one)
+  assert.equal(await said('model = "one"\n'), await said('# base_url = "https://one.example.com"\nmodel = "two"\n'), 'a line that is a comment sets nothing')
 })

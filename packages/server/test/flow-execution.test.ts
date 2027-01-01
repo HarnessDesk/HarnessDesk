@@ -689,6 +689,26 @@ test('a reviewer the person confirmed as independent at start is seated past an 
   assert.deepEqual(opens(rig.events), ['open:seat-1', 'open:seat-2'], 'the confirmed reviewer is opened')
 })
 
+// The person was asked about each reviewing seat, and said yes to one.
+test('a yes to one reviewing seat never seats the other past an unreadable writer', async (t) => {
+  for (const [said, opened] of [[['reviewer[0]:one'], ['alpha', 'beta']], [['reviewer[0]:one', 'reviewer[1]:two'], ['alpha', 'beta', 'gamma']]] as const) {
+    const rig = await goalRig(t)
+    const source = unreadableWriterFlow('alpha').replace('seats: [beta]', 'seats: [beta, gamma]')
+    const run = await rig.flows.startGoal({
+      root: '/repo', sentence: 'Finish the change', source, sourcePath: null,
+      compiled: rig.compile(source, [agent('writer', ['done']), agent('reviewer', ['approve'])]),
+      authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 },
+      independent: said,
+      independentRuntimes: { author: ['alpha'], reviewer: ['beta', 'gamma'] },
+    })
+    await rig.flows.flush()
+    await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+    await rig.flows.flush()
+    assert.deepEqual([...rig.seats.values()].map(seat => seat.session.runtime), opened)
+    assert.equal(rig.flows.executionsFor(run.goal)[0]!.state, said.length === 2 ? 'running' : 'stalled')
+  }
+})
+
 test('a confirmation at start never seats a reviewer on a provider the writer is known to share', async (t) => {
   const rig = await goalRig(t)
   rig.providers.set('alpha', 'first').set('beta', 'first')

@@ -10,15 +10,12 @@
   margin-inline: auto;
 }
 
-/* A page that opens with its title starts at the body's top: its title row is
-   the sidebar brand row's counterpart, one bar tall, so the title and the
-   wordmark share a line (PageOptions.module.css). `--page-top` is meant for
-   this page's own element only: it inherits, so a Page or PaneColumn nested
-   inside one would lose its top gutter too (none is nested today). */
-.page:has(> [data-slot='page-options']:first-child > [data-page-head]),
-/* …directly, or in its first block: a measure, or a toolbar that leads with it. */
-.page:has(> :first-child > [data-slot='page-options']:first-child > [data-page-head]) {
-  --page-top: 0px;
+/* A page starts 16 under the bar that names it. `--page-top` is this page's
+   own; one nested inside it keeps its own gutter. */
+.page { --page-top: var(--hd-space-4); }
+
+.page[data-align='start'] {
+  margin-inline-start: 0;
 }
 
 .page[data-fill] {
@@ -34,7 +31,13 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
+  --page-scrollbar: var(--hd-scrollbar-width, 8px);
 }
+
+/* A notice that has nothing to say takes no gap over the page's first words. */
+.page > :empty { display: none; }
+.page > :empty:first-child + :is([data-slot='section'][data-variant='page'], [data-section-head]) { margin-block-start: 0; }
 
 /* Its page keeps its whole height, bottom inset included, and scrolls. */
 .scroll > .page {
@@ -42,11 +45,11 @@
 }
 
 .page[data-width='reading'] {
-  max-width: calc(var(--hd-column) + 2 * var(--hd-page-gutter));
+  max-width: calc(var(--hd-column) + 2 * var(--hd-page-gutter) - var(--page-scrollbar, 0px)); /* desk: less the strip of the scrollbar, which every page keeps, so its edges stay */
 }
 
 .page[data-width='settings'] {
-  max-width: calc(var(--hd-page-settings) + 2 * var(--hd-page-gutter));
+  max-width: calc(var(--hd-page-settings) + 2 * var(--hd-page-gutter) - var(--page-scrollbar, 0px)); /* desk: less the strip of the scrollbar, as the reading column */
   user-select: none;
 }
 
@@ -55,7 +58,7 @@
 }
 
 .page[data-width='wide'] {
-  max-width: calc(var(--hd-page-wide) + 2 * var(--hd-page-gutter));
+  max-width: calc(var(--hd-page-wide) + 2 * var(--hd-page-gutter) - var(--page-scrollbar, 0px)); /* desk: less the strip of the scrollbar, as the reading column */
 }
 
 .page[data-gutter='none'][data-width='reading'] {

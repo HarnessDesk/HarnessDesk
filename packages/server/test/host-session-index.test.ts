@@ -942,13 +942,16 @@ test('a new turn announcement outside a read advances an indexed conversation', 
   }
   assert.deepEqual((await host.call('session/index', {})).data.map(row => row.id), [newer.id, older.id])
   await host.call('turn/send', { runtime: runtime.info.id, sessionId: older.id, input: [{ type: 'text', text: 'Continue this task' }] })
+  const announced = await host.call('session/index', {})
+  assert.deepEqual(announced.data.map(row => [row.id, row.updatedAt]), [[older.id, 300], [newer.id, 200]])
+  const ended = Date.now()
   live.finish('Finished')
   const after = await host.call('session/index', {})
   assert.deepEqual(after.data.map(row => row.id), [older.id, newer.id])
-  assert.equal(after.data[0]?.updatedAt, 300)
+  assert.ok(after.data[0]!.updatedAt >= ended, 'and the turn\'s end is later still')
 })
 
-test('a turn that ends on the desk shows the phone when the conversation last worked, before and after a restart', async t => {
+test('a turn that ends on the desk shows the phone and the sidebar when the conversation last worked, before and after a restart', async t => {
   const root = tempDir('hd-index-turn-end-')
   const runtime = new FakeRuntime()
   const options = { logger: silent, builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library'), catalogRefreshMs: 0 }
@@ -968,17 +971,24 @@ test('a turn that ends on the desk shows the phone when the conversation last wo
   const row = (await host.call('workspace/sessions/list', {})).items.find(one => one.id === `${runtime.info.id}:${created.id}`)
   assert.ok(row, 'the conversation is listed')
   assert.ok(row.updatedAt >= before, `last activity ${row.updatedAt} follows the turn's end`)
-  // The index keeps the runtime's own time: a kept transcript's base is checked against it.
-  const indexed = (await host.call('session/index', {})).data.find(one => one.id === created.id)
-  assert.ok(indexed && indexed.updatedAt < before)
+  const listed = (await host.call('session/index', {})).data.find(one => one.id === created.id)
+  assert.equal(listed?.updatedAt, row.updatedAt, 'the sidebar says the same')
   // After a restart the runtime's list still says when the conversation was opened; the turn's end is the desk's own
   // record and comes back with the row (#2747).
   await host.dispose()
   disposed = true
+  // The index keeps the runtime's own time: a kept transcript's base is checked against it.
+  const index = new SessionIndex(join(root, 'sessions.sqlite'))
+  assert.ok(index.get(runtime.info.id, created.id)!.updatedAt < before)
+  index.close()
   const reopened = new Host({ ...options, state: new StateStore(join(root, 'state.json')) })
   reopened.register(new FakeRuntime())
   t.after(() => reopened.dispose())
   await reopened.start()
+  assert.equal((await reopened.call('session/index', {})).data.find(one => one.id === created.id)?.updatedAt, row.updatedAt, 'and the sidebar too, after the restart')
+  // Its saved text has the time it was opened; found by what was said in it, it is dated as the lists date it.
+  const { hits } = await reopened.call('transcripts/searchPage', { query: 'Say done' })
+  assert.deepEqual(hits.map(hit => [hit.summary.id, hit.summary.updatedAt]), [[created.id, row.updatedAt]])
   const again = (await reopened.call('workspace/sessions/list', {})).items.find(one => one.id === `${runtime.info.id}:${created.id}`)
   assert.ok(again, 'the conversation is listed after the restart')
   assert.equal(again.updatedAt, row.updatedAt, 'the same last activity as before the restart')

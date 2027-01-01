@@ -27,7 +27,7 @@ export const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C'
     GIT_COMMITTER_NAME: 'Jane Doe', GIT_COMMITTER_EMAIL: 'dev@example.com' },
 }).trim()
 export const exists = async (path: string) => access(path).then(() => true, () => false)
-export async function fixture(t: { after(fn: () => Promise<void>): void }, detached = false, linkedHome = false, runtime = new FakeRuntime()) {
+export async function fixture(t: { after(fn: () => Promise<void>): void }, detached = false, linkedHome = false, runtime = new FakeRuntime(), leadEnabled = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'hd-session-trees-')))
   const repo = join(root, 'repo'), home = join(root, 'home')
   if (linkedHome) { await mkdir(join(root, 'data')); await symlink(join(root, 'data'), home, 'junction') }
@@ -37,9 +37,10 @@ export async function fixture(t: { after(fn: () => Promise<void>): void }, detac
   await writeFile(join(repo, '.gitignore'), '.env\nignored/\nnode_modules/\n')
   git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Synthetic initial commit')
   const host = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'),
-    libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
+    libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }), ...(leadEnabled ? { leadEnabled } : {}) })
   host.register(runtime)
-  t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
+  // A worktree given up is emptied in the background, and that may still go on: a folder it fills or empties meanwhile takes another try.
+  t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }) })
   await host.start()
   const worktrees = new Worktrees(home)
   const tree = await worktrees.create(repo, { name: 'Synthetic task' })

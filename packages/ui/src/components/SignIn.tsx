@@ -206,6 +206,7 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot, now: number): Row => {
 export const SignIn = ({
   runtime,
   roster = runtime === undefined,
+  again = false,
   onClose,
 }: {
   runtime?: RuntimeId
@@ -215,6 +216,12 @@ export const SignIn = ({
    * notice, the sheet is about that one.
    */
   roster?: boolean
+  /**
+   * Opened because the runtime's service refused its sign-in. The runtime can
+   * still name the account then, so an account on the list is no sign that the
+   * job is over: its ways in are offered until one of them works.
+   */
+  again?: boolean
   onClose: () => void
 }) => {
   const store = useStore()
@@ -274,7 +281,8 @@ export const SignIn = ({
   // About one runtime that holds an account, with no sign-in under way: the
   // job is over, so the window says that and ends on Done. Beside the roster
   // the "next one waiting" strip ends it instead.
-  const done = one && row && (row.status === 'in' || row.status === 'key') && row.state !== 'starting' && !row.pending ? row : null
+  const refused = again && one && row !== null && row.methods.length > 0 && !snapshot.signedInSince.has(row.info.id)
+  const done = !refused && one && row && (row.status === 'in' || row.status === 'key') && row.state !== 'starting' && !row.pending ? row : null
   const title = one && row ? `${done ? 'Signed in' : 'Sign in'} to ${row.info.presentation.name}` : 'Sign in'
 
   useEffect(() => {
@@ -390,7 +398,7 @@ export const SignIn = ({
             onAdded={(added) => setSelected(added)}
           />
         ) : row ? (
-          <Agent key={row.info.id} row={row} footed={done !== null} onSelect={setSelected} />
+          <Agent key={row.info.id} row={row} footed={done !== null} refused={refused} onSelect={setSelected} />
         ) : (
           <Note>No runtimes are registered yet.</Note>
         )}
@@ -702,8 +710,10 @@ const AddAnotherAccount = ({ info, onAdded }: { info: RuntimeInfo; onAdded: (run
 }
 
 /** The selected agent: who it is, what state it is in, and the way in. */
-const Agent = ({ row, footed, onSelect }: {
+const Agent = ({ row, footed, refused, onSelect }: {
   row: Row
+  /** The account it lists was refused by its service: the ways in are offered for it again. */
+  refused: boolean
   /** The window's footer holds "Add another account", so the card does not. */
   footed: boolean
   onSelect: (runtime: RuntimeId) => void
@@ -752,13 +762,15 @@ const Agent = ({ row, footed, onSelect }: {
     }
   }, [login?.start.loginId, login?.outcome.type, login?.start])
 
-  const signedIn = account && account.kind !== 'apiKey' && account.kind !== 'externalKey'
+  const named = account && account.kind !== 'apiKey' && account.kind !== 'externalKey' ? account : null
+  const signedIn = refused ? null : named
   const pending = login?.outcome.type === 'pending'
   const keyProps = {
     runtime: info.id,
     stored: account?.kind === 'apiKey' || account?.storedCopy === true,
     ...(account?.kind === 'externalKey' ? { elsewhere: account.planType ?? 'its own configuration' } : {}),
     outranked: account?.outranksHandedKey === true,
+    refused,
   }
 
   if (broken) return (
@@ -805,6 +817,12 @@ const Agent = ({ row, footed, onSelect }: {
         <Note className={own.noteFlush} icon={<AlertIcon size={14} />}><Prose text={status.refusal} /></Note>
       ) : null}
 
+      {refused && named?.label && !pending ? (
+        <Note className={own.noteFlush} icon={<AlertIcon size={14} />}>
+          The sign-in for {shownAccountLabel(info.id, named.label, snapshot)} was refused.
+        </Note>
+      ) : null}
+
       {/* Not asked yet, which is neither signed out nor "needs no account":
           the agent answers when a conversation opens, and its own ways in
           stay below in case it is not signed in (#1759). */}
@@ -834,7 +852,7 @@ const Agent = ({ row, footed, onSelect }: {
             <Button variant="secondary" onClick={() => store.dismissLogin(info.id)}>Try again</Button>
           </div>
         </div>
-      ) : signedIn ? (
+      ) : signedIn && account ? (
         <div className={own.stack}>
           <Rows>
             <SettingsRow
@@ -1036,6 +1054,7 @@ const KeyField = ({
   stored,
   elsewhere,
   outranked = false,
+  refused = false,
   onBack,
   autoFocus = true,
 }: {
@@ -1055,6 +1074,8 @@ const KeyField = ({
    * one is gone. Without it, a key stored here takes precedence.
    */
   outranked?: boolean
+  /** The key it has was refused, so the field for another one is open. */
+  refused?: boolean
   /** Absent when this is the agent's only way in — there is nothing to go back to. */
   onBack?: () => void
   /** Take focus on arrival — when the key is the card's first way in, not one under a button. */
@@ -1064,7 +1085,7 @@ const KeyField = ({
   const protection = useSnapshot().credentialProtection
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
-  const [replacing, setReplacing] = useState(false)
+  const [replacing, setReplacing] = useState(refused)
   const field = useRef<HTMLInputElement>(null)
   const label = method.keyLabel ?? method.label
   const editing = !stored || replacing
@@ -1082,7 +1103,7 @@ const KeyField = ({
 
   return (
     <div className={own.stack} data-slot="sign-in-key">
-      {elsewhere && !stored ? (
+      {elsewhere && !stored && !(refused && !outranked) ? (
         <StatusSummary
           tone="success"
           icon={<CheckIcon size={16} />}

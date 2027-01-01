@@ -1,5 +1,6 @@
 import type { NetworkAccess } from './approval.js'
 import type { ItemId, RuntimeId, SessionId } from './ids.js'
+import type { SpentLimit } from './limit-refusal.js'
 import type { SessionCost, TokenUsage } from './session.js'
 import type { DeskContextRecord } from './context-envelope.js'
 import type { UserContext } from './user-context.js'
@@ -418,6 +419,8 @@ export interface CarryOnItem extends ItemBase {
   readonly type: 'carryOn'
   readonly phase: CarryOnPhase
   readonly cause: CarryOnCause
+  /** What ran out, where the refusal said. */
+  readonly limit?: SpentLimit
   readonly from: CarryOnSide
   readonly to?: CarryOnSide
   readonly mode?: CarryOnMode

@@ -66,7 +66,7 @@ it('asks a stopped seat’s question on Work, naming the seat, and sends the mov
   const { decide } = mount([incident()])
   expect(container.textContent).toContain('Builder stopped: Alpha · work reached its usage limit.')
   expect(button('Continue in Beta')).toBeDefined()
-  expect(button('Wait until reset')?.disabled).toBe(true)
+  expect(button('Wait until reset'), 'no reset time is known').toBeUndefined()
   await act(async () => { button('Continue in Beta')!.click() })
   // The runtime the button named goes with the answer, so the host moves to the one the person saw.
   expect(decide).toHaveBeenCalledWith({ incidentId: 'incident-1', choice: 'switch', target: OTHER, always: false })

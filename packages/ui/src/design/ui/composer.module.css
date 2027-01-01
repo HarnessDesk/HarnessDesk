@@ -93,3 +93,101 @@
     display: inline;
   }
 }
+
+/* The chat over a resting box ends this much higher, so its last line is where it is when the box is open. */
+:global([data-box-rests]) {
+  --box-air: var(--hd-composer-air);
+}
+
+/* A dock over several chats keeps that air inside itself: they all end above it. */
+.shared:global([data-box-rests]) {
+  padding-block-start: calc(var(--hd-space-4) + var(--box-air));
+}
+
+/* At rest: one line. The toolbar stays where it is when the box is open, out
+   of sight and out of the way of the Tab key, with its coin in sight: so the
+   coin does not move, and its folds are measured as before. */
+.shell[data-resting] {
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  height: var(--hd-composer-rest-h);
+  cursor: text;
+}
+
+.shell[data-resting] > [data-slot='composer-text'] {
+  flex: 1 1 0;
+  min-width: min(var(--rest-words, var(--hd-composer-rest-words)), 100%);
+  min-height: 0;
+  height: 100%;
+  border-block-width: var(--hd-space-3);
+  padding-inline-end: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.shell[data-resting] > :not([data-slot='composer-text'], [data-slot='composer-tools'], .toolbarWidth, .facts) {
+  display: none;
+}
+
+.shell[data-resting] > :is([data-slot='composer-tools'], .toolbarWidth) {
+  position: absolute;
+  inset: auto 0 0;
+  visibility: hidden;
+}
+
+.shell[data-resting] [data-slot='composer-send'] {
+  visibility: visible;
+}
+
+/* Nothing to send: a press there is a press on the line. */
+.shell[data-resting] [data-slot='composer-send'][data-when='nothing'] {
+  pointer-events: none;
+}
+
+/* A control has room round its words; words that stand bare beside the coin get theirs here. */
+.shell [data-slot='text'] + [data-slot='composer-send'] {
+  margin-inline-start: var(--hd-space-1-5);
+}
+
+/* The second half of a double press belongs to the line that was there. */
+.shell[data-opening] [data-slot='composer-tools'] {
+  pointer-events: none;
+}
+
+.facts {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  /* One of its lines, as tall as anything pressed is at least; the next one is out of sight. */
+  height: var(--hd-target-min);
+  /* The coin's room: its inset, itself and the step before it. */
+  margin-inline: var(--hd-space-3) calc(var(--hd-space-2) + var(--hd-composer-send-size) + var(--hd-space-3));
+  overflow: hidden;
+  color: var(--hd-muted-foreground);
+  font-size: var(--hd-text-sm);
+  white-space: nowrap;
+}
+
+/* Each has the whole height for its line, so it stands on the words' line and the next row starts out of sight. */
+.shell .facts > * {
+  line-height: var(--hd-target-min);
+}
+
+.facts:empty,
+.shell:not([data-resting]) > .facts {
+  display: none;
+}
+
+/* The first one is the one that stays: cut at its end where even it is too long. */
+.facts > :first-child {
+  max-width: 100%;
+}
+
+.facts > * + *::before {
+  content: '·';
+  margin-inline: var(--hd-space-2);
+  color: var(--hd-muted-foreground);
+}

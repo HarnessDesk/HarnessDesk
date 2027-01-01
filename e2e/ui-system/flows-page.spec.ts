@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { expectPageHead } from './frame-page-contract'
 
 const frame = (page: Page) => page.locator('[data-frame-id="flows-page"]')
 const tools = (page: Page) => page.getByRole('group', { name: 'Flow tools', exact: true })
@@ -40,20 +41,42 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(surface.getByText('Open a project folder to build or start a Flow.', { exact: true })).toHaveCount(0)
   })
 
-  test(`catalogue keeps its title in the body and the Flow subject in the bar · ${theme}`, async ({ page }) => {
+  test(`the bar names the catalogue over its first words, then the Flow · ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 })
     await page.goto(`/preview.html?flows-page=list&theme=${theme}`)
     const bar = page.locator('[data-slot="top-bar"]:visible')
     const column = page.locator('[data-page-destination]:visible [data-slot="page"]').first()
-    const heading = column.getByRole('heading', { level: 1, name: 'Flows', exact: true })
+    const heading = bar.getByRole('heading', { level: 1, name: 'Flows', exact: true })
     await expect(heading).toBeVisible()
     await expect(bar.locator('[data-topbar-title]')).toHaveCount(0)
-    const edge = await column.evaluate(node => node.getBoundingClientRect().x + parseFloat(getComputedStyle(node).paddingLeft))
-    expect((await heading.boundingBox())!.x).toBeCloseTo(edge, 1)
-    await column.getByRole('button', { name: 'New Flow', exact: true }).click()
+    await expectPageHead(column)
+    await bar.getByRole('button', { name: 'New Flow', exact: true }).click()
     await expect(page.getByRole('region', { name: 'Shape graph', exact: true })).toBeVisible()
-    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0)
+    // The Flow is the page now: its name is the one heading, in the same place.
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(['New Flow'])
+    await expect(bar.getByRole('heading', { level: 1 })).toHaveCount(1)
     await expect(bar.locator('[data-topbar-title]')).toHaveText('New Flow')
+  })
+
+  test(`a plugin's Flow is named in the bar and starts with the way back · ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    // The fixture's editor scene, opened as a Flow a plugin brings.
+    await page.route('**/src/preview/flows-destination-fixture.tsx*', async route => {
+      const response = await route.fetch(), source = await response.text()
+      const opened = /(openDestination\([^{]*\{[^}]*?)id: (['"])fix-and-review\2,\s*origin: (['"])builtin\3/g
+      expect([...source.matchAll(opened)]).toHaveLength(1)
+      await route.fulfill({ response, body: source.replace(opened, "$1id: 'fix-and-review', origin: 'plugin', name: 'Weekly audit'") })
+    })
+    await page.goto(`/preview.html?flows-page=editor&theme=${theme}`)
+    const bar = page.locator('[data-slot="top-bar"]:visible')
+    await expect(bar.getByRole('heading', { level: 1 })).toHaveText('Weekly audit')
+    for (const act of ['Customize…', 'Start a Team']) await expect(bar.locator('[data-bar-act]').getByRole('button', { name: act, exact: true })).toBeVisible()
+    const column = page.locator('[data-page-destination]:visible [data-slot="page"]').first()
+    await expectPageHead(column)
+    const back = column.locator(':scope > *').first().getByRole('button', { name: 'Back to Flows', exact: true })
+    await expect(back).toBeVisible()
+    await back.click()
+    await expect(bar.getByRole('heading', { level: 1 })).toHaveText('Flows')
   })
 
   test(`builds, edits, saves and starts the current Flow entirely from its page · ${theme}`, async ({ page }, testInfo) => {

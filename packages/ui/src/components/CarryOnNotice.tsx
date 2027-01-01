@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { sessionKey, type CarryOnDecision, type CarryOnDecisionChoice, type CarryOnIncidentView, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
+import { limitHint, sessionKey, type CarryOnDecision, type CarryOnDecisionChoice, type CarryOnIncidentView, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 
 import { ActionError, DecisionNotice, type DecisionChoice } from '../design'
 import { CARRY_ON_BILLING_LINE, CARRY_ON_ONCE, carryOnAskedText, carryOnCanTake, carryOnName, carryOnOthersGroup, carryOnOthersLabel, carryOnResetLine, carryOnSwitchLabel, CARRY_ON_TARGET_CHIP } from '../lib/carry-on'
@@ -28,7 +28,7 @@ export const CarryOnNotice = ({ runtime, sessionId }: { runtime: RuntimeId; sess
 
 /**
  * The question itself, for any owner: the best other agent as the primary
- * answer, Wait until reset, Stop, the other candidates behind one link,
+ * answer, Wait until reset when that time is known, Stop, the other candidates behind one link,
  * once or always. Another account of the same agent is only in that list, and
  * only for this once. Once the limit has reset and nothing was sent, going on
  * where it is comes first, and is never a rule. `message` is the sentence over it — a chat's own agent,
@@ -58,9 +58,9 @@ export const CarryOnDecisionCard = ({ incident, decide: send, message }: {
   }
 
   const target = incident.choices.target
-  // A billing refusal has no reset to wait for, so it offers no wait at all;
-  // a limit with no reset time known says so once, in the detail, not again
-  // under a dimmed button (blind tests sam-26, kenji-18).
+  // Waiting is offered only for a reset somebody knows: a billing refusal has
+  // none, and a limit with no time known says so once, in the detail (blind
+  // tests sam-26, kenji-18).
   const billing = incident.cause === 'billing'
   const back = incident.choices.continue === true
   // Only somewhere the work could go now: a signed-out account or one with
@@ -70,13 +70,11 @@ export const CarryOnDecisionCard = ({ incident, decide: send, message }: {
     ...(target
       ? [{ id: 'switch', label: carryOnSwitchLabel(target), primary: true }]
       : others.length > 0 ? [] : [{ id: 'switch', label: 'Switch now', disabled: true, hint: 'No other account or agent has room' }]),
-    ...(billing ? [] : [incident.choices.wait
-      ? { id: 'wait', label: 'Wait until reset', ...(target ? {} : { primary: true }) }
-      : { id: 'wait', label: 'Wait until reset', disabled: true, title: 'No reset time known' }]),
+    ...(!billing && incident.choices.wait ? [{ id: 'wait', label: 'Wait until reset', ...(target ? {} : { primary: true }) }] : []),
     { id: 'stop', label: 'Stop' },
   ]
   const info = snapshot.runtimes.find(entry => entry.id === incident.runtime)
-  const detail = [billing ? CARRY_ON_BILLING_LINE : carryOnResetLine(incident), incident.note].filter(Boolean).join(' · ')
+  const detail = [billing ? CARRY_ON_BILLING_LINE : carryOnResetLine(incident), back ? undefined : limitHint(incident.limit), incident.note].filter(Boolean).join(' · ')
   return (
     // A question of its own starts afresh: a box ticked for the one before does not carry over.
     <DecisionNotice

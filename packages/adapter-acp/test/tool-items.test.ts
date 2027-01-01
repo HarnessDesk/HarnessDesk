@@ -495,3 +495,19 @@ test('what a request asks for beside its change to a file is named', () => {
   const [huge] = permissionBeside({ toolCallId: 'item', kind: 'execute', content, rawInput: { command: 'a'.repeat(70_000) } } as never, undefined, undefined, [`${cwd}/app.js`], cwd)
   assert.deepEqual([huge!.label, huge!.value.length < 600, huge!.full], ['Command', true, 'a'.repeat(70_000)])
 })
+
+test('a change of the last line’s end is told as git tells it, and nothing is said of the end where it did not change', async (t) => {
+  const diffOf = async (oldText: string, newText: string) => {
+    const { items } = await run(t, [start(), finish({ content: [{ type: 'diff', path: 'app.js', oldText, newText }] })])
+    const item = items.at(-1)!
+    assert.ok(item.type === 'fileChange')
+    return item.changes[0]!.diff
+  }
+  const NONE = '\\ No newline at end of file\n'
+  assert.equal(await diffOf('one', 'one\n'), `@@ -1,1 +1,1 @@\n-one\n${NONE}+one\n`)
+  assert.equal(await diffOf('one\n', 'one'), `@@ -1,1 +1,1 @@\n-one\n+one\n${NONE}`)
+  assert.equal(await diffOf('a\nb', 'x\nb\n'), `@@ -1,2 +1,2 @@\n-a\n-b\n${NONE}+x\n+b\n`)
+  // A block can be a part of a file, whose last line says nothing of where the file ends.
+  assert.equal(await diffOf('a\nb', 'a\nc'), '@@ -1,2 +1,2 @@\n a\n-b\n+c\n')
+  assert.equal(await diffOf('a\nb', 'a\nc\n'), '@@ -1,2 +1,2 @@\n a\n-b\n+c\n')
+})

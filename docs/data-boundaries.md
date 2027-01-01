@@ -65,6 +65,17 @@ in no backup the desk makes and is sent nowhere. A phone, a paired browser, the
 command line and an assistant cannot ask for it, and the log never quotes it. A
 desk ended in the middle of writing it can leave a temporary copy beside it.
 
+## Merges asked for ahead of a turn's end
+
+A merge asked for with **Let the agent resolve it** is kept in
+`asked-merges.json` in the local host state folder until it is made and read, or
+answered otherwise, one that was called off included: the conversation's id, the worktree's path, the two
+branches, how it stands, and why it stopped, which can hold what a Git hook
+printed. At most 200 are kept. Only its owner can read the file, it is in no
+backup the desk makes, and it is sent nowhere. The desk pushes nothing when it
+makes such a merge. A paired phone is told only that the chat needs the person
+because a merge stopped, not the reason.
+
 ## Plugin jobs and artifacts
 
 A Flow stores the frozen source, provider identities, operation and card
@@ -172,6 +183,14 @@ the agent, or is removed or discarded, and with its conversation when that is
 removed. The three daily copies of that file hold what waited when each was made,
 until newer copies take their place. None of it leaves the computer by this.
 
+As a turn begins in a repository the desk keeps, in `sessions.sqlite`, the names
+of the files that already held changes, the commit HEAD was on and when the turn
+ran; once it has ended, and again when a window shows the chat after HEAD has
+moved, the commits that hold its work, the HEAD they were read at and the names
+of the files they left out or took in from before it. Names and commit ids, never
+contents, and they go with the conversation when it is removed. A paired phone is
+sent those names with a turn's changes.
+
 `harnessdesk mcp` speaks only to the assistant that started it, over standard
 input and output, and to the desk's local socket. It makes no network request.
 What you allow is what it can hand that assistant, and what an assistant reads
@@ -219,6 +238,15 @@ desktop may request the current comparison and saved walkthrough over the
 local socket. The validated explanation, comparison digest and location
 fingerprints are kept in the desk’s local `walkthroughs` directory. Deleting
 the conversation removes these records.
+
+When the person presses Send in a conversation that has an answer already, the
+desk notes the commit its folder is on and the files as they are, so Review can
+show what is new since. Files that differ from the last commit are kept in the
+desk’s local `review-marks` directory, new ones up to 200 files, 1 MB each and 4
+MB together, and none that Git ignores. A message that waits in the queue has
+its own until it goes or is taken back. Those of the last message and of the
+five before it are kept, and deleting the conversation removes them. Nothing is
+written into the repository, and nothing of it leaves the computer.
 
 ### Switching agents in a chat
 
@@ -596,7 +624,8 @@ and left out when that changes it. Never the worktree's folder.
 A thread read of an ordinary session carries the replies waiting in its queue:
 each one's id, its words scrubbed like transcript text and cut to 600
 characters (a photo is counted, never sent), its send time and whether it is
-on its way, at most twenty of them, and the reason the queue holds, if it does.
+on its way, at most twenty of them, the reason the queue holds, if it does, and
+whether a message is still on its way to the agent with no turn begun for it.
 With Run it can create a session in an admitted project or a fresh chat folder,
 send text to an active ordinary session, and interrupt a supported running
 turn. It can also continue a held queue or discard waiting replies, all or one
@@ -619,7 +648,14 @@ Answer permits
 a reply to a pending question through `workspace/question/answer`. The
 phone sends the session id, a card digest, selected indices and any requested
 free text. The host verifies the card and resolves indices to option ids
-before passing the reply to the agent. These actions reuse the desk's host methods. With Run it can also set
+before passing the reply to the agent. `workspace/read` advertises
+`capabilities.questionOptions: true` when the desk accepts
+`questionOptions: true` on `workspace/thread/read`. On that read, a form
+question carries `optional: true` when it can be left blank, and the card
+carries `canDecline: true` when its agent accepts a decline and its wait is still open. A blank optional
+field is sent with `choices: []` and no `text`. Sending requires a choice or text. A decline is sent to
+`workspace/question/answer` with `decline: true` and `answers: []` for a
+card that offered it. These actions reuse the desk's host methods. With Run it can also set
 one permission control of an active ordinary session (`workspace/session/option`:
 the session id, the control's id and a listed value), through the desk's own
 option change, and only toward more careful: to the current value or one its
@@ -1384,7 +1420,7 @@ chats: no tools, an empty folder of its own, and nothing kept in the agent's
 history. A chat that changed agents is not asked about again, and an agent with
 less than 5% of a limit left is not asked. The name, how often the
 agent was asked and the tokens it used are kept in `chat-names.json` in the
-state folder. Only agents that can be held to this are asked. **Name chats
+state folder, beside the names you choose yourself. Only agents that can be held to this are asked. **Name chats
 automatically** in Settings › General turns it off.
 
 **Retention:** the vendor's, under the vendor's policy. Not ours to state.
@@ -1437,7 +1473,7 @@ never become the desktop's desk token.
 | `POST /v1/account/delete` | Desk bearer token and an empty JSON object | After confirming Delete account; session renewal may first obtain a challenge and session |
 | `POST /v1/invites` | Desk bearer token and an empty JSON object; for a browser's link, `{ "kind": "browser" }`, and for an assistant's code, `{ "kind": "assistant" }` | When Show code or New code is chosen in Settings › Mobile, or Connect or New code for an assistant in Settings › Permissions, while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
 | `POST /v1/links/revoke` (queued) | As above | After a phone the account linked is removed in Settings › Mobile, or an assistant in Settings › Permissions; while the account cannot be reached, the device id waits in `relay-unlinks.json`, in the phone link's folder under the HarnessDesk home, and is sent once it can |
-| `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the item's Inbox id, or of the note's id) | When something newly needs you in the Inbox, a Team's Run finishes with completion alerts enabled, or a plugin allowed **Show cards on your phone** sends a note. With Reachable from your phone on and Mobile running, the signed-in desk sends one request per account-linked phone paired here with Read. An Inbox item already waiting when pushing began is skipped, as is one that returns within ten minutes, unless you answered it in between: a conversation whose last open request you answered is pushed again when it asks for something new. The desk sends at most 30 a minute and 12 a minute per phone, and notes at most 6 a minute counted apart from those, so a note never holds back an ask; it holds off for a minute after the service says too many, and leaves an unregistered phone alone for ten minutes. A push refused with 401, the service no longer accepting this desk's session, also holds pushes for a minute and has the account read, which signs the desk out here if the read is refused too. A failure is logged and dropped |
+| `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the Inbox id, conversation destination, or note id) | When something newly needs you in the Inbox, a Team's Run finishes with completion alerts enabled, a Lead or chat answer follows a message from a phone, or a plugin allowed **Show cards on your phone** sends a note. With Reachable from your phone on and Mobile running, the signed-in desk sends one request per account-linked phone paired here with Read. An Inbox item already waiting when pushing began is skipped, as is one that returns within ten minutes, unless you answered it in between: a conversation whose last open request you answered is pushed again when it asks for something new. The Lead can have a new need under the same Inbox row. The desk sends requests first, at most 30 a minute and 12 a minute per phone. Answer alerts count recent requests and endings when checking those limits and leave the request allowance available. Plugin notes have their own pace of 6 a minute. The desk holds off for a minute after the service says too many, and leaves an unregistered phone alone for ten minutes. A push refused with 401, the service no longer accepting this desk's session, also holds pushes for a minute and has the account read, which signs the desk out here if the read is refused too. A failure is logged and dropped |
 
 New room user actors may record the host-known account id and the nickname or provider display name at the initiating action. Email addresses, credentials and pictures never enter an actor. Historical user actors without recorded identity remain anonymous; later sign-ins never relabel them. This stamp reads current host metadata synchronously and makes no account request.
 
@@ -1474,6 +1510,33 @@ For `message`, a plugin's note: the title is the plugin's name (at most 80 chara
 for a summary how many notes it stands for and the last one's title (scrubbed, at most 120 characters), `id` is the
 note's own id, and `deep` is `card:<plugin id>/<card name>` or `plugin:<plugin id>`. It carries no card content and
 goes to no phone that muted the plugin.
+
+A Lead or chat answer also uses `message`. The title is the Lead's chosen
+name or the chat's name. The body is the first line with Markdown removed and
+private details scrubbed, clipped at a whole character. A failed chat turn can
+say “The turn failed.” The destination is `lead` or `chat:<agent>:<session>`.
+A later answer in the same conversation replaces the previous answer alert.
+
+The Lead's journal keeps the surface of the last message you sent. The chat
+index keeps that same fact for an ordinary chat. A chat records your sender
+when the desk admits the message, including a reply that waits in the queue.
+The alert goes to reachable phones with Read, except one whose app is in front.
+None goes out while the phone you wrote from is in front, or while somebody is
+looking at that conversation. An open connection says neither, since a phone
+keeps it for minutes after its app has left the screen. The app is in front when
+it asks for its Inbox after the answer came. A phone or a browser says that a
+chat is on its screen; a browser says nothing of the Lead's page. A window says
+so when it shows the conversation and was used in the last two minutes and since
+you wrote from the phone. While something is connected the desk waits seven
+seconds for that word, and otherwise a second and a half. These times, and which
+phone wrote last, stay in memory only. Writing from the computer or a browser
+ends answer alerts for that conversation until you send from a phone again. After
+the desk restarts, a last message to the Lead from a browser counts as a
+phone's. **Settings › Notifications › On your phone › Finished chats** turns off
+the alerts of chats. A request that gets an Inbox alert takes precedence over
+the answer. Team seats, desk helpers and stopped turns get no chat answer alert.
+Push logs give the kind and outcome. They also say when the phone was in front,
+the answer was being looked at, or the computer was the last sender.
 
 The account
 service checks that the phone is linked to this desk, passes the sealed push to the phone's push service with a fixed

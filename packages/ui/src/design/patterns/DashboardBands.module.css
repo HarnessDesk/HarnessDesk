@@ -79,8 +79,10 @@
 @container (max-width: 400px) {
   .table[data-dashboard-table='plans'] :is(th,td):nth-child(2) { width: calc(var(--hd-space-18) + var(--hd-space-6)); }
 }
-@container (max-width: 335px) {
+/* Up to 352px the fixed columns left the plan's name less than "Review agent" needs. */
+@container (max-width: 352px) {
   .table[data-dashboard-table='plans'] :is(th,td):nth-child(3) { width: calc(var(--hd-space-12) + var(--hd-space-2)); }
+  .table[data-dashboard-table='plans'] :is(th,td):first-child:not([colspan]) { padding-inline-end: var(--hd-space-1); }
 }
 
 /* On a narrow pane the figures set their own widths. Only the project or

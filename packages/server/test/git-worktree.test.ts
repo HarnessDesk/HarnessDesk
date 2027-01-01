@@ -18,7 +18,7 @@ import type { HostContext } from '../src/methods/context.js'
 import { gitMethods } from '../src/methods/git.js'
 import { worktreeMethods } from '../src/methods/worktrees.js'
 import { StillRunning, type RunsHere } from '../src/still-running.js'
-import { captureShellProject, shellProjectUnchanged } from '../src/shell-project.js'
+import { captureShellProject, shellProjectNow } from '../src/shell-project.js'
 
 /**
  * The client's worktree verbs against real repositories.
@@ -710,7 +710,7 @@ test('newline-containing checkout paths stay exact through both listings and she
     const identity = await captureShellProject(from)
     assert.equal(identity.project, repo)
     assert.equal(identity.checkoutRoot, from)
-    assert.equal(await shellProjectUnchanged(from, identity), true)
+    assert.equal(await shellProjectNow(from, identity), identity)
   }
 })
 
@@ -747,7 +747,7 @@ test('a resolved submodule main folder must belong to the repository before it c
     await assert.rejects(inventoryOf(side, invalid, state), /main checkout|repository/)
     await assert.rejects(add(side, 'unwanted', { kind: 'new', branch: 'unwanted' }, state), /main checkout|repository/)
     await assert.rejects(captureShellProject(side), /changed its repository/)
-    assert.equal(await shellProjectUnchanged(side, { project: side, checkoutRoot: side, gitCommonDir: common }), false)
+    assert.equal(await shellProjectNow(side, { project: side, checkoutRoot: side, gitCommonDir: common }), null)
     assert.equal(await git(origin, 'status', '--porcelain=v1', '-z'), before)
     assert.equal(await git(side, 'branch', '--list'), branches)
     assert.equal(await gone(join(beside, 'unwanted')), true)

@@ -1,5 +1,6 @@
 import { measureDestination, expectPageJourney } from './frame-page-contract'
 import { expect, test } from '@playwright/test'
+import { VIEW_ROW } from './bar-places'
 import { selectFrameTab } from './frame-actions'
 import { openFrame } from './frame-contract-helpers'
 
@@ -59,10 +60,12 @@ for (const theme of ['light', 'dark'] as const) for (const width of [2200, 1440,
 
     await measureDestination(page, `frame-wall=teams&frame-filter=${filter}`, 'wide', theme, width)
     const bar=page.locator('[data-slot="top-bar"]:visible')
-    await expect(bar.getByRole('button', {name:'New Team',exact:true})).toHaveCount(0)
+    // One row names the page and carries its act; Teams has no views of its own.
+    await expect(bar.getByRole('button', {name:'New Team',exact:true})).toBeVisible()
     await expect(bar.locator('[role="tab"]')).toHaveCount(0)
     const body=page.locator('[data-page-destination="teams"]:visible')
-    await expect(body.locator('[data-slot="teams-board-toolbar"]').getByRole('button',{name:'New Team',exact:true})).toBeVisible()
+    await expect(body.getByRole('button',{name:'New Team',exact:true})).toHaveCount(0)
+    await expect(page.getByRole('searchbox',{name:'Search Teams',exact:true})).toBeVisible()
     await expect(body.locator('[data-slot="teams-board-column"]')).toHaveCount(3)
     await expect(body.locator('[data-team-row]')).toHaveCount(5)
     await expect(page.locator('[data-slot="app-window"]:visible')).toHaveCount(0)
@@ -99,12 +102,12 @@ test('E5 Team row enters work and keeps room navigation separate from page histo
   await expect(page.locator('[data-page-destination="teams"]')).toBeVisible()
   await page.keyboard.press('Meta+]')
   await expect(page.locator('[data-slot="team-room"]')).toBeVisible()
-  const findings = page.locator('[data-slot="task-navigation"]').getByRole('button', { name: /^Findings(?:\s|$)/ })
+  const findings = page.locator(VIEW_ROW).getByRole('button', { name: /^Findings(?:\s|$)/ })
   await expect(findings).toBeVisible()
   await expect(findings).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.locator('[data-team-page="board"]:visible')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('[data-bar-tab="board"]:visible')).toHaveAttribute('aria-selected', 'true')
 })
-for (const theme of ['light', 'dark'] as const) test(`E5 Teams body choices survive page history and New Team opens the existing dialog ${theme}`, async ({ page }) => {
+for (const theme of ['light', 'dark'] as const) test(`E5 Teams choices survive page history and New Team opens the existing dialog ${theme}`, async ({ page }) => {
   await openFrame(page, 'frame-wall=teams', theme)
   const search=page.getByRole('searchbox',{name:'Search Teams',exact:true})
   await search.fill('invoice')
@@ -112,12 +115,12 @@ for (const theme of ['light', 'dark'] as const) test(`E5 Teams body choices surv
   await expect(page.locator('[data-slot="retained-work"]')).toBeVisible()
   await page.keyboard.press('Meta+]')
   await expect(search).toHaveValue('invoice')
-  await page.locator('[data-slot="teams-board-toolbar"]').getByRole('button',{name:'New Team',exact:true}).click()
+  await page.locator('[data-slot="top-bar"]:visible').getByRole('button',{name:'New Team',exact:true}).click()
   await expect(page.getByRole('dialog')).toBeVisible()
 })
 test('E5 Teams without a folder stays on Teams after choosing one', async ({ page }) => {
   await openFrame(page, 'frame-wall=teams&frame-no-folder=1', 'light', 1024)
-  const toolbar = page.locator('[data-slot="teams-board-toolbar"]')
+  const toolbar = page.locator('[data-slot="top-bar"]:visible')
   const chooseFolder = toolbar.getByRole('button', { name: 'Choose folder…', exact: true })
   await expect(chooseFolder).toBeVisible()
   await expect(chooseFolder).toBeEnabled()

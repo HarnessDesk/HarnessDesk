@@ -16,6 +16,7 @@ import {
   shellWrittenPaths,
   hasTurnFiles,
   repositoryRootFor,
+  runningElapsed,
 } from './turn-view'
 import { describeGroup } from './group-items'
 
@@ -31,6 +32,19 @@ describe('splitTurn', () => {
     const items = [prior, refusal]
     expect(splitTurn(turn(items, { status: 'failed', error: { code: 'credits', message: 'Usage limit reached.' } })).answer).toEqual([prior])
     expect(splitTurn(turn(items)).answer).toEqual(items)
+  })
+
+  test.each([
+    "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later.",
+    'API Error: 429 Too Many Requests',
+  ])('omits a request the provider refused over a limit: %s', (text) => {
+    const refusal = item('assistantMessage', 'refusal', { text })
+    const prior = item('assistantMessage', 'prior', { text: 'I updated the heading.' })
+    for (const code of ['credits', 'rateLimit']) {
+      const view = splitTurn(turn([prior, refusal], { status: 'failed', error: { code, message: 'Refused.' } }))
+      expect([...view.work, ...view.answer]).toEqual([prior])
+    }
+    expect(splitTurn(turn([prior, refusal])).answer).toEqual([prior, refusal])
   })
 
   test('prompt, then the work, then the final answer', () => {
@@ -992,4 +1006,36 @@ test('a walkthrough turn keeps its readable reply and leaves the reserved payloa
   const response = item('assistantMessage', 'reply', { text: 'Start with the retry path.\n\n```walkthrough\n[{"title":"Retry"}]\n```' })
   expect(splitTurn(turn([ask, response])).answer).toEqual([{ ...response, text: 'Start with the retry path.' }])
   expect(splitTurn(turn([response])).answer).toEqual([response])
+})
+
+describe('a turn that was without a connection', () => {
+  const T0 = Date.UTC(2026, 11, 30, 12)
+  const MIN = 60_000
+  const gaps = [{ wentAt: T0 + MIN, backAt: T0 + 5 * MIN }]
+  const over: Turn = { id: turnId('offline'), items: [], status: 'completed', startedAt: T0, completedAt: T0 + 6 * MIN, durationMs: 6 * MIN }
+
+  test('says the time it worked, and the wait beside it', () => {
+    expect(describeTurnWork(over, [], T0).head).toBe('Worked for 6m 0s')
+    const described = describeTurnWork({ ...over, connectionGaps: gaps }, [], T0)
+    expect(described.head).toBe('Worked for 2m 0s · 4m 0s without a connection')
+    expect(described.headTitle).toBe('Elapsed turn time, including any waits for approval, not counting time without a connection.')
+    expect(describeTurnWork({ ...over, status: 'interrupted', connectionGaps: gaps }, [], T0).head).toBe('Stopped after 2m 0s · 4m 0s without a connection')
+  })
+
+  test('says nothing of a blip', () => {
+    expect(describeTurnWork({ ...over, connectionGaps: [{ wentAt: T0 + MIN, backAt: T0 + MIN + 4_000 }] }, [], T0).head).toBe('Worked for 5m 56s')
+  })
+
+  test('does not count the wait while it runs', () => {
+    const out: Turn = { id: turnId('out'), items: [], status: 'inProgress', startedAt: T0, connectionGaps: [{ wentAt: T0 + MIN }] }
+    expect(describeTurnWork(out, [], T0 + 3 * MIN).head).toBe('Working for 1m 0s · 2m 0s without a connection')
+    expect(describeTurnWork(out, [], T0 + 5 * MIN).head).toBe('Working for 1m 0s · 4m 0s without a connection')
+    // The same clock for the surfaces that count from the turn's start: a Team's live line and an agent's card.
+    expect(runningElapsed(out, T0 + 5 * MIN)).toBe(MIN)
+  })
+
+  test('says only the wait where the turn did no work that can be timed', () => {
+    const gaveUp: Turn = { ...over, status: 'failed', durationMs: 4 * MIN, completedAt: T0 + 4 * MIN, connectionGaps: [{ wentAt: T0, endedAt: T0 + 4 * MIN }] }
+    expect(describeTurnWork(gaveUp, [], T0).head).toBe('Worked · 4m 0s without a connection')
+  })
 })

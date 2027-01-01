@@ -96,6 +96,7 @@ import { GoalBudgetDetail } from '../components/SessionBars'
 import '../design/foundation/tokens.reading.css'
 import { BoardListFrames } from './frames-board-list'
 import { FinishedBoardFrames } from './frames-finished-board'
+import { ReviewedBoardFrames } from './frames-reviewed-board'
 import { TeamBoardPane } from '../components/TeamBoardPane'
 import { TeamFramePreview } from './TeamFramePreview'
 import { ApprovalDialog, ApprovalReason, EmptyState, LeftColumnLayout, NativeSelect, PaneColumn, ToolSection } from '../design'
@@ -249,7 +250,7 @@ const startingConversationStore = SHOW_EMPTY ? previewStore({
 /* The same send, after its worktree has been in the making for more than a moment. */
 const writingWorktreeStore = SHOW_EMPTY ? previewStore({
   ...emptyConversationStore.getSnapshot(),
-  firstSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add a dark mode toggle to the settings page.', writingWorktree: true }]]),
+  firstSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add a dark mode toggle to the settings page.', stage: 'worktree' }]]),
 }) : store
 /* A message to a conversation whose folder was replaced, while its agent ends the session from before; then a moment after. */
 const waitingSendStore = (ending: boolean) => SHOW_EMPTY ? previewStore({
@@ -1695,6 +1696,8 @@ createRoot(container).render(
           ? <SiteRunPreview />
           : new URLSearchParams(window.location.search).has('finished-board')
           ? <FinishedBoardFrames />
+          : new URLSearchParams(window.location.search).has('reviewed-board')
+          ? <ReviewedBoardFrames />
           : new URLSearchParams(window.location.search).has('board-list')
           ? <BoardListFrames />
           : new URLSearchParams(window.location.search).has('tables')

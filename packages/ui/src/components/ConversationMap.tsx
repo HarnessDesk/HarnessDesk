@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
 import type { Turn } from '@harnessdesk/protocol'
 
 import { Tick, Tooltip, TooltipContent } from '../design'
-import { buildMarks, railFit, shouldRenderMap, type RailFit } from '../lib/conversation-map'
-import { scriptedScrollBehavior } from '../lib/scripted-scroll'
+import { buildMarks, railFit, shouldRenderMap, spreadMarks, type ConversationMark, type RailFit } from '../lib/conversation-map'
 import styles from './ConversationMap.module.css'
 
 /**
@@ -45,17 +44,65 @@ const RADIUS = 46
 /** How near the pointer has to be for a dash to offer its words. */
 const SNAP = 24
 
-export const ConversationMap = ({
+/**
+ * One dash. Kept as it is while nothing about it changes: a long chat has
+ * thousands, and a streamed word, or the pointer, changes a few.
+ */
+const MapMark = memo(function MapMark({ mark, index, nodes, near, current, keyboard }: {
+  readonly mark: ConversationMark
+  readonly index: number
+  readonly nodes: RefObject<(HTMLElement | null)[]>
+  /** How far the pointer pushes it out, from nothing to one. */
+  readonly near: number
+  readonly current: boolean
+  readonly keyboard: boolean
+}) {
+  return (
+    <div
+      ref={(node) => {
+        nodes.current[index] = node
+      }}
+      id={`conversation-map-mark-${index}`}
+      role="option"
+      aria-label={mark.preview}
+      aria-selected={current}
+      className={styles.mark}
+      data-kind={mark.kind}
+      data-current={current ? '' : undefined}
+      /* Only this — never a pointer hover, which also lands on `openIndex`
+         — draws the focus ring: the rail's own outline is off, so the one
+         mark the keyboard is actually on is the only visible sign it has
+         focus at all. */
+      data-keyboard-current={keyboard ? '' : undefined}
+      style={{ '--near': near } as React.CSSProperties}
+    >
+      {/* What was asked stands out from what came back: a strong
+          stroke for the prompt, a quiet one for the answer. Only the
+          keyboard's own mark draws a ring — never a pointer hover, which
+          also reaches `data-current`/`openIndex`. */}
+      <Tick
+        emphasis={mark.kind === 'prompt' ? 'strong' : 'quiet'}
+        ring={keyboard}
+        className={styles.dash}
+      />
+    </div>
+  )
+})
+
+export const ConversationMap = memo(function ConversationMap({
   turns,
   scroll,
   onNavigate,
 }: {
-  readonly onNavigate?: () => void
+  readonly onNavigate?: (turn: string, part: 'prompt' | 'answer') => void
   readonly turns: readonly Turn[]
   /** The transcript's scroller — the thing this is a picture of. */
   readonly scroll: RefObject<HTMLDivElement | null>
-}) => {
-  const marks = useMemo(() => buildMarks(turns), [turns])
+}) {
+  const said = useMemo(() => buildMarks(turns), [turns])
+  /** How many dashes the rail has room for, once it was measured. */
+  const [room, setRoom] = useState(Infinity)
+  const marks = useMemo(() => spreadMarks(said, room), [said, room])
   const rail = useRef<HTMLElement>(null)
   const markNodes = useRef<(HTMLElement | null)[]>([])
   const [pointer, setPointer] = useState<number | null>(null)
@@ -77,25 +124,37 @@ export const ConversationMap = ({
   useEffect(() => {
     const node = scroll.current
     if (!node) return
-    const scrolled = () => setOverflows(node.scrollHeight - node.clientHeight > 1)
-    /* The gutter only moves when the scroller's size does, so it is measured
-       by the observer and never on a scroll. */
+    const readOverflow = () => setOverflows(node.scrollHeight - node.clientHeight > 1)
+    let measured = false
     const resized = () => {
-      scrolled()
-      const edge = node.getBoundingClientRect().left
-      const column = [...node.querySelectorAll<HTMLElement>('[data-part] > *')]
-        .map((one) => one.getBoundingClientRect())
+      readOverflow()
+      const viewport = node.getBoundingClientRect()
+      // On a long history, only read the descendants of visible turns, and
+      // ask nothing of a turn that rests: that would lay it out.
+      const turnItems = '[data-part] > *'
+      const items = turns.length >= 100
+        ? Array.from(node.querySelectorAll('[data-turn][data-conversation-segment]:not([data-turn-resting])')).flatMap(turn => {
+            const box = turn.getBoundingClientRect()
+            return box.bottom > viewport.top && box.top < viewport.bottom
+              ? Array.from(turn.querySelectorAll(turnItems)) : []
+          })
+        : Array.from(node.querySelectorAll(turnItems))
+      const column = items.map(one => one.getBoundingClientRect())
         .filter((box) => box.width > 0)
-      if (column.length === 0) return
+      measured = column.length > 0
+      if (!measured) return
       const tokens = getComputedStyle(node)
       const px = (name: string): number => Number.parseFloat(tokens.getPropertyValue(name)) || 0
+      // The rail's own insets, a dash and the gap to the next one: `ConversationMap.module.css`.
+      const gap = px('--hd-space-1-5'), pitch = px('--hd-space-0-5') + gap
+      if (viewport.height > 0 && pitch > 0) setRoom(Math.max(2, Math.floor((viewport.height - 2 * px('--hd-space-8') + gap) / pitch)))
       // Where a mark draws its dash, read off one that is drawn: its padding
       // and its hairline, rather than a sum of what they ought to be. Until
       // one is, `railFit` guesses the same sum from the tokens.
       const tick = rail.current?.querySelector('[data-slot="tick"]')
       const mark = tick?.parentElement
       const next = railFit({
-        gutter: Math.min(...column.map((box) => box.left)) - edge,
+        gutter: Math.min(...column.map((box) => box.left)) - viewport.left,
         gap: px('--hd-space-1'),
         step: px('--hd-space-2'),
         stroke: px('--hd-space-3'),
@@ -105,6 +164,8 @@ export const ConversationMap = ({
       })
       setFit((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next))
     }
+    // A work-only viewport has no reading column to measure yet.
+    const scrolled = () => measured ? readOverflow() : resized()
     resized()
     const observer = new ResizeObserver(resized)
     observer.observe(node)
@@ -114,7 +175,7 @@ export const ConversationMap = ({
       node.removeEventListener('scroll', scrolled)
     }
     // Measured again once the rail is drawn, so the inset is the drawn one.
-  }, [scroll, marks.length, drawn])
+  }, [scroll, said.length, drawn, turns.length])
 
   // A keyboard position naming a mark that is gone — the transcript moved
   // under it, or shrank past it — is worse than none: a stale index would
@@ -126,24 +187,6 @@ export const ConversationMap = ({
   useEffect(() => {
     if (!drawn) setKeyboardIndex(null)
   }, [drawn])
-
-  /* The half of the turn the mark previewed, not the turn around it: a dash
-     showing the answer that lands on the prompt has taken the reader somewhere
-     they did not ask to go. The turn itself is the fallback, for a transcript
-     whose halves are not marked. */
-  const goTo = useCallback(
-    (turn: string, part: 'prompt' | 'answer') => {
-      const id = CSS.escape(turn)
-      const target =
-        scroll.current?.querySelector(`[data-turn="${id}"][data-part="${part}"]`) ??
-        scroll.current?.querySelector(`[data-turn="${id}"]`)
-      if (target) {
-        onNavigate?.()
-        target.scrollIntoView({ block: 'start', behavior: scriptedScrollBehavior() })
-      }
-    },
-    [scroll, onNavigate],
-  )
 
   if (!drawn || fit === null) return null
 
@@ -169,7 +212,10 @@ export const ConversationMap = ({
      While the keyboard holds a position, it simply IS the peak: the same
      `--near` the pointer would have driven, so a dash under keyboard focus
      grows exactly the way one under the pointer does. */
-  const nears = marks.map((_, index) => (keyboardIndex === null ? push(markCentre(index)) : index === keyboardIndex ? 1 : 0))
+  const nears = marks.map((_, index) => {
+    if (keyboardIndex !== null) return index === keyboardIndex ? 1 : 0
+    return pointer === null ? 0 : push(markCentre(index))
+  })
   let nearestPointer: number | null = null
   if (keyboardIndex === null) {
     for (const [index, value] of nears.entries()) {
@@ -196,7 +242,7 @@ export const ConversationMap = ({
 
   const goToIndex = (index: number | null) => {
     const mark = index === null ? undefined : marks[index]
-    if (mark) goTo(mark.turn, mark.kind)
+    if (mark) onNavigate?.(mark.turn, mark.kind)
   }
 
   return (
@@ -256,35 +302,8 @@ export const ConversationMap = ({
       }}
     >
       {marks.map((mark, index) => (
-        <div
-          key={`${mark.turn}-${mark.kind}-${index}`}
-          ref={(node) => {
-            markNodes.current[index] = node
-          }}
-          id={`conversation-map-mark-${index}`}
-          role="option"
-          aria-label={mark.preview}
-          aria-selected={openIndex === index}
-          className={styles.mark}
-          data-kind={mark.kind}
-          data-current={openIndex === index ? '' : undefined}
-          /* Only this — never a pointer hover, which also lands on `openIndex`
-             — draws the focus ring: the rail's own outline is off, so the one
-             mark the keyboard is actually on is the only visible sign it has
-             focus at all. */
-          data-keyboard-current={keyboardIndex === index ? '' : undefined}
-          style={{ '--near': nears[index] ?? 0 } as React.CSSProperties}
-        >
-          {/* What was asked stands out from what came back: a strong
-              stroke for the prompt, a quiet one for the answer. Only the
-              keyboard's own mark draws a ring — never a pointer hover, which
-              also reaches `data-current`/`openIndex`. */}
-          <Tick
-            emphasis={mark.kind === 'prompt' ? 'strong' : 'quiet'}
-            ring={keyboardIndex === index}
-            className={styles.dash}
-          />
-        </div>
+        <MapMark key={index} mark={mark} index={index} nodes={markNodes}
+          near={nears[index] ?? 0} current={openIndex === index} keyboard={keyboardIndex === index} />
       ))}
       {/* One card for the whole rail, anchored to whichever mark is active —
           not one per mark — so only one can ever be open and closing never
@@ -301,4 +320,4 @@ export const ConversationMap = ({
       </Tooltip>
     </nav>
   )
-}
+})

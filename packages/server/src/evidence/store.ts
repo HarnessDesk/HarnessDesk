@@ -140,7 +140,7 @@ export class EvidenceStore {
     let unknown = false
     for (const line of lines) {
       this.#indexSeat(project, line)
-      if (line.type === 'play') continue
+      if (line.type === 'play' || line.type === 'seat-turn') continue
       const goal = line.type === 'seat' ? this.#seatBoards.get(this.#seatKey(project, line.record.id)) : line.type === 'evidence' ? line.record.card?.board : this.#seatBoards.get(this.#seatKey(project, line.type === 'seat-closed' ? line.closing.seat : line.consult.seat))
       if (goal) goals.add(goal)
       else unknown = true
@@ -277,8 +277,13 @@ export class EvidenceStore {
   }
 
   #enqueue<T>(project: string, incoming: readonly StoredLine[], step: () => Promise<T>): Promise<T> {
-    this.#generation += 1
-    this.#fenceQueued(project, incoming)
+    /* A Seat's turn is what it ran on and for how long, never a fact about the work: it moves no generation, or every
+       member's turn would refuse a merge another one was making on what it had just read. */
+    const facts = incoming.filter((line) => line.type !== 'seat-turn')
+    if (facts.length > 0 || incoming.length === 0) {
+      this.#generation += 1
+      this.#fenceQueued(project, facts)
+    }
     const run = this.#queue.then(step)
     this.#queue = run.then(
       () => undefined,

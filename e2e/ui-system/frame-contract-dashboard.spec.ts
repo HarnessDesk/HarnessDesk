@@ -1,4 +1,5 @@
-import { expectPageJourney, expectTitleOnWordmarkLine } from './frame-page-contract'
+import { expectPageHead, expectPageJourney } from './frame-page-contract'
+import { ownPageName, selectBarView, settleFrameBar } from './bar-places'
 import { expect, test } from '@playwright/test'
 import { choosePage, pageChoice, pageChoiceItems } from './page-choice'
 import { FRAME } from '../../packages/ui/src/design/frame'
@@ -40,12 +41,27 @@ test('Plans moves the same description into the open row as the table narrows', 
 test('Usage tabs, account actions and axis labels fit a narrow Dashboard', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=overview', 'light', 360)
   const dashboard = page.locator('[data-page-destination="dashboard"]:visible')
-  const tabs = dashboard.getByRole('tablist', { name: 'Dashboard views' })
-  const projects = tabs.getByRole('tab', { name: 'Projects' })
-  await expect(projects).toBeVisible()
-  const tabSpill = await projects.evaluate(tab =>
-    tab.getBoundingClientRect().right - tab.closest('[data-slot="tabs"]')!.getBoundingClientRect().right)
-  expect(tabSpill, 'the final tab fits before the strip scrolls').toBeLessThanOrEqual(1)
+  const bar = page.locator('[data-slot="top-bar"]:visible')
+  await settleFrameBar(bar)
+  // Five views do not fit beside the name here: the bar says the one that is on, and its arrow opens all of them.
+  const views = bar.getByRole('button', { name: 'Dashboard views: Overview', exact: true })
+  await expect(views).toBeVisible()
+  await expect(bar.getByRole('tab')).toHaveCount(0)
+  const pastBar = async (part: typeof views) => Math.max(...await part.evaluate(node => {
+    const box = node.getBoundingClientRect(), row = node.closest('[data-slot="top-bar"]')!.getBoundingClientRect()
+    return [row.left - box.left, box.right - row.right]
+  }))
+  expect(await pastBar(views), 'the views stay inside the bar').toBeLessThanOrEqual(0)
+  // The act is the last to go: here it ends the page's first row, after the choice.
+  await expect(bar.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0)
+  const first = dashboard.locator('[data-slot="page-options"][data-page-controls]').first(), act = first.locator('[data-moves="acts"]').getByRole('button', { name: 'Refresh', exact: true })
+  await expect(act).toBeInViewport({ ratio: 1 })
+  const firstBox = (await first.boundingBox())!, actBox = (await act.boundingBox())!
+  expect(actBox.x + actBox.width).toBeCloseTo(firstBox.x + firstBox.width, 0)
+  expect(await pastBar(bar.getByRole('button', { name: 'More', exact: true })), 'More stays inside the bar').toBeLessThanOrEqual(0)
+  await views.click()
+  expect((await page.getByRole('menuitemradio').allInnerTexts()).map(text => text.trim())).toEqual(['Overview', 'Plans', 'Spend', 'Activity', 'Projects'])
+  await page.keyboard.press('Escape')
 
   const details = dashboard.getByRole('button', { name: /^View plan details/ })
   await expect(details.first()).toBeVisible()
@@ -58,7 +74,7 @@ test('Usage tabs, account actions and axis labels fit a narrow Dashboard', async
     expect(spill, 'the Details action fits inside its footer').toBeLessThanOrEqual(1)
   }
 
-  await tabs.getByRole('tab', { name: 'Spend' }).click()
+  await selectBarView(page.locator('body'), 'spend')
   const chart = dashboard.locator('[data-slot="day-columns"]').first()
   const ticks = chart.locator(':scope > div > [aria-hidden="true"] > span')
   await expect(ticks).toHaveCount(3)
@@ -343,23 +359,26 @@ for (const theme of ['light', 'dark'] as const) for (const width of [2200, 1440,
       await openFrame(page, 'frame-wall=navigation', theme, width)
       await page.keyboard.press('Meta+u')
       await expect(page.locator('[data-slot="app-window"]:visible')).toHaveCount(0)
-      await page.locator('[data-page-destination="dashboard"]:visible').getByRole('tab', { name: new RegExp(`^${view[0]!.toUpperCase()}${view.slice(1)}`) }).click()
+      await selectBarView(page.locator('body'), view)
       const body = page.locator('[data-page-destination="dashboard"]:visible [data-slot="page"][data-width="wide"]')
       await expect(body).toBeVisible()
-      const measure = await body.evaluate(node => { const box = node.getBoundingClientRect(), css = getComputedStyle(node), scroller = node.parentElement!, left = scroller.getBoundingClientRect().left; return { width: box.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), available: scroller.clientWidth, padding: [css.paddingLeft, css.paddingRight, css.paddingTop].map(parseFloat), center: (box.left + box.right) / 2 - left - scroller.clientWidth / 2 } })
-      // Dashboard opens with its title, so the page starts at the body top and
-      // the title stands on the sidebar wordmark's line.
-      expect(measure.padding).toEqual([FRAME.page.gutter, FRAME.page.gutter, 0])
-      await expectTitleOnWordmarkLine(page, body)
+      const measure = await body.evaluate(node => { const box = node.getBoundingClientRect(), css = getComputedStyle(node), scroller = node.parentElement!, left = scroller.getBoundingClientRect().left; return { width: box.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), available: scroller.offsetWidth, strip: scroller.offsetWidth - scroller.clientWidth, padding: [css.paddingLeft, css.paddingRight, css.paddingTop].map(parseFloat), center: (box.left + parseFloat(css.paddingLeft) + box.right - parseFloat(css.paddingRight)) / 2 - left - scroller.offsetWidth / 2 } })
+      // The scrollbar's strip is part of the end gutter, and the page starts 16 under the bar that names it.
+      expect(measure.padding).toEqual([FRAME.page.gutter, FRAME.page.gutter - measure.strip, FRAME.page.gutter - FRAME.page.canvasGutter])
+      await expectPageHead(body)
       expect(measure.width).toBeCloseTo(Math.min(FRAME.page.wide, measure.available - 2 * FRAME.page.gutter), 0)
       expect(Math.abs(measure.center)).toBeLessThanOrEqual(1)
       const bar = page.locator('[data-slot="top-bar"]:visible')
       await expect(bar).toHaveCount(1)
       expect((await bar.locator('..').boundingBox())!.height).toBe(FRAME.bar.height)
-      await expect(bar.locator('[data-work-tool], [data-topbar="view"] button, [role="tab"]')).toHaveCount(0)
+      await expect(bar.locator('[data-work-tool], [data-topbar="view"] button')).toHaveCount(0)
       await expect(bar.locator('[data-topbar-title]')).toHaveCount(0)
-      await expect(body.getByRole('heading', { level: 1 })).toHaveText('Dashboard')
-      expect((await body.getByRole('tablist', { name: 'Dashboard views' }).boundingBox())!.y).toBeGreaterThan((await body.getByRole('heading', { level: 1 }).boundingBox())!.y)
+      const name = bar.getByRole('heading', { level: 1 }), views = bar.getByRole('tablist', { name: 'Dashboard views' })
+      await expect(name).toHaveText('Dashboard')
+      await expect(body.getByRole('tablist', { name: 'Dashboard views' })).toHaveCount(0)
+      const nameBox = (await name.boundingBox())!, viewsBox = (await views.boundingBox())!
+      expect(viewsBox.x, 'the views follow the name').toBeGreaterThan(nameBox.x + nameBox.width)
+      expect(viewsBox.y + viewsBox.height / 2, 'on its line').toBeCloseTo(nameBox.y + nameBox.height / 2, 0)
       const edges = await body.evaluate(node => { const start = node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft); return [...node.children].filter(child => child.getClientRects().length > 0).map(child => child.getBoundingClientRect().left - start) })
       for (const edge of edges) expect(Math.abs(edge)).toBeLessThanOrEqual(1)
       for (const control of await bar.locator('button:visible').all()) expect(await control.evaluate(node => getComputedStyle(node).getPropertyValue('-webkit-app-region'))).toBe('no-drag')
@@ -381,12 +400,14 @@ test('E3 Dashboard keeps scope through Back/Forward and local chart state throug
   const settings = page.locator('[data-page-destination="settings"]:visible')
   await expect(scope).toContainText(name)
   await page.keyboard.press('Meta+,')
-  await expect(settings.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
+  await expect(settings).toHaveCount(1)
+  await expect(ownPageName(page)).toHaveText('General')
   await page.keyboard.press('Meta+[')
   await expect(pageChoice(page, 'Group spend by')).toContainText('By project')
   await expect(scope).toContainText(name)
   await page.keyboard.press('Meta+]')
-  await expect(settings.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
+  await expect(settings).toHaveCount(1)
+  await expect(ownPageName(page)).toHaveText('General')
 })
 
 for (const width of [1440, 720]) test(`E3 Dashboard New session and conversation rows select work ${width}`, async ({ page }) => {

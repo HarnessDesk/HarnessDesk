@@ -112,7 +112,7 @@ const rig = async (t: TestContext, options: {
       accepted?.('continuation-turn', 'fixture-owner')
     },
     create: async runtime => { created += 1; state.calls.push(`create ${runtime}`); return { sessionId: `new-${created}`, handle: `handle ${runtime} new-${created}` } },
-    packet: async (_from, meta) => { options.packets?.push({ ...(meta.blind ? { blind: meta.blind } : {}), ...(meta.billing ? { billing: meta.billing } : {}) }); return 'packet' },
+    packet: async (_from, meta) => { options.packets?.push({ ...(meta.blind ? { blind: meta.blind } : {}), ...(meta.billing ? { billing: meta.billing } : {}) }); return { text: 'packet' } },
     record: (runtime, id, item) => {
       const at = `${runtime} ${id}`
       if (!state.marks.some(mark => mark.at === at && mark.item.id === item.id)) state.marks.push({ at, item })
@@ -439,7 +439,9 @@ test('a slot an earlier version took, with no room counted for the account, is s
   const kept = JSON.parse(left) as { records: { account?: unknown; reservation: { ceilingBytes: number } }[] }, [record] = kept.records
   delete record!.account
   const room = JSON.stringify({ account: { id: '\0'.repeat(100), shown: '\0'.repeat(100) } }).length - 1
-  record!.reservation.ceilingBytes -= room
+  // Nor for what ran out, which its one marker may have to carry.
+  const reason = JSON.stringify({ limit: { window: 'session', model: '\0'.repeat(60), budget: 'organization', askAdmin: true, inSettings: true } }).length - 1
+  record!.reservation.ceilingBytes -= room + reason
   await writeFile(r.file, JSON.stringify(kept))
   const again = r.reopen()
   await again.restore()
@@ -912,6 +914,37 @@ test('a throttle backs off on the same account twice, silently, before it become
   await r.service.ended('codex', 's1', { ...throttled, id: 't3' })
   assert.equal(r.service.list()[0]?.state, 'asked')
   assert.equal(r.service.list()[0]?.cause, 'rateLimit')
+})
+
+test('a 429 that names a reset hours away asks at once, with that reset to wait for', async t => {
+  const r = await rig(t, { choice: 'ask', reached: false })
+  const resetsAt = 1_000_000_000 + 3 * HOUR
+  await r.service.ended('codex', 's1', { id: 't1', status: 'failed', error: { message: 'Slow down.', code: 'rateLimit', resetsAt } })
+  const [asked] = r.service.list()
+  assert.deepEqual([asked?.state, asked?.resetsAt, asked?.choices.wait, asked?.turnId], ['asked', resetsAt, true, 't1'])
+  assert.deepEqual(sends(r), [], 'nothing is retried first')
+})
+
+test('what ran out goes with the question and onto both markers, and not into the next one', async t => {
+  const r = await rig(t, { choice: 'ask', available: ['codex', 'claude'], resetsAt: 1_000_000_000 + 90 * HOUR })
+  const limit = { window: 'week', model: 'Large' } as const, resetsAt = 1_000_000_000 + 5 * HOUR
+  await r.service.ended('codex', 's1', { ...LIMIT, error: { ...LIMIT.error, limit, resetsAt } })
+  const [asked] = r.service.list()
+  assert.deepEqual([asked?.limit, asked?.resetsAt], [limit, resetsAt], 'one model’s reset is the refusal’s to say, not the account meter’s')
+  await r.service.decide({ incidentId: asked!.incidentId, choice: 'switch', target: 'claude' as never, always: false })
+  await r.service.idle()
+  assert.deepEqual(r.marks.map(one => [one.item.phase, one.item.limit]).sort(), [['arrived', limit], ['left', limit]])
+  await r.service.ended('claude', 'new-1', { ...LIMIT, id: 'continuation-turn' })
+  assert.equal(r.service.list().find(one => one.state === 'asked')?.limit, undefined)
+})
+
+test('what could not go along is said where the conversation goes on', async t => {
+  const r = await rig(t, { choice: 'ask', available: ['codex', 'claude'] })
+  const service = r.reopen({ packet: async () => ({ text: 'packet', lost: ['the skill “review”', '“shot.png”'] }) })
+  await service.ended('codex', 's1', LIMIT)
+  await service.decide({ incidentId: service.list()[0]!.incidentId, choice: 'switch', target: 'claude' as never, always: false })
+  await service.idle()
+  assert.deepEqual(r.marks.map(one => [one.item.phase, one.item.note]).sort(), [['arrived', 'Not passed on: the skill “review”, “shot.png”'], ['left', undefined]])
 })
 
 test('a throttle that becomes a limit keeps the last refusal’s stated reset (#2546)', async t => {

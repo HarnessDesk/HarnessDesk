@@ -79,7 +79,7 @@ const asked = (approvals: readonly Approval[]): AppSnapshot => {
   }
 }
 /** The real composer beside the real card, one conversation, one pane. */
-const show = (approvals: readonly Approval[], placement: 'overlay' | 'docked' | 'both' = 'overlay'): void => {
+const show = (approvals: readonly Approval[], placement: 'conversation' | 'docked' = 'conversation', apart = false): void => {
   snapshot = asked(approvals)
   let store = stores.get(root)
   if (store) { act(() => listeners.forEach(tell => tell())); return }
@@ -92,15 +92,30 @@ const show = (approvals: readonly Approval[], placement: 'overlay' | 'docked' | 
   act(() => root.render(
     <StoreProvider store={store!}>
       <PaneProvider scope={{ paneId: 'pane-1' as never, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}>
-        <Composer onChooseProject={() => {}} />
-        {placement === 'both' ? <><Approvals placement="docked" gatewayOnly /><Approvals /></> : <Approvals placement={placement} />}
+        {apart ? <>
+          {/* Editor mode: the request stands in main, under the file; the chat and its message box in the right panel. */}
+          <main data-pane-id="pane-1"><Approvals placement={placement} /></main>
+          <aside><Composer onChooseProject={() => {}} /></aside>
+        </> : <>
+          <Composer onChooseProject={() => {}} />
+          <Approvals placement={placement} />
+        </>}
       </PaneProvider>
     </StoreProvider>,
   ))
 }
 
+/** The store alone, for a window drawn some other way. */
+const bare = (approvals: readonly Approval[]): AppStore => {
+  snapshot = asked(approvals)
+  return {
+    transport: { request: vi.fn() }, subscribe: (tell: () => void) => { listeners.add(tell); return () => listeners.delete(tell) },
+    getSnapshot: () => snapshot, respondToApproval: respond,
+  } as unknown as AppStore
+}
+
 const composer = (): HTMLTextAreaElement => container.querySelector<HTMLTextAreaElement>('[data-slot="composer-text"], textarea')!
-const card = (): HTMLElement => container.querySelector<HTMLElement>('[role="dialog"][tabindex="-1"], [data-slot="approval-card"]')!
+const card = (): HTMLElement => container.querySelector<HTMLElement>('[data-slot="approval-card"]')!
 
 /** One key, as a browser handles it: what it types goes to whatever has the focus once the page has heard it. */
 const key = (name: string, extra: KeyboardEventInit = {}): KeyboardEvent => {
@@ -129,7 +144,7 @@ it('keeps three messages typed as a request comes up, and answers it with none o
   expect(queued()).toEqual(['Also add a README line about the walls.', 'And bump the version to 0.2.0.', 'Name the test file snake2.walls3.test1.js.'])
 })
 
-it.each(Object.keys(KINDS).flatMap(kind => [[kind, 'overlay'], [kind, 'docked']] as const))('takes nothing of a sentence for a %s card (%s)', (kind, placement) => {
+it.each(Object.keys(KINDS).flatMap(kind => [[kind, 'conversation'], [kind, 'docked']] as const))('takes nothing of a sentence for a %s card (%s)', (kind, placement) => {
   show([], placement)
   act(() => composer().focus())
   type('use ')
@@ -220,7 +235,7 @@ it('goes on with the sentence through one card after another', () => {
   expect(composer().value).toBe('first 1 then 2 and 3 at 1')
 })
 
-it.each(['overlay', 'docked'] as const)('has no digit for an answer that lasts (%s)', placement => {
+it.each(['conversation', 'docked'] as const)('has no digit for an answer that lasts (%s)', placement => {
   show([command()], placement)
   act(() => card().focus())
   wait(1_200)
@@ -288,7 +303,7 @@ it('takes a digit at once after a deliberate press on the card', () => {
 
 it('answers with no Enter or space that comes with the card, or is held down', () => {
   show([command('a')], 'docked')
-  const yes = [...card().querySelectorAll('button')].find(one => one.getAttribute('aria-label') === 'Yes')!
+  const yes = [...card().querySelectorAll('button')].find(one => one.getAttribute('aria-label') === 'Allow once')!
   act(() => yes.focus())
   expect(key('Enter').defaultPrevented).toBe(true)
   expect(key(' ').defaultPrevented).toBe(true)
@@ -298,7 +313,7 @@ it('answers with no Enter or space that comes with the card, or is held down', (
   expect(key(' ').defaultPrevented).toBe(false)
   // The next request stands in the same place, with the same button under the focus.
   show([command('b')], 'docked')
-  expect(document.activeElement?.getAttribute('aria-label')).toBe('Yes')
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Allow once')
   expect(key('Enter').defaultPrevented).toBe(true)
 })
 
@@ -338,14 +353,14 @@ it('gives words typed over Dex’s question back to the message', () => {
 
 it('answers a press with no place on the screen at once, as a screen reader makes one', () => {
   show([command()])
-  fire([...card().querySelectorAll('button')].find(one => one.getAttribute('aria-label') === 'Yes')!, 'click', 0)
+  fire([...card().querySelectorAll('button')].find(one => one.getAttribute('aria-label') === 'Allow once')!, 'click', 0)
   expect(respond).toHaveBeenCalledOnce()
 
 })
 
 const interrupt = () => (stores.get(root) as unknown as { interrupt: ReturnType<typeof vi.fn> }).interrupt
 
-it.each(Object.keys(KINDS).flatMap(kind => [[kind, 'overlay'], [kind, 'docked']] as const))('answers nothing on Escape and leaves the turn running, for a %s card (%s)', (kind, placement) => {
+it.each(Object.keys(KINDS).flatMap(kind => [[kind, 'conversation'], [kind, 'docked']] as const))('answers nothing on Escape and leaves the turn running, for a %s card (%s)', (kind, placement) => {
   show([KINDS[kind]!], placement)
   wait(1_200)
   act(() => card().focus())
@@ -430,20 +445,23 @@ it.each(['terminal', 'page'] as const)('takes no keyboard from a %s', (kind) => 
   expect(document.activeElement).toBe(card())
 })
 
-it('answers on the card a key was pressed on, never on another one in the same chat', () => {
+it('shares one request order between agent and gateway requests in the same chat', () => {
   const push = { ...base('push'), type: 'permission', gateway: true, summary: 'Push', options: OPTIONS } as unknown as Approval
   const first = command('a')
-  show([first], 'both')
+  show([first])
   wait(1_500)
-  show([first, push], 'both')
+  show([first, push])
   wait(1_500)
-  const docked = container.querySelector<HTMLElement>('[data-slot="approval-card"]')!
-  fire(docked, 'pointerdown')
-  act(() => docked.focus())
-  wait(1_000)
+  expect(container.querySelectorAll('[data-slot="approval-card"]')).toHaveLength(1)
+  expect(card().textContent).toContain('1 of 2')
   key('1')
   wait(500)
-  expect(respond.mock.calls.map(call => call[1])).toEqual(['push'])
+  expect(respond.mock.calls.map(call => call[1])).toEqual(['a'])
+  show([push])
+  wait(1_500)
+  key('2')
+  wait(500)
+  expect(respond.mock.calls.map(call => call[1])).toEqual(['a', 'push'])
 })
 
 it('never takes the keyboard from a message that is not sent yet, however long the pause; a press still gets there', () => {
@@ -550,7 +568,7 @@ it('writes no digit held down since an answer into the message', () => {
   expect(composer().value).toBe('2 more')
 })
 
-it.each(['overlay', 'docked'] as const)('sends no lone digit as a message from a question card (%s)', (placement) => {
+it.each(['conversation', 'docked'] as const)('sends no lone digit as a message from a question card (%s)', (placement) => {
   show([], placement)
   act(() => composer().focus())
   show([KINDS['userInput']!], placement)
@@ -610,6 +628,134 @@ it('hands words back in the card’s own pane, never to the chat in another one'
   type('stop that')
   expect(theirs.value).toBe('')
   expect(composer().value).toBe('stop that')
+})
+
+describe('where the message box stands in another part of the window than the request', () => {
+  it.each(['2 more cart cases', '1 more thing', 'also check the cart'])('takes "%s" as words for that box', (words) => {
+    show([], 'conversation', true)
+    act(() => composer().focus())
+    show([command()], 'conversation', true)
+    wait(1_500)
+    expect(document.activeElement).toBe(card())
+    type(words)
+    wait(1_000)
+    expect(respond).not.toHaveBeenCalled()
+    expect(composer().value).toBe(words)
+    expect(document.activeElement).toBe(composer())
+  })
+
+  it('answers a digit that nothing follows', () => {
+    show([], 'conversation', true)
+    act(() => composer().focus())
+    show([command()], 'conversation', true)
+    wait(1_500)
+    key('2')
+    wait(600)
+    expect(respond.mock.calls).toEqual([[KEY, 'a', { type: 'option', optionId: 'yes' }]])
+    expect(composer().value).toBe('')
+  })
+
+  it('leaves a message that is begun there alone', () => {
+    show([], 'conversation', true)
+    act(() => composer().focus())
+    type('use')
+    show([command()], 'conversation', true)
+    wait(20_000)
+    expect(document.activeElement).toBe(composer())
+    act(() => composer().blur())
+    type('2 of 3')
+    expect(respond).not.toHaveBeenCalled()
+    expect(composer().value).toBe('use2 of 3')
+  })
+
+  it('never writes into the box of another chat, wherever that stands', () => {
+    const other = document.body.insertBefore(document.createElement('textarea'), document.body.firstChild)
+    other.dataset['slot'] = 'composer-text'
+    other.dataset['chat'] = 'agent-a:s2'
+    show([command()], 'conversation', true)
+    wait(1_500)
+    type('2 more cart cases')
+    wait(1_000)
+    expect(respond).not.toHaveBeenCalled()
+    expect(other.value).toBe('')
+    expect(composer().value).toBe('2 more cart cases')
+  })
+
+  it('writes into the box while it is out of sight, and leaves the keyboard on the request', () => {
+    show([command()], 'conversation', true)
+    wait(1_500)
+    // Review stands over the pane: the box is there, and takes no focus.
+    composer().focus = () => {}
+    composer().checkVisibility = () => false
+    expect(document.activeElement).toBe(card())
+    type('2 more cart cases')
+    wait(1_000)
+    expect(respond).not.toHaveBeenCalled()
+    expect(composer().value).toBe('2 more cart cases')
+    expect(document.activeElement).toBe(card())
+    // The message is begun, so a number after a pause goes on with it, as with the box in sight.
+    wait(3_000)
+    key('2')
+    wait(1_000)
+    expect(respond).not.toHaveBeenCalled()
+    expect(composer().value).toBe('2 more cart cases2')
+    // A press on the card says the person means it.
+    act(() => { card().dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 5, clientY: 5 })) })
+    wait(1_500)
+    key('2')
+    wait(600)
+    expect(respond).toHaveBeenCalledOnce()
+  })
+
+  it('gives the digits to words begun in Review after a press on the card, and takes a letter back', () => {
+    show([command()], 'conversation', true)
+    wait(1_500)
+    composer().focus = () => {}
+    composer().checkVisibility = () => false
+    act(() => { card().dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 5, clientY: 5 })) })
+    type('addd')
+    wait(1_500)
+    key('Backspace')
+    key(' ')
+    wait(1_500)
+    type('2 more')
+    wait(1_000)
+    expect(respond).not.toHaveBeenCalled()
+    expect(composer().value).toBe('add 2 more')
+    // What stood in the box before is not on the card, and is not taken from there.
+    for (let at = 0; at < 20; at += 1) key('Backspace')
+    expect(composer().value).toBe('')
+    act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer(), 'draft'); composer().dispatchEvent(new Event('input', { bubbles: true })) })
+    key('Backspace')
+    expect(composer().value).toBe('draft')
+  })
+
+  it('shows no number while words stand in the box, whoever has the keyboard', () => {
+    show([command()], 'conversation', true)
+    wait(1_500)
+    expect(card().hasAttribute('data-words')).toBe(false)
+    act(() => composer().focus())
+    type('use')
+    act(() => { card().dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 5, clientY: 5 })); card().focus() })
+    wait(200)
+    expect(card().hasAttribute('data-words')).toBe(true)
+    act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer(), '') })
+    wait(200)
+    expect(card().hasAttribute('data-words')).toBe(false)
+  })
+
+  it('keeps a box the request took the keyboard from when the chat has none', () => {
+    const field = document.body.appendChild(document.createElement('input'))
+    act(() => root.render(<StoreProvider store={bare([command()])}><PaneProvider scope={{ paneId: 'pane-1' as never, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}>
+      <main data-pane-id="pane-1"><Approvals /></main></PaneProvider></StoreProvider>))
+    act(() => { card().blur(); field.focus() })
+    act(() => card().focus())
+    wait(1_500)
+    type('2 more')
+    wait(1_000)
+    expect(respond).not.toHaveBeenCalled()
+    expect(field.value).toBe('2 more')
+  })
 })
 
 /** What the desk kept of this chat before a quit, arriving once the window is drawn. */
@@ -695,13 +841,13 @@ it.each(['menu', 'listbox'])('leaves the keyboard on a row of an open %s', (role
 
 it('leaves the keyboard on a card the person went to when another request comes', () => {
   const push = { ...base('push'), type: 'permission', gateway: true, summary: 'Push', options: OPTIONS } as unknown as Approval
-  show([push], 'both')
+  show([push])
   wait(1_500)
   const docked = container.querySelector<HTMLElement>('[data-slot="approval-card"]')!
   fire(docked, 'pointerdown')
   act(() => docked.focus())
   wait(800)
-  show([push, command('a')], 'both')
+  show([push, command('a')])
   wait(1_500)
   expect(docked.contains(document.activeElement)).toBe(true)
   key('2')
@@ -750,7 +896,7 @@ it.each(['the pointer', 'Tab and Enter'] as const)('takes "2. bump" as words on 
   act(() => composer().focus())
   show([command('a'), command('b')])
   wait(1_500)
-  const yes = [...card().querySelectorAll('button')].find(one => one.getAttribute('aria-label') === 'Yes')!
+  const yes = [...card().querySelectorAll('button')].find(one => one.getAttribute('aria-label') === 'Allow once')!
   if (how === 'the pointer') fire(yes, 'pointerdown')
   else key('Tab')
   act(() => yes.focus())
@@ -769,7 +915,7 @@ it.each(['the pointer', 'Tab and Enter'] as const)('takes "2. bump" as words on 
 /** The person goes to the card with a press on it, not on an answer. */
 const goTo = (at: HTMLElement) => { fire(at, 'pointerdown'); act(() => at.focus()); fire(at, 'click') }
 
-it.each(['overlay', 'docked'] as const)('takes "2. bump" as words when the request the person went to has made room for another (%s)', (placement) => {
+it.each(['conversation', 'docked'] as const)('takes "2. bump" as words when the request the person went to has made room for another (%s)', (placement) => {
   // No box had the focus, so nothing but the press brings the person here.
   show([], placement)
   show([command('a')], placement)
@@ -787,9 +933,9 @@ it.each(['overlay', 'docked'] as const)('takes "2. bump" as words when the reque
   expect(respond.mock.calls.map(call => call[1])).toEqual(['b'])
 })
 
-describe.each(['overlay', 'docked'] as const)('a request answered in the middle of a sentence (%s)', (placement) => {
+describe.each(['conversation', 'docked'] as const)('a request answered in the middle of a sentence (%s)', (placement) => {
   const answer = (how: string) => {
-    const yes = [...card().querySelectorAll('button')].find(one => one.getAttribute('aria-label') === 'Yes')!
+    const yes = [...card().querySelectorAll('button')].find(one => one.getAttribute('aria-label') === 'Allow once')!
     if (how === 'a press on Yes') { fire(yes, 'pointerdown'); act(() => yes.focus()); fire(yes, 'click') }
     else if (how === 'Tab and Enter') { key('Tab'); act(() => yes.focus()); act(() => yes.click()) }
     else { goTo(card()); key('2') }

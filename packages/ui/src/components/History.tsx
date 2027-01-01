@@ -1,5 +1,5 @@
 import { sessionKey } from '@harnessdesk/protocol'
-import { isChatFolder, projectWorkspaces } from '../lib/chats'
+import { isChatFolder, projectRootSources } from '../lib/chats'
 import { useDestinationActive } from '../panels/destination-page'
 import { PageExplanation, PageControls, Clipped, RowButton } from '../design'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -118,7 +118,7 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
     const observer = new ResizeObserver(measure); observer.observe(node)
     return () => observer.disconnect()
   }, [destinationActive, rows.length === 0])
-  const projectOptions = [...new Set([...projects.filter(candidate => !isChatFolder(candidate.cwd, snapshot.chatsFolderRoots)).map(candidate => candidate.root), ...projectWorkspaces(snapshot.workspaces, snapshot.chatsFolderRoots).map(workspace => workspace.repo?.root ?? workspace.path)])].filter(root => !isChatFolder(root, snapshot.chatsFolderRoots)).sort()
+  const projectOptions = [...new Set([...projects.filter(candidate => !isChatFolder(candidate.cwd, snapshot.chatsFolderRoots)).map(candidate => candidate.root), ...projectRootSources(snapshot.workspaces, snapshot.chatsFolderRoots).map(workspace => workspace.repo?.root ?? workspace.path)])].filter(root => !isChatFolder(root, snapshot.chatsFolderRoots)).sort()
   const hasSearchableHistory = rows.length > 0 || query.trim() !== '' || agent !== '' || project !== '' || hidden
   const open = async (row: HistorySummary): Promise<void> => {
     if (!destinationActive) return
@@ -155,13 +155,13 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
         <TableHeader><TableRow><TableHead>Conversation</TableHead><TableHead collapseBelow="sm">Project</TableHead><TableHead align="end">Last active</TableHead><TableHead aria-label="Actions" /></TableRow></TableHeader>
         <TableBody window={viewport}>{rows.map((row, index) => {
           const info = snapshot.runtimes.find(info => info.id === row.runtime)
-          const title = sessionLabel(row.title, row.preview)
+          const title = sessionLabel(row)
           const deletable = info?.capabilities.deleteHistory === 'trash'
           const deleteReason = !info ? 'This conversation’s runtime is unavailable.' : info.capabilities.deleteHistory === 'erase'
             ? `${info.presentation.name} erases it for good, so delete it there` : !deletable ? `${info.presentation.name} doesn’t support deletion.` : undefined
           return <TableRow aria-rowindex={index + 2} key={`${row.runtime}:${row.id}`} interactive onClick={() => open(row)}>
             <TableCell lead={info && <RuntimeFace runtime={info} size="navigation" />}><Text as="span" role="row">
-              <Button variant="link" size="content" title={sessionOpening(row.title, row.preview) ?? title}><Clipped>{title}</Clipped></Button>
+              <Button variant="link" size="content" title={sessionOpening(row) ?? title}><Clipped>{title}</Clipped></Button>
               {row.archived && <Chip tone="neutral">Archived</Chip>}{row.hidden && <Chip tone="neutral">Hidden</Chip>}
             </Text></TableCell>
             <TableCell collapseBelow="sm"><Text role="meta" title={row.repo?.root ?? row.cwd}>{folderName(row.repo?.root ?? row.cwd)}</Text></TableCell>

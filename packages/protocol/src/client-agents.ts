@@ -79,6 +79,11 @@ export interface ClientFileChange {
 export interface ClientRunChanges {
   readonly run: string
   readonly files: readonly ClientFileChange[]
+  /**
+   * Paths of files that already had changes when the task began, or were there without being in Git, and are different
+   * now. How much of that is the task's cannot be told, so they are named and not shown. Absent when there are none.
+   */
+  readonly earlier?: readonly string[]
   /** Some of it is not here: it was too long, or it may hold a secret. */
   readonly truncated?: true
 }

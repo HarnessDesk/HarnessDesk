@@ -24,7 +24,7 @@ test('state precedes the intrinsic title and never folds away', () => {
   render({ state: <Dot title="Working" aria-label="Working" pulse /> })
   const place = host.querySelector('[data-topbar="place"]')!
   expect(place.firstElementChild?.getAttribute('data-topbar')).toBe('state')
-  expect(place.lastElementChild?.hasAttribute('data-topbar-title')).toBe(true)
+  expect(place.children[1]?.hasAttribute('data-topbar-title')).toBe(true)
   expect(place.querySelector('[data-slot="dot"]')?.hasAttribute('data-pulse')).toBe(true)
   expect(host.querySelector('[data-slot="top-bar"]')?.getAttribute('data-fold')).toBe('0')
 })
@@ -82,11 +82,10 @@ test('a refusal with no extra rows draws no note and brings no More', () => {
 })
 test('the same fixed slots survive publications without tabs, views or worded verbs', () => {
   for (const place of ['Short', 'A long conversation title that must truncate within the design measure']) {
-    render({ place, tabs: [{ value: 'board', label: 'Board', count: 7, run: () => {} }], tab: 'board',
-      view: { content: () => null }, verb: { label: 'New job', run: () => {} }, tools: <button aria-label="Changes" /> })
+    render({ place, view: { content: () => null }, verb: { label: 'New job', run: () => {} }, tools: <button aria-label="Changes" /> })
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.querySelector('[data-topbar="view"] button, [data-topbar="verb"] button')).toBeNull()
-    expect([...host.querySelector('[data-slot="top-bar"]')!.children].map(node => node.getAttribute('data-topbar'))).toEqual(['lead', 'place', 'spacer', 'tools'])
+    expect([...host.querySelector('[data-slot="top-bar"]')!.children].map(node => node.getAttribute('data-topbar'))).toEqual(['lead', 'place', 'views', 'spacer', 'acts', 'tools'])
     expect(host.querySelector('[data-topbar="tools"] button')?.getAttribute('aria-label')).toBe('Changes')
   }
 })
@@ -105,7 +104,8 @@ test('protects the measured long-title floor by moving crowded controls to More,
   const terminal = vi.fn()
   try {
     render({ place: 'A long comparison title that keeps its measured floor', lead: <button>Wide navigation</button>, tools: <button>Terminal door</button>,
-      compact: { lead: <button>Sidebar</button>, more: close => <MenuItem icon={<span />} label="Terminal" onSelect={() => { terminal(); close() }} /> } })
+      narrowLead: { lead: <button>Sidebar</button>, more: () => null },
+      compact: { more: close => <MenuItem icon={<span />} label="Terminal" onSelect={() => { terminal(); close() }} /> } })
     const row = host.querySelector<HTMLElement>('[data-slot="top-bar"]')!
     expect(row.getAttribute('data-fold')).toBe('1')
     expect(row.style.getPropertyValue('--topbar-title-floor')).toBe('180px')
@@ -120,7 +120,7 @@ test('protects the measured long-title floor by moving crowded controls to More,
     expect(row.getAttribute('data-fold')).toBe('0')
     expect(host.querySelector('[data-topbar-full-tools]')?.hasAttribute('hidden')).toBe(false)
     expect(host.querySelector('[data-topbar-full-lead]')?.hasAttribute('hidden')).toBe(false)
-    expect(host.querySelector('[data-topbar-compact-lead]')?.hasAttribute('hidden')).toBe(true)
+    expect(host.querySelector('[data-topbar-narrow-lead]')?.hasAttribute('hidden')).toBe(true)
   } finally { measure.mockRestore() }
 })
 
@@ -136,7 +136,7 @@ for (const afterWidth of [302, 0]) test(`restores the full controls when compact
   })
   try {
     const tools = <button>Terminal door</button>
-    render({ tools, compact: { lead: <button>Sidebar</button>, more: close => <MenuItem label="Terminal" onSelect={close} /> } })
+    render({ tools, compact: { more: close => <MenuItem label="Terminal" onSelect={close} /> } })
     const row = host.querySelector('[data-slot="top-bar"]')!
     expect(row.getAttribute('data-fold')).toBe('1')
     expect(host.querySelector('[data-topbar-full-tools]')?.hasAttribute('hidden')).toBe(true)
@@ -144,7 +144,6 @@ for (const afterWidth of [302, 0]) test(`restores the full controls when compact
     render({ tools })
     expect(row.getAttribute('data-fold')).toBe('0')
     expect(host.querySelector('[data-topbar-full-tools]')?.hasAttribute('hidden')).toBe(false)
-    expect(host.querySelector('[data-topbar-compact-lead]')).toBeNull()
     expect(host.querySelector('[data-topbar="more"] button')).toBeNull()
   } finally { measure.mockRestore() }
 })
@@ -162,7 +161,7 @@ test('equivalent parent renders keep one measurement subscription without clonin
   })
   const clone = vi.spyOn(Node.prototype, 'cloneNode')
   const fresh = () => ({ lead: <button>Navigation</button>, tools: <button>Terminal</button>,
-    state: <Dot title="Working" />, compact: { lead: <button>Sidebar</button>, more: (close: () => void) => <MenuItem label="Terminal" onSelect={close} /> } })
+    state: <Dot title="Working" />, compact: { more: (close: () => void) => <MenuItem label="Terminal" onSelect={close} /> } })
   try {
     render(fresh())
     const clones = clone.mock.calls.length
@@ -182,13 +181,13 @@ test('content changes remeasure the title and hidden full controls without repla
   vi.stubGlobal('ResizeObserver', observer)
   const bounds = HTMLElement.prototype.getBoundingClientRect
   const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    if (this.matches('[data-slot="top-bar"]')) return new DOMRect(0, 0, 320, 40)
+    if (this.matches('[data-slot="top-bar"]')) return new DOMRect(0, 0, 720, 44)
     if (this.matches('[data-topbar-title]')) return new DOMRect(0, 0, this.textContent === 'Short' ? 40 : 420, 28)
     if (this.matches('[data-topbar-full-lead]')) return new DOMRect(0, 0, 84, 28)
-    if (this.matches('[data-topbar-full-tools]')) return new DOMRect(0, 0, this.textContent === 'Terminal' ? 84 : 180, 28)
+    if (this.matches('[data-topbar-full-tools]')) return new DOMRect(0, 0, this.textContent === 'Terminal' ? 460 : 640, 28)
     return bounds.call(this)
   })
-  const compact = { lead: <button>Sidebar</button>, more: (close: () => void) => <MenuItem label="Terminal" onSelect={close} /> }
+  const compact = { more: (close: () => void) => <MenuItem label="Terminal" onSelect={close} /> }
   try {
     render({ place: 'Short', lead: <button>Navigation</button>, tools: <button>Terminal</button>, compact })
     const row = host.querySelector<HTMLElement>('[data-slot="top-bar"]')!
@@ -205,4 +204,31 @@ test('content changes remeasure the title and hidden full controls without repla
     expect(observer).toHaveBeenCalledOnce()
     expect(disconnect).not.toHaveBeenCalled()
   } finally { geometry.mockRestore(); vi.unstubAllGlobals() }
+})
+
+test('back and forward leave the bar by its width alone, the same over a full page and an empty one', async () => {
+  let width = 736
+  const bounds = HTMLElement.prototype.getBoundingClientRect
+  const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.matches('[data-slot="top-bar"]')) return new DOMRect(0, 0, width, 44)
+    if (this.matches('[data-topbar-full-tools]')) return new DOMRect(0, 0, this.textContent ? 600 : 0, 28)
+    return bounds.call(this)
+  })
+  const back = vi.fn()
+  const narrowLead = { lead: <button>Sidebar</button>, more: (close: () => void) => <MenuItem icon={<span />} label="Back" onSelect={() => { back(); close() }} /> }
+  const lead = <><button>Sidebar</button><button>Back</button></>
+  const arrows = () => !host.querySelector('[data-topbar-full-lead]')!.hasAttribute('hidden')
+  try {
+    for (const tools of [undefined, <button key="tools">Many tools</button>]) {
+      width = 736; render({ lead, narrowLead, tools, compact: { more: () => null } })
+      act(() => window.dispatchEvent(new Event('resize')))
+      expect(arrows()).toBe(true)
+      width = 456; act(() => window.dispatchEvent(new Event('resize')))
+      expect(arrows()).toBe(false)
+      expect(host.querySelector('[data-topbar-narrow-lead]')?.textContent).toBe('Sidebar')
+    }
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-topbar="more"] button')!.click())
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => one.textContent === 'Back')!.click())
+    expect(back).toHaveBeenCalledOnce()
+  } finally { measure.mockRestore() }
 })

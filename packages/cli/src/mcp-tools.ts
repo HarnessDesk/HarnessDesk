@@ -189,7 +189,8 @@ const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string
     description: 'Gives one agent a task, or with continue sends the next message to a task that has finished. The tool call confirms the start, which spends agent usage and counts as one of today\'s starts. It returns at once: follow it with run_wait, then read run_changes.',
     returns: '`run` (the id the other run tools take), `runtime`, `sessionId` and `mode`.',
   },
-  'run changes': { description: 'Shows what changed in a task\'s folder since the task began, committed or not, as a diff. A long one is cut, and a file that may hold a secret is named without its text. A Flow\'s changes are in its Team, in HarnessDesk.' },
+  'run changes': { description: 'Shows what changed in a task\'s folder since the task began, committed or not, as a diff. What already lay changed before it began is left out. A long one is cut, and a file that may hold a secret is named without its text. A Flow\'s changes are in its Team, in HarnessDesk.',
+    returns: '`run` and `files`, each with `path`, `added`, `removed` and `diff`. `earlier` lists files that had changes before the task began, or were there without being in Git, and are different now: HarnessDesk cannot say what of them the task did, so read those yourself and do not report them as new. `truncated` when some of it is left out.' },
   'run stop': { description: 'Stops a task or a Flow run, with the supplied reason. A Flow opens no further card.' },
   'card abandon': { description: 'Abandons a card with the supplied reason. This can open the next role once the round finishes. To stop the whole run, call run_stop.' },
   'waiting': {

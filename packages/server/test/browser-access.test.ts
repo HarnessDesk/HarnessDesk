@@ -518,7 +518,7 @@ test('a download names where it comes from: the address, the site that made a bl
   assert.equal(madeQuestion.question.kind, 'download')
   const words = browserQuestionWords('Jane Doe', madeQuestion.question)
   assert.equal(words.summary, 'Allow Jane Doe to download a file the page made?')
-  assert.deepEqual(words.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', "Don't allow"])
+  assert.deepEqual(words.options.map((option) => option.label), ['Allow for this turn', 'Allow in this conversation', "Don't allow"])
   madeQuestion.answer(BROWSER_ALLOW_ALWAYS)
   assert.equal(await made, true)
   // Nothing about a file a page made is kept as a site rule.
@@ -563,7 +563,7 @@ test('full developer access is the whole browser: asked apart, for the conversat
   const words = browserQuestionWords('Jane Doe', question.question)
   assert.equal(words.summary, "Allow Jane Doe full developer access to this conversation's browser?")
   assert.equal(words.reason, 'It can read and change every site open in it, including sign-ins.')
-  assert.deepEqual(words.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', "Don't allow"])
+  assert.deepEqual(words.options.map((option) => option.label), ['Allow for this turn', 'Allow in this conversation', "Don't allow"])
   // Even an "always" answer lasts the conversation and is never written down.
   question.answer(BROWSER_ALLOW_ALWAYS)
   await pending
@@ -719,7 +719,7 @@ test('the question reads as the person will see it', () => {
   assert.equal(browserQuestionWords('Jane Doe', { kind: 'site', site }).summary, 'Allow Jane Doe to use example.com?')
   assert.deepEqual(
     browserQuestionWords('Jane Doe', { kind: 'site', site }).options.map((option) => option.label),
-    ['Allow once', 'Allow in this conversation', 'Always allow example.com', "Don't allow"],
+    ['Allow for this turn', 'Allow in this conversation', 'Always allow example.com', "Don't allow"],
   )
   assert.equal(browserQuestionWords('Jane Doe', { kind: 'devtools', site }).summary, 'Allow Jane Doe developer access on example.com?')
   assert.equal(
@@ -746,7 +746,7 @@ test('a question names the page, the file or the protocol call it is asked for',
   const files = { key: 'file:', label: 'Files on this computer', local: false }
   const whole = browserQuestionWords('Jane Doe', { kind: 'browser', address: 'http://127.0.0.1:8000/', method: 'Target.createTarget' })
   assert.deepEqual(whole.facts, [{ label: 'Page', value: 'http://127.0.0.1:8000/' }, { label: 'Call', value: 'Target.createTarget' }])
-  assert.deepEqual(whole.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', "Don't allow"])
+  assert.deepEqual(whole.options.map((option) => option.label), ['Allow for this turn', 'Allow in this conversation', "Don't allow"])
   assert.deepEqual(browserQuestionWords('Jane Doe', { kind: 'browser' }).facts, [])
   const evaluating = browserQuestionWords('Jane Doe', {
     kind: 'browser', method: 'Runtime.evaluate', expression: 'document.title',

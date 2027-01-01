@@ -86,11 +86,13 @@ const forward = (incoming: IncomingMessage, outgoing: ServerResponse, body: Buff
       answer.pipe(outgoing)
     },
   )
-  proxied.on('error', (error) => {
+  proxied.on('error', (error: Error & { code?: string; errors?: readonly Error[] }) => {
+    // A name with two addresses that both refuse, as `localhost` has, fails with no words of its own.
+    const said = error.message || error.errors?.map((one) => one.message).join(', ') || `connect ${error.code ?? 'failed'}`
     // The failure is the answer: the backend sees a clean upstream error and
     // fails its turn, rather than waiting on a socket that will never speak.
     if (!outgoing.headersSent) outgoing.writeHead(502, { 'content-type': 'application/json' })
-    outgoing.end(JSON.stringify({ error: { message: `gateway: ${error.message}` } }))
+    outgoing.end(JSON.stringify({ error: { message: `gateway: ${said}` } }))
   })
   proxied.end(payload)
 }

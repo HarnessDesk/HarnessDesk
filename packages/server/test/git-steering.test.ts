@@ -13,6 +13,7 @@ import { ToolGateway } from '../src/tool-gateway.js'
 import { ForgePlane } from '../src/forge.js'
 import { StateStore } from '../src/state.js'
 import type { HeldQuestion } from '../src/ceilings/gate.js'
+import './fixtures/own-git.js'
 const run = promisify(execFile)
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
 async function rig(t: { after(fn: () => void | Promise<void>): void }) {
@@ -72,6 +73,7 @@ test('ask sends a push through R2, pins with the same approval, and records the 
   assert.equal(git(f.remote, 'rev-parse', 'refs/heads/x'), git(f.cwd, 'rev-parse', 'HEAD'))
   assert.equal(f.questions.length, 1)
   assert.deepEqual(f.questions[0]?.options?.map(option => option.label), ['Push through HarnessDesk', 'Let it use its own git', "Don't push"])
+  assert.equal(f.questions[0]?.options?.[0]?.lasts, 'project', 'the repository stays pinned for the project')
   const entries = await f.gateway.record({ repository: 'acme/widgets', limit: 10 })
   assert.equal(entries[0]?.steeredFrom, 'git push -u origin x')
 })
@@ -339,6 +341,13 @@ test('final steering card discloses first-push pin and forge own-command choice'
   assert.match(f.questions[0]!.facts!.find(fact => fact.label === 'Repository')!.value, /pinned on approval/)
   await f.command('gh', ['pr', 'comment', '5', '--body', 'fixture'])
   assert.ok(f.questions[1]!.options!.some(option => option.label === 'Let it use its own gh'))
+  assert.equal(f.questions[1]!.options![0]!.lasts, undefined, 'one write')
+  // Pinned now, and the branch is one the desk has pushed: a push of it is this push.
+  git(f.cwd, 'commit', '--allow-empty', '-qm', 'Next'); await f.command('git', ['push', 'origin', 'x'])
+  assert.equal(f.questions[2]!.options![0]!.lasts, undefined)
+  git(f.cwd, 'switch', '-qc', 'y'); await f.command('git', ['push', 'origin', 'y'])
+  assert.equal(f.questions[3]!.options![0]!.lasts, 'conversation', 'a new branch goes on from there')
+  assert.match(f.questions[3]!.reason, /later pushes to it from this conversation go through without asking/i)
 })
 test('final completed absolute compound pushes warn and observe one embedded write', async t => {
   const f = await rig(t); await f.gateway.pins.pin(f.cwd, 'acme/widgets', { kind: 'person', id: 'person' }); git(f.cwd, 'push', f.remote, 'HEAD:x')

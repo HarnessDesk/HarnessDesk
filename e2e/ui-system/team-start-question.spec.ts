@@ -14,8 +14,8 @@ test('New Team asks plainly and keeps who does what in view at 1280×840', async
   await expect(plan).toBeVisible()
   await page.getByRole('textbox', { name: 'What should they do?' }).fill('Add one blank line to the end of README.md')
 
-  const answer = page.getByRole('button', { name: 'Yes, a different kind', exact: true })
-  await expect(answer).toHaveAttribute('title', /never count as independent unless you say so/)
+  const answer = page.getByRole('button', { name: 'Yes', exact: true })
+  await expect(answer).toHaveAttribute('title', /counts as a second opinion/)
   await expect(page.locator('#team-start-reason')).toHaveText('Answer “One question before it starts” first.')
 
   const body = page.locator('[data-slot="modal-dialog-body"]')
@@ -34,7 +34,7 @@ test('New Team asks plainly and keeps who does what in view at 1280×840', async
 
   await answer.click()
   const warning = page.locator('[data-slot="alert"]').filter({ hasText: 'Worth reading first' })
-  await expect(warning).toContainText('You said Runtime 3’s model is made by a different company than Runtime 2’s.')
+  await expect(warning).toContainText('You said Runtime 3 uses a different company’s model from Runtime 2 here.')
   await expect(page.getByRole('dialog')).not.toContainText('roles.reviewer')
   await expect(page.getByRole('button', { name: 'Start Team', exact: true })).toBeEnabled()
   await cardsInView()
@@ -43,14 +43,17 @@ test('New Team asks plainly and keeps who does what in view at 1280×840', async
 test('a seat settings popup holds still while its validation notice arrives', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 840 })
   await page.goto('/preview.html?team-start=fix-and-review&theme=light&ask=independent&hold-validation')
-  await page.getByRole('button', { name: 'Yes, a different kind', exact: true }).click()
+  await page.getByRole('button', { name: 'Yes', exact: true }).click()
   await page.getByRole('button', { name: 'Configure Writes', exact: true }).click()
-  const runtime = page.getByRole('button', { name: 'Runtime for Writes', exact: true })
+  const panel = page.locator('[data-slot="popover-popup"]').filter({ has: page.getByRole('group', { name: 'Writes configuration', exact: true }) })
+  const runtime = panel.getByRole('group', { name: 'Runtime for Writes', exact: true })
   await expect(runtime).toBeVisible()
-  const before = (await runtime.boundingBox())!
+  const places = async () => [(await panel.boundingBox())!, (await runtime.boundingBox())!].flatMap(box => [Math.round(box.x), Math.round(box.y)])
+  // Read once the panel has settled where it opens.
+  let last = ''
+  await expect.poll(async () => { const now = JSON.stringify(await places()), same = now === last; last = now; return same }).toBe(true)
+  const before = await places()
   await page.evaluate(() => window.dispatchEvent(new Event('show-fixture-validation')))
-  await expect(page.getByText(/You said Runtime 3’s model/)).toBeVisible()
-  const after = (await runtime.boundingBox())!
-  expect(after.x).toBeCloseTo(before.x, 0)
-  expect(after.y).toBeCloseTo(before.y, 0)
+  await expect(page.getByText(/You said Runtime 3 uses/)).toBeVisible()
+  expect(await places()).toEqual(before)
 })

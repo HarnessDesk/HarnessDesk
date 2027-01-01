@@ -1,3 +1,6 @@
+import type { SpentLimit } from '@harnessdesk/protocol'
+
+import { spentLimit } from './spent-limit.js'
 import { backgroundReport, reportSummary, userTexts } from './background-report.js'
 
 /** The tokens a turn spent, in ACP's own names for them. */
@@ -12,7 +15,7 @@ export interface OwnTurnUsage {
 /** How a turn Claude Code started itself ended. */
 export interface OwnTurnEnd {
   readonly stopReason: 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled'
-  readonly error?: { readonly message: string; readonly data?: { readonly errorKind: string } }
+  readonly error?: { readonly message: string; readonly data?: { readonly errorKind: string; readonly rateLimit?: unknown; readonly limit?: SpentLimit } }
   readonly usage?: OwnTurnUsage
 }
 
@@ -49,6 +52,8 @@ export class OwnTurns {
   #announced: string | null = null
   #result: Result | null = null
   #errorKind: string | null = null
+  /** What was last said of the account's window in this turn. */
+  #rateLimit: unknown
 
   observe(message: unknown): void {
     if (typeof message !== 'object' || message === null) return
@@ -69,6 +74,9 @@ export class OwnTurns {
         return
       case 'assistant':
         this.#errorKind = typeof at['error'] === 'string' ? at['error'] : null
+        return
+      case 'rate_limit_event':
+        this.#rateLimit = at['rate_limit_info']
         return
       case 'result':
         this.#result = at as Result
@@ -92,9 +100,10 @@ export class OwnTurns {
   /** How the turn that ends now went. */
   ended(cancelled: boolean): OwnTurnEnd {
     const result = this.#result
-    const errorKind = this.#errorKind
+    const errorKind = this.#errorKind, rateLimit = this.#rateLimit
     this.#result = null
     this.#errorKind = null
+    this.#rateLimit = undefined
     const usage = result ? usageIn(result) : undefined
     const spent = usage ? { usage } : {}
     if (cancelled) return { stopReason: 'cancelled', ...spent }
@@ -104,9 +113,12 @@ export class OwnTurns {
     if (result.is_error === true) {
       const said = typeof result.result === 'string' && result.result.trim() !== '' ? result.result
         : Array.isArray(result.errors) ? result.errors.filter((one): one is string => typeof one === 'string').join('\n') : ''
+      const limit = errorKind === 'rate_limit' ? spentLimit(rateLimit, said) : null
       return {
         stopReason: 'end_turn',
-        error: { message: said || `The turn failed (${String(result.subtype ?? 'unknown')}).`, ...(errorKind ? { data: { errorKind } } : {}) },
+        error: { message: said || `The turn failed (${String(result.subtype ?? 'unknown')}).`,
+          // The same facts, in the same shape, as a prompt's turn is refused with.
+          ...(errorKind ? { data: { errorKind, ...(errorKind === 'rate_limit' && rateLimit ? { rateLimit } : {}), ...(limit ? { limit } : {}) } } : {}) },
         ...spent,
       }
     }

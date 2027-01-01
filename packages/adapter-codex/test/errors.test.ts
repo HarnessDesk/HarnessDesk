@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { mapTurnError } from '../src/mapping/errors.js'
+import { mapSession } from '../src/mapping/session.js'
 
 test('rateLimitExceeded (0.153.0) is a rate limit, not an unknown', () => {
   const error = mapTurnError({ message: 'slow down', codexErrorInfo: 'rateLimitExceeded' })
@@ -55,6 +56,18 @@ test('a usage limit in the message is read the same way', () => {
   assert.equal(mapTurnError({ message: "You've hit your usage limit. It resets at 3:20 PM." }).code, 'credits')
 })
 
+test('a spent limit is told in the desk’s words, with its reset, and no address', () => {
+  const at = new Date(2026, 11, 30, 14, 0).getTime(), reset = new Date(2026, 11, 30, 15, 15).getTime()
+  const refused = (message: string) => mapTurnError({ message, codexErrorInfo: 'usageLimitExceeded' }, false, null, at)
+  assert.deepEqual(refused("You've hit your usage limit. Upgrade to Pro (https://example.com/pro), visit https://example.com/usage to purchase more credits or try again at 3:15 PM."),
+    { message: 'Codex reached its usage limit.', code: 'credits', retrying: false, details: null, resetsAt: reset })
+  assert.deepEqual(refused("You've hit your usage limit for GPT-5.3-Spark. Switch to another model now, or try again at 3:15 PM."),
+    { message: 'Codex reached its usage limit for GPT-5.3-Spark. Another model may still have room.', code: 'credits', retrying: false, details: null, resetsAt: reset, limit: { model: 'GPT-5.3-Spark' } })
+  assert.equal(refused("You've hit your usage limit. To get more access now, send a request to your admin or try again at 3:15 PM.").message, 'Codex reached its usage limit. An admin can allow more.')
+  const kept = "You've hit your usage limit. Your plan was paused on Monday."
+  assert.equal(refused(kept).message, kept, 'one that says anything else is kept')
+})
+
 for (const [scope, codexErrorInfo] of [
   ['key', 'apiKeySpendLimitExceeded'],
   ['project', 'projectSpendLimitExceeded'],
@@ -77,4 +90,54 @@ test('0.167 terminal and policy-capacity failures are not read as a retryable ra
 test('an error discriminant from a newer server than this build knows falls back to the message', () => {
   assert.equal(mapTurnError({ message: 'slow down, too many requests', codexErrorInfo: 'someFutureKind' }).code, 'rateLimit')
   assert.equal(mapTurnError({ message: 'x', codexErrorInfo: { futureKind: { a: 1 } } }).code, 'unknown')
+})
+
+test('a refused sign-in is read from its status, its kind or its words, and said without them', () => {
+  const raw = 'unexpected status 401 Unauthorized: Your authentication token has expired. Please sign in again., url: http://127.0.0.1:9/v1/responses'
+  for (const codexErrorInfo of [undefined, 'other', 'unauthorized', { httpConnectionFailed: { httpStatusCode: null } }, { responseTooManyFailedAttempts: { httpStatusCode: 401 } }]) {
+    assert.deepEqual(mapTurnError({ message: raw, codexErrorInfo, additionalDetails: raw }), { message: 'Codex is signed out.', code: 'auth', retrying: false, details: null })
+  }
+  assert.equal(mapTurnError({ message: 'stream closed', codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 502 } } }).code, 'network')
+  assert.equal(mapTurnError({ message: 'unexpected status 403 Forbidden: Country, region, or territory not supported', codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 403 } } }).code, 'network', 'a 403 can be a blocked network or region, which no sign-in fixes')
+})
+
+for (const words of [
+  'Your authentication token has expired. Please try signing in again.', 'Your session has ended. Please log in again.',
+  'Encountered invalidated oauth token for user, failing request', '{"error":{"code":"token_revoked"}}', '{"error":{"code":"token_expired"}}',
+]) test(`a 403 whose words say the sign-in ran out is signed out: ${words}`, () => {
+  assert.deepEqual(mapTurnError({ message: `unexpected status 403 Forbidden: ${words}`, codexErrorInfo: 'other' }), { message: 'Codex is signed out.', code: 'auth', retrying: false, details: null })
+  assert.equal(mapTurnError({ message: 'stream closed', additionalDetails: words, codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 403 } } }).code, 'auth')
+})
+
+for (const words of ['Request blocked by your organization\'s network policy', 'Your account does not have access to this model', 'Unable to load site'])
+  test(`a 403 for another reason keeps it: ${words}`, () => {
+    const error = mapTurnError({ message: `unexpected status 403 Forbidden: ${words}`, codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 403 } } })
+    assert.notEqual(error.code, 'auth')
+    assert.ok(error.message.includes(words))
+  })
+
+test('a model service with a key of its own is not the Codex account', () => {
+  const raw = 'unexpected status 401 Unauthorized: Incorrect API key provided, url: http://127.0.0.1:9/token/v1/responses'
+  for (const codexErrorInfo of ['other', 'unauthorized', { responseTooManyFailedAttempts: { httpStatusCode: 401 } }] as const) {
+    assert.deepEqual(mapTurnError({ message: raw, codexErrorInfo }, false, 'Acme'), {
+      message: 'The model service Acme did not accept its key.', code: 'unknown', retrying: false,
+      details: 'unexpected status 401 Unauthorized: Incorrect API key provided',
+    })
+  }
+  assert.equal(mapTurnError({ message: 'Reconnecting... 1/5', additionalDetails: raw, codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 401 } } }, true, 'Acme').code, 'unknown')
+  assert.equal(mapTurnError({ message: 'busy', codexErrorInfo: 'serverOverloaded' }, false, 'Acme').code, 'rateLimit')
+})
+
+test('a stored turn is read by the service its thread is on', () => {
+  const failed = { id: 't1', items: [], itemsView: 'full', status: 'failed', startedAt: 1, completedAt: 2, durationMs: 1, error: { message: 'unexpected status 401 Unauthorized', codexErrorInfo: 'unauthorized', additionalDetails: null } }
+  const read = (modelProvider: string) => mapSession({ id: 'th', name: null, preview: '', cwd: '/w', status: { type: 'idle' }, createdAt: 1, updatedAt: 1, gitInfo: null, forkedFromId: null, modelProvider, turns: [failed] } as never,
+    { itemsLoaded: true, service: (id) => id === 'acme' ? 'Acme' : null }).turns[0]?.error
+  assert.equal(read('openai')?.code, 'auth')
+  assert.equal(read('acme')?.message, 'The model service Acme did not accept its key.')
+})
+
+test('a retry carries which try it is, when Codex says', () => {
+  assert.deepEqual(mapTurnError({ message: 'Reconnecting... 3/5' }, true).retry, { attempt: 3, of: 5 })
+  assert.deepEqual(mapTurnError({ message: 'Reconnecting' }, true).retry, undefined)
+  assert.deepEqual(mapTurnError({ message: 'Reconnecting... 3/5' }).retry, undefined)
 })

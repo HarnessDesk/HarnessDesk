@@ -328,6 +328,8 @@ test('room tiles choose columns by count and width, keep 420px, and show the nar
   expect(narrow).toMatchObject(expectedLayout(narrow.grid.width, 3))
   await expect(strip).toBeVisible()
   await expect(strip.getByRole('tab')).toHaveCount(3)
+  // Where one chat fits, the names are its head: no tile says its name a second time.
+  await expect(grid(page, 'side-by-side-four').locator('[data-slot="side-by-side-tile"] > header')).toHaveCount(0)
 
   const hiddenStripMutation = await page.addStyleTag({ content: '[data-frame-id="side-by-side-four"] [role="tablist"][aria-label="Side by side tiles"] { display: none !important; }' })
   // By CSS, not by role: a role lookup cannot see an element under display: none.
@@ -465,10 +467,14 @@ test('a narrow tile fits its identity, and bare ⌘1 is not a grid chord', async
   await setPreviewDials(page, 'dark', 'studio')
   await setWidth(page, 'side-by-side-two', 420)
   const target = grid(page, 'side-by-side-two')
-  const alphaName = frame(page, 'side-by-side-two').locator('[data-slot="side-by-side-tile"] [data-role="row"]').first()
-  const nameFits = () => alphaName.evaluate((node) => node.scrollWidth === node.clientWidth)
+  // One chat fits, so the names over it are its head; the shown one is read whole.
+  const alphaName = frame(page, 'side-by-side-two').locator('[data-slot="side-by-side-names"]').getByRole('tab', { name: 'Alpha' })
+  const nameFits = () => alphaName.evaluate((node) => {
+    const own = node.getBoundingClientRect(), strip = node.closest('[role="tablist"]')!.parentElement!.parentElement!.getBoundingClientRect()
+    return node.scrollWidth <= node.clientWidth && own.left >= strip.left - 0.5 && own.right <= strip.right + 0.5
+  })
   expect(await nameFits()).toBe(true)
-  const narrowNameMutation = await page.addStyleTag({ content: '[data-frame-id="side-by-side-two"] [data-slot="side-by-side-tile"] [data-role="row"] { width: 2px !important; max-width: 2px !important; overflow: hidden !important; white-space: nowrap !important; }' })
+  const narrowNameMutation = await page.addStyleTag({ content: '[data-frame-id="side-by-side-two"] [data-slot="side-by-side-names"] [role="tab"] { width: 2px !important; min-width: 0 !important; max-width: 2px !important; overflow: hidden !important; white-space: nowrap !important; }' })
   expect(await nameFits()).toBe(false)
   await narrowNameMutation.evaluate((style) => style.remove())
 
@@ -514,8 +520,9 @@ test('a narrow tile fits its identity, and bare ⌘1 is not a grid chord', async
 
 test('a long name truncates in one line, clear of the state and actions', async ({ page }) => {
   await gotoPreview(page)
-  await setWidth(page, 'side-by-side-two', 420)
-  const header = frame(page, 'side-by-side-two').locator('[data-slot="side-by-side-tile"] header').first()
+  // The narrowest two chats stand beside each other at: 420px each and the seam.
+  await setWidth(page, 'side-by-side-two', 841)
+  const header = frame(page, 'side-by-side-two').locator('[data-slot="side-by-side-tile"] > header').first()
   const long = 'Alpha the long-running reviewer of everything in the checkout'
   await header.locator('[data-role="row"]').evaluate((node, text) => { node.textContent = text }, long)
   const measured = await header.evaluate((bar) => {
@@ -538,6 +545,72 @@ test('a long name truncates in one line, clear of the state and actions', async 
     return name.bottom <= own.bottom + 0.5 && name.top >= own.top - 0.5
   })).toBe(true)
 })
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`each chat of a split has one low head and its words start under it in ${theme}`, async ({ page }) => {
+    await gotoPreview(page)
+    await setPreviewDials(page, theme, 'desk')
+    await setWidth(page, 'side-by-side-two', 1200)
+    const tiles = frame(page, 'side-by-side-two').locator('[data-slot="side-by-side-tile"]')
+    await expect(tiles).toHaveCount(2)
+    const inks: string[] = []
+    for (const tile of await tiles.all()) {
+      const read = await tile.evaluate(node => {
+        const own = node.getBoundingClientRect(), header = node.querySelector(':scope > header')!, bar = header.getBoundingClientRect()
+        const letter = header.querySelector('[data-slot="chip"]')!, said = node.querySelector('[data-live-transcript] [data-part="answer"]')!.getBoundingClientRect()
+        const doors = [...header.querySelectorAll('button')].at(-1)!.getBoundingClientRect()
+        return { heads: node.querySelectorAll(':scope > header').length, height: bar.height, top: bar.top - own.top, letter: letter.getBoundingClientRect().left - own.left,
+          words: said.left - own.left, doorsInside: doors.right <= own.right, ink: getComputedStyle(letter.querySelector('[data-slot="text"]') ?? letter).color, wraps: header.scrollWidth > header.clientWidth }
+      })
+      expect(read).toMatchObject({ heads: 1, height: 36, top: 0, doorsInside: true, wraps: false })
+      expect(read.letter, 'the head starts on the page gutter').toBeCloseTo(24, 0)
+      expect(read.words, 'what was said starts under the head').toBeCloseTo(read.letter, 0)
+      inks.push(read.ink)
+    }
+    expect(new Set(inks).size, 'a letter names a chat, its colour judges none').toBe(1)
+
+    // One chat fits: the names are the head, as low, with that chat's facts and controls.
+    await setWidth(page, 'side-by-side-two', 800)
+    const names = frame(page, 'side-by-side-two').locator('[data-slot="side-by-side-names"]')
+    await expect(names).toBeVisible()
+    expect((await names.boundingBox())!.height).toBe(36)
+    await expect(tiles.locator(':scope > header')).toHaveCount(0)
+    await expect(names.getByRole('tab')).toHaveCount(2)
+    await expect(names.getByText('Working', { exact: true })).toBeVisible()
+    await expect(names.getByRole('button', { name: 'Alpha actions', exact: true })).toBeVisible()
+    await names.getByRole('tab', { name: 'Beta' }).click()
+    await expect(names.getByText('Done', { exact: true })).toBeVisible()
+    await expect(names.getByRole('button', { name: 'Beta actions', exact: true })).toBeVisible()
+    expect(await names.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  })
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`four names in a phone's width stay one line and the one on show stays in sight in ${theme}`, async ({ page }) => {
+    await gotoPreview(page)
+    await setPreviewDials(page, theme, 'desk')
+    await setWidth(page, 'side-by-side-four', 360)
+    const row = frame(page, 'side-by-side-four').locator('[data-slot="side-by-side-names"]')
+    const tabs = row.getByRole('tab')
+    await expect(tabs).toHaveCount(4)
+    const read = () => row.evaluate(node => {
+      const own = node.getBoundingClientRect(), names = [...node.querySelectorAll('[role="tab"]')].map(tab => tab.getBoundingClientRect())
+      // The names scroll in what the facts and the controls leave of the row.
+      let room = node.querySelector('[role="tablist"]')!.parentElement
+      while (room && !/auto|scroll/.test(getComputedStyle(room).overflowX)) room = room.parentElement
+      const box = room!.getBoundingClientRect(), on = node.querySelector('[role="tab"][aria-selected="true"]')!.getBoundingClientRect()
+      return { row: own.height, heights: names.map(name => name.height), lines: new Set(names.map(name => Math.round(name.top))).size,
+        inRow: names.every(name => name.top >= own.top && name.bottom <= own.bottom), insideRow: box.left >= own.left && box.right <= own.right,
+        inSight: on.left >= box.left - 0.5 && on.right <= box.right + 0.5, spills: node.scrollWidth > node.clientWidth }
+    })
+    for (const name of ['Delta', 'Alpha', 'Gamma', 'Beta']) {
+      await tabs.filter({ hasText: name }).click()
+      await expect(tabs.filter({ hasText: name })).toHaveAttribute('aria-selected', 'true')
+      await expect.poll(read, { message: `${name} is on show` }).toEqual({ row: 36, heights: [28, 28, 28, 28], lines: 1, inRow: true, insideRow: true, inSight: true, spills: false })
+      await expect(row.getByRole('button', { name: `${name} actions`, exact: true })).toBeVisible()
+    }
+  })
+}
 
 test('a grid of tiles draws no composer in any tile, and an expanded tile draws its own', async ({ page }) => {
   await gotoPreview(page)
@@ -587,13 +660,16 @@ test('two Seat browsers stay live through expansion and narrow member tabs', asy
   const strip = target.getByRole('tablist', { name: 'Side by side tiles' })
   await strip.getByRole('tab', { name: 'Beta' }).click()
   await expect(beta.getByText('2 notes saved')).toBeVisible()
-  await expect(tiles.nth(1).getByRole('button', { name: 'Back to the conversation', exact: true })).toBeVisible()
+  // The names' row carries the controls of the chat that is on show.
+  const back = target.locator('[data-slot="side-by-side-names"]').getByRole('button', { name: 'Back to the conversation', exact: true })
+  await expect(back).toBeVisible()
   await strip.getByRole('tab', { name: 'Alpha' }).click()
   await expect(alpha.getByText('1 note saved')).toBeVisible()
-  await tiles.nth(0).getByRole('button', { name: 'Back to the conversation', exact: true }).click()
+  await back.click()
   await expect(tiles.nth(0).locator('iframe')).toHaveCount(0)
+  await expect(back).toHaveCount(0)
   await strip.getByRole('tab', { name: 'Beta' }).click()
-  await expect(tiles.nth(1).getByRole('button', { name: 'Back to the conversation', exact: true })).toBeVisible()
+  await expect(back).toBeVisible()
 })
 
 for (const theme of ['light', 'dark'] as const) {
@@ -673,10 +749,11 @@ for (const theme of ['light', 'dark'] as const) {
     const tiles = target.locator('[data-slot="side-by-side-tile"]')
     const dock = target.locator('[data-shared-composer]')
     const draft = dock.locator('textarea')
-    // The synthetic room already carries the last handout's delivery notices.
-    await expect(dock.locator('[data-slot="room-composer-outcomes"]')).toBeVisible()
+    // All have the last handout, and its receipt has gone by itself: it takes no room from the pages.
+    await expect(dock.locator('[data-slot="room-composer-outcomes"]')).toHaveCount(0)
     await draft.fill('Keep the retry small.')
-    await resize(520)
+    // Too short for two rows of pages with the open box under them, whatever stood over the box a moment ago.
+    await resize(430)
     await target.locator('[data-side-by-side-container]').scrollIntoViewIfNeeded()
     const browserGeometry = async (at: number) => tiles.nth(at).evaluate(tile => {
       const page = tile.querySelector('iframe')!

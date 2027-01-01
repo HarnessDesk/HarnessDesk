@@ -4,7 +4,7 @@ for (const theme of ['light', 'dark'] as const) {
   test(`standing goal parts share the bar centre in ${theme}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1408, height: 900 })
     await page.goto(`/preview.html?frame-wall=conversation&theme=${theme}`)
-    const bar = page.locator('[data-slot="alert"]').filter({ has: page.getByRole('button', { name: 'Clear goal', exact: true }) })
+    const bar = page.locator('[data-slot="conversation-goal"]').filter({ has: page.getByRole('button', { name: 'Clear goal', exact: true }) })
     await expect(bar).toBeVisible()
     await page.evaluate(async () => { await document.fonts.ready })
     await expect(bar).toContainText('35% of budget')
@@ -39,8 +39,8 @@ for (const theme of ['light', 'dark'] as const) {
       return {
         bar: centre(element),
         icon: centre(element.querySelector('[data-role="meta"] svg')!),
-        objective: capCentre(element.querySelector('[data-role="row"]')!),
-        budget: capCentre(element.querySelector('[data-role="meta"]:not(:has(svg))')!),
+        objective: capCentre(element.querySelector('[data-role="navigation"]')!),
+        budget: capCentre(element.querySelector('[data-role="muted"]')!),
         chip: centre(chip),
         status: capCentre(chip),
         clear: centre(clear),

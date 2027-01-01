@@ -540,6 +540,46 @@ it('tells the person’s own unrouted answer as a decision, with Wrap, Run again
   } finally { done() }
 })
 
+it('says what failed when a check stopped the Run, with its output and the host’s record behind a press', () => {
+  const fixture = runFixture('failed-check')
+  const record = '"Verify the change" (#4) answered fail; no rule continues from it, so this waits for you'
+  const execution = { ...fixture.execution, state: 'settled' as const, end: { kind: 'unrouted' as const, card: 4, outcome: 'fail' }, reason: record }
+  const cards = fixture.cards.map(card => card.id === 4 ? { ...card, handoff: 'Check output:\n✖ <server> is reachable\n  no route to it' } : card)
+  const { container, done } = withFlow({ model: runTimeline({ ...fixture, execution, cards }), execution, onRunAgain: () => {}, onBoard: () => {} })
+  try {
+    const need = container.querySelector('[data-slot="run-need"]')!
+    const button = (name: string) => [...need.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
+    // What a command printed is read as text, so a name in angle brackets is not taken for markup and lost.
+    expect(need.querySelector('[data-slot="alert-title"]')!.textContent).toBe('The check failed: ✖ <server> is reachable')
+    expect(need.textContent).toContain('Run again from the first step, or decide the task yourself on the Board.')
+    expect(button('Run again…')).toBeDefined()
+    expect(need.textContent).not.toContain('no route to it')
+    expect(need.textContent).not.toContain('#4')
+    act(() => button('Show output').click())
+    expect(need.textContent).toContain('no route to it')
+    act(() => button('Hide output').click())
+    expect(need.textContent).not.toContain('no route to it')
+    act(() => button('Details').click())
+    expect(need.textContent).toContain(record)
+  } finally { done() }
+})
+
+it('says under Show output when it holds only the end of what was printed', () => {
+  const fixture = runFixture('failed-check')
+  const execution = { ...fixture.execution, state: 'settled' as const, end: { kind: 'unrouted' as const, card: 4, outcome: 'fail' } }
+  for (const [lead, said] of [['Check output, its end only:\n', true], ['Check output:\n', false]] as const) {
+    const cards = fixture.cards.map(card => card.id === 4 ? { ...card, handoff: `${lead}half a line\nboom: no route` } : card)
+    const { container, done } = withFlow({ model: runTimeline({ ...fixture, execution, cards }), execution })
+    try {
+      const need = container.querySelector('[data-slot="run-need"]')!
+      const line = 'Only the end of the output was kept.'
+      expect(need.textContent).not.toContain(line)
+      act(() => [...need.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Show output')!.click())
+      expect(need.textContent!.includes(line)).toBe(said)
+    } finally { done() }
+  }
+})
+
 it('preserves Wrap in the need card when a complete Run has a waiting publication', () => {
   const source = runTimeline(runFixture('complete'))
   const model = { ...source, header: { ...source.header, needsYou: true } }

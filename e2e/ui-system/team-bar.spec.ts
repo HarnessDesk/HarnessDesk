@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { COLLECT, textReasons, USER } from '../../script/shots/audit.mjs'
 import { FRAME } from '../../packages/ui/src/design/frame'
+import { settleFrameBar, VIEW_ROW } from './bar-places'
 import { selectTeamPage, teamBar } from './team-frame-actions'
 
 for (const theme of ['light', 'dark'] as const) {
@@ -14,11 +15,11 @@ for (const theme of ['light', 'dark'] as const) {
   else await expect(page.locator('body')).not.toHaveAttribute('data-hd-dark-theme','')
   const frame=page.locator('[data-frame-id="team-frame"]')
   await selectTeamPage(frame, 'overview')
-  const work=frame.locator('[data-team-page="overview"]')
+  const work=frame.locator('[data-bar-tab="overview"]')
   await expect(work).toHaveAccessibleName('Work')
   await expect(work).toHaveAttribute('aria-selected','true')
   await expect(work).not.toHaveAttribute('aria-disabled','true')
-  await expect(frame.locator('[data-team-page="run"]')).toHaveCount(0)
+  await expect(frame.locator('[data-bar-tab="run"]')).toHaveCount(0)
   await expect(frame.locator('[data-slot="team-overview"]')).toBeVisible()
   const directory=process.env.TEAM_BAR_SHOTS_DIR
   if(directory){
@@ -30,16 +31,16 @@ for (const theme of ['light', 'dark'] as const) {
   }
   await work.focus()
   await page.keyboard.press('ArrowRight')
-  const tasks=frame.locator('[data-team-page="board"]')
+  const tasks=frame.locator('[data-bar-tab="board"]')
   await expect(tasks).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(tasks).toHaveAttribute('aria-selected','true')
   await expect(tasks).toHaveAccessibleName('Tasks')
-  await expect(frame.locator('[data-slot="task-navigation"]').getByRole('button',{name:/^Findings(?:\s|$)/})).toHaveAttribute('aria-pressed','false')
+  await expect(frame.locator(VIEW_ROW).getByRole('button',{name:/^Findings(?:\s|$)/})).toHaveAttribute('aria-pressed','false')
   await page.keyboard.press('ArrowRight')
-  await expect(frame.locator('[data-team-page="room"]')).toBeFocused()
+  await expect(frame.locator('[data-bar-tab="room"]')).toBeFocused()
  })
- test(`one measured Team bar and counted keyboard destinations in the body in ${theme}`, async ({page}) => {
+ test(`one measured Team bar with its counted keyboard destinations in ${theme}`, async ({page}) => {
   await page.setViewportSize({width:1440,height:900})
   await page.emulateMedia({colorScheme:theme})
   const shot=async(name:string)=>{
@@ -53,17 +54,17 @@ for (const theme of ['light', 'dark'] as const) {
   const frame=page.locator('[data-frame-id="team-frame"]')
   const team=frame.locator('[data-slot="team-room"]')
   const header=teamBar(frame)
-  await expect(header.getByRole('tab')).toHaveCount(0)
-  await expect(frame.getByRole('tablist', { name: 'Team views', exact: true }).getByRole('tab')).toHaveCount(3)
+  await expect(header.getByRole('tablist', { name: 'Team views', exact: true }).getByRole('tab')).toHaveCount(3)
+  await expect(frame.getByRole('tablist', { name: 'Team views', exact: true })).toHaveCount(1)
   expect((await header.locator('..').boundingBox())!.height).toBe(FRAME.bar.height)
   const title=header.locator('[data-topbar-title]')
   await expectTitleRoom(title)
   await shot('wide')
   await selectTeamPage(frame,'room')
-  await frame.locator('[data-slot="workbench-main"]').getByRole('button',{name:/^(Together|Split)$/}).click()
+  await header.getByRole('button',{name:/^(Together|Split)$/}).click()
   await page.getByRole('menuitemradio',{name:'Split',exact:true}).click()
   await expect(team.locator('[data-slot="side-by-side-tile"]')).toHaveCount(2)
-  await expect(header.locator('[data-team-page="side-by-side"]')).toHaveCount(0)
+  await expect(header.locator('[data-bar-tab="side-by-side"]')).toHaveCount(0)
   await shot('side-by-side')
 
   await page.goto(`/preview.html?team-frame=running&right-panel&theme=${theme}`)
@@ -73,13 +74,13 @@ for (const theme of ['light', 'dark'] as const) {
   await expectTitleRoom(title)
   await shot('right-panel')
   await selectTeamPage(frame,'board')
-  const board=frame.locator('[data-team-page="board"]')
+  const board=frame.locator('[data-bar-tab="board"]')
   await expect(board).toContainText('2')
   await board.focus()
   await page.keyboard.press('ArrowRight')
-  await expect(frame.locator('[data-team-page="room"]')).toBeFocused()
+  await expect(frame.locator('[data-bar-tab="room"]')).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(frame.locator('[data-team-page="room"]')).toHaveAttribute('data-active','')
+  await expect(frame.locator('[data-bar-tab="room"]')).toHaveAttribute('data-active','')
   for(const width of [2100,720,1440]) {
    await page.setViewportSize({width,height:900})
    if (width < FRAME.fold.panelFloats) {
@@ -98,10 +99,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(shell).toHaveAttribute('data-right-open', 'false')
     await expect(frame.locator('[data-frame-region="main"]')).toBeVisible()
    }
-   // D1 restores the same bar and counted body destinations after the pane returns.
-   await expect(header).toHaveAttribute('data-fold','0')
+   // D1 restores the same bar and its counted destinations after the pane returns.
+   await settleFrameBar(header)
    await expectTitleRoom(title)
-   const listed=frame.locator('[data-team-page]')
+   const listed=frame.locator('[data-bar-tab]')
    await expect(listed).toHaveCount(3)
    await expect(listed.filter({hasText:/^Tasks/})).toContainText('2')
    expect(await header.locator('..').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)

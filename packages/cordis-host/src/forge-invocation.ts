@@ -28,8 +28,13 @@ export function liveInvocationScope(owner: string): ScopeQuery | undefined {
   return current && current.owner === owner && !current.controller.signal.aborted ? current.scope : undefined
 }
 
-/** The folder the command this owner's code runs in keeps (null for none); undefined outside a live command. */
-export function liveCommandFolder(owner: string): string | null | undefined {
+/**
+ * The conversation and the project of the invocation that began this owner's code, live or over, with the folder of a
+ * command (null for none): where what it left running belongs. Undefined for code no invocation began.
+ */
+export function begunBy(owner: string): { readonly scope: ScopeQuery; readonly folder?: string | null } | undefined {
   const current = storage.getStore()
-  return current && current.owner === owner && !current.controller.signal.aborted ? current.folder : undefined
+  if (!current || current.owner !== owner) return undefined
+  const { turnId: _turn, ...scope } = current.scope
+  return { scope: current.controller.signal.aborted ? scope : current.scope, ...(current.folder === undefined ? {} : { folder: current.folder }) }
 }

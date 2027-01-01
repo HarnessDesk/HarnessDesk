@@ -2,19 +2,8 @@ import { useContext, useEffect, useMemo, useState } from 'react'
 
 import { type AgentItem, type Session, type SessionId } from '@harnessdesk/protocol'
 
-import { formatTokens, formatTokensWithFloor } from '../lib/context-usage'
-import {
-  addressedIn,
-  childrenOf,
-  childrenOfSession,
-  openWait,
-  PHASE_WORDS,
-  rollupOf,
-  rollupWords,
-  spawnedIn,
-  subagentItemIdsOf,
-  type ChildRow,
-} from '../lib/subagent-flow'
+import { PHASE_WORDS, childElapsed, childrenOfSession, delegationCard, delegationRows, plural, type ChildRow } from '../lib/subagent-flow'
+import { FindQueryContext, textMatches } from '../lib/transcript-find'
 import { formatElapsed } from '../lib/turn-view'
 import { useActiveSession, useStore } from '../state/context'
 import { AgentFlowCard, AgentLanes, ComposerNotice, type AgentFlowChild, type AgentLane } from '../design'
@@ -43,20 +32,6 @@ export const useNow = (live: boolean): number => {
   return now
 }
 
-const elapsedOf = (row: ChildRow, now: number): string | null => {
-  if (row.startedAt === null) return null
-  const end = row.endedAt ?? (row.phase === 'working' ? now : row.lastSeenAt)
-  return end === null ? null : formatElapsed(end - row.startedAt)
-}
-
-/** Model, time and tokens: the three facts that make a child more than a tool row. */
-export const childFacts = (row: ChildRow, now: number): string =>
-  [row.model, elapsedOf(row, now), row.usage && row.usage.totalTokens > 0 ? `${formatTokensWithFloor(row.usage)} tokens` : null]
-    .filter(Boolean)
-    .join(' · ')
-
-const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`
-
 /**
  * The transcript's card for one stretch of sub-agent calls. It reads the
  * whole conversation for each child's latest word, so a card drawn at the
@@ -66,32 +41,23 @@ export const SubagentCard = ({ items }: { items: readonly AgentItem[] }) => {
   const store = useStore()
   const readOnly = useContext(ReadOnlyTranscriptContext)
   const session = useActiveSession()
-  // The card may be drawn outside its own conversation (a read-only copy);
-  // then the calls it was handed are all there is to read.
-  const own = Boolean(session && items[0] && subagentItemIdsOf(session).has(String(items[0].id)))
-  const everyone = useChildren(own ? session : null)
-  const rows = useMemo(() => {
-    const ids = addressedIn(items)
-    const source = own ? everyone : childrenOf(items, { settled: true, isOpen: () => false })
-    return ids.map(id => source.find(row => row.id === id)).filter((row): row is ChildRow => row !== undefined)
-  }, [items, own, everyone])
-  const rollup = rollupOf(rows)
-  const now = useNow(rollup.working > 0)
-  if (rows.length === 0) return null
+  const everyone = useChildren(session)
+  const query = useContext(FindQueryContext)
+  // Drawn once more each second only while a child works, so the first reading says whether one does.
+  const rows = useMemo(() => delegationRows(items, session, everyone), [items, session, everyone])
+  const now = useNow(rows.some(row => row.phase === 'working'))
+  const card = delegationCard(items, rows, now)
+  if (card === null) return null
 
-  const title = spawnedIn(items)
-    ? rows.length === 1 ? 'Started a sub-agent' : `Started ${rows.length} sub-agents`
-    : rows.length === 1 ? 'Worked with a sub-agent' : `Worked with ${rows.length} sub-agents`
-  const span = rollup.startedAt === null ? null : formatElapsed((rollup.endedAt ?? now) - rollup.startedAt)
-  const waiting = openWait(items, rollup.working)
-  const children: AgentFlowChild[] = rows.map(row => ({
+  const children: AgentFlowChild[] = card.children.map(({ row, facts, phaseWord }) => ({
     id: row.id,
     name: row.name,
     role: row.role,
     phase: row.phase,
-    phaseWord: PHASE_WORDS[row.phase],
+    phaseWord,
     prompt: row.prompt,
-    facts: childFacts(row, now),
+    revealed: row.prompt !== null && textMatches(row.prompt, query),
+    facts,
     ...(row.openable && !readOnly && session
       ? {
           // A sub-agent runs under the agent that started it, so this
@@ -104,12 +70,12 @@ export const SubagentCard = ({ items }: { items: readonly AgentItem[] }) => {
 
   return (
     <AgentFlowCard
-      title={title}
-      summary={rollupWords(rollup)}
-      facts={[span, rollup.totalTokens !== null ? `${formatTokens(rollup.totalTokens)} tokens` : null].filter(Boolean).join(' · ')}
-      working={rollup.working > 0}
-      trouble={rollup.failed > 0}
-      waiting={waiting === null ? null : `Waiting for ${plural(waiting, 'agent')}`}
+      title={card.title}
+      summary={card.summary}
+      facts={card.facts}
+      working={card.working}
+      trouble={card.trouble}
+      waiting={card.waiting}
       children={children}
     />
   )
@@ -157,7 +123,7 @@ export const SubagentLanes = ({ onPick }: { onPick?: (row: ChildRow) => void }) 
     id: row.id,
     name: row.name,
     phase: row.phase,
-    phaseWord: `${PHASE_WORDS[row.phase]}${elapsedOf(row, now) ? ` · ${elapsedOf(row, now)}` : ''}`,
+    phaseWord: `${PHASE_WORDS[row.phase]}${childElapsed(row, now) ? ` · ${childElapsed(row, now)}` : ''}`,
     start: row.startedAt as number,
     end: endOf(row),
     ...(onPick && row.openable ? { onPick: () => onPick(row), pickTitle: `Open ${row.name}'s conversation` } : {}),

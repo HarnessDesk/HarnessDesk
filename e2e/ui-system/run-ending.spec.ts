@@ -1,7 +1,7 @@
 import { teamDetails, selectTeamPage } from './team-frame-actions'
 import { selectRunView } from './run-frame-actions'
 import path from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { goalRig } from '../../packages/server/dist/test/fixtures/flow-goal-rig.js'
 import { sourceDigest } from '../../packages/server/dist/src/flow-execution.js'
 import { decideLoop } from '../../packages/server/dist/src/findings/rounds.js'
@@ -9,6 +9,18 @@ import { COLLECT, textReasons } from '../../script/shots/audit.mjs'
 
 const FINAL = 'version: 2\nname: Finish the change\nroles:\n  person: { kind: person, outcomes: [done, no-pr] }\nseed: { role: person, title: Finish it }\nrules: []\n'
 const SCENES = ['complete', 'unrouted', 'person-stop', 'desk-stop', 'stalled', 'rounds', 'without-progress'] as const
+
+/** Opens a seat's panel, takes one of the step's own choices, and leaves the panel by the keyboard. */
+const chooseOwn = async (page: Page, dialog: Locator, seat: string, choice: string) => {
+  const button = dialog.getByRole('button', { name: `Configure ${seat}`, exact: true })
+  await button.click()
+  const own = page.getByRole('group', { name: `This step’s own choices for ${seat}`, exact: true }).getByRole('menuitemradio', { name: choice, exact: true })
+  await own.click()
+  await expect(own).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Escape')
+  await expect(own).toHaveCount(0)
+  await expect(button).toHaveText(/ · High$/)
+}
 
 for (const theme of ['light', 'dark'] as const) {
   test(`the census preview dial mounts ready and refused Run again states in ${theme}`, async ({ page }) => {
@@ -116,7 +128,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(dialog.getByLabel('Brief', { exact: true })).toHaveValue(/Retry the checkout call/)
     await expect(dialog.getByLabel('Task', { exact: true })).toHaveValue('Retry the checkout call')
     await dialog.getByLabel('Task', { exact: true }).fill('Check the bounded retry')
-    await dialog.getByLabel('writer · Agent').selectOption({ label: 'Alpha · High' })
+    await chooseOwn(page, dialog, 'Writes', 'Alpha · High')
     await expect(dialog.getByRole('button', { name: 'Start', exact: true })).toBeEnabled()
     expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
     if (process.env.RUN_ENDING_FRAMES_DIR) await dialog.screenshot({ path: path.join(process.env.RUN_ENDING_FRAMES_DIR, `run-again-${theme}.png`) })
@@ -168,7 +180,7 @@ for (const theme of ['light', 'dark'] as const) {
         if (scene === 'failed') await expect(dialog).toContainText('The earlier Run’s source could not be read.')
         if (scene === 'superseded') {
           await expect(dialog).toContainText('A newer Run continues this one. Start work on that Run instead.')
-          await expect(dialog.getByLabel('writer · Agent')).toHaveCount(0)
+          await expect(dialog.getByRole('button', { name: /^Configure / })).toHaveCount(0)
         }
       }
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
@@ -186,9 +198,11 @@ for (const theme of ['light', 'dark'] as const) {
     const dialog = page.getByRole('dialog', { name: 'Run again', exact: true })
     await expect(dialog.getByRole('button', { name: 'Start', exact: true })).toBeEnabled()
     if (process.env.RUN_ENDING_FRAMES_DIR) await dialog.screenshot({ path: path.join(process.env.RUN_ENDING_FRAMES_DIR, `run-again-two-seats-${theme}.png`) })
-    await expect(dialog.getByRole('combobox')).toHaveCount(2)
-    await dialog.getByLabel('writer 1 · Agent').selectOption({ label: 'Alpha · High' })
-    await expect(dialog.getByLabel('writer 2 · Agent')).toHaveValue(JSON.stringify({ runtime: 'codex', effort: 'high' }))
+    await expect(dialog.getByRole('button', { name: /^Configure / })).toHaveCount(2)
+    const second = dialog.getByRole('button', { name: 'Configure Writes 2', exact: true }), before = await second.textContent()
+    await chooseOwn(page, dialog, 'Writes 1', 'Alpha · High')
+    // Both are written down once one is chosen; the other keeps the agent and effort it had.
+    await expect(second).toHaveText(before!.replace('Automatic: ', ''))
     await expect(dialog).toContainText('It starts 2 agents')
     await expect(dialog.getByRole('button', { name: 'Start', exact: true })).toBeEnabled()
     expect(textReasons(await page.evaluate(COLLECT))).toEqual([])

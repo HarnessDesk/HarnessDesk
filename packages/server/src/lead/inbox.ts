@@ -1,6 +1,7 @@
-import { isWaitingOnYou, LEAD_INBOX_LIMIT, leadDisplayName, leadNeedsYou, workWaitWords, type LeadDeskSummary, type LeadDeskWaiting, type LeadDeskWaitingItem, type LeadInbox, type LeadInboxItem, type PendingConsentView, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { isWaitingOnYou, LEAD_INBOX_LIMIT, leadDisplayName, leadNeedsYou, workWaitWords, type LeadDeskWaiting, type LeadDeskWaitingItem, type LeadInbox, type LeadInboxItem, type PendingConsentView, type LeadWindowProjection } from '@harnessdesk/protocol'
 
 import { scrub } from '../phone-redact.js'
+import type { PhoneDeskSummary } from '../phone-workspace.js'
 
 /** One kept notice as the host stores it in preferences (`inbox`); read field by field, since a window writes it. */
 const noticeOf = (raw: unknown): LeadInboxItem | null => {
@@ -17,14 +18,17 @@ const noticeOf = (raw: unknown): LeadInboxItem | null => {
  * An ask leaves the Lead's stage as it was, so the question is listed by the desk's own record of it (`open`), never by
  * the stage: it stays while the person writes about something else, and goes once answered, expired or replaced.
  */
-const leadItems = (window: LeadWindowProjection | null, now: number, ask: LeadInboxAsk | null | undefined, askSeenAt?: (id: string) => number | undefined): LeadInboxItem[] => {
+const leadItems = (window: LeadWindowProjection | null, now: number, waitSeenAt: number | undefined, ask: LeadInboxAsk | null | undefined, askSeenAt?: (id: string) => number | undefined): LeadInboxItem[] => {
   const asked: LeadInboxItem[] = ask ? [{ id: `ask:${ask.id}`, kind: 'ask', title: scrub(ask.question, 160) || 'A question for you', at: askSeenAt?.(ask.id) ?? now, needsYou: true, target: ask.id }] : []
   if (!window || window.stage === undefined || !isWaitingOnYou(window.stage)) return asked
   // One row for the Lead, counting each other thing it waits on; with the question's row they add up to `leadNeedsYou`,
   // the number the Lead's own word says.
   const needs = leadNeedsYou({ ...window, openAsk: !!ask }, true) - asked.length, count = needs > 1 ? { count: needs } : {}
   const name = leadDisplayName(window.settings?.name ?? 'dex')
-  return [...asked, { id: 'lead', kind: 'lead', title: `${name} is waiting for you`, ...(window.stageReason ? { detail: scrub(window.stageReason, 300) } : {}), at: now, needsYou: true, ...count }]
+  const requested = (window.personActions ?? []).flatMap(action => action.kind === 'worker-approval' && action.requestedAt !== undefined && action.requestedAt > 0 ? [action.requestedAt] : [])
+  const recordedAt = requested.length ? Math.min(...requested) : window.failure?.at
+  const at = waitSeenAt ?? (recordedAt && recordedAt > 0 ? recordedAt : now)
+  return [...asked, { id: 'lead', kind: 'lead', title: `${name} is waiting for you`, ...(window.stageReason ? { detail: scrub(window.stageReason, 300) } : {}), at, needsYou: true, ...count }]
 }
 /** The Lead's open question as the desk's presence record holds it (`LeadPresenceStore.openAsk`, the ask states' `open`). */
 export interface LeadInboxAsk { readonly id: string; readonly question: string }
@@ -37,9 +41,11 @@ export interface LeadInboxAsk { readonly id: string; readonly question: string }
 export const leadInbox = (input: {
   readonly consent?: readonly Pick<PendingConsentView, 'id' | 'sentence' | 'team' | 'createdAt'>[]
   readonly window: LeadWindowProjection | null
-  readonly desk: LeadDeskSummary | null
+  readonly desk: PhoneDeskSummary | null
   readonly kept: unknown
   readonly now: number
+  /** Start of the oldest open Lead wait, including the first sight of undated requests. */
+  readonly waitSeenAt?: number
   /** When the desk first saw an ask, so the ask is dated by itself rather than by the read. */
   readonly askSeenAt?: (id: string) => number | undefined
   /** The Lead's question that is open now, or null when none is. */
@@ -50,9 +56,9 @@ export const leadInbox = (input: {
     // never sent as text; one with no words is left unsaid, and the row falls back to its project.
     const detail = item.detail ? scrub(item.detail, 300) : workWaitWords(item.reason)
     return { id: `${item.kind}:${item.id}`, kind: item.kind, title: scrub(item.title ?? '', 160) || 'Untitled', ...(item.project ? { project: item.project } : {}),
-      ...(detail ? { detail } : {}), at: item.updatedAt, needsYou: true, target: item.id }
+      ...(detail ? { detail } : {}), at: input.desk?.inboxDates?.get(`${item.kind}:${item.id}`) ?? item.updatedAt, needsYou: true, target: item.id }
   })
-  const lead = leadItems(input.window, input.now, input.ask, input.askSeenAt)
+  const lead = leadItems(input.window, input.now, input.waitSeenAt, input.ask, input.askSeenAt)
   const questions: LeadInboxItem[] = (input.consent ?? []).map(row => ({
     id: `consent:${row.id}`, kind: 'consent', title: scrub(row.sentence, 160) || 'Review a Flow step',
     at: row.createdAt, needsYou: true, target: row.id, ...(row.team ? { team: row.team } : {}),

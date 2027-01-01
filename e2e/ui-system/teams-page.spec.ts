@@ -1,16 +1,17 @@
 import { expect, test } from '@playwright/test'
+import { PAGE_CONTROLS, settleFrameBar } from './bar-places'
 import { openFrame } from './frame-contract-helpers'
 
 for (const theme of ['light','dark'] as const) {
  for (const width of [1440,1100,720,375]) test(`Teams board keeps three equal columns or stacks in reading order ${width} ${theme}`,async({page})=>{
   await openFrame(page,'frame-wall=teams',theme,width)
   const bar=page.locator('[data-slot="top-bar"]:visible')
-  await expect(bar.getByRole('button',{name:'New Team',exact:true})).toHaveCount(0)
-  const toolbar=page.locator('[data-slot="teams-board-toolbar"]:visible')
-  await expect(toolbar.getByRole('button',{name:'New Team',exact:true})).toBeVisible()
-  await expect(toolbar.getByRole('button',{name:'All projects',exact:true})).toBeVisible()
-  await expect(toolbar.getByRole('searchbox',{name:'Search Teams',exact:true})).toBeVisible()
-  // The board owns creation and filtering. At 375px every remaining bar
+  await settleFrameBar(bar)
+  const controls=page.locator(PAGE_CONTROLS)
+  await expect(bar.getByRole('button',{name:'New Team',exact:true})).toBeVisible()
+  await expect(controls.getByRole('button',{name:'All projects',exact:true})).toBeVisible()
+  await expect(controls.getByRole('searchbox',{name:'Search Teams',exact:true})).toBeVisible()
+  // The bar owns creation, and filtering while it fits. At 375px every bar
   // control still fits in its row; enabled controls accept keyboard focus.
   if(width===375){
    await expect(page.locator('[data-slot="status-bar"]')).toHaveCount(0)
@@ -38,14 +39,14 @@ for (const theme of ['light','dark'] as const) {
    expect(boxes.every(box=>Math.abs(box.x-boxes[0]!.x)<1)).toBe(true)
   }else{
    expect(boxes.every(box=>Math.abs(box.y-boxes[0]!.y)<1 && Math.abs(box.w-boxes[0]!.w)<1)).toBe(true)
-   const toolbar=page.locator('[data-slot="teams-board-toolbar"]')
-   const create=(await page.locator('[data-page-head]').getByRole('button',{name:'New Team',exact:true}).boundingBox())!
-   const search=(await toolbar.getByRole('searchbox',{name:'Search Teams'}).boundingBox())!
-   const title=(await page.getByRole('heading',{name:'Teams',exact:true}).boundingBox())!
-   expect(Math.abs(create.y+create.height/2-title.y-title.height/2)).toBeLessThanOrEqual(2)
-   expect(search.y).toBeGreaterThan(create.y+create.height)
-   // Search starts on the title's line, as on every page with one.
-   expect(Math.abs(search.x-title.x)).toBeLessThan(40)
+   const create=(await bar.getByRole('button',{name:'New Team',exact:true}).boundingBox())!
+   const search=(await bar.getByRole('searchbox',{name:'Search Teams'}).boundingBox())!
+   const title=(await bar.getByRole('heading',{name:'Teams',exact:true}).boundingBox())!
+   // One row: the name, then what narrows the page, then its act.
+   for(const box of [create,search]) expect(Math.abs(box.y+box.height/2-title.y-title.height/2)).toBeLessThanOrEqual(1)
+   expect(search.x).toBeGreaterThan(title.x+title.width)
+   expect(create.x).toBeGreaterThan(search.x+search.width)
+   expect(Math.abs(boxes[0]!.x-title.x), 'the name stands over the first column').toBeLessThanOrEqual(1)
   }
   await expect(board.locator('[data-team-row]')).toHaveCount(5)
   const card=board.locator('[data-team-row="team-2"]')

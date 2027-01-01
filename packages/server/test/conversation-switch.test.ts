@@ -73,6 +73,7 @@ test('a switch links native sessions once, fences the previous writer, and gives
   assert.ok(historical.turns.some(turn => turn.items.some(item => item.type === 'userMessage' && splitContextContent(item.content).text.includes('project layout'))))
   await desk.host.call('session/setTitle', { ...source, title: 'Kept conversation' })
   assert.equal((await desk.host.call('session/read', source)).title, 'Kept conversation')
+  assert.equal(desk.host.chatTitle(runtimeId(active.runtime), sessionId(active.sessionId)), 'Kept conversation', 'a notification of its new agent says so too')
   const reopened = await desk.host.call('session/conversation', source)
   assert.deepEqual(reopened?.segments[1]?.handoff, { ...active.handoff, state: 'sent' })
   assert.deepEqual(await desk.host.call('session/switchAgent', request), reopened)

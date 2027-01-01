@@ -341,13 +341,14 @@ put. A card sits where its state and what the desk observed on it put it
 | --- | --- |
 | To do | Work nobody has started: open, or waiting on unfinished dependencies — it starts itself when they land. |
 | Working | Work its holder is on, or an open check card whose automatic check is running. |
-| Needs you | Work that cannot move without a person: stopped by hand, a stranded claim, a holder waiting on your answer, a flow step addressed to you — or finished work whose facts are not good: a check or CI that failed, CI that was cancelled, a closed pull request, a fact gone stale or one nobody can place, or nothing checked at all. The card says which — *verify out of date*, *CI unknown*, *PR #12 out of date*. |
-| In review | Finished work whose evidence is still arriving: a check running on that work, CI running, a pull request open. |
-| Ready | Finished work a current fact says is good: a fresh passing check, fresh passing CI, or a merged pull request — fresh, or final once its branch is gone after the merge. Nothing else: not a pass gone stale, not a fact restored from a backup. |
+| Needs you | Work that cannot move without a person: stopped by hand, a stranded claim, a holder waiting on your answer, a flow step addressed to you — or finished work whose facts are not good: a check or CI that failed, CI that was cancelled, a closed pull request, a fact gone stale or one nobody can place, or nothing checked at all. The card says which — *verify out of date*, *CI unknown*, *PR #12 out of date*. Also a commit a Team's review sent back with nobody on it, or approved before the work moved on. |
+| In review | Finished work whose evidence is still arriving: a check running on that work, CI running, a pull request open, a review card open for its commit or the fix for what it asked. |
+| Ready | Finished work a current fact says is good: a fresh passing check, fresh passing CI, or a merged pull request — fresh, or final once its branch is gone after the merge — or, on a Team without a Flow, a commit its reviewer approved and nothing has moved past (the card names them; that is not a check). Nothing else: not a pass gone stale, not a fact restored from a backup. |
 | Set aside | Work a person abandoned. Settled, never good news, and never *Ready* whatever was observed on it. Also what a run left unfinished once a newer run continues it: the card says *Left by an earlier Run*, asks for nothing and keeps nothing working, and Wrap still lists it. The column is drawn only while it holds something. |
 
-A column moves on a check, a diff, a pull request or CI — never on anybody
-saying the work is done. A message in the channel, a finish note or an outcome
+A column moves on a check, a diff, a pull request, CI or another member's
+answer on a review card the desk opened ([below](#what-a-finished-card-says-of-its-review)) —
+never on anybody saying their own work is done. A message in the channel, a finish note or an outcome
 that says the tests pass moves nothing: a card finished that way, with nothing
 observed, waits in *Needs you* and says *nothing checked*. This reason alone
 does not raise the Team’s attention, with or without a Run: nothing is waiting
@@ -527,6 +528,158 @@ rate rounded to exactly two decimal places (whole cents) using
 round-half-up…"*, and implemented against it. The user then abandoned and
 reopened #3 from the board; both moves appeared as signals in the channel.
 
+### A Team without a Flow hands its own work on
+
+On a Team no Flow ran on, a finished card reaches whoever it concerns by itself
+(`Team.#handOn`, the words in `team-asks.ts`). A Flow's Team is never touched
+by this: its rules say who works next.
+
+- **A commit asks the members that review.** The host notes what a card's work
+  committed when its claim ends (`Intent.committed`): the commits the checkout's
+  own record says were made there since the claim, the first one of a repository
+  included, and none for a pull. A member reviews when its Agent's
+  file says `produces: [review]`, the same test a Flow makes (`reviewsIn`),
+  never by what it is called. Each gets a **card of its own** with the commit
+  on it (`Intent.ask`), which only that member may take, and one message naming
+  the card and the commit. A second reviewer gets a
+  second card. A card the person gives to somebody else, or that moves to a
+  replacement Seat, is followed to whoever holds it: the first reviewer is told
+  nothing of it and is not asked for that commit again.
+- **Whose commit it is** is read from whose turn ran in that checkout as it was
+  made, and each member's own commits are reviewed, whoever finished first. Where
+  the turns of two members ran, or their commits lie between each other's, the
+  desk cannot tell and says so on the card (`CardCommit.or`): there is one review
+  of the whole range, from the earlier start, and what it finds goes to both, with
+  one card to fix it for whichever of them takes it. A card that changed hands
+  is reviewed from where its work began, by all who made it
+  ([below](#what-a-finished-card-says-of-its-review)).
+- **The review stays on that card.** It is finished with `complete_claim`,
+  outcome `approve` or `request-changes`, and what was found in `context`;
+  asking for changes without saying which is refused. A review card owns no
+  files. `add_intent` stays an `edit` tool, so a reviewer that may only read
+  still adds no card. The review and finding tools keep a Flow's rounds, and on
+  such a card they say what to do instead.
+- **`request-changes` reaches the writer** as a card to fix it, whose claim
+  hands over what the review found, and one message. Two reviewers of one commit
+  send back one such card. A review that asks for changes after the commit was
+  fixed starts nothing and wakes nobody for that fix: what it found goes with
+  the fix still open for the same work, and the message says it belongs there, or
+  else with that reviewer's review of the newer commit, and from there to the
+  writer. An approval wakes nobody.
+
+**Where it ends.** The desk asks each reviewer for at most three reviews of one
+piece of work. When the third asks for changes, nobody is woken and the page
+says so. Work a member commits in a turn the desk started counts as the next
+review of the same work, and so does work it passes on from there by a message.
+A Team where nobody reviews pays nothing.
+
+These messages go as the finishing member's, under every rule its own would
+meet: board-only, *Hold* and *Refuse messages*, a denied approval. None carries
+anything a member wrote, whoever that is: no title, note, branch or finding, only
+the desk's fixed words, the cards' numbers and the commit. Whoever reads it opens
+the card for the rest, and a claim of the fix brings what was found. A member in
+a turn hears when it ends, unless it took the card meanwhile, and a held message
+is judged again as it is released: whose the card is then, and whether anything
+is left to do.
+
+While a reviewer has not read a commit, Work says **Not reviewed yet** and offers
+**Ask for the review**, which asks reviewers only. While somebody has not heard
+what a review found, it says so by name, and **Tell …** tells those it names of
+that one fix, each once however many reviews it answers. Both go as the person's
+own words, and are the same fixed words.
+
+**A start sends nothing.** A turn is started by a card being finished, or by the
+person. Where the desk closed before a review or a fix was on the Board, it opens
+that card at the next start (`Intent.handOn`, `Team.openOwed`) and tells nobody;
+a message that waited is gone, as every waiting message is. The page says who has
+not heard.
+
+**What it does not do.** Work left uncommitted asks for no review; beside a
+commit it is said with the commit's review (`CardCommit.left`). A checkout
+that keeps no record of its commits (reflogs off) is judged by who held a card
+there.
+
+#### What a finished card says of its review
+
+**Checked** means the desk has a fact of its own about the work: a command the
+host ran (a declared check), the forge's CI, or a merged pull request. An
+agent's words set none of these. A review is not a check, since nothing ran, so
+the desk never calls a reviewed card checked. It says who approved it.
+
+An answer counts when an agent finished the review card the desk opened for that
+commit, and that agent is not one that made, or may have made, any commit of the
+same piece of work. `complete_claim` refuses `approve` from a writer, and reading
+the cards leaves such an answer out as well. A review card marked done by hand,
+set aside, or finished with no outcome approves nothing (`cardReview`).
+
+The card says it under its title, as a line that wraps whole, and in the list in
+the job's cell; `preview.html?reviewed-board` draws every case below.
+
+| The card says | Column | When |
+| --- | --- | --- |
+| *Waiting for review by …* | In review | a review card for this commit is open, and somebody it belongs to is on the Team |
+| *Approved by …* | Ready | every answer approved it and nothing unread has come after it |
+| *… asked for changes* | In review | the fix card is open and somebody it belongs to is on the Team |
+| *… asked for changes · nobody on it* | Needs you | no fix is open that anybody on the Team holds or was given |
+| *… asked for changes · fix set aside* | Done | you set the fix aside |
+| *Approved by … · changed since* | Needs you | the branch has commits no card accounts for, the commit was rewritten, or the card finished again with more |
+| *Approved by … · commits before the fix not reviewed* | Needs you | a commit came between the one sent back and the claim of its fix, so neither review was asked to read it; not said where the fix's range is known to begin earlier, as when two members worked in one checkout |
+| *Approved by … · earlier commits on this card not reviewed* | Needs you | the card had more than one claim, and where the first of them began cannot be reached from the reviewed commit |
+| *Approved by … · uncommitted changes not reviewed* | Needs you | the work was stopped with its own changes not committed |
+| *Approved by … · uncommitted changes could not be read* | Needs you | Git did not say what was uncommitted, or the claim kept no list to compare with |
+| *Approved by … · branch unknown* | Needs you | where the branch stands cannot be read (see below for a deleted one) |
+| *Fixed in #3 · …* | follows #3, or Done | a later fix replaced this commit; what needs you is said on #3 |
+| *Nothing checked* | Needs you | no review of it and no other fact, or its only reviewer left before answering |
+
+A failed or out-of-date check still shows as that, whatever a review said, and a
+passing check does not stand over a review that asked for changes. None of the
+review rows raises the Team's attention, as *nothing checked* does not. The page
+says **2 cards approved by Code reviewer**, or else what is left: **1 card sent
+back, nobody on it**, **1 card not fully reviewed** and the count of cards
+finished without a check, together. While a reviewer that is still on the Team
+asks for changes and no fix is open, the line names them instead of counting
+what was sent back.
+
+- **A card that had more than one claim**, because it was let go, its Seat was
+  released, its claim ran out and was taken over, or it was reopened, is reviewed
+  from where its first claim began, and everybody who held it is a writer of it:
+  none of them approves it, and the card to fix it is for any of them. That does
+  not wait on showing what each one made, so an amend, a rebase onto a newer main
+  or a switch of branch between two holders changes nothing, and a holder who
+  made nothing is a writer too. A holder that may only read is one as well: if it
+  was the only reviewer, nobody is asked and the card says *Nothing checked*.
+  The range can hold other cards' commits, which are then read twice; whoever
+  made those, or another member's unfinished ones in the same checkout, or may
+  have, is a writer of this card too. Only where that start cannot be reached from the finished
+  commit does the card say so, and an approval settles it otherwise.
+- **Not in that range:** what an earlier holder left on another branch or in
+  another checkout, where the finished commit still reaches the start. It is no
+  part of the finished work, and the card does not mention it.
+- **Before a card's first claim:** commits a writer makes before it first claims
+  a card are outside that card's range. If it then commits again, only the later
+  part is reviewed and nothing says so. A fix says it (*commits before the fix
+  not reviewed*); a first card does not. A card whose earlier holder left before
+  holders were recorded does not know of them either.
+- **A deleted branch** stays approved only where Git shows the approved commit
+  itself is what was taken in: it is what the project has checked out, or a
+  merge commit there took it in as a side branch's tip, with nothing else built
+  on it. A fast-forward or a squash followed by more commits cannot be told from
+  unread work, so the card says *branch unknown*.
+- **Commits being made now.** Those under a card a writer holds, claimed where
+  the approved commit left off, are that card's own, so the approval stands. In
+  a shared checkout, a second implementer whose claim is older, or who did not
+  write this work, commits on top and the approved card says *changed since*
+  until their card is finished and accounts for it.
+- **Uncommitted changes** are counted as the desk counts them everywhere: what
+  was already uncommitted when the card was claimed is not the card's, and in a
+  shared checkout another member's new changes are counted against the card that
+  stops over them. There is a mark for each checkout they were found in, and it
+  stays until that checkout has the card stop with nothing uncommitted.
+
+All of it is read from the cards and from Git, so it is the same after a
+restart, and cards reviewed before this was shown are read the same way, except
+for leftovers: nothing recorded them then, so those cards do not say.
+
 ### Goals and batch hand-outs
 
 - **Goals**: a Goal is the finite container for one board, channel and set of
@@ -538,9 +691,10 @@ reopened #3 from the board; both moves appeared as signals in the channel.
   it never steals a conversation from another Goal.
 - **Release**: closes the Seat record without deleting the conversation,
   checkout or retained lane. A busy Seat must finish its turn first.
-- **Wrap**: the person reviews card resolutions and a summary, then commits one
-  immutable receipt. Every later Goal/board/channel mutation is refused. A
-  restored receipt is history and cannot be resumed.
+- **Wrap**: the person is shown what goes, what stays and what is recorded, and
+  commits one immutable receipt with one press; the card resolutions and the
+  summary can be changed first. Every later Goal/board/channel mutation is
+  refused. A restored receipt is history and cannot be resumed.
 - **Hand out**: the board's *Hand out* button pairs open intents with idle
   members (matching by name first, then board order) using a template with
   `{{card}}`, `{{title}}`, `{{detail}}`, `{{files}}`, and `{{member}}`. The
@@ -612,7 +766,8 @@ mirrored into the channel with state `shown`.
 **The reply is never forwarded back to the asking agent.** Forwarding replies
 would trigger another response turn, causing two agents to chat endlessly and
 consume tokens. The channel is a mirror for human oversight, not an automated
-relay wire. Without this mirror, the interface appeared broken: an agent would
+relay wire. A finished card may wake a member
+([above](#a-team-without-a-flow-hands-its-own-work-on)); what it answers never does. Without this mirror, the interface appeared broken: an agent would
 answer in its private conversation where the board could not see it, leaving
 questions seemingly unanswered in the room. This behavior is toggled via
 **Show answers in the channel**.
@@ -1044,7 +1199,8 @@ around.
 ### Engineering limits and anti-goals
 
 - **Not an autonomous swarm**: the desk does not start an agent turn a person
-  did not authorize. The one exception is an explicitly armed trigger
+  did not authorize. Seating a member that reviews authorizes the reviews of
+  what that Team commits, up to the limit in §5. The one exception is an explicitly armed trigger
   (§9): even there, a person reviewed and armed the exact flow, Seats and
   commands on their own machine before any of it could run, and every wait it
   hits still needs a person rather than guessing.

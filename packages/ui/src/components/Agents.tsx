@@ -9,7 +9,8 @@ import type { ReportFoot } from './Details'
 import { AgentIcon } from './Icons'
 import { IconTile } from '../design'
 import { GroupLine, PanelEmpty, PanelRow, RunDot } from './Panel'
-import { childFacts, SubagentLanes, useChildren, useNow } from './SubagentFlow'
+import { childFacts } from '../lib/subagent-flow'
+import { SubagentLanes, useChildren, useNow } from './SubagentFlow'
 
 /**
  * Every sub-agent this session started, in one place.

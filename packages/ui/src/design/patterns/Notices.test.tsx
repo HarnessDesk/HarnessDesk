@@ -461,6 +461,17 @@ it('reveals a complete title when a title-only Inbox message expands', async () 
   expect(host.querySelector('[data-part="inbox-full-title"]')?.textContent).toBe(title)
 })
 
+it('a toast that may grow holds its buttons in place, and tells when it is put away', () => {
+  const gone = vi.fn()
+  showToast({ id: 'removed', title: 'Removed from HarnessDesk', action: { label: 'Undo', onSelect: () => {} } }, { growing: { onGone: gone } })
+  const options = toast.mock.calls.at(-1)![1] as { className?: string; onDismiss?: () => void }
+  expect(options.className).toBe('hd-toast-grows')
+  options.onDismiss!()
+  expect(gone).toHaveBeenCalledOnce()
+  showToast({ id: 'plain', title: 'Saved' })
+  expect(toast.mock.calls.at(-1)![1]).not.toHaveProperty('className')
+})
+
 it('an Undo deadline dismisses the toast even when its ordinary duration is paused', () => {
   vi.useFakeTimers()
   try {
@@ -524,16 +535,6 @@ it('offers a plain composer tail without applying the tinted child strip policy'
  act(() => root.render(<ComposerTail variant="plain"><span>2 agents working · Sends after their turns</span></ComposerTail>))
  expect(host.querySelector('[data-slot="composer-tail"]')?.getAttribute('data-variant')).toBe('plain')
  expect(noticeCss).toContain(".tail[data-slot='composer-tail'][data-variant='default'] > *")
-})
-
-it('puts a floating composer tail on one card, and draws none for no lines', () => {
-  act(() => root.render(<ComposerTail variant="floating"><span>Alpha: delivered</span></ComposerTail>))
-  const tail = () => host.querySelector('[data-slot="composer-tail"]')!
-  expect(tail().getAttribute('data-tail')).toBe('floating')
-  expect(tail().textContent).toBe('Alpha: delivered')
-  act(() => root.render(<ComposerTail variant="floating">{null}{false}</ComposerTail>))
-  expect(tail().childNodes).toHaveLength(0)
-  expect(noticeCss).toMatch(/\.tail\[data-tail='floating'\]:empty \{\s*display: none;/)
 })
 
 it('offers a primary and a secondary composer action in the canonical action group', async () => {

@@ -5,7 +5,7 @@ import { LeadChatHeldError, type LeadChatControlStore } from './chat-control.js'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { decideLeadPermission, leadBudgetProjection, leadBudgetWorkHeld, leadRequestFenced, summarizeLeadArguments, type LeadPermissionCall, type LeadPermissionContext, type LeadState } from '@harnessdesk/lead'
-import { runtimeId, sessionId, sessionIndexCursorOf, sessionLabel, sessionOpening, type HostParams, type HostResult, type LeadProject, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionIndexCursorOf, sessionLabel, sessionOpening, type Titled, type HostParams, type HostResult, type LeadProject, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 import type { SessionIndex } from '../session-index.js'
 import type { PhoneWork } from '../phone-work.js'
 import { folderName, scrub } from '../phone-redact.js'
@@ -23,8 +23,8 @@ import type { AskWho } from '../carry-on/same-account.js'
 
 /** A chat as the Lead reads it: its name, or the whole line it opened with where it has none. Several open alike, and
  * the short name lists show for one leaves out what tells it from the next. */
-const chatWords = (chat: { readonly title?: string | null; readonly preview?: string | null }, chars: number): string =>
-  scrub(sessionOpening(chat.title, chat.preview) ?? sessionLabel(chat.title, chat.preview, ''), chars)
+const chatWords = (chat: Titled, chars: number): string =>
+  scrub(sessionOpening(chat) ?? sessionLabel(chat, ''), chars)
 
 export class LeadChatBusyError extends Error { constructor() { super('That chat is busy; defer the recovery retry.') } }
 
@@ -49,7 +49,7 @@ export interface LeadChatsPorts {
   readonly index: Pick<SessionIndex, 'list' | 'get' | 'isOwn'>
   /** Actual live/transcript cwd, without restoring archived or removed sessions. */
   readonly cwd: (runtime: RuntimeId, id: SessionId) => Promise<string | null>
-  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; /** Its own turn is over and its sub-agents still work. */ readonly subagents?: boolean; readonly waiting: boolean; readonly approvalWaiting?: boolean; readonly queued?: boolean; readonly failed?: boolean; readonly queuePaused?: boolean; readonly unconfirmedSend?: boolean; readonly stopped?: boolean; readonly turn?: string }
+  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; /** Its own turn is over and its sub-agents still work. */ readonly subagents?: boolean; readonly waiting: boolean; readonly approvalWaiting?: boolean; readonly queued?: boolean; readonly failed?: boolean; readonly queuePaused?: boolean; readonly unconfirmedSend?: boolean; readonly mergeStopped?: boolean; readonly stopped?: boolean; readonly turn?: string }
   /** Only the host holds this receipt; it is never exposed to the child. */
   readonly noteDispatchNotStarted: (id: string) => void
   readonly work: Pick<PhoneWork, 'threadRead' | 'startInProject' | 'sessionSend' | 'stop'>
@@ -218,7 +218,7 @@ export class LeadChats {
   }
   #stageOf(id: string, recovering = true): LeadStage {
     const at = id.indexOf(':'), live = this.ports.live(runtimeId(id.slice(0, at)), sessionId(id.slice(at + 1)))
-    return leadStage({ kind: 'session', archived: false, waiting: live.approvalWaiting ?? live.waiting, running: recovering && this.incidents?.waiting(id) || live.running, failed: recovering && this.incidents?.waiting(id) ? false : live.failed ?? false, queuePaused: live.queuePaused ?? false, unconfirmedSend: live.unconfirmedSend === true, queued: live.queued ?? false, stopped: live.stopped ?? false }).stage
+    return leadStage({ kind: 'session', archived: false, waiting: live.approvalWaiting ?? live.waiting, running: recovering && this.incidents?.waiting(id) || live.running, failed: recovering && this.incidents?.waiting(id) ? false : live.failed ?? false, queuePaused: live.queuePaused ?? false, unconfirmedSend: live.unconfirmedSend === true, mergeStopped: live.mergeStopped === true, queued: live.queued ?? false, stopped: live.stopped ?? false }).stage
   }
   async #watch(id: string): Promise<void> {
     await this.ports.watches?.watch(this.ports.project.path, id)
@@ -748,7 +748,7 @@ export class LeadChats {
     const live = this.ports.live(runtime, session), recovering = this.incidents?.waiting(id) ?? false
     if (this.incidents?.get(id)?.state === 'asked' && !live.unconfirmedSend) return { stage: 'you-blocked', reason: 'failed' }
     const state = leadStage({ kind: 'session', archived: summary.archived === true, waiting: live.approvalWaiting ?? live.waiting, running: recovering || live.running,
-      failed: recovering ? false : live.failed ?? false, queuePaused: live.queuePaused ?? false, unconfirmedSend: live.unconfirmedSend === true, queued: live.queued ?? false, stopped: live.stopped ?? false })
+      failed: recovering ? false : live.failed ?? false, queuePaused: live.queuePaused ?? false, unconfirmedSend: live.unconfirmedSend === true, mergeStopped: live.mergeStopped === true, queued: live.queued ?? false, stopped: live.stopped ?? false })
     return live.turn ? { ...state, turn: live.turn } : state
   }
   /** The name of a chat that works now: in a turn, one that waits for an approval too, or with sub-agents still at it

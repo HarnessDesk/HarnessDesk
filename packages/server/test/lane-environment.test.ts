@@ -30,6 +30,13 @@ const lane = (state: Lane['state'] = 'active'): Lane => ({
   createdAt: 1,
 })
 
+test('a lane the desk freed by itself hands no ports, and refuses nobody who reopens its conversation', () => {
+  const freed: Lane = { ...lane('released'), freed: true }
+  assert.equal(environmentForCheckout('/work/lane-a', [freed]), undefined)
+  const seats = [{ id: 's1', session: { runtime: 'codex', sessionId: 'one' } }]
+  assert.equal(environmentForSession('codex', 'one', [freed], seats), undefined)
+})
+
 test('a released Seat keeps retained checkout environment and released ports refuse resume', () => {
   assert.equal(environmentForCheckout('/work/lane-a', [lane('retained')])?.PORT, '30000')
   assert.throws(() => environmentForCheckout('/work/lane-a', [lane('released')]), /ports were released/)

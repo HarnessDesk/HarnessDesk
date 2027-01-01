@@ -46,8 +46,8 @@ interface Stored {
 const FORMAT = 1
 
 /** The most names one restore reads, and the longest name it accepts: a backup is untrusted input. */
-const NAMES_LIMIT = 100_000
-const NAME_LENGTH_LIMIT = 1_000
+export const NAMES_LIMIT = 100_000
+export const NAME_LENGTH_LIMIT = 1_000
 
 const keyOf = (runtime: string, id: string): string => `${runtime} ${id}`
 

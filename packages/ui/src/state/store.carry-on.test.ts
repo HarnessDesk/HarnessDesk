@@ -193,6 +193,61 @@ describe('carry-on in the store', () => {
     expect(request).toHaveBeenCalledWith('carryOn/decide', { incidentId: 'incident-1', choice: 'switch', always: false, target: 'alpha-2' }, expect.objectContaining({ onSend: expect.any(Function) }))
   })
 
+  describe('one press goes to the chat that goes on', () => {
+    const THERE = { runtime: runtimeId('beta'), sessionId: 'thread-9' as SessionId }
+    const press = { incidentId: 'incident-1', choice: 'switch', always: false, target: THERE.runtime } as const
+    /** The question pressed in the conversation on screen, answered when the test says. */
+    const pressed = () => {
+      // Shown at once, and still reading: what is on screen is all that counts here.
+      answers['session/read'] = () => new Promise(() => {})
+      const go = store.openSession.bind(store)
+      void go(SESSION, { runtime: RUNTIME })
+      push(incident())
+      const answer = deferred<unknown>()
+      answers['carryOn/decide'] = () => answer.promise
+      const open = vi.spyOn(store, 'openSession').mockResolvedValue(true)
+      return { go, open, decided: store.decideCarryOn(press), answer: (next: CarryOnIncidentView) => answer.resolve({ incident: next }) }
+    }
+
+    it('to the new conversation of a handoff', async () => {
+      const { open, decided, answer } = pressed()
+      expect(open).not.toHaveBeenCalled()
+      answer(incident({ state: 'moved', mode: 'handoff', link: THERE }))
+      await decided
+      expect(open).toHaveBeenCalledExactlyOnceWith(THERE.sessionId, { runtime: THERE.runtime })
+    })
+
+    it('to the same thread under the other account', async () => {
+      const { open, decided, answer } = pressed()
+      answer(incident({ state: 'moved', mode: 'sameThread', runtime: runtimeId('alpha-2') }))
+      await decided
+      expect(open).toHaveBeenCalledExactlyOnceWith(SESSION, { runtime: 'alpha-2' })
+    })
+
+    it('unless the person has gone to another conversation meanwhile', async () => {
+      const { go, open, decided, answer } = pressed()
+      void go('thread-2' as SessionId, { runtime: RUNTIME })
+      answer(incident({ state: 'moved', mode: 'handoff', link: THERE }))
+      await decided
+      expect(open).not.toHaveBeenCalled()
+    })
+
+    it('unless the person has opened a page over it meanwhile', async () => {
+      const { open, decided, answer } = pressed()
+      store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'permissions' } } as never)
+      answer(incident({ state: 'moved', mode: 'handoff', link: THERE }))
+      await decided
+      expect(open).not.toHaveBeenCalled()
+    })
+
+    it('and stays where it is when nothing went on', async () => {
+      const { open, decided, answer } = pressed()
+      answer(incident({ state: 'asked', note: 'The handoff may already have taken effect; its markers remain protected.', link: THERE }))
+      await decided
+      expect(open).not.toHaveBeenCalled()
+    })
+  })
+
   it('applies the incident a stale refusal carries before saying it, and never retries', async () => {
     push(incident())
     // The host's candidates moved on: the card is redrawn with the ones it has now.

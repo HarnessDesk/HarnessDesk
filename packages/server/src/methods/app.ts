@@ -62,6 +62,14 @@ export const appMethods = {
 
   'app/here': ctx => { ctx.personHere(); return {} },
 
+  'app/looking': (ctx, params) => { ctx.looked(params.at as 'lead' | `chat:${string}`, Date.now() - params.idleMs); return {} },
+
+  'app/window': async (ctx, params) => {
+    if (params.leaving) ctx.windows.leaving(params.window, params.page)
+    else if (!ctx.windows.here(params.window, params.page, ctx.clientSignal)) return { gone: [], taken: true }
+    return { gone: ctx.windows.gone(params.window, params.ask ?? []) }
+  },
+
   'app/browsers': () => installedBrowsers(),
 
   'app/mcpStarts/get': (ctx) => ctx.mcpStarts.view(),

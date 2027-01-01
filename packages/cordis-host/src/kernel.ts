@@ -1,4 +1,5 @@
 import { withIosScope } from './ios-invocation.js'
+import { inShellWorkspace } from './shell-workspace.js'
 import { randomUUID } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -6,7 +7,6 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 
 import { asActor } from './provenance.js'
-import { inShellWorkspace } from './shell-workspace.js'
 import {
   copyToolArguments,
   NO_PERMISSIONS,
@@ -105,7 +105,7 @@ import {
   UiService,
 } from './services.js'
 import { ContributionStore } from './store.js'
-import { admitToolWorkspace, canonicalScopeQuery, TOOL_CHECKOUT_CHANGED, toolWorkspaceFor } from './workspace-scope.js'
+import { admissionOf, admittedScope, admitToolWorkspace, pluginScope, TOOL_CHECKOUT_CHANGED, toolWorkspaceFor } from './workspace-scope.js'
 
 /**
  * The extension kernel.
@@ -387,7 +387,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     // Tools of other plugins: the host's side behind `setPluginCalls`, which the `plugins` proposal reaches.
     attachPluginCalls(runtime, this.#calls)
     this.#jobs.openProject = async () => {
-      const { workspaceRoot } = (await this.#shellScope({})).scope
+      const { workspaceRoot, noPlace } = await this.#shellScope({})
+      if (noPlace !== undefined) throw new Error(noPlace)
       return workspaceRoot === undefined ? undefined : { workspaceRoot }
     }
 
@@ -736,32 +737,26 @@ export class ExtensionKernel implements CapabilityRegistry {
   async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
     // A command's job keeps the folder the host recorded for it, which whoever asked for the run has just compared.
     const folder = keepsFolder(request) ? request.scope.workspaceRoot ?? null : undefined
-    const admission = folder === undefined ? await this.#shellScope(request.scope) : { scope: request.scope, enterCheckout: true }
-    sameJobProject(request.scope, admission.scope)
+    const placed = folder === undefined ? await this.#shellScope(request.scope) : request.scope
+    sameJobProject(request.scope, placed)
     const actor = request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'human' : 'plugin'
-    return this.#jobs.run({ ...request, scope: admission.scope }, signal, async (root, body) => {
-      const run = () => inShellWorkspace(root, () => asActor(actor, () => body(this.#runtime.workspace.root ?? undefined)))
-      return folder === undefined ? this.#runtime.withContextWorkspace(root, run, admission.enterCheckout) : this.#runtime.withFolder(folder, run)
+    const { enterCheckout: _mode, ...scope } = placed
+    return this.#jobs.run({ ...request, scope: folder === undefined ? Object.freeze(scope) : request.scope }, signal, async (root, body) => {
+      const run = () => asActor(actor, () => body(this.#runtime.noPlace === undefined ? this.#runtime.workspace.root ?? undefined : undefined))
+      return folder === undefined ? this.#runtime.withPlace(placed, run) : this.#runtime.withFolder(folder, () => inShellWorkspace(root, run))
     })
   }
 
-  #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined
-    ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }
+  #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => admissionOf(scope)
 
   /** Host-only admission, applied before any plugin sees the invocation scope. */
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void {
     this.#shellWorkspaceResolver = resolve
   }
 
-  async #shellScope(scope: ScopeQuery, verified?: WorkspaceAdmission): Promise<{ readonly scope: ScopeQuery; readonly enterCheckout: boolean }> {
-    const { workspaceRoot: _hint, enterCheckout: _mode, ...identity } = scope
-    const admitted = verified ?? await this.#shellWorkspaceResolver(scope)
-    const workspaceRoot = typeof admitted === 'string' ? admitted : admitted?.root
-    const enterCheckout = typeof admitted === 'object' && admitted.enterCheckout
-    return {
-      scope: Object.freeze(canonicalScopeQuery({ ...identity, ...(workspaceRoot === undefined ? {} : { workspaceRoot }) })),
-      enterCheckout,
-    }
+  /** A call's scope with its place in it, for `withPlace`. A plugin is handed `pluginScope` of it. */
+  async #shellScope(scope: ScopeQuery, verified?: WorkspaceAdmission): Promise<ScopeQuery> {
+    return Object.freeze(admittedScope(scope, verified ?? await this.#shellWorkspaceResolver(scope)))
   }
 
   #browserResolver: (scope: ScopeQuery) => string | undefined = () => 'default'
@@ -784,9 +779,8 @@ export class ExtensionKernel implements CapabilityRegistry {
   ): Promise<ToolResult> {
     const reviewedCheckout = toolWorkspaceFor(scope)
     const checkout = reviewedCheckout ?? await admitToolWorkspace(scope, this.#shellWorkspaceResolver)
-    const { enterCheckout, ...admitted } = checkout.scope
-    scope = Object.freeze(admitted)
-    const workspaceRoot = scope.workspaceRoot
+    const placed = checkout.scope
+    scope = pluginScope(placed)
     const entry = this.#store.get(id)
     if (!entry?.executor) {
       return { ok: false, error: `No tool is registered with id ${String(id)}` }
@@ -804,7 +798,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     // host's port here. No yes, no call (`consent.ts`).
     let consent: { readonly token: string; readonly grant: ConsentGrant } | undefined
     if (entry.contribution.kind === 'tool' && toolIsGated(entry.contribution)) {
-      const decided = await this.#decideToolConsent(owner, entry.contribution, id, args, scope, checkout.recheck)
+      const decided = await this.#decideToolConsent(owner, entry.contribution, id, args, placed, checkout.recheck)
       if ('error' in decided) return { ok: false, error: decided.error }
       consent = decided
     }
@@ -828,9 +822,10 @@ export class ExtensionKernel implements CapabilityRegistry {
       // open one) and `ctx.shell`. With several Teams open, a relative read resolved against the open folder read
       // another Team's files.
       const consentOwner = () => this.#store.get(id) === entry ? this.#consentOwner(owner) : undefined
-      const execute = () => this.#runtime.withContextWorkspace(workspaceRoot, () =>
-        inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(scope, () =>
-          withConsentCall(owner, scope, consentOwner, () => withConsentToken(consent?.token, () => entry.executor!(args, scope))))))), enterCheckout === true)
+      // A call that has no folder runs too: whatever of these it asks for answers with why there is none.
+      const execute = () => this.#runtime.withPlace(placed, () =>
+        asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(placed, () =>
+          withConsentCall(owner, scope, consentOwner, () => withConsentToken(consent?.token, () => entry.executor!(args, scope)))))))
       // Mask the final serialization, including nested steps, protocol JSON and
       // thrown errors, before either the logger or an adapter receives text.
       if (identity && owner.startsWith('browser#')) redact = browserAccess()?.redactor?.(identity)
@@ -841,8 +836,8 @@ export class ExtensionKernel implements CapabilityRegistry {
       return { ok: true, content: result.content.map(part => part.type === 'text' ? { ...part, text: redact!(part.text) } : part) }
     } catch (error) {
       if (redact) return { ok: false, error: redact(failureText(error)) }
-      if (error instanceof PermissionDenied) {
-        return { ok: false, error: error.message }
+      if (error instanceof PermissionDenied || saysNoPlace(placed, error)) {
+        return { ok: false, error: failureText(error) }
       }
       this.#logger.warn?.('plugin tool threw', { id: String(id), error: failureText(error) })
       return { ok: false, error: failureText(error) }
@@ -851,7 +846,8 @@ export class ExtensionKernel implements CapabilityRegistry {
 
   /**
    * Runs matching hooks in priority order. A deny ends the check; otherwise
-   * the asking registrations are returned together.
+   * the asking registrations are returned together. A hook works where the
+   * call it is about does: in the checkout the host admits for its scope.
    */
   async runHooks(invocation: HookInvocation): Promise<HookCheck> {
     const matching = this.#store
@@ -883,10 +879,13 @@ export class ExtensionKernel implements CapabilityRegistry {
   async #invokeHook(hook: HookContribution, invocation: HookInvocation, onFailure?: (detail: string) => void): Promise<HookVerdict> {
     const handler = this.#store.get(hook.id)?.hook
     if (!handler) return { decision: 'allow' }
+    // The call's own look at its checkout serves its hooks too; without one the host is asked here, and its refusal is the check's.
+    const placed = toolWorkspaceFor(invocation.scope)?.scope ?? await this.#shellScope(invocation.scope ?? {})
     const timeout = new CallbackTimeout(`timed out after ${hook.timeoutMs}ms`)
     try {
       const started = performance.now()
-      const result = handler({ ...invocation, arguments: copyToolArguments(invocation.arguments) })
+      const result = this.#runtime.withPlace(placed, () =>
+        handler({ ...invocation, scope: pluginScope(placed), arguments: copyToolArguments(invocation.arguments) }))
       const remaining = hook.timeoutMs - (performance.now() - started)
       // After synchronous preparation spends the budget, an already settled
       // result gets the first microtask. A pending result gets no extra time.
@@ -910,16 +909,15 @@ export class ExtensionKernel implements CapabilityRegistry {
       // Callers ignore postToolUse verdicts, and preTurn and postTurn have no
       // production callers today. Only preToolUse decides whether a tool runs.
       if (!timedOut && hook.event === 'preToolUse') {
-        return { decision: 'deny', reason: hookFailureReason(plugin, hook.event) }
+        // A guard that could not look for want of a folder says so: the person can do something about that.
+        return { decision: 'deny', reason: `${hookFailureReason(plugin, hook.event)}${saysNoPlace(placed, error) ? ` ${placed.noPlace}` : ''}` }
       }
       return { decision: 'allow' }
     }
   }
 
   async resolveContext(query: ScopeQuery): Promise<readonly { label: string; text: string }[]> {
-    const admission = await this.#shellScope(query)
-    const { scope } = admission
-    const workspaceRoot = scope.workspaceRoot
+    const placed = await this.#shellScope(query), scope = pluginScope(placed)
     const out: { label: string; text: string }[] = []
     for (const contribution of this.#store.list('context', scope)) {
       // A chip is attached on purpose; it does not ride every turn.
@@ -928,13 +926,14 @@ export class ExtensionKernel implements CapabilityRegistry {
       if (!resolver) continue
       try {
         // Scope every workspace capability to the host-admitted checkout, never the caller's hint.
-        const text = await inForgeInvocation(String(contribution.owner), scope, () => withTimeout(this.#runtime.withContextWorkspace(workspaceRoot, () =>
-          Promise.resolve(inShellWorkspace(workspaceRoot, () => resolver(Object.freeze({ ...scope })))), admission.enterCheckout), 5_000))
+        const text = await inForgeInvocation(String(contribution.owner), scope, () => withTimeout(this.#runtime.withPlace(placed, async () =>
+          await resolver(Object.freeze({ ...scope }))), 5_000))
         if (typeof text === 'string' && text.trim().length > 0) {
           out.push({ label: contribution.label, text })
         }
       } catch (error) {
-        this.#logger.warn?.('context provider failed', {
+        // A chat without a folder has nothing to say of one with each message.
+        if (!saysNoPlace(placed, error)) this.#logger.warn?.('context provider failed', {
           label: contribution.label,
           error: String(error),
         })
@@ -949,9 +948,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     ref: string | undefined,
     scope: ScopeQuery,
   ): Promise<{ label: string; text: string; image?: ContextImage } | null> {
-    const admission = await this.#shellScope(scope)
-    scope = admission.scope
-    const workspaceRoot = scope.workspaceRoot
+    const placed = await this.#shellScope(scope)
+    scope = pluginScope(placed)
     const entry = this.#store.get(id)
     if (!entry || entry.contribution.kind !== 'context' || !entry.resolver) return null
     /* `list` has always applied the contribution's scope; resolving one by id
@@ -959,8 +957,8 @@ export class ExtensionKernel implements CapabilityRegistry {
        Nothing offers it out of scope now, and this is the half that does not
        depend on the caller having asked the right question. */
     if (!scopeApplies(entry.contribution.scope, scope)) return null
-    const value = await inForgeInvocation(String(entry.contribution.owner), scope, () => withTimeout(this.#runtime.withContextWorkspace(workspaceRoot, () =>
-      Promise.resolve(inShellWorkspace(workspaceRoot, () => entry.resolver!(scope, ref))), admission.enterCheckout), 30_000))
+    const value = await inForgeInvocation(String(entry.contribution.owner), scope, () => withTimeout(this.#runtime.withPlace(placed, async () =>
+      await entry.resolver!(scope, ref)), 30_000))
     if (typeof value === 'string') return { label: entry.contribution.label, text: value }
     return {
       label: entry.contribution.label,
@@ -970,16 +968,14 @@ export class ExtensionKernel implements CapabilityRegistry {
   }
 
   async suggest(id: ContributionId, query: string, scope: ScopeQuery, verified?: WorkspaceAdmission): Promise<readonly ContextSuggestion[] | null> {
-    const admission = await this.#shellScope(scope, verified)
-    scope = admission.scope
+    const placed = await this.#shellScope(scope, verified)
+    scope = pluginScope(placed)
     const entry = this.#store.get(id)
     if (entry?.contribution.kind !== 'context' || !entry.contribution.chip?.suggests || !entry.suggest ||
         !scopeApplies(entry.contribution.scope, scope)) return null
     const { suggest } = entry
-    const root = scope.workspaceRoot
     const rows = await inForgeInvocation(String(entry.contribution.owner), scope, () => withTimeout(
-      this.#runtime.withContextWorkspace(root, () =>
-        Promise.resolve(inShellWorkspace(root, () => suggest(scope, query))), admission.enterCheckout),
+      this.#runtime.withPlace(placed, async () => await suggest(scope, query)),
       10_000,
     ))
     return this.#store.get(id) === entry ? rows : null
@@ -992,17 +988,25 @@ export class ExtensionKernel implements CapabilityRegistry {
     scope: ScopeQuery,
     owner?: string,
     expected?: { readonly id: string },
-    /** The folder the command runs in, for as long as it runs: the one that is open now. */
-    folder: string | null = this.#runtime.openFolder,
+    /** The folder the command runs in, for as long as it runs. Left out: the conversation's own, or, in none, the one that is open now. */
+    given?: string | null,
   ): Promise<boolean> {
+    const open = this.#runtime.openFolder
     const found = this.#store.list('command', scope).find((entry) => entry.name === name && (owner === undefined || String(entry.owner) === owner))
     if (!found || (expected && found.id !== expected.id) || toolCallSignal()?.aborted) return false
     const handler = this.#store.get(found.id)?.command
     if (!handler) return false
+    // The conversation's own place, or none and why: from the parent, in a plugin's own process and where it chose the folder.
+    const placed = scope.noPlace !== undefined ? scope : given === undefined && scope.sessionId !== undefined ? await this.#shellScope(scope) : undefined
+    const none = placed?.noPlace !== undefined, folder = none ? null : given !== undefined ? given : placed?.workspaceRoot ?? open
+    scope = pluginScope(scope)
+    // The look at the conversation's folder takes a moment, in which the plugin can go.
+    if (this.#store.get(found.id)?.command !== handler || toolCallSignal()?.aborted) return false
     try {
       // A command is a person: they typed it, or pressed a control that names
       // it. An agent's slash commands go to the agent, never here.
-      await this.#runtime.withFolder(folder, () => asActor('human', () => inForgeInvocation(String(found.owner), scope, () => handler(argument, scope), folder)))
+      const run = () => asActor('human', () => inForgeInvocation(String(found.owner), scope, () => handler(argument, scope), folder))
+      await (none ? this.#runtime.withPlace(placed, run) : this.#runtime.withFolder(folder, run))
     } catch (error) {
       // A command that exists and fails is not "unhandled" — it failed, and
       // the person who typed it deserves the reason, named.
@@ -1288,6 +1292,9 @@ export const hookFailureReason = (plugin: string, event: HookEvent): string =>
   `The ${plugin} plugin’s ${event} hook could not run, so this tool call was stopped.`
 
 class CallbackTimeout extends Error {}
+
+/** Whether what went wrong is that the call has no folder: also where a plugin's own process heard so from its parent, as words. */
+const saysNoPlace = ({ noPlace }: ScopeQuery, error: unknown): boolean => noPlace !== undefined && failureText(error).includes(noPlace)
 
 /**
  * Bound a callback the host does not own.

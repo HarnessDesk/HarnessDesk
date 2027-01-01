@@ -53,7 +53,7 @@ export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './per
 export { appStoreConnectJwt, describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL, setPluginSecretVault, setTokenEndpointPolicy, type HttpAuth, type PluginSecretDescription, type PluginSecretVault, type SecretsApi, type SecretsOwner } from './secrets.js'
 export { ContributionStore, type DeskHookInvocation } from './store.js'
 export { DESK_TOOL_INSPECTION } from '@harnessdesk/protocol'
-export { admitToolWorkspace, canonicalRoot, canonicalScopeQuery, TOOL_CHECKOUT_CHANGED, toolWorkspaceFor, withToolWorkspace } from './workspace-scope.js'
+export { admissionOf, admittedScope, admitToolWorkspace, canonicalRoot, canonicalScopeQuery, TOOL_CHECKOUT_CHANGED, toolWorkspaceFor, withToolWorkspace } from './workspace-scope.js'
 export {
   MANIFEST_FILENAME,
   ManifestError,
@@ -147,7 +147,7 @@ export {
 } from './project-plugins.js'
 export { setProjectConfigEngine, type ConfigApi, type ProjectConfigEngine } from './config.js'
 export type { HarnessContext, HarnessPluginModule } from './context.js'
-export { ALL_PERMISSIONS, type WorkspaceState } from './runtime.js'
+export { ALL_PERMISSIONS, NoPlace, type WorkspaceState } from './runtime.js'
 export type {
   CommandSpec,
   ContextSpec,

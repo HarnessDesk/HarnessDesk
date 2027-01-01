@@ -93,7 +93,7 @@ it('keeps independence confirmation while refreshing a redeemed token after a fa
     flowCatalog: vi.fn().mockResolvedValue([]), agentsIn: vi.fn().mockResolvedValue([]),
     previewFlow: vi.fn(async (_root: string, _source: string, _vars: unknown, options?: { independent?: readonly string[] }) => options?.independent?.includes('reviewer')
       ? { ...dry, token: `token-${++tokens}` }
-      : { ...dry, problems: [{ level: 'error', at: 'roles.reviewer', text: 'Treat reviewer as independent?', confirm: { kind: 'independent', role: 'reviewer' } }] }),
+      : { ...dry, problems: [{ level: 'error', at: 'roles.reviewer', text: 'Treat reviewer as independent?', confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer' } }] }),
     startFlowGoal: vi.fn().mockRejectedValueOnce(new Error('Try this start again.')).mockResolvedValue({ ...execution, id: 'new-run' }),
   } as unknown as AppStore
   const onStarted = vi.fn()
@@ -104,7 +104,7 @@ it('keeps independence confirmation while refreshing a redeemed token after a fa
     // The question is asked once, beside its answers; the line beside Start names it (UX round 12-15: it said it twice).
     expect(document.getElementById('run-start-reason')?.textContent).toBe('Answer “One question before it starts” first.')
     expect(document.body.textContent!.split('Treat reviewer as independent?').length - 1).toBe(1)
-    const answer = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Yes, a different kind')!
+    const answer = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Yes')!
     await act(async () => answer.click())
     const start = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Start')!
     await act(async () => start.click())
@@ -168,7 +168,8 @@ const savedPlugin = { root: '/repo', plugin: 'demo', id: 'print', contributionId
 
 it.each([false, true])('keeps plugin provenance and edits through a reload and a refused Start (new registration: %s)', async newRegistration => {
   const execution = { ...runFixture('stopped').execution, pluginSource: savedPlugin }
-  let snapshot = emptySnapshot()
+  // The desk's runtimes, so a seat can be moved from one to the other.
+  let snapshot = { ...emptySnapshot(), runtimes: ['first', 'second'].map(id => ({ id, presentation: { name: id }, capabilities: {}, ceilings: { read: {}, edit: {}, publish: {}, merge: {} } })) } as unknown as ReturnType<typeof emptySnapshot>
   const listeners = new Set<() => void>()
   let revision = 8
   const current = () => ({ ...savedPlugin, revision, contributionId: newRegistration ? `c${revision}` : savedPlugin.contributionId })
@@ -180,7 +181,7 @@ it.each([false, true])('keeps plugin provenance and edits through a reload and a
   const startFlowGoal = vi.fn().mockImplementationOnce(async () => { revision++; throw new Error('Try again') }).mockResolvedValue({ id: 'next' })
   const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => snapshot, flowGeneration: () => snapshot.flowCatalogEpoch,
     flowExecutionSource: async () => ({ source: 'saved', vars: { branch: 'main' } }), flowCatalog: async () => [], agentsIn: async () => [],
-    readAuthoring, previewFlow, startFlowGoal } as unknown as AppStore
+    readAuthoring, previewFlow, startFlowGoal, modelsFor: async () => [], startModelFor: async () => null, readDeclarations: async () => {} } as unknown as AppStore
   const root = createRoot(document.createElement('div'))
   const onStarted = vi.fn()
   try {
@@ -193,11 +194,9 @@ it.each([false, true])('keeps plugin provenance and edits through a reload and a
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
     const selected = { runtime: 'second' }
-    await act(async () => {
-      const seat = document.querySelector<HTMLSelectElement>('select[data-flow-role="writer"]')!
-      seat.value = JSON.stringify(selected)
-      seat.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    await act(async () => document.querySelector<HTMLButtonElement>('button[data-flow-role="writer"]')!.click())
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label^="Runtime for "] [role="menuitemradio"]')]
+      .find(one => one.textContent === 'second')!.click())
     const start = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(one => one.textContent === 'Start')!
     const edits = { vars: { branch: 'release' }, seats: { writer: [selected] } }
     const checked = () => expect(previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', edits.vars,

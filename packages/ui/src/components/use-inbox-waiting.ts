@@ -98,7 +98,7 @@ export const useLeadInbox = (): LeadInbox | null => {
   const failed = useMemo(() => [...snapshot.sessions ?? []].flatMap(([key, session]) => session.turns?.at(-1)?.status === 'failed' ? [key] : []).join('\n'), [snapshot.sessions])
   // An approval can leave while its conversation keeps running. The resolution
   // event changes the approval list even if the optimistic answer removed the card.
-  const changed = [lead?.revision, lead?.stage, lead?.personActions?.length, lead?.away?.asks, snapshot.goals, snapshot.teams, snapshot.sessions?.size, snapshot.queues, failed, snapshot.approvals, snapshot.inbox, snapshot.pendingConsent] as const
+  const changed = [lead?.revision, lead?.stage, lead?.personActions?.length, lead?.away?.asks, snapshot.goals, snapshot.teams, snapshot.sessions?.size, snapshot.queues, snapshot.merges, failed, snapshot.approvals, snapshot.inbox, snapshot.pendingConsent] as const
   useEffect(() => {
     clearTimeout(one.soon)
     one.soon = setTimeout(() => read(store, one), SETTLE_MS)
@@ -115,7 +115,7 @@ export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (i
       if (store.getSnapshot().activeSessionKey === sessionKey(runtime, session)) store.openDetailsTab('tasks')
     })
   }), [tasks, sessions, history, historyIdentity, store])
-  const running = useMemo(() => (archivedRunning ?? []).map(row => ({ id: `${row.runtime}:${row.sessionId}`, title: sessionLabel(row.title, null),
+  const running = useMemo(() => (archivedRunning ?? []).map(row => ({ id: `${row.runtime}:${row.sessionId}`, title: sessionLabel({ title: row.title }),
     state: runsSaid(row.runs), ...(row.detail ? { detail: row.detail } : {}), stopping: row.stopping === true,
     onOpen: () => void store.openSession(row.sessionId, { runtime: row.runtime }), onStop: () => void store.stopArchived(row) })), [archivedRunning, store])
   return useMemo(() => {

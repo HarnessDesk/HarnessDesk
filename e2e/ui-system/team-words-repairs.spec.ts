@@ -8,6 +8,7 @@ for (const theme of ['light', 'dark']) for (const scene of ['overview', 'wrap'] 
     const before = process.env.TEAM_WORDS_REPAIRS_BEFORE === '1'
     if (scene === 'wrap') {
       await expect(page.getByRole('dialog')).toBeVisible()
+      if (!before) await page.getByRole('button', { name: 'Change what is recorded' }).click()
       await expect(page.getByRole('textbox', { name: 'What finished' })).toHaveValue(before
         ? /#1.*Kept\n#2.*Not kept/ : /#1.*Not kept\n#2.*Merged/)
       await expect(page.getByRole('combobox', { name: 'Disposition for #2 · Improve the session store' })).toHaveValue(before ? 'dropped' : 'finished')

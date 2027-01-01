@@ -43,8 +43,9 @@ const useReturnFocusFromPages = (page: boolean): void => {
   }, [page])
 }
 
-/** Where a page takes the keyboard when it opens: a field it marks, else its title. */
+/** Where a page takes the keyboard when it opens: a field it marks, else its title, which stands in the window's bar. */
 const PAGE_FOCUS = '[data-page-focus], h1'
+const BAR_NAME = '[data-slot="top-bar"] :is(h1, [role="heading"][aria-level="1"])'
 
 /**
  * A page that opens takes the keyboard (#2396). Focus left on the body, or on
@@ -55,11 +56,15 @@ const PAGE_FOCUS = '[data-page-focus], h1'
  */
 const focusArrivingPage = (body: HTMLElement): (() => void) => {
   const arrival = document.activeElement
+  // The bar draws the page's name a step after the page itself, so its region is asked each time and watched too.
+  const shell = body.closest('[data-slot="fixed-shell"]')
+  const top = shell?.querySelector('[data-frame-region="top"]') ?? body.ownerDocument.querySelector('[data-slot="top-bar"]')
   const settle = (): boolean => {
     const now = document.activeElement
-    if (body.contains(now)) return true
+    if (body.contains(now) || now !== arrival && top?.contains(now)) return true
     if (now !== arrival && now !== document.body && now !== null) return true
-    const target = [...body.querySelectorAll<HTMLElement>(PAGE_FOCUS)].find(node => !node.closest('[hidden], [inert]'))
+    const target = [...body.querySelectorAll<HTMLElement>(PAGE_FOCUS), ...top?.querySelectorAll<HTMLElement>(BAR_NAME) ?? []]
+      .find(node => !node.closest('[hidden], [inert]'))
     if (!target) return false
     if (!target.hasAttribute('tabindex') && !target.matches('input, textarea, select, button, a[href]')) target.tabIndex = -1
     target.focus({ preventScroll: true })
@@ -68,14 +73,15 @@ const focusArrivingPage = (body: HTMLElement): (() => void) => {
   if (settle() || typeof MutationObserver === 'undefined') return () => {}
   const observer = new MutationObserver(() => { if (settle()) observer.disconnect() })
   observer.observe(body, { childList: true, subtree: true })
+  if (top) observer.observe(top, { childList: true, subtree: true })
   return () => observer.disconnect()
 }
 
-/** Each visited page owns one scroll element for the current project. */
-export const DestinationBody = ({ active, id, stableGutter = false, scrollKey, scrollReturn = false, children }: {
+/** Each visited page owns one scroll element for the current project. It keeps
+ * its scrollbar's strip whether or not it scrolls, so a page and its name in
+ * the bar stand still; `Page` takes the strip out of its own end gutter. */
+export const DestinationBody = ({ active, id, scrollKey, scrollReturn = false, children }: {
   readonly active: boolean; readonly id: string; readonly children: ReactNode
-  /** Keep a reading column in place when its pages alternate between short and scrolling content. */
-  readonly stableGutter?: boolean
   /** A sibling page sharing this scroll owner starts at the top. Omit for a targeted arrival. */
   readonly scrollKey?: string | undefined
   /** Coming back to a page, such as a list one of its items was opened from, finds it where it was left. */
@@ -87,6 +93,6 @@ export const DestinationBody = ({ active, id, stableGutter = false, scrollKey, s
     if (scrollKey !== undefined && body.current) body.current.scrollTop = scrollReturn ? left.current.get(scrollKey) ?? 0 : 0
   }, [scrollKey, scrollReturn])
   useEffect(() => { const element = body.current; return active && element ? focusArrivingPage(element) : undefined }, [active])
-  return <div ref={body} role="region" aria-label={id === 'changes-review' ? 'Changes review' : id.charAt(0).toUpperCase() + id.slice(1)} data-page-destination={id} hidden={!active} inert={!active} data-slot="destination-scroll" {...(stableGutter ? { 'data-stable-gutter': '' } : {})} className={styles.body}
+  return <div ref={body} role="region" aria-label={id === 'changes-review' ? 'Changes review' : id.charAt(0).toUpperCase() + id.slice(1)} data-page-destination={id} hidden={!active} inert={!active} data-slot="destination-scroll" className={styles.body}
     onScroll={event => { if (scrollReturn && scrollKey !== undefined && event.target === event.currentTarget) left.current.set(scrollKey, event.currentTarget.scrollTop) }}>{children}</div>
 }

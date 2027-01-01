@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 
-import type { PhoneDiffLine } from '@harnessdesk/protocol'
+import { byNumber, UNSEEN, type PhoneDiffLine } from '@harnessdesk/protocol'
 
 import {
   AFTER_NAME, assignmentKeys, COMMAND_HEX_RUN, COMMAND_NAME_WORD, COOKIE_HEADER, KEY, LONG_RUN, OAT02_KEY, phoneSecretName, secretValueLength, SHORT_KEY, withoutUrlCredentials,
@@ -501,15 +501,6 @@ const inBlock = (lines: readonly string[]): boolean[] => {
 }
 
 export interface CodeLine { readonly text: string; readonly hidden: boolean; readonly cut: boolean }
-
-/** A character nobody sees, or that turns the order of the ones around it. One that joins two pictures into one is seen. */
-const UNSEEN = /[\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]|\u200D(?!\p{Extended_Pictographic})|(?<!\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]{0,2})\u200D/gu
-const byNumber = (char: string): string => `‹U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}›`
-
-/** The same in one line about a request, where a line break or a control character would make it read as two. */
-const UNSEEN_IN_A_LINE = new RegExp(String.raw`${UNSEEN.source}|[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200D)\p{Cf}`, 'gu')
-export const unseenByNumber = (line: string): string => line.replace(UNSEEN_IN_A_LINE, byNumber)
-export const withoutUnseen = (line: string): string => line.replace(UNSEEN_IN_A_LINE, '')
 
 /** How the lines of one file in one folder are shown. `here` says whether a path's first folder is one of this computer. */
 export const codeLines = (path: string, folder: string, here: ThisComputer = THIS_COMPUTER): ((lines: readonly string[], kinds?: readonly PhoneDiffLine['kind'][]) => CodeLine[]) => {

@@ -89,7 +89,10 @@ const unifiedDiff = (oldText: string, newText: string, oldLine: number, newLine:
   const newEnd = Math.min(next.length, next.length - suffix + 3)
   // A block can be a joined hunk snippet: its last line says nothing about
   // the file's final newline. EOF markers would make Undo reject that hunk.
-  const marked = (mark: string, text: string) => `${mark}${text.endsWith('\n') ? text : `${text}\n`}`
+  // Only where a line changes in nothing but that newline is it the end of the file, and is said as git says it.
+  const last = old.at(-1), written = next.at(-1)
+  const ends = last !== undefined && written !== undefined && last !== written && last.replace(/\n$/, '') === written.replace(/\n$/, '')
+  const marked = (mark: string, text: string) => `${mark}${text.endsWith('\n') ? text : `${text}\n${ends && mark !== ' ' ? '\\ No newline at end of file\n' : ''}`}`
   const body = [
     ...old.slice(from, prefix).map(text => marked(' ', text)),
     ...old.slice(prefix, old.length - suffix).map(text => marked('-', text)),

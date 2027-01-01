@@ -13,7 +13,7 @@ import { promisify } from 'node:util'
 
 import { add, inventory, inventoryOf, list, move, prune, remove, setLock } from '../src/git-worktree.js'
 import { list as sessionList, repositoryOf, Worktrees, worktreeHome } from '../src/worktree.js'
-import { captureShellProject, shellProjectUnchanged } from '../src/shell-project.js'
+import { captureShellProject, shellProjectNow } from '../src/shell-project.js'
 
 /**
  * The client's worktree verbs against real repositories.

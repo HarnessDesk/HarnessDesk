@@ -6,8 +6,16 @@ import type { AppSnapshot } from '../state/snapshot'
 export const isChatFolder = (cwd: string, roots: readonly string[]): boolean =>
   cwd === '' || roots.some(root => isPathInside(cwd, root))
 
+/** The saved folders that are projects to list: not a chat's own folder, and not a worktree this desk made. */
 export const projectWorkspaces = (workspaces: readonly WorkspaceEntry[], roots: readonly string[]): WorkspaceEntry[] =>
-  workspaces.filter(workspace => !isChatFolder(workspace.path, roots))
+  workspaces.filter(workspace => !workspace.deskWorktree && !isChatFolder(workspace.path, roots))
+
+/**
+ * The saved folders that can name a project's root: every project, and a worktree of this desk's only where it
+ * says which checkout it was cut from, so that it stands for that project and never for itself.
+ */
+export const projectRootSources = (workspaces: readonly WorkspaceEntry[], roots: readonly string[]): WorkspaceEntry[] =>
+  workspaces.filter(workspace => (!workspace.deskWorktree || workspace.repo?.worktree === true) && !isChatFolder(workspace.path, roots))
 
 const sameFolder = (a: string, b: string): boolean => isPathInside(a, b) && isPathInside(b, a)
 

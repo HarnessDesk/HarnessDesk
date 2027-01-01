@@ -179,7 +179,7 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   }
 
   /** Adds the offer and answers the runtime it became, or null when nothing was added. */
-  const add = async (key: string, { selectForDraft = false } = {}): Promise<RuntimeId | null> => {
+  const add = async (key: string, { selectForDraft = false }: { selectForDraft?: boolean | 'welcome' } = {}): Promise<RuntimeId | null> => {
     if (pending.current) return null
     const subject = selectForDraft ? store.workSubject() : null
     const draft = subject ? draftIdOf(store.getSnapshot()) : null
@@ -197,10 +197,18 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
         const snapshot = store.getSnapshot()
         const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
         const hadNone = !snapshot.runtimes.some(runtime => runtime.id !== added)
-        if (selectForDraft) {
+        const cannotRun = hadNone || (current !== undefined && isBlocking(readinessOfRuntime(current, snapshot)))
+        if (selectForDraft === 'welcome') {
+          // An agent the person picked on this page stays. Otherwise the one just added is chosen: for new drafts too
+          // when the default cannot run, and for this draft alone when it can.
+          const here = stillHere()
+          const picked = here && draft !== null && snapshot.draftRuntimeChoices.get(draft) === 'person'
+          if (!picked && cannotRun) void store.selectRuntime(added, { remember: false, background: false, ...(here ? { welcomeAdd: true } : {}) })
+          else if (!picked && here) void store.selectRuntime(added, { thisChat: true, remember: false, background: false, welcomeAdd: true })
+        } else if (selectForDraft) {
           if (stillHere()) void store.selectRuntime(added, { thisChat: true })
           if (offer) store.notice('info', `${offer.name} was added to HarnessDesk.`)
-        } else if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) {
+        } else if (cannotRun) {
           void store.selectRuntime(added, { remember: false, background: false })
         }
         check(added)

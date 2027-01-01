@@ -319,3 +319,19 @@ test('an unreachable upstream answers with a clean 502, never a hang', async () 
     await supervisor.dispose()
   }
 })
+
+test('a name whose every address refuses is said in words, not as an empty failure', async () => {
+  const taken = await upstreamServer()
+  const port = taken.port
+  await new Promise((resolve) => taken.server.close(resolve))
+  const supervisor = new GatewaySupervisor()
+  try {
+    // `localhost` is tried over IPv6 and IPv4, and Node's error for both together has no message of its own.
+    const gateway = await supervisor.ensure('r-dead', { upstream: `http://localhost:${port}/v1`, resolveKey: async () => 'k' })
+    const answer = await fetch(`${gateway.endpoint}/responses`, { method: 'POST', body: '{}' })
+    assert.equal(answer.status, 502)
+    assert.match(((await answer.json()) as { error: { message: string } }).error.message, new RegExp(`^gateway: connect ECONNREFUSED [^,]*:${port}`))
+  } finally {
+    await supervisor.dispose()
+  }
+})

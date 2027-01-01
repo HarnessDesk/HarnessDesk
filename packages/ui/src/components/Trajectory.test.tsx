@@ -405,3 +405,20 @@ it('says what the conversation spent beside its time, or that the runtime did no
   const spent = [...container.querySelectorAll('[data-slot="inspector-group"]')].find(group => group.textContent?.startsWith('Spent'))
   expect(spent?.textContent).toBe('Spenttokens not reported · cost not reported')
 })
+
+it('shows the time without a connection as its own part, apart from the model and waiting', async () => {
+  const T0 = Date.UTC(2026, 11, 30, 12)
+  const answer = item('a', { type: 'assistantMessage', text: 'Done.', startedAt: T0 + 30_000, durationMs: 270_000 })
+  const offline = {
+    id: turnId('t1'), status: 'completed', diff: null, startedAt: T0, completedAt: T0 + 360_000, durationMs: 360_000,
+    connectionGaps: [{ wentAt: T0 + 60_000, backAt: T0 + 300_000 }], items: [answer],
+  } as unknown as Turn
+  await render([offline])
+  const bar = container.querySelector('[aria-label="Time by kind of step"]')!
+  expect(bar.textContent).toContain('No connection')
+  expect(bar.textContent).toContain('4m')
+  // Of 4m 30s the answer was open, 4m were the wait: 30s of response, and the rest of the 2m is the model and waiting.
+  // Its own row says the same 30s as the key.
+  expect(rows()[0]!.textContent).toContain('30.0s')
+  expect(headline()).toBe('6m · 30.0s in responses')
+})

@@ -14,7 +14,6 @@ import {
   type Turn,
 } from '@harnessdesk/protocol'
 
-import { Approvals } from '../components/Approvals'
 import { Conversation } from '../components/Conversation'
 import { PaneProvider, StoreProvider } from '../state/context'
 import { useTheme } from '../state/theme'
@@ -104,7 +103,6 @@ const Pane = ({ id, sessionKey: key }: { id: string; sessionKey: SessionKey }) =
   <PaneProvider scope={{ paneId: id as never, view: { kind: 'conversation', session: key }, sessionKey: key }}>
     <ConversationFrame>
       <Conversation onChooseProject={() => {}} onSignIn={() => {}} onOpenUsage={() => {}} onOpenRuntimes={() => {}} />
-      <Approvals />
     </ConversationFrame>
   </PaneProvider>
 )

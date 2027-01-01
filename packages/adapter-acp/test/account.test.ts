@@ -1405,6 +1405,8 @@ test('a prompt-time auth refusal moves an observed agent to sign-in required', a
     // transcript keeps and on the event the store refreshes the runtime on.
     const failed = events.find((event) => event.type === 'turn/completed')
     assert.equal(failed?.type === 'turn/completed' ? failed.turn.error?.code : null, 'auth')
+    // In the desk's words: the agent's own refusal can hold a status, an address or a command to run.
+    assert.equal(failed?.type === 'turn/completed' ? failed.turn.error?.message : null, `${runtime.info.presentation.name} is signed out.`)
     const error = events.find((event) => event.type === 'error')
     assert.equal(error?.type === 'error' ? error.error.code : null, 'auth')
 

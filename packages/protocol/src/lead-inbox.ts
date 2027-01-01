@@ -20,6 +20,7 @@ export interface LeadInboxItem {
   readonly detail?: string
   /** A project's folder name, never a path. */
   readonly project?: string
+  /** Epoch milliseconds. An undated Lead wait carries the time the host first saw that wait. */
   readonly at: number
   /** It waits on the person and is counted. A notice is kept to read and never counted. */
   readonly needsYou: boolean
@@ -35,7 +36,7 @@ export interface LeadInbox {
   readonly version: 1
   /** How many items need the person: the one count every surface shows. */
   readonly needsYou: number
-  /** Needs-you items first, newest first; then kept notices, newest first. */
+  /** The Lead's rows, then other needs-you items newest first, then kept notices newest first. */
   readonly items: readonly LeadInboxItem[]
 }
 

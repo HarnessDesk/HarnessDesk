@@ -40,14 +40,14 @@ const rig = (failAt: string | null) => {
 test('assignment closes only named standalone records, imports once, claims, then clears its journal', async () => {
   const proof = rig(null)
   await recoverOperation(assignment(), proof.port)
-  assert.deepEqual(proof.calls, ['close', 'import', 'claim', 'finish', 'wake'])
+  assert.deepEqual(proof.calls, ['close', 'lane', 'import', 'claim', 'finish', 'wake'])
   assert.deepEqual([...proof.closings], ['standalone'])
   assert.deepEqual([...proof.openings], ['fixed-opening'])
   assert.equal(proof.finished(), true)
 })
 
 test('assignment recovery after every awaited boundary retains the original opening id', async () => {
-  for (const boundary of ['close', 'import', 'claim', 'finish']) {
+  for (const boundary of ['close', 'lane', 'import', 'claim', 'finish']) {
     const proof = rig(boundary)
     await assert.rejects(recoverOperation(assignment(), proof.port), new RegExp(`cut at ${boundary}`))
     assert.equal(proof.finished(), false)
@@ -62,14 +62,14 @@ test('release closes the requested Seat, releases its claim and mail, then wakes
   const proof = rig(null)
   const release: GoalOperation = { kind: 'release', id: 'release-1', goal: 'g1', seat: 'only-this-seat', reason: 'released', until: null }
   await recoverOperation(release, proof.port)
-  assert.deepEqual(proof.calls, ['close', 'release', 'mail', 'finish', 'wake'])
+  assert.deepEqual(proof.calls, ['close', 'release', 'mail', 'lane', 'finish', 'wake'])
   assert.deepEqual([...proof.closings], ['only-this-seat'])
   assert.deepEqual([...proof.openings], [])
 })
 
 test('release recovery remains repeatable after each awaited boundary', async () => {
   const release: GoalOperation = { kind: 'release', id: 'release-1', goal: 'g1', seat: 'only-this-seat', reason: 'released', until: null }
-  for (const boundary of ['close', 'release', 'mail', 'finish']) {
+  for (const boundary of ['close', 'release', 'mail', 'lane', 'finish']) {
     const proof = rig(boundary)
     await assert.rejects(recoverOperation(release, proof.port), new RegExp(`cut at ${boundary}`))
     await recoverOperation(release, proof.port)

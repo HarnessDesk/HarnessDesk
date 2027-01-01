@@ -23,6 +23,7 @@ import {
 
 import { shownAccountLabel } from '../lib/accounts'
 import { followAccountTurnProof, rememberAccountTurnProof } from '../lib/account-turn-proof'
+import { alike, useKept } from '../lib/use-kept'
 import { draftsOf, type Drafts } from './drafts'
 import type { PaneId, PaneView } from './layout'
 import { focusedMount, mountedView } from './workbench'
@@ -65,9 +66,34 @@ export const useDrafts = (): { readonly drafts: Drafts; readonly adopted: number
   return { drafts, adopted: useSyncExternalStore(drafts.onAdopted, () => drafts.adopted) }
 }
 
-export const useSnapshot = (): AppSnapshot => {
+type SnapshotSource = Pick<AppStore, 'subscribe' | 'getSnapshot'>
+const StillContext = createContext<SnapshotSource | null>(null)
+const noStillSubscription = () => () => {}
+
+/**
+ * While `still`, what is drawn below keeps the snapshot of the moment it was
+ * set, and hears of no other. For what is in the document and out of sight: a
+ * long chat's turns each read the snapshot in a dozen places, and every word of
+ * an answer is a new one. Drawn again with the current snapshot once it is not.
+ */
+export const Still = ({ still, children }: { readonly still: boolean; readonly children: ReactNode }) => {
   const store = useStore()
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  const source = useMemo<SnapshotSource | null>(() => {
+    if (!still) return null
+    const snapshot = store.getSnapshot()
+    return { subscribe: noStillSubscription, getSnapshot: () => snapshot }
+  }, [still, store])
+  return <StillContext.Provider value={source}>{children}</StillContext.Provider>
+}
+
+const useSnapshotSource = (): SnapshotSource => {
+  const store = useStore()
+  return useContext(StillContext) ?? store
+}
+
+export const useSnapshot = (): AppSnapshot => {
+  const source = useSnapshotSource()
+  return useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
 }
 
 const noStoreSubscription = () => () => {}
@@ -107,7 +133,7 @@ export const useSnapshotSelector = <T,>(
   // A subscription may read a new snapshot before the parent passes its new props.
   input?: unknown,
 ): T => {
-  const store = useStore()
+  const source = useSnapshotSource()
   const selectRef = useRef(select)
   const equalRef = useRef(equal)
   const cached = useRef<{ snapshot: AppSnapshot; input: unknown; value: T } | null>(null)
@@ -115,7 +141,7 @@ export const useSnapshotSelector = <T,>(
   equalRef.current = equal
 
   const getSelection = useCallback(() => {
-    const snapshot = store.getSnapshot()
+    const snapshot = source.getSnapshot()
     const previous = cached.current
     if (previous && Object.is(previous.snapshot, snapshot) && Object.is(previous.input, input)) return previous.value
 
@@ -126,9 +152,9 @@ export const useSnapshotSelector = <T,>(
     }
     cached.current = { snapshot, input, value: next }
     return next
-  }, [store, input])
+  }, [source, input])
 
-  return useSyncExternalStore(store.subscribe, getSelection, getSelection)
+  return useSyncExternalStore(source.subscribe, getSelection, getSelection)
 }
 
 /**
@@ -227,7 +253,7 @@ const FALLBACK_RUNTIME: RuntimeInfo = {
 /**
  * Which pane a component is rendered in, and which conversation that pane
  * shows. Components inside a pane — the transcript, the composer, the
- * approval dialog — read their own pane's conversation; components outside
+ * approval card — read their own pane's conversation; components outside
  * one — the details column, the commands — read the focused pane's.
  */
 export interface PaneScope {
@@ -250,8 +276,11 @@ const PaneContext = createContext<PaneScope | null>(null)
  */
 export const KeyboardHereContext = createContext<boolean | null>(null)
 
+const sameScope = (one: PaneScope, other: PaneScope): boolean =>
+  one === other || (alike(one.view, other.view) && alike({ ...one, view: null }, { ...other, view: null }))
+
 export const PaneProvider = ({ scope, children }: { scope: PaneScope; children: ReactNode }) => (
-  <PaneContext.Provider value={scope}>{children}</PaneContext.Provider>
+  <PaneContext.Provider value={useKept(scope, sameScope)}>{children}</PaneContext.Provider>
 )
 
 export const usePane = (): PaneScope | null => useContext(PaneContext)
@@ -312,7 +341,7 @@ export const useIsFocusedPane = (): boolean => {
  * The focused mount, as for every shortcut — and also the main area's focused
  * pane while a docked panel that holds no conversation (Changes, a terminal, a
  * browser) has the focus. A side panel is a tool beside the conversation, not
- * another agent asking, so it must not leave the conversation's centred dialog
+ * another agent asking, so it must not leave the conversation's request
  * with no keyboard at all. A docked conversation or room keeps the keys to
  * itself, so two agents asking at once still never share one Escape.
  */

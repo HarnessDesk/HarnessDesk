@@ -30,6 +30,19 @@ const assertBoundary = async (root: string): Promise<void> => {
   }
 }
 
+/**
+ * The main checkout as Git lists it. Null where there is none to name: a bare repository, or one whose Git folder is kept
+ * elsewhere and does not say for which folder. A submodule's says so.
+ */
+const listedMain = async (folder: string, gitCommonDir: string): Promise<string | null> => {
+  const [first, ...rest] = (await git(folder, ['worktree', 'list', '--porcelain', '-z'])).split('\0\0')[0]!.split('\0')
+  if (!first?.startsWith('worktree ')) throw new Error('The project checkout has no main working tree.')
+  const listed = first.slice('worktree '.length)
+  if (rest.includes('bare')) return null
+  if (!samePath(await realpath(listed).catch(() => listed), gitCommonDir)) return listed
+  return await git(folder, ['config', '--get', 'core.worktree']).then(() => listed, () => null)
+}
+
 /** Captured by an explicit workspace open or Team start and persisted in the host's state directory. */
 export const captureShellProject = async (opened: string): Promise<ShellProjectIdentity> => {
   await assertBoundary(opened)
@@ -38,10 +51,10 @@ export const captureShellProject = async (opened: string): Promise<ShellProjectI
   await assertBoundary(checkout.checkoutRoot)
   if (!contains(checkout.checkoutRoot, opened)) throw new Error('The project checkout changed its root. Open the actual project folder before running shell commands.')
   let project = checkout.checkoutRoot
-  if (!samePath(checkout.gitDir, checkout.gitCommonDir)) {
-    const first = (await git(opened, ['worktree', 'list', '--porcelain', '-z'])).split('\0').find((field) => field.startsWith('worktree '))
-    if (!first) throw new Error('The project checkout has no main working tree.')
-    project = await realpath(first.slice('worktree '.length))
+  // A worktree of a repository that has no main checkout, or keeps none on record, is a project of its own.
+  const listed = samePath(checkout.gitDir, checkout.gitCommonDir) ? null : await listedMain(opened, checkout.gitCommonDir)
+  if (listed !== null) {
+    project = await realpath(listed)
     await assertBoundary(project)
     let main = await shellCheckoutIdentity(project)
     if (main && !samePath(main.checkoutRoot, project)) {
@@ -72,19 +85,29 @@ export const isShellProjectIdentity = (value: unknown): value is ShellProjectIde
     (identity.gitCommonDir === null || typeof identity.gitCommonDir === 'string' && isAbsolute(identity.gitCommonDir))
 }
 
-export const shellProjectUnchanged = async (opened: string, identity: ShellProjectIdentity): Promise<boolean> => {
+/**
+ * What a saved project is now: itself where nothing changed, null where it is another. One that was opened without Git and
+ * has been given its own since, as `git init` does, is that project still; Git that lies outside the folder, or answers
+ * for more than it, is `'git'`: only the person can say that it is.
+ */
+export const shellProjectNow = async (opened: string, identity: ShellProjectIdentity): Promise<ShellProjectIdentity | 'git' | null> => {
   try {
     await assertBoundary(opened)
     await assertBoundary(identity.project)
     await assertBoundary(identity.checkoutRoot)
-    if (!samePath(await realpath(opened), opened) || !samePath(await realpath(identity.project), identity.project)) return false
+    if (!samePath(await realpath(opened), opened) || !samePath(await realpath(identity.project), identity.project)) return null
     const live = await shellCheckoutIdentity(opened)
-    if (identity.gitCommonDir === null) return live === null && samePath(identity.project, opened) && samePath(identity.checkoutRoot, opened)
-    if (!live || !samePath(live.checkoutRoot, identity.checkoutRoot) || !samePath(live.gitCommonDir, identity.gitCommonDir)) return false
+    if (identity.gitCommonDir === null) {
+      if (!samePath(identity.project, opened) || !samePath(identity.checkoutRoot, opened)) return null
+      if (live === null) return identity
+      return samePath(live.checkoutRoot, opened) && samePath(live.gitDir, live.gitCommonDir) && contains(opened, live.gitCommonDir)
+        ? { ...identity, gitCommonDir: live.gitCommonDir } : 'git'
+    }
+    if (!live || !samePath(live.checkoutRoot, identity.checkoutRoot) || !samePath(live.gitCommonDir, identity.gitCommonDir)) return null
     const main = await shellCheckoutIdentity(identity.project)
     return main !== null && samePath(main.checkoutRoot, identity.project) && samePath(main.gitCommonDir, identity.gitCommonDir) &&
-      samePath(main.gitDir, identity.gitCommonDir)
+      (samePath(main.gitDir, identity.gitCommonDir) || samePath(identity.project, identity.checkoutRoot) && await listedMain(opened, identity.gitCommonDir) === null) ? identity : null
   } catch {
-    return false
+    return null
   }
 }

@@ -11,12 +11,12 @@ import { settled } from '../test/press-layout'
 import { Approvals } from './Approvals'
 
 /**
- * The approval dialog's keys, the numbers on its buttons and its title.
+ * The approval card's keys, the numbers on its buttons and its title.
  *
  * #2382: with a side panel (Changes) holding the workbench's focus, the
- * conversation's centred dialog had no keyboard at all. A side panel is a tool
+ * conversation's request had no keyboard at all. A side panel is a tool
  * beside the conversation, not another agent asking, so it must not take the
- * dialog's keys; a docked conversation still keeps them to itself.
+ * card's keys; a docked conversation still keeps them to itself.
  * #2388: the numbers follow the order the buttons are drawn in.
  * #2383: a plan to approve is titled as one, not as a grant of access.
  */
@@ -111,7 +111,7 @@ const mount = (asking: Approval, docked: PaneView | null) => {
   return store
 }
 
-const card = (): HTMLElement | null => container.querySelector<HTMLElement>('[role="dialog"][tabindex="-1"]')
+const card = (): HTMLElement | null => container.querySelector<HTMLElement>('[data-slot="approval-card"]')
 const press = (key: string, target: EventTarget = window) =>
   act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
 
@@ -131,11 +131,44 @@ it('leaves its keys alone while a docked conversation holds the focus, so two ag
   expect(store.respondToApproval).not.toHaveBeenCalled()
 })
 
-it('answers a key pressed inside the dialog itself, whatever pane has the focus (#2382)', async () => {
+it('answers a key pressed inside the card itself, whatever pane has the focus (#2382)', async () => {
   const store = mount(command, { kind: 'conversation', session: sessionKey(RUNTIME, 'session-2') })
   await settled()
   press('1', card()!)
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
+})
+
+/* Review of a request longer than its pane says so until all that must be seen was (`approval-room.ts`). */
+it('takes no yes by key while part of what is asked was not in view yet, and takes a no', async () => {
+  const store = mount(command, null)
+  await settled()
+  card()!.toggleAttribute('data-unseen', true)
+  press('2')
+  await settled(500)
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  card()!.toggleAttribute('data-unseen', false)
+  await settled(700)
+  press('2')
+  expect(store.respondToApproval).toHaveBeenCalledExactlyOnceWith(KEY, 'ask-1', { type: 'option', optionId: 'yes' })
+  store.respondToApproval.mockClear()
+  await settled()
+  card()!.toggleAttribute('data-unseen', true)
+  press('1')
+  expect(store.respondToApproval).toHaveBeenCalledExactlyOnceWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
+})
+
+/* A yes that goes on answers what comes after it as well: it is a deliberate press. */
+it.each(['turn', 'conversation', 'project'] as const)('gives a yes that lasts for the %s no key, no fill and its own words', async (lasts) => {
+  const store = mount({ ...plan, asks: undefined, gateway: true, summary: 'Allow computer use of Notes?',
+    options: [{ id: 'allow', label: 'Allow', intent: 'approve', lasts }, { id: 'no', label: 'Deny', intent: 'deny' }] } as unknown as Approval, null)
+  await settled()
+  press('2')
+  await settled(500)
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  const answers = [...card()!.querySelectorAll<HTMLButtonElement>('[data-part="decision-actions"] button')]
+  expect(answers.map(button => button.getAttribute('aria-label'))).toEqual(['Decline', 'Decline with a reason…', 'Allow'])
+  expect(answers.map(button => button.dataset['variant'])).toEqual(['secondary', 'secondary', 'secondary'])
+  expect([...card()!.querySelectorAll('[data-slot="keycap"]')].map(cap => cap.textContent)).toEqual(['1'])
 })
 
 /** What a card of each kind asks, with the agent's own words and in an order of its own. */
@@ -199,4 +232,18 @@ it('titles a plan to approve as one, not as a grant of access (#2383)', () => {
   mount(plan, null)
   expect(card()?.textContent).toContain('Approve this plan?')
   expect(card()?.textContent).not.toContain('Grant additional access?')
+})
+
+it('takes an explicit desk answer for a missing command and leaves 2 unused', async () => {
+  const store = mount({ ...command, command: '(unknown command)', unsaid: true } as Approval, null)
+  const surface = card()!
+  expect.soft(surface.textContent).toContain('The agent did not send the command.')
+  await settled()
+  press('2', surface)
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  const yes = surface.querySelector<HTMLButtonElement>('button[aria-label="Run it"]')
+  expect(yes?.dataset.variant).toBe('secondary')
+  expect(yes?.querySelector('[data-slot="keycap"]')).toBeNull()
+  act(() => yes?.click())
+  expect(store.respondToApproval).toHaveBeenCalledExactlyOnceWith(KEY, 'ask-1', { type: 'option', optionId: 'yes' })
 })

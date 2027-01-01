@@ -6,8 +6,9 @@ for (const theme of ['light', 'dark'] as const) {
   test(`Library skill detail route, definition card and 320px facts ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=library&frame-detail=skill&frame-name=code-review', theme, 1440)
     const detail = page.locator('[data-slot="skill-page"]')
-    await expect(detail.getByRole('heading', { name: 'code-review', exact: true })).toBeVisible()
-    await expect(detail.getByRole('button', { name: 'Use in composer', exact: true })).toBeVisible()
+    const bar = page.locator('[data-slot="top-bar"]:visible')
+    await expect(bar.getByRole('heading', { name: 'code-review', exact: true, level: 1 })).toBeVisible()
+    await expect(bar.getByRole('button', { name: 'Use in composer', exact: true })).toBeVisible()
     await expect(detail.getByRole('region', { name: 'Definition', exact: true })).toContainText('SKILL.md')
     const rail = detail.locator('[data-slot="skill-page-facts"]')
     expect(Math.round((await rail.boundingBox())!.width)).toBe(320)

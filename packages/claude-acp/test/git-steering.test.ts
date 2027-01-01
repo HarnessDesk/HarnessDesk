@@ -94,3 +94,12 @@ test('the hook denies the token flag of gh auth status and git credential fill, 
     assert.deepEqual(await ask(command), {}, command)
   assert.equal(heard.length, 2)
 })
+
+test('git and gh the model names by a path are denied', async () => {
+  for (const command of ['/usr/bin/git push origin x', '"/Applications/A B/bin/git" push origin x', "bash -lc '/usr/bin/git push origin x'",
+    'GIT_DIR=.git /usr/bin/git push', 'env -i /usr/bin/git push origin x', '/usr/bin/git -c alias.q=push q',
+    '/opt/homebrew/bin/gh pr merge 5', '/opt/homebrew/bin/gh auth token']) {
+    const answer = await gitSteeringHook({ tool_name: 'Bash', tool_input: { command } }, {}) as { hookSpecificOutput?: { permissionDecision: string } }
+    assert.equal(answer.hookSpecificOutput?.permissionDecision, 'deny', command)
+  }
+})

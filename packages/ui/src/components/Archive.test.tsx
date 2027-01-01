@@ -306,7 +306,7 @@ it('names what a kept folder holds of its own, and leaves it out of the batch', 
 
 it('a folder that could not be put back says so, and opens where it is', async () => {
   const row = { ...summary('moved', 'fake'), worktree: { path: '/synthetic/worktrees/moved', branch: 'harnessdesk/moved', state: 'kept' as const } }
-  const aside = '/synthetic/worktrees/.hd-checking-0123456789abcdef-moved', unread = `its folder could not be put back at /synthetic/worktrees/moved. All its files are in ${aside}`
+  const aside = '/synthetic/worktrees/.hd-checking-0123456789abcdef-moved', unread = `its folder could not be put back at /synthetic/worktrees/moved. Its files are in ${aside}`
   const { store } = await mount([runtime('fake', 'Demo Agent')], { fake: [row] }, {}, async () => ({ modified: false, holdsRepository: false, detached: false, own: [], ownCount: 0, unread, aside, stamp: null }))
   const reveal = store.revealWorktree = vi.fn(async () => {})
   const section = container.querySelector('section[aria-label="Kept worktrees"]')!
@@ -738,6 +738,16 @@ it('says beside the button what stays and why, and leads to it; nothing greyed i
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('It holds only packages and build output, about 1 KB. Its branch is kept.')
 })
 
+it('names the test reports before a discard, and says after it that they are in the Trash', async () => {
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('tested', 'built') }, {}, async (method, { sessionId }) =>
+    method === 'session/discardIgnoredWorktree' ? null : { ...await onlyPackages('', { sessionId }), ...(sessionId === 'tested' ? { reports: ['output/'] } : {}) })
+  await act(async () => button('Discard 2 · 2 KB…')!.click())
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('They hold only packages, build output and test reports (output/), about 2 KB. The test reports go to the Trash. ')
+  await act(async () => [...dialog.querySelectorAll('button')].find(one => one.textContent === 'Discard 2')!.click())
+  await vi.waitFor(() => expect(keptSection().textContent).toContain('2 worktrees discarded, 1 test report in the Trash'))
+})
+
 it('names the three most common reasons, and counts the others together', async () => {
   const kinds: Record<string, object> = { env1: { own: ['.env'], ownCount: 1 }, env2: { own: ['.env'], ownCount: 1 }, commit: { own: ['commit 0123456789'], ownCount: 1 },
     asks: { usedBy: [uses('asks', true, 'waits')] }, used: { usedBy: [uses('reader', false)] }, work: { modified: true } }
@@ -833,7 +843,7 @@ it('reads the local archive index, without asking for native history', async () 
   const codex = runtime('codex', 'OpenAI Codex', { archiveHistory: true, deleteHistory: 'trash' })
   const { request } = await mount([codex], { codex: [summary('a', 'codex')] })
 
-  expect(request).toHaveBeenCalledWith('session/index', { runtimes: ['codex'], archived: 'only', pageSize: 500 })
+  expect(request).toHaveBeenCalledWith('session/index', { runtimes: ['codex'], archived: 'only', includeTeamSeats: true, pageSize: 500 })
   expect(document.body.textContent).toContain('Conversation a')
 })
 
@@ -1112,4 +1122,47 @@ it.each([
   type('shop-home')
   expect(document.body.textContent).toContain('Conversation oldest')
   expect(document.body.textContent).toContain('Conversation newest')
+})
+
+it.each(['its button, pressed again', 'another window'] as const)('takes down a refused Clear once the row is cleared by %s', async way => {
+  const row = (state: 'kept' | 'removed') => ({ ...summary('away', 'fake'), worktree: { path: '/synthetic/worktrees/away', branch: 'harnessdesk/away', state } })
+  const rows = { fake: [row('kept')] }
+  const gone = { modified: false, holdsRepository: false, detached: false, own: [], ownCount: 0, gone: true, stamp: 'gone' }
+  let refuses = true
+  const { store, change } = await mount([runtime('fake', 'Demo Agent')], rows, {}, async method => {
+    if (method === 'session/discardIgnoredWorktree') {
+      if (refuses) throw new Error('The worktree changed. Review it again.')
+      rows.fake = [row('removed')]
+    }
+    return method === 'session/keptWorktreeReview' ? gone : null
+  })
+  const notice = store.resultNotice = vi.fn() as never
+  const withdrawn = store.withdrawNotice = vi.fn() as never
+  await act(async () => button('Clear')!.click())
+  const subject = 'worktree:/synthetic/worktrees/away'
+  expect(notice).toHaveBeenCalledWith('warning', 'The worktree changed. Review it again.', undefined, undefined, subject)
+  expect(withdrawn).not.toHaveBeenCalled()
+
+  refuses = false
+  if (way === 'another window') {
+    rows.fake = [row('removed')]
+    await act(async () => change({ historyIdentity: [] }))
+  } else await act(async () => button('Clear')!.click())
+
+  expect(container.querySelector('section[aria-label="Kept worktrees"] [data-slot="row"]')).toBeNull()
+  expect(withdrawn).toHaveBeenCalledWith(subject)
+})
+
+it('says which Team an archived member was in, and finds it by that name', async () => {
+  const member = (id: string, teamId: string) => ({ ...summary(id, 'fake'), title: 'Implementer', teamId }) as SessionSummary
+  const team = (id: string, sentence: string) => [id, { goal: { id, sentence, state: 'wrapped', origin: { kind: 'person' } }, members: [] }] as const
+  const goals = new Map([team('g1', 'Fix the sign-in retry'), team('g2', 'Add CSV export')]) as unknown as AppSnapshot['goals']
+  const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: [member('one', 'g1'), member('two', 'g2')] }, { goals })
+  const titles = () => [...container.querySelectorAll('[data-slot="row-title"]')].map(one => one.textContent).filter(one => one?.startsWith('Implementer'))
+  expect(request).toHaveBeenCalledWith('session/index', expect.objectContaining({ archived: 'only', includeTeamSeats: true }))
+  expect(titles()).toEqual(['Implementer · Fix the sign-in retry', 'Implementer · Add CSV export'])
+  const search = container.querySelector<HTMLInputElement>('input[type="search"], input[placeholder="Search the archive"]')!
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => { setter.call(search, 'csv'); search.dispatchEvent(new Event('input', { bubbles: true })) })
+  expect(titles()).toEqual(['Implementer · Add CSV export'])
 })

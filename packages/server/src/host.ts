@@ -5,7 +5,7 @@ import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
-import { assertScreenCommand, CommandConsent, commandTargetIn, pluginCallNow, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { admissionOf, assertScreenCommand, CommandConsent, commandTargetIn, pluginCallNow, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { askedByLine, asksQuestion, sameWorkspaceFolderIdentity } from '@harnessdesk/protocol'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
@@ -14,9 +14,10 @@ import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE, recordDeskInput } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, QUEUED_SEND_UNCONFIRMED_MESSAGE, SERVER_PERMISSION_ENDED } from '@harnessdesk/protocol'
+import { QUEUE_DELIVERING, QUEUE_REVIEWING, reviewRunning, QUEUED_SEND_UNCONFIRMED, QUEUED_SEND_UNCONFIRMED_MESSAGE, SERVER_PERMISSION_ENDED } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard, type LeadWorkProved } from '@harnessdesk/protocol'
-import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
+import { HeardSince } from './heard-since.js'
+import { bodyIdentity, DescriptorCache, recoveryDescriptor, renamedSince } from './recovery-descriptor.js'
 import { LeadChatControlStore, LeadChatHeldError } from './lead/chat-control.js'
 import { leadOwnedTeams } from './lead/owned-teams.js'
 import { decideLeadSecondLook, leadDoneStopId, leadSecondLookAuthorized, type LeadSecondLookInput } from './lead/second-look.js'
@@ -24,10 +25,10 @@ import { readChecks } from './evidence/checks-file.js'
 import { LeadRepeats } from './lead/repeats.js'
 import { HarnessDeskAccount } from './harnessdesk-account.js'
 import { gitSteerContext } from './git-gateway/steer-context.js'
-import { leadContextUse, redactGitCommand } from '@harnessdesk/protocol'
+import { isWaitingOnYou, leadContextUse, redactGitCommand, type LeadWindowProjection } from '@harnessdesk/protocol'
 import { leadInbox, leadInboxWaiting } from './lead/inbox.js'
 import { GitSteering, type SteerScope } from './git-gateway/steering.js'
-import { mergeBranchFor, parseGitCommand } from '@harnessdesk/protocol'
+import { isWalkthroughPrompt, itemId as makeItemId, mergeBranchFor, parseGitCommand, shellCommandOf } from '@harnessdesk/protocol'
 import { LeadAutomaticGoals } from './lead/automatic-goals.js'
 import { LeadHandbacks } from './lead/handback.js'
 import { GitGateway } from './git-gateway/index.js'
@@ -66,12 +67,12 @@ import { LeadMemoryStore } from './lead/memory.js'
 import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './lead/memory-search.js'
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
-import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
+import { PhoneWorkspace, phoneSubject, type PhoneDeskSummary } from './phone-workspace.js'
 import { CarefulChanges, widest } from './careful-change.js'
 import { asInProject, keepAsSettled, sendAsSettled } from './careful-start.js'
 import { PhoneWork, PhoneWorkRefusal, SIGN_IN_ON_COMPUTER, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
-import { teamAskWords } from './phone-thread.js'
+import { questionCard, teamAskWords } from './phone-thread.js'
 import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
 import { leadContainsSecret } from './lead/secrets.js'
@@ -84,11 +85,12 @@ import { StillRunning, type RunningRecord } from './still-running.js'
 import { leftByStop, outlastedTurn } from './stop-reach.js'
 import { WorktreesWithChats } from './worktree-chats.js'
 import { Walkthroughs } from './walkthrough.js'
-import { ReviewBase } from './review-base.js'
+import { ReviewBase, startsFresh } from './review-base.js'
+import { SinceMessage, type TakenMark } from './since-message.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
-import { archiveConversation, createConversation, endIdleTerminals, leaveArchive, removeUnsent, settleArchived, unplacedHelper } from './methods/sessions.js'
-import { createSessionWorktree } from './methods/worktrees.js'
+import { archiveConversation, createConversation, endIdleTerminals, inSavedFolder, leaveArchive, nameConversation, removeUnsent, settleArchived, unplacedHelper } from './methods/sessions.js'
+import { createSessionWorktree, mergeWorktreeBack, readMergeState } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
@@ -100,7 +102,7 @@ import { resumeSeatSession } from './session-resume.js'
 import { SeatActivities, deriveSeatActivity } from './seat-activity.js'
 import { CLIENT_TIERS_GRANTED_BY_DEFAULT, type ClientTier, type SeatActivity, type LeadPresence } from '@harnessdesk/protocol'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { constants, realpathSync, statSync } from 'node:fs'
+import { constants, existsSync, realpathSync, statSync } from 'node:fs'
 import { access, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
@@ -136,10 +138,17 @@ import {
   UNREADABLE_GRANT,
   holderOf,
   DEFAULT_LANE_PREFERENCES,
+  type Lane,
   lanePreferences,
+  INDEPENDENT_AGENTS_PREFERENCE,
+  agentPairKey,
+  plainAddress,
+  independentAgentsOf,
   questionWaitMs,
   questionWaitOf,
   isNamed,
+  isNamedApart,
+  titledAs,
   jobWakeOf,
   nameChatsOf,
   itemId,
@@ -159,6 +168,7 @@ import {
   type ApprovalDecision,
   type NoticeItem,
   type SeatCeiling,
+  connectionGapsAfter,
   currentTurn,
   turnWasStopped,
   cardsInPlay,
@@ -186,7 +196,9 @@ import {
   WORKSPACE_BINARY_LIMIT_BYTES,
   sessionId as makeSessionId,
   sessionKey,
+  reduceSession,
   splitSessionKey,
+  wireCodeOf,
   type AgentEntry,
   type AgentEvent,
   type AgentRuntime,
@@ -226,6 +238,7 @@ import {
   type TeamActor,
   type TeamState,
   fromEarlierFolder,
+  type Titled,
   type Turn,
   type UserContent,
   type Unsubscribe,
@@ -243,6 +256,12 @@ import {
   type SecretReload,
   type SeatId,
   type SeatRecord,
+  type SeatRunningOn,
+  agentDidWork,
+  seatModelWords,
+  seatWorkedMs,
+  believableInstant,
+  turnOfflineMs,
   type TeamSignal,
   type SeatArchived,
   type SeatLeft,
@@ -269,6 +288,7 @@ import { AgentFileRoots } from './agent-file-roots.js'
 import { AgentWatch } from './agent-watch.js'
 import { Agents } from './agents.js'
 import { PluginFlows } from './plugin-flows.js'
+import { DeskWindows } from './desk-windows.js'
 import { isForFirstMessage, startsAreKept, startsOnTheirWay } from './failed-starts.js'
 import { FlowCatalog } from './flow-catalog.js'
 import { LeadAdmission, leadPredecessorReadiness } from './lead/admission.js'
@@ -277,7 +297,8 @@ import { leadStopReachesRun, personStopOwnedRuns } from './lead/stop.js'
 import { LeadService, type LeadServiceOptions } from './lead/service.js'
 import { LeadManager, type LeadManagerOptions } from './lead/manager.js'
 import { leadContractDigest, readLeadEvidence, LeadAssembly, readRememberedLeadProject, leadProjectOf, leadPreviewUnfit, leadSeatable } from './lead/assembly.js'
-import { isManagedChatFolder, openChatsFolder, pruneChatFolders } from './chats.js'
+import { CHAT_NOT_OPEN, CHAT_PROJECT_OLD, CHAT_UNPLACED, chatPlace, PROJECT_CHANGED, PROJECT_GOT_GIT } from './chat-folder.js'
+import { isManagedChatFolder, managedChatFolders, openChatsFolder, pruneChatFolders } from './chats.js'
 import { cleanupLeadClientDoors, createLeadClientAuthority, openLeadClientDoor } from './lead/client-authority.js'
 import { LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, evaluateLeadAcceptance, leadPlanRuns, leadWorkerCompletions, leadResultSummary, leadBudgetProjection, leadBudgetWorkHeld, canBeginLeadGoal, leadRequestFenced, leadWorkCards, leadClockLine, leadReviewedResultSource, leadReviewedResultSourceFor, leadRepairDetail, leadHandbackTerminal, leadRepairResultReady, type LeadJournal, type MessagesTransport, type LeadContextRecordInput } from '@harnessdesk/lead'
 import { initialLeadMemoryCore, leadMemoryStatus, leadRulesHeld, leadSettingsStatus } from '@harnessdesk/lead'
@@ -288,6 +309,8 @@ import { ExecutionFiles, FlowExecutions, sourceDigest, type SeatReplacement } fr
 import { FlowReview, PERSON_REVIEWER_ID } from './flow-evidence.js'
 import { FlowPreviews, FlowStepValidation } from './flow-preview.js'
 import { seatDefaultLabel, seatOptionsProblem } from './seat-options.js'
+import { runningOn } from './seat.js'
+import { TURN_MODELS_LIMIT, type SeatTurnOn } from './evidence/records.js'
 import { sameCanonicalPath } from './path-identity.js'
 import { FlowUpdates, TreeQueue } from './flow-update.js'
 import { AuthoringPlane } from './authoring/plane.js'
@@ -342,15 +365,16 @@ import { CredentialBroker, plainCipher, type CredentialCipher } from './credenti
 import { accountCipher } from './host-key.js'
 import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
+import { TurnCommitKeeper } from './turn-commits.js'
 import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
 import { knownFolders, locateFolders } from './folder-whereabouts.js'
 import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, renameBranch, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
-import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
+import { canonicalPath, canonicalPlace, pathWithin, withCanonicalPaths, worktreePathKey, worktreePathWithin } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
-import { finishRemovals, removalsSettled } from './worktree-removal.js'
+import { finishRemovals, removalAt, removalsSettled } from './worktree-removal.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, removeRunCheckCheckout, repositoryOf } from './worktree.js'
 import { commitCardWork, strayed, type MadeCheckout } from './card-commit.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
@@ -361,11 +385,12 @@ import { McpConnectionTests } from './mcp-test.js'
 import type { Logger } from './log.js'
 import { SessionRegistry, hasQueuedContent, judgedSettings, seatedSession, seatedSettings, withCutTasks, workOutlastsTurn, type SessionRecord } from './registry.js'
 import { SendLaterAlarm } from './send-later.js'
+import { MergesWhenDone } from './merge-when-done.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity, type WorkspaceRecord } from './state.js'
 import { ProposedApiSwitch } from './proposed-api.js'
 import { PluginReloadSwitch } from './plugin-reload.js'
-import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
+import { captureShellProject, isShellProjectIdentity, shellProjectNow } from './shell-project.js'
 import { EditorPlane } from './editor-plane.js'
 import { EvidencePlane } from './evidence/plane.js'
 import { GhFindingForge, type GhApiRunner } from './findings/forge.js'
@@ -378,7 +403,7 @@ import { AttachmentsPlane, receiptFrom, type AttachmentSubject as PlaneAttachmen
 import { ATTACHMENT_TRUST_FILE, AttachmentTrust } from './attachments/trust.js'
 import { resolveAttachmentDeclarations } from './attachments/catalog.js'
 import { ghInCheckout, type GhInCheckout } from './evidence/forge.js'
-import { checkoutMarkOf, dirtyAtClaim, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
+import { checkoutMarkOf, commitsMadeIn, containsCommit, dirtyAtClaim, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
@@ -399,7 +424,7 @@ import { asksThePerson, isSwitchPermission, switchPermissions, verifySwitchPermi
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
 import { keptValue, settleRun, standingAt, standsOn, unplacedWords, widening, withKeptPicks, type UnplacedPicks, type Widening } from './kept-picks.js'
 import { keptOptions } from './phone-kept.js'
-import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
+import { buildCarryOnPacket, carryOnPacket, passOn, unansweredMessage } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
   carryOnFor,
@@ -422,6 +447,8 @@ import { Flows, runCheck, type DeviceDoor } from './flows.js'
 import { CONSULT_CLEANUP_MS, CONSULT_CLOSED_REFUSAL, ConsultPlane, type OpenedConsult } from './consult.js'
 import { dispatchAfter, Serial } from './goals/assignments.js'
 import { goalMembers, memberProjection } from './goals/members.js'
+import { reviewsIn } from './flow-policy.js'
+import { MEMBER_JOINS, REVIEWER_JOINS } from './team-asks.js'
 import { goalViewForWire } from './goals/wire.js'
 import { GoalPlane, SeatMovedError, type GoalPlanePort } from './goals/plane.js'
 import { exportMemory, importMemory, type MemoryBackupPort } from './memory/backup.js'
@@ -440,7 +467,8 @@ import { carryCardWork } from './card-claims.js'
 import { declinedRequest, recoverTeamMail, Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
 import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } from './transcripts.js'
 import { conflictsWithRunningPrompt, reconcileProseReplay, replayDifferences } from './reconcile-prose.js'
-import { adoptNativeReplay, HISTORY_DIFFERS, holdsRows, needsJoining, replayCoversPeople } from './adopt-replay.js'
+import { hasCopy, HISTORY_DIFFERS, holdsRows, keepBody, type KeptBody } from './adopt-replay.js'
+import { needsJoining } from './running-record.js'
 import { HistoryImport } from './history-import.js'
 import { sessionSnapshots } from './session-snapshots.js'
 import { SESSION_REMOVE_UNDO_MS, SessionIndex, type SessionWorktreeRecord } from './session-index.js'
@@ -468,7 +496,7 @@ import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
 import { ownedResumePreparation } from './session-resume.js'
 
 /** Preferences that are a choice about this machine: a backup neither carries nor restores them. */
-const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE, PLUGIN_INDEX_PREFERENCE])
+const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE, PLUGIN_INDEX_PREFERENCE, INDEPENDENT_AGENTS_PREFERENCE])
 
 /** What a backup leaves alone on a background host besides: its person opens it to phones on the machine itself, never by restoring a file. */
 const REACH_PREFERENCES: ReadonlySet<string> = new Set(['accountReachable'])
@@ -719,6 +747,13 @@ const HELD_WAIT_SEC = 45
  * is judged by its session again, exactly as it was before the mark existed.
  */
 const SEND_ACCEPT_DEADLINE_MS = 30_000
+/** The most stretches of a member's time a phone is sent; past them it is sent none, never a part. */
+const PHONE_STRETCHES = 64
+/**
+ * How long Send now stays off for a send with no answer at all. An agent can take far longer than the deadline above to
+ * start, with the words still on their way, so Send now waits for the answer; this is for one that never gives any.
+ */
+const SEND_OUT_LIMIT_MS = 10 * 60_000
 /** How long a desk wake waits for the memory store before it goes on without the memory status. */
 const LEAD_WAKE_MEMORY_STATUS_MS = 2_000
 
@@ -930,6 +965,8 @@ export interface HostOptions {
    * has not yet accepted it. See `SEND_ACCEPT_DEADLINE_MS`.
    */
   readonly sendAcceptDeadlineMs?: number
+  /** How long Send now stays off for a send the agent never answers. See `SEND_OUT_LIMIT_MS`. */
+  readonly sendOutLimitMs?: number
   /**
    * How long each read a seating makes before it chooses may take — an
    * account, a model list, the usage. See `SEAT_READ_DEADLINE_MS`.
@@ -1102,6 +1139,10 @@ const SEAT_REST_MS = IDLE_STOP_MS
  */
 const READ_REST_MS = 60_000
 const READ_HELD_MAX = 3
+/** How often a read that the desk's own saves overtook is made again before its answer is shown without being saved. */
+const READ_AGAIN_MAX = 2
+/** How often a running turn is shown again whole, for a conversation whose saved history cannot be read. */
+const PENDING_SHOWN_MS = 1_000
 const LIVE_RUNTIME_METHODS = new Set<PropertyKey>([
   'createSession', 'resumeSession', 'forkSession', 'readSession', 'sourceOf', 'searchSessions', 'archiveSession',
   'deleteSession', 'setOption', 'setSkillEnabled', 'login', 'submitLoginCode',
@@ -1196,7 +1237,8 @@ export class Host {
       const cwd = canonicalPath(session.cwd)
       const matches = this.#lanes.list().filter(lane => lane.cwd !== '' && samePath(canonicalPath(lane.cwd), cwd))
       if (matches.length > 1) throw new Error('This checkout has conflicting browser lanes.')
-      if (matches[0]?.state === 'released') throw new Error('This lane was released. Open a new isolated Seat.')
+      // One the desk freed by itself is nobody's lane any more: the conversation has its own browser as any other.
+      if (matches[0]?.state === 'released' && !matches[0].freed) throw new Error('This lane was released. Open a new isolated Seat.')
       return sessionBrowserProfile(runtime, id)
     })
     // CDP sends repeatedly check the same owner. Lane writes invalidate at
@@ -1218,9 +1260,9 @@ export class Host {
    */
   workInProgress(): number {
     // `isStoppable`, not `isBusy`: a conversation whose own turn ended while its sub-agents work is still working.
-    const conversations = this.registry.all().filter(record => this.#turnInFlight(record) || isStoppable(record.session) ||
-      (record.queue.status !== 'paused' && hasDueQueued(record)) || record.queue.messages.some(message => message.state === 'sending') || workOutlastsTurn(record)).length
-    return conversations + this.#flows.underway() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
+    const works = (record: SessionRecord): boolean => this.#turnInFlight(record) || isStoppable(record.session) ||
+      (record.queue.status !== 'paused' && hasDueQueued(record)) || record.queue.messages.some(message => message.state === 'sending') || workOutlastsTurn(record)
+    return this.registry.all().filter(works).length + this.#mergesBesides(works) + this.#flows.underway() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
   }
 
   readonly registry = new SessionRegistry()
@@ -1305,6 +1347,10 @@ export class Host {
   readonly #listedWorktrees: WorktreesWithChats
   readonly #laneStore: LaneStore
   readonly #lanes: LaneAllocator
+  /** False until a start has put the waiting messages back: until then nothing can be said to be unused. */
+  #repliesRestored = false
+  /** The read-only members whose own lanes a start found to let go. */
+  readonly #readingLanesLeft: SeatId[] = []
   readonly #harnessDeskAccount: HarnessDeskAccount
   readonly #features: DeskFeatures
   #leadEnabled = false
@@ -1324,6 +1370,8 @@ export class Host {
   #leadChatProject: LeadProject | null = null
   /** The running Lead's journal, read for its name; null while no Lead runs. */
   #leadJournal: LeadServiceOptions['journal'] | null = null
+  /** The revision of the person's last message to the Lead when it came from a browser (see `leadSender`). Not kept over a restart. */
+  #leadBrowserWrote: number | null = null
   #leadChatCancellation: ((id: string, count: number) => Promise<void>) | null = null
   /** Whether news of a chat may reach the Lead now; see where it is set. */
   #leadTellsOf: ((id: string) => boolean) | null = null
@@ -1334,6 +1382,7 @@ export class Host {
   #leadWork: LeadWorkLedger | null = null
   #leadProof: LeadProofDesk | null = null
   #leadPresence: LeadPresenceStore | null = null
+  #leadInboxWaits = new Map<string, number>()
   #leadPacing: ReturnType<typeof pacingPort> | null = null
   #leadAutonomy: LeadAutonomyStore | null = null
   /** The person's say over plugin steps: each project's table, the record, and the gate that reads them (`consent/`). */
@@ -1397,6 +1446,7 @@ export class Host {
   readonly #quietRuns: QuietRuns
   readonly #sessionIndex: SessionIndex
   readonly #reviewBase: ReviewBase
+  readonly #sinceMessage: SinceMessage
   readonly #walkthroughs: Walkthroughs
   readonly #sessionIndexRepos: SessionIndexRepos
   #sessionIndexSeed: Promise<void> = Promise.resolve()
@@ -1414,9 +1464,8 @@ export class Host {
   readonly #recoveryDescriptors: DescriptorCache
   readonly #descriptorOwners = new Map<string, WeakRef<SessionRecord>>()
   readonly #descriptorReleases = new Set<string>()
-  readonly #pendingTranscriptOverlays = new Map<string, PendingSessionOverlay>()
+  readonly #pendingTranscriptOverlays = new Map<string, HeardSince>()
   readonly #conflictingTranscripts = new Map<string, { runtime: RuntimeId; id: SessionId; owner: object; capture: PendingTranscript }>()
-  readonly #pendingTranscriptBases = new Map<string, Session>()
   /** Conversations whose transcript the store confirmed gone; only that lets a recovered entry go (#2288). */
   readonly #forgottenTranscripts = new Set<string>()
   readonly #recoveredTranscriptBases = new Map<string, { base: import('./transcripts.js').DurableTranscriptBase; saving: Promise<void> | null; runtime: RuntimeId; id: SessionId }>()
@@ -1441,6 +1490,10 @@ export class Host {
   /** What each conversation's last turn ran on, so a restart reopens it there (#2349). */
   readonly #lastPicks: SessionPicks
   readonly #unsent: UnsentMessages
+  readonly #mergesWhenDone: MergesWhenDone
+  /** Where each turn's work is in commits, worked out once as it ends (`turn-commits.ts`). */
+  readonly #turnCommits: TurnCommitKeeper
+  readonly #windows = new DeskWindows()
   #unsubscribeFilesAside: () => void = () => {}
   /**
    * The team plane: the shared board and inter-agent messages. Held here for
@@ -1457,6 +1510,10 @@ export class Host {
    * gets it through `forgePlane`.
    */
   readonly gitSteering: GitSteering
+  /** When each command an agent is running began and what its checkout's log of pushes showed then, for what is said once it has ended. Null once it was. */
+  readonly #commandStarts = new Map<string, { readonly at: number; readonly before: Promise<import('./git-gateway/push-traces.js').PushesSeen | null> } | null>()
+  /** The ends of a conversation's commands are looked at in their order: one is told of as an item and again with its turn. */
+  readonly #commandEnds = new Map<string, Promise<void>>()
   readonly #gitGateway: GitGateway
   readonly #forge: ForgePlane
   /**
@@ -1545,9 +1602,9 @@ export class Host {
   /** Deadlines on questions unattended flow Seats ask. */
   readonly #questions: QuestionDeadline
   /** A stopped question's answer being delivered now, by conversation and question: a second press waits for the first. */
-  readonly #lateAnswers = new Map<string, Promise<boolean>>()
+  readonly #lateAnswers = new Map<string, LateQuestionAnswer & { readonly delivery: Promise<true> }>()
   /** Stopped questions whose answer was delivered, so a repeat succeeds rather than failing (the last 200). */
-  readonly #lateAnswered = new Set<string>()
+  readonly #lateAnswered = new Map<string, LateQuestionAnswer>()
   /** A stopped question being closed with its agent, and the answer its closing stands for: never a refusal. */
   readonly #settlingAnswers = new Map<string, ApprovalDecision>()
   /** Historical usage is lazy and read-only until an explicitly stamped order apply. */
@@ -1751,10 +1808,14 @@ export class Host {
       this.#armSendLater()
     })
     this.registry.onReconciled((record, previous) => this.#recordRegistryMutation(record, previous))
-    this.registry.onDetached((record, previous) => this.#recordRegistryMutation(record, previous))
+    this.registry.onDetached((record, previous) => {
+      this.#recordRegistryMutation(record, previous)
+      this.#settleSeatTurns()
+    })
     this.#logger = options.logger.child('host')
     this.#state = options.state ?? new StateStore()
     this.#walkthroughs = new Walkthroughs(join(this.#state.directory, 'walkthroughs'))
+    this.#sinceMessage = new SinceMessage(join(this.#state.directory, 'review-marks'))
     {
       const directory = join(this.#state.directory, 'consent')
       const policy = new ConsentPolicyStore(directory)
@@ -1821,6 +1882,20 @@ export class Host {
         const cwd = lane.cwd ? canonicalPath(lane.cwd) : null
         return cwd !== null && this.registry.all().some((record) => isBusy(record.session) && samePath(canonicalPath(record.session.cwd), cwd))
       }),
+      runs: async (lane) => {
+        if (!lane.cwd) return false
+        const folder = canonicalPlace(lane.cwd)
+        // A removal that is still judging the folder has moved it aside and may yet give it back.
+        return removalAt(folder) !== null || this.#sessionWorktrees.runsIn(folder)
+      },
+      chat: (lane) => this.#chatGivenPorts(lane),
+      /* Its Team is wrapped. An open Team keeps its ports, folder or no folder: the folder can be made again, and the
+         member written to with the ports it was told. A Goal that cannot be read is not said to be over, and nothing
+         is until the messages that wait are back. */
+      over: async (lane) => {
+        if (!this.#repliesRestored || this.#disposed) return false
+        try { return this.#goalStore.read(lane.goal).goal.state !== 'open' } catch { return false }
+      },
     })
     this.#harnessDeskAccount = new HarnessDeskAccount({
       state: this.#state, cipher: accountCipher(options.credentialCipher), cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
@@ -1902,7 +1977,10 @@ export class Host {
       (runtime, id, kind) => {
         const record = this.registry.get(runtime, id)
         if (record) {
-          if (kind === 'import') this.#importedTranscriptBases.add(record)
+          if (kind === 'import') {
+            this.#importedTranscriptBases.add(record)
+            this.#takeSavedCopy(record)
+          }
           this.#invalidateTranscriptCache(record)
         }
       },
@@ -1925,7 +2003,7 @@ export class Host {
       const firstPage = this.#listSessionIndex({})
       if (change.resolveRepos !== false) this.#measureSessionFolders(firstPage.data)
       this.#push({ method: 'session/indexChanged', params: { pinnedSessions: this.#sessionIndex.pins(), upserted: change.upserted.filter(row => this.#runtimes.has(row.runtime)).map(row => this.#indexStatus(row)), removed: change.removed, firstPageCursor: firstPage.nextCursor ?? null } })
-    })
+    }, (...title) => this.#isGiven(...title))
     this.#listedWorktrees = new WorktreesWithChats(this.#state.directory, this.#sessionIndex)
     this.#stillRunning = new StillRunning(() => this.registry.all(), this.#terminals, record => this.#onItsWay(record), (runtime, id) => this.#sessionTitle(runtime, id))
     this.#sessionWorktrees = new SessionWorktrees(this.#sessionIndex, this.#state.directory, path => this.#stillRunning.in(path),
@@ -1934,7 +2012,7 @@ export class Host {
       path => this.registry.all().some(({ session, live }) => live !== null &&
         pathWithin(path, canonicalPath(session.cwd))),
       { idle: async path => await this.#stillRunning.idleTerminals(path) !== null, closingTakesFolder: () => archiveWorktreeOf(this.#state.state.preferences) !== 'keep' },
-      (runtime, sessionId, message) => this.#push({ method: 'session/worktreeKept', params: { runtime, sessionId, message } }))
+      (runtime, sessionId, message) => this.#push({ method: 'session/worktreeKept', params: { runtime, sessionId, message } }), options.trashPath)
     this.#storage = new Storage(this.#sessionIndex, this.#state.directory, usage => this.#push({ method: 'storage/usageChanged', params: usage }))
     this.#reviewBase = new ReviewBase(this.#sessionIndex)
     this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex, { savedFolder: cwd => {
@@ -1964,6 +2042,35 @@ export class Host {
     this.#chatNamer = this.#makeChatNamer()
     this.#lastPicks = new SessionPicks(join(this.#state.directory, 'session-picks.json'))
     this.#unsent = new UnsentMessages(join(this.#state.directory, 'unsent.json'), error => this.#logger.warn('the words not sent yet could not be saved', { error: unsentTrouble(error) }))
+    this.#turnCommits = new TurnCommitKeeper({
+      record: (runtime, id) => this.registry.get(runtime, id),
+      sessions: (runtime, sessionId) => [{ runtime, sessionId }, ...this.#sessionIndex.conversations.read({ runtime, sessionId })?.segments
+        .filter((one) => one.runtime !== runtime || one.sessionId !== sessionId) ?? []],
+      chat: async (runtime, id) => {
+        const live = this.registry.get(runtime, id)?.session
+        // The desk's own copy where the chat is not loaded: looking opens no agent.
+        const session = live?.turns.length ? live : await this.#transcripts.recover(runtime, id)
+        if (!session || !await inSavedFolder(this.#context, runtime, id, session.cwd)) return null
+        const since = this.#sessionIndex.folderSince(runtime, id)
+        return { cwd: session.cwd, turns: session.turns.filter((turn) => !fromEarlierFolder(since, turn)) }
+      },
+      index: this.#sessionIndex,
+      changed: (runtime, sessionId, turnId) => this.#push({ method: 'session/turnCommitted', params: { runtime, sessionId, turnId } }),
+      warn: (message, error) => this.#logger.warn(message, { error: describeError(error) }),
+    })
+    this.#mergesWhenDone = new MergesWhenDone(join(this.#state.directory, 'asked-merges.json'), {
+      working: (runtime, id) => this.#stillRunning.busy(runtime, id),
+      own: (runtime, id) => this.#stillRunning.own(runtime, id),
+      turns: (runtime, id) => this.#stillRunning.turns(runtime, id),
+      held: (runtime, id) => this.#stillRunning.held(runtime, id),
+      state: path => readMergeState(this.#context, path),
+      opens: (path, tip) => this.#listedWorktrees.mergeOpens(path, tip),
+      merge: (path, base, seen) => mergeWorktreeBack(this.#context, { path, base, seen }),
+      changed: (runtime, sessionId, merge) => this.#push({ method: 'worktree/mergeAsked', params: { runtime, sessionId, merge } }),
+      landed: (runtime, id, at) => this.#sessionIndex.news(runtime, id, at),
+      away: (runtime, id) => this.#sessionIndex.isRemoved(runtime, id) ? 'removed' : this.#sessionIndex.archived(runtime, id) ? 'archived' : null,
+      warn: (message, error) => this.#logger.warn(message, { error: unsentTrouble(error) }),
+    })
     // Beside `agents.json` and everything else the desk keeps, so a test rig or
     // a HARNESSDESK_HOME that moves the state directory moves these with it.
     this.#agents = new Agents({
@@ -2018,6 +2125,7 @@ export class Host {
       },
     )
     // A conversation seen for the first time wears the Agent its Seat record names.
+    this.registry.leavesTurns((read) => this.#vouches(read.runtime) !== false && read.itemsLoaded && !read.partialHistory)
     this.registry.restoreSeatedAs((runtime, id) => this.#evidence.seatedAs(runtime, id))
     // Phase 12's local approval store — beside `state.json` and sealed with
     // its own HMAC key, exactly the way `evidence/seen.ts`'s `commands-seen.key`
@@ -2067,7 +2175,8 @@ export class Host {
         },
         checkoutOf: async (scope) => {
           if (!scope.runtime || !scope.sessionId) return null
-          await this.#shellWorkspace({ runtime: runtimeId(scope.runtime), sessionId: makeSessionId(scope.sessionId) })
+          const { noPlace } = placeIn(await this.#shellWorkspace({ runtime: runtimeId(scope.runtime), sessionId: makeSessionId(scope.sessionId) }))
+          if (noPlace !== undefined) throw new Error(noPlace)
           const cwd = this.registry.get(runtimeId(scope.runtime), makeSessionId(scope.sessionId))?.shellCheckout?.cwd
           const root = cwd ? await this.#boardRootOf(cwd) : null
           return cwd && root ? { cwd, root } : null
@@ -2264,6 +2373,10 @@ export class Host {
             [id, runtime.info.presentation.name])),
         }
       },
+      reviews: async (seat) => {
+        const agent = seat.agent && (await this.#agents.read(seat.agent.id, seat.checkout.project ?? undefined))?.definition
+        return agent ? reviewsIn({ agent, grant: seat.ceiling?.level ?? agent.ceiling }) : false
+      },
       memberStatus: (seat) => {
         const record = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))
         if (!record) return { exists: true, turn: null, stopped: null }
@@ -2314,8 +2427,19 @@ export class Host {
         const [revision, upstream, checkoutMark, identity] = await Promise.all([
           revisionOf(physical), upstreamTipOf(physical), checkoutMarkOf(physical), shellCheckoutIdentity(physical),
         ])
-        return revision ? { head: revision.head, branch: revision.branch, upstream, dirtyPaths: dirtyAtClaim(revision), checkoutMark,
-          checkoutRoot: identity?.checkoutRoot ?? physical } : null
+        return revision ? { head: revision.head, branch: revision.branch, upstream, dirtyPaths: dirtyAtClaim(revision), gonePaths: revision.gonePaths, checkoutMark,
+          checkoutRoot: identity?.checkoutRoot ?? physical }
+          // A repository with no commit yet: work begins at none, which is not the same as an unread checkout.
+          : identity?.gitCommonDir ? { head: null, upstream: null, checkoutRoot: identity.checkoutRoot } : null
+      },
+      commitsMade: (cwd, base, head) => commitsMadeIn(cwd, base, head),
+      contains: (cwd, commit, head) => containsCommit(cwd, commit, head),
+      workedAt: (member, at) => {
+        const session = this.registry.get(runtimeId(member.runtime), makeSessionId(member.sessionId))?.session
+        if (!session || session.turns.length === 0) return null
+        // Git keeps whole seconds, and so do some runtimes.
+        if (session.turns.some((turn) => typeof turn.startedAt === 'number' && turn.startedAt <= at + 1999 && (turn.completedAt ?? Infinity) >= at - 1000)) return true
+        return session.itemsLoaded && session.turns.every((turn) => typeof turn.startedAt === 'number') ? false : null
       },
       cwdOf: (runtime, sessionId) => this.#sessionCwd(runtime, sessionId),
       // A refused save is put back before the Goal's queue runs anything else.
@@ -2668,10 +2792,13 @@ export class Host {
       },
       // The host commits a card's own work for its Seat, git hardened (`commit_work`, #1074).
       // The agent's native credit always; the desk's own line as Settings › Extensions › Git sets it.
-      commitWork: (cwd, before, message, seat) => commitCardWork(
-        cwd, before, message, this.#runtimes.get(seat.session.runtime)?.info.presentation.coAuthor ?? null, this.#commitCoAuthor(),
-        this.#madeCheckout(seat),
-      ),
+      commitWork: async (cwd, before, message, seat) => {
+        const { noPlace } = placeIn(await this.#shellWorkspace({ runtime: runtimeId(seat.session.runtime), sessionId: makeSessionId(seat.session.sessionId) }))
+        return noPlace === undefined ? commitCardWork(
+          cwd, before, message, this.#runtimes.get(seat.session.runtime)?.info.presentation.coAuthor ?? null, this.#commitCoAuthor(),
+          this.#madeCheckout(seat),
+        ) : { refused: noPlace }
+      },
       strayed: (seat, left, named) => strayed(seat.checkout.cwd, this.#madeCheckout(seat), left, named),
       runCheck: (command, where, card) => this.#evidence.runFlowCheck(command, where, card),
       checkResults: (goal, card) => this.#evidence.checkResults(goal, card),
@@ -2909,7 +3036,7 @@ export class Host {
         return this.#evidence.factsForGoal(goal, await projectOf(state.cwd ?? state.root, state.root))
       },
       ledger: (project) => this.#findings.ledgerOf(project),
-      seat: (id) => this.#evidence.seats.byId(id),
+      seat: (id, at) => this.#evidence.seats.asOf(id as SeatId, at),
       template: () => this.#reviewSignature(),
       teamOf: (board) => { try { return this.#team.stateFor(board).name || null } catch { return null } },
       reviewRoundOf: (seat, round) => {
@@ -3012,6 +3139,11 @@ export class Host {
         return seatOptionsProblem(runtime, seat, cwd, this.options.seatReadDeadlineMs)
       },
       providerOf: (runtime, cwd) => this.#providerOf(runtime, cwd),
+      agentSetup: (runtime, cwd) => this.#agentSetup(runtime, cwd),
+      saidIndependent: (a, b, setup) => {
+        const said = independentAgentsOf(this.#state.state.preferences)[agentPairKey(a, b)]
+        return said?.setup === setup ? said.different : undefined
+      },
       checkoutPath: previewCheckout,
       seatProjectProblem: (root, cwd, isolate, commits) => this.#teamSeatProjectProblem(root, cwd, isolate, commits === true),
       checkoutState: async (cwd) => {
@@ -3132,7 +3264,8 @@ export class Host {
           briefDigest: previous?.briefDigest ?? null,
           ...(previous?.runtimeServers !== undefined ? { runtimeServers: previous.runtimeServers } : {}),
           seat: previous?.seat ?? { runtime: session.runtime, ...(sessionModel(known) ? { model: sessionModel(known)! } : {}) },
-          seatLabel: previous?.seatLabel ?? session.runtime,
+          // What the chat has now: an earlier Seat of it may have been on a model that was changed since.
+          seatLabel: this.#labelNow(session.runtime as RuntimeId, makeSessionId(session.sessionId)),
           passedOver: previous?.passedOver ?? [],
           standing: previous?.standing ?? { kind: 'unknown' },
           ceiling: previous?.ceiling ?? null,
@@ -3149,6 +3282,7 @@ export class Host {
           session,
           board: goal,
           role: null,
+          recordsTurns: true,
           openedAt: Date.now(),
         }
       },
@@ -3163,6 +3297,7 @@ export class Host {
       evidence: (goal: string) => this.#evidence.board(goal),
       boardReader: () => this.#evidence.boardReader(),
       evidenceIds: (goal: string, project: string) => this.#evidence.factIdsOfGoal(goal, project),
+      review: (goal: string, cards: readonly Intent[]) => this.#team.reviewStanding(goal, cards),
       flow: (goal: string) => this.#flows.runsFor(goal).find((run) => run.state === 'running' || run.state === 'stalled'),
       busy: (session) => {
         const record = this.registry.get(session.runtime as RuntimeId, makeSessionId(session.sessionId))
@@ -3226,7 +3361,7 @@ export class Host {
           ...(policy.starts ? { starts: policy.starts } : {}),
           ...(this.#flows?.offersAsk(goal.id, policy.role) ? { offersAsk: true as const } : {}),
           // A Flow's own seat is told about its card by the run, in the run's words; one a person seated is told here.
-          ...(input.card !== undefined && policy.role === null ? { card: this.#seatCardOrder(goal.id, input.card) } : {}),
+          ...(policy.role === null ? { card: await this.#seatTeamOrder(goal, input) } : {}),
         })).record
       },
       openLegacySeat: async (input, goal) => {
@@ -3301,22 +3436,13 @@ export class Host {
          goes when that Seat does: its ports and browser profile are freed.
          Its folder stays, since the card's recorded stop is read against it.
          A port still in use leaves it retained, for a person to release. */
-      releaseReadingLane: async (seat: SeatId) => {
-        const lane = this.#lanes.forSeat(seat)
-        if (!lane?.reading || lane.state === 'released') return
-        try {
-          await this.#lanes.release(lane.id)
-        } catch (error) {
-          this.#logger.warn('a reading lane could not be let go; it stays retained', { lane: lane.id, error: error instanceof Error ? error.message : String(error) })
-          await this.#lanes.retain(lane.id)
-        }
-      },
+      releaseReadingLane: (seat: SeatId) => this.#releaseReadingLane(seat),
       wake: (goal: string) => this.#team.nudgeRoom(goal),
       stopFlows: (goal: string) => this.#flows.stopGoal(goal),
       flowLive: (goal: string) => this.#flows.liveExecutionsFor(goal).length > 0,
       executions: (goal: string) => this.#flows.executionsFor(goal),
       cards: (goal: string) => this.#goalIntents(goal),
-      leftovers: { stateDir: this.#state.directory, keepsWorktrees: () => archiveWorktreeOf(this.#state.state.preferences) === 'keep',
+      leftovers: { stateDir: this.#state.directory, trash: !!options.trashPath, keepsWorktrees: () => archiveWorktreeOf(this.#state.state.preferences) === 'keep',
         inUse: (cwd, goal) => this.#sessionWorktrees.inUse(cwd, goal), branchLeft: cwd => this.#sessionWorktrees.branchLeft(cwd),
         dropBranches: (...asked) => this.#sessionWorktrees.dropLaneBranches(...asked) },
       holdBoard: (goal: string, reason: string) => this.#team.holdBoard(goal, reason),
@@ -3367,7 +3493,12 @@ export class Host {
       save: (patch) => this.#state.setPreferences(patch),
     })
     this.#extensions?.setPictureEngine?.(this.#pictures)
-    this.#extensions?.setServerEngine?.(this.#servers.manage)
+    this.#extensions?.setServerEngine?.(async (request, scope) => {
+      // A server is a program of the folder, and so is what it says.
+      const { noPlace } = placeIn(await this.#shellWorkspace(scope))
+      if (noPlace !== undefined) throw new Error(noPlace)
+      return this.#servers.manage(request, scope)
+    })
     this.#jobNotices = new JobNotices({
       standing: (runtime, sessionId) => this.#jobNoticeStanding(runtime, sessionId),
       // Into a running turn as relayed desk context, the way a Team message is steered.
@@ -3420,10 +3551,8 @@ export class Host {
     this.#jobs = new PluginJobs(() => this.#context, {
       directory: this.#state.directory,
       extensions: () => this.#extensions,
-      admit: async (scope) => {
-        const admitted = await this.#shellWorkspace(scope)
-        return typeof admitted === 'string' ? admitted : admitted?.root
-      },
+      // One the person starts in a chat without a folder is in no project; what it asks of a folder is answered as it runs.
+      admit: async (scope) => placeIn(await this.#shellWorkspace(scope)).root,
       ends: this.#jobNotices,
       record: (job, commit) => { this.#runRecordWrite(this.#runRecord.job(job, commit)) },
     })
@@ -3457,8 +3586,9 @@ export class Host {
       run: (command, argument, scope) => this.#extensions?.runCommand(command.name, argument, scope, String(command.owner), command) ?? Promise.resolve(false),
       projectOf: async scope => {
         if (!scope.runtime || !scope.sessionId) return null
-        const admitted = await this.#shellWorkspace(scope)
-        return admitted ? consentProject(typeof admitted === 'string' ? admitted : admitted.root) : null
+        // Without a folder there is no project whose table could answer, so the person is asked each time.
+        const { root } = placeIn(await this.#shellWorkspace(scope))
+        return root === undefined ? null : consentProject(root)
       },
       // By the real path, where the command runs: a link opened as the project may lead to another one by now.
       openProject: async () => this.#pluginFolder === null ? null : consentProject(this.#pluginFolder.real),
@@ -3837,6 +3967,9 @@ export class Host {
     runtime.setReopenFolderResolver?.(session => this.#sessionWorktrees.reopenFolder(id, session), async session => {
       if (this.#sessionIndex.isRemoved(id, session)) return undefined
       return this.#evidence.seats.latestOf(id, session)?.checkout.cwd ?? (await this.#transcripts.readSummary(id, session))?.cwd
+    }, session => {
+      // One with a worktree is placed by `prepare`.
+      return this.#sessionIndex.worktree(id, session) ? undefined : this.#sessionIndex.deskFolder(id, session)
     })
     this.options.installs?.register?.(String(id), runtime)
     // These async surfaces belong to the same process as the runtime verbs.
@@ -4295,6 +4428,7 @@ export class Host {
       this.#goalWriter = writer
     }
     await this.#state.load()
+    await this.#mergesWhenDone.load()
     if (this.#disposed) return
     // From here a row can be kept. What was put aside before now, by this start or by one that failed, is on the disk.
     this.#unsubscribeFilesAside = onFileSetAside(this.#state.directory, one => { void this.#tellFileSetAside(one) })
@@ -4473,6 +4607,7 @@ export class Host {
     if (this.#disposed) return
     await this.#restoreReplies()
     if (this.#disposed) return
+    this.#freeLanesAtStart()
     for (const state of this.#team.states()) this.#indexTeam(state)
     this.#sessionIndexSeed = this.#sessionIndex.seed(this.#state.directory, {
       signal: this.#sessionIndexAbort.signal,
@@ -4559,6 +4694,9 @@ export class Host {
       this.#logger.warn('flows could not resume', { error: error instanceof Error ? error.message : String(error) })
     }
     void this.#flows.resume('person').catch(resumeFailed)
+    // The cards a finished one asks for on a Team without a Flow, where the last desk closed before it opened them. No turn starts.
+    void this.#team.openOwed().catch((error: unknown) =>
+      this.#logger.warn('the cards a finished one asks for could not be opened', { error: describeError(error) }))
     void (async () => {
       if (!this.#disposed) {
         await this.#intake.ready().catch((error: unknown) => {
@@ -5340,7 +5478,8 @@ export class Host {
 
   /** How many conversations have a send, a turn or work that outlasted one in flight, or a first message on its way, which a quit would cut off. */
   workingConversations(): number {
-    return this.registry.all().filter((record) => this.#turnInFlight(record) || workOutlastsTurn(record)).length + this.startsInWindows() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
+    const works = (record: SessionRecord): boolean => this.#turnInFlight(record) || workOutlastsTurn(record)
+    return this.registry.all().filter(works).length + this.#mergesBesides(works) + this.startsInWindows() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
   }
 
   /**
@@ -5355,6 +5494,14 @@ export class Host {
     })
     if (left.length === 0) return null
     return { chats: left.filter((record) => !this.#turnInFlight(record)).length, work: names.length > 0 ? namedWork(names) : 'A sub-agent', several: names.length > 1 }
+  }
+
+  /** The merges asked for that are still to be made in conversations that do nothing else, by what counts as work: a quit cuts those off too. */
+  #mergesBesides(works: (record: SessionRecord) => boolean): number {
+    return this.#mergesWhenDone.underWay().filter(({ runtime, sessionId }) => {
+      const record = this.registry.get(runtime, sessionId)
+      return !record || !works(record)
+    }).length
   }
 
   /** How many new chats a window is starting: no agent gets their first message once that window has closed. */
@@ -5508,6 +5655,7 @@ export class Host {
       throw Object.assign(new UnwrittenReplyError(`${UNWRITTEN_HELD} Nothing was removed.`), { wireCode: 'refused' })
     }
     begun?.()
+    for (const one of record.queue.messages) if (id === undefined || one.id === id) void this.#settleMark(this.#queuedMark(record, one.id), false)
     if (id === undefined) this.registry.clearQueue(record)
     else this.registry.cancelQueued(record, id)
   }
@@ -5570,6 +5718,8 @@ export class Host {
     // set `#disposed`, which the event intake checks first, and the runtime
     // subscriptions are removed before the transcripts flush.
     for (const record of this.registry.all()) {
+      // The last chance to join what came in to the history that is saved: it is cut and saved with the others then.
+      if (record.transcriptIncomplete) this.#restorePendingTranscript(record)
       // A plugin's job keeps its own record of the quit.
       const cut = record.tasks.filter(task => task.state === 'running' && !task.job)
       if (record.running.size === 0 && !cut.length && !workOutlastsTurn(record)) continue
@@ -5601,7 +5751,11 @@ export class Host {
   }
 
   async #finishShutdown(): Promise<void> {
+    const lanesLooked = this.#lanesFreeing
+    const mergesGone = this.#mergesWhenDone.close()
+    const turnCommitsGone = this.#turnCommits.close()
     this.#cutRunningTurns()
+    this.#settleSeatTurns()
     this.#computerTurns.clear()
     // A phone's session starts ending first, so its windows go back while the helper can still be asked; it is
     // awaited once every runtime has been told the quit has begun (nothing here may yield before that).
@@ -5743,6 +5897,9 @@ export class Host {
     // A pick written as a turn began may still be queued; a headless exit right
     // after would end it half-written.
     await this.#lastPicks.settled()
+    await mergesGone
+    await lanesLooked
+    await turnCommitsGone
     await this.#unsent.close().catch(error => this.#logger.warn('the words not sent yet could not be saved', { error: unsentTrouble(error) }))
     // One that failed (an Approvals change, say) is tried once more, so the
     // file does not keep an older choice the person had turned off.
@@ -5760,6 +5917,7 @@ export class Host {
     // A quit does not wait for files to be deleted; the next start goes on with them.
     await Promise.race([removalsSettled(), new Promise(resolve => { setTimeout(resolve, 1_000).unref() })])
     await this.#walkthroughs.settled()
+    await this.#sinceMessage.close()
     await assistantsClosed
     this.#sessionIndex.close()
     await this.#gateways.dispose()
@@ -5834,6 +5992,7 @@ export class Host {
     this.#leadService = null
     this.#leadClosing = false
     this.#leadControls = null
+    this.#leadInboxWaits.clear()
     this.#leadChats = null
     this.#leadAutomatic = null
     this.#leadRepeats = null
@@ -5865,7 +6024,7 @@ export class Host {
             leadOn: () => this.#features.read().lead && !this.#features.read().problem,
             threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true) || this.#phoneSeat(runtimeId(runtime), makeSessionId(id)),
             approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval),
-            done: this.#phoneDone() })
+            done: this.#phoneDone(), chatAlerts: () => this.#phoneChatAlerts() })
         this.#harnessDeskAccount.watchPhones(true)
       // The phone is told why it is dropped, so it can say Mobile was turned off here instead of that the computer sleeps.
       } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close('mobile-off'); this.#mobileService = null }
@@ -6043,6 +6202,14 @@ export class Host {
     // the reply (the person's, a wake's or a trigger's); a reminder that fired after it began waits for the next reply.
     // Only the Lead model's own reply counts: a notice the host writes meanwhile (a takeover, a refused repeat) told
     // the person nothing about the reminder.
+    let waiting: LeadWaitingMessages | undefined
+    const leadSender = () => {
+      if (this.#leadJournal !== journal || this.#leadClosing) return null
+      const latest = journal.state.lastPersonSend
+      if (waiting?.messages.some(message => message.at >= (latest?.at ?? 0) && !this.#isPhone(message.device))) return 'desktop'
+      // A browser's words are kept as a phone's, for what the Lead is told of where they came from; no alert is theirs.
+      return latest === null ? null : latest.surface === 'phone' && this.#leadBrowserWrote !== latest.revision ? 'phone' : 'desktop'
+    }
     let repliedAt = journal.state.messages.reduce((mark, message) => message.role === 'assistant' ? Math.max(mark, message.revision) : mark, 0)
     this.#onLeadDispose(journal.onChange(() => {
       const messages = journal.state.messages
@@ -6050,7 +6217,12 @@ export class Host {
         if (message.role !== 'assistant' || message.revision <= repliedAt) continue
         repliedAt = message.revision
         const turn = messages.slice(0, index).findLast(earlier => earlier.role === 'user')
-        if (turn && journal.isModelReply(message.id)) void lifetime.run(() => work.saidInReply(turn.revision)).catch(() => { this.#logger.warn('The Lead work ledger could not mark a reminder said') })
+        if (!journal.isModelReply(message.id)) continue
+        if (turn) void lifetime.run(() => work.saidInReply(turn.revision)).catch(() => { this.#logger.warn('The Lead work ledger could not mark a reminder said') })
+        if (message.text.trim() || message.ask) this.#mobileService?.queueAnswer({
+          id: message.id, deep: 'lead', text: message.text, title: () => leadDisplayName(journal.state.name),
+          source: leadSender, asks: message.ask !== undefined,
+        })
       }
     }))
     // Presence: seen marks per device, the away digest, the morning brief and the state of each ask. Built from the
@@ -6187,7 +6359,7 @@ export class Host {
       live: (runtime, id) => {
         const held = this.registry.get(runtime, id)
         const queuePaused = held?.queue.status === 'paused'
-        return { approvalWaiting: (held?.approvals.size ?? 0) > 0, failed: held?.session.status.type === 'error', queuePaused, unconfirmedSend: held?.queue.unconfirmedSend === true, queued: held !== undefined && hasDueQueued(held), running: (held?.running.size ?? 0) > 0, subagents: held !== undefined && subagentsOutlastTurn(held.session), waiting: (held?.approvals.size ?? 0) > 0 || queuePaused,
+        return { approvalWaiting: (held?.approvals.size ?? 0) > 0, failed: held?.session.status.type === 'error', queuePaused, unconfirmedSend: held?.queue.unconfirmedSend === true, mergeStopped: this.#mergesWhenDone.stopped(runtime, id), queued: held !== undefined && hasDueQueued(held), running: (held?.running.size ?? 0) > 0, subagents: held !== undefined && subagentsOutlastTurn(held.session), waiting: (held?.approvals.size ?? 0) > 0 || queuePaused,
           // A chat the host no longer holds, after a restart, keeps the stop its kept transcript ended on.
           stopped: held ? endedUnfinished(held.session.turns.at(-1)) : this.#transcripts.lastTurnStopped(runtime, id),
           // The latest turn, so the work ledger matches a stop to the turn it was for.
@@ -6602,16 +6774,14 @@ export class Host {
         leadWorkCards(this.#withLeadAsk(await work.board()), Date.now()) ?? '<work-ledger>\nNo open work, no reminders and nothing stopped in the last day.\n</work-ledger>'].join('\n'),
     }).catch(() => {})
     // A list that cannot be read stays where it is: the Lead works without one, and says it is busy as before.
-    let waiting: LeadWaitingMessages | undefined
     try { waiting = LeadWaitingMessages.open(join(this.#state.directory, 'lead', 'waiting.json'), id => journal.state.sends.some(send => send.key === id)) }
     catch { this.#logger.warn('The messages waiting for the Lead could not be read.') }
-    this.#leadControls = new LeadControls({ journal, ...(waiting ? { waiting } : {}),
+    this.#leadControls = new LeadControls({ journal, personWrote: (device, revision) => { this.#leadBrowserWrote = device && !this.#isPhone(device) ? revision : null }, ...(waiting ? { waiting } : {}),
       readWorkContext: async turn => {
-        const expiry = presence.takeExpiryNote(turn.proactive)
-        // The person's own message under a goal whose time ran out is answered, and told so.
+        const question = presence.takeQuestionNote(turn.proactive)
         // Soon after the person comes back, their turn carries the real away window and what moved in it (#2147).
         const away = turn.proactive ? undefined : await presence.awayNote().catch(() => undefined)
-        const note = [expiry, turn.proactive ? undefined : this.#leadAutonomy?.deadlineNote(), away].filter(Boolean).join(' ') || undefined
+        const note = [question, turn.proactive ? undefined : this.#leadAutonomy?.deadlineNote(), away].filter(Boolean).join(' ') || undefined
         let cards: string | null = null
         try { await work.refresh().catch(() => {}); cards = leadWorkCards(this.#withLeadAsk(await work.board()), Date.now()) } catch (error) { if (!note || turn.proactive) throw error }
         return leadTurnContext(cards, note, turn.proactive)
@@ -6659,7 +6829,11 @@ export class Host {
       readRateLimit: () => this.#leadService?.rateLimit ?? null,
       readChatEffectQueued: () => this.#leadChats?.effectsQueued ?? false,
       service: this.#leadService, project, model: options.model ?? LEAD_MESSAGES_DEFAULTS.model,
-      now: () => Date.now(), nextId: () => `lead-card-${randomUUID()}`, push: notification => this.#push(notification),
+      now: () => Date.now(), nextId: () => `lead-card-${randomUUID()}`, push: notification => {
+        // A published projection also sees a wait that begins or ends between Inbox reads.
+        if (notification.method === 'lead/changed' && !('error' in notification.params)) this.#leadWaitAt(notification.params)
+        this.#push(notification)
+      },
       publishResult: (card, decision, contract, requireRunning) => follow.accept(card, decision, contract, requireRunning),
       reclaimBranch: (card, decision) => follow.reclaim(card, decision),
       readPersonActions: () => personActions.read(),
@@ -7071,7 +7245,7 @@ export class Host {
   }
 
   /** What is on its way to the Lead now, by the key it was sent with. */
-  readonly #leadSending = new Map<string, { readonly text: string; readonly ask: string | undefined; readonly by: string | undefined; readonly receipt: Promise<HostResult<'lead/thread/send'>> }>()
+  readonly #leadSending = new Map<string, { readonly text: string; readonly ask: HostParams<'lead/thread/send'>['ask']; readonly by: string | undefined; readonly receipt: Promise<HostResult<'lead/thread/send'>> }>()
 
   /** The same request from the same device while its first is on its way waits for that one and gets its receipt. */
   #leadSendOnce({ idempotencyKey: key, text, ask, device }: HostParams<'lead/thread/send'>, send: () => Promise<HostResult<'lead/thread/send'>>): Promise<HostResult<'lead/thread/send'>> {
@@ -7308,11 +7482,13 @@ export class Host {
         // What each conversation has waiting. A reloading client must get this
         // back: a queue that vanished on ⌘R would be the very bug queueing
         // exists to fix.
-        queues: this.registry.queues().filter((entry) => !this.#consulting.has(sessionKey(entry.runtime, entry.sessionId))),
+        queues: this.registry.queues().filter((entry) => !this.#consulting.has(sessionKey(entry.runtime, entry.sessionId)))
+          .map((entry) => ({ ...entry, queue: this.#queueView(this.registry.get(entry.runtime, entry.sessionId)!) })),
         // And what each has running in the background. Same reason: a job
         // that outlives a turn certainly outlives a window reload, and a
         // panel that forgot it would be a panel that lost the job.
         tasks: this.registry.tasks().filter((entry) => !this.#consulting.has(sessionKey(entry.runtime, entry.sessionId))),
+        merges: this.#mergesWhenDone.list(),
         runtimes: [...this.#runtimes.values()].map((runtime) => this.#infoOf(runtime)),
         // Health for every runtime, not only the one selected somewhere: a
         // client that only ever learned the active runtime's health drew
@@ -7407,11 +7583,11 @@ export class Host {
 
   // ------------------------------------------------------------------ methods
 
-  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal, assistant?: Pick<AssistantRequest, 'name' | 'stillAllowed'>): Promise<HostResult<M>> {
+  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal, assistant?: Pick<AssistantRequest, 'name' | 'stillAllowed'>, untold?: true): Promise<HostResult<M>> {
     if (assistant) return this.#call(method, params, {
       ...this.#context, ...(clientSignal ? { clientSignal } : {}), assistant: { ...assistant, projects: this.assistantGround.projects },
     })
-    if (clientSignal && (method === 'brief/read' || isForFirstMessage(method, params))) return this.#call(method, params, { ...this.#context, clientSignal })
+    if (clientSignal && (method === 'brief/read' || method === 'app/window' || isForFirstMessage(method, params))) return this.#call(method, params, { ...this.#context, clientSignal })
     // A Stop for one turn is looked at against what runs first, and stops the computer itself where that turn does.
     if ((method === 'turn/interrupt' && (params as HostParams<'turn/interrupt'>).turn === undefined) || method === 'session/close' || method === 'session/delete') {
       const target = params as { runtime: RuntimeId; sessionId: SessionId }
@@ -7438,17 +7614,29 @@ export class Host {
         leadInbox: () => this.#leadInboxRead(undefined, false),
       })
     }
-    return this.#call(method, params)
+    return this.#call(method, params, untold ? { ...this.#context, untold } : this.#context)
   }
 
-  async #call<M extends HostMethodName>(method: M, params: HostParams<M>, context = this.#context, reasonAdmission?: EffectStarted): Promise<HostResult<M>> {
+  async #call<M extends HostMethodName>(method: M, params: HostParams<M>, context = this.#context,
+    phone?: { readonly admitReason: EffectStarted | undefined }): Promise<HostResult<M>> {
     if (method === 'session/read' || method === 'session/list' || method === 'session/index' || method === 'session/search')
       this.#quietRuns.reconcileWake()
     if (method === 'approval/respond') {
-      const addressed = params as HostParams<'approval/respond'>
-      if (this.#unfinalizedFor(addressed.runtime, addressed.sessionId)) {
+      let addressed = params as HostParams<'approval/respond'>
+      const { runtime, sessionId, approvalId } = addressed
+      const record = this.registry.get(runtime, sessionId)
+      const approval = record?.approvals.get(String(approvalId))
+      const reply = addressed.decision
+      // A desktop Decline dismisses the old request once its wait has ended.
+      if (!phone && approval?.type === 'userInput' && approval.canDecline && reply.type === 'answers' &&
+          !Object.keys(reply.answers).length && !Object.keys(reply.text ?? {}).length &&
+          this.#questions.expired(questionKey(runtime, sessionId), approvalId) &&
+          !this.#lateAnswers.has(approvalKey(runtime, sessionId, approvalId))) {
+        addressed = { ...addressed, decision: { type: 'cancel' } }
+        params = addressed as HostParams<M>
+      }
+      if (this.#unfinalizedFor(runtime, sessionId)) {
         const decision = addressed.decision
-        const approval = this.registry.get(addressed.runtime, addressed.sessionId)?.approvals.get(String(addressed.approvalId))
         const safe = decision.type === 'cancel' || decision.type === 'option' && approval && 'options' in approval &&
           approval.options.some(option => option.id === decision.optionId && option.intent === 'deny')
         if (!safe) throw Object.assign(new OpenUnavailableError(), { approvalNotDelivered: true })
@@ -7519,6 +7707,7 @@ export class Host {
     const decided = answered?.decision
     const intent = decided && pendingApproval && 'options' in pendingApproval ? pendingApproval.options.find(option =>
       decided.type === 'option' ? option.id === decided.optionId : decided.type === 'cancel' && option.intent === 'cancel')?.intent : undefined
+    let cancelled: ((had: boolean) => void) | undefined
     try {
       if (answered && reason !== undefined && pendingApproval) {
         // Some requests offer no plain refusal, only to cancel the turn: that turns the request down too.
@@ -7527,7 +7716,18 @@ export class Host {
         }
       }
       if (answered && pendingApproval) this.#carefulChanges.answering(answered, pendingApproval, answered.decision)
-      const result = await dispatch(context, method, params)
+      if (answered && pendingApproval) {
+        // What the desk asks itself (a browser hand-off) refuses that one call when it is cancelled, and the turn goes on.
+        if (intent === 'cancel' && !this.#heldAnswers.has(approvalKey(answered.runtime, answered.sessionId, answered.approvalId))) cancelled = this.#mergesWhenDone.cancels(answered)
+        else if (reason !== undefined) this.#mergesWhenDone.refused(answered)
+      }
+      if (method === 'jobs/stop') this.#stoppedJob((params as HostParams<'jobs/stop'>).jobId)
+      const result = await this.#mergesWhenDone.around(method, params, () => dispatch(context, method, params)).catch((error: unknown) => {
+        // Without that word on it, the agent may have had the answer all the same.
+        cancelled?.((error as { approvalNotDelivered?: unknown } | null)?.approvalNotDelivered !== true)
+        throw error
+      })
+      cancelled?.(result === null)
       // Opened, or its body read: a job notice that waited for somewhere to go can go now.
       if ((method === 'session/resume' || method === 'session/read') && typeof address?.runtime === 'string' && typeof address.sessionId === 'string') {
         this.#jobNotices.nudge(address.runtime, address.sessionId)
@@ -7551,7 +7751,8 @@ export class Host {
           const personSeat = this.#retiredPersonSeat(approvalRecord)
           const input = recordDeskInput([{ type: 'text', text: declinedWithReason(reason) }])
           const message = this.registry.enqueue(approvalRecord, this.#nextQueuedId(), input,
-            reasonAdmission, undefined, personSeat ?? undefined, undefined, true)
+            phone?.admitReason, undefined, personSeat ?? undefined, undefined, true)
+          this.#noteQueued(approvalRecord, message)
           if (this.#queueStops.get(approvalRecord) !== reasonStop) {
             // Held, but still ahead of what was typed before it.
             this.registry.moveQueued(approvalRecord, message.id, 0)
@@ -7625,6 +7826,14 @@ export class Host {
   async #providerOf(runtime: string, cwd: string): Promise<string | null> {
     const agent = this.#runtimes.get(runtime)
     return agent ? reportedProvider(agent, cwd, Boolean(this.options.accounts?.slotOf(agent.info)?.gateway)) : null
+  }
+
+  /** How this agent is set up in `cwd` (`AgentRuntime.setupAt`), and the endpoint an account of it runs through. */
+  async #agentSetup(runtime: string, cwd: string): Promise<string> {
+    const agent = this.#runtimes.get(runtime)
+    if (!agent) return ''
+    const gateway = this.options.accounts?.slotOf(agent.info)?.gateway
+    return JSON.stringify([await agent.setupAt?.(cwd) ?? '', gateway ? [gateway.name, plainAddress(gateway.endpoint)] : null])
   }
 
   /** A view may have waited on evidence while a newer document or Seat was installed. */
@@ -7939,14 +8148,12 @@ export class Host {
     const real = await realpath(folder)
     if (!(await stat(real)).isDirectory()) throw new Error('Choose a project folder, then try again.')
     const selected = this.#state.state.workspaces.find(entry => samePath(entry.path, folder))
-    if (selected && isShellProjectIdentity(selected.shellIdentity) &&
-      (typeof selected.realPath !== 'string' || !samePath(selected.realPath, real) ||
-        !await shellProjectUnchanged(selected.realPath, selected.shellIdentity))) {
-      // The common case by far: `git init` in a folder opened before it had Git. Said as that, not as a "change".
-      if (selected.shellIdentity.gitCommonDir === null && (await shellCheckoutIdentity(real).catch(() => null))?.gitCommonDir) {
-        throw new Error('This folder became a Git project after you opened it. Open the folder again, then try again.')
-      }
-      throw new Error('The project checkout changed. Open the project folder again, then try again.')
+    if (selected && isShellProjectIdentity(selected.shellIdentity)) {
+      const saved = savedWorkspaceBinding(selected)
+      const now = typeof selected.realPath !== 'string' || !samePath(selected.realPath, real) ? null
+        : await this.#projectNow(selected, saved ?? { path: selected.realPath }, selected.shellIdentity)
+      if (now === 'git') throw new Error(PROJECT_GOT_GIT)
+      if (now === null) throw new Error('The project checkout changed. Open the project folder again, then try again.')
     }
     // An existing identity must still agree. Starting a Team never silently
     // replaces a captured boundary that changed since the person opened it.
@@ -8013,6 +8220,22 @@ export class Host {
     }
   }
 
+  /**
+   * The Git a saved project has now (`shellProjectNow`). One that was opened without Git and has its own since is saved
+   * with it, and goes on without being opened again, where its folder is still the one the person opened.
+   */
+  async #projectNow(entry: WorkspaceRecord, folder: WorkspaceFolderBinding, saved: ShellProjectIdentity): Promise<ShellProjectIdentity | 'git' | null> {
+    const now = await shellProjectNow(folder.path, saved)
+    if (now === null || now === 'git' || now === saved) return now
+    // Which folder it is has to be on record: by its path alone, another one with Git in it reads the same.
+    if (folder.identity === undefined) return 'git'
+    const read = await measureWorkspaceFolder(folder.path)
+    if (read.settled !== 'value' || !sameWorkspaceFolder(read.value, folder)) return null
+    await this.#state.keepProjectGit(entry, now).catch(error => this.#logger.warn('could not save the Git of a project', { error: describeError(error) }))
+    this.#refreshWorkspaceRoots()
+    return now
+  }
+
   /** Only person-opened or explicitly selected Team projects admit shell authority; session listings never do. */
   async #admitShellProject(project: string | null | undefined, checkout?: string, { startFolder, skipStale = false }: {
     readonly startFolder?: string; readonly skipStale?: boolean
@@ -8029,19 +8252,23 @@ export class Host {
     const entries = [...this.#state.state.workspaces].sort((a, b) =>
       Number(matches(b.shellIdentity)) - Number(matches(a.shellIdentity)))
     for (const entry of entries) {
-      const identity = entry.shellIdentity
+      let identity = entry.shellIdentity
       const folder = savedWorkspaceBinding(entry)
       if (!isShellProjectIdentity(identity) || !folder) continue
       const opened = folder.path
+      // A worktree the desk made is listed for its own sake: it says nothing of the project it is of, which may be closed.
+      if (this.#state.deskWorktreeMark(entry).deskWorktree && !pathWithin(opened, preferred ?? real)) continue
       // Only stored roots or a checkout of the stored Git identity can be candidates.
       const named = samePath(real, identity.project) || samePath(real, opened) || samePath(real, identity.checkoutRoot)
       const related = wanted && identity.gitCommonDir !== null && samePath(wanted.gitCommonDir, identity.gitCommonDir)
       if (!named && !related) continue
       const observed = await measureWorkspaceFolder(opened, undefined, folderReadDeadline(opened, startFolder))
-      if (observed.settled !== 'value' || !sameWorkspaceFolder(observed.value, folder) || !await shellProjectUnchanged(opened, identity)) {
+      const now = observed.settled === 'value' && sameWorkspaceFolder(observed.value, folder) ? await this.#projectNow(entry, folder, identity) : null
+      if (now === null || now === 'git') {
         if (skipStale) continue
-        throw new Error('The project checkout changed or is no longer open. Open it again before running shell commands.')
+        throw new Error(now === 'git' ? PROJECT_GOT_GIT : PROJECT_CHANGED)
       }
+      identity = now
       // A redirected candidate cannot redefine the captured project either.
       if (!named && (!wanted || !samePath(real, wanted.checkoutRoot))) continue
       return identity
@@ -8049,67 +8276,117 @@ export class Host {
     return undefined
   }
 
+  /**
+   * Where a call's tools work. A chat's own folder decides it, or a Seat's own placement, never the project the window
+   * shows: that one serves only a call no chat made, and a chat that has no folder at all (`docs/decisions.md`, "A
+   * chat's tools work in the chat's own project"). Where there is no place, the answer is why: a tool that asks for a
+   * folder says so, and one that needs none runs.
+   */
   async #shellWorkspace(scope: ScopeQuery): Promise<WorkspaceAdmission | undefined> {
     const flow = this.#jobs?.flowWorkspace(scope)
     if (flow) return { root: await flow, enterCheckout: true }
-    const record = scope.runtime && scope.sessionId ? this.registry.get(scope.runtime, scope.sessionId) : undefined
+    try { return await this.#placeOf(scope) } catch (error) { return { noPlace: error instanceof Error ? error.message : String(error) } }
+  }
+
+  /** The same, thrown where there is no place. */
+  async #placeOf(scope: ScopeQuery): Promise<WorkspaceAdmission | undefined> {
+    // A conversation is its agent's: named without one, it is none this desk can look up.
+    if (scope.sessionId && !scope.runtime) throw new Error(CHAT_NOT_OPEN)
+    const caller = scope.runtime && scope.sessionId ? this.#placedAs(scope.runtime, scope.sessionId) : undefined
+    if (caller === null) return this.#unplacedWorkspace(scope.runtime!)
+    const record = caller && this.registry.get(caller.runtime, caller.sessionId)
     const test = record && this.#sessionIndex.testCheckout(record.runtime, record.session.id)
     if (test) await this.#sessionWorktrees.verifyTest(test, record.session.cwd)
     // Durable records are candidates, re-admitted against person-opened projects on every invocation.
-    const retained = record ? this.#evidence.seats.latestKeptOf(record.runtime, record.session.id) : null
-    const kept = record && !record.shellCheckout ? retained : null
-    let checkout = record?.shellCheckout ?? kept?.checkout
-    let admitted: ShellProjectIdentity | undefined
-    let ordinaryRoot: string | undefined
-    // The ordinary conversation's own folder, as a real path: where a fallback to its project's main checkout runs.
-    let ordinaryCwd: string | undefined
-    // Runtime cwd is only a candidate for an ordinary conversation, never a replacement for Seat placement.
-    if (record && !retained && !record.seatedAs && !this.#seating.has(sessionKey(record.runtime, record.session.id)) &&
-      (!record.shellCheckout || record.shellCheckout.source === 'fallback') && isAbsolute(record.session.cwd)) {
-      const realCwd = await realpath(record.session.cwd).catch(() => undefined)
-      ordinaryCwd = realCwd
-      const requested = realCwd ? await shellCheckoutIdentity(realCwd) : null
-      if (realCwd && requested && !samePath(requested.gitDir, requested.gitCommonDir) &&
-        (samePath(realCwd, requested.checkoutRoot) || realCwd.startsWith(`${requested.checkoutRoot}${sep}`))) {
-        const openedCheckoutRoots = this.#state.state.workspaces.flatMap((entry) =>
-          savedWorkspaceBinding(entry) && isShellProjectIdentity(entry.shellIdentity) ? [entry.shellIdentity.checkoutRoot] : [])
-        const eligible = await this.#worktrees.shellCheckoutEligible(requested.checkoutRoot, requested.checkoutRoot, openedCheckoutRoots)
-        const candidate = eligible ? await this.#admitShellProject(requested.checkoutRoot, requested.checkoutRoot) : undefined
-        if (candidate && !samePath(requested.checkoutRoot, candidate.project) && samePath(requested.gitCommonDir, candidate.gitCommonDir ?? '')) {
-          const root = await this.#worktrees.shellRoot(candidate.project, requested.checkoutRoot, candidate.gitCommonDir, candidate.checkoutRoot)
-          if (samePath(root, requested.checkoutRoot)) {
-            checkout = { project: candidate.project, cwd: root, source: 'own' }
-            admitted = candidate
-            ordinaryRoot = root
-          }
-        }
-      }
+    const retained = caller ? this.#evidence.seats.latestKeptOf(caller.runtime, caller.sessionId) : null
+    // A Seat's folder is the one the host placed it in; what its agent reports never replaces that.
+    const key = caller && sessionKey(caller.runtime, caller.sessionId)
+    const seated = retained !== null || Boolean(record?.seatedAs) || key !== undefined && (this.#seating.has(key) || this.#consulting.has(key))
+    if (caller && !seated) {
+      // The folder the desk keeps for the chat, or was handed as it opened it again; where there is none, or it is gone, the
+      // one its agent says it works in. One that is not loaded, as when its job outlived it, has both in the index.
+      const folders = [this.#sessionIndex.folder(caller.runtime, caller.sessionId)?.binding.path ?? this.#openedIn.get(key!),
+        record?.session.cwd ?? this.#sessionIndex.get(caller.runtime, caller.sessionId)?.cwd].filter(one => one !== undefined && isAbsolute(one))
+      if (folders.length > 0) return this.#ordinaryWorkspace(folders as string[], record, test?.path)
     }
-    admitted ??= await this.#admitShellProject(checkout?.project, checkout?.cwd)
-    const identity = admitted ?? await this.#admitShellProject(this.#shellProject)
+    const checkout = record?.shellCheckout ?? retained?.checkout
+    const admitted = await this.#admitShellProject(checkout?.project, checkout?.cwd)
+    if (seated && !admitted) throw new Error(this.#savedByOlder(checkout?.project) ? CHAT_PROJECT_OLD : CHAT_NOT_OPEN)
+    const identity = admitted ?? await this.#admitShellProject(this.#shellProject, this.#shellOpened ?? undefined)
     if (!identity) {
-      if (test || this.#shellProject) throw new Error('The project checkout changed or is no longer open. Open it again before running shell commands.')
+      if (this.#shellProject) throw new Error(PROJECT_CHANGED)
       return undefined
     }
-    // A foreign or stale project loses its cwd as well; it cannot authorize a lane of the fallback project.
     const project = identity.project
-    const cwd = ordinaryRoot ?? await this.#worktrees.shellRoot(project, admitted ? checkout?.cwd : undefined, identity.gitCommonDir, identity.checkoutRoot)
-    if (test && !samePath(cwd, test.path)) throw new Error('The test checkout is no longer available.')
-    // A Seat owns its placement only while shellRoot can still return that admitted checkout.
-    const placement = checkout && (kept ? await realpath(checkout.cwd).catch(() => undefined) : checkout.cwd)
-    const source = admitted && checkout && placement && samePath(cwd, placement)
-      ? ordinaryRoot ? 'own' : record?.shellCheckout?.source ?? (kept ? 'own' : 'fallback')
-      : 'fallback'
-    if (record) record.shellCheckout = { project, cwd, source }
-    // A conversation working in the project's main checkout while the desk has a linked worktree open falls back to the
-    // main checkout, which the open workspace also admits; without entering it, a call ran in the open worktree and read
-    // that checkout's files instead of the conversation's own (a phone-started session's `hello` read as missing).
-    // Both sides as real paths: the root may be spelt through a symlink (/tmp for /private/tmp) while the folder is not,
-    // and a root that cannot be resolved is no fallback (the call then stays where it was).
-    const realRoot = ordinaryCwd === undefined ? undefined : await realpath(cwd).catch(() => undefined)
-    const inFallback = ordinaryCwd !== undefined && realRoot !== undefined &&
-      (samePath(ordinaryCwd, realRoot) || ordinaryCwd.startsWith(`${realRoot}${sep}`))
-    return { root: cwd, enterCheckout: (source === 'own' || inFallback) && !samePath(cwd, this.#shellCheckoutRoot ?? '') }
+    // A Seat owns its placement only while shellRoot can still return that admitted checkout; after that, it is in its project's main one.
+    const root = await this.#worktrees.shellRoot(project, admitted ? checkout?.cwd : undefined, identity.gitCommonDir, identity.checkoutRoot)
+    if (test && !samePath(root, test.path)) throw new Error('The test checkout is no longer available.')
+    const placement = checkout && (record?.shellCheckout ? checkout.cwd : await realpath(checkout.cwd).catch(() => undefined))
+    const source = admitted && placement && samePath(root, placement) ? record?.shellCheckout?.source ?? 'own' : 'fallback'
+    if (record) record.shellCheckout = { project, cwd: root, source }
+    return { root, enterCheckout: source === 'own' && !samePath(root, this.#shellCheckoutRoot ?? '') }
+  }
+
+  /** Whether a Seat's project is in the list as an older version saved it, without which folder or which Git it is. */
+  #savedByOlder(project: string | undefined): boolean {
+    return project !== undefined && this.#state.state.workspaces.some(entry => typeof entry.path === 'string' && !entry.fromBackup &&
+      samePath(savedWorkspaceFolder(entry) ?? entry.path, project) && (!savedWorkspaceBinding(entry) || !isShellProjectIdentity(entry.shellIdentity)))
+  }
+
+  /** The conversation whose place a call has: the caller, or, for a helper the desk has nothing of, the chat that started it. Null when nobody has said which. */
+  #placedAs(runtime: RuntimeId, sessionId: SessionId): { readonly runtime: RuntimeId; readonly sessionId: SessionId } | null {
+    let at = { runtime, sessionId }
+    for (let depth = 0; depth < 8; depth += 1) {
+      if (this.registry.get(at.runtime, at.sessionId) || this.#evidence.seats.latestKeptOf(at.runtime, at.sessionId) || this.#sessionIndex.get(at.runtime, at.sessionId)) return at
+      const parent = this.#grantPort.parent({ runtime: String(at.runtime), sessionId: String(at.sessionId) })
+      if (!parent) return null
+      at = { runtime: runtimeId(parent.runtime), sessionId: makeSessionId(parent.sessionId) }
+    }
+    return null
+  }
+
+  /**
+   * A helper can call a tool before its chat has reported it. It is from one of its agent's chats, open or with helpers at
+   * work, so where those are all in one place, that is its place. Which of them is at work says nothing: a chat whose own
+   * turn is over can have helpers still.
+   */
+  async #unplacedWorkspace(runtime: RuntimeId): Promise<WorkspaceAdmission> {
+    const helping = ({ status }: Session) => status.type === 'idle' && status.subagentsRunning === true
+    const chats = this.registry.all().filter(record => record.runtime === runtime && (record.live || record.running.size > 0 || helping(record.session)))
+    const places = await Promise.all(chats.map(record => this.#shellWorkspace({ runtime, sessionId: record.session.id })))
+    const [first] = places, { root, noPlace } = placeIn(first)
+    // None of them has a place: then neither has it, for the same reason.
+    const alike = first !== undefined && places.every(place => root === undefined ? placeIn(place).noPlace === noPlace : samePath(placeIn(place).root ?? '', root))
+    if (!alike) throw new Error(CHAT_UNPLACED)
+    return first
+  }
+
+  /** The place of a chat that is nobody's Seat, looked up afresh for each call. */
+  async #ordinaryWorkspace(folders: readonly string[], record: SessionRecord | undefined, test: string | undefined): Promise<WorkspaceAdmission> {
+    try {
+      await this.#recoverActionFolder(folders[0])
+      const { project, root } = await chatPlace(folders, {
+        workspaces: this.#state.state.workspaces,
+        deskWorktree: entry => this.#state.deskWorktreeMark(entry).deskWorktree === true,
+        chatFolders: managedChatFolders(this.#state),
+        links: openProjectLinks(this.#state, this.#state.state.workspaces.flatMap(rememberedSpellings)),
+        linked: path => readLinkedRepository(path).then(folder => samePath(directFolderPath(path), folder.path), () => false),
+        stands: async (entry, folder, identity) => {
+          const read = await measureWorkspaceFolder(folder.path)
+          const now = read.settled === 'value' && sameWorkspaceFolder(read.value, folder) ? await this.#projectNow(entry, folder, identity) : null
+          if (now === null || now === 'git') throw new Error(now === 'git' ? PROJECT_GOT_GIT : PROJECT_CHANGED)
+          return now
+        },
+        made: checkoutRoot => this.#worktrees.shellCheckoutEligible(checkoutRoot, checkoutRoot),
+      })
+      if (test !== undefined && !samePath(root, test)) throw new Error('The test checkout is no longer available.')
+      if (record) record.shellCheckout = { project, cwd: root, source: 'own' }
+      // Always entered: whether the window shows this folder too can change before the call runs.
+      return { root, enterCheckout: true }
+    } catch (error) {
+      if (record) record.shellCheckout = null
+      throw error
+    }
   }
 
   /** One plugin tool, used by an assistant: in a project the person opened, and ended when the assistant goes or after `ASSISTANT_TOOL_MS`. */
@@ -8207,10 +8484,9 @@ export class Host {
     const folder = binding ? (await readWorkspaceFolder(candidate, binding)).path : await realpath(candidate)
     const observed = await shellCheckoutIdentity(folder)
     const cwd = observed?.checkoutRoot ?? folder
-    const identity = exact ? exact.shellIdentity :
-      await this.#admitShellProject(sessionId === undefined ? folder : cwd, cwd, { skipStale: true })
-    if (!identity) return null
-    if (exact && (!isShellProjectIdentity(identity) || !await shellProjectUnchanged(folder, identity))) return null
+    const identity = !exact ? await this.#admitShellProject(sessionId === undefined ? folder : cwd, cwd, { skipStale: true })
+      : binding && isShellProjectIdentity(exact.shellIdentity) ? await this.#projectNow(exact, binding, exact.shellIdentity) : null
+    if (!identity || identity === 'git') return null
     if (observed ? !identity.gitCommonDir || !samePath(observed.gitCommonDir, identity.gitCommonDir) : identity.gitCommonDir !== null) return null
     if (placement && !samePath(identity.project, await realpath(placement.project))) return null
     // A missing or ineligible linked checkout must never become the main checkout.
@@ -8363,6 +8639,16 @@ export class Host {
    * back. A Flow's own seats are told by the run (`FlowExecutions`), in the
    * run's words; this is for a Seat a person seated with a card.
    */
+  /** What an Agent a person seats is told of the Team beside its brief: its card, if it has one, and how work reaches it. */
+  async #seatTeamOrder(goal: Goal, input: GoalSeatRequest): Promise<string> {
+    const card = input.card === undefined ? null : this.#seatCardOrder(goal.id, input.card)
+    // A Flow's own rules hand its work on; the desk does it only on a Team without one.
+    if (this.#flows?.hasRun(goal.id)) return card ?? ''
+    const agent = (await this.#agents.read(input.agent, goal.root))?.definition
+    const grant = input.grant?.kind === 'ceiling' ? input.grant.level : input.grant ? ceilingOfPermission(input.grant.permission) : 'edit'
+    return [card, agent && reviewsIn({ agent, grant }) ? REVIEWER_JOINS : MEMBER_JOINS].filter(Boolean).join('\n\n')
+  }
+
   #seatCardOrder(goal: string, card: number): string {
     const found = this.#team.stateFor(goal).intents.find(one => one.id === card)
     let sentence: string | null = null
@@ -8409,7 +8695,9 @@ export class Host {
         ...intent,
         state: 'claimed' as const,
         // Where the Seat's checkout stood as it took the card: the start of this card's work.
-        claim: { runtime: runtime as RuntimeId, sessionId, at, cwd: identity?.checkoutRoot ?? physical, head: opening.checkout.head, upstream, dirtyPaths, checkoutMark },
+        claim: { runtime: runtime as RuntimeId, sessionId, at, cwd: identity?.checkoutRoot ?? physical, head: opening.checkout.head, upstream, dirtyPaths,
+          // Before the first commit there is no history to compare with later, rather than one that could not be read.
+          ...(opening.checkout.head === null && checkoutMark === null ? {} : { checkoutMark }) },
         // A live claim measures to HEAD, not to wherever it last stopped.
         until: null,
         untilBranch: undefined,
@@ -8599,24 +8887,74 @@ export class Host {
     }
   }
 
-  async #archiveTeamMembers(team: string): Promise<{ archived: number; stayed: number }> {
+  async #archiveTeamMembers(team: string, untold?: true): Promise<NonNullable<WrapLeft['conversations']>> {
+    const context = untold ? { ...this.#context, untold } : this.#context
     let archived = 0, stayed = 0
+    const reports: string[] = []
     const known = this.#sessionIndex.teamMembers(team)
     for (const row of known) {
       const record = this.registry.get(row.runtime, row.id)
       if (record && (record.running.size > 0 || isBusy(record.session) || record.queue.messages.length > 0)) { stayed++; continue }
       // The desk can have stopped between a member's archive and the end of its worktree.
-      if (row.archived) { await settleArchived(this.#context, row.runtime, row.id).catch(() => {}); archived++; continue }
+      if (row.archived) { reports.push(...(await settleArchived(context, row.runtime, row.id).catch(() => null))?.worktree?.reports ?? []); archived++; continue }
       try {
-        await archiveConversation(this.#context, { runtime: row.runtime, sessionId: row.id, archived: true })
+        reports.push(...(await archiveConversation(context, { runtime: row.runtime, sessionId: row.id, archived: true }))?.worktree?.reports ?? [])
         archived++
       } catch { stayed++ }
     }
-    return { archived, stayed }
+    return { archived, stayed, ...(reports.length ? { reports } : {}) }
+  }
+
+  async #releaseReadingLane(seat: SeatId): Promise<void> {
+    // At a start the waiting messages are not back yet, so this waits for them.
+    if (!this.#repliesRestored) { this.#readingLanesLeft.push(seat); return }
+    // At a quit nothing more is let go: the next start does it.
+    if (this.#disposed) return
+    const lane = this.#lanes.forSeat(seat)
+    if (!lane?.reading || lane.state === 'released') return
+    try {
+      await this.#lanes.release(lane.id)
+    } catch (error) {
+      this.#logger.warn('a reading lane could not be let go; it stays retained', { lane: lane.id, error: error instanceof Error ? error.message : String(error) })
+      await this.#lanes.retain(lane.id)
+    }
+  }
+
+  /** The ports a start is still giving back; a quit waits for the lane being looked at. */
+  #lanesFreeing: Promise<void> = Promise.resolve()
+
+  /**
+   * What a start held back until the waiting messages were restored. Not waited
+   * for: each old lane asks its ports, and where an address swallows calls
+   * that is a wait for every one of them.
+   */
+  #freeLanesAtStart(): void {
+    this.#repliesRestored = true
+    this.#lanesFreeing = (async () => {
+      for (const seat of this.#readingLanesLeft.splice(0)) await this.#releaseReadingLane(seat)
+      await this.#lanes.reap()
+    })().catch((error: unknown) => { this.#logger.warn('unused lane ports could not be given back', { error: describeError(error) }) })
+  }
+
+  /**
+   * Whether a chat in this lane's folder holds its ports: one there that is not archived, whoever it is (begun or forked
+   * there, or a member who has left), whether the desk lists it yet or only an agent has it open. One archived, as a
+   * wrapped Team's members are, is put away: what it still runs is asked for apart. A read-only member's own lane goes
+   * with that member, whose chat is the one thing it was made for.
+   */
+  #chatGivenPorts(lane: Lane): boolean {
+    if (!lane.cwd) return false
+    const folder = canonicalPlace(lane.cwd)
+    const own = lane.reading && lane.seat !== null ? this.#evidence.seats.byId(lane.seat as SeatId)?.session : undefined
+    const counts = (runtime: RuntimeId, id: SessionId): boolean => !(own && own.runtime === runtime && own.sessionId === id)
+    return this.#sessionIndex.everIn(folder).some((row) => row.listed === 1 && counts(row.runtime, row.id)) ||
+      this.registry.all().some((record) => record.live !== null && counts(record.runtime, record.session.id) &&
+        !this.#sessionIndex.archived(record.runtime, record.session.id) && !this.#sessionIndex.isRemoved(record.runtime, record.session.id) &&
+        worktreePathWithin(folder, canonicalPlace(record.session.cwd)))
   }
 
   async #clearGoalWrap(operation: Extract<GoalOperation, { kind: 'wrap' }>): Promise<WrapLeft> {
-    const conversations = await this.#archiveTeamMembers(operation.goal), kept = await this.#goals.clearLanes(operation)
+    const conversations = await this.#archiveTeamMembers(operation.goal, operation.untold), kept = await this.#goals.clearLanes(operation)
     return { conversations, ...(kept ? { kept } : {}) }
   }
 
@@ -8678,6 +9016,7 @@ export class Host {
       },
     }, document.goal.revision)
     this.#team.closeGoalWaits(operation.goal)
+    await this.#lanes.reap(operation.goal)
     // A trigger Goal's reservation settles against its final spend — never awaited inside the Goal's queue.
     this.#intake.wrapped(operation.goal)
     try {
@@ -8701,15 +9040,38 @@ export class Host {
     try { this.#browserSites.stopTurn({ runtime, sessionId }) } catch { /* A stop is never held up by the browser. */ }
   }
 
+  /** A queued reply is on its way to the agent and has no turn yet: a Stop is refused, and stops nothing. */
+  #stillStarting(runtime: RuntimeId, id: SessionId): boolean {
+    return this.#sendingNow.get(sessionKey(runtime, id))?.queued === true && !this.registry.get(runtime, id)?.running.size
+  }
+
   async #interruptLive(runtime: RuntimeId, live: AgentSession): Promise<void> {
     const key = sessionKey(runtime, live.id)
-    if (this.#sendingNow.get(key)?.queued && !this.registry.get(runtime, live.id)?.running.size) {
+    if (this.#stillStarting(runtime, live.id)) {
       throw new Error('A queued reply is still starting. Try Stop again once it has started.')
     }
     const stopped = this.#quietRuns.stopped(key)
     this.#turnSignals.stop(runtime, live.id)
-    await live.interrupt()
+    this.#mergesWhenDone.interrupted(runtime, live.id)
+    // The stop goes out first, so the agent never goes on from a withdrawn question.
+    const unheard = this.#unheardOnceStopped(runtime, live.id)
+    const ending = live.interrupt()
+    this.#withdrawApprovals(runtime, live.id, unheard, 'The turn was stopped before it was answered.')
+    await ending
     stopped()
+  }
+
+  /**
+   * The questions an answer would reach nobody for once their turn is stopped. A run that waits on a Seat's question
+   * hears a late answer in a turn of its own (`#answerStoppedQuestion`), so that one stays. What the desk itself asks
+   * is withdrawn by whoever asks it, and a permission by its agent.
+   */
+  #unheardOnceStopped(runtime: RuntimeId, id: SessionId): readonly Approval[] {
+    const key = questionKey(String(runtime), String(id))
+    return [...this.registry.get(runtime, id)?.approvals.values() ?? []].filter(one =>
+      (one.type === 'userInput' || one.type === 'elicitation') &&
+      !this.#heldAnswers.has(approvalKey(String(runtime), String(id), String(one.id))) &&
+      !this.#questions.awaited(key, String(one.id)))
   }
 
   /**
@@ -8736,6 +9098,114 @@ export class Host {
   /** A Goal's open Seats that draw on this desk's accounts. */
   #spendingSeats(goal: string): readonly SeatRecord[] {
     return this.#evidence.seats.all().filter((seat) => seat.board === goal && seat.closed === null && !seat.restored)
+  }
+
+  /** The turns of Seats running now, for their records (`SeatRecord.ran`). */
+  readonly #seatTurns = new Map<string, {
+    readonly seat: SeatId
+    readonly board: string | null
+    readonly runtime: RuntimeId
+    readonly session: SessionId
+    readonly turn: TurnId
+    readonly startedAt: number
+    on: readonly SeatTurnOn[]
+    /** The steps of a reply that was taken back: what still comes of them is nobody's work. */
+    takenBack?: ReadonlySet<string>
+  }>()
+
+  /** A model's name by its id: as the chat's own choices give it, else as its agent's list does. */
+  #modelName(record: SessionRecord, id: string): string | null {
+    const choices = (record.live?.options() ?? record.session.options ?? []).find(one => one.id === 'model')
+    if (choices?.type === 'select' && choices.choices.some(one => one.value === id)) return runningOn([{ ...choices, currentValue: id }]).model
+    return this.#runtimeCache.get(record.runtime).models?.find(one => one.id === id)?.displayName ?? id
+  }
+
+  /** What a session is on now, in its agent's words; the model's id where its list has no name for it. */
+  #runningOn(record: SessionRecord): SeatRunningOn {
+    const on = runningOn(record.live?.options() ?? record.session.options ?? [])
+    if (on.model !== null) return on
+    const id = sessionModel(record.session)
+    return { ...on, model: id === null ? null : this.#modelName(record, id) }
+  }
+
+  #keepSeatTurn(held: { readonly seat: SeatId; readonly board: string | null; readonly turn: TurnId; readonly startedAt: number; readonly on: readonly SeatTurnOn[] }, end?: { readonly endedAt: number; readonly workedMs: number }): void {
+    this.#seatRanChanged(held.board, held.seat, this.#evidence.seats.keepTurn(held.seat, {
+      turn: String(held.turn), startedAt: held.startedAt, endedAt: end?.endedAt ?? null, workedMs: end?.workedMs ?? null, on: held.on,
+    }))
+  }
+
+  #seatTurnBegan(seat: SeatRecord, record: SessionRecord, turn: Turn): void {
+    const key = JSON.stringify([record.runtime, record.session.id, turn.id])
+    if (this.#seatTurns.has(key)) return
+    const held = {
+      seat: seat.id, board: seat.board, runtime: record.runtime, session: record.session.id, turn: turn.id,
+      startedAt: believableInstant(turn.startedAt) ?? Date.now(),
+      // What it is on; it is said to have run on it once the agent does something.
+      on: [{ ...this.#runningOn(record), at: Date.now() }] as readonly SeatTurnOn[],
+    }
+    this.#seatTurns.set(key, held)
+    this.#keepSeatTurn(held)
+  }
+
+  /** The first thing an agent does on a model is when its turn counts as run on it. */
+  #seatTurnHeard(runtime: RuntimeId, event: Extract<AgentEvent, { type: 'item/started' | 'item/delta' | 'item/completed' | 'turn/plan' | 'turn/diff' }>): void {
+    const held = this.#seatTurns.get(JSON.stringify([runtime, event.sessionId, event.turnId]))
+    const last = held?.on.at(-1)
+    if (!held || !last || last.did) return
+    if ((event.type === 'item/started' || event.type === 'item/completed') && !agentDidWork({ status: 'inProgress', items: [event.item] })) return
+    const step = event.type === 'item/started' || event.type === 'item/completed' ? event.item.id : event.type === 'item/delta' ? event.itemId : null
+    if (step !== null && held.takenBack?.has(String(step))) return
+    held.on = [...held.on.slice(0, -1), { ...last, did: true }]
+    this.#keepSeatTurn(held)
+  }
+
+  /** The agent went on with a turn on another model. */
+  #seatTurnMoved(runtime: RuntimeId, event: Extract<AgentEvent, { type: 'turn/model' }>): void {
+    const held = this.#seatTurns.get(JSON.stringify([runtime, event.sessionId, event.turnId]))
+    const last = held?.on.at(-1)
+    const record = this.registry.get(runtime, event.sessionId)
+    if (!held || !last || !record || held.on.length >= TURN_MODELS_LIMIT) return
+    const model = this.#modelName(record, event.model)
+    if (model === last.model && !event.takenBack) return
+    // What was written of the reply that was taken back is not its model's work.
+    const before = event.takenBack ? held.on.map(({ did: _did, ...one }) => one) : held.on
+    if (event.takenBack) held.takenBack = new Set(record.session.turns.find(one => one.id === event.turnId)?.items.map(one => String(one.id)))
+    held.on = [...before, { model, effort: event.effortless ? null : last.effort, at: Date.now() }]
+    this.#keepSeatTurn(held)
+  }
+
+  /**
+   * Keeps the end of every Seat turn no longer running: completed, cut by a
+   * quit, or gone with its agent. The time is the turn's own where its runtime
+   * measured it, else the desk's clock, less the time without a connection.
+   */
+  #settleSeatTurns(): void {
+    for (const [key, held] of this.#seatTurns) {
+      const record = this.registry.get(held.runtime, held.session)
+      if (record?.running.has(held.turn)) continue
+      this.#seatTurns.delete(key)
+      const turn = record?.session.turns.find(one => one.id === held.turn)
+      const endedAt = believableInstant(turn?.completedAt) ?? Date.now()
+      const offline = turn ? turnOfflineMs({ status: 'completed', completedAt: endedAt, connectionGaps: turn.connectionGaps }, endedAt) : 0
+      const workedMs = Math.max(0, (typeof turn?.durationMs === 'number' ? turn.durationMs : endedAt - held.startedAt) - offline)
+      let on = held.on
+      // The turn as it ended is the fuller word: what only the failure's own words wrote was not the agent's work,
+      // and what arrived with the ending alone was.
+      if (turn?.status === 'failed' && !agentDidWork(turn)) on = on.map(({ did: _did, ...one }) => one)
+      else if (turn && !held.takenBack && agentDidWork(turn) && !on.some(one => one.did)) on = [...on.slice(0, -1), { ...on.at(-1)!, did: true }]
+      // A model the agent named only once the turn was under way. What was written before it is not rewritten.
+      const last = on.at(-1)!
+      const named = last.model === null && record ? this.#runningOn(record).model : null
+      if (named !== null && on.length < TURN_MODELS_LIMIT) on = [...on, { model: named, effort: last.effort, at: endedAt, naming: true, ...(last.did ? { did: true as const } : {}) }]
+      this.#keepSeatTurn({ ...held, on }, { endedAt, workedMs })
+    }
+  }
+
+  /** The record says it already, ahead of its line on disk: a Team's windows are told without reading the Team. */
+  #seatRanChanged(board: string | null, seat: SeatId, written: Promise<void>): void {
+    void written.catch((error: unknown) => this.#logger.warn('what a Seat ran on could not be kept', { error: describeError(error) }))
+    const ran = this.#evidence.seats.byId(seat)?.ran
+    if (board !== null && ran && !this.#disposed) this.#push({ method: 'seat/ran', params: { goal: board, seat, ran } })
   }
 
   #usageModel(runtime: RuntimeId, sessionId: string, fallback?: string | null): ModelSelection {
@@ -9012,6 +9482,7 @@ export class Host {
         } finally { clearTimeout(timer) }
       },
       models: id => this.call('runtime/models', { runtime: runtimeId(id) }),
+      knownModels: id => this.#runtimeCache.get(id).models ?? [],
       modelOf: (runtime, sessionId) => this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.session.settings?.model || undefined,
       titleOf: (runtime, sessionId) => {
         const at = key(runtime, sessionId)
@@ -9078,7 +9549,7 @@ export class Host {
         // shows them as something the person typed. The packet is already enveloped; the continue is wrapped here.
         // `stillOurs` rides the dispatch as its admission and is read once more at the effect boundary, after the
         // last await: a person who writes while the host is resolving the handle wins there too.
-        send: async (runtime, sessionId, text, kind, stillOurs, admitted, seat, accepted, unconfirmed, removed, lastLook) => {
+        send: async (runtime, sessionId, text, kind, stillOurs, admitted, seat, accepted, unconfirmed, removed, lastLook, message) => {
           const at = key(runtime, sessionId)
           // Into a Flow's Seat, the run's own gate rides the same admission: its budget is read when the send goes
           // (a queued packet's when it drains), and its stop at the boundary itself (§9.4). A Seat's send with no gate
@@ -9110,7 +9581,8 @@ export class Host {
             }, retireUnconfirmed: true } : {}),
           })
           // The continue goes as desk context too, under its own label, so the transcript never draws it as the person's.
-          const input = [deskContextContent(kind === 'packet' ? text : wrapContext(CONTINUE_SOURCE, text))]
+          // What the person last asked, which nobody answered, follows a packet in their own words and as theirs.
+          const input: UserContent[] = [deskContextContent(kind === 'packet' ? text : wrapContext(CONTINUE_SOURCE, text)), ...message ?? []]
           // A packet waits its turn behind whatever the conversation is doing: a replacement Seat is still reading
           // its brief. Under the same admission, so the person writing first still wins when it is drained.
           const record = this.registry.get(at.runtime, at.sessionId)
@@ -9131,14 +9603,26 @@ export class Host {
             const opens = this.registry.opens(runtimeId(runtime), live.id)
             handle = opens.opened === 0 && opens.pending === 0 ? this.#carryOnLease(runtimeId(runtime), live.id, live) : null
           })
-        const title = this.registry.get(source.runtime, source.sessionId)?.session.title ?? this.#sessionIndex.get(source.runtime, source.sessionId)?.title
-        if (title) await this.call('session/setTitle', { runtime: runtimeId(runtime), sessionId: session.id, title }).catch(() => undefined)
+        // What the list calls it, by the name kept where the chat began: its agent may still say another.
+        const first = this.#sessionIndex.conversations.read(source)?.segments[0] ?? source
+        const called = this.#sessionIndex.titled(runtimeId(first.runtime), makeSessionId(first.sessionId)) ?? this.registry.get(source.runtime, source.sessionId)?.session
+        // The person's last words go along, and who is told of their answer with them.
+        const sender = this.#sessionIndex.chatSender(source.runtime, source.sessionId)
+        if (sender) this.#noteChatSender(runtimeId(runtime), session.id, sender)
+        this.#mobileService?.handedOn(`chat:${source.runtime}:${source.sessionId}`, `chat:${runtime}:${session.id}`)
+        if (called?.title) await nameConversation(this.#context, { runtime: runtimeId(runtime), sessionId: session.id, title: called.title }, called.named === true).catch(() => undefined)
         return { sessionId: String(session.id), handle }
       },
       packet: async (from, meta) => {
         const at = key(from.runtime, from.sessionId)
         const transcript = await this.#readTranscript(this.#runtime({ runtime: at.runtime }), at.sessionId, false)
-        return carryOnPacket(transcript.turns, { ...meta, title: transcript.title ?? this.#sessionIndex.called(at.runtime, at.sessionId) ?? 'Conversation' })
+        const { resend, ...about } = meta
+        // What a plugin adds to every message by itself, the next agent is given anew.
+        const automatic = new Set((this.#extensions?.list('context', {}) ?? []).flatMap(entry => entry.kind === 'context' && !entry.chip ? [entry.label] : []))
+        const last = resend ? unansweredMessage(transcript.turns, label => automatic.has(label)) : null
+        const follows = last && passOn(last, { images: runtimeOf(resend!)?.info.capabilities.imageInput === true, exists: path => existsSync(resolve(transcript.cwd, path)) })
+        const text = carryOnPacket(transcript.turns, { ...about, ...(follows ? { follows } : {}), title: transcript.title ?? this.#sessionIndex.called(at.runtime, at.sessionId) ?? 'Conversation' })
+        return { text, ...(follows?.content.length ? { message: follows.content } : {}), ...(follows?.lost.length ? { lost: follows.lost } : {}) }
       },
       // A Team or Flow seat: the flow engine answers for its run, opens its replacement, and takes it back.
       seat: {
@@ -9298,13 +9782,17 @@ export class Host {
       ...(this.options.phoneScreen ? { screen: this.options.phoneScreen } : {}),
       ...(this.options.simulator ? { simulator: this.options.simulator } : {}),
       personHere: () => this.#personIsHere(),
+      looked: (deep, usedAt) => this.#mobileService?.looked(deep, usedAt),
       hostClock: () => ({ hostNowMs: Date.now(), clockEpoch: this.#clockEpoch }),
       gitGateway: this.#gitGateway,
+      personPushes: (root, push) => this.gitSteering.personPushes(root, push),
       renameBranch: (root, from, to) => this.#renameBranch(root, from, to),
       registry: this.registry,
       state: this.#state,
       logger: this.#logger,
       unsent: this.#unsent,
+      mergesWhenDone: this.#mergesWhenDone,
+      windows: this.#windows,
       firstMessageUnreadable: file => { void this.#tellFirstMessageUnreadable(file) },
       credentials: this.#credentials,
       harnessDeskAccount: this.#harnessDeskAccount,
@@ -9380,9 +9868,18 @@ export class Host {
       },
       briefs: this.#sessionIndex,
       observe: listener => this.addBroadcaster(listener),
+      lookForCommits: (runtime, id) => this.#turnCommits.look(runtime, id),
       sessionIndex: {
+        knownIds: runtime => this.#sessionIndex.knownIds(runtime),
         get: (runtime, id) => this.#sessionIndex.get(runtime, id),
         everIn: (path) => this.#sessionIndex.everIn(path),
+        takeBackUnused: (runtime, id) => this.#sessionIndex.takeBackUnused(runtime, id),
+        worksAlone: (runtime, id, path) => {
+          const held = this.#sessionIndex.worktree(runtime, id)?.path
+          if (held === undefined || !samePath(held, path)) return false
+          const own = [{ runtime, sessionId: id }, ...this.#sessionIndex.conversations.read({ runtime, sessionId: id })?.segments ?? [], ...this.#sessionIndex.conversations.helpersOf(runtime, id)]
+          return [...this.#sessionIndex.everIn(path), ...this.#sessionIndex.everIn(held)].every(one => own.some(mine => mine.runtime === one.runtime && mine.sessionId === one.id))
+        },
         repo: (path) => this.#sessionIndex.repo(path),
         folder: (runtime, id) => this.#sessionIndex.folder(runtime, id),
         folderSince: (runtime, id) => this.#sessionIndex.folderSince(runtime, id),
@@ -9390,6 +9887,7 @@ export class Host {
         simulatorStatus: udid => this.#sessionIndex.simulatorStatus(udid),
         removeSimulator: (udid, remove) => this.#sessionIndex.removeSimulator(udid, remove),
         turnReverted: (runtime, id, turn) => this.#sessionIndex.turnReverted(runtime, id, turn),
+        turnWork: (runtime, id, turn) => this.#sessionIndex.turnWork(runtime, id, turn),
         setTurnReverted: (runtime, id, turn, reverted) => this.#sessionIndex.setTurnReverted(runtime, id, turn, reverted),
         worked: () => this.#sessionIndex.worked(),
         named: (query, limit, includeTeamSeats) => {
@@ -9512,6 +10010,7 @@ export class Host {
           const removed = this.#sessionIndex.removeImported(runtime)
           this.#transcripts.forgetMemory(removed)
           for (const row of removed) this.#cancelSessionIndex(row.runtime, row.id)
+          for (const row of removed) await this.#sinceMessage.forget({ runtime: row.runtime, sessionId: row.id }).catch(() => {})
           return { removed: removed.length }
         },
         clearCached: async () => {
@@ -9556,6 +10055,7 @@ export class Host {
       sessionWorktrees: this.#sessionWorktrees,
       stillRunning: this.#stillRunning,
       reviewBase: this.#reviewBase,
+      sinceMessage: this.#sinceMessage,
       walkthroughs: this.#walkthroughs,
       storage: this.#storage,
       team: this.#team,
@@ -9649,7 +10149,7 @@ export class Host {
         // Sent before under this key: that one's receipt, before the question it answered refuses a second answer.
         const before = (await this.#leadWindow()).sentBefore(params)
         if (before) return before
-        // A text that answers the question just asked is checked against its expiry first, and its receipt names this device.
+        // A named answer is checked against its question, and plain words against one that has just closed.
         const answered = await this.leadPresence.beforeSend(params.device, params.text, params.ask)
         try {
           const receipt = await (await this.#leadWindow()).send(params, undefined, undefined, undefined, still)
@@ -9878,10 +10378,11 @@ export class Host {
         forget: (runtime, session) => this.#loadouts.forget(runtime, session),
       },
       sessions: {
+        noteChatSender: (at, sender) => this.#noteChatSender(at.runtime, at.sessionId, sender),
         interrupt: (runtime, live) => this.#interruptLive(runtime, live),
         withdrawQuestions: async (runtime, id, reason) => this.#withdrawQuestions(runtime, id, reason),
-        archive: params => this.call('session/archive', params),
-        delete: params => this.call('session/delete', params),
+        archive: params => this.call('session/archive', params, undefined, undefined, true),
+        delete: params => this.call('session/delete', params, undefined, undefined, true),
         terminalFolder: (runtime, id, cwd, expected) => this.#terminalFolder(runtime, id, cwd, expected),
         coordinatedResume: (runtime, id, options, complete) => this.#coordinatedReopen(runtime, id, options, complete),
         assertDispatchable: (params) => this.#assertDispatchable(params),
@@ -10003,7 +10504,10 @@ export class Host {
         nextId: () => this.#nextQueuedId(),
         retiredPersonSeat: (record) => this.#retiredPersonSeat(record),
         busy: (record) => this.#queueBusy(record),
-        sendNow: (record, input, held, effectStarted, admitLive, personSeat, older, own) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat, older, own),
+        noteQueued: (record, message) => this.#noteQueued(record, message),
+        noteJoining: (record, input) => this.#markMessage(record, input, true),
+        settleNote: (mark, went) => this.#settleMark(mark, went),
+        sendNow: (record, input, held, effectStarted, admitLive, personSeat, older, own, sender) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat, older, own, sender),
         sendQueuedNow: (record, id, how) => this.#sendQueuedNow(record, id, how),
         goesNext: (record, id, how) => this.#refusalReasonNext(record, id, how.steer),
         stopHolds: (record) => this.#personStopHolds(record),
@@ -10799,6 +11303,7 @@ export class Host {
     }
     const agents = await orMissing('Runtime configurations', () => this.options.agents?.entries(true) ?? [], [])
     const names = await orMissing('Conversation names', () => this.#names.entries(), [])
+    const chosenNames = await orMissing('Which names you chose', () => this.#chatNames.chosen(), [])
     const seating = await orMissing('Seat choices', () => this.#machineSeating.raw(true), null)
     const partial = new Map<string, string[]>()
     const agentFolders = await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) => {
@@ -10835,6 +11340,7 @@ export class Host {
       },
       memory: await exportMemory(this.#memoryBackupPort(left)),
       names,
+      chosenNames,
       projects: this.#state.portableWorkspaces(),
     }
     // Read the acknowledged snapshot last: other export stores may have awaited a live transition.
@@ -11000,6 +11506,7 @@ export class Host {
       runtime => this.#runtimes.get(runtimeId(runtime))?.info.capabilities.nameHistory !== true,
     )
     const names = { restored: restoredNames.restored.length, skipped: restoredNames.skipped }
+    await this.#chatNames.restore(file.chosenNames).catch(() => {})
     for (const { runtime, sessionId, name } of restoredNames.restored) {
       this.#sessionIndex.setTitle(runtimeId(runtime), makeSessionId(sessionId), name)
     }
@@ -11413,12 +11920,13 @@ export class Host {
   async #restorePluginWorkspace(): Promise<void> {
     const latest = this.#state.state.workspaces[0]
     const folder = latest && savedWorkspaceBinding(latest)
-    const identity = latest?.shellIdentity
-    if (!latest || !folder || !isShellProjectIdentity(identity)) return
+    const saved = latest?.shellIdentity
+    if (!latest || !folder || !isShellProjectIdentity(saved)) return
     // By the name it was opened with, so a link that has since moved is not followed.
     const checked = await measureWorkspaceFolder(latest.path, undefined, WORKSPACE_FOLDER_TIMEOUT_MS)
     if (checked.settled !== 'value' || !sameWorkspaceFolder(checked.value, folder)) return
-    if (!await shellProjectUnchanged(folder.path, identity)) return
+    const identity = await this.#projectNow(latest, folder, saved)
+    if (identity === null || identity === 'git') return
     const git = await gitService.status(folder.path).catch(() => null)
     // Opened again, or another project was, while this was read.
     if (this.#disposed || this.#state.state.workspaces[0] !== latest) return
@@ -11465,6 +11973,7 @@ export class Host {
       const picks = this.#lastPicks.of(runtime, id)
       if (picks?.picks[HOST_APPROVALS_OPTION_ID] === 'allow') await this.#lastPicks.set(runtime, id, withApprovalsPick(picks, 'ask'))
       await this.#walkthroughs.forget({ runtime, sessionId: id })
+      await this.#sinceMessage.forget({ runtime, sessionId: id })
     }))
     // Read once more, with nothing awaited between this and the saving: a folder swapped meanwhile takes nothing along.
     try { await Promise.all([root, ...there.values()].map(folder => readWorkspaceFolder(folder.path, folder))) }
@@ -11574,7 +12083,8 @@ export class Host {
     if (listed && !(folder && sameWorkspaceFolder({ path: realPath, identity: record.folderIdentity }, folder))) {
       throw Object.assign(new Error('This project was just closed in HarnessDesk, or its folder is another one now.'), { wireCode: 'folderNotOpen' })
     }
-    await this.#state.touchWorkspace(record)
+    // As saved: a folder the person added stays added however it is opened again.
+    const saved = (await this.#state.touchWorkspace(record)).find(entry => samePath(entry.path, record.path))
     // Here, not at one call site: `workspace/pick` opens a workspace too, and
     // only `workspace/open` was clearing this. A folder that resolved to no
     // board — or to a parent of the one just opened — must resolve again.
@@ -11602,12 +12112,13 @@ export class Host {
     // Fire-and-forget: opening a folder must not wait on re-pointing the
     // roster's watch, which walks every open project's ancestors afresh.
     void this.#watchProjects()
-    return this.#projectView(record, realPath, git)
+    return this.#projectView({ ...record, ...(saved?.added ? { added: saved.added } : {}) }, realPath, git)
   }
 
   async #projectView(record: WorkspaceRecord, realPath: string, git: Awaited<ReturnType<typeof gitService.status>>): Promise<HostResult<'workspace/open'>> {
     return {
       ...record,
+      ...this.#state.deskWorktreeMark(record),
       name: record.name || basename(record.path),
       git: git ? { branch: git.branch, sha: git.headSha } : null,
       // Which project this folder is, so the session list can put a worktree
@@ -12110,6 +12621,8 @@ export class Host {
       check()
       const raw = await runtime.readSession(live.id)
       check()
+      const own = await this.#keepRead(runtime, raw, source?.source ?? null, undefined, check)
+      if (own) return own
       const { body, proof: advancedWithoutUsage } = await this.#gateReplayRead(runtime, raw, check)
       check()
       const replayed = this.registry.get(runtime.info.id, live.id)
@@ -12118,7 +12631,7 @@ export class Host {
       const enriched = await this.#transcripts.enrichForRefresh(body)
       check()
       this.#clearAdvancedReplayUsage(runtime.info.id, live.id, advancedWithoutUsage)
-      if (source) return this.#cacheRead(enriched.session, source.source, enriched.base, check)
+      if (source) return await this.#cacheRead(enriched.session, source.source, enriched.base, check) ?? this.#preserveReadRecency(enriched.session)
       const stable = this.#preserveReadRecency(enriched.session)
       this.#transcripts.rememberReadBase(stable, enriched.base)
       return stable
@@ -12191,8 +12704,7 @@ export class Host {
     // Asking has effects: `#shellWorkspace` recovers a placement and writes `shellCheckout` on the conversation's record, as it does
     // when a tool runs. The gate asks only where a limit on folders has to judge the call, and once each time it is judged.
     workspaceOf: async (runtime, sessionId) => {
-      const admitted = await this.#shellWorkspace({ runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) })
-      return (typeof admitted === 'string' ? admitted : admitted?.root) ?? null
+      return placeIn(await this.#shellWorkspace({ runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) })).root ?? null
     },
   })
 
@@ -12431,7 +12943,7 @@ export class Host {
         summary: `Move ${name} to this conversation?`,
         reason: 'Another conversation holds this simulator. Moving it can interrupt that test and expose its app state.',
         facts: [{ label: 'Simulator', value: udid }],
-        options: [{ id: HELD_ALLOW, label: 'Move simulator', intent: 'approve' }, { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' }],
+        options: [{ id: HELD_ALLOW, label: 'Move simulator', intent: 'approve', lasts: 'conversation' }, { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' }],
       }, undefined, signal) === 'allowed')
   }
 
@@ -12448,7 +12960,7 @@ export class Host {
       summary: `Allow computer use of ${input.app.name}?`,
       reason: `${limits} Access lasts for this ${once ? 'call only' : 'conversation'}.`,
       facts: [{ label: 'App', value: input.app.bundleId }, { label: 'Access', value: tier }],
-      options: [{ id: HELD_ALLOW, label: once ? 'Allow once' : 'Allow for this conversation', intent: 'approve' }, { id: HELD_REFUSE, label: 'Deny', intent: 'deny' }],
+      options: [{ id: HELD_ALLOW, label: once ? 'Allow once' : 'Allow for this conversation', intent: 'approve', ...(once ? {} : { lasts: 'conversation' as const }) }, { id: HELD_REFUSE, label: 'Deny', intent: 'deny' }],
     }, undefined, input.signal)
     if (!this.computerInvocation(scope)) return 'unanswered'
     return answer === 'allowed' ? 'allowed' : answer === 'refused' ? 'denied' : 'unanswered'
@@ -12557,16 +13069,19 @@ export class Host {
    * Anything else is not this path's: a live question, a permission, a
    * dismissal.
    */
-  async #answerStoppedQuestion(runtime: string, sessionId: string, approvalId: string, decision: ApprovalDecision, onDelivering?: () => void): Promise<boolean> {
+  async #answerStoppedQuestion(runtime: string, sessionId: string, approvalId: string, decision: ApprovalDecision, onDelivering?: () => void): Promise<boolean | 'expired'> {
     if (decision.type !== 'answers') return false
     const once = approvalKey(runtime, sessionId, approvalId)
     const inFlight = this.#lateAnswers.get(once)
-    if (inFlight) { onDelivering?.(); return inFlight }
-    if (this.#lateAnswered.has(once)) return true
+    const existing = inFlight ?? this.#lateAnswered.get(once)
+    if (existing && !sameQuestionAnswer(existing.decision, decision)) return 'expired'
+    if (inFlight) { onDelivering?.(); return inFlight.delivery }
+    if (existing) return true
     if (!this.#questions.expired(questionKey(runtime, sessionId), approvalId)) return false
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     const approval = record?.approvals.get(approvalId)
     if (!record || approval?.type !== 'userInput') return false
+    const words = questionWords(approval, decision)
     /* Its turn is still live — the answer landed between the run stopping and
        the turn being interrupted, or the interrupt never took: the answer
        goes into that turn, as it always could, and the run it stopped goes on.
@@ -12585,8 +13100,10 @@ export class Host {
       }
       return false
     }
-    const words = questionWords(approval, decision)
-    if (words === null) throw new Error('Choose an answer before sending it.')
+    if (words === null) {
+      if (approval.canDecline) return 'expired'
+      throw new Error('Choose an answer before sending it.')
+    }
     const settle = async (): Promise<void> => {
       onDelivering?.()
       this.#settlingAnswers.set(once, decision)
@@ -12604,17 +13121,18 @@ export class Host {
       }
       this.#settlingAnswers.delete(once)
     }
-    const delivering = (async (): Promise<boolean> => {
+    const reply = { approval, decision }
+    const delivering = (async (): Promise<true> => {
       /* Fail closed: the turn that asked is over, so an answer handed to the
          agent's own request now would be heard by nobody. */
       if (!await this.#flows.answerQuestion(runtime, sessionId, words, settle)) {
         throw Object.assign(new Error('The turn that asked this was stopped, and its run is no longer waiting on the answer. Say it in that conversation instead, or dismiss the question.'), { approvalNotDelivered: true })
       }
-      this.#lateAnswered.add(once)
-      if (this.#lateAnswered.size > 200) this.#lateAnswered.delete(this.#lateAnswered.values().next().value!)
+      this.#lateAnswered.set(once, reply)
+      if (this.#lateAnswered.size > 200) this.#lateAnswered.delete(this.#lateAnswered.keys().next().value!)
       return true
     })()
-    this.#lateAnswers.set(once, delivering)
+    this.#lateAnswers.set(once, { ...reply, delivery: delivering })
     try {
       return await delivering
     } finally {
@@ -12742,8 +13260,8 @@ export class Host {
     if (!record?.running.has(scope.turnId)) return undefined
     const checkout = toolWorkspaceFor(scope)
     if (checkout && !await checkout.recheck()) return undefined
-    const admitted = checkout ? checkout.scope.workspaceRoot : await this.#shellWorkspace(scope)
-    const root = typeof admitted === 'string' ? admitted : admitted?.root
+    const { root, noPlace } = placeIn(checkout ? admissionOf(checkout.scope) : await this.#shellWorkspace(scope))
+    if (noPlace !== undefined) throw new Error(noPlace)
     return root ? { root, cwd: this.#turnFolder(record) } : undefined
   }
 
@@ -12769,8 +13287,7 @@ export class Host {
     const cwd = this.#turnFolder(record)
     const write = async (): Promise<void> => {
       // The project the conversation is admitted to, which `deliver_files` keeps the same turn's deliveries under.
-      const admitted = await this.#shellWorkspace({ runtime: record.runtime, sessionId: record.session.id }).catch(() => undefined)
-      const root = typeof admitted === 'string' ? admitted : admitted?.root
+      const { root } = placeIn(await this.#shellWorkspace({ runtime: record.runtime, sessionId: record.session.id }).catch(() => undefined))
       await this.#runRecord.turn({ runtime: String(record.runtime), sessionId: String(record.session.id), turnId }, { cwd, ...(root ? { root } : {}) }, turn.items)
     }
     this.#runRecordWrite(write()
@@ -12901,8 +13418,12 @@ export class Host {
 
   /** Takes back what a conversation waits on, so that nobody is asked any more, and tells its agent. */
   #withdrawQuestions(runtime: RuntimeId, id: SessionId, reason: string): void {
+    this.#withdrawApprovals(runtime, id, [...this.registry.get(runtime, id)?.approvals.values() ?? []], reason)
+  }
+
+  #withdrawApprovals(runtime: RuntimeId, id: SessionId, approvals: readonly Approval[], reason: string): void {
     const record = this.registry.get(runtime, id)
-    for (const approval of [...record?.approvals.values() ?? []]) {
+    for (const approval of approvals) {
       // Revoke before asking the runtime: a delayed reply must neither
       // leave Allow usable nor hold up interruption of this or later Seats.
       this.#onEvent(runtime, {
@@ -12957,6 +13478,20 @@ export class Host {
   #noteQuietActivity(runtime: RuntimeId, event: AgentEvent, asksPerson = true): void {
     const record = event.type === 'turn/started' ? this.registry.get(runtime, event.sessionId) : undefined
     this.#quietRuns.observe(runtime, event, asksPerson, record?.live ? record.tasks : undefined)
+  }
+
+  /**
+   * The desk's record of a running turn's time without a connection (`connectionGapsAfter`), stamped with its own
+   * clock. Told before the event that ends a wait is folded, so the turn that event settles already carries it.
+   */
+  #noteConnection(runtime: RuntimeId, event: AgentEvent): void {
+    const sessionId = event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : undefined
+    if (!sessionId || event.type === 'session/started') return
+    const named = event.type === 'turn/completed' ? event.turn.id : 'turnId' in event ? event.turnId : undefined
+    const turn = this.registry.get(runtime, sessionId)?.session.turns.findLast(one => named ? one.id === named : one.status === 'inProgress')
+    if (turn?.status !== 'inProgress') return
+    const gaps = connectionGapsAfter(turn.connectionGaps, event, Date.now())
+    if (gaps) this.#onEvent(runtime, { type: 'turn/connection', sessionId, turnId: turn.id, gaps })
   }
 
   #noteDelegation(runtime: RuntimeId, event: AgentEvent): void {
@@ -14179,7 +14714,8 @@ export class Host {
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     if (!record?.live) return null
     const owner = record.live
-    await this.#shellWorkspace({ runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) })
+    const { noPlace } = placeIn(await this.#shellWorkspace({ runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }))
+    if (noPlace !== undefined) throw new Error(noPlace)
     if (this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.live !== owner || this.#unfinalizedReopens.has(owner)) return null
     const cwd = record.shellCheckout?.cwd
     if (!cwd) return null
@@ -14954,14 +15490,18 @@ export class Host {
       const saved = await this.#transcripts.recoverSaved(runtime, id), kept = saved?.session
       check()
       if (kept && !this.registry.get(runtime, id) && !this.#sessionIndex.isRemoved(runtime, id)) {
-        const base = this.#transcripts.observeBase(kept, false)
+        // Unless the agent is one of those whose replay is weighed against it, what was just read needs no saving, and is
+        // the copy the chat goes on from however old its form is.
+        const other = this.#vouches(runtime) === false
+        const base = this.#transcripts.observeBase(kept, false) ?? (other ? undefined : this.#transcripts.savedBase(runtime, id))
         if (base) {
           // What the desk saw start and never end was cut as the app was killed, at its last save. The registry
           // would call such a turn stopped, with no word of why or when.
-          const record = this.registry.upsert({ ...kept, turns: closedTurns(kept.turns, saved.savedAt) }, null)
+          const turns = closedTurns(kept.turns, saved.savedAt)
+          const record = this.registry.upsert({ ...kept, turns }, null)
           this.#durableTranscriptBases.set(record, base)
           this.#transcripts.bindBase(record.session, record.bodyGeneration, base)
-          this.#transcripts.record(record.session, { generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
+          if (other || turns.some((turn, i) => turn !== kept.turns[i])) this.#transcripts.record(record.session, { generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
         }
       }
     }
@@ -15207,7 +15747,14 @@ export class Host {
     const alreadyAttached = this.registry.get(runtime.info.id, id)?.live === live
     // The same fold `session/resume` does: the transcript from the read, the
     // settings and options from the handle, which is the only place they are.
-    const transcript = await this.#read(runtime, live.id, check)
+    const transcript = await this.#read(runtime, live.id, check).catch((error: unknown) => {
+      check()
+      // The database cannot be read just now. The agent has the chat open all the same, and an open given up here would
+      // hold back every later one: it goes on with what the desk holds, says that its history is missing, and is joined to what is saved when it can be.
+      const held = this.registry.get(runtime.info.id, id)
+      if (held && (error instanceof TranscriptSaveRefusedError || wireCodeOf(error) === 'historyUnavailable')) return this.#historyPendingView(held)
+      throw error
+    })
     check()
     const session: Session = { ...transcript, settings: live.settings(), options: live.options() }
     const removed = this.#sessionIndex.isRemoved(runtime.info.id, id)
@@ -15378,13 +15925,16 @@ export class Host {
       let read: Session
       if (pending?.transcriptIncomplete && !this.#restorePendingTranscript(pending)) {
         read = await this.#pendingTranscriptView(pending)
-      } else if (pending && this.#recoveredTranscriptBases.has(pending.bodyGeneration)) {
-        this.#saveRecoveredTranscript(pending)
-        await this.#recoveredTranscriptBases.get(pending.bodyGeneration)?.saving
-        check()
-        if (this.registry.get(runtime.info.id, id) !== pending) throw new Error('The conversation changed while its history was being recovered.')
-        read = this.#recoveredTranscriptBases.has(pending.bodyGeneration) ? this.#historyPendingView(pending) : { ...pending.session }
-      } else read = await this.#readTranscript(runtime, id, true, undefined, check)
+      } else {
+        if (pending && this.#recoveredTranscriptBases.has(pending.bodyGeneration)) {
+          this.#saveRecoveredTranscript(pending)
+          await this.#recoveredTranscriptBases.get(pending.bodyGeneration)?.saving
+          check()
+          if (this.registry.get(runtime.info.id, id) !== pending) throw new Error('The conversation changed while its history was being recovered.')
+        }
+        // Saved now, it is read as any other: its agent can have gone on with it elsewhere.
+        read = await this.#readTranscript(runtime, id, true, undefined, check)
+      }
       check()
       // Restoring an archived worktree can replace its directory and update the index.
       const indexed = this.#sessionIndex.get(runtime.info.id, id)
@@ -15406,10 +15956,12 @@ export class Host {
       // A closed source-less replay may contain new work without desk events.
       // Save its new version before release reuses the persisted timestamp.
       if (!this.#sessionIndex.isRemoved(runtime.info.id, id) && !this.#recoveredTranscriptBases.has(this.registry.get(runtime.info.id, id)?.bodyGeneration ?? '') && !runtime.info.capabilities.sourceTranscript &&
-        (this.#sessionIndex.isImported(runtime.info.id, id) || !this.registry.get(runtime.info.id, id)?.live)) {
+        (this.#sessionIndex.isImported(runtime.info.id, id) || !this.registry.get(runtime.info.id, id)?.live) && !this.#keptReads.has(read)) {
         const owner = this.#readBaseOwner(session)
-        const result = await this.#transcripts.refresh(session, null, this.#transcripts.readBase(read), check)
+        const result = await this.#transcripts.refresh(session, null, this.#transcripts.readBase(read), check, true)
         check()
+        // The desk saved more of it meanwhile: this answer is good to show, and that copy stays.
+        if (!result) return session
         if (!result.saved) return this.#holdProtectedRead(session, result.base)
         else {
           const verified = result.base
@@ -15430,10 +15982,22 @@ export class Host {
     // A held body owns its timing; index rows can be sparse lifecycle metadata.
     const held = this.registry.get(session.runtime, session.id)?.session
     const timing = held?.itemsLoaded ? held : indexed
-    return timing ? { ...session, ...(held?.itemsLoaded ? { createdAt: held.createdAt } : {}), updatedAt: timing.updatedAt } : session
+    return timing ? { ...this.#keepBeginning(session), updatedAt: timing.updatedAt } : session
   }
 
-  async #cacheRead(session: Session, source: SessionSource | null, base?: import('./transcripts.js').DurableTranscriptBase, check: () => void = () => {}): Promise<Session> {
+  /**
+   * A conversation begins once, at the earliest date known of it. An agent that keeps none for it announces the moment it was
+   * loaded, or nought, and a body stored without one is dated by its last save.
+   */
+  #keepBeginning(session: Session): Session {
+    const held = this.registry.get(session.runtime, session.id)?.session
+    const known = [session.createdAt, held?.itemsLoaded ? held.createdAt : 0, this.#sessionIndex.get(session.runtime, session.id)?.createdAt ?? 0].filter(date => date > 0)
+    const began = known.length ? Math.min(...known) : session.createdAt
+    return began === session.createdAt ? session : { ...session, createdAt: began }
+  }
+
+  /** Null when the desk saved the conversation itself since `base` was read: what was read then is behind that copy. */
+  async #cacheRead(session: Session, source: SessionSource | null, base?: import('./transcripts.js').DurableTranscriptBase, check: () => void = () => {}): Promise<Session | null> {
     check()
     const stable = this.#preserveReadRecency(session)
     this.#recordSessionIndex(stable, true)
@@ -15441,8 +16005,9 @@ export class Host {
     // session/read; do not write through its tombstone before that decision.
     if (this.#sessionIndex.isRemoved(stable.runtime, stable.id)) return stable
     const owner = this.#readBaseOwner(stable)
-    const result = await this.#transcripts.refresh(stable, source, base, check)
+    const result = await this.#transcripts.refresh(stable, source, base, check, true)
     check()
+    if (!result) return null
     if (!result.saved) this.#protectedReadBases.set(stable, result.base)
     else {
       const verified = result.base
@@ -15475,6 +16040,20 @@ export class Host {
         !this.#transcripts.matchesBase(session, base)) return
     this.#durableTranscriptBases.set(owner.record, base)
     this.#transcripts.bindBase(owner.record.session, owner.record.bodyGeneration, base)
+    if (!owner.record.session.itemsLoaded && base.kind === 'body') this.#describeAgain(owner.record, session, base.identity)
+  }
+
+  /**
+   * A read that opens nothing (a phone's, a browser's, the Lead's) brings the agent's record into the saved copy of a
+   * conversation the desk has let go of. What it was let go with is described anew from that copy, or the next event
+   * would look for a copy that is no longer kept.
+   */
+  #describeAgain(record: SessionRecord, kept: Session, durableIdentity: string): void {
+    const generation = record.bodyGeneration
+    if (!this.#recoveryDescriptors.get(generation) || this.#descriptorReleases.has(generation) || this.#pendingTranscriptOverlays.has(generation)) return
+    const reservation = this.#recoveryDescriptors.reserve(generation, recoveryDescriptor({ ...record.session, turns: kept.turns, usage: kept.usage }, durableIdentity))
+    if (reservation) this.#recoveryDescriptors.commit(reservation)
+    record.letGoTurns = kept.turns.map(turn => turn.id)
   }
 
   async #readTranscript(runtime: AgentRuntime, id: SessionId, allowReopen = true, admitCwd?: DispatchAdmission<string>, check: () => void = () => {}): Promise<Session> {
@@ -15520,18 +16099,111 @@ export class Host {
     if (opening) this.#sessionIndex.fillOpening(session.runtime, session.id, opening)
   }
 
+  readonly #keptReads = new WeakSet<Session>()
+
+  /**
+   * The answer to a read of an agent's whole record: the desk's copy of the chat, with what the record goes on with behind
+   * it, or the record where the desk has none. That is decided and saved as for a record the agent announces
+   * (`#onEvent`), and a read writes nothing itself. The answer is taken last, after all that is waited for, so what was
+   * said meanwhile is in it.
+   */
+  async #keepRead(runtime: AgentRuntime, raw: Session, source: SessionSource | null, admitCwd: DispatchAdmission<string> | undefined, check: () => void): Promise<Session | undefined> {
+    const id = runtime.info.id
+    if (!this.#wholeRecord(id, raw)) return undefined
+    await admitCwd?.(raw.cwd)
+    check()
+    const before = this.registry.get(id, raw.id), opened = before?.session.itemsLoaded === true
+    if (before && !opened) this.#takeSavedCopy(before)
+    const kept = before && this.#keptBody(before, id, raw)
+    if (!kept || kept === 'unsaved' || kept.added || kept.differs) this.#onEvent(id, { type: 'session/started', session: raw }, runtime)
+    const held = this.registry.get(id, raw.id), decided = held?.session.turns
+    const settled = () => !!held && this.registry.get(id, raw.id) === held && held.session.itemsLoaded && !held.session.partialHistory && !held.transcriptIncomplete
+    if (!held || !settled()) return undefined
+    await this.#transcripts.noteSource(id, raw.id, held.running.size > 0 ? null : source, () => held.session.turns[0] === decided![0])
+    check()
+    if (!settled()) return undefined
+    if (this.#transcripts.hasProtectedChanges(id, raw.id)) return this.#pendingTranscriptView(held)
+    const answer = this.#preserveReadRecency(held.running.size > 0 ? held.session : { ...raw, turns: held.session.turns, title: raw.title ?? held.session.title, preview: raw.preview ?? held.session.preview,
+      usage: raw.usage ?? held.session.usage, cwd: this.#sessionIndex.get(id, raw.id)?.cwd || raw.cwd, ...(runtime.info.capabilities.sourceTranscript ? { deskCopy: false } : {}) })
+    if (this.#sessionIndex.fillMissingMetadata(answer)) this.#sessionIndexRepos.read(answer.cwd)
+    this.#recordSessionIndex(answer, true)
+    this.#keptReads.add(answer)
+    // Held only to be read, by a phone or the Lead, it is let go of again. Where a window opens it, that comes after.
+    if (!opened && !held.live) await this.#releaseSessionBody(held, true)
+    return answer
+  }
+
+  /**
+   * For an agent with a whole record, what is saved of a chat is the desk's copy of it: taken back where the desk let go
+   * of it, and in place of what it holds where a backup was put there.
+   */
+  #takeSavedCopy(record: SessionRecord): boolean {
+    if (this.#vouches(record.runtime) === false || record.session.partialHistory || record.running.size > 0 || record.transcriptIncomplete || this.#recoveredTranscriptBases.has(record.bodyGeneration)) return false
+    const bound = this.#durableTranscriptBases.get(record), generation = record.bodyGeneration
+    const saved = this.#transcripts.readOtherBody(record.runtime, record.session.id, bound?.kind === 'body' ? bound.identity : '')
+    if (!saved) return false
+    this.#goesOnFrom(record, this.#withSavedCopy(record.session, saved.stored, this.#recoveryDescriptors.get(generation)), saved.identity)
+    this.#importedTranscriptBases.delete(record)
+    return true
+  }
+
+  /** A chat goes on from the copy that is saved of it, and is saved against that one. What it was let go with has served. */
+  #goesOnFrom(record: SessionRecord, session: Session, identity: string): void {
+    const generation = record.bodyGeneration, base = { kind: 'body' as const, identity }
+    record.session = session
+    this.#durableTranscriptBases.set(record, base)
+    this.#transcripts.bindBase(session, generation, base)
+    this.#recoveryDescriptors.remove(generation)
+    this.#descriptorOwners.delete(generation)
+  }
+
+  /**
+   * The copy that is saved of a chat the desk let go of: the one it was let go with, or whichever has its place since.
+   * Null while none can be read. `session`: the chat as it was let go of.
+   */
+  #savedCopy(record: SessionRecord, session: Session): { readonly session: Session; readonly identity: string } | null {
+    const descriptor = this.#recoveryDescriptors.get(record.bodyGeneration)
+    if (!descriptor?.durableIdentity) return null
+    const turns = this.#transcripts.readRetainedTurnsAtBase(record.runtime, session.id, descriptor.durableIdentity)
+    if (turns && bodyIdentity(turns) === descriptor.identity) return { session: { ...session, turns, itemsLoaded: true }, identity: descriptor.durableIdentity }
+    const other = this.#transcripts.readOtherBody(record.runtime, session.id, descriptor.durableIdentity)
+    return other && { session: this.#withSavedCopy(session, other.stored, descriptor), identity: other.identity }
+  }
+
+  /**
+   * Something comes in for a chat the desk let go of: it is taken up with the copy that is saved of it. While that cannot
+   * be read, what comes in is set aside (`HeardSince`), shown, and joined to it once it can.
+   */
+  #takeUp(record: SessionRecord): void {
+    if (this.#takeSavedCopy(record)) return
+    const { runtime, bodyGeneration: generation } = record, id = record.session.id
+    if (!this.#recoveryDescriptors.get(generation)) {
+      const turns = this.#transcripts.readRetainedTurns(runtime, id)
+      if (turns) record.session = { ...record.session, turns, itemsLoaded: true }
+      return
+    }
+    const saved = this.#savedCopy(record, record.session)
+    if (saved) { this.#goesOnFrom(record, saved.session, saved.identity); return }
+    this.#pendingTranscriptOverlays.set(generation, new HeardSince(record.session))
+    record.transcriptIncomplete = true
+    this.#logger.warn('Conversation history pending', { reason: 'missing-retained-base', runtime, sessionId: id })
+    this.#invalidateTranscriptCache(record)
+    this.#push({ method: 'event', params: { runtime, event: { type: 'notice', class: 'conversation', level: 'warning', sessionId: id,
+      message: 'Saved conversation history is unavailable. New activity is being kept in memory.' } } })
+  }
+
   /** Check a silent read against the exact retained body before it can be saved. */
   async #gateReplayRead(runtime: AgentRuntime, raw: Session, check: () => void = () => {}): Promise<{ body: Session; proof?: { record: SessionRecord; revision: number; epoch: number } }> {
     const held = this.registry.get(runtime.info.id, raw.id)
     if (!held || held.transcriptIncomplete) return { body: raw }
-    // A turn began while the agent answered: the two are joined once it is over.
+    // A turn began while the agent answered: the two are compared once it is over.
     if (held.running.size > 0) return { body: this.#lacksWhatTheDeskHolds(raw, held) ? held.session : raw }
     const revision = held.bodyRevision, epoch = held.bodyAuthorityEpoch
     const descriptor = this.#recoveryDescriptors.get(held.bodyGeneration)
     const turns = held.session.itemsLoaded ? held.session.turns : descriptor
       ? descriptor.durableIdentity ? this.#transcripts.readRetainedTurnsAtBase(runtime.info.id, raw.id, descriptor.durableIdentity) : null
       : this.#transcripts.readRetainedTurns(runtime.info.id, raw.id)
-    const verified = turns && (held.session.itemsLoaded || !descriptor || createHash('sha256').update(canonicalTranscriptBody(turns).canonical).digest('hex') === descriptor.identity)
+    const verified = turns && (held.session.itemsLoaded || !descriptor || bodyIdentity(turns) === descriptor.identity)
     // A newer independently readable SQLite body can legitimately supersede
     // the old released descriptor (for example after a source refresh).
     const durable = !verified && descriptor ? await this.#transcripts.recover(runtime.info.id, raw.id).catch(() => null) : null
@@ -15541,8 +16213,7 @@ export class Host {
     }
     const basis = verified ? turns : durable?.itemsLoaded ? durable.turns : null
     const replay = basis ? reconcileProseReplay(raw, { turns: basis }) : null
-    const joins = !!basis && replay?.kind !== 'ambiguous' && this.#joinsReplay(runtime.info.id, raw, { turns: basis })
-    if (replay?.kind === 'ambiguous' || joins || (!basis && !held.session.itemsLoaded && !!descriptor)) {
+    if (replay?.kind === 'ambiguous' || (!basis && !held.session.itemsLoaded && !!descriptor)) {
       // The ordinary event path owns hydration, conflict capture and fencing.
       this.#onEvent(runtime.info.id, { type: 'session/started', session: raw }, runtime)
       // It has settled which body stands: the read goes on with that one.
@@ -15559,9 +16230,11 @@ export class Host {
     }
   }
 
-  async #readTranscriptUntracked(runtime: AgentRuntime, id: SessionId, allowReopen = true, admitCwd?: DispatchAdmission<string>, check: () => void = () => {}): Promise<Session> {
+  async #readTranscriptUntracked(runtime: AgentRuntime, id: SessionId, allowReopen = true, admitCwd?: DispatchAdmission<string>, check: () => void = () => {}, again = 0): Promise<Session> {
     check()
     const held = this.registry.get(runtime.info.id, id)
+    // Overtaken by what was said in it: a read that opens nothing is answered with what the desk now holds.
+    if (again && !allowReopen && !admitCwd && held?.live && held.session.itemsLoaded && !held.transcriptIncomplete) return held.session
     if (held && this.#recoveredTranscriptBases.has(held.bodyGeneration)) {
       if (admitCwd) throw Object.assign(new Error('The chat project location cannot be verified while its history is unsaved.'), { wireCode: 'historyUnavailable' })
       return this.#historyPendingView(held)
@@ -15596,6 +16269,8 @@ export class Host {
       check()
       const raw = await runtime.readSession(id)
       check()
+      const own = await this.#keepRead(runtime, raw, source?.source ?? null, admitCwd, check)
+      if (own) return own
       const { body, proof: advancedWithoutUsage } = await this.#gateReplayRead(runtime, raw, check)
       check()
       const replayed = this.registry.get(runtime.info.id, id)
@@ -15620,12 +16295,13 @@ export class Host {
       if (this.#sessionIndex.fillMissingMetadata(session)) this.#sessionIndexRepos.read(session.cwd)
       session.cwd = this.#sessionIndex.get(runtime.info.id, id)?.cwd || session.cwd
       // Read the fingerprint before replay, so a concurrent append always forces another refresh.
-      if (source) return this.#cacheRead(session, source.source, enriched.base, check)
-      else if (runtime.info.capabilities.sourceTranscript && runtime.sourceOf) {
-        // Startup can negotiate this capability inside readSession. A stat
-        // taken now could include an append the replay missed, so leave it
-        // unstamped until a subsequent read captures metadata before replay.
-        return this.#cacheRead(session, null, enriched.base, check)
+      // Startup can negotiate this capability inside readSession. A stat
+      // taken now could include an append the replay missed, so leave it
+      // unstamped until a subsequent read captures metadata before replay.
+      if (source || (runtime.info.capabilities.sourceTranscript && runtime.sourceOf)) {
+        const cached = await this.#cacheRead(session, source?.source ?? null, enriched.base, check)
+        if (cached) return cached
+        if (again < READ_AGAIN_MAX) return await this.#readTranscriptUntracked(runtime, id, allowReopen, admitCwd, check, again + 1)
       }
       const stable = this.#preserveReadRecency(session)
       this.#transcripts.rememberReadBase(stable, enriched.base)
@@ -15703,15 +16379,43 @@ export class Host {
     }
   }
 
+  /**
+   * Whether a message is on its way that no other can join or follow yet: the queue is handing one over, or one was
+   * sent and no turn has begun for it, so there is nothing to add to and nothing to stop.
+   */
+  #delivering(record: SessionRecord): boolean {
+    const key = recordKey(record)
+    return this.#draining.has(key) || (record.running.size === 0 && (this.#sendingNow.has(key) || this.#stillOut.has(key)))
+  }
+
+  /** The queue as windows and phones are given it. */
+  #queueView(record: SessionRecord): SessionQueue {
+    return this.#delivering(record) ? { ...record.queue, delivering: true } : record.queue
+  }
+
+  /** The queues last given out as `delivering`: what is behind them can change with nothing in the queue changing. */
+  readonly #saidDelivering = new WeakSet<SessionRecord>()
+
+  /** Gives the queue out again where its Send now has just stopped, or started, being something to offer. */
+  #syncDelivering(record: SessionRecord): void {
+    if (this.#disposed || record.queue.messages.length === 0) return
+    if (this.#delivering(record) !== this.#saidDelivering.has(record)) this.#pushQueue(record)
+  }
+
   /** The whole queue, to every window — the `session/options` convention. */
   #pushQueue(record: SessionRecord): void {
+    const queue = this.#queueView(record)
+    if (queue.delivering) this.#saidDelivering.add(record)
+    else this.#saidDelivering.delete(record)
     this.#push({
       method: 'event',
       params: {
         runtime: record.runtime,
-        event: { type: 'session/queue', sessionId: record.session.id, queue: record.queue },
+        event: { type: 'session/queue', sessionId: record.session.id, queue },
       },
     })
+    // A message taken back can be the last thing a merge asked for was waiting on.
+    this.#mergesWhenDone.nudge(record.runtime, record.session.id)
     // Every change to a queue passes here, so the one alarm follows them all.
     // Only the alarm: a drain started from here would take the lock from the
     // caller's own awaited drain (flush, Send now) and let it return early.
@@ -15780,6 +16484,11 @@ export class Host {
    * send also has a deadline (#424); a queued one has it once it was accepted.
    */
   readonly #sendingNow = new Map<string, { readonly queued: boolean; turn?: TurnId; readonly again?: () => void; words?: readonly UserContent[] }>()
+  /**
+   * Messages sent straight out whose turn is still to come, by conversation: what Send now waits for. A mark above goes
+   * at its deadline, and this one with the agent's answer. A queued message's drain waits for that answer itself.
+   */
+  readonly #stillOut = new Map<string, Set<object>>()
 
   /** Tells the message sent last that another has gone: a reply queued from now on is behind that one. */
   readonly #nextSend = new WeakMap<SessionRecord, () => void>()
@@ -15797,12 +16506,36 @@ export class Host {
       if (!released && deadline) { clearTimeout(deadline); deadline = backstop() }
     } }
     this.#sendingNow.set(key, mark)
-    const release = () => {
+    let limit: ReturnType<typeof setTimeout> | undefined
+    const arrived = (): void => {
+      clearTimeout(limit)
+      const out = this.#stillOut.get(key)
+      if (!out?.delete(mark)) return
+      if (out.size === 0) this.#stillOut.delete(key)
+      this.#syncDelivering(record)
+    }
+    const arriveWithin = (ms: number): void => {
+      clearTimeout(limit)
+      limit = setTimeout(arrived, ms).unref()
+    }
+    if (!queued) {
+      this.#stillOut.set(key, (this.#stillOut.get(key) ?? new Set()).add(mark))
+      arriveWithin(this.options.sendOutLimitMs ?? SEND_OUT_LIMIT_MS)
+    }
+    this.#syncDelivering(record)
+    const unmark = () => {
       if (released) return false
       released = true
       clearTimeout(deadline)
       if (this.#sendingNow.get(key) !== mark) return false
-      return this.#sendingNow.delete(key)
+      this.#sendingNow.delete(key)
+      this.#syncDelivering(record)
+      return true
+    }
+    /** The send is over, by its turn or its refusal: nothing of it is on its way. */
+    const release = () => {
+      arrived()
+      return unmark()
     }
     // A backstop, not work: once the agent has taken the message the mark comes
     // off with its `turn/started` and nothing clears this, so a referenced timer
@@ -15811,7 +16544,7 @@ export class Host {
       // Its agent still ends the session from before the folder was replaced, which has an end of its own: words typed meanwhile wait behind these.
       // It starts over once that is done (`again`).
       if (!released && !this.#disposed && this.#endingEarlier.has(key)) { deadline = backstop(); return }
-      if (!release() || this.#disposed) return
+      if (!unmark() || this.#disposed) return
       if (queued && record.queue.status === 'waiting') void this.#drain(record)
       this.#recoverSeatAfterSend(record)
     }, this.options.sendAcceptDeadlineMs ?? SEND_ACCEPT_DEADLINE_MS).unref()
@@ -15823,9 +16556,11 @@ export class Host {
       behind: (id: string) => waiting?.has(id) ?? true,
       accepted: (turn: TurnId) => {
         mark.turn = turn
-        if (record.running.has(turn) || record.session.turns.some(one => one.id === turn && one.status !== 'inProgress')) release()
+        if (record.running.has(turn) || record.session.turns.some(one => one.id === turn && one.status !== 'inProgress')) return void release()
         // An agent that took a waiting message and never reports its turn would hold the queue, and refuse Stop, for ever.
-        else if (!released) deadline ??= backstop()
+        if (!released) deadline ??= backstop()
+        // It has the words now, so its turn is waited for no longer than the mark is.
+        if (this.#stillOut.get(key)?.has(mark)) arriveWithin(this.options.sendAcceptDeadlineMs ?? SEND_ACCEPT_DEADLINE_MS)
       },
     }
   }
@@ -15844,6 +16579,32 @@ export class Host {
   }
 
   /**
+   * Notes the folder as it is at the press of the person's own message, for “New since your last message”: what counts
+   * is what they can have seen, so also for one that joins a running turn. The first message has nothing before it, and
+   * the desk's own request for a walkthrough is no message of theirs. What an agent, a plugin or a Flow sends moves no
+   * mark. Resolves with the commit; the files are noted beside the message, which never waits for them.
+   */
+  async #markMessage(record: SessionRecord, input: readonly UserContent[], person: boolean, waiting?: string): Promise<TakenMark | undefined> {
+    const first = startsFresh(record) && !(waiting !== undefined && (this.#sendingNow.has(recordKey(record)) || record.queue.messages.some(one => one.id !== waiting)))
+    if (!person || first || isWalkthroughPrompt({ type: 'userMessage', id: makeItemId('sent'), content: input })) return undefined
+    return await this.#sinceMessage.take({ runtime: record.runtime, sessionId: record.session.id }, record.session.cwd, undefined, waiting).catch(() => undefined)
+  }
+
+  /** The same for one that waits in the queue. Its mark waits with it, and is the last one once the message goes. */
+  #noteQueued(record: SessionRecord, message: QueuedMessage): void {
+    void this.#markMessage(record, message.input, message.person === true, message.id)
+  }
+
+  #queuedMark(record: SessionRecord, id: string): TakenMark {
+    return this.#sinceMessage.waiting({ runtime: record.runtime, sessionId: record.session.id }, id)
+  }
+
+  /** Words that may have arrived count as sent: only a definite refusal leaves the mark before it in place. */
+  #settleMark(mark: TakenMark | undefined, went: boolean): Promise<void> {
+    return (went ? mark?.keep() : mark?.drop())?.catch(error => this.#logger.warn('A message could not be marked for the review', { error: describeError(error) })) ?? Promise.resolve()
+  }
+
+  /**
    * `held` is the conversation a caller already holds through `#dispatch` — `turn/send` does — which has asked the
    * fence before and after reopening it and is counted as dispatching; sending through it is that same dispatch, not
    * a second one asking the same question again.
@@ -15851,14 +16612,16 @@ export class Host {
   async #sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
     admitLive?: DispatchAdmission<AgentSession>, personSeat: string | null = null,
     // Words already waiting when this message was sent wait for the turn before it, not for this one.
-    older: ReadonlySet<string> = new Set(record.queue.messages.map(message => message.id)), own = false): Promise<TurnId> {
+    older: ReadonlySet<string> = new Set(record.queue.messages.map(message => message.id)), own = false, sender?: 'phone' | 'desktop'): Promise<TurnId> {
     if (this.#sendingNow.get(recordKey(record))?.queued) throw new Error('A queued reply is still starting. Wait for it before sending.')
     const pending = this.#markSendPending(record, false)
     if (own) pending.keep(input)
-    this.#nameByOpening(record, input)
+    let opening: string | undefined
     let sendStarted = false
     let standAgain = (): void => {}
+    let mark: TakenMark | undefined
     try {
+      opening = this.#nameByOpening(record, input)
       const send = async (live: AgentSession) => {
         const scope = this.#sessionIndex.conversations.scope({ runtime: record.runtime, sessionId: record.session.id })
         if (scope) await readWorkspaceFolder(live.settings().cwd, scope.folder)
@@ -15870,6 +16633,7 @@ export class Host {
         // Before the agent can commit: the review of this conversation's work diffs from here.
         // The folder `session/reviewBase` reads from later: `record.session.cwd`, not the live handle's.
         await this.#reviewBase.remember(record.runtime, record.session.id, record.session.cwd, record).catch(() => {})
+        mark = await this.#markMessage(record, input, own)
         await this.#carefulChanges.ready({ runtime: record.runtime, sessionId: record.session.id })
         await admitLive?.lastLook?.()
         admitLive?.assertDispatch?.()
@@ -15885,7 +16649,9 @@ export class Host {
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
         }
+        if (sender) this.#noteChatSender(record.runtime, record.session.id, sender)
         const turn = await this.#sendWithPersonMarker(record, live, input, personSeat, handoff)
+        void this.#settleMark(mark, true)
         try { admitLive?.dispatchAccepted?.(String(turn), live) } catch { /* A receipt must never change send semantics. */ }
         return turn
       }
@@ -15895,8 +16661,13 @@ export class Host {
       return turn
     } catch (error) {
       pending.release()
+      void this.#settleMark(mark, sendStarted && !agentRefused(error))
       // Only a definite refusal: words that may have arrived can still start their turn.
       if (!sendStarted || agentRefused(error)) {
+        if (opening) {
+          try { this.#takeBackOpening(record, opening) }
+          catch (problem) { this.#logger.warn('A refused message’s opening could not be cleared', { error: describeError(problem) }) }
+        }
         standAgain()
         if (sendStarted && record.queue.messages.length > 0) {
           this.registry.holdBehind(record, id => !older.has(id) && pending.behind(id), describeError(error))
@@ -15909,17 +16680,39 @@ export class Host {
     }
   }
 
+  #noteChatSender(runtime: RuntimeId, session: SessionId, sender: 'phone' | 'desktop'): void {
+    // Sender attribution is only for ordinary chats, and an index write must never refuse a message.
+    try {
+      if (this.#sessionIndex.isOwn(runtime, session, true)) this.#sessionIndex.noteChatSender(runtime, session, sender)
+    } catch { this.#logger.warn('The chat sender could not be recorded for phone alerts.') }
+  }
+
   /**
    * A conversation is called by the person's first words from the moment they are sent. The agent's own echo of
    * them can be seconds away, and until it arrived every list, a paired phone's included, showed the conversation
    * with no name. Only a row with neither a title nor an opening is written, and only before the first message.
    */
-  #nameByOpening(record: SessionRecord, input: readonly UserContent[]): void {
-    if (record.session.title || record.session.preview || record.session.turns.some(turn => turn.items.some(item => item.type === 'userMessage'))) return
+  #nameByOpening(record: SessionRecord, input: readonly UserContent[]): string | undefined {
+    const { runtime, session } = record
+    if (session.title || session.preview || session.turns.some(turn => turn.items.some(item => item.type === 'userMessage'))) return
+    const row = this.#sessionIndex.get(runtime, session.id)
+    if (!row || row.title != null || row.preview != null || this.#sessionIndex.isRemoved(runtime, session.id)) return
     // A message that is only a command names nothing (#2416): the row waits for the agent's echo, whose name skips it.
     const said = namingOpeningOf(input)
+    if (!said) return
     // Cut as every list cuts a long name, so a row reads the same before the agent's echo and after it.
-    if (said) this.#sessionIndex.fillOpening(record.runtime, record.session.id, said.length > 120 ? `${said.slice(0, 119).trimEnd()}…` : said)
+    const opening = said.length > 120 ? `${said.slice(0, 119).trimEnd()}…` : said
+    this.#sessionIndex.fillOpening(runtime, session.id, opening)
+    return opening
+  }
+
+  /** A definite refusal can undo this send's opening. Keep anything the agent actually recorded and the title already in the index. */
+  #takeBackOpening({ runtime, session }: SessionRecord, opening: string): void {
+    const row = this.#sessionIndex.get(runtime, session.id)
+    if (!row || row.preview !== opening) return
+    const live = this.registry.get(runtime, session.id)?.session ?? session
+    const confirmed = live.preview ?? firstAsk(live)?.slice(0, 120) ?? null
+    if (confirmed !== opening) this.#sessionIndex.upsert({ ...row, preview: confirmed })
   }
 
   /**
@@ -15999,13 +16792,27 @@ export class Host {
   // A late answer can still tell that a Stop happened after it started.
   readonly #queueStops = new WeakMap<SessionRecord, symbol>()
 
+  readonly #phoneStoppedTurns = new WeakMap<SessionRecord, Set<TurnId>>()
+  /** A plugin's job stopped from the list of all of them is stopped in the conversation that started it, too. */
+  #stoppedJob(id: string): void {
+    const record = this.registry.all().find(one => one.tasks.some(task => task.job !== undefined && task.id === id))
+    if (record) this.#mergesWhenDone.taskStopped({ runtime: record.runtime, sessionId: record.session.id })
+  }
+
   /** The person's own Stop holds everything that waits, even a message that was to go next. */
   #personStopHolds(record: SessionRecord): void {
     this.#queueStops.set(record, Symbol())
+    if (record.running.size > 0) {
+      const stopped = this.#phoneStoppedTurns.get(record) ?? new Set<TurnId>()
+      for (const turn of record.running) stopped.add(turn)
+      this.#phoneStoppedTurns.set(record, stopped)
+    }
     this.#queuedNow.delete(record)
     this.#reasonsNext.delete(record)
     this.#reasonsJoining.delete(recordKey(record))
     this.#ownResumes.delete(record)
+    // The person's Stop has called it off by now, where they pressed it. One that comes only here is the Lead's or an assistant's.
+    if (!this.#stillStarting(record.runtime, record.session.id)) this.#mergesWhenDone.stoppedElsewhere(record.runtime, record.session.id)
     // Held now, not at the turn's end: an agent may report a stopped turn as a clean one.
     if (record.queue.messages.length === 0) return
     this.registry.pauseQueue(record, STOPPED_TURN)
@@ -16085,9 +16892,14 @@ export class Host {
     const waiting = record.queue.messages.find(message => message.id === id)
     if (!waiting) return
     if (this.#currentQueuedNow(record)) throw new Error('Another Send now is already in progress in this conversation.')
-    if (this.#draining.has(recordKey(record))) throw new Error('A reply is already being delivered in this conversation.')
+    // Nothing to add to or to stop yet, so it keeps its place. A window offers no Send now then: this is a press that
+    // was already on its way, or one from a phone that does not read `delivering`.
+    if (this.#delivering(record)) throw Object.assign(new Error(QUEUE_DELIVERING), { wireCode: 'notRunning' })
     if (waiting.state === 'sending') return
     if (waiting.fixed) throw new Error('This message waits until the agent is done.')
+    // Where Send now would add the words to a review, which takes none: the agent is not asked.
+    if (how.steer && !this.registry.queuedAdmission(record, id) && record.running.size > 0 && reviewRunning(record.session))
+      throw Object.assign(new Error(QUEUE_REVIEWING), { wireCode: 'cannotSteer' })
     const request: QueuedNow = { id, ready: false }
     this.#queuedNow.set(record, request)
     try {
@@ -16147,6 +16959,7 @@ export class Host {
       if (steered) throw error
       if (error instanceof WithdrawnReplyError) return false
       if (dispatched && !steerRejection(error)) {
+        void this.#settleMark(this.#queuedMark(record, id), true)
         this.#holdUnconfirmedReply(record, id, error)
         throw error
       }
@@ -16164,10 +16977,12 @@ export class Host {
       }
       this.#pushQueue(record)
       void this.#drain(record)
-      throw error
+      // Each agent words this its own way, and about a turn the person never named.
+      throw steerRejection(error) === 'ended' ? turnOver() : error
     } finally {
       // If recording the person's words failed after delivery, they still went to the agent.
       if (steered) {
+        void this.#settleMark(this.#queuedMark(record, id), true)
         this.registry.cancelQueued(record, id)
         this.#handedOver.delete(id)
         this.#pushQueue(record)
@@ -16233,6 +17048,7 @@ export class Host {
     // above while the first is still waiting for a live conversation, and
     // the same message goes out twice.
     this.#draining.add(key)
+    this.#syncDelivering(record)
     try {
       // "Send this when it is back" is a promise, so the queue reopens the
       // conversation itself rather than waiting to be told the agent returned.
@@ -16322,6 +17138,7 @@ export class Host {
           const turn = await this.#sendWithPersonMarker(record, current, sending.input, this.registry.queuedPersonSeat(record, sending.id) ?? null, handoff)
           accepted = turn
           pending.accepted(turn)
+          void this.#settleMark(this.#queuedMark(record, sending.id), true)
           try { admit?.dispatchAccepted?.(String(turn), current) } catch { /* Receipt observation cannot change delivery. */ }
           return turn
         })
@@ -16333,6 +17150,8 @@ export class Host {
         this.#pushQueue(record)
       } catch (error) {
         releaseSend?.()
+        // Words that may have arrived count as sent. One that did not still waits, and its mark with it.
+        if (sendStarted && !agentRefused(error)) void this.#settleMark(this.#queuedMark(record, sending.id), true)
         // An admission refusal cannot fail delivery of an already cancelled
         // item. Once send began, however, a missing id says nothing about effects.
         if (!sendStarted && !record.queue.messages.some(message => message.id === sending.id)) { cancelled = true; return }
@@ -16407,6 +17226,7 @@ export class Host {
       else if (explicitRefusal !== null) this.#afterRefusedSend(record, explicitRefusal)
       // An accepted reply's own turn looks again when it ends.
       if (!accepted || ended) this.#recoverSeatAfterSend(record)
+      this.#syncDelivering(record)
     }
   }
 
@@ -17095,10 +17915,10 @@ export class Host {
       const descriptor = this.#recoveryDescriptors.get(record.bodyGeneration)
       if (!record.cacheClosed || !descriptor?.durableIdentity) return null
       const turns = this.#transcripts.readRetainedTurnsAtBase(record.runtime, record.session.id, descriptor.durableIdentity)
-      if (!turns || createHash('sha256').update(canonicalTranscriptBody(turns).canonical).digest('hex') !== descriptor.identity) return null
+      if (!turns || bodyIdentity(turns) !== descriptor.identity) return null
       session = structuredClone({ ...record.session, turns, itemsLoaded: true })
     }
-    const identity = createHash('sha256').update(canonicalTranscriptBody(session.turns).canonical).digest('hex')
+    const identity = bodyIdentity(session.turns)
     // The limits a person set are the host's to say, here as in every other telling of a conversation.
     session = grantedSession(session, (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))
     return { session, identity, watermark: { epoch: this.#transcriptEpoch, generation: record.bodyGeneration,
@@ -17162,7 +17982,6 @@ export class Host {
         this.#recoveryDescriptors.remove(generation)
         this.#descriptorOwners.delete(generation)
         this.#pendingTranscriptOverlays.delete(generation)
-        this.#pendingTranscriptBases.delete(generation)
         continue
       }
       const current = this.registry.get(record.runtime, record.session.id)
@@ -17171,7 +17990,6 @@ export class Host {
         this.#recoveryDescriptors.remove(generation)
         this.#descriptorOwners.delete(generation)
         this.#pendingTranscriptOverlays.delete(generation)
-        this.#pendingTranscriptBases.delete(generation)
       }
     }
   }
@@ -17214,7 +18032,7 @@ export class Host {
       if (!base || !await this.#transcripts.releaseFromBase(session, generation, base, record.bodyAuthorityEpoch)) return
       // A read, late event, removal/undo or reopen overtaking the save owns the newer body.
       if (this.registry.get(record.runtime, session.id) === record && record.session === session &&
-          createHash('sha256').update(canonicalTranscriptBody(session.turns).canonical).digest('hex') !== descriptor.identity) {
+          bodyIdentity(session.turns) !== descriptor.identity) {
         this.#transcripts.record(session, { generation, authorityEpoch: record.bodyAuthorityEpoch, insight: this.#turnInsight.forSession(record.runtime, session.id) })
         return
       }
@@ -17222,7 +18040,7 @@ export class Host {
       const verifiedBase = this.#transcripts.verifiedBase(session)
       if (!savedBase || savedBase.kind !== 'body' || !verifiedBase || verifiedBase.kind !== 'body' || verifiedBase.identity !== savedBase.identity) return
       if (this.registry.get(record.runtime, session.id) !== record || record.session !== session || record.bodyRevision !== revision || !quiet() ||
-          createHash('sha256').update(canonicalTranscriptBody(session.turns).canonical).digest('hex') !== descriptor.identity ||
+          bodyIdentity(session.turns) !== descriptor.identity ||
           !this.#transcripts.matchesExactBody(session)) return
       this.#recoveryDescriptors.cancel(reservation)
       reservation = this.#recoveryDescriptors.reserve(generation, { ...descriptor, durableIdentity: savedBase.identity })
@@ -17233,6 +18051,7 @@ export class Host {
       this.#flushSessionIndex(record.runtime, session.id)
       const last = session.turns.at(-1)
       if (last) record.lastRan = { startedAt: last.startedAt, completedAt: last.completedAt }
+      record.letGoTurns = session.turns.map(turn => turn.id)
       record.session = { ...session, turns: [], itemsLoaded: false }
       this.#durableTranscriptBases.delete(record)
       this.#transcripts.unbindBase(session, generation)
@@ -17327,6 +18146,23 @@ export class Host {
       .join(' · ')
   }
 
+  /**
+   * A chat's agent, model and effort as it has them now, in a Seat label's
+   * words: from its open controls, else the picks kept for it since they were
+   * last set or a turn ran. With neither, the agent alone.
+   */
+  #labelNow(runtime: RuntimeId, id: SessionId): string {
+    const live = this.registry.get(runtime, id)?.live
+    if (live) return this.#labelOf(runtime, live.options())
+    const saved = this.#lastPicks.of(runtime, id)
+    const picked = (option: string, category: 'model' | 'thought_level'): string | null => {
+      const key = Object.keys(saved?.picks ?? {}).find(one => one === option || saved?.categories?.[one] === category)
+      return key === undefined ? null : saved?.labels?.[key] ?? saved?.picks[key] ?? null
+    }
+    return [this.#runtimes.get(runtime)?.info.presentation.name ?? runtime, picked('model', 'model'), picked('effort', 'thought_level')]
+      .filter(Boolean).join(' · ')
+  }
+
   /** A Team owns its conversations after wrapping as well as while it runs. */
   #indexTeamOf(runtime: RuntimeId, id: SessionId): string | null {
     const held = this.#indexTeams.get(String(sessionKey(runtime, id)))
@@ -17373,8 +18209,8 @@ export class Host {
 
   /** A reopened body can still carry the runtime's earlier name. */
   #withIndexedTitle<T extends Session | SessionSummary>(session: T): T {
-    const title = this.#sessionIndex.title(session.runtime, session.id)
-    return title !== null && title !== session.title ? { ...session, title } : session
+    const row = this.#sessionIndex.titled(session.runtime, session.id)
+    return row && (row.title !== session.title || row.named !== session.named) ? titledAs(session, row) : session
   }
 
   /**
@@ -17397,7 +18233,7 @@ export class Host {
     }
     const root = conversation.segments[0]!
     const row = this.#sessionIndex.get(root.runtime, root.sessionId)
-    return { ...native, ...(row ? { title: row.title, preview: row.preview } : {}), conversation }
+    return { ...(row ? titledAs({ ...native, preview: row.preview }, row) : native), conversation }
   }
 
   /** A Seat stays with the folder it was seated in, so opening the one now there does not bring it along. */
@@ -17515,6 +18351,12 @@ export class Host {
     return this.#sessionIndex.called(runtime, id)
   }
 
+  /** What the list calls a chat, for a system notification: by where it began, whatever its agent calls it now. */
+  chatTitle(runtime: RuntimeId, id: SessionId): string | null {
+    const first = this.#sessionIndex.conversations.read({ runtime, sessionId: id })?.segments[0] ?? { runtime, sessionId: id }
+    return this.#sessionTitle(runtimeId(first.runtime), makeSessionId(first.sessionId))
+  }
+
   #sweepRemoved(before: number): Promise<void> {
     if (!this.#startCalled || this.#disposed) return Promise.resolve()
     if (this.#removalSweepWork) return this.#removalSweepWork
@@ -17525,6 +18367,7 @@ export class Host {
         if (this.#disposed) return
         if (!this.#sessionIndex.isRemoved(row.runtime, row.id)) continue
         this.#sessionIndex.forgetStartCommit(row.runtime, row.id)
+        await this.#sinceMessage.forget({ runtime: row.runtime, sessionId: row.id }).catch(() => {})
         await endIdleTerminals(this.#context, row.runtime, row.id)
         const { warning, went, aside } = await this.#sessionWorktrees.cleanup(row.runtime, row.id)
         // Said long after Remove, so it names the conversation: nothing on screen does any more.
@@ -17616,6 +18459,8 @@ export class Host {
     }
     const persisted = (value: Session) => ({ turns: value.turns, cwd: value.cwd, title: value.title, preview: value.preview,
       usage: value.usage, createdAt: value.createdAt, updatedAt: value.updatedAt })
+    // A read of a whole record leaves the turns as they are. What it calls the chat is saved with the next of them.
+    if (next.turns === previous.turns && this.#wholeRecord(record.runtime, next) && !this.#transcripts.hasOutstandingWrite(record.runtime, next.id)) return
     if (this.#disposed || this.registry.get(record.runtime, next.id) !== record || this.#runtimeFolds.has(key) ||
         this.#transcriptOperations.has(key) || !this.#durableTranscriptBases.has(record) || record.transcriptIncomplete ||
         this.#recoveredTranscriptBases.has(record.bodyGeneration) || !next.itemsLoaded || next.partialHistory ||
@@ -17660,14 +18505,10 @@ export class Host {
       return
     }
     const named = this.#names.nameOf(session.runtime, session.id)
-    // An agent names a conversation's opening only once it has stored a turn, and the copy held here is the one
-    // from before that. So a conversation started on this desk had no opening in its row, and was named only from
-    // the body in memory: once that body was released, every list that reads the row (a paired phone's, this
-    // window's after a restart) called it untitled. The row keeps the opening the body shows, cut where the
-    // agents cut theirs; a released body says nothing either way, so it leaves the row's opening as it is.
-    const opening = session.preview ?? (session.itemsLoaded && !session.partialHistory
-      ? firstAsk(session)?.slice(0, 120) || null
-      : this.#sessionIndex.get(session.runtime, session.id)?.preview ?? null)
+    // Send can record the opening before the agent echoes it. A title or status update in that interval
+    // must keep the opening, even if the live session says its transcript is complete and empty.
+    const opening = this.#sessionIndex.get(session.runtime, session.id)?.preview ||
+      session.preview || (session.itemsLoaded && !session.partialHistory ? firstAsk(session)?.slice(0, 120) || null : null)
     this.#sessionIndex.upsert({
       id: session.id, runtime: session.runtime, cwd: session.cwd,
       title: named ?? this.#titleBesideOwn(session.runtime, session.id, session.title, opening), preview: opening,
@@ -17825,41 +18666,59 @@ export class Host {
     return [...byBrand.values()]
   }
 
-  /** Whether a runtime's complete record has to be joined with the desk's copy even where the two agree. */
-  #joinsReplay(runtime: RuntimeId, read: Session, held: Pick<Session, 'turns'>): boolean {
-    return this.#runtimes.get(runtime)?.info.capabilities.completeReplay === true && needsJoining(read, held)
+  readonly #vouched = new Map<RuntimeId, boolean>()
+
+  /**
+   * Whether an agent vouches that a full read is its whole record (`completeReplay`). It says so once it runs, and what it
+   * said holds when it has stopped. Undefined until then: the desk's copy of a chat is not touched on a guess.
+   */
+  #vouches(runtime: RuntimeId): boolean | undefined {
+    const agent = this.#runtimes.get(runtime), says = agent?.info.capabilities.completeReplay === true
+    if (says || agent?.health().state === 'ready') this.#vouched.set(runtime, says)
+    return this.#vouched.get(runtime)
   }
 
-  /** Whether a record read or announced while a turn runs lacks a message, from before that turn or in it. */
+  /** Whether this is the whole record of an agent that vouches for it. */
+  #wholeRecord(runtime: RuntimeId, read: Session): boolean {
+    return this.#vouches(runtime) === true && read.itemsLoaded && !read.partialHistory
+  }
+
+  /** Whether a record that is no whole one, read or announced while a turn runs, lacks a message, from before that turn or in it. */
   #lacksWhatTheDeskHolds(read: Session, held: SessionRecord): boolean {
     return held.session.itemsLoaded && (conflictsWithRunningPrompt(read, held.session, held.running) || needsJoining(read, { turns: held.session.turns.filter(turn => !held.running.has(turn.id)) }))
   }
 
   /**
-   * The agent's complete replay as this conversation's body, when the desk's
-   * copy and the agent's record cannot be reconciled (decisions, 2026-12-12).
-   * Only for a runtime that declares `completeReplay`, a full replay and no
-   * turn running. What a person wrote is all in it: in the held view, in each
-   * unsaved body and in a quarantine's capture. Otherwise undefined.
+   * The desk's copy of a chat as it is, with what its agent's whole record
+   * goes on with behind it (decisions, 2026-12-30). While a turn runs nothing
+   * is added. Undefined where the record is no whole one, or the desk has no
+   * whole copy: then the record is the body. `unsaved` where an unsaved copy,
+   * or what a quarantine captured, holds a row that is in neither: that is
+   * protected as it was.
    */
-  #adoptableReplay(held: SessionRecord, runtime: RuntimeId, read: Session, capture?: PendingTranscript): Session | undefined {
-    if (this.#runtimes.get(runtime)?.info.capabilities.completeReplay !== true) return undefined
-    if (!read.itemsLoaded || read.partialHistory || !held.session.itemsLoaded || held.running.size > 0) return undefined
-    if (read.runtime !== runtime || read.id !== held.session.id) return undefined
+  #keptBody(held: SessionRecord, runtime: RuntimeId, read: Session, capture?: PendingTranscript): KeptBody | 'unsaved' | undefined {
+    if (!this.#wholeRecord(runtime, read) || read.runtime !== runtime || read.id !== held.session.id) return undefined
+    if (this.#importedTranscriptBases.has(held)) this.#takeSavedCopy(held)
+    if (!held.session.itemsLoaded || held.session.partialHistory || !hasCopy(held.session)) return undefined
+    if (held.running.size > 0) return { turns: held.session.turns, added: false, differs: false }
+    const kept = keepBody(read, held.session)
+    const rowsIn = (material: ReturnType<PendingTranscript['inspect']>['local']) => ({ turns: material.turns.map(turn => ({ id: turn.id as TurnId, status: 'completed' as const,
+      items: turn.items.flatMap(item => [...item.candidates, ...(item.replacement ? [item.replacement] : [])]) })) })
     const captured = capture?.inspect()
-    const loose = captured ? [captured.local, captured.quarantine, captured].flatMap(material => material.turns.flatMap(turn =>
-      turn.items.flatMap(item => [...item.candidates, ...(item.replacement ? [item.replacement] : [])]))) : []
-    const bodies = [held.session, ...this.#transcripts.pendingBodies(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch)]
-    const adopted = adoptNativeReplay(read, held.session, held.session.updatedAt)
-    if (!adopted || !replayCoversPeople(adopted, bodies, loose)) return undefined
-    const { historyPending: _pending, ...body } = adopted
-    if (!isDeepStrictEqual(body.turns, held.session.turns)) this.#logger.warn('Conversation history restored from the agent', { reason: 'replay-conflict', runtime, sessionId: held.session.id })
-    return body
+    const unsaved = [...this.#transcripts.pendingBodies(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch), ...(captured ? [rowsIn(captured.local)] : [])]
+    // What the agent itself told is also safe where it still tells it.
+    return unsaved.every(body => holdsRows(kept, body)) && (!captured || holdsRows({ turns: [...kept.turns, ...read.turns] }, rowsIn(captured.quarantine))) ? kept : 'unsaved'
+  }
+
+  /** What an agent says around a chat's body, with the body the desk keeps. */
+  #withKeptBody(read: Session, held: Session, kept: KeptBody): Session {
+    const { historyPending: _pending, ...session } = read
+    return { ...session, turns: kept.turns, title: read.title ?? held.title, preview: read.preview ?? held.preview, usage: read.usage ?? (kept.added ? null : held.usage) }
   }
 
   /**
-   * Where the agent tells a conversation otherwise and the two cannot be
-   * joined, the desk's copy stays the body and goes on being saved, and the
+   * Where an agent with no whole record tells a conversation otherwise, the
+   * desk's copy stays the body and goes on being saved, and the
    * chat says so once (decisions, 2026-12-28), unless the two differ
    * in a time or a line of the desk's own only, or a turn still runs. The agent keeps its own record.
    * Refused where an unsaved body holds what the held view does not: that is
@@ -17904,6 +18763,8 @@ export class Host {
     }
     if (this.#disposed) return
     this.#carefulChanges.heard(runtime, event)
+    // For a Team member's record alone: the chat has a line of its own about it, and nothing else holds it.
+    if (event.type === 'turn/model') return this.#seatTurnMoved(runtime, event)
     const id = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : undefined
     if (source && id && event.type !== 'session/closed' && event.type !== 'session/detached' && this.#withheldResumeEvents.has(String(sessionKey(runtime, id)))) return
     const computerKey = id === undefined ? null : `${runtime}\u0000${id}`
@@ -17931,34 +18792,81 @@ export class Host {
     if (id && (event.type === 'session/closed' || event.type === 'session/detached')) this.#pendingReopenApprovals(runtime, id, source)?.clear()
     if (id && this.#sessionIndex.isRemoved(runtime, id)) return
     const held = id ? this.registry.get(runtime, id) : undefined
-    // Loading history can announce the adapter's open time. Only announcements
-    // within a read are replay; activity announcements keep their own clock.
-    if (event.type === 'session/started' && this.#historyReads.has(String(sessionKey(runtime, event.session.id)))) {
-      event = { ...event, session: this.#preserveReadRecency(event.session) }
-    }
+    const told = event.type === 'session/started' ? event.session : null
+    const reading = told !== null && this.#historyReads.has(String(sessionKey(runtime, told.id)))
+    if (told) event = { type: 'session/started', session: this.#dated(runtime, told, held, reading) }
     const initial = !held && source && this.ownsRuntime(source) && !this.#creatingTranscripts.has(runtime) && event.type === 'session/started' &&
       event.session.runtime === runtime && event.session.itemsLoaded && !event.session.partialHistory &&
       !this.#sessionIndex.isRemoved(runtime, event.session.id) && this.#transcripts.mayObserveInitialBase(event.session)
       ? this.#transcripts.observeBase(event.session, true) : undefined
-    let ambiguousProse = false, replaceReplayTurns = false, clearReplayUsage = false, adoptedReplay = false, pendingConflict = false
+    if (held?.transcriptIncomplete) this.#restorePendingTranscript(held)
+    if (held && !held.session.itemsLoaded && !held.transcriptIncomplete && (told || event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error')) this.#takeUp(held)
+    if (held && told) this.#pendingTranscriptOverlays.get(held.bodyGeneration)?.tell(told, reading)
+    const weighed = this.#weigh(runtime, held, event, reading, told?.updatedAt)
+    event = weighed.event
+    if (event.type === 'account/changed') {
+      this.#signInRequired.delete(runtime)
+      const reads = this.#accountReads.get(runtime)
+      if (!event.background) reads?.notice(event.pendingReadsCurrent)
+      else if (!event.pendingReadsCurrent) reads?.invalidate()
+      // The first observation can be a runtime's startup state, not a change of account.
+      if (this.#usage?.asked(runtime)) void this.#usage.forgetHistory(runtime)
+      // A sign-in change can lift the limit a card asks about; a background refresh of observations cannot (#2377).
+      if (!event.background && !this.#disposed) void this.#carryOn.accountChanged(String(runtime)).catch(() => {})
+      const lead = this.#leadManagerOpen?.transport
+      if (!event.background && !this.#disposed && (lead?.agent ?? lead?.opening) === String(runtime)) void this.#leadControls?.accountChanged().catch(() => {})
+    }
+    if (event.type === 'account/loginCompleted' && event.success) this.#accountReads.get(runtime)?.authCompleted()
+    if (event.type === 'account/changed') this.#rememberRefusal(runtime)
+    if (event.type === 'catalog/changed' || event.type === 'runtime/options') {
+      const owner = this.#runtimeSources.get(String(runtime))
+      if (owner?.observations && owner.health().state === 'ready') this.#recordObservations(owner, owner.observations())
+    }
+    withCanonicalPaths(() => this.#foldEvent(runtime, event, initial?.kind === 'missing' ? initial : undefined, source, weighed.replayOnlyBody))
+    if (event.type === 'item/started' || event.type === 'item/delta' || event.type === 'item/completed' || event.type === 'turn/plan' || event.type === 'turn/diff') this.#seatTurnHeard(runtime, event)
+    if (event.type === 'turn/completed' || event.type === 'session/closed' || event.type === 'session/detached' || event.type === 'session/status') this.#settleSeatTurns()
+    if (weighed.differs && held) this.#onEvent(runtime, { type: 'notice', class: 'conversation', level: 'warning', sessionId: held.session.id, ...HISTORY_DIFFERS })
+  }
+
+  /**
+   * Loading history can announce the adapter's open time. Only announcements
+   * within a read are replay; activity announcements keep their own clock.
+   * A whole record told again is replay wherever it is announced: a load
+   * dates it by the moment of loading.
+   */
+  #dated(runtime: RuntimeId, session: Session, held: SessionRecord | undefined, reading: boolean): Session {
+    return reading || (this.#wholeRecord(runtime, session) && (session.turns.length > 0 || !!held?.session.turns.length)) ? this.#preserveReadRecency(session) : this.#keepBeginning(session)
+  }
+
+  /**
+   * What becomes of the body the desk holds as its agent tells its record: the one decision of every opening, also of one
+   * whose saved copy could only be read later. Answers the event to fold. Any other event passes, and is kept beside a
+   * record that was set aside.
+   */
+  #weigh(runtime: RuntimeId, held: SessionRecord | undefined, event: AgentEvent, reading: boolean, announcedAt = 0): { readonly event: AgentEvent; readonly replayOnlyBody: boolean; readonly differs: boolean } {
+    let ambiguousProse = false, replaceReplayTurns = false, clearReplayUsage = false, addedBehind = false
     let keptDesk: 'differs' | 'agrees' | undefined
+    /** The desk's copy stays the body, with what the record goes on with behind it. */
+    const keep = (record: SessionRecord, kept: KeptBody): void => {
+      if (event.type !== 'session/started') return
+      addedBehind = kept.added
+      if (kept.added) this.#logger.info('An agent went on with a conversation elsewhere', { runtime, sessionId: record.session.id, turns: kept.turns.length - record.session.turns.length })
+      event = { ...event, session: { ...this.#withKeptBody(event.session, record.session, kept), ...(kept.added && !reading ? { updatedAt: announcedAt } : {}) } }
+      replaceReplayTurns = kept.added; clearReplayUsage = kept.added && !event.session.usage
+      keptDesk = kept.differs && !record.session.turns.some(turn => turn.items.some(item => item.id === HISTORY_DIFFERS.id)) ? 'differs' : 'agrees'
+    }
     if (held && event.type === 'session/started' && held.session.itemsLoaded && !held.transcriptIncomplete) {
-      if (held.running.size > 0) ambiguousProse = this.#lacksWhatTheDeskHolds(event.session, held)
+      const kept = this.#keptBody(held, runtime, event.session)
+      if (kept) { if (kept === 'unsaved') ambiguousProse = true; else keep(held, kept) }
+      else if (held.running.size > 0) ambiguousProse = this.#lacksWhatTheDeskHolds(event.session, held)
       else if (!this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session)) {
         const candidate = reconcileProseReplay(event.session, held.session)
         ambiguousProse = candidate.kind === 'ambiguous'
         if (candidate.kind === 'reconciled') { event = { ...event, session: candidate.session }; replaceReplayTurns = candidate.replaceTurns === true; clearReplayUsage = candidate.advanced === true && !candidate.session.usage }
         else if (candidate.kind === 'ordinary' && candidate.advanced) clearReplayUsage = !event.session.usage
-      } else pendingConflict = true
-      // The agent's complete record wins where the two cannot be reconciled
-      // and no turn is running (decisions, 2026-12-12).
-      const joins = held.running.size === 0 && this.#joinsReplay(runtime, event.session, held.session)
-      const adopted = held.running.size === 0 && (ambiguousProse || pendingConflict || joins) ? this.#adoptableReplay(held, runtime, event.session) : undefined
-      // It lacks what the desk holds and cannot be joined: it does not become the body by itself either.
-      if (joins && !adopted) ambiguousProse = true
-      if (adopted) { event = { ...event, session: adopted }; ambiguousProse = false; replaceReplayTurns = true; adoptedReplay = true }
+      }
     }
-    if (held && event.type === 'session/started' && !ambiguousProse && !adoptedReplay) {
+    if (held && event.type === 'session/started' && !ambiguousProse && !keptDesk) {
       event = { ...event, session: this.#transcripts.replayWithPendingMetadata(event.session, held.bodyGeneration, held.bodyAuthorityEpoch) }
     }
     if (held) {
@@ -17989,17 +18897,17 @@ export class Host {
             held.transcriptIncomplete = true
           }
         } else if (quiet) {
-          // A complete replay can settle a real disagreement (decisions, 2026-12-12).
-          const adopted = this.#adoptableReplay(held, runtime, replay, conflict.capture)
-          if (adopted) {
+          // Where all that was protected is in the desk's copy, or behind it now, the chat is saved again.
+          const kept = this.#keptBody(held, runtime, replay, conflict.capture)
+          if (kept && kept !== 'unsaved') {
             const { historyPending: _pending, ...complete } = previous
-            held.session = { ...complete, turns: adopted.turns }
+            held.session = { ...complete, turns: kept.turns }
             held.transcriptIncomplete = false
             if (this.#transcripts.adoptReplay(held.session, held.bodyGeneration, held.bodyAuthorityEpoch)) {
               this.#conflictingTranscripts.delete(key)
               conflict = undefined
               this.#invalidateTranscriptCache(held)
-              event = { ...event, session: adopted }; replaceReplayTurns = true; adoptedReplay = true
+              keep(held, kept)
             } else {
               held.session = previous
               held.transcriptIncomplete = true
@@ -18008,7 +18916,7 @@ export class Host {
         }
       }
       const hasOldConflict = [...this.#conflictingTranscripts.keys()].some(entry => entry.startsWith(`${held.bodyGeneration}\u0000`))
-      if (!conflict && ((event.type === 'session/started' && !held.transcriptIncomplete && !adoptedReplay &&
+      if (!conflict && ((event.type === 'session/started' && !held.transcriptIncomplete && !keptDesk &&
           (ambiguousProse || this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session))) ||
           (held.transcriptIncomplete && hasOldConflict))) {
         if (!hasOldConflict && event.type === 'session/started') keptDesk = this.#keepsDeskBody(held, runtime, event.session)
@@ -18031,55 +18939,10 @@ export class Host {
         this.#transcripts.bindBase(held.session, held.bodyGeneration, base)
       } else this.#unverifiedTranscriptBases.add(held)
     }
-    if (held?.transcriptIncomplete) this.#restorePendingTranscript(held)
-    let hydrated = false
-    const wasUnloaded = !!held && !held.session.itemsLoaded
-    if (held && !held.session.itemsLoaded && (event.type === 'session/started' || event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error')) {
-      const descriptor = this.#recoveryDescriptors.get(held.bodyGeneration)
-      const turns = descriptor
-        ? descriptor.durableIdentity ? this.#transcripts.readRetainedTurnsAtBase(runtime, id!, descriptor.durableIdentity) : null
-        : this.#transcripts.readRetainedTurns(runtime, id!)
-      if (turns && (!descriptor || createHash('sha256').update(canonicalTranscriptBody(turns).canonical).digest('hex') === descriptor.identity)) {
-        held.session = { ...held.session, turns, itemsLoaded: true }; hydrated = !!descriptor
-        if (descriptor) {
-          const base = { kind: 'body' as const, identity: descriptor.durableIdentity! }
-          this.#durableTranscriptBases.set(held, base)
-          this.#transcripts.bindBase(held.session, held.bodyGeneration, base)
-        }
-      } else if (descriptor && !this.#pendingTranscriptOverlays.has(held.bodyGeneration)) {
-        this.#pendingTranscriptBases.set(held.bodyGeneration, held.session)
-        this.#pendingTranscriptOverlays.set(held.bodyGeneration, new PendingSessionOverlay(descriptor))
-        held.transcriptIncomplete = true
-        this.#logger.warn('Conversation history pending', { reason: 'missing-retained-base', runtime, sessionId: held.session.id })
-        this.#invalidateTranscriptCache(held)
-        this.#push({ method: 'event', params: { runtime, event: { type: 'notice', class: 'conversation', level: 'warning', sessionId: held.session.id,
-          message: 'Saved conversation history is unavailable. New activity is being kept in memory.' } } })
-      }
-    }
-    // A released body is only comparable after its exact base is hydrated.
-    // Decide before registry.apply can fold the replay into that base.
-    if (wasUnloaded && held?.session.itemsLoaded && !held.transcriptIncomplete && held.running.size === 0 && event.type === 'session/started') {
-      const reconciled = reconcileProseReplay(event.session, held.session)
-      const candidate = this.#joinsReplay(runtime, event.session, held.session) ? { kind: 'ambiguous' as const } : reconciled
-      const adopted = candidate.kind === 'ambiguous' ? this.#adoptableReplay(held, runtime, event.session) : undefined
-      if (adopted) {
-        // The retained body was older than the agent's record: the record
-        // wins, and is saved, so a restart shows it (decisions, 2026-12-12).
-        event = { ...event, session: adopted }; replaceReplayTurns = true; adoptedReplay = true
-      } else if (candidate.kind === 'reconciled') { event = { ...event, session: candidate.session }; replaceReplayTurns = candidate.replaceTurns === true; clearReplayUsage = candidate.advanced === true && !candidate.session.usage }
-      else if (candidate.kind === 'ordinary') { if (candidate.advanced) clearReplayUsage = !event.session.usage }
-      else if ((keptDesk = this.#keepsDeskBody(held, runtime, event.session))) event = { ...event, session: { ...held.session } }
-      else {
-        const conflict = this.#quarantineTranscriptReplay(held, runtime, event.session)
-        conflict.capture.quarantine(event, conflict.owner)
-        event = { ...event, session: { ...held.session, historyPending: true } }
-      }
-    }
     let replayOnlyBody = false
-    // An adopted replay already carries what only the desk knows; pairing it
-    // with the body it replaced by turn ID would put old items back.
-    if (keptDesk) replayOnlyBody = !this.#transcripts.hasOutstandingWrite(runtime, held!.session.id)
-    if (held && !held.transcriptIncomplete && event.type === 'session/started' && !adoptedReplay && !keptDesk) {
+    // The desk's own copy is not enriched from itself, and saved only where something was added to it.
+    if (keptDesk) replayOnlyBody = !addedBehind && !this.#transcripts.hasOutstandingWrite(runtime, held!.session.id)
+    if (held && !held.transcriptIncomplete && event.type === 'session/started' && !keptDesk) {
       const enriched = this.#transcripts.enrichReplay(event.session, held.session)
       // Restoring an unchanged body from a lossy replay adds no source work.
       // Recording it would invalidate the last reconciled source fingerprint.
@@ -18093,30 +18956,7 @@ export class Host {
     if ((replaceReplayTurns || clearReplayUsage) && held && !held.transcriptIncomplete && event.type === 'session/started') {
       held.session = { ...held.session, ...(replaceReplayTurns ? { turns: event.session.turns } : {}), ...(clearReplayUsage ? { usage: null } : {}) }
     }
-    if (event.type === 'account/changed') {
-      this.#signInRequired.delete(runtime)
-      const reads = this.#accountReads.get(runtime)
-      if (!event.background) reads?.notice(event.pendingReadsCurrent)
-      else if (!event.pendingReadsCurrent) reads?.invalidate()
-      // The first observation can be a runtime's startup state, not a change of account.
-      if (this.#usage?.asked(runtime)) void this.#usage.forgetHistory(runtime)
-      // A sign-in change can lift the limit a card asks about; a background refresh of observations cannot (#2377).
-      if (!event.background && !this.#disposed) void this.#carryOn.accountChanged(String(runtime)).catch(() => {})
-      const lead = this.#leadManagerOpen?.transport
-      if (!event.background && !this.#disposed && (lead?.agent ?? lead?.opening) === String(runtime)) void this.#leadControls?.accountChanged().catch(() => {})
-    }
-    if (event.type === 'account/loginCompleted' && event.success) this.#accountReads.get(runtime)?.authCompleted()
-    if (event.type === 'account/changed') this.#rememberRefusal(runtime)
-    if (event.type === 'catalog/changed' || event.type === 'runtime/options') {
-      const owner = this.#runtimeSources.get(String(runtime))
-      if (owner?.observations && owner.health().state === 'ready') this.#recordObservations(owner, owner.observations())
-    }
-    withCanonicalPaths(() => this.#foldEvent(runtime, event, initial?.kind === 'missing' ? initial : undefined, source, replayOnlyBody))
-    if (hydrated && held?.session.itemsLoaded && !this.#pendingTranscriptOverlays.has(held.bodyGeneration)) {
-      this.#recoveryDescriptors.remove(held.bodyGeneration)
-      this.#descriptorOwners.delete(held.bodyGeneration)
-    }
-    if (keptDesk === 'differs' && held) this.#onEvent(runtime, { type: 'notice', class: 'conversation', level: 'warning', sessionId: held.session.id, ...HISTORY_DIFFERS })
+    return { event, replayOnlyBody, differs: keptDesk === 'differs' && !!held }
   }
 
   #invalidateTranscriptCache(record: SessionRecord): void {
@@ -18166,43 +19006,84 @@ export class Host {
     let kept: Session | null = null
     try { kept = await this.#transcripts.recover(record.runtime, record.session.id) }
     catch { /* Protected or unavailable storage still permits an independent memory view. */ }
-    if (kept) {
-      const overlay = this.#pendingTranscriptOverlays.get(record.bodyGeneration)
-      const base = this.#pendingTranscriptBases.get(record.bodyGeneration)
-      if (overlay && base) try {
-        return this.#historyPendingView(record, overlay.materialize({ ...base, turns: kept.turns, itemsLoaded: true }))
-      } catch { /* A different durable body is readable, but cannot receive this overlay. */ }
-      return this.#historyPendingView(record, kept)
-    }
-    const available = this.#pendingTranscriptOverlays.get(record.bodyGeneration)?.available(record.session)
-    if (available) return this.#historyPendingView(record, available)
+    const heard = this.#pendingTranscriptOverlays.get(record.bodyGeneration)
+    if (kept && !heard) return this.#historyPendingView(record, kept)
+    const shown = kept && heard ? heard.on(this.#withSavedCopy(heard.before, kept, this.#recoveryDescriptors.get(record.bodyGeneration))) : heard?.alone()
+    if (shown) return this.#historyPendingView(record, this.#withBody(record.session, shown))
     throw Object.assign(new Error('Conversation history is unavailable. Recent activity is being kept in memory.'), { wireCode: 'historyUnavailable' })
   }
 
-  /** Reconstitute only from the exact durable base associated with this record. */
+  readonly #pendingShows = new Map<string, ReturnType<typeof setTimeout>>()
+
+  /**
+   * What comes in for a conversation whose saved history cannot be read reaches no window and no phone by itself, since
+   * they hold no body it could be joined to for certain. They are given the whole of what can be shown instead: as a turn
+   * ends, and while one runs no more often than every `PENDING_SHOWN_MS`.
+   */
+  #showPending(record: SessionRecord, now: boolean): void {
+    const generation = record.bodyGeneration, waiting = this.#pendingShows.get(generation)
+    if (waiting && !now) return
+    clearTimeout(waiting)
+    const timer = setTimeout(() => {
+      this.#pendingShows.delete(generation)
+      const current = () => !this.#disposed && record.transcriptIncomplete && this.registry.get(record.runtime, record.session.id) === record
+      if (!current()) return
+      void this.#pendingTranscriptView(record).then(view => {
+        if (!current()) return
+        const session = grantedSession(this.#withTestCommit(view), at => this.#grantViewOf(String(at.runtime), String(at.sessionId)))
+        this.#push({ method: 'event', params: { runtime: record.runtime, event: { type: 'session/started', session },
+          transcriptFence: { epoch: this.#transcriptEpoch, generation, revision: record.bodyRevision } } })
+      }).catch(() => { /* Nothing of it can be shown yet: the notice stands, and the next event tries again. */ })
+    }, now ? 0 : PENDING_SHOWN_MS)
+    timer.unref()
+    this.#pendingShows.set(generation, timer)
+  }
+
+  /** A conversation with the body that is saved for it, and what is saved beside that body. A name the person gave stands, and so does one given since it was let go of. */
+  #withSavedCopy(session: Session, kept: Pick<Session, 'turns' | 'title' | 'preview' | 'usage'>, letGo?: ReturnType<typeof recoveryDescriptor>): Session {
+    return titledAs({ ...session, turns: kept.turns, itemsLoaded: true, preview: kept.preview ?? session.preview,
+      usage: kept.usage !== undefined ? kept.usage : session.usage },
+    { title: this.#names.nameOf(session.runtime, session.id) ?? (letGo && renamedSince(letGo, session) ? session.title : kept.title ?? session.title) })
+  }
+
+  /** What is said around a chat now, with a body that was made beside it. */
+  #withBody(session: Session, { turns, itemsLoaded, partialHistory, title, named, preview, usage }: Session): Session {
+    const { historyPending: _pending, partialHistory: _partial, ...facts } = session
+    return titledAs({ ...facts, turns, itemsLoaded, preview, usage, ...(partialHistory ? { partialHistory } : {}) }, { title, named })
+  }
+
+  /**
+   * The one way back for a chat that was taken up while its saved copy could not be read. It is what it would be if that
+   * had been possible all the time: the copy as it is, the agent's record weighed against it as at any opening, and what
+   * was said since behind that.
+   */
   #restorePendingTranscript(record: SessionRecord): boolean {
-    const generation = record.bodyGeneration
-    const overlay = this.#pendingTranscriptOverlays.get(generation)
-    const base = this.#pendingTranscriptBases.get(generation)
-    const descriptor = this.#recoveryDescriptors.get(generation)
-    if (!overlay || !base || !descriptor || this.registry.get(record.runtime, record.session.id) !== record) return false
-    if (!descriptor.durableIdentity) return false
-    const turns = this.#transcripts.readRetainedTurnsAtBase(record.runtime, record.session.id, descriptor.durableIdentity)
-    if (!turns || createHash('sha256').update(canonicalTranscriptBody(turns).canonical).digest('hex') !== descriptor.identity) return false
-    let recovered: Session
-    // What the host holds of the folders is laid over a body rebuilt from a stored base, as over one a runtime announced.
-    try { recovered = seatedSession(overlay.materialize({ ...base, turns, itemsLoaded: true }), record.seatedAs, record.rootsJudged) }
-    catch { return false }
-    const { historyPending: _pending, ...complete } = recovered
-    record.session = complete
-    record.transcriptIncomplete = false
+    const { runtime, bodyGeneration: generation, session: facts } = record, heard = this.#pendingTranscriptOverlays.get(generation)
+    if (!heard || this.registry.get(runtime, facts.id) !== record) return false
+    const saved = this.#savedCopy(record, heard.before)
+    if (!saved) return false
     this.#pendingTranscriptOverlays.delete(generation)
-    this.#pendingTranscriptBases.delete(generation)
-    this.#forgottenTranscripts.delete(`${record.runtime}\u0000${String(record.session.id)}`)
-    this.#recoveredTranscriptBases.set(generation, { base: { kind: 'body', identity: descriptor.durableIdentity }, saving: null, runtime: record.runtime, id: record.session.id })
-    this.#recoveryDescriptors.remove(generation)
-    this.#descriptorOwners.delete(generation)
-    this.#push({ method: 'event', params: { runtime: record.runtime, event: { type: 'session/started', session: recovered },
+    this.#forgottenTranscripts.delete(`${runtime}\u0000${String(facts.id)}`)
+    this.#goesOnFrom(record, saved.session, saved.identity)
+    // Noted before anything is laid on the copy: the registry would else queue a body that lacks what was said since, and
+    // every later save would wait behind that one.
+    this.#recoveredTranscriptBases.set(generation, { base: { kind: 'body', identity: saved.identity }, saving: null, runtime, id: facts.id })
+    record.transcriptIncomplete = false
+    if (heard.told) {
+      const { session, reading } = heard.told
+      // It was told before the turn began that may be running now.
+      const running = [...record.running]
+      record.running.clear()
+      const weighed = this.#weigh(runtime, record, { type: 'session/started', session: this.#dated(runtime, session, record, reading) }, reading, session.updatedAt)
+      this.registry.apply(runtime, weighed.event)
+      for (const turn of running) record.running.add(turn)
+      if (weighed.differs) record.session = reduceSession(record.session, { type: 'notice', class: 'conversation', level: 'warning', sessionId: facts.id, at: Date.now(), ...HISTORY_DIFFERS })
+    }
+    const { updatedAt } = heard.told ? record.session : facts
+    // What the host holds of the folders is laid over it, as over a body that a runtime announced.
+    record.session = seatedSession({ ...this.#withBody(facts, heard.on(record.session)), updatedAt }, record.seatedAs, record.rootsJudged)
+    if (isDeepStrictEqual(transcriptSessionFacts(record.session), transcriptSessionFacts(saved.session))) this.#recoveredTranscriptBases.delete(generation)
+    this.#push({ method: 'event', params: { runtime, event: { type: 'session/started', session: record.session },
       transcriptFence: { epoch: this.#transcriptEpoch, generation, revision: record.bodyRevision } } })
     return true
   }
@@ -18229,7 +19110,11 @@ export class Host {
         : await this.#transcripts.persistEvolvedBody(snapshot, state.base, this.#turnInsight.forSession(record.runtime, snapshot.id), current)
       if (this.#recoveredTranscriptBases.get(generation) !== state) return
       state.saving = null
-      if (!saved) return
+      if (!saved) {
+        // Overtaken by the last words of a turn: no event comes after them, so they are saved now.
+        if (record.running.size === 0 && !isDeepStrictEqual(record.session, snapshot)) this.#saveRecoveredTranscript(record)
+        return
+      }
       const base = this.#transcripts.verifiedBase(snapshot)
       if (!base || base.kind !== 'body') return
       state.base = base
@@ -18387,10 +19272,11 @@ export class Host {
     if (event.type === 'session/title') {
       const first = this.#sessionIndex.conversations.read({ runtime, sessionId: event.sessionId })?.segments[0]
       const row = first && (first.runtime !== runtime || first.sessionId !== event.sessionId) ? this.#sessionIndex.get(first.runtime, first.sessionId) : null
-      if (row?.title && isNamed(row.title, row.preview)) event = { ...event, title: row.title }
+      event = titledAs(event, row?.title && isNamed(row) ? row : this.#withGiven(runtime, event.sessionId, event.title, this.#sessionIndex.get(runtime, event.sessionId)?.preview))
     }
     if (event.type === 'session/title') this.#sessionIndex.setTitle(runtime, event.sessionId, event.title)
     this.#noteDelegation(runtime, event)
+    this.#noteConnection(runtime, event)
     // The turn's tool calls share its life from here until it completes.
     if (event.type === 'turn/started') {
       this.#turnSignals.begin(String(runtime), String(event.sessionId), String(event.turn.id))
@@ -18557,8 +19443,7 @@ export class Host {
         temporarilyWatched.push(turn.id)
       }
     }
-    const overlay = priorRecord && this.#pendingTranscriptOverlays.get(priorRecord.bodyGeneration)
-    if (overlay && priorRecord) overlay.applyHostEvent(event, [...priorRecord.watched], [...priorRecord.running], priorRecord.seatedAs)
+    if (priorRecord) this.#pendingTranscriptOverlays.get(priorRecord.bodyGeneration)?.hear(event)
     const foldKey = eventSession ? String(sessionKey(runtime, eventSession)) : null
     if (foldKey) this.#runtimeFolds.set(foldKey, (this.#runtimeFolds.get(foldKey) ?? 0) + 1)
     let record: SessionRecord | undefined
@@ -18586,13 +19471,39 @@ export class Host {
     }
     if (record?.transcriptIncomplete && record.session.itemsLoaded &&
         !this.#conflictingTranscripts.has(`${record.bodyGeneration}\u0000${record.bodyAuthorityEpoch}`)) record.session = { ...record.session, turns: [], itemsLoaded: false }
+    if (event.type === 'item/started' && (event.item.type === 'command' || event.item.type === 'toolCall')) {
+      const key = `${sessionKey(runtime, event.sessionId)}\0${event.item.id}`
+      if (!this.#commandStarts.has(key)) {
+        const at = Date.now()
+        this.#commandStarts.set(key, { at: event.item.startedAt ?? at, before: this.#gitSteerScope(String(runtime), String(event.sessionId))
+          .then(scope => scope ? this.gitSteering.pushesSeen(scope.cwd, at) : null).catch(() => null) })
+      }
+      if (this.#commandStarts.size > 5000) this.#commandStarts.delete(this.#commandStarts.keys().next().value!)
+    }
     if (event.type === 'item/completed' || event.type === 'turn/completed') {
       const items = event.type === 'item/completed' ? [event.item] : event.turn.items
       const turn = event.type === 'item/completed' ? event.turnId : event.turn.id
-      for (const item of items) if (item.type === 'command' && item.exitCode === 0) {
-        void this.#gitSteerScope(String(runtime), String(event.sessionId)).then(scope => {
-          if (scope) return this.gitSteering.completed({ ...scope, turn: String(turn) }, item.command, 0, item.cwd)
+      for (const item of items) if ((item.type === 'command' || item.type === 'toolCall') && item.status !== 'inProgress' && item.status !== 'declined') {
+        const command = item.type === 'command' ? item.command : shellCommandOf(item)
+        if (!command) continue
+        // Not every agent gives an exit code. One that says a command it waited for completed says that it went well.
+        const exitCode = item.type === 'command' && (item.exitCode != null || item.startedInBackground) ? item.exitCode : item.status === 'completed' ? 0 : null
+        // A command is looked at once, as it ends. One only its turn tells of, and that this host never saw begin, may be from long ago.
+        const key = `${sessionKey(runtime, event.sessionId)}\0${item.id}`, start = this.#commandStarts.get(key)
+        const startedAt = start === null || !start && event.type === 'turn/completed' ? undefined : item.startedAt ?? start?.at
+        const completedAt = item.completedAt ?? (event.type === 'item/completed' ? Date.now() : startedAt)
+        this.#commandStarts.set(key, null)
+        if (this.#commandStarts.size > 5000) this.#commandStarts.delete(this.#commandStarts.keys().next().value!)
+        // A chat with no place to work has no Git record for it either.
+        const ends = String(sessionKey(runtime, event.sessionId)), scoped = this.#gitSteerScope(String(runtime), String(event.sessionId)).catch(() => null)
+        const ended = (this.#commandEnds.get(ends) ?? Promise.resolve()).then(async () => {
+          const scope = await scoped
+          if (!scope) return
+          const ran = startedAt === undefined ? undefined : { startedAt, ...(completedAt === undefined ? {} : { completedAt }), before: await start?.before ?? null }
+          await this.gitSteering.completed({ ...scope, turn: String(turn) }, command, exitCode, item.type === 'command' ? item.cwd : undefined, ran)
         }).catch(error => this.#logger.warn('Outside git write could not be observed', { error: String(error) }))
+        this.#commandEnds.set(ends, ended)
+        void ended.then(() => { if (this.#commandEnds.get(ends) === ended) this.#commandEnds.delete(ends) })
       }
     }
 
@@ -18627,12 +19538,16 @@ export class Host {
       // ordinary metadata follows the settle window without another dispatch lookup.
       this.#sessionIndex.promote(runtime, record.session.id)
       this.#worktreeTurn(record, 'started')
+      this.#turnCommits.began(record, event.turn)
       this.#openedToRead.delete(recordKey(record))
       void this.#rememberPicks(record)
       const key = recordKey(record), pending = this.#sendingNow.get(key)
       if (!pending?.queued || pending.turn === event.turn.id) this.#sendingNow.delete(key)
+      this.#stillOut.delete(key)
+      this.#syncDelivering(record)
       const seat = this.#evidence.seats.all().find((candidate) => candidate.session.runtime === runtime && candidate.session.sessionId === record.session.id && !candidate.closed && !candidate.restored)
       this.#turnInsight.start({ runtime, session: record.session.id, turn: String(event.turn.id), at: Date.now(), seat: seat?.id ?? null, before: record.session.usage ?? null })
+      if (seat) this.#seatTurnBegan(seat, record, event.turn)
     }
     if (event.type === 'turn/completed' && record?.live) void this.#rememberPicks(record)
     let outgoing: AgentEvent = event
@@ -18682,9 +19597,29 @@ export class Host {
         ...(!source && event.type === 'notice' && classifyNotice(event) === 'conversation' ? { hostNotice: event } : {}) })
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
-      if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))
+      if (event.type === 'turn/completed') {
+        const id = record.session.id
+        this.#sessionIndex.completed(runtime, id, Date.now(), String(event.turn.id))
+        const stopped = this.#phoneStoppedTurns.get(record)?.delete(event.turn.id)
+        if (ranHere && !replayOnlyBody && !stopped && this.#mobileService) {
+          // Some runtimes only supply the reply on completion. The live fold can retain a richer stream instead
+          // of that short summary, so check both for the final text.
+          const kept = record.session.turns.find(turn => turn.id === event.turn.id)
+          const items = new Map(kept?.items.map(item => [item.id, item]))
+          for (const item of event.turn.items) {
+            if (item.type === 'assistantMessage' && item.text.trim()) items.set(item.id, item)
+          }
+          this.#mobileService.chatEnded({
+            deep: `chat:${runtime}:${id}`, turn: { ...event.turn, items: [...items.values()] },
+            title: () => this.#sessionIndex.called(runtime, id) ?? record.session.title ?? 'Untitled',
+            source: () => this.#sessionIndex.isOwn(runtime, id, true) ? this.#sessionIndex.chatSender(runtime, id) : null,
+          })
+        }
+      }
       if (ranHere && event.type === 'turn/completed') {
         this.#recordTurnFiles(record, String(event.turn.id))
+        const ended = record.session.turns.find((turn) => turn.id === event.turn.id)
+        if (ended) this.#turnCommits.ended(record, ended)
         this.#worktreeTurn(record, 'ended')
         if (!this.#disposed) this.#chatNamer.turnEnded(runtime, record.session.id)
         // A Team's turn may have moved the branch a person's step is waiting to merge.
@@ -18711,7 +19646,10 @@ export class Host {
     // A replay conflict keeps a loaded, faithful body. Its ordered events
     // can still reach windows and phones while transcript writes are held.
     // An unavailable base only has an overlay, so clients must read it.
-    if (record?.transcriptIncomplete && !record.session.itemsLoaded && bodyEvent) this.#invalidateTranscriptCache(record)
+    if (record?.transcriptIncomplete && !record.session.itemsLoaded && bodyEvent) {
+      this.#invalidateTranscriptCache(record)
+      this.#showPending(record, event.type === 'turn/completed')
+    }
     else this.#push({ method: 'event', params: { runtime, event: outgoing, ...(record ? { transcriptFence: { epoch: this.#transcriptEpoch, generation: record.bodyGeneration, revision: record.bodyRevision } } : {}) } })
     if (record && !record.transcriptIncomplete && event.type !== 'item/delta') this.#saveRecoveredTranscript(record)
     if (event.type === 'account/loginCompleted' || event.type === 'account/loginAwaitsCode' || event.type === 'account/changed') this.#phoneSignIns.observe(runtime, event)
@@ -18738,6 +19676,7 @@ export class Host {
         this.#pushQueue(record)
       }
       void this.#drain(record)
+      this.#syncDelivering(record)
     }
     // A pane closed while this turn ran: the conversation goes once nothing is left in flight. Put off a turn, so a
     // queued message the drain above is starting counts as work first.
@@ -18818,6 +19757,8 @@ export class Host {
     }
     // A job notice waits for a turn to end, an answer, an open or a turn to steer into.
     if (!this.#disposed) {
+      this.#mergesWhenDone.heard(runtime, event)
+      this.#turnCommits.heard(runtime, event)
       if (event.type === 'turn/completed') this.#jobNotices.turnEnded(String(runtime), String(event.sessionId), event.turn.status)
       else if (event.type === 'turn/started' || event.type === 'approval/resolved' || (event.type === 'session/status' && event.status.type === 'idle' && !subagentsOnly)) {
         this.#jobNotices.nudge(String(runtime), String(event.sessionId))
@@ -19803,13 +20744,28 @@ export class Host {
    */
   #named(runtime: AgentRuntime, row: SessionSummary): SessionSummary {
     const name = runtime.info.capabilities.nameHistory ? null : this.#names.nameOf(runtime.info.id, row.id)
-    const title = name ?? this.#titleBesideOwn(runtime.info.id, row.id, row.title, row.preview)
-    return title === (row.title ?? null) ? row : { ...row, title }
+    const called = this.#withGiven(runtime.info.id, row.id, name ?? this.#titleBesideOwn(runtime.info.id, row.id, row.title, row.preview), row.preview)
+    return called.title === (row.title ?? null) && called.named === row.named ? row : titledAs(row, called)
+  }
+
+  /**
+   * Whether somebody gave a chat the title it has: the words were chosen on this desk, or the title is kept apart from
+   * the messages, by the desk or by an agent that keeps names, and is more than their beginning (`isNamedApart`).
+   */
+  #isGiven(runtime: RuntimeId, id: SessionId, title: string | null, preview: string | null): boolean {
+    if (!title) return false
+    if (this.#chatNames.given(runtime, id) === title) return true
+    return (this.#names.nameOf(runtime, id) === title || this.#runtimes.get(runtime)?.info.capabilities.nameHistory === true) &&
+      isNamedApart({ title, preview })
+  }
+
+  #withGiven(runtime: RuntimeId, id: SessionId, title: string | null, preview: string | null | undefined): Titled {
+    return { title, preview: preview ?? null, ...(this.#isGiven(runtime, id, title, preview ?? null) ? { named: true } : {}) }
   }
 
   /** A chat's title where its agent may have been asked for one: a name somebody gave it first, then the one the agent gave when asked. */
   #titleBesideOwn(runtime: RuntimeId, id: SessionId, title: string | null | undefined, preview: string | null | undefined): string | null {
-    return (isNamed(title, preview) ? null : this.#chatNames.nameOf(runtime, id)) ?? title ?? null
+    return (isNamed(this.#withGiven(runtime, id, title ?? null, preview)) ? null : this.#chatNames.nameOf(runtime, id)) ?? title ?? null
   }
 
   #makeChatNamer(): ChatNamer {
@@ -19848,7 +20804,7 @@ export class Host {
       // One that changed agents goes by the name its first part has.
       this.#sessionIndex.conversations.contains(runtime, id)) return null
     if (this.#names.nameOf(runtime, id) !== null || this.#chatNames.settled(runtime, id) ||
-      isNamed(record.session.title ?? row.title, row.preview ?? firstAsk(record.session))) return null
+      isNamed(this.#withGiven(runtime, id, record.session.title ?? row.title ?? null, row.preview ?? firstAsk(record.session)))) return null
     return { turns: record.session.turns, project: projectRootOf(record.session.cwd ?? '') }
   }
 
@@ -20045,6 +21001,7 @@ export class Host {
         this.#reasonsNext.delete(record)
         this.#queuedNow.delete(record)
         this.#sendingNow.delete(recordKey(record))
+        this.#stillOut.delete(recordKey(record))
         this.#pushQueue(record)
       }
       this.#recordDetachedTranscripts(runtime)
@@ -20086,22 +21043,57 @@ export class Host {
   }
 
   async #leadDeskSummary(params: HostParams<'lead/desk/summary'>, includeLead = true): Promise<LeadDeskSummary> {
-    const read = await this.#phoneWorkspaceView().deskSummary(params)
+    const desk = await this.#phoneWorkspaceView().deskSummary(params)
+    const { inboxDates: _, ...read } = desk
     // Quiet projects too: the Lead starts work in any of them, by these names.
     const open = includeLead ? this.#phoneWorkView().openProjects().map(one => one.name).slice(0, 50) : []
     const summary = open.length ? { ...read, open } : read
-    const inbox = await this.#leadInboxRead(summary, includeLead).catch(() => null)
+    const inbox = await this.#leadInboxRead(desk, includeLead).catch(() => null)
     return inbox ? { ...summary, waiting: leadInboxWaiting(inbox) } : summary
   }
 
+  /** Each open request carries its own date, so adding or resolving another leaves that date alone. */
+  #leadWaitAt(window: LeadWindowProjection | null, now = Date.now()): number | undefined {
+    const state = this.#leadJournal?.state
+    const waits = new Map<string, number | undefined>()
+    if (window?.stage && isWaitingOnYou(window.stage)) {
+      if (state) {
+        for (const entry of leadWaitingDecisions(state)) {
+          const card = state.cards.find(one => one.id === entry.id)!
+          waits.set(`card:${card.id}:${card.revision}`, card.at)
+        }
+        if (state.phase === 'waiting-for-user' && (state.managementReason !== null || state.managementAt !== null)) {
+          waits.set(`management:${state.managementReason ?? ''}`, state.managementAt ?? undefined)
+        }
+      }
+      for (const action of window.personActions ?? []) {
+        waits.set(`action:${action.id}`, action.kind === 'worker-approval' ? action.requestedAt : undefined)
+      }
+      if (!waits.size) waits.set(`stage:${window.stage}:${window.stageReason ?? ''}`, window.failure?.at)
+    }
+    const observed = new Map<string, number>()
+    let oldest: number | undefined
+    for (const [key, recorded] of waits) {
+      const at = recorded && recorded > 0 ? recorded : this.#leadInboxWaits.get(key) ?? now
+      if (!recorded || recorded <= 0) observed.set(key, at)
+      oldest = oldest === undefined ? at : Math.min(oldest, at)
+    }
+    this.#leadInboxWaits = observed
+    return oldest
+  }
+
   /** One inbox for the bell, the phone and the Work list: the Lead's window, the desk's needs-you work, the kept notices. */
-  async #leadInboxRead(summary?: LeadDeskSummary, includeLead = true): Promise<LeadInbox> {
+  async #leadInboxRead(summary?: PhoneDeskSummary, includeLead = true): Promise<LeadInbox> {
+    const window = includeLead && this.#leadEnabled && this.#leadReady && !this.#disposed && !this.#features.read().problem
+      ? await this.#leadWindow().then(window => window.readThread()).catch(() => undefined) : null
+    const now = Date.now()
+    const waitSeenAt = includeLead && window !== undefined ? this.#leadWaitAt(window, now) : undefined
     return leadInbox({
       consent: this.#pendingFlowConsent(),
-      window: includeLead && this.#leadEnabled && this.#leadReady && !this.#disposed && !this.#features.read().problem
-        ? await this.#leadWindow().then(window => window.readThread()).catch(() => null) : null,
+      window: window ?? null,
       desk: summary ?? await this.#phoneWorkspaceView().deskSummary({ limit: 20 }).catch(() => null),
-      kept: this.#currentNotices(), now: Date.now(), askSeenAt: id => includeLead ? this.#leadPresence?.askSeenAt(id) : undefined,
+      kept: this.#currentNotices(), now, ...(waitSeenAt === undefined ? {} : { waitSeenAt }),
+      askSeenAt: id => includeLead ? this.#leadPresence?.askSeenAt(id) : undefined,
       ask: includeLead ? this.#leadPresence?.openAsk() ?? null : null,
     })
   }
@@ -20157,6 +21149,32 @@ export class Host {
     return intervals
   }
 
+  /**
+   * A member's working time as stretches a phone adds up to the desk's own
+   * figure, from the Seat's record — or nothing. The conversation's own turns
+   * are another figure: they run past the Seat, and know nothing of a turn the
+   * desk never saw end.
+   */
+  #phoneSeatTimes(seat: SeatRecord, record: SessionRecord | undefined): { start: number; end: number }[] | undefined {
+    const now = Date.now()
+    if (seatWorkedMs(seat.ran, now) === null) return undefined
+    const turns = this.#evidence.seats.turnsOf(seat.id)
+    // The newest of a longer list would add up to less than the member worked.
+    if (turns.length > PHONE_STRETCHES) return undefined
+    return turns.flatMap(turn => {
+      const running = turn.endedAt === null && turn.startedAt === seat.ran!.runningSince
+      const live = running ? record?.session.turns.find(one => String(one.id) === turn.turn) : undefined
+      const worked = running ? now - turn.startedAt - (live ? turnOfflineMs(live, now) : 0) : turn.workedMs ?? 0
+      return worked > 0 ? [{ start: turn.startedAt, end: turn.startedAt + worked }] : []
+    })
+  }
+
+  /** Settings › Notifications › On your phone. On until the person turns it off, whatever the Mac itself is told to show. */
+  #phoneChatAlerts(): boolean {
+    const prefs = this.#state.state.preferences['systemNotifications']
+    return !prefs || typeof prefs !== 'object' || (prefs as Readonly<Record<string, unknown>>)['phoneChats'] !== false
+  }
+
   #phoneDoneEnabled(): boolean {
     const mobile = this.#features.read()
     if (this.#disposed || !mobile.mobile || mobile.problem) return false
@@ -20176,7 +21194,7 @@ export class Host {
         if (!standing || standing.restored) return null
         const view = await this.#goals.view(id)
         if (view.goal.state !== 'open') return null
-        return { title: view.goal.sentence, activity: view.activity, uncheckedDone: view.uncheckedDone, cards: view.board.intents }
+        return { title: view.goal.sentence, activity: view.activity, uncheckedDone: view.uncheckedDone, ...(view.reviewed ? { reviewed: view.reviewed } : {}), cards: view.board.intents }
       },
       seat: id => this.#evidence.seats.byId(id as SeatId)?.session,
       helpers: at => {
@@ -20242,7 +21260,7 @@ export class Host {
       },
       lastIssue: (runtime, id) => this.registry.get(runtime, id) ? undefined : this.#sessionIndex.lastTurnIssue(runtime, id),
       stopped: (runtime, id) => !this.registry.get(runtime, id) && this.#transcripts.lastTurnStopped(runtime, id),
-      live: () => this.registry.all().flatMap((record) => {
+      live: () => [...this.registry.all().flatMap((record) => {
         const id = record.session.id
         if (!this.#sessionIndex.isOwn(record.runtime, id)) return []
         const cost = record.session.usage?.cost
@@ -20250,16 +21268,21 @@ export class Host {
         const unanswered = last?.status === 'completed' && !last.plan && !last.diff && last.items.length > 0 &&
           last.items.every(item => item.type === 'userMessage')
         const stopped = last !== undefined && turnWasStopped(last)
-        return [{ runtime: record.runtime, id, unanswered, failed: record.session.status.type === 'error' || (last?.status === 'failed' && !stopped), queuePaused: record.queue.status === 'paused', unconfirmedSend: record.queue.unconfirmedSend === true, queued: hasDueQueued(record),
+        const requestAt = oldestApprovalAt(record.approvals.values())
+        const failedAt = last?.status === 'failed' ? last.completedAt : undefined
+        return [{ runtime: record.runtime, id, unanswered, failed: record.session.status.type === 'error' || (last?.status === 'failed' && !stopped), queuePaused: record.queue.status === 'paused', unconfirmedSend: record.queue.unconfirmedSend === true, mergeStopped: this.#mergesWhenDone.stopped(record.runtime, id), queued: hasDueQueued(record),
           // A message the agent has been handed is work from that moment, not from its `turn/started`: a phone told
           // "Nothing running" in between is told something untrue.
           running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
           asking: record.approvals.size > 0 && [...record.approvals.values()].every(asksQuestion),
-          stopped,
+          ...(requestAt === undefined ? {} : { requestAt }), ...(failedAt ? { failedAt } : {}), stopped,
           ...(record.live === null ? { unheld: true } : {}),
           cost: cost && cost.currency === 'USD' ? cost.amount : null,
           preview: record.session.preview || firstAsk(record.session) }]
-      }),
+      // A merge that stopped waits for the person in a chat the host has not opened since it started, too.
+      }), ...this.#mergesWhenDone.list().flatMap(({ runtime, sessionId, merge }) =>
+        merge.phase !== 'stopped' || this.registry.get(runtime, sessionId) || !this.#sessionIndex.isOwn(runtime, sessionId) ? []
+          : [{ runtime, id: sessionId, mergeStopped: true, unheld: true, running: false, waiting: false, cost: null }])],
       seatName: (runtime) => {
         const known = this.#runtimes.get(runtime)
         return known ? this.#infoOf(known).presentation.name : null
@@ -20333,17 +21356,16 @@ export class Host {
           named.set(base, nth)
           const record = this.registry.get(runtime, id)
           const claim = view.board.intents.find(one => one.claim?.runtime === runtime && one.claim.sessionId === id && one.state === 'claimed')
-          const saved = this.#lastPicks.of(runtime, id)
-          const choice = Object.keys(saved?.picks ?? {}).find(k => k === 'model' || saved?.categories?.[k] === 'model')
-          // The model the seat runs on, as its own list names it, else the pick remembered for it, else the record's, else
-          // the label's words after the agent ("Claude · Sonnet 5.5 · Extra high").
-          const model = phoneSessionModel(record?.live?.options() ?? record?.session.options ?? null) ?? (choice ? saved?.labels?.[choice] ?? saved?.picks[choice] : undefined)
-            ?? seat.seat.model ?? (record ? sessionModel(record.session) : null) ?? (seat.seatLabel.split(' · ').slice(1).join(' · ') || null)
+          // What the Seat's record says it ran on, as every other surface says it: the same with its chat open or put down.
+          const known = this.#runtimes.get(seat.session.runtime)
+          const model = seatModelWords(seat, known ? this.#infoOf(known).presentation.name : undefined)
           // Only a seat of this Team that the phone may open carries its conversation and its turn times.
           const readable = this.#phoneSeat(runtime, id) && seat.board === view.goal.id
+          const times = readable ? this.#phoneSeatTimes(seat, record) : undefined
           // The seat's own conversation, which the phone's live list (the person's conversations only) never holds. One
           // the desk has not loaded (after a restart, say) runs no turn and asks nothing: without saying so, a seat
           // still holding its card read as working, spinner and all, on a run that had set it aside.
+          const requestAt = record && oldestApprovalAt(record.approvals.values())
           const waiting = (record?.approvals.size ?? 0) > 0
           const running = !!record && (record.running.size > 0 || this.#sendingNow.has(recordKey(record)))
           const activity = waiting ? 'waiting' as const : running ? 'running' as const :
@@ -20354,8 +21376,8 @@ export class Host {
             name: (repeats.get(base) ?? 1) > 1 ? `${base} ${nth}` : base,
             title: card?.title ?? ((repeats.get(base) ?? 1) > 1 ? `${base} ${nth}` : base), role: seat.role,
             model, holding: card !== undefined, cost: costs[index] ?? null, teamUnfinished,
-            waiting, running, readable, activity,
-            intervals: readable ? this.#phoneTurnTimes(runtime, id, record, activity === 'running') : [],
+            waiting, running, readable, activity, ...(requestAt === undefined ? {} : { requestAt }),
+            ...(times ? { intervals: times } : {}),
           }
         })
         return {
@@ -20648,7 +21670,7 @@ export class Host {
       throw new Error(message && message.length <= 120 ? message : 'This Team needs a choice before it wraps. Wrap it on the desk.')
     }
     const preview = await this.#goals.preview(team, choices).catch(short)
-    await this.#goals.wrap(team, preview.stamp, choices).catch(short)
+    await this.#goals.wrap(team, preview.stamp, choices, true).catch(short)
   }
 
   /**
@@ -20690,11 +21712,10 @@ export class Host {
     const records = await this.#evidence.recordsForGoal(team).catch(() => [])
     const labelOf = (seat: SeatRecord): import('@harnessdesk/protocol').PhoneAgentLabel => {
       const known = this.#runtimes.get(seat.session.runtime), name = known ? this.#infoOf(known).presentation.name : 'Agent'
-      // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs. A
-      // name someone typed for an account may hold the same mark, and may have been another one then, so `runs` is
-      // said only of an agent whose name nobody types.
-      const model = seat.seatLabel === name ? '' : seat.seatLabel.startsWith(`${name} · `) ? seat.seatLabel.slice(name.length + 3) : seat.seatLabel.split(' · ').slice(1).join(' · ')
-      const runs = known && !this.options.accounts?.slotOf(known.info)?.asksName && seat.seatLabel.startsWith(`${name} · `) ? model : ''
+      // What it ran on, from its record. A name someone typed for an account may hold the mark between a label's parts,
+      // and may have been another one then, so `runs` is said only of an agent whose name nobody types.
+      const model = seatModelWords(seat, name) ?? ''
+      const runs = known && !this.options.accounts?.slotOf(known.info)?.asksName && (seat.ran?.on.length || seat.seatLabel.startsWith(`${name} · `)) ? model : ''
       return { name, agent: this.#agentNamed(seat.session.runtime), ...(model ? { model } : {}), ...(runs ? { runs } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
     }
     const members = this.#evidence.seats.all().filter(seat => seat.board === team && seat.closed === null && !seat.restored)
@@ -20751,11 +21772,13 @@ export class Host {
    * What a Run was made of, for a device that may start the same again: none of a trigger's Run or the Lead's, which
    * are theirs to repeat, of one on a pull request or other named work, of a plugin's Flow, or of a Team that is over.
    * Nor of one started with a choice a device's start does not make: other seats, which would be another agent and
-   * another account's usage, a word on who counts as independent, or nobody there to answer.
+   * another account's usage, a word on who counts as independent, or nobody there to answer. A device's own start
+   * gives no such word: what its Run holds is an answer kept on this desk, and the next start goes by the same.
    */
   #ranFrom(execution: FlowExecution): Pick<PhoneTeamRunSource, 'ran'> {
     if (execution.intake || execution.target || execution.pluginSource || this.#flows.isLeadManaged(execution.id)) return {}
-    if (Object.keys(execution.overrides ?? {}).length || execution.independent?.length || execution.attended === false) return {}
+    const fromDevice = execution.startedBy?.via === 'phone' || execution.startedBy?.via === 'browser'
+    if (Object.keys(execution.overrides ?? {}).length || (execution.independent?.length && !fromDevice) || execution.attended === false) return {}
     try {
       const { goal } = this.#goalStore.read(execution.goal as import('@harnessdesk/protocol').GoalId), stored = this.#flows.storedRun(execution.id)
       return stored && goal.state === 'open' ? { ran: { root: goal.root, source: stored.source, vars: stored.vars } } : {}
@@ -20828,6 +21851,13 @@ export class Host {
     }
   }
 
+  /** Whether this names one of the person's paired phones, and not a browser or a window. */
+  #isPhone(device?: { readonly id: string }): boolean {
+    const id = device?.id.startsWith('phone:') ? device.id.slice('phone:'.length) : null
+    const paired = id && this.#phoneLink?.state().devices.find(one => one.id === id)
+    return !!paired && (paired.kind ?? 'phone') === 'phone'
+  }
+
   /**
    * For a browser, whether it may still do what it asked for: a browser, under the pairing it asked with, that may
    * start work. One that is gone may not. Undefined for any other device. The words are the ones a Flow start uses.
@@ -20884,7 +21914,8 @@ export class Host {
       deskName: () => this.#phoneLink?.state().deskName ?? '',
       catalog: root => this.#flows.catalogWithSource(root),
       // Attended work with the Flow's own seats: a paired device sends no seat choice, and no ceiling a seat cannot hold is waived.
-      preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
+      // Its person is asked what the window asks, and nothing is answered yet: a Flow with a question open does not start there.
+      preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true, independent: [] }),
       start: (request, startedBy, pairing) => startGoal(this.#context, { ...request, attended: true }, startedBy, this.#heldStart(via, startedBy.client, pairing, request.root)),
       runOfRequest: (device, key, since) => this.#flows.startedFromDevice(via, device, key, since),
       // Asked again right before a start begins: a device removed, or no longer allowed to run things, starts nothing.
@@ -21042,6 +22073,7 @@ export class Host {
       return entry && savedWorkspaceBinding(entry)
     }
     return this.#phoneWork = new PhoneWork({
+      turnCommits: (runtime, sessionId) => this.#sessionIndex.turnAnswers(runtime, sessionId),
       agentProblem,
       modelsUnavailable,
       awaitsSignIn: runtime => this.#runtimes.get(runtime)?.awaitsSignIn?.() === true,
@@ -21065,7 +22097,7 @@ export class Host {
       // A phone's once-only actions (docs/phone-actions.md): their keys, and the words for a turn in flight.
       acts: this.#phoneActs,
       steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
-      steerTurn: async ({ runtime, sessionId, text, turn }, effectStarted) => {
+      steerTurn: async ({ runtime, sessionId, text, turn }, effectStarted, sender) => {
         const at = { runtime, sessionId }
         const visible = () => this.#sessionIndex.isOwn(runtime, sessionId) || this.#phoneSeat(runtime, sessionId)
         const gone = { refused: 'That is not a session this desk can show.' }
@@ -21086,6 +22118,7 @@ export class Host {
               if (turn !== undefined && !this.registry.get(runtime, sessionId)?.running.has(turn as TurnId)) throw turnOver()
               effectStarted?.()
               left = true
+              if (sender) this.#noteChatSender(runtime, sessionId, sender)
               return live.steer(input, { joinOnly: true })
             })
             return 'added' as const
@@ -21158,6 +22191,12 @@ export class Host {
         const seat = this.#sessionIndex.get(runtime, id)?.archived ? this.#evidence.seats.latestKeptOf(runtime, id) : undefined
         const scopedArchive = !!seat && await this.#carriesFilter(seat, 'read')
         if (held) this.#clearSettledHistoryPending(held)
+        // What an earlier read or a failed save left unsaved is saved now if it can be, as a window's read does.
+        if (held && held.running.size === 0) {
+          this.#saveRecoveredTranscript(held)
+          await this.#recoveredTranscriptBases.get(held.bodyGeneration)?.saving?.catch(() => {})
+          if (this.#transcripts.hasProtectedChanges(runtime, id)) await this.#transcripts.flushSession(runtime, id).catch(() => {})
+        }
         const session = !admitCwd && held?.session.itemsLoaded && !scopedArchive
           ? held.transcriptIncomplete || this.#recoveredTranscriptBases.has(held.bodyGeneration) || this.#transcripts.hasProtectedChanges(runtime, id)
             ? await this.#pendingTranscriptView(held) : held.session
@@ -21176,10 +22215,17 @@ export class Host {
         return { turns: record ? [...record.running].map(String) : [], running: (record?.running.size ?? 0) > 0 || (queueKey !== undefined && this.#sendingNow.has(queueKey)) || !!retrying,
           deliveringReply: !!record && (this.#draining.has(recordKey(record)) || record.queue.messages.some(message => message.state === 'sending')),
           ...(record ? { helpers: subagentsOutlastTurn(record.session), outlasted: outlastedTurn(record, this.#queueBusy(record)), left: leftByStop(record) } : {}),
-          pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record && (record.queue.messages.length || record.queue.unconfirmedSend) ? { queue: record.queue } : {}) }
+          pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record && (record.queue.messages.length || record.queue.unconfirmedSend) ? { queue: this.#queueView(record) } : {}) }
       },
-      respond: (params, admitReason) => this.#call('approval/respond', params, this.#context, admitReason),
+      respond: (params, admitReason) => this.#call('approval/respond', params, this.#context, { admitReason }),
       expired: (runtime, id) => this.registry.expiredApprovals(runtime, id),
+      questionWaitOver: (runtime, session, id) => this.#questions.expired(questionKey(runtime, session), id),
+      stoppedQuestion: (runtime, session, id) => {
+        for (const [key, { approval }] of [...this.#lateAnswers, ...this.#lateAnswered]) {
+          if (key === approvalKey(runtime, session, approval.id) && questionCard(approval)?.id === id) return approval
+        }
+        return undefined
+      },
       // Of one nobody holds open, `read` says what it will run on: the record only says what a window was last told.
       options: (runtime, id) => this.registry.get(runtime, id)?.live?.options() ?? null,
       liveOptions: async (runtime, id) => (await this.#live({ runtime, sessionId: id })).options(),
@@ -21264,15 +22310,15 @@ export class Host {
       // One opened on a commit is held read only instead, as it opens and again before each message (`holdReadOnly`).
       create: (params, effectStarted, settled) => createConversation(this.#context, params, effectStarted, undefined,
         settled && params.mode !== 'test' ? live => keepAsSettled(live, settled) : undefined),
-      send: async (params, admitCwd, effectStarted, settled) => {
+      send: async (params, admitCwd, effectStarted, settled, sender) => {
         this.#noteReach(params)
         const admission = this.#scopedLiveAdmission(params, admitCwd)
         const judged = settled && !this.#sessionIndex.testCheckout(params.runtime, params.sessionId)
-        await sendTurn(this.#context, params, judged ? sendAsSettled(settled, admission) : admission, false, effectStarted).catch(async (error: unknown) => {
+        await sendTurn(this.#context, params, judged ? sendAsSettled(settled, admission) : admission, false, effectStarted, false, sender).catch(async (error: unknown) => {
           throw error instanceof StartRefused && !await removeUnsent(this.#context, params) ? new StartRefused(error.why, true) : error
         })
       },
-      queue: async (params, admit, effectStarted, admitCwd, person) => {
+      queue: async (params, admit, effectStarted, admitCwd, person, sender) => {
         const visible = () => this.#sessionIndex.isOwn(params.runtime, params.sessionId) ||
           (person && this.#phoneSeat(params.runtime, params.sessionId))
         if (!this.registry.get(params.runtime, params.sessionId)) {
@@ -21295,7 +22341,7 @@ export class Host {
         held()
         this.#noteReach(params)
         // A phone reply or a Lead send admitted above can resolve the unconfirmed hold.
-        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd, assertQueueOpen), person, true)
+        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd, assertQueueOpen), person, true, sender)
         const record = this.registry.get(params.runtime, params.sessionId)
         if (person && !result.sent && record?.queue.status === 'paused' && !record.queue.unconfirmedSend) {
           // In the order typed: the held ones go first, one per turn, and this one after them.
@@ -21796,6 +22842,10 @@ const recordKey = (record: Pick<SessionRecord, 'runtime' | 'session'>): string =
 const hasDueQueued = (record: SessionRecord, now = Date.now()): boolean =>
   record.queue.messages.some((message) => isDueQueued(message, now))
 
+/** A place as the host gave it: its folder, or why there is none. Neither, where no project is open. */
+const placeIn = (place: WorkspaceAdmission | undefined): { readonly root?: string; readonly noPlace?: string } =>
+  place === undefined ? {} : typeof place === 'string' ? { root: place } : place
+
 const describeError = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
@@ -21906,6 +22956,23 @@ export const isDirectory = async (path: string): Promise<boolean> => {
 
 /** One conversation, as a question deadline keys it. */
 const questionKey = (runtime: string, sessionId: string): string => `${runtime}\u0000${sessionId}`
+type QuestionAnswer = Extract<ApprovalDecision, { type: 'answers' }>
+type LateQuestionAnswer = { readonly approval: Extract<Approval, { type: 'userInput' }>; readonly decision: QuestionAnswer }
+
+const chosenAnswers = (answers: QuestionAnswer['answers']) =>
+  Object.fromEntries(Object.entries(answers).filter(([, choices]) => choices.length > 0))
+const sameQuestionAnswer = (left: QuestionAnswer, right: QuestionAnswer): boolean =>
+  isDeepStrictEqual(chosenAnswers(left.answers), chosenAnswers(right.answers)) &&
+  isDeepStrictEqual({ ...left.text }, { ...right.text })
+const oldestApprovalAt = (approvals: Iterable<Approval>): number | undefined => {
+  let oldest: number | undefined
+  for (const { requestedAt } of approvals) {
+    if (Number.isSafeInteger(requestedAt) && requestedAt > 0) oldest = Math.min(oldest ?? requestedAt, requestedAt)
+  }
+  return oldest
+}
+
+
 const approvalKey = (runtime: string, sessionId: string, approvalId: string): string => JSON.stringify([runtime, sessionId, approvalId])
 
 /**

@@ -1,6 +1,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { sessionKey, type Approval, type ApprovalOption, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
@@ -39,7 +39,7 @@ const info = {
 
 const PANE = 'pane-1' as never
 
-const mount = (approval: Approval, runtimeInfo: RuntimeInfo = info, placement: 'overlay' | 'docked' = 'overlay') => {
+const mount = (approval: Approval, runtimeInfo: RuntimeInfo = info, placement: 'conversation' | 'docked' = 'conversation') => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -103,7 +103,8 @@ const NO_GRANT_SET = BOARD_TOOL_FRAME_OPTIONS.none as unknown as readonly Approv
 const BOARD_TITLE = 'list_intents (harnessdesk MCP Server)'
 const GUIDANCE = "To always allow, turn on permanent tool approval in Gemini CLI's settings."
 
-const buttonsOf = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+/** The card's own: the one line it folds to, with its Review, is in the page and out of sight. */
+const buttonsOf = () => Array.from(container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-card"] button'))
 const labelsOf = () => buttonsOf().map((button) => button.textContent?.trim().replace(/\d+$/, ''))
 const noteOf = () => Array.from(container.querySelectorAll('[data-slot="approval-reason"]')).at(-1)
 
@@ -114,7 +115,7 @@ it("says what the agent wants to do with the board in plain words, with Allow on
   expect(container.textContent).not.toContain('list_intents')
   expect(container.textContent).not.toContain('you can choose')
   // The card draws refusal first and the plain yes last.
-  expect(labelsOf()).toEqual(['Reject', 'Deny with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow once'])
+  expect(labelsOf()).toEqual(['Decline', 'Decline with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow once'])
   expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual(['secondary', 'secondary', 'secondary', 'secondary', 'default'])
   const tool = buttonsOf().find((button) => button.textContent?.includes('Allow for this session'))
   expect(tool?.title).toBe('Allows this tool for the rest of this session.')
@@ -137,7 +138,7 @@ it('gives only the plain Allow action primary weight and numbers the answers for
   } as unknown as Approval
   mount(request)
 
-  expect(labelsOf()).toEqual(['Deny', 'Deny with a reason…', 'Allow for this session', 'Allow'])
+  expect(labelsOf()).toEqual(['Decline', 'Decline with a reason…', 'Allow for this session', 'Allow once'])
   expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual([
     'secondary', 'secondary', 'secondary', 'default',
   ])
@@ -188,14 +189,14 @@ it('says how to turn on a lasting grant when every grant on offer ends with the 
 it('does not say that when the agent offers a grant that outlives the session, and keeps that grant grey and labelled as the agent has it', () => {
   mount(boardApproval(BOARD_TITLE, PERMANENT_SET), geminiInfo)
   expect(container.textContent).not.toContain('To always allow')
-  expect(labelsOf()).toEqual(['Reject', 'Deny with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow tool for all future sessions', 'Allow once'])
+  expect(labelsOf()).toEqual(['Decline', 'Decline with a reason…', 'Allow all server tools for this session', 'Allow for this session', 'Allow tool for all future sessions', 'Allow once'])
   expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual(['secondary', 'secondary', 'secondary', 'secondary', 'secondary', 'default'])
   expect(buttonsOf().find((button) => button.textContent?.includes('future sessions'))?.title).toBe('Saves approval for this tool in future sessions.')
 })
 
 it('with no grant on offer, shows only Allow once and the two ways to refuse, and says how to turn one on', () => {
   mount(boardApproval(BOARD_TITLE, NO_GRANT_SET), geminiInfo)
-  expect(labelsOf()).toEqual(['Reject', 'Deny with a reason…', 'Allow once'])
+  expect(labelsOf()).toEqual(['Decline', 'Decline with a reason…', 'Allow once'])
   expect(noteOf()?.textContent).toContain(GUIDANCE)
 })
 
@@ -206,11 +207,10 @@ it('never relabels when the agent offers two tool-scoped session grants: the nam
   expect(labelsOf().filter((label) => label === 'Allow tool for this session')).toHaveLength(2)
 })
 
-it('leaves a runtime that does not ask per tool exactly as the agent worded it', () => {
+it('uses the plain approval label even when the runtime does not ask per tool', () => {
   mount(boardApproval(BOARD_TITLE, SESSION_SET), info)
   expect(container.textContent).not.toContain('wants to use HarnessDesk')
-  expect(labelsOf()).toContain('Allow')
-  expect(labelsOf()).not.toContain('Allow once')
+  expect(labelsOf()).toContain('Allow once')
 })
 
 it.each([
@@ -251,7 +251,7 @@ it('allows selecting multiple options and toggling selections when multiSelect i
     questions: [
       {
         id: 'q1',
-        question: 'Which packages to install?',
+        question: 'Which packages should `install()` use?',
         multiSelect: true,
         options: [
           { id: 'pkg1', label: 'Package 1' },
@@ -272,11 +272,23 @@ it('allows selecting multiple options and toggling selections when multiSelect i
   expect(opt2).toBeDefined()
   expect(submit).toBeDefined()
 
+  const question = container.querySelector('[data-slot="approval-question"]')!
+  expect.soft(question.querySelector('code')?.textContent).toBe('install()')
+  expect.soft(container.querySelector('[data-part="decision"] > span')).toBeNull()
+  expect.soft(opt1!.textContent).toContain('1. Package 1')
+  expect.soft(opt2!.textContent).toContain('2. Package 2')
+  expect.soft(submit!.disabled).toBe(true)
+  act(() => submit!.click())
+  expect.soft(store.respondToApproval).not.toHaveBeenCalled()
+
   // Select pkg1
   act(() => {
     opt1!.click()
   })
   expect(opt1!.hasAttribute('data-selected')).toBe(true)
+  expect.soft(opt1!.getAttribute('aria-pressed')).toBe('true')
+  expect.soft(opt1!.querySelector('svg')).not.toBeNull()
+  expect.soft(submit!.disabled).toBe(false)
   expect(opt2!.hasAttribute('data-selected')).toBe(false)
 
   // Select pkg2 (both should be selected now)
@@ -484,17 +496,124 @@ it('Enter in the field sends a card of one question, once something is typed', (
   })
 })
 
-it.each([['overlay', 'jane/typed'], ['overlay', ''], ['docked', 'jane/typed'], ['docked', '']] as const)('Escape in the field leaves it for the card and answers nothing (%s, "%s")', async (placement, words) => {
+describe('several questions on one card', () => {
+  const progress = () => container.querySelector('[data-slot="approval-progress"]')?.textContent
+  const seen: string[] = []
+  beforeEach(() => {
+    seen.length = 0
+    Element.prototype.scrollIntoView = function (this: Element) { seen.push(this.querySelector('[data-slot="approval-question"]')?.textContent ?? '?') }
+  })
+  afterEach(() => { delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView })
+  const frame = () => act(async () => { await new Promise(resolve => requestAnimationFrame(() => resolve(undefined))) })
+
+  it('says beside Send how many are answered, and can be sent with some left open', async () => {
+    const store = mount(typedQuestion(false))
+    expect(progress()).toBe('0 of 3 answered')
+    expect(button('Send').disabled).toBe(true)
+    act(() => button('Production').click())
+    expect(progress()).toBe('1 of 3 answered')
+    typeInto(fields()[1]!, 'jane/cart')
+    expect(progress()).toBe('2 of 3 answered')
+    typeInto(fields()[1]!, '  ')
+    expect(progress()).toBe('1 of 3 answered')
+    expect(button('Send').disabled).toBe(false)
+    // It stands in the row of answers, not in what is asked.
+    expect(container.querySelector('[data-part="decision-actions"] [data-slot="approval-progress"]')).not.toBeNull()
+    act(() => button('Send').click())
+    expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'answers', answers: { env: ['prod'] } })
+  })
+
+  it('brings the next open one into view once one is answered, and not when an answer is changed', async () => {
+    mount(typedQuestion(false))
+    act(() => button('Production').click())
+    await frame()
+    expect(seen).toEqual(['What should the branch be called?'])
+    act(() => button('Development').click())
+    await frame()
+    expect(seen).toHaveLength(1)
+    // From the last one back to the first still open.
+    act(() => button('Yes').click())
+    await frame()
+    expect(seen).toEqual(['What should the branch be called?', 'What should the branch be called?'])
+    typeInto(fields()[1]!, 'jane/cart')
+    press(fields()[1]!, 'Enter')
+    await frame()
+    expect(seen).toHaveLength(2)
+  })
+
+  it('says nothing of the kind on a card with one question', () => {
+    mount(oneTyped())
+    expect(progress()).toBeUndefined()
+  })
+})
+
+/* Enter takes the candidate an input method offers. Some send it with `isComposing`, some with key code 229 alone. */
+it.each([['isComposing', { isComposing: true }], ['key code 229', { keyCode: 229 }]] as const)('takes no key of an input method for an answer (%s)', async (_what, how) => {
+  const store = mount(oneTyped())
+  await settled()
+  const field = fields()[0]!
+  act(() => field.focus())
+  typeInto(field, 'ごみ')
+  for (const key of ['Enter', 'Escape']) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...how })
+    act(() => { field.dispatchEvent(event) })
+    expect(event.defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(field)
+  }
+  // Nor on the button that sends it.
+  const send = button('Send')
+  act(() => send.focus())
+  for (const key of ['Enter', ' ']) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...how })
+    act(() => { send.dispatchEvent(event) })
+    expect(event.defaultPrevented).toBe(true)
+  }
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  expect(press(field, 'Enter').defaultPrevented).toBe(true)
+  expect(store.respondToApproval).toHaveBeenCalledOnce()
+})
+
+it.each([['conversation', 'jane/typed'], ['conversation', ''], ['docked', 'jane/typed'], ['docked', '']] as const)('Escape in the field leaves it for the card and answers nothing (%s, "%s")', async (placement, words) => {
   const store = mount(oneTyped(), info, placement)
   await settled()
   const field = fields()[0]!
   act(() => field.focus())
   if (words) typeInto(field, words)
   expect(press(field, 'Escape').defaultPrevented).toBe(true)
-  const card = document.querySelector<HTMLElement>('[role="dialog"], [data-slot="approval-card"]')!
+  const card = document.querySelector<HTMLElement>('[data-slot="approval-card"]')!
   expect(document.activeElement).toBe(card)
   expect(field.value).toBe(words)
   await settled()
   press(card, 'Escape')
   expect(store.respondToApproval).not.toHaveBeenCalled()
+})
+
+it.each(['Yes', 'Allow', 'Approve', 'Accept'])('calls the plain one-time %s “Allow once”', label => {
+  mount({
+    ...boardApproval('Run the build', [
+      { id: 'yes', label, intent: 'approve' },
+      { id: 'session', label: 'Yes, allow all edits during this session', intent: 'approveAlways' },
+      { id: 'no', label: 'Deny', intent: 'deny' },
+    ]),
+  }, info, 'docked')
+  expect(labelsOf()).toEqual(['Decline', 'Decline with a reason…', 'Yes, allow all edits during this session', 'Allow once'])
+})
+
+it('keeps the words of a specific one-time yes and of a generic lasting grant', () => {
+  mount(boardApproval('Run the build', [
+    { id: 'once', label: 'Run it', intent: 'approve' },
+    { id: 'turn', label: 'Approve', intent: 'approve', lasts: 'turn' },
+  ]))
+  expect(labelsOf()).toEqual(['Run it', 'Approve'])
+})
+
+it('keeps Send disabled for a blank form and offers a separate Decline', () => {
+  const approval = typedQuestion(false)
+  if (approval.type !== 'userInput') throw new Error('Expected a question fixture')
+  const store = mount({ ...approval, canDecline: true })
+  expect(button('Send').disabled).toBe(true)
+  typeInto(fields()[1]!, '   ')
+  expect(button('Send').disabled).toBe(true)
+  act(() => button('Decline').click())
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, approval.id, { type: 'answers', answers: {} })
 })

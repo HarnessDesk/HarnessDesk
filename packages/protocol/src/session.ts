@@ -4,6 +4,7 @@ import type { CeilingLevel, SeatCeiling } from './evidence.js'
 import type { FlowPermission } from './flow.js'
 import type { GrantView } from './grant.js'
 import type { RuntimeId, SessionId, TurnId } from './ids.js'
+import type { SpentLimit } from './limit-refusal.js'
 import type { AgentItem, UserContent } from './items.js'
 import type { ConfigOption, OptionValue } from './options.js'
 import type { WorkspaceFolderBinding } from './wire.js'
@@ -258,6 +259,12 @@ export interface SessionQueue {
   readonly reason?: string | null
   /** A queued Lead message left without a receipt. This pause can outlast the last waiting reply. */
   readonly unconfirmedSend?: true
+  /**
+   * A message is on its way to the agent and has no turn another could join or follow yet, so no waiting one can be
+   * sent ahead (`QUEUE_DELIVERING`). It lasts while the agent starts, however long that takes. The host says it where
+   * it hands the queue out; it is never kept.
+   */
+  readonly delivering?: true
   /** Paused only by its replies' own holds (`queueAt`): read from them each time, never kept. */
   readonly byReplies?: true
 }
@@ -268,6 +275,12 @@ export const queueAt = (queue: SessionQueue, now: number): SessionQueue => {
   const due = queue.messages.filter(message => isDueQueued(message, now))
   return due[0]?.held && due.every(message => message.held) ? { ...queue, status: 'paused', reason: due[0].held, byReplies: true } : queue
 }
+
+/** Why Send now is not offered, or does nothing, while a queue is `delivering`. */
+export const QUEUE_DELIVERING = 'A message is still on its way to the agent.'
+
+/** The same while a review runs, on an agent Send now would add the message to: a review takes no words. */
+export const QUEUE_REVIEWING = 'A review is running, and takes no message until it ends.'
 
 /** An empty queue — what every session starts with, and returns to. */
 export const emptyQueue = (): SessionQueue => ({ messages: [], status: 'waiting', reason: null })
@@ -561,6 +574,8 @@ export interface TurnError {
    * adapter's reading of the refusal: credit to add, never a reset to wait for.
    */
   readonly billing?: true
+  /** What ran out, for a usage limit the refusal says more of than that. */
+  readonly limit?: SpentLimit
 }
 
 export type PlanStepStatus = 'pending' | 'inProgress' | 'completed'
@@ -570,6 +585,18 @@ export interface PlanStep {
   readonly status: PlanStepStatus
   /** ACP's own word for the step's urgency (`"high"`, `"medium"`, …), shown as the agent spelled it — never normalized, since agents do not agree on a scale. */
   readonly priority?: string | null
+}
+
+/**
+ * One stretch of a turn without a connection, by the desk's clock (epoch ms).
+ * With neither end it is still out.
+ */
+export interface ConnectionGap {
+  readonly wentAt: number
+  /** When it came back. */
+  readonly backAt?: number
+  /** When the turn ended without it; the turn's status and error say how. */
+  readonly endedAt?: number
 }
 
 export interface Turn {
@@ -590,6 +617,13 @@ export interface Turn {
   readonly startedAt?: number | null
   readonly completedAt?: number | null
   readonly durationMs?: number | null
+  /**
+   * When this turn was without a connection, as the desk heard it. Absent on a
+   * turn where it never was, and on turns from before the desk kept this.
+   * `startedAt`, `completedAt` and `durationMs` still count these stretches;
+   * `turnElapsedMs` leaves them out.
+   */
+  readonly connectionGaps?: readonly ConnectionGap[]
   /** Aggregated unified diff across every file the turn touched. */
   readonly diff?: string | null
   readonly plan?: readonly PlanStep[]
@@ -614,6 +648,11 @@ export interface Session {
   readonly id: SessionId
   readonly runtime: RuntimeId
   readonly title?: string | null
+  /**
+   * Somebody gave the chat this title: the person, or whoever named it where names are kept apart from messages. The host
+   * says it, as a long title that begins with the first message's line reads like that message again (`sessionLabel`).
+   */
+  readonly named?: true
   /** First line of the opening user message, for list rendering. */
   readonly preview?: string | null
   readonly cwd: string
@@ -704,6 +743,8 @@ export interface SessionSummary {
   readonly id: SessionId
   readonly runtime: RuntimeId
   readonly title?: string | null
+  /** As `Session.named`. */
+  readonly named?: true
   readonly preview?: string | null
   readonly cwd: string
   /** Physical working directory captured at creation. Null marks an older alias whose destination is unproven. */

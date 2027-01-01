@@ -1,8 +1,10 @@
+import { fullerGaps } from './connection-gaps.js'
 import { splitContext } from './context-envelope.js'
 import type { AgentEvent } from './events.js'
 import type { ItemId, TurnId } from './ids.js'
 import type { AgentItem, FileChange, ItemDelta, UserMessageItem } from './items.js'
 import type { Session, Turn } from './session.js'
+import { titledAs } from './session-label.js'
 import { isNoticeTurn } from './notice-turn.js'
 import { cutTurn } from './turn-stop.js'
 import { isWalkthroughPrompt } from './walkthrough.js'
@@ -74,16 +76,15 @@ export const applyDelta = (item: AgentItem, delta: ItemDelta): AgentItem => {
 /** A runtime replay cannot erase the desk's record of the input it sent.
  * User item ids are stable where available; resegmented replay also matches
  * the text and folded context, never just the position of a message. */
-/** Normalized comparison facts shared by the full reducer and recovery descriptors. */
-export interface ContextMatchRecord {
+interface ContextMatchRecord {
   readonly id: string
   readonly rawKey?: string
   readonly foldedKey?: string | null
   readonly hasDeskContext: boolean
 }
 
-/** Indexes the exact one-use and stable-ID reservation policy without carrying content. */
-export const matchContextRecords = (
+/** Each held message answers one candidate at most: one of its own ID first, else one of its words. */
+const matchContextRecords = (
   candidates: readonly ContextMatchRecord[], held: readonly ContextMatchRecord[],
 ): readonly (number | null)[] => {
   const storedIds = new Set(held.map(item => item.id))
@@ -184,10 +185,9 @@ const replaceItem = (items: readonly AgentItem[], next: AgentItem): AgentItem[] 
  * user-message shape, so an equal or fuller completion/read must not undo the
  * classification merely because its list wins on length.
  */
-export interface NoticeMatchRecord { readonly id: string; readonly type: string; readonly hasKind: boolean }
+interface NoticeMatchRecord { readonly id: string; readonly type: string; readonly hasKind: boolean }
 
-/** The shared notice replacement and append plan, over values or private hints. */
-export const planNoticeRecords = (
+const planNoticeRecords = (
   items: readonly NoticeMatchRecord[], held: readonly NoticeMatchRecord[], keepRuntimeRows = false,
 ): { readonly replacements: readonly (number | null)[]; readonly appended: readonly number[] } => {
   const notices = new Map<string, number>()
@@ -262,7 +262,7 @@ export const reduceSession = (session: Session, event: AgentEvent): Session => {
       return event.sessionId === session.id ? { ...session, status: event.status } : session
 
     case 'session/title':
-      return event.sessionId === session.id ? { ...session, title: event.title } : session
+      return event.sessionId === session.id ? titledAs(session, event) : session
 
     case 'session/goal':
       return event.sessionId === session.id ? { ...session, goal: event.goal } : session
@@ -305,6 +305,15 @@ export const reduceSession = (session: Session, event: AgentEvent): Session => {
     case 'turn/plan':
       return event.sessionId === session.id
         ? mapTurn(session, event.turnId, (turn) => ({ ...turn, plan: event.steps }))
+        : session
+
+    // The Seat's record keeps it; the turn holds the model it began on.
+    case 'turn/model':
+      return session
+
+    case 'turn/connection':
+      return event.sessionId === session.id
+        ? mapTurn(session, event.turnId, (turn) => ({ ...turn, connectionGaps: event.gaps }))
         : session
 
     case 'item/started':
@@ -373,8 +382,9 @@ export const reduceSession = (session: Session, event: AgentEvent): Session => {
       return last ? mapTurn(session, last.id, turn => ({ ...turn, items: [...turn.items, item] })) : { ...session, turns: [{ id: `notice:${id}` as TurnId, status: 'completed', items: [item] }] }
     }
     case 'error': {
-      if (event.sessionId !== session.id) return session
-      const failed = event.error.retrying ? session : { ...session, status: { type: 'error' as const, message: event.error.message } }
+      // A retry says what is happening now, not what happened: it is shown while it lasts and is no part of the conversation.
+      if (event.sessionId !== session.id || event.error.retrying) return session
+      const failed = { ...session, status: { type: 'error' as const, message: event.error.message } }
       const last = session.turns.at(-1)
       if (last?.error?.message === event.error.message || last?.items.some(item => item.type === 'error' && item.message === event.error.message)) return failed
       const item: AgentItem = { id: `error:${event.error.message}` as ItemId, type: 'error', message: event.error.message }
@@ -435,15 +445,18 @@ export const mergeRead = (
     // the moment a conversation was reopened.
     const diff = turn.diff ?? mine.diff
     const plan = turn.plan ?? mine.plan
+    // Only the desk ever heard the connection go.
+    const connectionGaps = fullerGaps(mine.connectionGaps, turn.connectionGaps)
     const items = withoutRepeatedError(mine.items.length > turn.items.length
       ? mine.items
       : preserveDeskContext(preserveNoticeItems(turn.items, mine.items, true), mine.items), turn)
-    if (items === turn.items && diff === turn.diff && plan === turn.plan) return turn
+    if (items === turn.items && diff === turn.diff && plan === turn.plan && connectionGaps === turn.connectionGaps) return turn
     return {
       ...turn,
       items,
       ...(diff === undefined ? {} : { diff }),
       ...(plan === undefined ? {} : { plan }),
+      ...(connectionGaps === undefined ? {} : { connectionGaps }),
     }
   })
   // A read that starts partway — a reopen that replayed nothing — is silent
@@ -481,6 +494,10 @@ export const currentTurn = (session: Session): Turn | undefined =>
 /** The turn that runs, for a Stop or words meant for that one and no other; undefined while none does. */
 export const runningTurnId = (session: Session | null | undefined): TurnId | undefined =>
   session?.turns.findLast((turn) => turn.status === 'inProgress')?.id
+
+/** Whether the turn that runs is a review. An agent takes no words into one, so none are offered to it. */
+export const reviewRunning = (session: Session | null | undefined): boolean =>
+  session?.turns.findLast((turn) => turn.status === 'inProgress')?.items.some((item) => item.type === 'review' && item.phase === 'entered') ?? false
 
 export const isBusy = (session: Session): boolean =>
   session.status.type === 'active' || currentTurn(session)?.status === 'inProgress'

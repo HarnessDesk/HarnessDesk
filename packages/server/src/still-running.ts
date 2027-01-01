@@ -1,4 +1,4 @@
-import { isDueQueued, isStoppable, type BackgroundTask, type RunsUnseen, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
+import { isBusy, isDueQueued, isStoppable, type BackgroundTask, type RunsUnseen, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 
 import { canonicalPlace, worktreePathWithin } from './path-identity.js'
 import { existsSync } from './plain-fs.js'
@@ -119,6 +119,32 @@ export class StillRunning {
     return record && this.onItsWay(record) || this.#starting(runtime, id) ? 'starting' : null
   }
 
+  /** Whether a conversation has work of its own to finish. A message set for later is none: nobody waits on it now. */
+  busy(runtime: RuntimeId, id: SessionId): boolean {
+    const record = this.#record(runtime, id)
+    if (!record) return this.#starting(runtime, id)
+    const does = this.#does(record)
+    return (does !== null && does.kind !== 'later') || tasksOf(record).length > 0
+  }
+
+  /** Its own `turn`, begun or on its way, or a message that is due `next`. What outlasts a turn (sub-agents, background tasks) is neither. */
+  own(runtime: RuntimeId, id: SessionId): 'turn' | 'next' | null {
+    const record = this.#record(runtime, id), now = Date.now()
+    if (record && (isBusy(record.session) || record.running.size || this.onItsWay(record)) || this.#starting(runtime, id)) return 'turn'
+    return record?.queue.status === 'waiting' && record.queue.messages.some(message => !message.held && isDueQueued(message, now)) ? 'next' : null
+  }
+
+  /** Its turns that have begun and not ended. */
+  turns(runtime: RuntimeId, id: SessionId): readonly string[] {
+    return [...this.#record(runtime, id)?.running ?? []].map(String)
+  }
+
+  /** Whether messages that are due wait there for the person to let them go. One typed behind them waits as well. */
+  held(runtime: RuntimeId, id: SessionId): boolean {
+    const queue = this.#record(runtime, id)?.queue, now = Date.now()
+    return queue !== undefined && queue.messages.some(message => isDueQueued(message, now) && (queue.status === 'paused' || Boolean(message.held)))
+  }
+
   tasks(runtime: RuntimeId, id: SessionId): readonly BackgroundTask[] {
     const record = this.#record(runtime, id)
     return record ? tasksOf(record) : []
@@ -135,6 +161,17 @@ export class StillRunning {
     if ([...this.#starts].some(({ kind, folder: at }) => kind === 'terminal' && worktreePathWithin(folder, canonicalPlace(at)))) return null
     const { ids, running } = await this.terminals.activity(null, folder)
     return running === undefined ? ids : null
+  }
+
+  /**
+   * What goes on in a folder, setting one command in a terminal there apart: whether that one is at work, and whether
+   * anything else is. What cannot be told of a terminal counts as something else. `folder` is resolved.
+   */
+  async besides(folder: string, command: string | undefined): Promise<{ readonly command: boolean; readonly other: boolean }> {
+    const { running, apart } = await this.terminals.activity(null, folder, command)
+    // Read after the wait, as `of` does.
+    const starting = [...this.#starts].some(({ kind, folder: at }) => kind === 'terminal' && worktreePathWithin(folder, canonicalPlace(at)))
+    return { command: apart === true, other: running !== undefined || starting || this.in(folder).some(({ kind }) => kind !== 'terminal') }
   }
 
   /** `folder`: its worktree, when nobody else is in it. The terminals there are its own then. */

@@ -4,15 +4,12 @@
  * The match list comes from the rendered text, so what the bar counts is what
  * the reader can see. The one thing the DOM cannot say is what a fold is
  * hiding — a collapsed step, a tool's output — because a closed fold is not
- * mounted at all. So the folds ask the item model instead: while the bar holds
- * a query, a fold whose items contain it opens, and its text joins the DOM
- * the next walk reads. Closing the bar puts every fold back the way the reader
+ * mounted at all. So the folds ask what they would draw instead
+ * (`lib/item-words.ts`): while the bar holds a query, a fold with a match in it
+ * opens, and its text joins the DOM the next walk reads. Closing the bar puts every fold back the way the reader
  * left it, since the forced state is derived, never stored.
  */
-import { createContext, useContext } from 'react'
-import type { AgentItem } from '@harnessdesk/protocol'
-import { findTodos, planOf } from './todos'
-import { readToolResult } from './tool-result'
+import { createContext } from 'react'
 
 /** The event ⌘F raises; the conversation the keyboard is in answers it. */
 export const FIND_EVENT = 'harnessdesk:find'
@@ -48,110 +45,100 @@ export const FindQueryContext = createContext('')
 /** Whether the item being drawn holds a match, so its own folds open. */
 export const FindRevealContext = createContext(false)
 
-/** Keys that carry bookkeeping rather than words a reader sees. */
-const NOT_WORDS = new Set(['id', 'type', 'status', 'source', 'exitCode', 'processId', 'lastEventId', 'contentKey'])
-
-/** Text and JSON primitive values an item can put on screen, folded or not. */
-export const itemSearchText = (item: AgentItem): string => {
-  const parts: string[] = []
-  const walk = (value: unknown, depth: number): void => {
-    if (depth > 8 || value === undefined) return
-    if (value === null || typeof value === 'number' || typeof value === 'boolean') {
-      parts.push(JSON.stringify(value))
-      return
-    }
-    if (typeof value === 'string') {
-      // An inlined image is bytes, not text.
-      if (!value.startsWith('data:')) parts.push(value)
-      return
-    }
-    if (typeof value !== 'object') return
-    if (Array.isArray(value)) {
-      for (const entry of value) walk(entry, depth + 1)
-      return
-    }
-    for (const [key, entry] of Object.entries(value)) {
-      if (!NOT_WORDS.has(key)) walk(entry, depth + 1)
-    }
-  }
-  walk(item, 0)
-  if (item.type === 'toolCall') parts.push(...toolCallDrawnText(item.args, item.result ?? []))
-  return parts.join('\n')
-}
-
-/**
- * What an opened tool row draws as structure rather than values (#2551): its
- * arguments' names and nested JSON, and a structured result's JSON, keys and
- * all. Inside a tool's own payload no key is bookkeeping — `id` or `status`
- * there is whatever the tool said, and the row prints it.
- */
-const toolCallDrawnText = (args: unknown, result: readonly { readonly type: string; readonly value?: unknown }[]): string[] => {
-  const drawn: string[] = []
-  if (typeof args === 'object' && args !== null && !Array.isArray(args) && planOf(args) === null) {
-    for (const [key, value] of Object.entries(args)) {
-      drawn.push(key)
-      drawn.push(typeof value === 'string' ? value : JSON.stringify(value, null, 1) ?? '')
-    }
-  }
-  for (const part of result) {
-    if (part.type !== 'json' || typeof part.value !== 'object' || part.value === null) continue
-    if (readToolResult(part.value).kind === 'json' && !findTodos(part.value)) drawn.push(JSON.stringify(part.value, null, 2))
-  }
-  return drawn
-}
-
 export const textMatches = (text: string, query: string): boolean =>
   query !== '' && text.toLowerCase().includes(query.toLowerCase())
 
-export const itemsMatch = (items: readonly AgentItem[], query: string): boolean =>
-  query !== '' && items.some(item => textMatches(itemSearchText(item), query))
+const HIDDEN = '[hidden], [inert], [aria-hidden="true"], [data-find-skip], script, style, template'
 
-/** True for the fold that holds the current query. */
-export const useFindReveal = (items: readonly AgentItem[]): boolean => {
-  const query = useContext(FindQueryContext)
-  return itemsMatch(items, query)
+/** Pieces that are one text to a reader, however colours and marks have cut it: a block of code, and a line of a change. */
+const ONE_TEXT = 'pre > code, [data-find-text]'
+
+/**
+ * The texts under `root`, in reading order. Each is one text, a match lies
+ * within one, and a turn out of sight is counted by the same rule
+ * (`lib/turn-words.ts`). Most are a single node. Nodes side by side in one
+ * element are one text too ("Exit code " and its number), and so are the
+ * pieces of coloured code: `const total` is found in it as it is in plain, and
+ * a turn's count does not change when its code gets its colours.
+ */
+const eachText = (root: Element, read: (pieces: readonly Text[]) => void): void => {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let whole: Element | null = null
+  let pieces: Text[] = []
+  const close = (): void => {
+    const found = pieces
+    pieces = []
+    if (found.length > 0) read(found)
+  }
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (!(whole ? whole.contains(node) : pieces.length > 0 && node.previousSibling === pieces.at(-1))) {
+      close()
+      whole = node.parentElement?.closest(ONE_TEXT) ?? null
+    }
+    pieces.push(node)
+  }
+  close()
 }
 
-const HIDDEN = '[hidden], [inert], [aria-hidden="true"], [data-find-skip], script, style, template'
+const isHidden = (pieces: readonly Text[]): boolean => Boolean(pieces[0]!.parentElement?.closest(HIDDEN))
+
+/** Every text under `root` a find reads, as it reads it. */
+export const textsOf = (root: Element): string[] => {
+  const texts: string[] = []
+  eachText(root, pieces => { if (!isHidden(pieces)) texts.push(pieces.map(piece => piece.data).join('')) })
+  return texts
+}
 
 /** Every occurrence of `query` in the text under `root`, in reading order. */
 export const findRanges = (root: Element, query: string): Range[] => {
   if (query === '') return []
   const needle = query.toLowerCase()
   const ranges: Range[] = []
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = node.nodeValue ?? ''
-    if (!text.toLowerCase().includes(needle)) continue
-    if (node.parentElement?.closest(HIDDEN)) continue
-    const lower = text.toLowerCase()
-    // Lowercasing can expand a source character (İ becomes i + a combining
-    // dot). Search the whole lowercase string to preserve contextual casing,
-    // but paint each match against the original UTF-16 character boundaries.
-    const offsets: { start: number; end: number }[] = []
-    if (lower.length !== text.length) {
-      let source = 0
-      for (const character of text) {
-        const end = source + character.length
-        for (let unit = 0; unit < character.toLowerCase().length; unit++) offsets.push({ start: source, end })
-        source = end
-      }
-    }
-    const visible = visibleCopyOf(node)
-    for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, at + needle.length)) {
+  eachText(root, pieces => {
+    const text = pieces.length === 1 ? pieces[0]!.data : pieces.map(piece => piece.data).join('')
+    if (!text.toLowerCase().includes(needle) || isHidden(pieces)) return
+    const point = pieces.length === 1 ? visibleCopyOf(pieces[0]!) ?? ((offset: number): [Node, number] => [pieces[0]!, offset])
+      : (offset: number, end: boolean) => pointIn(pieces, offset, end)
+    matchesIn(text, needle, (start, end) => {
       const range = document.createRange()
-      const start = offsets[at]?.start ?? at, end = offsets[at + needle.length - 1]?.end ?? at + needle.length
-      if (visible) {
-        range.setStart(...visible(start, false))
-        range.setEnd(...visible(end, true))
-      } else {
-        range.setStart(node, start)
-        range.setEnd(node, end)
-      }
+      range.setStart(...point(start, false))
+      range.setEnd(...point(end, true))
       ranges.push(range)
+    })
+  })
+  return ranges
+}
+
+/** Where a lower-cased word stands in a text, in the text's own letters. */
+const matchesIn = (text: string, needle: string, each: (start: number, end: number) => void): void => {
+  const lower = text.toLowerCase()
+  if (!lower.includes(needle)) return
+  // Lowercasing can expand a source character (İ becomes i + a combining
+  // dot). Search the whole lowercase string to preserve contextual casing,
+  // but paint each match against the original UTF-16 character boundaries.
+  const offsets: { start: number; end: number }[] = []
+  if (lower.length !== text.length) {
+    let source = 0
+    for (const character of text) {
+      const end = source + character.length
+      for (let unit = 0; unit < character.toLowerCase().length; unit++) offsets.push({ start: source, end })
+      source = end
     }
   }
-  return ranges
+  for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, at + needle.length)) {
+    each(offsets[at]?.start ?? at, offsets[at + needle.length - 1]?.end ?? at + needle.length)
+  }
+}
+
+/** A place in a text that several nodes spell. An end on a seam stays in the piece before it, a start begins the next. */
+const pointIn = (pieces: readonly Text[], offset: number, end: boolean): [Node, number] => {
+  let left = offset
+  for (const [index, piece] of pieces.entries()) {
+    if (left < piece.length || (left === piece.length && (end || index === pieces.length - 1))) return [piece, left]
+    left -= piece.length
+  }
+  const last = pieces.at(-1)!
+  return [last, last.length]
 }
 
 /**
@@ -168,14 +155,5 @@ const visibleCopyOf = (node: Node): ((offset: number, end: boolean) => [Node, nu
   const drawn = [...truncate.querySelectorAll(':scope > [data-part="head"], :scope > [data-part="tail"]')]
     .map(part => part.firstChild).filter((text): text is Text => text?.nodeType === Node.TEXT_NODE)
   if (drawn.reduce((length, text) => length + text.length, 0) !== (node.nodeValue ?? '').length) return null
-  return (offset, end) => {
-    let left = offset
-    for (const [index, text] of drawn.entries()) {
-      // An end exactly at a part's edge stays in that part; a start there begins the next one.
-      if (left < text.length || (left === text.length && (end || index === drawn.length - 1))) return [text, left]
-      left -= text.length
-    }
-    const last = drawn.at(-1)!
-    return [last, last.length]
-  }
+  return (offset, end) => pointIn(drawn, offset, end)
 }

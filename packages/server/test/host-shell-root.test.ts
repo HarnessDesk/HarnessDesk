@@ -17,8 +17,9 @@ import { bridgeCallerFor } from '../src/bootstrap.js'
 import { invokeForBridge } from '../src/tool-gateway.js'
 import { Host } from '../src/host.js'
 import { managedWorktreePath, Worktrees } from '../src/worktree.js'
+import { CHAT_GONE, CHAT_IN_HOME, CHAT_NOT_OPEN, CHAT_ON_THE_DISK, PROJECT_CHANGED } from '../src/chat-folder.js'
 import { EvidenceStore } from '../src/evidence/store.js'
-import { captureShellProject, shellProjectUnchanged } from '../src/shell-project.js'
+import { captureShellProject, shellProjectNow } from '../src/shell-project.js'
 import { LaneStore } from '../src/goals/lanes.js'
 import { GitPins } from '../src/git-gateway/pins.js'
 import { StateStore } from '../src/state.js'
@@ -138,66 +139,53 @@ test('ordinary worktree conversation Git context and status use its checkout', a
     [{ label: 'Git', text: 'The workspace is on git branch `main`.' }])
 })
 
-for (const spelling of ['canonical', 'symlink'] as const) {
-  for (const cached of [false, true]) {
-    test(`a ${spelling} main-checkout conversation bypasses stale project admission with ${cached ? 'cached' : 'fresh'} fallback`, async (t) => {
-      const d = await rig(t)
-      const alias = join(d.base, 'alias')
-      await symlink(d.project, alias)
-      const cwd = spelling === 'symlink' ? alias : d.project
-      const subfolder = join(cwd, 'src')
-      await mkdir(subfolder)
-      await d.host.call('workspace/open', { path: subfolder })
-      await d.host.call('workspace/forget', { path: d.project })
-      const scope = d.conversation(cwd)
-      assert.equal(d.host.registry.get(scope.runtime, scope.sessionId)?.shellCheckout, null)
-      await d.host.call('workspace/open', { path: d.other })
-      const expected = { ok: true, content: [{ type: 'text', text: d.other }] }
-      if (cached) {
-        assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), expected)
-        assert.deepEqual(d.host.registry.get(scope.runtime, scope.sessionId)?.shellCheckout,
-          { project: d.other, cwd: d.other, source: 'fallback' })
-      }
-      await rm(subfolder, { recursive: true })
-      assert.equal(await realpath(cwd), d.project, 'only the opened subfolder disappeared; the main checkout remains')
-      for (let repeat = 0; repeat < 2; repeat++) {
-        assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), expected)
-        assert.equal((await d.host.call('context/resolve', { id: d.where.id, ...scope })).text, d.other)
-        assert.deepEqual(d.host.registry.get(scope.runtime, scope.sessionId)?.shellCheckout,
-          { project: d.other, cwd: d.other, source: 'fallback' })
-      }
-    })
+/** An ordinary chat's tools and chips that ask for the folder are told this, and nothing of a place is left on its record. */
+async function refused(d: Awaited<ReturnType<typeof rig>>, scope: ReturnType<Awaited<ReturnType<typeof rig>>['conversation']>, message: string): Promise<void> {
+  for (let repeat = 0; repeat < 2; repeat++) {
+    assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), { ok: false, error: message })
+    await assert.rejects(d.host.call('context/resolve', { id: d.where.id, ...scope }), { message })
+    assert.deepEqual(await d.kernel.resolveContext(scope), [])
+    assert.equal(d.host.registry.get(scope.runtime, scope.sessionId)?.shellCheckout, null)
   }
 }
 
-for (const cached of [false, true]) {
-  test(`an unopened unmanaged conversation checkout bypasses stale project admission with ${cached ? 'cached' : 'fresh'} fallback`, async (t) => {
+for (const spelling of ['canonical', 'symlink'] as const) {
+  test(`a ${spelling} main-checkout conversation is refused while only a folder in it is open, and works once it is opened itself`, async (t) => {
     const d = await rig(t)
-    const checkout = join(d.base, 'unopened-conversation')
-    await git(d.project, 'worktree', 'add', '-b', 'unopened-conversation', checkout)
-    assert.equal((await new Worktrees(d.stateDir).list(d.project)).find((entry) => entry.path === checkout)?.managed, false)
-    const subfolder = join(d.project, 'src')
+    const alias = join(d.base, 'alias')
+    await symlink(d.project, alias)
+    const cwd = spelling === 'symlink' ? alias : d.project
+    const subfolder = join(cwd, 'src')
     await mkdir(subfolder)
     await d.host.call('workspace/open', { path: subfolder })
     await d.host.call('workspace/forget', { path: d.project })
-    const scope = d.conversation(checkout)
-    assert.equal(d.host.registry.get(scope.runtime, scope.sessionId)?.shellCheckout, null)
+    const scope = d.conversation(cwd), quiet = d.conversation(cwd, 'not-asked-yet')
     await d.host.call('workspace/open', { path: d.other })
-    const expected = { ok: true, content: [{ type: 'text', text: d.other }] }
-    if (cached) {
-      assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), expected)
-      assert.deepEqual(d.host.registry.get(scope.runtime, scope.sessionId)?.shellCheckout,
-        { project: d.other, cwd: d.other, source: 'fallback' })
-    }
+    await refused(d, scope, CHAT_NOT_OPEN)
     await rm(subfolder, { recursive: true })
-    for (let repeat = 0; repeat < 2; repeat++) {
-      assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), expected)
-      assert.equal((await d.host.call('context/resolve', { id: d.where.id, ...scope })).text, d.other)
-      assert.deepEqual(d.host.registry.get(scope.runtime, scope.sessionId)?.shellCheckout,
-        { project: d.other, cwd: d.other, source: 'fallback' })
-    }
+    await refused(d, quiet, CHAT_NOT_OPEN)
+    await d.host.call('workspace/open', { path: cwd })
+    await d.host.call('workspace/open', { path: d.other })
+    assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), { ok: true, content: [{ type: 'text', text: d.project }] })
+    assert.deepEqual(d.host.registry.get(scope.runtime, scope.sessionId)?.shellCheckout, { project: d.project, cwd: d.project, source: 'own' })
   })
 }
+
+test('a conversation in a linked checkout nobody opened is refused, before and after the open folder of its repository is gone', async (t) => {
+  const d = await rig(t)
+  const checkout = join(d.base, 'unopened-conversation')
+  await git(d.project, 'worktree', 'add', '-b', 'unopened-conversation', checkout)
+  assert.equal((await new Worktrees(d.stateDir).list(d.project)).find((entry) => entry.path === checkout)?.managed, false)
+  const subfolder = join(d.project, 'src')
+  await mkdir(subfolder)
+  await d.host.call('workspace/open', { path: subfolder })
+  await d.host.call('workspace/forget', { path: d.project })
+  const scope = d.conversation(checkout)
+  await d.host.call('workspace/open', { path: d.other })
+  await refused(d, scope, CHAT_NOT_OPEN)
+  await rm(subfolder, { recursive: true })
+  await refused(d, scope, PROJECT_CHANGED)
+})
 
 for (const kind of ['uncached', 'cached fallback', 'subdirectory', 'safe alias'] as const) {
   test(`ordinary managed checkout admission handles ${kind} through bridge, tool and context calls`, async (t) => {
@@ -227,10 +215,8 @@ for (const kind of ['uncached', 'cached fallback', 'subdirectory', 'safe alias']
 test('an ordinary conversation in an opened linked checkout keeps admission and identity refusals after a workspace switch', async (t) => {
   const d = await rig(t)
   const checkout = join(d.base, 'opened-conversation')
-  const subfolder = join(checkout, 'src')
   await git(d.project, 'worktree', 'add', '-b', 'opened-conversation', checkout)
-  await mkdir(subfolder)
-  await d.host.call('workspace/open', { path: subfolder })
+  await d.host.call('workspace/open', { path: checkout })
   await d.host.call('workspace/forget', { path: d.project })
   const scope = d.conversation(checkout, 'linked-healthy')
   const fresh = d.conversation(checkout, 'linked-fresh')
@@ -241,9 +227,9 @@ test('an ordinary conversation in an opened linked checkout keeps admission and 
   assert.deepEqual(d.host.registry.get(scope.runtime, scope.sessionId)?.shellCheckout,
     { project: d.project, cwd: checkout, source: 'own' })
   assert.equal((await d.host.call('context/resolve', { id: d.where.id, ...scope })).text, checkout)
-  await rm(subfolder, { recursive: true })
+  await git(d.project, 'config', 'core.worktree', d.other)
   for (const caller of [fresh, cached, scope]) {
-    await assert.rejects(d.kernel.invokeTool(d.tool.id, {}, caller), /project checkout changed or is no longer open/i)
+    assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, caller), { ok: false, error: PROJECT_CHANGED })
     await assert.rejects(d.host.call('context/resolve', { id: d.where.id, ...caller }), /project checkout changed or is no longer open/i)
   }
 })
@@ -272,6 +258,8 @@ for (const kind of ['foreign repository', 'non-git', 'bare repository', 'relativ
     }
     const scope = d.conversation(cwd)
     assert.equal(d.host.registry.get(scope.runtime, scope.sessionId)?.shellCheckout, null)
+    if (kind !== 'relative' && kind !== 'empty') return refused(d, scope, CHAT_NOT_OPEN)
+    // One that names no folder at all works in the project the window shows.
     for (let repeat = 0; repeat < 2; repeat++) {
       assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), { ok: true, content: [{ type: 'text', text: d.project }] })
       assert.equal((await d.host.call('context/resolve', { id: d.where.id, ...scope })).text, d.project)
@@ -294,10 +282,7 @@ for (const replacement of ['deleted checkout', 'foreign repository', 'symlink to
       await git(d.project, 'worktree', 'add', '-b', 'unopened', unopened)
       await symlink(unopened, d.lane.path)
     }
-    for (let repeat = 0; repeat < 2; repeat++) {
-      assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), { ok: true, content: [{ type: 'text', text: d.project }] })
-      assert.equal((await d.host.call('context/resolve', { id: d.where.id, ...scope })).text, d.project)
-    }
+    await refused(d, scope, replacement === 'deleted checkout' ? CHAT_GONE : CHAT_NOT_OPEN)
   })
 }
 
@@ -306,8 +291,7 @@ test('ordinary cwd cannot admit a managed checkout after its project is forgotte
   const scope = d.conversation(d.lane.path)
   await d.host.call('workspace/open', { path: d.other })
   await d.host.call('workspace/forget', { path: d.project })
-  assert.equal((await d.host.call('context/resolve', { id: d.where.id, ...scope })).text, d.other)
-  assert.equal(d.host.registry.get(scope.runtime, scope.sessionId)?.shellCheckout?.source, 'fallback')
+  await refused(d, scope, CHAT_NOT_OPEN)
 })
 
 test('a Seat ignores an eligible managed sibling in runtime cwd even after placement falls back', async (t) => {
@@ -340,7 +324,7 @@ for (const forged of ['other repository', 'home'] as const) {
 }
 
 for (const kind of ['relative', 'empty', 'unregistered', 'symlink elsewhere', 'home', 'filesystem root'] as const) {
-  test(`shell admission falls back to the project for a ${kind} root`, async (t) => {
+  test(`a stale record whose root is ${kind} cannot place a conversation there`, async (t) => {
     const d = await rig(t)
     const unregistered = join(d.base, 'unregistered')
     await git(d.project, 'worktree', 'add', '-b', 'unregistered', unregistered)
@@ -353,6 +337,7 @@ for (const kind of ['relative', 'empty', 'unregistered', 'symlink elsewhere', 'h
     // Admission also defends a stale host record whose path was replaced on disk.
     Object.assign(record, { shellCheckout: { project: d.project, cwd: candidate, source: 'own' } })
     const scope = { runtime: d.agent.info.id, sessionId: id, workspaceRoot: candidate }
+    if (kind !== 'relative' && kind !== 'empty') return refused(d, scope, kind === 'home' ? CHAT_IN_HOME : kind === 'filesystem root' ? CHAT_ON_THE_DISK : CHAT_NOT_OPEN)
     const result = await d.kernel.invokeTool(d.tool.id, {}, scope)
     assert.deepEqual(result, { ok: true, content: [{ type: 'text', text: d.project }] })
     assert.deepEqual((await d.kernel.resolveContext(scope)).filter((entry) => entry.label === 'Automatic location'), [{ label: 'Automatic location', text: d.project }])
@@ -503,7 +488,8 @@ test('restart re-admits forged durable placement against opened projects', async
     },
   } } as HarnessPlugin)
   await new Promise((resolve) => setTimeout(resolve, 60))
-  assert.equal((await restarted.call('context/resolve', { id: kernel.list('context').find((entry) => entry.label === 'Restored location')!.id, runtime: agent.info.id, sessionId: opened.id })).text, d.project)
+  await assert.rejects(restarted.call('context/resolve', { id: kernel.list('context').find((entry) => entry.label === 'Restored location')!.id, runtime: agent.info.id, sessionId: opened.id }), { message: CHAT_NOT_OPEN },
+    'neither the folder it names, which nobody opened, nor the project the window shows')
 })
 
 test('omitting project cannot relocate a new Seat from a foreign cwd to the opened project', async (t) => {
@@ -597,7 +583,7 @@ test('an explicitly opened unmanaged linked checkout starts its Agent and shell 
   await d.host.call('workspace/open', { path: checkout })
   const saved = JSON.parse(await readFile(join(d.stateDir, 'state.json'), 'utf8')).workspaces[0]
   assert.equal(saved.shellIdentity.checkoutRoot, checkout)
-  assert.equal(await shellProjectUnchanged(checkout, saved.shellIdentity), true)
+  assert.equal(await shellProjectNow(checkout, saved.shellIdentity), saved.shellIdentity)
   const create = t.mock.method(d.agent, 'createSession')
   const opened = await d.host.call('agent/seat', { id: 'probe', project: checkout, cwd: checkout })
   assert.equal(create.mock.calls[0]!.arguments[0]!.cwd, checkout)
@@ -641,10 +627,12 @@ for (const change of ['core.worktree=/', 'core.worktree=another repository', '.g
       })
     }
     assert.equal(create.mock.callCount(), 0, 'the refusal never starts another Agent')
-    await assert.rejects(d.kernel.invokeTool(d.tool.id, {}, scope), /project checkout changed/i)
-    await assert.rejects(d.kernel.resolveContext(scope), /project checkout changed/i)
-    await assert.rejects(d.kernel.invokeTool(d.tool.id, {}, ordinary), /project checkout changed/i)
-    await assert.rejects(d.kernel.resolveContext(ordinary), /project checkout changed/i)
+    assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), { ok: false, error: PROJECT_CHANGED })
+    assert.deepEqual(await d.kernel.resolveContext(scope), [])
+    // With the project's own Git gone, a worktree of it cannot say which project it is of.
+    const ordinarily = change === '.git replaced by a gitdir file' ? CHAT_NOT_OPEN : PROJECT_CHANGED
+    assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, ordinary), { ok: false, error: ordinarily })
+    assert.deepEqual(await d.kernel.resolveContext(ordinary), [])
   })
 }
 
@@ -695,11 +683,11 @@ test('POSIX core.worktree slash/backslash collision invalidates identity and ref
   const identity = await captureShellProject(d.project)
   const opened = await d.seat()
   await git(d.project, 'config', 'core.worktree', d.other)
-  assert.equal(await shellProjectUnchanged(d.project, identity), false)
+  assert.equal(await shellProjectNow(d.project, identity), null)
   const scope = { runtime: d.agent.info.id, sessionId: opened.id }
   await assert.rejects(d.host.call('context/resolve', { id: d.diff.id, ...scope }), /project checkout changed/i)
-  await assert.rejects(d.kernel.invokeTool(d.tool.id, {}, scope), /project checkout changed/i)
-  await assert.rejects(d.kernel.resolveContext(scope), /project checkout changed/i)
+  assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), { ok: false, error: PROJECT_CHANGED })
+  assert.deepEqual(await d.kernel.resolveContext(scope), [])
   const create = t.mock.method(d.agent, 'createSession')
   await assert.rejects(d.seat(), {
     message: `${d.other} is the top level of an open checkout, but git there resolves to a different repository. ` +
@@ -774,7 +762,7 @@ test('ambient GIT_DIR and GIT_WORK_TREE cannot redirect captured or validated id
     process.env.GIT_DIR = join(d.other, '.git')
     process.env.GIT_WORK_TREE = d.other
     assert.deepEqual(await captureShellProject(d.project), expected)
-    assert.equal(await shellProjectUnchanged(d.project, expected), true)
+    assert.equal(await shellProjectNow(d.project, expected), expected)
     assert.equal((await d.host.call('context/resolve', { id: d.where.id })).text, d.project)
   } finally {
     keys.forEach((key, index) => { const value = saved[index]; if (value === undefined) delete process.env[key]; else process.env[key] = value })
@@ -883,7 +871,7 @@ test('an ordinary conversation in the main checkout reads its own files while a 
   const scope = d.conversation(d.project, 'main-checkout')
   assert.deepEqual(await d.kernel.invokeTool(read.id, { path: 'hello' }, scope), { ok: true, content: [{ type: 'text', text: 'hi\n' }] })
   assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), { ok: true, content: [{ type: 'text', text: d.project }] })
-  // A conversation in the open worktree still runs there, and one in a foreign folder still falls back as before.
+  // A conversation in the open worktree still runs there.
   const lane = d.conversation(d.lane.path, 'lane')
   assert.equal((await d.kernel.invokeTool(read.id, { path: 'hello' }, lane)).ok, false)
 })
@@ -906,14 +894,17 @@ test('a main-checkout conversation reads its own files when the project is reach
   assert.equal(realpathSync((await d.kernel.invokeTool(d.tool.id, {}, scope) as unknown as { content: { text: string }[] }).content[0]!.text), d.project)
 })
 
-test('forge reads the same admitted fallback checkout as plugin shell', async t => {
+test('forge reads the same admitted checkout as plugin shell, and neither goes to the open project for a chat outside it', async t => {
   const d = await rig(t)
-  const scope = d.conversation(d.other)
+  const outside = d.conversation(d.other, 'outside')
+  await refused(d, outside, CHAT_NOT_OPEN)
+  await assert.rejects(d.host.forgePlane.repository({ ...outside, plugin: 'fixture', signal: new AbortController().signal }), { message: CHAT_NOT_OPEN })
+  await d.host.call('workspace/open', { path: d.other })
+  const scope = d.conversation(d.project)
   const shell = await d.kernel.invokeTool(d.tool.id, {}, scope)
   assert.equal(shell.ok, true)
   const admitted = d.host.registry.get(scope.runtime, scope.sessionId)!.shellCheckout!
   assert.equal(admitted.cwd, d.project)
-  assert.equal(d.host.registry.get(scope.runtime, scope.sessionId)!.session.cwd, d.other)
   const pins = new GitPins(d.stateDir)
   await pins.pin(d.project, 'acme/widgets', { kind: 'person', id: 'person' })
   assert.equal(await d.host.forgePlane.repository({ ...scope, plugin: 'fixture', signal: new AbortController().signal }), 'acme/widgets')

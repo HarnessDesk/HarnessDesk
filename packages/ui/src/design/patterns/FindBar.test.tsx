@@ -43,3 +43,11 @@ it('answers Enter, Shift+Enter and Escape, and the buttons do the same', () => {
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Close find"]')!.click())
   expect(props.onClose).toHaveBeenCalledTimes(2)
 })
+
+it('says it is searching while what it searches is still being read', () => {
+  render({ total: null })
+  expect(container.querySelector('[data-find-count]')?.textContent).toBe('Searching…')
+  expect(container.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')?.disabled).toBe(true)
+  render({ total: null, query: '' })
+  expect(container.querySelector('[data-find-count]')?.textContent).toBe('')
+})

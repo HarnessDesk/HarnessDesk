@@ -81,17 +81,20 @@ test('Flow selection keeps the dialog, footer and configuration on their reading
   const settingsBox = (await popup.boundingBox())!
   const anchor = (await configure.boundingBox())!
   expect(settingsBox.x + settingsBox.width).toBeCloseTo(anchor.x + anchor.width, 0)
-  const rows = await settings.locator('[data-slot="row"]').evaluateAll(nodes => nodes.map(node => {
-    const label = node.querySelector('[data-slot="row-title"]')!.getBoundingClientRect()
-    const control = node.querySelector('[data-slot="row-ctl"]')!.getBoundingClientRect()
-    return { left: control.left, right: control.right, alongside: label.left < control.left && label.top < control.bottom && control.top < label.bottom }
+  // The lists start on one line, and every heading in the panel on its own list's words: the first on the panel's
+  // reading edge, which the Instructions under them keep, its control the same distance from either side.
+  const headings = await settings.locator('[data-menu-group]').evaluateAll(nodes => nodes.map(node => {
+    const box = node.getBoundingClientRect()
+    return { text: node.textContent, left: box.left + parseFloat(getComputedStyle(node).paddingLeft), top: box.top }
   }))
-  expect(rows.length).toBeGreaterThanOrEqual(2)
-  for (const row of rows) {
-    expect(row.alongside).toBe(true)
-    expect(row.left).toBeCloseTo(rows[0]!.left, 0)
-    expect(row.right).toBeCloseTo(rows[0]!.right, 0)
-  }
+  const lists = headings.filter(one => one.text !== 'Instructions')
+  const under = headings.find(one => one.text === 'Instructions')!
+  expect(lists.length).toBeGreaterThanOrEqual(2)
+  for (const list of lists) expect(list.top).toBeCloseTo(lists[0]!.top, 0)
+  expect(under.left).toBeCloseTo(lists[0]!.left, 0)
+  const control = (await settings.getByRole('combobox', { name: /^Instructions for / }).boundingBox())!
+  expect(control.x).toBeCloseTo(under.left, 0)
+  expect(settingsBox.x + settingsBox.width - (control.x + control.width)).toBeCloseTo(control.x - settingsBox.x, 0)
   await page.keyboard.press('Escape')
   // The drawing is the Team page's own: whole, and with no canvas controls to press.
   const drawing = dialog.getByRole('group', { name: 'How it runs', exact: true })

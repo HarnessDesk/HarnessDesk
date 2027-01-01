@@ -6,7 +6,7 @@ import { namedGoalRun } from '../lib/goal-run'
 import { teamsInput } from '../lib/teams-snapshot'
 import { type TeamFilter, type TeamListRow } from '../lib/teams-list'
 import { teamBoardItem } from '../lib/teams-board'
-import { sanitizeHtml } from '../lib/sanitize'
+import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import { folderName } from '../lib/projects'
 import { elapsedSince } from '../lib/clock'
 import { formatCountdownShort } from '../lib/usage'
@@ -27,6 +27,8 @@ const plain = (value: string): string => {
  if(plainWords.size>=2000)plainWords.delete(plainWords.keys().next().value!)
  plainWords.set(value,text); return text
 }
+/** A card's sentence as it is drawn: one that quotes a command's output is kept as text. */
+const summaryWords = (item: ReturnType<typeof teamBoardItem>): string => item.headline ? sanitizeText(item.summary) : plain(item.summary)
 interface RowWords { readonly sentence: string; readonly detail: string | null; readonly seats: readonly string[] }
 const rowWords = (row: TeamListRow): RowWords => ({sentence:plain(row.sentence),detail:row.detail?plain(row.detail):null,seats:row.seats.map(seat=>plain(seat.name))})
 /** Time in a state, in its largest unit — 47m, 5h, 2d — never a turn's minutes. */
@@ -105,7 +107,7 @@ const TeamsList = ({onNew,onChooseFolder}: TeamsPageProps) => {
   return items.filter(item=>{
    if(project && item.row.project!==project)return false
    if(!query)return true
-   const fields=[plain(item.row.sentence),plain(item.summary),folderName(item.row.project),
+   const fields=[plain(item.row.sentence),summaryWords(item),folderName(item.row.project),
     ...(item.column==='needs-you'?[item.status]:[]),...item.row.seats.map(seat=>plain(seat.name))]
    return fields.join(' ').toLocaleLowerCase().includes(query)
   })
@@ -152,8 +154,8 @@ const TeamsList = ({onNew,onChooseFolder}: TeamsPageProps) => {
   return {id:seat.seat,name:say(row).seats[index] ?? plain(seat.name),mark:runtime?<RuntimeMark runtime={runtime} size={16}/>:<AgentIcon size={16}/>}
  })}/>:undefined
  const card=(item:ReturnType<typeof teamBoardItem>)=><TeamsBoardCard key={item.row.id} id={item.row.id}
-  title={plain(item.title)} brief={say(item.row).sentence} summary={item.column==='needs-you'?item.status:plain(item.summary)}
-  issue={item.column==='needs-you'?plain(item.summary):undefined} attention={item.column==='needs-you'} unread={item.row.unread}
+  title={plain(item.title)} brief={say(item.row).sentence} summary={item.column==='needs-you'?item.status:summaryWords(item)}
+  issue={item.column==='needs-you'?summaryWords(item):undefined} {...(item.headline?{said:sanitizeText(item.headline)}:{})} attention={item.column==='needs-you'} unread={item.row.unread}
   path={item.path} faces={faces(item.row)} project={folderName(item.row.project)} age={<StateTime since={item.createdAt}/>} open={()=>open(item.row)}/>
  const problem=snapshot.goalList.status==='failed'?snapshot.goalList.error:snapshot.goalProblem
  const refresh=()=>{void store.loadGoals().catch(()=>undefined)}

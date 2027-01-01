@@ -30,9 +30,9 @@ type Named = Pick<SessionSummary, 'title' | 'preview' | 'runtime'> & { readonly 
 
 /** A conversation's title; without one, the day it started and the first words asked of it. */
 const chatName = ({ title, preview, createdAt }: Named): string => {
-  const titled = sessionLabel(title, null, '')
+  const titled = sessionLabel({ title }, '')
   if (titled) return titled
-  const words = shortLabel(sessionLabel(null, preview, ''))
+  const words = shortLabel(sessionLabel({ preview }, ''))
   const day = createdAt === null ? '' : dayOf(createdAt, Date.now())
   if (words) return day ? `${day} · ${words}` : words
   return day ? `Chat from ${day}` : 'Untitled chat'
@@ -200,7 +200,7 @@ export const laneNames = (
       const key = sessionKey(seat.session.runtime as RuntimeId, seat.session.sessionId as SessionId)
       const attempt = card === null ? null : attemptOf(room, card)
       const who = team.nicknames?.[key] ?? seat.agent?.name ?? null
-      const name = { label: attempt ? `${attempt} · ${team.name}` : who ? `${team.name} · ${who}` : team.name, agent: seat.session.runtime as RuntimeId, model: seat.seat.model ?? null }
+      const name = { label: attempt ? `${attempt} · ${team.name}` : who ? `${team.name} · ${who}` : team.name, agent: seat.session.runtime as RuntimeId, model: seat.ran?.on.at(-1)?.model ?? null }
       named.set(cwd, name)
       if (branch && !named.has(branch)) named.set(branch, name)
     }

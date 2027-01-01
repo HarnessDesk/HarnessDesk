@@ -9,7 +9,7 @@ import { assertFilesProposal, FILES_PROPOSAL } from './files.js'
 import { sendHttp } from './http-transport.js'
 import { PROGRAMS_PROPOSAL } from './programs.js'
 import { notNamedSentence } from './proposals.js'
-import type { HostRuntime, RegisteredPlugin } from './runtime.js'
+import { NoPlace, type HostRuntime, type RegisteredPlugin } from './runtime.js'
 import { pathWithin, PermissionGate } from './permissions.js'
 import { LiveOutput, type ProgramOutput } from './program-output.js'
 import { VARIABLE } from './requirements.js'
@@ -531,9 +531,11 @@ const runProgram = async (
 
   // A lane may live outside the project's checkout. Its host-supplied root
   // is both the default and the boundary; an explicit cwd cannot widen it.
-  const root = currentShellWorkspace() ?? runtime.workspace.root
+  const { noPlace } = runtime
+  const root = noPlace === undefined ? currentShellWorkspace() ?? runtime.workspace.root : null
   const cwd = options.cwd ? resolve(root ?? '.', options.cwd) : root
   if (cwd && own && inJobFolder(owner, cwd, PROGRAMS_PROPOSAL)) owner.gate.assertStorage()
+  else if (noPlace !== undefined) throw new NoPlace(noPlace)
   else if (cwd) new PermissionGate(owner.permissions, () => root, () => runtime.inOtherCheckout).assertWorkspaceRead(cwd)
 
   const timeoutMs = options.timeoutMs ?? 30_000
@@ -556,7 +558,7 @@ const runProgram = async (
   // Gateway credential configuration is never inherited by a plugin shell.
   const env = Object.fromEntries(Object.entries(host.env ?? process.env).filter(([key]) => !/^(?:GH_TOKEN|GITHUB_TOKEN|GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG.*|GIT_CREDENTIAL.*)$/i.test(key)))
   const program = covers === 'named'
-    ? namedProgram(command, env, [root, runtime.workspace.root, cwd].filter((folder) => typeof folder === 'string'))
+    ? namedProgram(command, env, [root, noPlace === undefined ? runtime.workspace.root : null, cwd].filter((folder) => typeof folder === 'string'))
     : { at: command }
   if ('why' in program) return without('', '', `${named} could not be run${program.why}`)
   // A program a job started ends with the job, its Stop included, as well as with its process.

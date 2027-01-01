@@ -1,4 +1,5 @@
 import { UserIcon } from '../../components/Icons'
+import { Checkbox } from '../ui/checkbox'
 import { FaceBadge } from '../ui/icon-tile'
 import { Button } from '../ui/button'
 import { CopyButton } from './CopyButton'
@@ -380,7 +381,8 @@ export const Search = ({
   autoFocus?: boolean
   /** An icon-only filter expands to the full field when focused. */
   collapsed?: boolean
-  size?: 'default' | 'compact' | 'bare'
+  /** `bar`: the field itself, as tall as the buttons it stands beside in the window's bar. */
+  size?: 'default' | 'bar' | 'compact' | 'bare'
   /** A filter field is still a search input, but its resting glyph says what it narrows. */
   icon?: 'search' | 'filter' | 'none'
   title?: string
@@ -414,7 +416,7 @@ export const Search = ({
       spellCheck={false}
       variant={size === 'bare' ? 'bare' : size === 'compact' ? 'quiet' : 'default'}
       controlSize={size === 'bare' ? 'bare' : size === 'compact' ? 'compact' : 'default'}
-      className={collapsed ? 'px-0' : size === 'compact' ? styles.searchCompactInput : size === 'default' ? styles.input : undefined}
+      className={collapsed ? 'px-0' : size === 'compact' ? styles.searchCompactInput : size === 'default' ? styles.input : size === 'bar' ? cx(styles.input, styles.searchBarInput) : undefined}
       placeholder={collapsed ? '' : placeholder}
       aria-label={label ?? placeholder}
       value={value}
@@ -1137,6 +1139,34 @@ export const Row = ({
   </div>
   {body != null && <div className={styles.rowBody} data-slot="row-body">{body}</div>}
   </>
+)
+
+/**
+ * A row whose one control is a tick, ticked from anywhere on it: a name that
+ * did nothing sent people hunting for the small box at the row's far end. The
+ * box stays the keyboard's target and the row's name for it; the rest of the
+ * line is only a wider place to press.
+ */
+export const CheckRow = ({ title, desc, label, checked, disabled = false, onCheckedChange }: {
+  readonly title: ReactNode
+  readonly desc?: ReactNode
+  /** The box's own name. */
+  readonly label: string
+  readonly checked: boolean
+  readonly disabled?: boolean
+  readonly onCheckedChange?: (checked: boolean) => void
+}) => (
+  <Row
+    title={title}
+    desc={desc}
+    className={disabled ? undefined : styles.rowTick}
+    onClick={disabled ? undefined : (event) => {
+      // The box answers for itself, and so does the hidden input it presses.
+      if ((event.target as Element).closest('[role="checkbox"], input, button, a')) return
+      onCheckedChange?.(!checked)
+    }}
+    control={<Checkbox checked={checked} disabled={disabled} aria-label={label} onCheckedChange={(next) => onCheckedChange?.(next === true)} />}
+  />
 )
 
 /**

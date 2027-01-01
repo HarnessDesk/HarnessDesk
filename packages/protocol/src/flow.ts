@@ -302,8 +302,16 @@ export interface FlowProblem {
    * the provider of `role`'s Seat, or of the work it must be independent of,
    * cannot be read. An unknown provider is never taken as independent on its
    * own; the person may confirm it once, and the start records that choice.
+   * `id` is this question and what it was asked about — the one seat, how each
+   * agent is set up, and the models where one agent sits on both sides — and is
+   * what a yes for this start is sent back as (`independent`): once any of it
+   * changes the question is another one, and that yes no longer answers it.
+   * `pair` names the two agents asked about, the role's first, when the answer
+   * is one to keep for them (`INDEPENDENT_AGENTS_PREFERENCE`), with `setup`, how
+   * the two are set up. `said`, on a warning, is the answer that stands for
+   * them, which the person may change.
    */
-  readonly confirm?: { readonly kind: 'independent'; readonly role: string }
+  readonly confirm?: { readonly kind: 'independent'; readonly role: string; readonly id: string; readonly pair?: readonly [string, string]; readonly setup?: string; readonly said?: boolean }
 }
 
 /** A seat the flow would open, and what opening it costs. */

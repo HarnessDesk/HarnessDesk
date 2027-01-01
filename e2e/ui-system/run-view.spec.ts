@@ -42,7 +42,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(leadDeltas.every(delta => delta < 1.5)).toBe(true)
     await narrow.locator('[data-row="card-4-4"] button').click()
     await expect(page.locator('#run-view-narrow [data-slot="run-inspector"]')).toContainText('Editing src/checkout/retry.ts')
-    await expect(page.locator('#run-view-settled')).toContainText('Verify answered no-pr')
+    await expect(page.locator('#run-view-settled')).toContainText('The Verify step answered “no-pr”')
     await expect(stopRun(page.locator('#run-view-stopped'))).toBeDisabled()
     await expect(stopRun(page.locator('#run-view-stopped'))).toHaveAttribute('title', 'This Run is not running')
     await expect(page.locator('#run-view-stopped [data-slot="run-ending"]')).toContainText('Stopped by you')
@@ -65,10 +65,10 @@ for (const theme of ['light', 'dark'] as const) {
     const rig = page.locator('#run-view-team')
     await selectTeamPage(rig,'run')
     await expect(rig.locator('[data-slot="run-view"]')).toBeVisible()
-    await expect(rig.locator('[data-slot="run-need"]')).toContainText('Verify answered no-pr')
+    await expect(rig.locator('[data-slot="run-need"]')).toContainText('The Verify step answered “no-pr”')
   })
 
-  test(`Team body tab names and counts survive narrow and wide windows in ${theme}`, async ({ page }) => {
+  test(`Team view names and counts survive narrow and wide windows in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })
     await page.goto(`/preview.html?run-view&theme=${theme}`)
     const frame=page.locator('#run-view-team')
@@ -79,11 +79,11 @@ for (const theme of ['light', 'dark'] as const) {
     for (const width of [1440, 720, 1440]) {
       await page.setViewportSize({ width, height: 900 })
       await expectTitleRoom(header.locator('[data-topbar-title]'))
-      await expect(header.getByRole('tab')).toHaveCount(0)
+      await expect(header.getByRole('tab')).toHaveCount(3)
       for (const [value,label,count] of tabs) {
-        const tab = frame.locator(`[data-team-page="${value}"]`)
+        const tab = frame.locator(`[data-bar-tab="${value}"]`)
         await expect(tab).toHaveAccessibleName(new RegExp(`^${label}${count===null?'':`\\s*${count}`}$`))
-        await expect(tab).toHaveAttribute('data-team-page',value)
+        await expect(tab).toHaveAttribute('data-bar-tab',value)
       }
       await expect(header.getByRole('tab',{name:'Side by side',exact:true})).toHaveCount(0)
     }
@@ -187,7 +187,7 @@ for (const theme of ['light', 'dark'] as const) {
     const workspace = page.locator('#run-view-flow')
     await selectRunView(workspace, 'Timeline')
     const header = runBar(workspace)
-    const actions = workspace.locator('[data-slot="workbench-main"]').getByRole('button', { name: 'Stop run…', exact: true })
+    const actions = header.getByRole('button', { name: 'Stop run…', exact: true })
     const before = { header: await header.boundingBox(), actions: await actions.boundingBox() }
     await selectRunView(workspace, 'Flow')
     expect(await header.boundingBox()).toEqual(before.header)

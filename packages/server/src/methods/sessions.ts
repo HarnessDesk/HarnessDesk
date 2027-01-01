@@ -40,13 +40,14 @@ import { workOutlastsTurn } from '../registry.js'
 import { readKeptTranscriptFile } from '../kept-transcript.js'
 import { OptionUnconfirmed } from '../careful-change.js'
 import { resumeSeatSession } from '../session-resume.js'
-import { folderIsGone, startFolderIsGone, takeBackStart } from '../start-take-back.js'
+import { folderIsGone, startChatWasUsed, startFolderIsGone, takeBackStart } from '../start-take-back.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
-import type { TestCheckout } from '../session-index.js'
+import { lastActivity, type TestCheckout } from '../session-index.js'
 import type { RunsFor } from '../still-running.js'
 import { WorktreeStaysAway } from '../worktree-gone.js'
 import { grantedSession } from '../grants/settings.js'
+import { isCommitId } from '../review-base.js'
 import { otherFolderIdentity } from '../folder-identity.js'
 import { assertAbsoluteCwd, changedWorkspaceFolder, CONFINE_DEADLINE_MS, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
@@ -113,7 +114,9 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
 const unavailableNoticeFolders = new WeakMap<HostContext['registry'], Set<string>>()
 
 /** The names on their way to an agent for one conversation, and the newest it has taken. Gone once none is on its way. */
-interface Renames { asked: number; open: number; taken: { readonly order: number; readonly title: string } }
+interface Renames { asked: number; open: number; taken: Name & { readonly order: number } }
+/** `chosen`: somebody's own words, not a line the desk took from a message. */
+interface Name { readonly title: string; readonly chosen: boolean }
 const renamesOf = new WeakMap<HostContext['registry'], Map<SessionKey, Renames>>()
 const applyingTurnEdits = new WeakMap<HostContext['registry'], Set<SessionKey>>()
 
@@ -121,20 +124,21 @@ const applyingTurnEdits = new WeakMap<HostContext['registry'], Set<SessionKey>>(
  * Names a conversation with the agent that keeps its name. Each name goes at once, so one the agent never answers holds
  * no other up; an older one that settles after a newer one was taken may have replaced it, so the newer is put back.
  */
-async function nameWithAgent(ctx: HostContext, runtime: RuntimeId, id: SessionId, title: string, send: () => Promise<void>): Promise<void> {
+async function nameWithAgent(ctx: HostContext, runtime: RuntimeId, id: SessionId, name: Name, send: () => Promise<void>): Promise<void> {
   const all = renamesOf.get(ctx.registry) ?? new Map<SessionKey, Renames>()
   renamesOf.set(ctx.registry, all)
   const key = sessionKey(runtime, id)
-  const renames = all.get(key) ?? { asked: 0, open: 0, taken: { order: 0, title: '' } }
+  const renames = all.get(key) ?? { asked: 0, open: 0, taken: { order: 0, title: '', chosen: false } }
   all.set(key, renames)
   let order = ++renames.asked
   renames.open++
-  const list = (name: string) => ctx.sessionIndex.setTitle(runtime, id, name.trim() || null)
+  let kept: Promise<void> | undefined
+  const list = (one: Name) => { kept = listName(ctx, runtime, id, one) }
   try {
     await send()
     if (order > renames.taken.order) {
-      renames.taken = { order, title }
-      list(title)
+      renames.taken = { order, ...name }
+      list(name)
     }
   } finally {
     try {
@@ -144,12 +148,49 @@ async function nameWithAgent(ctx: HostContext, runtime: RuntimeId, id: SessionId
         order = newest.order
         // Only on a handle that is open: a name must not reopen a conversation the person has closed or archived.
         await ctx.registry.get(runtime, id)?.live?.setTitle(newest.title)
-        if (renames.taken === newest) list(newest.title)
+        if (renames.taken === newest) list(newest)
       }
     } finally {
       if (--renames.open === 0) all.delete(key)
     }
   }
+  await kept
+}
+
+/** Puts a name in the list. Whether somebody chose it is known before the list says it, and goes with it. */
+const listName = (ctx: HostContext, runtime: RuntimeId, id: SessionId, { title, chosen }: Name): Promise<void> => {
+  const kept = ctx.chatNames.give([{ runtime, id, name: chosen ? title : null }]).catch(() => {})
+  ctx.sessionIndex.setTitle(runtime, id, title.trim() || null)
+  return kept
+}
+
+/** Names a conversation. The person's own window and phone say what they chose; the desk names a task by its first line too. */
+export async function nameConversation(ctx: HostContext, params: HostParams<'session/setTitle'>, chosen = true): Promise<null> {
+  const root = ctx.conversations.read(params)?.segments[0], name: Name = { title: params.title, chosen }
+  // From here the name is the person's: no agent is asked for one, and one being asked for is dropped.
+  // The name does not wait for that to be written: the next name, with nothing left to write, would go first.
+  const settled = ctx.chatNames.settle(root?.runtime ?? params.runtime, makeSessionId(root?.sessionId ?? params.sessionId)).catch(() => {})
+  if (root) {
+    await ctx.names.set(root.runtime, root.sessionId, params.title)
+    await Promise.all([settled, listName(ctx, root.runtime, root.sessionId, name)])
+    return null
+  }
+  const runtime = ctx.runtimes.resolve(params), id = makeSessionId(params.sessionId)
+  if (runtime.historyAuthorityKnown?.() === false) await ctx.runtimes.ensureStarted(runtime)
+  // The runtime's own name when it keeps one, the host's when it does
+  // not. Never both: see `SessionNames`. ACP has no way to name a
+  // session at all, so this used to reach the adapter and throw — the
+  // rename was offered, went through the store, and failed at the
+  // bottom, which is how three conversations on one agent stayed three
+  // rows all called after the agent.
+  if (runtime.info.capabilities.nameHistory) {
+    await nameWithAgent(ctx, runtime.info.id, id, name, async () => (await ctx.sessions.live(params)).setTitle(params.title))
+  } else {
+    await ctx.names.set(runtime.info.id, id, params.title)
+    await listName(ctx, runtime.info.id, id, name)
+  }
+  await settled
+  return null
 }
 
 const folderKey = (cwd: string): string => {
@@ -245,8 +286,8 @@ export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: Run
     const record = ctx.registry.get(at.runtime, at.sessionId)
     return !record || !(record.session.turns.some(turn => turn.items.some(item => item.type === 'userMessage')) || record.running.size || record.approvals.size || record.queue.messages.length || ctx.queue.busy(record))
   }).catch(() => null)
-  // The copy made for a commit goes too, on record, so that bringing the conversation back makes it again.
-  if (removed && ctx.sessionWorktrees.test(at.runtime, at.sessionId)) await ctx.sessionWorktrees.cleanup(at.runtime, at.sessionId).catch(() => {})
+  // The copy made for a commit goes too, on record, so that bringing the conversation back makes it again. Nobody is told, so no report goes to the Trash.
+  if (removed && ctx.sessionWorktrees.test(at.runtime, at.sessionId)) await ctx.sessionWorktrees.cleanup(at.runtime, at.sessionId, false, false, true).catch(() => {})
   // So does the folder the desk made for it, unless something was put in it.
   if (removed && folder) await rmdir(folder).catch(() => {})
   return removed !== null
@@ -358,15 +399,18 @@ export const settleArchived = async (ctx: HostContext, runtime: RuntimeId, id: S
     if (!left) leftRunning.set(ctx.registry, left = new Map())
     left.set(sessionKey(runtime, id), { runtime, sessionId: id })
     const stays = mode !== 'keep' && await ctx.sessionWorktrees.holdRunning(runtime, id)
-    return { running, runs: runs!, ...(stays ? { warning: 'Its worktree stays.' } : {}) }
+    // With Keep the worktree it stays for that, whatever runs: it is then in no list of kept worktrees.
+    const worktree = await ctx.sessionWorktrees.stays(runtime, id, mode === 'keep' ? 'setting' : 'running')
+    return { running, runs: runs!, ...(stays ? { warning: 'Its worktree stays.' } : {}), ...(worktree ? { worktree } : {}) }
   }
   if (mode === 'keep') {
     await ctx.sessionWorktrees.reconcile(runtime, id)
-    return null
+    const worktree = await ctx.sessionWorktrees.stays(runtime, id, 'setting')
+    return worktree ? { worktree } : null
   }
   if (ctx.sessionWorktrees.endingFolder(runtime, id)) await Promise.all(terminals.map(terminal => ctx.terminals.close(terminal)))
-  const outcome = await ctx.sessionWorktrees.cleanup(runtime, id, unread, mode === 'removeAndDeleteMerged')
-  return outcome.warning || outcome.went ? outcome : null
+  const outcome = await ctx.sessionWorktrees.cleanup(runtime, id, unread, mode === 'removeAndDeleteMerged', ctx.untold)
+  return outcome.warning || outcome.went || outcome.worktree ? outcome : null
 }
 
 /** Archived with something still running: where to look for terminals, not what is true by now. */
@@ -492,7 +536,26 @@ const createIn = async (ctx: HostContext, params: HostParams<'session/create'>, 
     // Which of its folders the project gave is settled here, once: the creation is judged by this and not by reading the
     // project's links again, which a moment's silence from the disk would turn against the conversation for good.
     if (derived) ctx.sessions.noteProjectRoots(request, derived.project)
-    live = await runtime.createSession(request)
+    const start = params.start
+    const known = start === undefined ? null : ctx.sessionIndex.knownIds(runtime.info.id)
+    if (known) for (const record of ctx.registry.all()) {
+      if (record.runtime === runtime.info.id) known.add(record.session.id)
+    }
+    let announced: SessionId | undefined
+    try {
+      live = await runtime.createSession(request, start === undefined ? undefined : sessionId => {
+        if (known?.has(sessionId)) return
+        announced = sessionId
+        ctx.push({ method: 'session/startRecovery/linked', params: { start, runtime: runtime.info.id, sessionId } })
+      })
+    } catch (error) {
+      // An agent can publish a new chat before it has accepted all the starting settings.
+      if (announced !== undefined) {
+        const chat = { runtime: runtime.info.id, sessionId: announced }
+        if (!await startChatWasUsed(ctx, chat).catch(() => true)) await removeUnsent(ctx, chat)
+      }
+      throw error
+    }
     if (allocated) madeFolders.set(live, allocated)
     try {
       if (test) {
@@ -547,11 +610,17 @@ export function forkConversation(ctx: HostContext, params: HostParams<'session/f
 }
 
 /** Whether the folder at a conversation's path is still the one saved for it. True where none was saved. */
-const inSavedFolder = async (ctx: HostContext, runtime: RuntimeId, id: SessionId, cwd: string): Promise<boolean> => {
+export const inSavedFolder = async (ctx: HostContext, runtime: RuntimeId, id: SessionId, cwd: string): Promise<boolean> => {
   const saved = ctx.sessionIndex.folder(runtime, id)?.binding
   // The same rule as a reply: a disk's new device number alone is the same folder.
   return !saved || readWorkspaceFolder(cwd).then(now => sameWorkspaceFolder(now, { path: saved.path })
     && !(saved.identity && now.identity && otherFolderIdentity(saved.identity, now.identity)), () => false)
+}
+
+/** The conversation a review asks about; none where its folder was replaced, which holds another's work. */
+const reviewed = async (ctx: HostContext, params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }) => {
+  const record = ctx.registry.get(params.runtime, params.sessionId)
+  return record && await inSavedFolder(ctx, record.runtime, record.session.id, record.session.cwd) ? record : undefined
 }
 
 /**
@@ -660,7 +729,12 @@ export const sessionMethods = {
     const text = params.namesOnly ? { hits: [], complete: true } : await ctx.transcripts.searchPage(params.query, { includeTools: params.includeTools })
     // Read after the text, which takes a while: a conversation archived meanwhile is not named.
     const names = ctx.sessionIndex.named(params.query, params.namesOnly ? NAMES_FOR_A_LIST : NAMES_FOR_A_SEARCH, params.includeTeamSeats)
-    return { hits: text.hits, named: names.data, complete: text.complete && names.complete }
+    // A transcript has its agent's time only; beside the lists it is dated as they are.
+    const hits = text.hits.map(hit => {
+      const row = ctx.sessionIndex.get(hit.summary.runtime, hit.summary.id)
+      return row ? { ...hit, summary: { ...hit.summary, updatedAt: Math.max(hit.summary.updatedAt, lastActivity(row)) } } : hit
+    })
+    return { hits, named: names.data, complete: text.complete && names.complete }
   },
 
   'session/prepare-eviction': (ctx, params) => ctx.sessions.prepareEviction(params),
@@ -879,6 +953,8 @@ export const sessionMethods = {
   },
   'session/worktreePreview': (ctx, params) => ctx.sessionWorktrees.preview(params.runtime, makeSessionId(params.sessionId)),
   'session/worktreesAside': ctx => ctx.sessionWorktrees.aside(),
+  'session/worktreeFacts': (ctx, params) => ctx.sessionWorktrees.facts(params.paths),
+  'session/worktreeAfterRemove': (ctx, params) => ctx.sessionWorktrees.afterRemove(params.runtime, makeSessionId(params.sessionId)),
   'session/revealWorktree': async (ctx, params) => {
     if (!ctx.options.revealPath) throw new Error('Showing a folder in the file browser needs the desktop app.')
     // The conversation is named and never a path: the folder is one of ours, under its own name or one we gave it.
@@ -903,7 +979,11 @@ export const sessionMethods = {
   'session/remove': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     const id = makeSessionId(params.sessionId)
-    if (params.removed) return (await removeConversation(ctx, { runtime: runtime.info.id, sessionId: id }))!
+    if (params.removed) {
+      const removed = (await removeConversation(ctx, { runtime: runtime.info.id, sessionId: id }))!
+      // Only that it has one. Looking into it takes time, and Undo's seconds have begun.
+      return { ...removed, ...(ctx.sessionWorktrees.has(runtime.info.id, id) ? { worktree: true as const } : {}) }
+    }
     const result = ctx.sessionIndex.setRemoved(runtime.info.id, id, false)
     const { cwd, warning } = await ctx.sessionWorktrees.comeBack(runtime.info.id, id, () => {}, () => atWork(ctx, runtime.info.id, id))
     if (cwd) await ctx.sessionIndex.refreshMissingFolder(cwd, params.runtime, id)
@@ -935,11 +1015,12 @@ export const sessionMethods = {
     await ctx.pictures.forget({ runtime: runtime.info.id, sessionId: id })
     await ctx.transcripts.forget(runtime.info.id, id, { deleteIndex: true })
     await ctx.walkthroughs.forget({ runtime: runtime.info.id, sessionId: id })
+    await ctx.sinceMessage.forget({ runtime: runtime.info.id, sessionId: id })
     ctx.sessions.discardConflictOwners(conflictOwners)
     await ctx.loadouts.forget(runtime.info.id, id)
     ctx.sessionIndex.deleted(runtime.info.id, id)
     await endIdleTerminals(ctx, runtime.info.id, id)
-    const { warning: worktreeWarning, went } = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
+    const { warning: worktreeWarning, went, worktree } = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered, false, ctx.untold)
     // The conversation is gone by now: a file that cannot be read is said, and the rest of the delete goes on.
     const kept: string[] = []
     for (const store of [ctx.archive, ctx.names, ctx.chatNames, ctx.lastPicks, ctx.unsent]) {
@@ -962,7 +1043,7 @@ export const sessionMethods = {
     ctx.push({ method: 'session/removed', params: { runtime: runtime.info.id, sessionId: id, deleted: true } })
     return {
       ...(warning ? { warning } : {}),
-      ...(went ? { went } : {}),
+      ...(went ? { went } : {}), ...(worktree?.reports ? { reports: worktree.reports } : {}),
       disposition: outcome?.disposition ?? 'trash',
       ...(outcome?.removed !== undefined ? { removed: outcome.removed } : {}),
     }
@@ -970,35 +1051,7 @@ export const sessionMethods = {
 
   'session/close': closePane,
 
-  'session/setTitle': async (ctx, params) => {
-    const root = ctx.conversations.read(params)?.segments[0]
-    // From here the name is the person's: no agent is asked for one, and one being asked for is dropped.
-    // The name does not wait for that to be written: the next name, with nothing left to write, would go first.
-    const settled = ctx.chatNames.settle(root?.runtime ?? params.runtime, makeSessionId(root?.sessionId ?? params.sessionId)).catch(() => {})
-    if (root) {
-      await ctx.names.set(root.runtime, root.sessionId, params.title)
-      ctx.sessionIndex.setTitle(root.runtime, root.sessionId, params.title.trim() || null)
-      await settled
-      return null
-    }
-    const runtime = ctx.runtimes.resolve(params)
-    if (runtime.historyAuthorityKnown?.() === false) await ctx.runtimes.ensureStarted(runtime)
-    // The runtime's own name when it keeps one, the host's when it does
-    // not. Never both: see `SessionNames`. ACP has no way to name a
-    // session at all, so this used to reach the adapter and throw — the
-    // rename was offered, went through the store, and failed at the
-    // bottom, which is how three conversations on one agent stayed three
-    // rows all called after the agent.
-    if (runtime.info.capabilities.nameHistory) {
-      await nameWithAgent(ctx, runtime.info.id, makeSessionId(params.sessionId), params.title,
-        async () => (await ctx.sessions.live(params)).setTitle(params.title))
-    } else {
-      await ctx.names.set(runtime.info.id, makeSessionId(params.sessionId), params.title)
-      ctx.sessionIndex.setTitle(runtime.info.id, makeSessionId(params.sessionId), params.title.trim() || null)
-    }
-    await settled
-    return null
-  },
+  'session/setTitle': (ctx, params) => nameConversation(ctx, params),
 
   'session/settings': async (ctx, params) => {
     // The grant is the host's alone: a patch that names one neither sets it nor drops it, and the rest of the patch stands.
@@ -1035,7 +1088,38 @@ export const sessionMethods = {
   'session/reviewBase': async (ctx, params) => {
     const record = ctx.registry.get(params.runtime, params.sessionId)
     if (!record || !await inSavedFolder(ctx, record.runtime, record.session.id, record.session.cwd)) return { sha: null, source: 'none' }
-    return ctx.reviewBase.read(record.runtime, record.session.id, record.session.cwd, record.session.git?.sha)
+    const [start, met] = await Promise.all([ctx.reviewBase.read(record.runtime, record.session.id, record.session.cwd, record.session.git?.sha),
+      ctx.worktrees.mergeBase(record.session.cwd)])
+    return met ? { ...start, met } : start
+  },
+
+  'session/reviewParts': async (ctx, params) => {
+    const record = await reviewed(ctx, params)
+    if (!record) return { head: null, started: false, marked: false, commits: [], rewritten: false, shared: false }
+    const { runtime, session: { id, cwd, git, turns } } = record
+    const [{ sha }, met, marked] = await Promise.all([ctx.reviewBase.read(runtime, id, cwd, git?.sha), ctx.worktrees.mergeBase(cwd),
+      ctx.sinceMessage.marked({ runtime, sessionId: id }, ctx.sessionIndex.folderSince(runtime, id))])
+    // Without the time of every turn, none of them says when the agent was not at work.
+    const worked = turns.every(turn => typeof turn.startedAt === 'number')
+      ? turns.map(turn => ({ from: turn.startedAt!, to: turn.status === 'inProgress' ? null : turn.completedAt ?? null })) : []
+    return { started: sha !== null, marked, ...await ctx.sinceMessage.commits(cwd, {
+      start: sha, turns: worked, alone: ctx.sessionIndex.worksAlone(runtime, id, cwd), ...(met ? { met: met.sha } : {}),
+    }) }
+  },
+
+  'session/reviewSince': async (ctx, params) => {
+    const record = await reviewed(ctx, params)
+    if (!record) return { message: null, since: null, merged: [], answers: [] }
+    const { runtime, session: { id, cwd } } = record
+    return await ctx.sinceMessage.read({ runtime, sessionId: id }, cwd, { notBefore: ctx.sessionIndex.folderSince(runtime, id) ?? 0, ...(params.after === undefined ? {} : { after: params.after }) })
+  },
+
+  'session/reviewCommit': async (ctx, params) => {
+    const record = await reviewed(ctx, params)
+    if (!record || !isCommitId(params.sha)) return { standing: null }
+    const { runtime, session: { id, cwd, git } } = record
+    const { sha: start } = await ctx.reviewBase.read(runtime, id, cwd, git?.sha)
+    return { standing: await ctx.sinceMessage.standing(cwd, { start, sha: params.sha }) }
   },
 
   'session/goal': async (ctx, params) => {
@@ -1076,24 +1160,20 @@ export const sessionMethods = {
     return null
   },
 
-  'session/turnCommit': async (ctx, params) => {
+  /*
+   * What is kept (`turn-commits.ts`), answered at once: no Git and no agent is waited for. Only a window asks, for a
+   * card it is showing, so the ask also has the desk look, in the background, for what has come since.
+   */
+  'session/turnCommit': (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params).info.id
     const id = makeSessionId(params.sessionId)
-    const live = ctx.registry.get(runtime, id)?.session
-    // Body retention is independent of runtime handles. Read the host's copy
-    // without admitting the session or starting its agent just to check Git.
-    const session = live?.turns.some((entry) => entry.id === params.turnId)
-      ? live : await ctx.transcripts.recover(runtime, id)
-    const turn = session?.turns.find((entry) => entry.id === params.turnId)
-    // A turn from the folder that was here before is not looked for in this one.
-    const held = session && turn && !fromEarlierFolder(ctx.sessionIndex.folderSince(runtime, id), turn) && await inSavedFolder(ctx, runtime, id, session.cwd)
-      ? await gitOps.turnCommits(session.cwd, turn) : null
-    return {
-      sha: held?.sha ?? null,
-      ...(held?.commits.length ? { commits: held.commits } : {}),
-      ...(held?.uncommitted.length ? { uncommitted: held.uncommitted } : {}),
-      reverted: !!turn && ctx.sessionIndex.turnReverted(runtime, id, turn.id),
-    }
+    ctx.lookForCommits(runtime, id)
+    const [work] = ctx.sessionIndex.turnWork(runtime, id, params.turnId)
+    // A turn from the folder that was here before is not said to be committed in this one.
+    const held = work && !fromEarlierFolder(ctx.sessionIndex.folderSince(runtime, id), { startedAt: work.began, completedAt: work.ended })
+      ? work.answer : null
+    const { head: _head, said: _said, ...answer } = held ?? { head: null, sha: null }
+    return Promise.resolve({ ...answer, reverted: ctx.sessionIndex.turnReverted(runtime, id, params.turnId) })
   },
 
   'session/revertTurn': async (ctx, params) => {
@@ -1114,7 +1194,10 @@ export const sessionMethods = {
       const direction = params.direction ?? 'undo'
       const { cwd, id } = record.session
       if (direction === 'undo') {
-        const held = await gitOps.turnCommits(cwd, turn)
+        // Nothing is written back on a guess: with no answer from Git, these edits may be committed.
+        const held = await gitOps.turnCommits(cwd, turn).catch((cause: unknown) => {
+          throw new Error('Git did not answer, so the desk cannot tell whether these edits are committed. Try again.', { cause })
+        })
         if (held) {
           throw new Error(held.uncommitted.length > 0
             ? 'Part of these edits is committed. Discard the rest in Changes, or undo the commit in the Repository pane.'

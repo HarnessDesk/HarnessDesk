@@ -69,7 +69,7 @@ export const RepositoryStatesPreview = () => {
     })
     store.transport.request = (async (method: HostMethodName, params?: { sha?: string }) => {
       if (method === 'git/commit') return { sha: params?.sha, files: COMMIT_FILES[params?.sha ?? ''] ?? [] }
-      if (method === 'session/turnCommit' && parts) return { sha: SHA, commits: [SHA, LATER], uncommitted: ['src/retry.ts'] }
+      if (method === 'session/turnCommit' && parts) return { sha: SHA, commits: [SHA, LATER], uncommitted: ['src/retry.ts'], before: ['docs/cart.md'] }
       if (method === 'session/turnCommit') return scene === 'committed' || (scene === 'external' && committed) ? { sha: SHA, commits: [SHA] } : { sha: null }
       if (method === 'git/status') return { root: ROOT, branch: 'main', headSha: committed ? SHA : null, ahead: 0, behind: 0,
         files: [{ path: 'README.md', status: 'untracked', staged: false }],

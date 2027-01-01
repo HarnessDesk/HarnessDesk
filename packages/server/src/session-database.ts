@@ -248,8 +248,12 @@ export function openSessionDatabase(file: string): DatabaseSync {
 /** The key the questions a person answered in a conversation are kept under. */
 export const answersKey = (runtime: string, id: string): string => `answers:${JSON.stringify([runtime, id])}`
 
+/** The key under which it is noted which state of an agent's file a saved copy has in it. */
+export const notedSourceKey = (runtime: string, id: string): string => `source:${JSON.stringify([runtime, id])}`
+
 /** Caller holds the transaction; FTS triggers delete the search rows too. */
 export function dropSessionBody(db: DatabaseSync, runtime: string, id: string): void {
+  db.prepare('DELETE FROM meta WHERE key=?').run(notedSourceKey(runtime, id))
   for (const table of ['items', 'turns', 'bodies']) db.prepare(`DELETE FROM ${table} WHERE runtime=? AND id=?`).run(runtime, id)
   db.prepare("UPDATE sessions SET body='none',body_bytes=0,saved_at=NULL,usage=NULL,source_path=NULL,source_mtime=NULL,source_size=NULL WHERE runtime=? AND id=?").run(runtime, id)
 }

@@ -3,6 +3,7 @@ import {
   NO_CAPABILITIES, canonicalTranscriptBody, runtimeId, sessionId, sessionKey, sessionIndexCursorOf, turnId,
   type AgentEvent, type HostMethodName, type Session, type SessionSummary, type WireNotification,
 } from '@harnessdesk/protocol'
+import { sessionLabel } from '../lib/sessions'
 import { transcriptFingerprint } from './transcript-fingerprint'
 import { AppStore } from './store'
 import type { TransportEvents } from '../lib/transport'
@@ -141,7 +142,7 @@ it('archives a project with one request per row and no reload', async () => {
   expect(request.mock.calls.map(([method]: readonly unknown[]) => method)).toEqual(['session/archive', 'session/archive'])
   // It says what went and where, with the way back for all of them at once.
   const said = store.getSnapshot().notices.at(-1)!
-  expect([said.message, said.place?.text, said.place?.label, said.action?.label]).toEqual(['Archived 2 sessions.', 'They are in', 'Settings › Archive', 'Undo'])
+  expect([said.message, said.place?.text, said.place?.label, said.action?.label]).toEqual(['Archived 2 conversations.', 'They are in', 'Settings › Archive', 'Undo'])
   request.mockClear()
   said.action!.run()
   await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
@@ -163,7 +164,7 @@ it('says how many of a project could not be archived, and undoes only those that
   await store.archiveSessions(rows)
   expect(ids()).toEqual(['two'])
   expect(most).toBe(4)
-  expect(store.getSnapshot().notices.map(notice => notice.message).slice(-1)).toEqual(['Archived 5 sessions. 1 could not be archived. 1 worktree stayed for review.'])
+  expect(store.getSnapshot().notices.map(notice => notice.message).slice(-1)).toEqual(['Archived 5 conversations. 1 could not be archived. 1 worktree stayed for review.'])
 })
 
 it.each([false, true])('names the unreadable archive in the project archive notice (partial success: %s)', async (partial) => {
@@ -181,6 +182,59 @@ it.each([false, true])('names the unreadable archive in the project archive noti
   const notice = store.getSnapshot().notices.at(-1)
   expect(notice?.message).toContain(message)
   expect(notice?.action?.label).toBe(partial ? 'Undo' : undefined)
+})
+
+it.each(['sidebar', 'search result', 'outside search', 'other agent', 'outside loaded page'] as const)(
+  'reflects an accepted rename immediately in the header’s title sources (%s)', async (where) => {
+    const original = row('first', { title: 'Review the release' })
+    const key = sessionKey(runtime, original.id)
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime, runtimes: [{
+      id: runtime, capabilities: { searchHistory: false }, presentation: { name: 'Agent' },
+    }] })
+    handlers().onEvent(runtime, { type: 'session/started', session: { ...session(original.id), title: original.title } })
+    if (where !== 'outside loaded page') change([original])
+    if (where === 'search result') await store.searchHistory('Review')
+    if (where === 'outside search') await store.searchHistory('Something else')
+    if (where === 'other agent') {
+      Object.assign(store.getSnapshot(), { listPrefs: { ...store.getSnapshot().listPrefs, agent: 'another-agent' } })
+      change([original])
+    }
+    const listed = where === 'sidebar' || where === 'search result'
+    expect(ids().includes(original.id)).toBe(listed)
+    await store.renameSession('Release checklist', key)
+    const snapshot = store.getSnapshot()
+    const matches = (one: SessionSummary) => one.runtime === runtime && one.id === original.id
+    expect(snapshot.sessions.get(key)?.title).toBe('Release checklist')
+    expect(snapshot.history.some(matches)).toBe(listed)
+    for (const source of [snapshot.history, snapshot.historyIdentity]) {
+      for (const found of source.filter(matches)) expect(found.title).toBe('Release checklist')
+    }
+  },
+)
+
+it('a name given here is marked at once, and the mark goes when the host says the title is nobody’s', async () => {
+  const preview = 'Release note for 2.14', title = `${preview} with every fix since the last one and the names of those who helped`
+  const original = row('first', { title: null, preview }), key = sessionKey(runtime, original.id)
+  handlers().onEvent(runtime, { type: 'session/started', session: { ...session(original.id), title: null, preview } })
+  change([original])
+  const shown = () => {
+    const snapshot = store.getSnapshot()
+    return [snapshot.sessions.get(key)!, snapshot.history.find(one => one.id === original.id)!].map(one => sessionLabel(one))
+  }
+  await store.renameSession(title, key)
+  expect(shown()).toEqual([title, title])
+  // What the host says next holds: first the same name, marked, then the same words as nobody’s.
+  change([row('first', { title, preview, named: true })])
+  handlers().onEvent(runtime, { type: 'session/title', sessionId: original.id, title, named: true })
+  expect(shown()).toEqual([title, title])
+  change([row('first', { title, preview })])
+  handlers().onEvent(runtime, { type: 'session/title', sessionId: original.id, title })
+  expect(shown()).toEqual([preview, preview])
+  // Taken back, it is called by its first message again.
+  await store.renameSession(title, key)
+  await store.renameSession('', key)
+  expect(shown()).toEqual([preview, preview])
+  expect(store.getSnapshot().sessions.get(key)?.named).toBeUndefined()
 })
 
 it('archives, unarchives, renames and deletes with only their action request', async () => {
@@ -262,7 +316,7 @@ it('says where a worktree stands that could not be put back, and opens it there'
     request.mockClear(); action!.run()
     expect(request).toHaveBeenCalledWith('session/revealWorktree', { runtime, sessionId: 'one' })
   }
-  const said = `The folder could not be put back at /desk/worktrees/repo/one: Something else stands there now. All its files are in ${folder}.`
+  const said = `The folder could not be put back at /desk/worktrees/repo/one: Something else stands there now. Its files are in ${folder}.`
   let known: unknown[] = []
   request.mockImplementation((async (method: HostMethodName) => {
     if (method === 'session/worktreesAside') return known
@@ -281,7 +335,7 @@ it('says where a worktree stands that could not be put back, and opens it there'
   // And a window that connects after the start is told once.
   known = [{ runtime, sessionId: 'one', title: 'Greeting test', path: '/desk/worktrees/repo/one', folder }]
   handlers().onStatus('open')
-  await vi.waitFor(() => expect(store.getSnapshot().notices.at(-1)!.message).toBe(`The worktree of “Greeting test” could not be put back at /desk/worktrees/repo/one, because something else stands there. All its files are in ${folder}.`))
+  await vi.waitFor(() => expect(store.getSnapshot().notices.at(-1)!.message).toBe(`The worktree of “Greeting test” could not be put back at /desk/worktrees/repo/one, because something else stands there. Its files are in ${folder}.`))
   opens()
   const count = store.getSnapshot().notices.length
   handlers().onStatus('reconnecting'); handlers().onStatus('open')
@@ -311,6 +365,31 @@ const stops = () => request.mock.calls.filter(([method, params]: readonly unknow
   .map(([, params]: readonly unknown[]) => (params as { sessionId: string }).sessionId)
 const last = () => store.getSnapshot().notices.at(-1)!
 
+it('counts the test reports that are in the Trash, after an archive of several and after a Stop', async () => {
+  const rows = ['one', 'two', 'three'].map(id => row(id, { title: `Task ${id}` }))
+  change(rows)
+  const went = { went: 'Its worktree was removed; the branch stays. Its test report (output/) is in the Trash.', worktree: { folder: 'removed', branch: 'b', reports: ['output/'] } }
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; archived?: boolean; stop?: boolean }) =>
+    method !== 'session/archive' || !params.archived ? null : params.stop || params.sessionId === 'one' ? went : { running: 'It is still working.', warning: 'Its worktree stays.' }) as never)
+  await store.archiveSessions(rows)
+  expect(last().message).toContain('1 worktree was removed with what can be made again. 1 test report is in the Trash.')
+  last().stop!.run()
+  await vi.waitFor(() => expect(last().message).toBe('Stopped "Task two" and "Task three". 2 worktrees were removed with what can be made again. 2 test reports are in the Trash.'))
+})
+
+it('counts a test report that is in the Trash when the worktree it was in stayed, after an archive of several and after a Stop', async () => {
+  const rows = ['one', 'two', 'three'].map(id => row(id, { title: `Task ${id}` }))
+  change(rows)
+  const stayed = { warning: 'The session’s worktree was kept.', worktree: { folder: 'stays', branch: 'b', reports: ['output/'] } }
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; archived?: boolean; stop?: boolean }) =>
+    method !== 'session/archive' || !params.archived ? null : params.stop || params.sessionId === 'one' ? stayed : { running: 'It is still working.', warning: 'Its worktree stays.' }) as never)
+  await store.archiveSessions(rows)
+  expect(last().message).toMatch(/ 1 test report is in the Trash\.$/)
+  expect(last().message).not.toContain('removed')
+  last().stop!.run()
+  await vi.waitFor(() => expect(last().message).toBe('Stopped "Task two" and "Task three". 2 test reports are in the Trash. 2 worktrees stayed for review.'))
+})
+
 it('stops several with one notice: at once that Stop was taken, then what stopped, and Stop again for the rest', async () => {
   const rows = ['one', 'two', 'three', 'four'].map(id => row(id, { title: `Task ${id}` })), answer = deferred<void>()
   change(rows)
@@ -320,10 +399,10 @@ it('stops several with one notice: at once that Stop was taken, then what stoppe
     return params.sessionId === 'two' ? { went: 'Its worktree was removed with its packages and build output; the branch stays.' } : { running: 'It is still working.', warning: 'Its worktree stays.' }
   }) as never)
   await store.archiveSessions(rows)
-  expect(last().message).toBe('Archived 4 sessions. 3 are still running. 3 worktrees stayed for review. 1 worktree was removed with its packages and build output.')
+  expect(last().message).toBe('Archived 4 conversations. 3 are still running. 3 worktrees stayed for review. 1 worktree was removed with its packages and build output.')
   const before = store.getSnapshot().notices.length
   last().stop!.run()
-  expect([last().message, last().working, last().action]).toEqual(['Stopping 3 sessions…', true, undefined])
+  expect([last().message, last().working, last().action]).toEqual(['Stopping 3 conversations…', true, undefined])
   expect(stops().sort()).toEqual(['four', 'one', 'three'])
   answer.resolve()
   await vi.waitFor(() => expect(last().message).toBe('Stopped "Task one" and "Task three". "Task four" did not stop yet. 2 worktrees were removed with their packages and build output. 1 worktree stayed for review.'))
@@ -361,7 +440,7 @@ it('says of each archived conversation what it is, and does not offer Stop again
   request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; archived?: boolean }) => method === 'session/archive' && params.archived ? runs[params.sessionId] : null) as never)
   change(rows)
   await store.archiveSessions(rows)
-  expect(last().message).toBe('Archived 3 sessions. 1 is still running. 1 waits for your answer. 1 has a message set for later.')
+  expect(last().message).toBe('Archived 3 conversations. 1 is still running. 1 waits for your answer. 1 has a message set for later.')
   change([row('three')])
   await store.archiveSession(sessionId('three'), runtime, 'Task three')
   expect(last().message).toMatch(/^Archived "Task three"\. It has a message set for later\. Sends tomorrow, 9:00.AM\.$/)
@@ -871,6 +950,119 @@ it('Remove updates only its row and offers Undo without a history reload', async
   ])
 })
 
+
+const UNDO = 8_000
+/** A desk that answers Remove at once, and the look into its worktree when the test says. */
+const removing = () => {
+  const look = deferred<unknown>(), undoUntil = Date.now() + UNDO
+  request.mockImplementation((async (method: HostMethodName, params: { removed?: boolean }) => method === 'session/remove'
+    ? (params.removed ? { undoUntil, worktree: true } : { undoUntil: null })
+    : method === 'session/worktreeAfterRemove' ? look.promise : null) as never)
+  return { look: (worktree: object | null) => { look.resolve(worktree && { project: '/repo', branch: 'harnessdesk/one', ...worktree }); return new Promise(resolve => setTimeout(resolve)) }, undoUntil }
+}
+
+it('Remove offers its Undo without waiting for the look into the worktree, and says it when it is known', async () => {
+  change([row('one')])
+  const desk = removing()
+  await store.removeSession(sessionId('one'), runtime)
+  const first = store.getSnapshot().notices.at(-1)!
+  expect([first.message, first.action?.label, first.action?.expiresAt]).toEqual(['Removed from HarnessDesk', 'Undo', desk.undoUntil])
+  await desk.look({ folder: 'stays', uncommitted: true })
+  const said = store.getSnapshot().notices.at(-1)!
+  // Both say that the toast grows, so that Undo holds its place as it does.
+  expect([Boolean(first.growing), Boolean(said.growing)]).toEqual([true, true])
+  expect([said.message, said.subject, said.action?.expiresAt])
+    .toEqual(['Removed from HarnessDesk. Its worktree and branch stay, with uncommitted work.', first.subject, desk.undoUntil])
+  const open = vi.spyOn(store, 'openDestination')
+  said.place!.run()
+  expect(open).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'workspaces', focus: 'worktrees:/repo' } })
+})
+
+it.each(['undone', 'too late', 'put away'])('says nothing more of the worktree once Remove is %s', async (how) => {
+  change([row('one')])
+  const desk = removing()
+  await store.removeSession(sessionId('one'), runtime)
+  if (how === 'undone') await store.undoRemoveSession(sessionId('one'), runtime)
+  // Swiped away, or closed: the toast tells the store.
+  else if (how === 'put away') store.getSnapshot().notices.at(-1)!.growing!.onGone()
+  else vi.spyOn(Date, 'now').mockReturnValue(desk.undoUntil + 1)
+  const before = store.getSnapshot().notices.length
+  await desk.look({ folder: 'stays', uncommitted: true })
+  expect(store.getSnapshot().notices.length).toBe(before)
+  vi.restoreAllMocks()
+})
+
+it.each([
+  [{ folder: 'stays', uncommitted: true }, 'Its worktree and branch stay, with uncommitted work.'],
+  [{ folder: 'stays', files: true }, 'Its worktree and branch stay: it has files that are only there.'],
+  [{ folder: 'stays', uncommitted: true, files: true }, 'Its worktree and branch stay: it has uncommitted work and files that are only there.'],
+  [{ folder: 'stays', branch: null, commits: true }, 'Its worktree stays: it has commits on no branch.'],
+  [{ folder: 'stays', branch: null, nothingToLose: true }, 'Its worktree stays, on no branch, with nothing uncommitted.'],
+  [{ folder: 'stays', nothingToLose: true, why: 'running' }, 'Its worktree and branch stay, with nothing uncommitted.'],
+  [{ folder: 'stays', nothingToLose: true, why: 'shared' }, 'Another conversation works in its worktree, so it and its branch stay for now.'],
+  [{ folder: 'stays', branch: null, why: 'shared' }, 'Another conversation works in its worktree, so it stays for now.'],
+  [{ folder: 'stays', uncommitted: true, why: 'shared' }, 'Its worktree and branch stay, with uncommitted work.'],
+  [{ folder: 'stays' }, 'Its worktree and branch stay.'],
+  [{ folder: 'unknown' }, 'Its branch stays. Its worktree goes when Undo ends, unless it has uncommitted work or files that are only there.'],
+  [{ folder: 'goes', nothingToLose: true }, 'Its branch stays. Its worktree has nothing uncommitted, and goes when Undo ends.'],
+  [{ folder: 'goes', nothingToLose: true, reports: ['output/'] }, 'Its branch stays. Its worktree has nothing uncommitted, and goes when Undo ends. Its test report (output/) then goes to the Trash.'],
+])('Remove says of the worktree: %o', async (worktree, said) => {
+  change([row('one')])
+  const desk = removing()
+  await store.removeSession(sessionId('one'), runtime)
+  await desk.look(worktree)
+  const notice = store.getSnapshot().notices.at(-1)!
+  expect(notice.message).toBe(`Removed from HarnessDesk. ${said}`)
+  expect([notice.place?.text, notice.place?.label]).toEqual(worktree.folder === 'goes' ? [undefined, undefined] : ['The worktree is listed in', 'Settings › Workspaces'])
+})
+
+const inWorktree = (id: string, patch: Partial<SessionSummary> = {}) => row(id, { repo: { root: '/repo', worktree: true },
+  worktree: { path: `/trees/${id}`, branch: `harnessdesk/${id}`, state: 'present' }, ...patch })
+const fate = (folder: 'stays' | 'removed', more: object = {}) => ({ folder, branch: 'harnessdesk/x', ...more })
+/** Archives these, each answered with what the host did to its worktree, and returns what was said. */
+const archived = async (answers: readonly (object | null)[], options: { forgetting?: boolean; rows?: SessionSummary[] } = {}) => {
+  const rows = options.rows ?? answers.map((_, at) => inWorktree(`n${at}`))
+  change(rows)
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string }) => method === 'session/archive'
+    ? answers[rows.findIndex(one => one.id === params.sessionId)] && { worktree: answers[rows.findIndex(one => one.id === params.sessionId)] } : null) as never)
+  await store.archiveSessions(rows, undefined, options)
+  return store.getSnapshot().notices.at(-1)!
+}
+
+it.each([
+  [[fate('stays', { uncommitted: true }), fate('stays', { why: 'shared' }), fate('stays')],
+    '3 worktrees stay, with their branches: 1 with uncommitted work, 1 in use, 1 not checked.'],
+  [[fate('stays', { uncommitted: true }), fate('stays', { uncommitted: true })], '2 worktrees stay, with their branches: all with uncommitted work.'],
+  [[fate('stays', { files: true })], '1 worktree stays, with its branch: it has files that are only there.'],
+  [[fate('stays', { branch: null, commits: true })], '1 worktree stays: it has commits on no branch.'],
+  [[fate('stays', { branch: null, nothingToLose: true }), fate('stays', { why: 'running' })], '2 worktrees stay: 1 on no branch, 1 in use.'],
+  [[fate('stays', { why: 'setting' }), fate('stays', { why: 'setting' })], '2 worktrees stay, with their branches, as Settings › Archive says.'],
+  [[fate('removed'), fate('removed')], '2 worktrees were removed; their branches stay.'],
+  [[fate('removed', { branchDeleted: true })], '1 worktree was removed, and its merged branch deleted.'],
+  [[fate('removed', { branchDeleted: true }), fate('removed')], '2 worktrees were removed; 1 merged branch was deleted and the other stays.'],
+  [[fate('removed', { branch: null })], '1 worktree was removed.'],
+])('archiving several says what the host did: %o', async (answers, said) => {
+  expect((await archived(answers)).message).toContain(said)
+  // The host says what it did: the setting is not read to guess it.
+  expect(request.mock.calls.map(([method]: readonly unknown[]) => method)).not.toContain('app/state/get')
+})
+
+it.each([
+  ['one project', {}, [fate('stays', { why: 'setting' })], ['The worktree is listed in', 'Settings › Workspaces']],
+  ['nothing stays', {}, [fate('removed')], ['It is in', 'Settings › Archive']],
+  ['removed, kept by Archive', { forgetting: true }, [fate('stays', { uncommitted: true })], ['It is in', 'Settings › Archive']],
+  ['removed, kept by Settings', { forgetting: true }, [fate('stays', { why: 'setting' })], [undefined, undefined]],
+] as const)('leads only to where the worktrees are listed: %s', async (_name, options, answers, place) => {
+  const said = await archived(answers, options)
+  expect([said.place?.text, said.place?.label]).toEqual(place)
+})
+
+it('counts a worktree that several conversations shared as removed once the last one let it go', async () => {
+  const shared = { path: '/trees/shared', branch: 'harnessdesk/shared', state: 'present' as const }
+  const rows = [inWorktree('one', { worktree: shared }), inWorktree('two', { worktree: shared })]
+  expect((await archived([fate('stays', { why: 'shared' }), fate('removed')], { rows })).message)
+    .toBe('Archived 2 conversations. 1 worktree was removed; its branch stays.')
+})
 
 it('writes session pins to the host and receives phone pins through index changes', async () => {
   change([row('one')])

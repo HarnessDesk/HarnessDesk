@@ -1,12 +1,34 @@
 /* Retain the former rule's control inset without painting an edge. */
-.bar { min-width: 0; padding-bottom: var(--hd-border-width); }
-.row { display: flex; align-self: stretch; align-items: center; gap: var(--hd-bar-gap); width: 100%; min-width: 0; }
+.bar { min-width: 0; padding-bottom: var(--hd-border-width); container: top-bar / inline-size; }
+/* The bar reads along the page under it: `--bar-edge` is how far in that
+   page's words start: the gutter, or in a very wide window the page's own edge.
+   The name starts there and what can be done ends there. */
+.row {
+  --bar-measure: 100%;
+  --bar-edge: max(var(--hd-page-gutter), calc((100% + 2 * var(--hd-bar-pad) - var(--bar-measure)) / 2));
+  --bar-acts-end: clamp(var(--hd-space-0-5), var(--frame-rail, 0px), calc(var(--hd-page-gutter) - var(--hd-bar-gap)));
+  display: flex; align-self: stretch; align-items: center; gap: var(--hd-bar-gap); width: 100%; min-width: 0;
+}
+.row:has([data-bar-name][data-measure='wide']) { --bar-measure: var(--hd-page-wide); }
+/* Once the tools are in More, nothing of the bar stands over the right column. */
+.row[data-fold='1'] { --frame-rail: 0px; }
 .fixed { display: flex; align-items: center; flex: none; gap: var(--hd-bar-gap); }
-.fixed:empty { display: none; }
+.fixed:empty, .name:empty, .views:empty { display: none; }
 .place { display: flex; align-items: center; gap: var(--hd-bar-gap); flex: 0 1 auto; min-width: 0; }
+/* With the sidebar's controls in front, the name follows them; without, it starts over the page's words. */
+.row:not(:has([data-topbar='lead'] > :not([hidden]) button)) > .place { margin-inline-start: calc(var(--bar-edge) - var(--hd-bar-pad)); }
+/* A state stands in the margin before the name, which keeps its place. */
+.row:not(:has([data-topbar='lead'] > :not([hidden]) button)) > .place > [data-topbar='state']:first-child { margin-inline-start: calc(-1 * (var(--hd-space-2) + var(--hd-bar-gap))); }
 .title { display: flex; align-items: center; gap: var(--hd-bar-gap); flex: 0 1 auto; width: max-content; min-width: var(--topbar-title-floor, var(--hd-space-0)); max-width: var(--hd-bar-title-max); }
+.name { display: flex; align-items: center; flex: 0 1 auto; min-width: var(--topbar-title-floor, 0); }
+.name [data-bar-name] { min-width: 0; margin: 0; }
+.name h1 { outline: none; }
+.views { display: flex; align-items: center; flex: none; margin-inline-start: calc(var(--hd-space-5) - var(--hd-bar-gap)); }
+.acts { display: flex; align-items: center; flex: none; gap: var(--hd-space-2); margin-inline-end: var(--bar-acts-end); }
+.acts:empty { margin: 0; }
 .fixed[hidden] { display: none; }
-.lead:has(> [data-topbar-full-lead]:not([hidden]):empty), .lead:has(> [data-topbar-compact-lead]:not([hidden]):empty) { display: none; }
+.lead > [hidden] { display: none; }
+.lead:has(> :not([hidden]):empty) { display: none; }
 .toolDoors { gap: var(--hd-bar-tool-gap); }
 .placeMenu { display: inline-flex; align-items: center; gap: var(--hd-space-1); min-width: 0; }
 .placeMenu > svg { flex: none; color: var(--hd-secondary-foreground); }
@@ -19,7 +41,15 @@
 .place > [data-topbar='state'] [data-slot="dot"] { width: var(--hd-space-2); height: var(--hd-space-2); }
 .spacer { flex: 1 1 0; min-width: 0; }
 
-.row [data-topbar="tools"] { gap: var(--hd-bar-tool-gap); }
+/* The tools stand over the right column, so what a page can do ends over the
+   page's own edge; over a page with no column they take the page's margin. */
+.tools {
+  display: flex; align-items: center; justify-content: flex-end; flex: none; gap: var(--hd-bar-tool-gap);
+  min-inline-size: max(calc(var(--frame-rail, 0px) - var(--hd-bar-pad)), calc(var(--bar-edge) - var(--hd-bar-pad) - var(--hd-bar-gap) - var(--bar-acts-end)));
+}
+/* The window's tools are quieter than the page's: they are there on every page. */
+.tools button:not([aria-pressed='true']) { color: var(--hd-muted-foreground); }
+.tools button:hover:not(:disabled) { color: var(--hd-foreground); }
 .row [data-work-tool][aria-pressed="true"],
 .row [data-work-rail-toggle][aria-pressed="true"] { background: var(--hd-muted); color: var(--hd-foreground); }
 .row [data-work-tools-divider] { width: var(--hd-border-width); height: var(--hd-bar-divider-h); background: var(--hd-border); margin-inline: var(--hd-space-1); }
@@ -29,3 +59,9 @@
 
 .place > button { flex: none; }
 .row :is(button, a, input, select, textarea, [role="tab"], [role="button"]) { -webkit-app-region: no-drag; }
+
+/* A narrow window: the name is a step smaller, so it and the views stay in one row. */
+@container top-bar (max-width: 699px) {
+  .title [data-role='section'], .name [data-role='section'] { font-size: var(--hd-text); line-height: var(--hd-line); }
+  .views { margin-inline-start: var(--hd-space-0-5); }
+}

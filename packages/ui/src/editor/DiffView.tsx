@@ -2,7 +2,7 @@ import type { WalkthroughRange } from '@harnessdesk/protocol'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 
 import { Button, Textarea } from '../design'
-import { asAdditions, asRemovals, drawnWhole, parseDiff, presentDiffLines, splitByFile, type PresentedDiffLine, type WholeFile } from './diff'
+import { COLLAPSE_AFTER, diffLines, diffSign, drawnWhole, moreLines, presentedLines, splitByFile, type PresentedDiffLine, type WholeFile } from './diff'
 import { scriptedScrollBehavior } from '../lib/scripted-scroll'
 import { ChevronIcon, NoteIcon, QuoteIcon } from '../components/Icons'
 import styles from './DiffView.module.css'
@@ -84,8 +84,7 @@ const hangingIndent = (line: PresentedDiffLine): { style?: CSSProperties } => {
   return columns === 0 ? {} : { style: { '--diff-hang': `${columns}ch` } as CSSProperties }
 }
 
-/** Lines shown before "Show all"; the review page folds a whole file by the same count. */
-export const COLLAPSE_AFTER = 400
+export { COLLAPSE_AFTER }
 
 export interface DiffViewProps {
   readonly diff: string
@@ -118,6 +117,12 @@ export interface DiffViewProps {
    * than again as the diff's first row.
    */
   readonly hunkHeader?: boolean
+  /**
+   * For a change a person allows by what is drawn: the reading choice to hide
+   * changes of spaces does not hold here, and a change of spaces, tabs or line
+   * ends is drawn as one.
+   */
+  readonly exact?: boolean
   readonly preferences?: DiffPrefs
   /**
    * The file's own actions (Open, Revise…), set on the diff's one tool strip
@@ -150,28 +155,7 @@ const NOTE_TITLE = 'Pins a note to these lines for the agent'
 const SEND_NOTE_TITLE = 'Sends this note, with any others on this diff, to the agent now'
 const KEEP_NOTE_TITLE = 'Keeps this note with the others until you send them to the agent'
 
-const startsAtFirstNewLine = (text: string): boolean => /^@@+ .*\+1(?:,\d+)? @@+/.test(text)
-
-/** Drop file introductions only for the file section that has content to show instead. */
-const withoutIntroductions = (lines: readonly PresentedDiffLine[]): PresentedDiffLine[] => {
-  const shown: PresentedDiffLine[] = []
-  let section: PresentedDiffLine[] = []
-  const flush = () => {
-    const hasContent = section.some((line) => line.kind !== 'meta')
-    shown.push(...(hasContent
-      ? section.filter((line) => line.kind !== 'meta' || line.text.startsWith('\\'))
-      : section))
-    section = []
-  }
-  for (const line of lines) {
-    if (section.length > 0 && line.kind === 'meta' && line.text.startsWith('diff ')) flush()
-    section.push(line)
-  }
-  flush()
-  return shown
-}
-
-const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, unfolded = false, hunkHeader = true, preferences, actions, quote, highlight, reveal }: DiffViewProps) => {
+const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, unfolded = false, hunkHeader = true, exact = false, preferences, actions, quote, highlight, reveal }: DiffViewProps) => {
   const { prefs: saved, set } = useDiffPreferences()
   const prefs = preferences ?? saved
   const shouldWrap = wrap ?? prefs.wrap
@@ -189,25 +173,11 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
   const rows = useRef<Map<number, HTMLTableRowElement>>(new Map())
   const tip = useLineNoteTip(!inline && Boolean(quote?.addNote))
 
-  const lines = useMemo(
-    () => {
-      const whole: WholeFile = wholeFile === true ? 'added' : wholeFile || false
-      if (!drawnWhole(diff, whole !== false)) return parseDiff(diff)
-      return whole === 'removed' ? asRemovals(diff) : asAdditions(diff)
-    },
-    [diff, wholeFile],
+  const lines = useMemo(() => diffLines(diff, wholeFile, exact), [diff, wholeFile, exact])
+  const displayLines = useMemo(
+    () => presentedLines(lines, { ...prefs, hideWhitespace: prefs.hideWhitespace && !highlight }, { hunkHeader, exact }),
+    [lines, prefs.hideWhitespace, prefs.highlightWords, hunkHeader, exact, Boolean(highlight)],
   )
-  const displayLines = useMemo(() => {
-    // The post-hunk "no newline" marker is a fact about the change, not part
-    // of git's file introduction, so it keeps the quiet metadata treatment.
-    const withoutHeaders = withoutIntroductions(presentDiffLines(lines, prefs.hideWhitespace && !highlight, prefs.highlightWords))
-    const hunks = withoutHeaders.filter((line) => line.kind === 'hunk')
-    if (!hunkHeader) return withoutHeaders.filter((line) => line.kind !== 'hunk')
-    if (hunks.length === 1 && startsAtFirstNewLine(hunks[0]!.text)) {
-      return withoutHeaders.filter((line) => line !== hunks[0])
-    }
-    return withoutHeaders
-  }, [lines, prefs.hideWhitespace, prefs.highlightWords, hunkHeader, Boolean(highlight)])
   const hunkRows = useMemo(
     () => displayLines.flatMap((line, index) => (line.kind === 'hunk' ? [index] : [])),
     [displayLines],
@@ -522,12 +492,11 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                   </td>
                 )}
                 <td className={styles.code} {...(shouldWrap ? hangingIndent(line) : {})}>
-                  <div className={styles.codeLine}>
-                    <span className={styles.marker}>
-                      {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ''}
-                    </span>
+                  {/* However many pieces its marks cut it into, a find reads a line as one text. */}
+                  <div className={styles.codeLine} data-find-text="">
+                    <span className={styles.marker}>{diffSign(line.kind)}</span>
                     {line.kind !== 'add' && line.kind !== 'remove' ? line.text : line.words ? line.words.map((part, index) => part.changed
-                      ? <span key={index} data-changed-word="" className={styles.word}><Marked text={part.text} /></span>
+                      ? <span key={index} data-changed-word="" className={styles.word}>{part.spaces ? <Spaces text={part.text} /> : <Marked text={part.text} />}</span>
                       : <Marked key={index} text={part.text} />) : <Marked text={line.text} />}
                   </div>
                 </td>
@@ -544,8 +513,8 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
       </div>
       {hidden > 0 && (
         <div className={styles.truncated}>
-          {hidden.toLocaleString()} more lines
-          <Button variant="ghost" size="sm" className={styles.expand} onClick={() => setExpanded(true)}>
+          {moreLines(hidden)}
+          <Button variant="ghost" size="sm" className={styles.expand} data-find-skip="" onClick={() => setExpanded(true)}>
             Show all
           </Button>
         </div>
@@ -566,6 +535,17 @@ const Marked = ({ text }: { readonly text: string }) => (
       ? part
       : <span key={index} data-lookalike="" className={styles.lookalike} title={part.name}>{part.char}</span>)}
   </>
+)
+
+const SPACES: Readonly<Record<string, readonly [drawn: string, name: string]>> = {
+  ' ': ['·', 'Space'], '\t': ['→\t', 'Tab'], '\r': ['‹CR›', 'Carriage return, part of a Windows line end'],
+}
+/** A changed run of spaces, each drawn, with what it is on hover. */
+const Spaces = ({ text }: { readonly text: string }) => (
+  <>{[...text].map((char, index) => {
+    const space = SPACES[char]
+    return space ? <span key={index} data-space="" title={space[1]}>{space[0]}</span> : <Marked key={index} text={char} />
+  })}</>
 )
 
 /** Aggregate payloads use the same file controls as the Changes inspector. */

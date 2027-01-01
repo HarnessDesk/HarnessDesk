@@ -2,9 +2,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AgentItem, ToolCallItem, ToolResultContent } from '@harnessdesk/protocol'
+import { sessionKey, type AgentItem, type ToolCallItem, type ToolResultContent } from '@harnessdesk/protocol'
 
-import { StoreProvider } from '../state/context'
+import { PaneProvider, StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { ItemView } from './Items'
 import itemsCss from './Items.module.css?raw'
@@ -822,4 +822,24 @@ it('names a saved screenshot and offers to reveal the host picture', () => {
   expect(container.querySelector('img')).toBeTruthy()
   expect(container.textContent).toContain('menu')
   expect(container.textContent).toContain('Show in Finder')
+})
+
+it('keeps raw question arguments off the transcript while that tool call is asking', () => {
+  const key = sessionKey('agent-a' as never, 'session-1')
+  const item = { ...call({ tool: 'AskUserQuestion', args: { questions: [{ question: 'Format the unit price?' }] } }), status: 'inProgress' as const }
+  const waiting = {
+    ...snapshot,
+    approvals: [{ key, approval: { type: 'userInput', itemId: item.id } }],
+  }
+  const store = { subscribe: () => () => {}, getSnapshot: () => waiting } as unknown as AppStore
+  act(() => root.render(
+    <StoreProvider store={store}>
+      <PaneProvider scope={{ paneId: 'pane-1' as never, view: { kind: 'conversation', session: key }, sessionKey: key }}>
+        <ItemView item={item} />
+      </PaneProvider>
+    </StoreProvider>,
+  ))
+  const row = container.querySelector('button')
+  if (row?.getAttribute('aria-expanded') === 'false') act(() => row.click())
+  expect(container.textContent).not.toContain('Format the unit price?')
 })

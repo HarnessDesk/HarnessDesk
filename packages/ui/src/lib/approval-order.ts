@@ -22,8 +22,16 @@ export const approvalChoiceOrder = (options: readonly ApprovalOption[]): Approva
 /** The digit of the plain no, and of yes this once: the same on every card that asks for one. */
 export const NO_KEY = 1
 export const YES_KEY = 2
+export const DECLINE_REASON_LABEL = 'Decline with a reason…'
 
-type Answer = Pick<ApprovalOption, 'id' | 'once' | 'wantsReason'> & { readonly intent: string; readonly grant?: string | undefined }
+/** Name the plain answers by what they do, including when the card leaves their keys unused. */
+export const approvalAnswerLabel = (label: string, answerNumber: number | undefined): string => {
+  if (answerNumber === NO_KEY && /^(?:no|deny|reject|decline|don['’]t (?:allow|run it))$/i.test(label.trim())) return 'Decline'
+  if (answerNumber === YES_KEY && /^(?:yes|allow|approve|accept)$/i.test(label.trim())) return 'Allow once'
+  return label
+}
+
+type Answer = Pick<ApprovalOption, 'id' | 'once' | 'wantsReason' | 'lasts'> & { readonly intent: string; readonly grant?: string | undefined }
 
 /**
  * The digit each answer of a card has. One digit has one meaning wherever it is
@@ -35,7 +43,7 @@ type Answer = Pick<ApprovalOption, 'id' | 'once' | 'wantsReason'> & { readonly i
  * turn, or changes how the work is done, is not what 1 and 2 mean.
  */
 export const answerKeys = (options: readonly Answer[]): ReadonlyMap<string, number> => {
-  const once = options.filter(option => option.once !== false && option.grant === undefined)
+  const once = options.filter(option => option.once !== false && option.grant === undefined && option.lasts === undefined)
   const no = once.find(option => option.intent === 'deny' && !option.wantsReason) ?? once.find(option => option.intent === 'deny')
   // The last one drawn is the filled button (`approvalChoiceOrder`).
   const yes = once.filter(option => option.intent === 'approve').at(-1)

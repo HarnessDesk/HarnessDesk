@@ -750,7 +750,8 @@ export class AgentDirectory {
         : `The command “${config.command}” was not found on your PATH.`), { wireCode: 'agentCommandMissing' })
     }
     if (this.options.store.has(config.id)) return { existingId: config.id }
-    this.options.store.add(entry)
+    // When it was added tells this agent from one of the same name that was here before (`installs/setup.ts`).
+    this.options.store.add({ ...entry, addedAt: Date.now() })
     return { runtime: this.options.build(config), usage: this.options.usageFor(config) }
   }
 

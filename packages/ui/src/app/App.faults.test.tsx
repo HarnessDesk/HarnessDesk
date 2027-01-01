@@ -249,15 +249,13 @@ it('keeps a request that cannot be drawn in its place, with no way to allow it, 
   type('Half a sentence I')
   await act(async () => store.patch({ approvals: [{ key: KEY, approval: asked }] }))
   await settle()
-  const card = document.querySelector<HTMLElement>('[data-slot="approval-dialog-scope"] [role="dialog"]')!
+  const card = document.querySelector<HTMLElement>('[data-slot="conversation-dock"] [data-slot="approval-card"]')!
   expect(card.textContent).toContain('This request couldn’t be shown.')
   expect([...card.querySelectorAll('button')].map(one => one.textContent)).toEqual(['Try again'])
   // Its keys answer nothing either.
   for (const key of ['1', '2', 'Enter', 'Escape']) act(() => { card.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
   expect(respond).not.toHaveBeenCalled()
   expect(card.isConnected).toBe(true)
-  // It cannot be refused, so nothing of it may lie over the composer's Stop.
-  expect(card.closest('[data-clear-composer]')).not.toBeNull()
   expect(store.getSnapshot().approvals).toHaveLength(1)
   expect(message().value).toBe('Half a sentence I')
   const stop = [...box.querySelectorAll<HTMLButtonElement>('[data-slot="workbench-main"] button')].find(one => /^Stop/.test(one.getAttribute('aria-label') ?? one.textContent ?? ''))!
@@ -267,5 +265,26 @@ it('keeps a request that cannot be drawn in its place, with no way to allow it, 
   // The next request is a new question, and is asked.
   await act(async () => store.patch({ approvals: [{ key: KEY, approval: { ...asked, id: 'ask-2', type: 'command', command: 'make test', cwd: '/work/demo' } as unknown as Approval }] }))
   await settle()
-  expect(document.querySelector('[data-slot="approval-dialog-scope"] [role="dialog"]')?.textContent).toContain('make test')
+  expect(document.querySelector('[data-slot="conversation-dock"] [data-slot="approval-card"]')?.textContent).toContain('make test')
+})
+
+it.each(['loading', 'conversation', 'composer', 'copy', 'missing folder'] as const)('has exactly one answerable dock when the chat is %s', async state => {
+  const { store } = await open()
+  const respond = vi.fn(async () => ({ ok: true }))
+  store.respondToApproval = respond as unknown as typeof store.respondToApproval
+  const snapshot = store.getSnapshot()
+  const sessions = new Map(snapshot.sessions)
+  if (state === 'loading') sessions.delete(KEY)
+  else if (state === 'copy') sessions.set(KEY, { ...sessions.get(KEY)!, continueFromCopy: true })
+  else if (state !== 'missing folder') broken.parts.add(state)
+  const foldersGone = state === 'missing folder' ? new Map([[sessions.get(KEY)!.cwd, 'This folder is gone.']]) : snapshot.foldersGone
+  const approval = { ...asked0, id: 'still-asking', type: 'command', command: 'make test', cwd: '/work/demo' } as unknown as Approval
+  await act(async () => store.patch({ sessions, foldersGone, approvals: [{ key: KEY, approval }] }))
+  await settle()
+  const cards = box.querySelectorAll<HTMLElement>('[data-slot="conversation-dock"] [data-slot="approval-card"]')
+  expect(cards).toHaveLength(1)
+  expect(box.querySelectorAll('[data-slot="approval-card"]')).toHaveLength(1)
+  expect(message()).toBeNull()
+  act(() => button('Allow once', cards[0])!.click())
+  expect(respond).toHaveBeenCalledExactlyOnceWith(KEY, 'still-asking', { type: 'option', optionId: 'yes' })
 })

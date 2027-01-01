@@ -55,8 +55,8 @@ it('explains that the wrap notification switch also controls Team completion ale
 
 it('names runtimes for conversation events that do not require a saved Agent role', () => {
   expect(SYSTEM_NOTIFICATION_KINDS.filter(one => ['turns', 'approvals', 'needsYou'].includes(one.kind)).map(one => one.detail)).toEqual([
-    'A runtime finished while you were elsewhere.',
+    'A runtime finished, or a merge you asked for was made, while you were elsewhere.',
     'A runtime wants to run a command, edit files, or widen its sandbox.',
-    'A runtime asked you a question.',
+    'A runtime asked you a question, or a merge you asked for stopped.',
   ])
 })

@@ -275,8 +275,8 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     readThread,
     async readSettings() { check(); const before = state; const result = await transport.request('lead/settings/read', {}).catch(refusedRead); apply(result, before); return result.settings },
     async send(text: string, idempotencyKey: string, ask?: string) {
-      // A tapped option answers what was just asked, so it never waits; typed words do while the Lead is at work.
-      check(); const receipt = await transport.request('lead/thread/send', { text, idempotencyKey, device: device(), ...(ask ? { ask } : { queue: true as const }) })
+      // An answer that names its question never waits. Ordinary messages may queue while the Lead is at work.
+      check(); const receipt = await transport.request('lead/thread/send', { text, idempotencyKey, device: device(), ask: ask ?? null, ...(ask === undefined ? { queue: true as const } : {}) })
       check()
       const before = state, result = await transport.request('lead/thread/read', {}); apply(result, before); return receipt
     },

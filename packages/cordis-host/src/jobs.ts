@@ -26,12 +26,12 @@ import {
 } from '@harnessdesk/protocol'
 
 import type { ArtifactStore } from './artifact-store.js'
-import { invocationScope, liveCommandFolder, liveInvocationScope } from './forge-invocation.js'
+import { begunBy, invocationScope, liveInvocationScope } from './forge-invocation.js'
 import type { JobBoard } from './job-board.js'
 import { PermissionDenied, pathWithin } from './permissions.js'
 import { defineProposal } from './proposals.js'
 import { currentActor } from './provenance.js'
-import type { HostRuntime, RegisteredPlugin } from './runtime.js'
+import { NoPlace, type HostRuntime, type RegisteredPlugin } from './runtime.js'
 import { inJobFolder, inJobSignal } from './shell-workspace.js'
 
 /**
@@ -161,7 +161,7 @@ export interface PluginWork {
    * subfolder opened in a larger checkout keeps narrower than the checkout.
    * Without one, a file is put only from the job's own folder.
    */
-  putArtifact(plugin: PluginRef, request: ArtifactPut, root?: string, reads?: string): Promise<ArtifactFacts>
+  putArtifact(plugin: PluginRef, request: ArtifactPut, root?: string, reads?: string, noPlace?: string): Promise<ArtifactFacts>
   listArtifacts(plugin: PluginRef, filter?: { readonly kind?: ArtifactKind; readonly job?: string }): Promise<readonly ArtifactFacts[]>
   openArtifact(plugin: PluginRef, reference: string, range?: ArtifactRange): Promise<Uint8Array>
 }
@@ -323,7 +323,7 @@ export class PluginWorkHost implements PluginWork {
     this.options.board.log(job.id, typeof line === 'string' ? line : String(line))
   }
 
-  async putArtifact(plugin: PluginRef, request: ArtifactPut, root?: string, reads?: string): Promise<ArtifactFacts> {
+  async putArtifact(plugin: PluginRef, request: ArtifactPut, root?: string, reads?: string, noPlace?: string): Promise<ArtifactFacts> {
     const job = request.job === undefined ? undefined : this.#ownJob(plugin, request.job)
     if (job && isFinishedJobState(job.state)) throw new Error('That job has ended; an artifact is put while its job runs.')
     const project = job ? job.project : root
@@ -332,7 +332,7 @@ export class PluginWorkHost implements PluginWork {
     if (hasPath === hasBytes) throw new Error('Put an artifact from a `path` or from `bytes`, one of the two.')
     if (hasBytes && request.bytes!.byteLength > ARTIFACT_BYTES_LIMIT) throw new Error('Bytes are put up to 64 MB; write a larger file and put its path.')
     // A file is opened once, here, and copied from that handle: what is read is what was checked.
-    const handle = hasBytes ? undefined : await this.#openReadable(plugin, request.path!, job, project, reads)
+    const handle = hasBytes ? undefined : await this.#openReadable(plugin, request.path!, job, project, reads, noPlace)
     try {
       const commit = project ? await this.options.commitOf?.(project).catch(() => undefined) : undefined
       const facts = await this.options.store.put({
@@ -367,12 +367,14 @@ export class PluginWorkHost implements PluginWork {
    * same folder: a file swapped for a link between the check and the read is
    * refused, and one swapped after the open is not what gets read.
    */
-  async #openReadable(plugin: PluginRef, path: string, job: PluginJob | undefined, project: string | undefined, reads: string | undefined): Promise<FileHandle> {
+  async #openReadable(plugin: PluginRef, path: string, job: PluginJob | undefined, project: string | undefined, reads: string | undefined, noPlace: string | undefined): Promise<FileHandle> {
     const workDir = job ? this.options.board.workDir(job.id) : undefined
     const base = workDir ?? reads
     const target = isAbsolute(path) ? path : base ? resolve(base, path) : null
-    if (!target) throw new PermissionDenied('workspace', 'a relative path needs a job or an open project')
-    const inWorkDir = workDir !== undefined && pathWithin(workDir, target)
+    if (!target && noPlace === undefined) throw new PermissionDenied('workspace', 'a relative path needs a job or an open project')
+    const inWorkDir = workDir !== undefined && target !== null && pathWithin(workDir, target)
+    // Only the job's own folder is there to take a file from.
+    if (!target || !inWorkDir && noPlace !== undefined) throw new NoPlace(noPlace!)
     if (!inWorkDir) {
       if (!plugin.permissions.workspace.read) {
         throw new PermissionDenied('workspace.read', 'this plugin cannot read the workspace; put the file in the job’s own folder, or put bytes')
@@ -545,7 +547,7 @@ export class JobWiring {
       },
       log: (line: string) => { quiet(work.jobLog(ref, request.jobId, String(line))) },
       artifacts: Object.freeze({
-        put: (spec: ArtifactPutSpec) => work.putArtifact(ref, { ...readPutSpec(spec), job: request.jobId }, project ?? undefined, reads),
+        put: (spec: ArtifactPutSpec) => work.putArtifact(ref, { ...readPutSpec(spec), job: request.jobId }, project ?? undefined, reads, request.scope.noPlace),
       }),
     })
     const input = (typeof request.input === 'object' && request.input !== null ? request.input : {}) as Record<string, unknown>
@@ -853,13 +855,14 @@ export class JobsService implements JobsApi {
     const startedBy = starterNow()
     const started = (scope: ScopeQuery | undefined): Promise<PluginJob> =>
       host.startJob(ref, { kind, input, ...(scope ? { scope } : {}), startedBy })
-    // A call's own scope first; inside this plugin's running job, whose call has ended, the job's;
-    // outside both (its page's call, its own background work), the open project and no conversation.
+    // A call's own scope first; inside this plugin's running job, whose call has ended, the job's; for a hook, and for what
+    // a call left running, the conversation and the project of that call; outside all of them (its page's call, its own
+    // background work), the open project and no conversation.
     const owner = String(this.owner.instanceId)
-    const own = liveInvocationScope(owner), folder = liveCommandFolder(owner)
-    let scope = own ?? (running?.plugin === ref.id ? running.scope : undefined)
-    if (own && folder !== undefined) {
-      try { scope = commandJobScope(own, folder, this.runtime.openFolder) } catch (error) { return Promise.reject(error) }
+    const inJob = running?.plugin === ref.id && !liveInvocationScope(owner), begun = inJob ? undefined : begunBy(owner)
+    let scope = inJob ? running.scope : begun?.scope ?? this.runtime.calledIn
+    if (begun?.folder !== undefined) {
+      try { scope = commandJobScope(begun.scope, begun.folder, this.runtime.openFolder) } catch (error) { return Promise.reject(error) }
     }
     return scope ? started(scope) : this.wiring.openProject().then(started)
   }
@@ -888,8 +891,8 @@ export class ArtifactsService implements ArtifactsApi {
   put(spec: ArtifactPutSpec): Promise<ArtifactFacts> {
     const job = currentJob.getStore()?.id
     // The call's own workspace: where it runs, and the folder its reads are held to.
-    const root = this.runtime.workspace.root ?? undefined
-    return this.wiring.host().putArtifact(refOf(this.owner), { ...readPutSpec(spec), ...(job ? { job } : {}) }, root, root)
+    const { noPlace } = this.runtime, root = noPlace === undefined ? this.runtime.workspace.root ?? undefined : undefined
+    return this.wiring.host().putArtifact(refOf(this.owner), { ...readPutSpec(spec), ...(job ? { job } : {}) }, root, root, noPlace)
   }
 
   list(filter: { readonly kind?: ArtifactKind; readonly job?: string } = {}): Promise<readonly ArtifactFacts[]> {

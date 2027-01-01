@@ -41,3 +41,18 @@ it('reads the cost beside the time in its head, and tokens or the missing figure
   expect(unpriced.querySelector('[aria-label="Trajectory"]')?.textContent).not.toContain('$')
   expect(unpriced.querySelector('[title*="42.3K tokens · cost not reported"]')).not.toBeNull()
 })
+
+it('draws its steps only while it is open, and keeps the filter for the next time', async () => {
+  const card = await render({ turns: [{ id: turnId('steps'), status: 'completed', items: [{ id: itemId('response'), type: 'assistantMessage', text: 'Recorded result' }] }] })
+  const body = () => card.querySelector('[data-slot="tool-section-body"]')!
+  const fold = () => act(() => card.querySelector<HTMLButtonElement>('[data-slot="tool-section-fold"]')!.click())
+  expect(body().childElementCount).toBe(0)
+  fold()
+  expect(body().textContent).toContain('Recorded result')
+  const timed = () => [...card.querySelectorAll<HTMLElement>('[role="tab"]')].find(tab => tab.textContent === 'Timed')!
+  act(() => timed().click())
+  fold()
+  expect(body().childElementCount).toBe(0)
+  fold()
+  expect(timed().getAttribute('aria-selected')).toBe('true')
+})

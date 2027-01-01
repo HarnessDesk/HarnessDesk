@@ -11,14 +11,14 @@ import { installTopBarTestLayout } from '../test/top-bar-layout'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 installTopBarTestLayout()
 
-test('five Dashboard views start the body; the permanent bar holds only its title', async () => {
+test('the bar holds the Dashboard, its five views, what narrows it and its act, and the page holds none of them', async () => {
   const node = document.createElement('div'); document.body.append(node)
   const root = createRoot(node), changeView = vi.fn(), refresh = vi.fn()
   try {
     await act(async () => root.render(<StoreProvider store={previewStore()}><TopBarProvider>
       <DestinationPageScope owner="destination:dashboard" active>
         <DashboardBar view="overview" attention={2} changeView={changeView} />
-        <PageOptions choices={[{ id: 'scope', label: 'Scope the dashboard to one runtime', value: '', mode: 'menu',
+        <PageOptions title="Dashboard" choices={[{ id: 'scope', label: 'Scope the dashboard to one runtime', value: '', mode: 'menu',
           items: [{ value: '', label: 'All runtimes' }], change: () => {} }]}
           read="Read just now" action={{ label: 'Refresh', run: refresh }} />
       </DestinationPageScope>
@@ -27,11 +27,12 @@ test('five Dashboard views start the body; the permanent bar holds only its titl
     expect(node.querySelectorAll('[role="tab"]')).toHaveLength(5)
     const spend = [...node.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent === 'Spend')!
     act(() => spend.click()); expect(changeView).toHaveBeenCalledWith('spend')
-    const refreshButton = [...node.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button')].find(button => button.textContent === 'Refresh')!
+    const refreshButton = [...node.querySelectorAll<HTMLButtonElement>('[data-slot="top-bar"] [data-topbar="acts"] button')].find(button => button.textContent === 'Refresh')!
     act(() => refreshButton.click()); expect(refresh).toHaveBeenCalledOnce()
-    expect(node.querySelector('[data-slot="page-options"]')?.textContent).toContain('All runtimes')
-    expect(node.querySelector('[data-slot="top-bar"]')?.textContent).not.toContain('Refresh')
-    expect(node.querySelector('[data-slot="top-bar"] [role="tab"]')).toBeNull()
+    expect(refreshButton.title).toBe('Read just now')
+    expect(node.querySelector('[data-topbar="acts"]')?.textContent).toContain('All runtimes')
+    expect(node.querySelectorAll('[data-slot="top-bar"] [role="tab"]')).toHaveLength(5)
+    expect(node.querySelector('[data-slot="page-options"]')).toBeNull()
     expect(node.querySelector('[role="tablist"]')?.getAttribute('aria-label')).toBe('Dashboard views')
     expect(node.querySelector('[data-topbar="view"] button')).toBeNull()
   } finally { await act(async () => root.unmount()); node.remove() }

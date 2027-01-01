@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 
-import { shellCommandOf, unwrapGitCommand, type FileChange, type Turn } from '@harnessdesk/protocol'
+import { shellCommandOf, shellWrittenPaths, unwrapGitCommand, type FileChange, type Turn } from '@harnessdesk/protocol'
 import { FolderAbsentError, folderAbsence } from './folder-absence.js'
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { readGit } from './git-read.js'
@@ -615,62 +615,210 @@ export interface TurnCommits {
   readonly sha: string
   /** The commits that are the turn's, oldest first. Empty when only a merge proves it: the rest of a merge is other work. */
   readonly commits: readonly string[]
-  /** Edited files the turn left uncommitted, or partly: from the repository's top, or as reported outside it. */
+  /** Files the turn changed and left uncommitted, or partly, from the repository's top. */
   readonly uncommitted: readonly string[]
+  /** Committed files that already held changes when the turn began. Absent when none, or nothing was recorded. */
+  readonly before?: readonly string[]
+  /** Git could not give one of the two lists above, which is then empty: the commit is proven all the same. */
+  readonly unread?: true
+}
+
+/** How a commit is searched for, when the whole history since the turn began is more than is needed. */
+export interface TurnSearch {
+  /** A commit already looked at and behind HEAD: only what came after it can hold the edits for the first time. */
+  readonly from?: string
+  /** Asked before each commit is tried, so that a desk that is closing does not wait out a long search. */
+  readonly stopped?: () => boolean
+}
+
+/** What the desk knows about a turn beyond the turn itself. Without it, nothing is said of whose a change is. */
+export interface TurnEvidence extends Pick<TurnSearch, 'stopped'> {
+  /** Files that held changes when the turn began and were not this conversation's own, from the repository's top. */
+  readonly before?: readonly string[]
+  /** The commit HEAD was on as the turn began, to tell what was committed since. */
+  readonly base?: string | null
+  /** When the turn ended, by this computer's clock. What was written after it is not the turn's; without it, all counts. */
+  readonly until?: number
+}
+
+/** Whether Git gave no answer at all, as against answering no: it was stopped for taking too long, or never ran. */
+const noAnswer = (error: unknown): boolean => {
+  const { killed, signal, code } = error as { killed?: boolean; signal?: string | null; code?: unknown }
+  return killed === true || !!signal || typeof code === 'string'
+}
+
+/**
+ * The commit HEAD is on, or null outside a repository and in one without a
+ * commit, which Git answers by refusing. No answer at all is thrown.
+ */
+export const headOf = (root: string): Promise<string | null> =>
+  git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).then((out) => out.trim() || null, (error: unknown) => {
+    if (noAnswer(error)) throw error
+    return null
+  })
+
+/** Whether `commit` is in the history of `head`. A commit Git no longer has is not; any other failure is thrown. */
+export const holds = (root: string, head: string, commit: string): Promise<boolean> =>
+  git(root, ['merge-base', '--is-ancestor', commit, head]).then(() => true, (error: { code?: unknown }) => {
+    if (error.code === 1 || error.code === 128) return false
+    throw error
+  })
+
+/** Past this many changed files a checkout's state at a turn's start is not recorded, and nothing is said of it. */
+const MOST_BEFORE = 500
+
+/** Every file that differs from HEAD, untracked ones each on their own. */
+const everyChanged = async (top: string): Promise<string[]> =>
+  (await git(top, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']))
+    .split('\0').filter(Boolean).map((line) => line.slice(3))
+
+/**
+ * The files that already held changes when a turn began, each with when it was
+ * last written, read as the turn begins.
+ *
+ * The agent may be writing by the time Git answers, so a file counts only when
+ * it was last written before the turn: that one the turn cannot have changed. A
+ * deletion has no time of its own and is left out. Nothing is said rather than
+ * guessed.
+ */
+export const changedBefore = async (root: string, startedAt: number): Promise<{ path: string; written: number }[]> => {
+  const top = await topLevel(root)
+  if (!top) return []
+  const paths = await everyChanged(top)
+  if (paths.length > MOST_BEFORE) return []
+  return (await Promise.all(paths.map((path) => lstat(join(top, path)).then(
+    (file) => file.mtimeMs < startedAt ? [{ path, written: Math.floor(file.mtimeMs) }] : [], () => [],
+  )))).flat()
 }
 
 export const turnCommit = async (root: string, turn: Turn): Promise<string | null> =>
   (await turnCommits(root, turn))?.sha ?? null
 
+/** A Git older than 2.37 does not know `--since-as-filter`: it can prove nothing here, and never could. */
+const tooOld = (error: unknown): boolean => /unrecognized argument: --since-as-filter/.test(String((error as { stderr?: unknown }).stderr))
+
 /**
  * The commits that are a turn's, or null when none of its edits is in one.
+ * Null is an answer: a Git that failed, or did not answer in time, is thrown,
+ * so that nobody takes it for "not committed".
  *
  * `exactCommit` finds the recorded edits by their text. A formatter between
  * the edit and the commit leaves that text in no commit, so one that a step of
  * the turn proves it made counts too. Either can miss a commit; neither may
  * claim somebody else's, so when a commit was made is never proof by itself.
  */
-export const turnCommits = async (root: string, turn: Turn): Promise<TurnCommits | null> => {
+export const turnProof = async (root: string, turn: Turn, search: TurnSearch = {}): Promise<{ top: string; sha: string; commits: string[] } | null> => {
   if (turn.status === 'inProgress') return null
   const edits = turn.items.flatMap((item, index) => item.type === 'fileChange' ? item.changes.map((change) => ({ change, index })) : [])
   if (edits.length === 0) return null
-  const top = await topLevel(root)
-  if (!top) return null
+  // Not `topLevel`, which takes a Git that did not answer for a folder outside any repository.
+  const top = await repositoryPath(root, '--show-toplevel')
+  // Before its first commit a repository has none to prove anything with.
+  if (!top || await headOf(top) === null) return null
   const located = await Promise.all(edits.map(async ({ change, index }) => ({
     change, index, path: await locate(root, top, change.path).then((at) => at.inRepo, () => null),
   })))
   const inside = located.flatMap((entry) => entry.path === null ? [] : [{ ...entry, path: entry.path }])
-  const exact = inside.length === located.length ? await exactCommit(top, turn, inside) : null
   try {
+    const exact = inside.length === located.length ? await exactCommit(top, turn, inside, search) : null
     const { log, made } = await stepCommits(top, turn)
     const commits = log.filter((entry) => made.has(entry.sha) || entry.sha === exact).map((entry) => entry.sha).reverse()
-    if (exact) return { sha: exact, commits, uncommitted: [] }
-    let sha: string | null = null
-    // Files whose last edit came before a commit that touches them.
-    const held = new Set<string>()
-    const last = new Map(inside.map(({ path, index }) => [path, index]))
-    for (const commit of commits) {
-      const touched = (await git(top, ['diff-tree', '-r', '--root', '--no-commit-id', '--no-renames', '--name-only', '-z', commit])).split('\0')
-      if (inside.some(({ path, index }) => index < made.get(commit)! && touched.includes(path))) sha = commit
-      for (const [path, index] of last) if (index < made.get(commit)! && touched.includes(path)) held.add(path)
+    let sha = exact
+    if (!sha) {
+      for (const commit of commits) {
+        const touched = await filesOf(top, commit)
+        if (inside.some(({ path, index }) => index < made.get(commit)! && touched.includes(path))) sha = commit
+      }
     }
-    if (!sha) return null
-    const outside = located.flatMap((entry) => entry.path === null ? [entry.change.path] : [])
-    const changed = await Promise.all((await changedPaths(top, [...last.keys()])).map(async (path) => {
-      // Edited again after it was staged, or by whoever came later: the turn's own only if nobody wrote the file since.
-      const own = !held.has(path) || (turn.completedAt != null && await lstat(join(top, path)).then((file) => file.mtimeMs <= turn.completedAt!, () => false))
-      return own ? [path] : []
-    }))
-    return { sha, commits, uncommitted: [...changed.flat(), ...new Set(outside)] }
-  } catch { return exact ? { sha: exact, commits: [], uncommitted: [] } : null }
+    return sha ? { top, sha, commits } : null
+  } catch (error) {
+    if (tooOld(error)) return null
+    throw error
+  }
 }
 
-/** Which of these paths differ from HEAD on disk or in the index, ignored files among them. */
-const changedPaths = async (top: string, paths: readonly string[]): Promise<string[]> => {
-  if (paths.length === 0) return []
-  const said = (await git(top, ['status', '--porcelain=v1', '-z', '--no-renames', '--ignored', '--untracked-files=all', '--', ...paths.map((path) => `:(literal)${path}`)]))
-    .split('\0').filter(Boolean).map((line) => line.slice(3))
-  return paths.filter((path) => said.some((entry) => entry === path || (entry.endsWith('/') && path.startsWith(entry))))
+/**
+ * A turn's proven commits and what else is said of them. Each of those is read
+ * by itself, and is empty and marked `unread` when Git cannot give it: the
+ * proof is what Undo goes by, and it is not lost with them.
+ */
+export const turnCommits = async (root: string, turn: Turn, evidence: TurnEvidence = {}): Promise<TurnCommits | null> => {
+  const proof = await turnProof(root, turn, { ...(evidence.stopped ? { stopped: evidence.stopped } : {}) })
+  if (!proof) return null
+  const { top, sha, commits } = proof
+  let unread = false
+  const lost = (): string[] => { unread = true; return [] }
+  const before = await committedOverEarlier(top, commits, evidence.before ?? [], evidence.base ?? null).catch(lost)
+  const uncommitted = await leftOut(root, top, turn, evidence.until).catch(lost)
+  return { sha, commits, uncommitted, ...(before.length ? { before } : {}), ...(unread ? { unread: true as const } : {}) }
+}
+
+const filesOf = async (top: string, commit: string): Promise<string[]> =>
+  (await git(top, ['diff-tree', '-r', '--root', '--no-commit-id', '--no-renames', '--name-only', '-z', commit])).split('\0').filter(Boolean)
+
+/** Of the files that held changes before the turn, those its commits took in. */
+const committedOverEarlier = async (top: string, commits: readonly string[], earlier: readonly string[], base: string | null): Promise<string[]> => {
+  if (earlier.length === 0) return []
+  const committed = new Set((await Promise.all(commits.map((commit) => filesOf(top, commit)))).flat())
+  // By where HEAD was, not by the clock: a commit of the same second as the turn's start came before it.
+  const since = base ? `${base}..HEAD` : 'HEAD'
+  const found: string[] = []
+  for (const path of earlier.filter((path) => committed.has(path))) {
+    // Committed by somebody else first, those earlier changes are not in the turn's commit.
+    const first = (await git(top, ['log', '--reverse', '--format=%H', since, '--', `:(literal)${path}`])).split('\n')[0]!
+    if (commits.includes(first)) found.push(path)
+  }
+  return found.sort()
+}
+
+/**
+ * The files the turn changed that differ from HEAD: those its edit tool wrote,
+ * and those a command of it names as written. Git's own list of what differs
+ * leaves out what could never be committed, ignored files and files outside the
+ * repository.
+ *
+ * With `until`, a file counts only when it was last written before the turn
+ * ended, or before the turn's own last report of writing it, which background
+ * work makes later. A deleted file has only its folder's time to go by. A
+ * script that writes files without naming them leaves nothing to tell them by.
+ */
+const leftOut = async (root: string, top: string, turn: Turn, until: number | undefined): Promise<string[]> => {
+  const differs = (await everyChanged(top)).sort()
+  if (differs.length === 0) return []
+  // Each file the edit tool wrote, with when it last said so.
+  const edited = new Map<string, number>()
+  for (const item of turn.items) {
+    if (item.type !== 'fileChange' || item.status === 'failed' || item.status === 'declined') continue
+    for (const change of item.changes) {
+      for (const path of [change.path, ...(change.kind.type === 'update' && change.kind.movePath ? [change.kind.movePath] : [])]) {
+        const inRepo = await locate(root, top, path).then((found) => found.inRepo, () => null)
+        if (inRepo !== null) edited.set(inRepo, Math.max(edited.get(inRepo) ?? 0, item.completedAt ?? 0))
+      }
+    }
+  }
+  // A command's folder may be spelled through a link; Git names the repository by where it is.
+  const items = await Promise.all(turn.items.map(async (item) => item.type === 'command'
+    ? { ...item, cwd: await canonicalTarget(item.cwd).catch(() => item.cwd) }
+    : item))
+  const named = new Set(shellWrittenPaths({ ...turn, items }, differs, top))
+  return (await Promise.all(differs.filter((path) => edited.has(path) || named.has(path)).map(async (path) => {
+    if (until === undefined) return [path]
+    const last = Math.max(until, edited.get(path) ?? 0)
+    const written = await lstat(join(top, path)).then((file) => Math.floor(file.mtimeMs), () => null)
+    if (written === null) return await removedBy(top, path, last) ? [path] : []
+    // A command can name a file it did not write; only one written since the turn began is its own.
+    const stale = !edited.has(path) && turn.startedAt != null && written < turn.startedAt - 1000
+    return written <= last && !stale ? [path] : []
+  }))).flat().sort()
+}
+
+/** Whether a file that is gone was gone by `time`: the nearest folder of it still there has not changed since. */
+const removedBy = async (top: string, path: string, time: number): Promise<boolean> => {
+  for (let folder = dirname(path); ; folder = dirname(folder)) {
+    const at = await lstat(join(top, folder)).then((found) => Math.floor(found.mtimeMs), () => null)
+    if (at !== null) return at <= time
+    if (folder === '.') return false
+  }
 }
 
 /** What Git prints when it makes a commit: `[main 5616410] Subject`, `[main (root-commit) 5616410] …`. */
@@ -754,6 +902,7 @@ const exactCommit = async (
   top: string,
   turn: Turn,
   located: readonly { readonly change: FileChange; readonly path: string }[],
+  { from, stopped }: TurnSearch,
 ): Promise<string | null> => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-turn-commit-'))
   const env = { ...process.env, GIT_INDEX_FILE: join(dir, 'index') }
@@ -785,9 +934,12 @@ const exactCommit = async (
       await writeFile(file, patch.endsWith('\n') ? patch : `${patch}\n`)
       return file
     }))
-    const history = (await read(['log', '--first-parent', ...since, '--format=%H', 'HEAD', '--', ...new Set(located.map(({ path }) => path))])).trim().split('\n').filter(Boolean)
+    const history = (await read(['log', '--first-parent', ...since, '--format=%H', from ? `${from}..HEAD` : 'HEAD', '--', ...new Set(located.map(({ path }) => path))])).trim().split('\n').filter(Boolean)
     let found: string | null = null
     for (const sha of history) {
+      if (stopped?.()) throw new Error('The search was stopped.')
+      // Git has every commit its own log named: a failure here says nothing about the edits.
+      await read(['read-tree', sha])
       try {
         // Reversing a deletion can create a path that was never tracked.
         // Every deletion needs history, whatever contents the agent recorded.
@@ -795,22 +947,24 @@ const exactCommit = async (
           const deletion = await read(['log', '--first-parent', ...since, '-1', '--diff-filter=D', '--format=%H', sha, '--', path])
           if (!deletion.trim()) throw new Error('The deletion is not committed.')
         }
-        await read(['read-tree', sha])
         for (const patch of patchFiles) await read(['apply', '--cached', '-R', '--whitespace=nowarn', patch])
         for (const { path, change } of emptyFiles) {
           if (change.kind.type === 'add') {
             if (await read(['show', `:${path}`]) !== '') throw new Error('The added file is not empty.')
           } else {
-            const present = await read(['ls-files', '--error-unmatch', '--', path]).then(() => true, () => false)
+            const present = await read(['ls-files', '--error-unmatch', '--', path]).then(() => true, (error: unknown) => {
+              if (noAnswer(error)) throw error
+              return false
+            })
             if (present) throw new Error('The deletion is not committed.')
           }
         }
         found = sha
-      } catch {
+      } catch (error) {
+        if (noAnswer(error)) throw error
         if (found || turn.startedAt == null) return found
       }
     }
     return found
-  } catch { return null }
-  finally { await rm(dir, { recursive: true, force: true }) }
+  } finally { await rm(dir, { recursive: true, force: true }) }
 }

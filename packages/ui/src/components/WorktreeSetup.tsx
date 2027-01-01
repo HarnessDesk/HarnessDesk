@@ -30,7 +30,7 @@ export const WorktreeSetup = ({ root, cwd, starting = false }: {
     if (!command) return
     setBusy(true)
     try {
-      if (cwd) await store.openTerminal({ cwd, command })
+      if (cwd) await store.runSetupIn(cwd, command)
       else await store.runWorktreeSetup(command)
     } finally { setBusy(false) }
   }

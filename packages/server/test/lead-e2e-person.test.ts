@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { canBeginLeadGoal } from '@harnessdesk/lead'
 import test, { type TestContext } from 'node:test'
-import { readFile } from 'node:fs/promises'
+import { appendFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import { startPhoneLink } from '../src/phone-link.js'
 import { createLeadRig, observedResult, resultAtPersonGates } from './fixtures/lead-rig.js'
+import { LEFT } from './fixtures/playwright-report.js'
+import { put } from './fixtures/tidy-desk.js'
 
 const personSurface = async (rig: Awaited<ReturnType<typeof createLeadRig>>, surface: string, t: TestContext) => {
   if (surface === 'window') return (params: any) => rig.host.call('lead/action/perform', params)
@@ -295,7 +297,18 @@ test('the phone names each Lead Team by its step, refuses a wrap before acceptan
   await rig.assertNoForbiddenEffects()
   const branches = () => execFileSync('git', ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'], { cwd: rig.project.path, encoding: 'utf8' })
   const kept = branches()
+  // The phone is answered `{}`, so a test report left in a checkout is not put in the Trash from there: it stays, and the receipt says so.
+  const lanes = (await rig.host.call('lane/list', {})).filter(lane => teams.includes(lane.goal))
+  await appendFile(join(rig.project.path, '.git/info/exclude'), 'output/\n')
+  for (const { cwd } of lanes) await put(cwd, LEFT)
   for (const team of teams) assert.deepEqual(await rig.host.call('workspace/team/wrap', { team }), {})
+  await rig.assertNoForbiddenEffects()
+  for (const { cwd, goal } of lanes) {
+    assert.deepEqual(await Promise.all(Object.keys(LEFT).map(file => readFile(join(cwd, file), 'utf8'))), Object.values(LEFT))
+    const receipt = await rig.host.call('goal/receipt', { goal })
+    assert.equal(receipt?.conversations?.reports, undefined)
+    assert.equal(receipt?.kept?.find(one => one.what === 'worktree' && one.names.includes(cwd))?.why, 'files that are nowhere else')
+  }
   for (const team of teams) assert.equal((await rig.host.call('goal/read', { goal: team })).goal.state, 'wrapped')
   assert.deepEqual((await teamItems()).filter(item => item.team?.canWrap), [])
   await assert.rejects(rig.host.call('workspace/team/wrap', { team: teams[0]! }), /not ready to wrap/)

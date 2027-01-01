@@ -85,7 +85,8 @@ test('a site is asked about once, on the approval path; the turn ending takes a 
   assert.equal(ask.type === 'permission' && ask.browser?.kind === 'site' ? ask.browser.site : null, 'example.com')
   assert.ok(ask.type === 'permission')
   assert.match(ask.summary, /^Allow .+ to use example\.com\?$/)
-  assert.deepEqual(ask.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', 'Always allow example.com', "Don't allow"])
+  assert.deepEqual(ask.options.map((option) => option.label), ['Allow for this turn', 'Allow in this conversation', 'Always allow example.com', "Don't allow"])
+  assert.deepEqual(ask.options.map((option) => option.lasts), ['turn', undefined, undefined, undefined], 'later calls of the turn go through on it')
   // The card names the page the call acts on, not only its host (S22).
   assert.deepEqual(ask.facts, [{ label: 'Address', value: 'https://example.com/login' }])
   await harness.host.call('approval/respond', { ...params, approvalId: ask.id, decision: { type: 'option', optionId: BROWSER_ALLOW_TURN } })
@@ -96,7 +97,7 @@ test('a site is asked about once, on the approval path; the turn ending takes a 
   await access.admit({ kind: 'site', url: 'https://example.com/account' }, identity)
   assert.equal(pending(harness, params).length, 0)
 
-  // The turn ends, and "Allow once" with it.
+  // The turn ends, and "Allow for this turn" with it.
   harness.runtime.sessions.get(String(params.sessionId))!.finish()
   await harness.host.call('turn/send', { ...params, input: [{ type: 'text', text: 'Again.' }] })
   const again = access.admit({ kind: 'site', url: 'https://example.com/' }, identity).then(() => 'allowed', (error: Error) => error.message)
@@ -166,7 +167,7 @@ test('a Stop the agent does not honour keeps what the turn was allowed', async (
   const live = harness.runtime.sessions.get(String(params.sessionId))!
   live.interrupt = async () => { throw new Error('The agent did not stop.') }
   await assert.rejects(harness.host.call('turn/interrupt', params), /did not stop/)
-  // The turn is still running, so its "Allow once" still holds, unasked.
+  // The turn is still running, so its "Allow for this turn" still holds, unasked.
   let timer: ReturnType<typeof setTimeout> | undefined
   const outcome = await Promise.race([
     access.admit({ kind: 'site', url: 'https://example.com/next' }, identity).then(() => 'allowed', (error: Error) => error.message),
@@ -202,7 +203,7 @@ test('full developer access is asked as the whole browser, even on a local page'
   assert.ok(ask.type === 'permission')
   assert.match(ask.summary, /^Allow .+ full developer access to this conversation's browser\?$/)
   assert.equal(ask.reason, 'It can read and change every site open in it, including sign-ins.')
-  assert.deepEqual(ask.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', "Don't allow"])
+  assert.deepEqual(ask.options.map((option) => option.label), ['Allow for this turn', 'Allow in this conversation', "Don't allow"])
   await harness.host.call('approval/respond', { ...params, approvalId: ask.id, decision: { type: 'option', optionId: BROWSER_ALLOW_TURN } })
   await cdp
 })
@@ -377,7 +378,7 @@ test('saved sign-ins ask on the current document, mask later tools and refuse de
   const denied = use()
   const card = await respond('signIn', 'browser-refuse')
   assert.equal(card.summary, 'Sign in to staging.acme.dev as jane@acme.dev?')
-  assert.deepEqual(card.options.map(o => o.label), ['Allow once', 'Allow for this conversation', 'Deny'])
+  assert.deepEqual(card.options.map(o => [o.label, o.lasts]), [['Allow once', undefined], ['Allow for this conversation', undefined], ['Deny', undefined]], 'one sign-in uses it up')
   assert.equal((await denied).ok, false)
   // A refusal stands for the turn: no second card until the next one.
   assert.match(JSON.stringify(await use()), /did not allow/)
@@ -431,7 +432,7 @@ test('a site a plugin reaches through another one is asked about by both names, 
   assert.ok(card.type === 'permission')
   assert.match(card.summary, /^Allow .+ to use example\.com\?$/)
   assert.equal(card.reason, 'Asked by Release, through Word count. It will be able to open, read and act in pages on this site.')
-  assert.deepEqual(card.options.map((option) => option.label), ['Allow once', "Don't allow"])
+  assert.deepEqual(card.options.map((option) => [option.label, option.lasts]), [['Allow once', undefined], ["Don't allow", undefined]])
   await harness.host.call('approval/respond', { ...params, approvalId: card.id, decision: { type: 'option', optionId: BROWSER_ALLOW_TURN } })
   await work
 

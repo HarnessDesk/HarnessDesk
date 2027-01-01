@@ -263,8 +263,9 @@ const handleMessage = async (
   try {
     const result = parsed.method === 'backup/importChunk'
       ? await host.importBackupChunk(parsed.params as HostParams<'backup/importChunk'>, appendBackup)
-      // A first message is in the hands of the window that sends it, for as long as that one is connected.
-      : await host.call(parsed.method as HostMethodName, parsed.params as never, isForFirstMessage(parsed.method, parsed.params) ? connection : undefined)
+      // A first message is in the hands of the window that sends it, for as long as that one is connected, and a
+      // window is known to be there by the connection it spoke over.
+      : await host.call(parsed.method as HostMethodName, parsed.params as never, parsed.method === 'app/window' || isForFirstMessage(parsed.method, parsed.params) ? connection : undefined)
     send({ id: parsed.id, ok: true, result })
   } catch (error) {
     const details = detailsOf(error)

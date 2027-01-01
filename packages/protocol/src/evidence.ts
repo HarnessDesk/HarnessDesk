@@ -1,3 +1,4 @@
+import type { SeatRan } from './seat-ran.js'
 import type { AgentId, AgentOrigin, SeatCandidate } from './agent.js'
 import type { FindingDetail } from './findings.js'
 import type { FlowPermission, FlowSeat } from './flow.js'
@@ -118,8 +119,12 @@ export interface SeatRecord {
   readonly runtimeServers?: readonly string[]
   /** The seat it resolved to, as written: runtime, model, effort. */
   readonly seat: FlowSeat
-  /** What it runs, read back when it was kept, in the desk's words: runtime · model · effort. */
+  /** What it was seated on, read back when it was kept, in the desk's words: runtime · model · effort. */
   readonly seatLabel: string
+  /** Set on every Seat kept since the desk began to keep its turns; absent on an older one, whose earlier turns nobody kept. */
+  readonly recordsTurns?: true
+  /** What its turns ran on and how long they worked. Read from what the desk kept of each, never part of the opening. */
+  readonly ran?: SeatRan
   /** Every candidate passed over on the way to this one, as the refusal sheet shows them. */
   readonly passedOver: readonly SeatCandidate[]
   /** What its standing order said it may do, as the order said it: today's `permission:`, or phase 3's `ceiling:`. */
@@ -212,6 +217,13 @@ export type Evidence =
       readonly from: Sha
       readonly to: Sha
       /**
+       * The commits the figures count, newest first. Merges, pulls and other
+       * people's commits lie between `from` and `to` as well and are not
+       * counted. Absent where the figures are of that whole range, on records
+       * from before this was kept, and for more than `COUNTED_COMMITS`.
+       */
+      readonly commits?: readonly Sha[]
+      /**
        * The checkout held changes not committed the moment this was
        * observed — a hand finish is not refused for it (#1049), but a diff
        * this stale is drawn that way too: absent on every record written
@@ -227,6 +239,9 @@ export type Evidence =
       /** False when a count is a stream floor rather than a settled total. */
       readonly exact: boolean
     }
+
+/** The most commits a `diff` fact names, and the most `git/commitPatches` reads at once. */
+export const COUNTED_COMMITS = 100
 
 /** A card on a board: the board's id — a room's, which phase 5 keeps as its Goal's — and the card's number on it. */
 export interface CardRef {
@@ -348,6 +363,11 @@ export interface CardEvidence {
   readonly card: number
   readonly facts: readonly EvidenceView[]
   readonly running: readonly { readonly name: string; readonly since: number; readonly target?: { readonly at: Sha; readonly cwd: string; readonly branch: string | null } }[]
+  /**
+   * Where the card's own commit stands on its branch now, on a board with review
+   * cards: what tells a review of it from a review of work that has moved on.
+   */
+  readonly commit?: { readonly sha: Sha; readonly freshness: Freshness }
 }
 
 /** A board's evidence, whole. */

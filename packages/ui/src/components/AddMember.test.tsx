@@ -142,15 +142,14 @@ it('seats the selected role on the explicit runtime and model', async () => {
     expect(button).not.toBeNull()
     await act(async () => button!.click())
   }
-  const pick = async (label: string) => {
-    const option = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent === label)!
+  const pick = async (list: string, label: string) => {
+    const option = [...document.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${list}"] [role="menuitemradio"]`)].find(one => one.textContent === label)!
     await act(async () => option.click())
   }
+  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toMatch(/^Automatic: Agent runtime/)
   await open('Configure Reviewer')
-  await open('Runtime for Reviewer')
-  await pick('Alternate runtime')
-  await open('Model for Reviewer')
-  await pick('Small model')
+  await pick('Runtime for Reviewer', 'Alternate runtime')
+  await pick('Model for Reviewer', 'Small model')
   await press('Seat Agent')
   expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity,
     seats: [{ runtime: 'alternate', model: 'small' }] })
@@ -164,7 +163,7 @@ it('names no model it cannot ask the host about, and offers none (#2979)', async
   vi.mocked(store.startModelFor).mockResolvedValue({ model: 'configured', note: null, effort: 'max', effortLabel: 'Max' })
   await render(store)
   // What the agent starts with by itself, which is what the seat opens on here.
-  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Agent runtime · configured · Max')
+  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Automatic: Agent runtime · configured · Max')
   await press('Seat Agent')
   expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity })
 })

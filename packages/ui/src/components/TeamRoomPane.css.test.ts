@@ -3,6 +3,7 @@ import css from './TeamRoomPane.module.css?raw'
 import source from './TeamRoomPane.tsx?raw'
 import barCss from '../design/patterns/TopBar.module.css?raw'
 import barSource from '../design/patterns/TopBar.tsx?raw'
+import outletSource from '../panels/top-bar.tsx?raw'
 import seats from '../design/patterns/SeatList.tsx?raw'
 
 // jsdom cannot measure flex or container layout. These source contracts keep
@@ -13,7 +14,7 @@ const body = (selector: string): string => {
 }
 
 describe('a conversation opened from the Team', () => {
-  it('contains its absolute approval overlay below the Team destinations', () => {
+  it('contains its scrolling member conversation below the Team destinations', () => {
     expect(body('.columnBody')).toMatch(/position:\s*relative/)
     expect(body('.columnBody')).toMatch(/overflow:\s*hidden/)
   })
@@ -37,9 +38,9 @@ describe('the canonical Team row', () => {
     const renderedBar = barSource.slice(barSource.indexOf('return <Bar as="header"'))
     expect(renderedBar).toMatch(/<div data-topbar="state"[\s\S]*<div data-topbar-title/)
   })
-  it('moves Team destinations into the body and keeps their markers', () => {
+  it('hands the Team’s views to the bar, which draws none of its own', () => {
     expect(barSource).not.toContain('<TabsList')
-    expect(source).toContain('data-team-page={tab.value}')
+    expect(source).toContain('<BarViews label="Team views"')
   })
 })
 describe('watched conversation layout', () => {
@@ -56,7 +57,7 @@ describe('appearance ownership', () => {
   it('has no Team rail beside content or local tabs at any width', () => {
     expect(source).not.toContain('<aside')
     expect(source).not.toContain('className={styles.railEdge}')
-    expect(source).toContain('<TabsList aria-label="Team views"')
+    expect(source).toContain('<BarViews label="Team views"')
     expect(css).not.toContain('hd-room-rail')
   })
 })
@@ -78,12 +79,14 @@ describe('Seats and responsive tools', () => {
     expect(barSource).toContain('new ResizeObserver(measure)')
     expect(barSource).toContain("data-fold={folded ? '1' : '0'}")
     expect(barSource).toContain("Math.min(intrinsicWidth(title), metric('--hd-bar-title-min', FRAME.bar.titleMin))")
-    expect(barSource).toContain('setFolded(minimum > width)')
+    expect(barSource).toContain('if (needs(next) <= width) break')
     expect(barSource).toContain('data-topbar="tools"')
-    expect(barSource).toContain('data-topbar-full-tools hidden={folded}')
+    expect(barSource).toContain('data-topbar-full-tools data-moves="tools" hidden={folded}')
     expect(barSource).toContain('folded && props.compact?.more(close)')
-    expect(source).toContain('compact: { lead: <WindowControls history={false} />')
-    expect(source).toContain('<WindowControls menu close={close} /><WorkTools menu close={close} changesRefusal={teamChangesRefusal} />')
+    expect(source).toContain('compact: { more: close => <WorkTools menu close={close} changesRefusal={teamChangesRefusal} /> }')
+    // Back and forward go to More by the bar's width alone, the same on every page, so the outlet says it and no page does.
+    expect(outletSource).toContain('narrowLead: { lead: <WindowControls history={false} />, more: (close: () => void) => <WindowControls menu close={close} /> }')
+    expect(source).not.toContain('<WindowControls history={false} />')
   })
 })
 it('keeps the selected Agent glyph unframed in Seats with member information on hover', () => {
@@ -92,6 +95,6 @@ it('keeps the selected Agent glyph unframed in Seats with member information on 
   expect(css).not.toContain('.barFacts')
 })
 it('updates a destination once through the canonical click handler', () => {
-  expect(source).toContain('if(!tab.disabled)tab.run()')
-  expect(barSource).not.toContain('<Tabs onValueChange=')
+  expect(source).toContain('onChange={view => show(')
+  expect(barSource).not.toContain('<Tabs ')
 })

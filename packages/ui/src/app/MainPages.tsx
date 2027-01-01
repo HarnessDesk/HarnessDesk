@@ -36,8 +36,7 @@ export const MainPages = ({onSignIn,onNewTeam,onChooseFolder=()=>{},libraryImpor
     const owns=():boolean=>active && live.current.mounted && !live.current.suspended && live.current.generation===generation && store.getSnapshot().workbench.navigation.current===page
     const visit=(target:PageDestination):void=>{if(owns())store.openDestination(target)}
     const replace=(target:PageDestination):void=>{if(owns())store.replaceDestination(target)}
-    return <DestinationBody key={page.kind} id={page.kind} active={active} stableGutter={page.kind === 'settings' || page.kind === 'dashboard'}
-      scrollKey={pageWithin(page)} scrollReturn={page.kind !== 'settings'}>
+    return <DestinationBody key={page.kind} id={page.kind} active={active}  scrollKey={pageWithin(page)} scrollReturn={page.kind !== 'settings'}>
       <DestinationPageScope owner={`destination:${page.kind}`} active={active}>
         {/* A page keeps its own frame when it cannot be drawn: the bar over it holds the window's controls. */}
         <FaultBoundary part={page.kind} size="area" subject={JSON.stringify(page)} fallback={({ sentence, label, again }) =>

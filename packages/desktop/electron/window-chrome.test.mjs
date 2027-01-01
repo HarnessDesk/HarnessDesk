@@ -6,7 +6,7 @@ import { aboutWindowChrome, mainWindowChrome } from './window-chrome.mjs'
 test('macOS keeps the inset traffic lights and the translucent sidebar', () => {
   const chrome = mainWindowChrome('darwin')
   assert.equal(chrome.titleBarStyle, 'hiddenInset')
-  assert.deepEqual(chrome.trafficLightPosition, { x: 14, y: 12 })
+  assert.deepEqual(chrome.trafficLightPosition, { x: 14, y: 14 })
   assert.equal(chrome.vibrancy, 'sidebar')
   assert.equal(aboutWindowChrome('darwin').titleBarStyle, 'hidden')
 })

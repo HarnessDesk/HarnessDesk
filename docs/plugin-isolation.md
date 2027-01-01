@@ -313,21 +313,20 @@ holds:
   cancelled.
 - **Scoped to one pipe.** A lease's id means something only on the pipe it
   was opened for. A plugin may serve several calls at once, so a capability
-  request names the lease it belongs to. An id from another pipe, or one
-  already closed, opens nothing: a file, network or shell request naming it
-  runs as a call outside a lease (below) would, in the
-  open workspace and held to the same grants, and a plane that acts for a
-  conversation refuses it.
+  request names the lease it belongs to. An id from another pipe is refused.
+- **Its name outlives it.** What a call left running goes on asking under the
+  lease's name. A file, network or shell request is then served where the call
+  was, in its checkout and held to the same grants, and never in the open
+  workspace because the call is over. A job it starts belongs to the same
+  conversation. A plane that acts for a conversation refuses it.
 - **The source of every scope.** The conversation, checkout and actor of a
   team, forge, browser or device action come from the lease. If a request
   names a different conversation, it is refused.
 
 **Calls outside a lease.** A plugin's code also runs when no call is open:
 - while it starts;
-- in its timers;
-- when it is reconfigured;
-- in hooks, which the host runs as checks around an agent's turn, not as a
-  call for one conversation.
+- in the timers it set by itself;
+- when it is reconfigured.
 
 Planes that need no conversation work there. These are files in the open
 workspace, the network, the editor and the workspace's name and branch.
@@ -367,12 +366,18 @@ some other way: in a confined process there is no other way.
 
 **Where a call runs.** A tool call or a context read runs in the checkout the
 host admitted for its conversation, as the same call made by a built-in
-plugin would. A command keeps the folder that was open when it started, for as
+plugin would. So does a hook, for the call it is about, and a command given in a
+conversation, whose jobs are that conversation's. Where the host has no folder
+for the conversation, the lease says why in place of a root, and the parent
+answers every request for a folder with that sentence, never with the open one.
+A command given in none keeps
+the folder that was open when it started, for as
 long as it runs, by the folder's real path: a link opened as the project can be
 led elsewhere without taking the command along. A job it starts is held to that
 folder. With another one open when its turn comes, another worktree of the
 project included, the job fails and says so. So does the job of a command that
-ran with no folder open, once one is. A hook and work outside any lease run in the open workspace.
+ran with no folder open, once one is. What any of them leaves running after its
+answer stays in that place. Work outside any lease runs in the open workspace.
 
 **Android devices need a live lease.** A device acts for a conversation, so
 a `capability/call` for one is refused when it comes from startup, a timer,
@@ -551,14 +556,15 @@ request.
    broker checks the host name against the recorded `network.hosts`, and
    makes the request from the host.
 5. **The plugin returns its result.** The host closes the lease. A request
-   naming that lease, arriving any time after this, is background work: it
-   reaches the open workspace at most, never *X*'s checkout.
+   naming that lease, arriving any time after this, is what the call left
+   running: it is served in *X*'s checkout, as it was during the call, and
+   gets nothing that takes a live conversation.
 
 **Two refusals:**
 - **Another plugin names the lease.** Say plugin `other` sends a request
   naming the lease from step 2. The broker looks the lease up on `other`'s
-  pipe and finds nothing. The request gets no conversation and no checkout:
-  it is `other`'s own background work, held to `other`'s grants.
+  pipe and finds nothing, and the request is refused. It is not taken for
+  `other`'s own background work, which names no lease.
 - **The plugin asks for too much.** If `acme-issues` asks for a path outside
   the checkout, or a host its record does not list, the broker refuses. It
   uses the same `Permission denied` message a built-in plugin gets.

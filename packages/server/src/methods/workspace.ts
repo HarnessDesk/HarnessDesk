@@ -73,9 +73,13 @@ const recordedGitRoots = (ctx: Pick<HostContext, 'sessionIndex'>, entry: Workspa
   }
 }
 
-const rememberedWorkspace = (ctx: Pick<HostContext, 'sessionIndex'>, entry: WorkspaceRecord) => savedWorkspaceBinding(entry)
-  ? { ...entry, ...recordedGitRoots(ctx, entry), git: null }
-  : { ...entry, realPath: undefined, requiresOpen: true as const, git: null }
+const rememberedWorkspace = (ctx: Pick<HostContext, 'sessionIndex' | 'state'>, entry: WorkspaceRecord) => ({
+  ...(savedWorkspaceBinding(entry)
+    ? { ...entry, ...recordedGitRoots(ctx, entry), git: null }
+    : { ...entry, realPath: undefined, requiresOpen: true as const, git: null }),
+  // Read from the saved row: an unverified one is sent without the folder it was saved with.
+  ...ctx.state.deskWorktreeMark(entry),
+})
 
 export const workspaceMethods = {
   'workspace/recent': async (ctx) => {
@@ -116,6 +120,7 @@ export const workspaceMethods = {
     return [
       {
         ...current,
+        ...ctx.state.deskWorktreeMark(current),
         git: latestGit ? { branch: latestGit.branch, sha: latestGit.headSha } : null,
         repo: (repo.settled === 'value' ? repo.value : null) ?? recorded.repo ?? null,
         checkoutRoot: (checkoutRoot.settled === 'value' ? checkoutRoot.value : null) ?? recorded.checkoutRoot ?? null,

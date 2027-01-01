@@ -153,11 +153,12 @@ test('Settings group labels and destinations use the named frame type pairs', as
   await expect(label).toHaveCSS('font-weight','400')
 })
 
-test('a destination title computes the page type in the content column', async ({ page }) => {
+test('a destination name computes the section type in the bar', async ({ page }) => {
   await page.goto('/preview.html?frame-wall=library')
   const settings = page.locator('[data-frame-id="frame-wall"]')
 
-  const title = settings.locator('[data-page-destination="library"]:visible h1[data-role="page"]')
+  await expect(settings.locator('[data-page-destination="library"]:visible h1')).toHaveCount(0)
+  const title = settings.locator('[data-slot="top-bar"]:visible h1[data-role="section"]')
   await expect(title).toBeVisible()
 
   const type = (node: Element) => {
@@ -170,7 +171,7 @@ test('a destination title computes the page type in the content column', async (
   }
   const expected = await title.evaluate((node) => {
     const probe = document.createElement('span')
-    probe.style.cssText = 'font-size:var(--hd-heading);line-height:var(--hd-line-heading);font-weight:var(--hd-weight-semibold)'
+    probe.style.cssText = 'font-size:var(--hd-section-title-size);line-height:var(--hd-section-title-line);font-weight:var(--hd-weight-semibold)'
     node.parentElement!.append(probe)
     const style = getComputedStyle(probe)
     const result = { size: style.fontSize, line: style.lineHeight, weight: style.fontWeight }

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstat, realpath, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
-import type { Freshness, Sha } from '@harnessdesk/protocol'
+import { COUNTED_COMMITS, type Freshness, type Sha } from '@harnessdesk/protocol'
 
 import { isRevisionName } from '../git-revision.js'
 import { repositoryRoot } from '../worktree.js'
@@ -477,6 +477,28 @@ export const freshnessOf = async (
   })
 }
 
+/** Whether `commit` is `head` or lies under it, as Git in that checkout has them. */
+export const containsCommit = async (cwd: string, commit: Sha, head: Sha): Promise<boolean> =>
+  commit === head || await gitOr(cwd, ['--no-replace-objects', 'merge-base', '--is-ancestor', commit, head]) !== null
+
+/**
+ * Whether a commit is itself what was taken into what a checkout holds: it is
+ * what is checked out, or everything there that was built on it merged it in as
+ * the tip of a side branch. A commit with more on top of it is not, merged or not.
+ */
+export const mergedAsItStands = async (cwd: string, sha: Sha): Promise<boolean> => {
+  const head = await tipOf(cwd, null)
+  if (head === null) return false
+  if (head === sha) return true
+  // Every read of a board asks this of each card whose branch is gone, so it is kept while HEAD and history stand.
+  return keptBetween(cwd, sha, head, async (): Promise<Asked<boolean>> => {
+    const after = await asked(cwd, ['--no-replace-objects', 'rev-list', '--parents', '--ancestry-path', `${sha}..${head}`])
+    // Each line is a commit and its parents: those that name this one are what was built on it.
+    const children = (after.answer ?? '').split('\n').map((line) => line.trim().split(' ').slice(1)).filter((parents) => parents.includes(sha))
+    return { answer: children.length > 0 && children.every((parents) => parents.length > 1 && parents[0] !== sha), definite: after.definite }
+  }, 'merged as it stands')
+}
+
 /**
  * The branch a checkout's work is measured from: the remote's default branch
  * when the repository names one, else a local `main` or `master`. Null when
@@ -541,6 +563,28 @@ const madeHere = async (cwd: string): Promise<ReadonlySet<string> | null> => {
 }
 
 /**
+ * The commits made in this checkout between two of its revisions, newest
+ * first, with when each was made; `base` null for all there are. A pull, a
+ * reset or a switch makes none. Null when the checkout keeps no such record,
+ * or Git could not say.
+ */
+export const commitsMadeIn = async (cwd: string, base: Sha | null, head: Sha): Promise<readonly { readonly commit: Sha; readonly at: number }[] | null> => {
+  const [log, range] = await Promise.all([
+    gitOr(cwd, ['log', '-g', '--date=unix', '--format=%H%x09%gd%x09%gs', '-n', '10000', 'HEAD', '--']),
+    gitOr(cwd, ['rev-list', '-n', '10000', base === null ? head : `${base}..${head}`, '--']),
+  ])
+  if (log === null || log.trim() === '' || range === null) return null
+  const within = new Set(range.split('\n'))
+  const out = new Map<string, { commit: Sha; at: number }>()
+  for (const line of log.split('\n')) {
+    const [commit = '', when = '', ...said] = line.split('\t')
+    const at = Number(/@\{(\d+)/.exec(when)?.[1])
+    if (within.has(commit) && MADE_HERE.test(said.join('\t')) && Number.isFinite(at) && !out.has(commit)) out.set(commit, { commit, at: at * 1000 })
+  }
+  return [...out.values()]
+}
+
+/**
  * What a checkout's work changes, committed work only: the `diff` fact.
  *
  * Measured from `since` when it is given and the checkout's history leads
@@ -570,12 +614,15 @@ const madeHere = async (cwd: string): Promise<ReadonlySet<string> | null> => {
  * gone), the answer is null, never a diff against the base branch instead:
  * a bound that was asked for and could not be kept is not answered with a
  * different question in the same shape.
+ *
+ * The first measure names the commits it counted (`commits`), because its range
+ * also holds the ones it left out. The second is of its whole range.
  */
 export const diffOf = async (
   cwd: string,
   since: Sha | null = null,
   options: { readonly upstream?: Sha | null; readonly until?: Sha | null } = {},
-): Promise<{ readonly files: number; readonly added: number; readonly removed: number; readonly from: Sha; readonly to: Sha } | null> => {
+): Promise<{ readonly files: number; readonly added: number; readonly removed: number; readonly from: Sha; readonly to: Sha; readonly commits?: readonly Sha[] } | null> => {
   const revision = await revisionOf(cwd)
   if (!revision) return null
   const end = options.until ?? revision.head
@@ -595,9 +642,11 @@ export const diffOf = async (
     const files = new Set<string>()
     let added = 0
     let removed = 0
+    const commits: Sha[] = []
     for (const commit of log.split('\0').slice(1)) {
       const [sha, ...lines] = commit.split('\n')
       if (here && !here.has(sha!.trim())) continue
+      commits.push(sha!.trim())
       for (const line of lines) {
         const found = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line)
         if (!found) continue
@@ -606,7 +655,7 @@ export const diffOf = async (
         removed += found[2] === '-' ? 0 : Number(found[2])
       }
     }
-    return { files: files.size, added, removed, from: began, to: end }
+    return { files: files.size, added, removed, from: began, to: end, ...(commits.length > 0 && commits.length <= COUNTED_COMMITS ? { commits } : {}) }
   }
   /* `until` was given, so a bound was asked for — this card has stopped,
      never diffed against a live HEAD again. When the range to it cannot be

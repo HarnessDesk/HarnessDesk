@@ -39,6 +39,8 @@ export type GoalOperation =
       stops?: Readonly<Record<string, string | null>>
       /** The lanes' branches that may go, each at the commit it was looked at with. Absent on a wrap staged before the desk looked: none goes. */
       lanes?: LaneClearing
+      /** A phone asked for it, and is not shown what went to the Trash: no test report goes there, after a restart neither. */
+      untold?: true
     }
   /**
    * A person carrying unresolved findings into this Goal: the dependency it
@@ -101,7 +103,10 @@ export function releaseSeat(
 export async function recoverOperation(operation: GoalOperation, port: GoalOperationPort, carry?: CarryPort | null): Promise<void> {
   switch (operation.kind) {
     case 'assignment':
-      for (const id of operation.close) await port.closeId(id, 'assigned')
+      for (const id of operation.close) {
+        await port.closeId(id, 'assigned')
+        await port.retainLane(id)
+      }
       await port.importOpening(operation.opening.checkout.project, operation.opening)
       if (operation.card !== null) await port.claim(operation.goal, operation.card, operation.opening)
       await port.finish(operation.goal, operation.id)
@@ -109,6 +114,8 @@ export async function recoverOperation(operation: GoalOperation, port: GoalOpera
       return
     case 'release':
       await releaseSeat(port, operation.goal, operation.seat, operation.reason, operation.until)
+      // Its ports stay with the Team, and are listed now rather than after the next start.
+      await port.retainLane(operation.seat)
       await port.releaseReadingLane?.(operation.seat)
       await port.finish(operation.goal, operation.id)
       port.wake(operation.goal)

@@ -13,6 +13,8 @@ import {
   type CarryOnScope,
   type CarryOnSide,
   type CarryOnState,
+  type SpentLimit,
+  spentLimitOf,
 } from '@harnessdesk/protocol'
 import { keepFileAside } from '../home-file.js'
 import { readBoundedJsonResult, writeAtomicJson } from '../lead/bounded-json.js'
@@ -143,7 +145,7 @@ export interface CarryOnUnwritten {
   readonly phase: CarryOnPhase
   readonly anchor?: { readonly kind: 'turn'; readonly turnId: string } | { readonly kind: 'continuation'; readonly operationId: string }
   readonly prospective?: true
-  readonly snapshot?: { readonly cause: CarryOnCause; readonly from: CarryOnSide; readonly resetsAt: number | null }
+  readonly snapshot?: { readonly cause: CarryOnCause; readonly limit?: SpentLimit; readonly from: CarryOnSide; readonly resetsAt: number | null }
   /** Reservation materialized into this one protected pending marker. */
   readonly receipt?: { readonly operationId: string; readonly incidentId: string; readonly incarnation: string; readonly ceilingBytes: number; readonly uncertain?: true }
   readonly to?: CarryOnSide
@@ -170,6 +172,8 @@ export interface CarryOnRecord {
   readonly owner: CarryOnOwner
   readonly state: CarryOnState
   readonly cause: CarryOnCause
+  /** What ran out, where the refusal said. */
+  readonly limit?: SpentLimit
   /** The turn that failed; a second ended event for it opens nothing. */
   readonly turnId: string
   /** The agent (`slot.agent`, else the runtime) the stuck account belongs to. */
@@ -268,11 +272,12 @@ const anchorOk = (value: unknown): boolean => {
   const v = value as Record<string, unknown> | null
   return !!v && typeof v === 'object' && (v['kind'] === 'turn' && short(v['turnId']) || v['kind'] === 'continuation' && short(v['operationId'], 100))
 }
+const limitOk = (value: unknown): boolean => value === undefined || spentLimitOf(value) !== undefined
 const snapshotOk = (value: unknown): boolean => {
   if (value === undefined) return true
   const v = value as Record<string, unknown> | null
   return !!v && typeof v === 'object' && CARRY_ON_CAUSES.includes(v['cause'] as string) &&
-    side(v['from']) && (v['resetsAt'] === null || isTimestamp(v['resetsAt']))
+    limitOk(v['limit']) && side(v['from']) && (v['resetsAt'] === null || isTimestamp(v['resetsAt']))
 }
 const receiptOk = (value: unknown): boolean => {
   if (value === undefined) return true
@@ -300,7 +305,7 @@ export const validCarryOnRecord = (value: unknown): value is CarryOnRecord => {
   return !!v && typeof v === 'object' &&
     short(v['incidentId'], 100) && short(v['runtime']) && short(v['sessionId']) && short(v['turnId']) && short(v['agent']) &&
     (CARRY_ON_OWNERS as readonly unknown[]).includes(v['owner']) && (CARRY_ON_STATES as readonly unknown[]).includes(v['state']) &&
-    CARRY_ON_CAUSES.includes(v['cause'] as string) && side(v['from']) && optionalShort(v['model'], 200) &&
+    CARRY_ON_CAUSES.includes(v['cause'] as string) && limitOk(v['limit']) && side(v['from']) && optionalShort(v['model'], 200) &&
     (v['resetsAt'] === null || isTimestamp(v['resetsAt'])) && (v['nextAt'] === null || isTimestamp(v['nextAt'])) &&
     isTimestamp(v['openedAt']) && isTimestamp(v['lastAt']) &&
     Array.isArray(v['tried']) && (v['tried'] as unknown[]).length <= 16 && (v['tried'] as unknown[]).every(entry => short(entry)) &&
@@ -327,11 +332,12 @@ const worstString = (length: number): string => '\0'.repeat(length)
 const worstSide = { name: worstString(120), account: worstString(120), model: worstString(200) }
 const worstPointer = { runtime: worstString(300), sessionId: worstString(300) }
 const worstAccount = { id: worstString(100), shown: worstString(100) }
+const worstLimit = { window: 'session', model: worstString(60), budget: 'organization', askAdmin: true, inSettings: true }
 const worstMarker = {
   id: worstString(100), ...worstPointer, phase: 'exhausted', to: worstSide, mode: 'sameThread', note: worstString(300),
   link: worstPointer, anchor: { kind: 'turn', turnId: worstString(300), operationId: worstString(100) }, prospective: true,
   receipt: { operationId: worstString(100), incidentId: worstString(100), incarnation: worstString(300), ceilingBytes: CARRY_ON_LEDGER_BYTES, uncertain: true },
-  snapshot: { cause: 'rateLimit', from: worstSide, resetsAt: Number.MAX_SAFE_INTEGER },
+  snapshot: { cause: 'rateLimit', limit: worstLimit, from: worstSide, resetsAt: Number.MAX_SAFE_INTEGER },
 }
 
 /** Bound a pending receipt including its largest future turn ID and uncertainty flag. */
@@ -344,7 +350,7 @@ export const markerReceiptCeiling = (marker: CarryOnUnwritten): number => {
 /**
  * Maximum complete record the active action may settle, preserving all already-accepted unknown fields. An agent may name
  * its account only once the conversation is open, after the slots were taken, so room for it is counted before. `held` is
- * what a reservation read back must cover: one an earlier version took never counted the account.
+ * what a reservation read back must cover: one an earlier version took never counted the account, nor what ran out.
  */
 const projectedCeiling = (record: CarryOnRecord, reservation: CarryReservation, held = false): number => {
   const extra = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -362,7 +368,7 @@ const projectedCeiling = (record: CarryOnRecord, reservation: CarryReservation, 
     reservation: { ...extra(reservation), id: worstString(100), action: 'retry', slots: 2, ceilingBytes: CARRY_ON_LEDGER_BYTES,
       stage: 'awaitingReceipt', markerIds: [worstString(100), worstString(100)], incarnation: worstString(300),
       baseFileIdentity: worstString(64), baseVersion: 1 },
-    unwritten: [...(record.unwritten ?? []), ...Array(reservation.slots).fill(worstMarker)],
+    unwritten: [...(record.unwritten ?? []), ...Array(reservation.slots).fill(held ? { ...worstMarker, snapshot: { ...worstMarker.snapshot, limit: undefined } } : worstMarker)],
   }
   return encodedBytes(projection) + (record.unwritten ?? []).reduce((sum, marker) => sum + Math.max(0, (marker.receipt?.ceilingBytes ?? 0) - encodedBytes(marker)), 0)
 }

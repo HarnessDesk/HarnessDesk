@@ -6,6 +6,7 @@ import {
   DEFAULT_CARRY_ON,
   carryOnFor,
   carryOnMarker,
+  carryOnMarkerLine,
   carryOnModelText,
   carryOnPolicyOf,
   parseClientMessage,
@@ -71,6 +72,24 @@ test('carryOn/decide takes an incident, a choice, an optional target and always'
   ]) {
     assert.throws(() => request('carryOn/decide', bad), ValidationError, JSON.stringify(bad))
   }
+})
+
+test('a model that is only the agent’s default is not named', () => {
+  for (const model of ['default', 'Default (recommended)']) {
+    assert.equal(carryOnModelText(model), undefined)
+    const from = { name: 'Alpha', model: 'Large 2' }, to = { name: 'Beta', model }
+    assert.equal(carryOnMarker({ phase: 'left', cause: 'credits', from, to }, () => '').headline, 'Continued in a new conversation with Beta')
+    assert.equal(carryOnMarker({ phase: 'arrived', cause: 'credits', from, to }, () => '').headline, 'Continued from Alpha · Large 2 on Beta')
+  }
+})
+
+test('the old conversation says in one line where it went; why it stopped is kept beside it', () => {
+  const item = { phase: 'left', cause: 'credits', from: { name: 'Alpha' }, to: { name: 'Beta' } } as const
+  const text = carryOnMarker(item, () => '')
+  assert.equal(text.detail, undefined)
+  assert.equal(text.why, 'Alpha reached its usage limit.')
+  assert.equal(carryOnMarkerLine(item, () => ''), 'Continued in a new conversation with Beta. Alpha reached its usage limit.')
+  assert.equal(carryOnMarker({ ...item, note: 'could not reopen it' }, () => '').detail, 'Could not reopen it.')
 })
 
 test('a stop after a billing refusal names the model in words and says billing, not a usage limit (blind test kenji-18)', () => {

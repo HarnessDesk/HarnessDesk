@@ -5,7 +5,7 @@ import { sessionKey, turnId, type Session, type TeamState } from '@harnessdesk/p
 
 import { StoreProvider, PaneProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
-import { requestChangesReveal } from '../lib/changes-reveal'
+import { requestChangesReveal, requestWorkReveal } from '../lib/changes-reveal'
 import { lineNotes } from '../lib/line-notes'
 import { ChangesView } from './Details'
 import { TurnFiles } from './TurnFiles'
@@ -54,9 +54,16 @@ interface Rig {
   readonly teamReview?: boolean
   readonly linked?: boolean
   readonly branchDiff?: string
+  /** The branch the desk can merge this worktree into, and where the two last met: at the start unless it says otherwise. */
+  readonly into?: string
+  readonly met?: string
+  /** This conversation's own part of the branch, where another one worked in the worktree before it. */
+  readonly ownDiff?: string
 }
 
-const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false, branch = 'harnessdesk/readme', folder = '/work/wt', treeDiff = '', turnDiff, teamReview = false, linked = false, branchDiff = BRANCH_DIFF }: Rig = {}) => {
+/** A commit that is in the other branch by now. */
+const MERGED = 'e'.repeat(40)
+const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false, branch = 'harnessdesk/readme', folder = '/work/wt', treeDiff = '', turnDiff, teamReview = false, linked = false, branchDiff = BRANCH_DIFF, into, met, ownDiff }: Rig = {}) => {
   const session = { runtime: 'fixture', id: 'worktree', cwd: folder, status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [], diff: turnDiff }] } as unknown as Session
   const team = { id: 'team', members: [KEY], root: '/work', intents: [] } as unknown as TeamState
   const snapshot = { ...emptySnapshot(), activeSessionKey: KEY, teams: new Map([[team.id, team]]), sessions: new Map([[KEY, session]]), workspace: { path: folder, name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
@@ -66,9 +73,14 @@ const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false
       members: ['web', 'api'].map(name => ({ path: `${folder}/${name}`, folder: name })),
     }
     if (method === 'git/status') return { root: folder, branch, headSha: HEAD, ahead: 1, behind: 0, files }
-    if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
+    if (method === 'session/reviewBase') return { sha: base, source: 'recorded', ...(into ? { met: { sha: met ?? base, into } } : {}) }
     if (method === 'session/turnCommit') return { sha: null }
+    // The start is before the meeting place unless another conversation's commits lie between them; a merged commit is before it.
+    if (method === 'git/isAncestor' && into && params.descendant === (met ?? base)) return { ancestor: params.ancestor === MERGED || (params.ancestor === base && ownDiff === undefined) }
     if (method === 'git/isAncestor') return { ancestor }
+    if (method === 'git/commitPatches') return { commits: (params.shas as string[]).map(sha => ({ sha, subject: 'Work', diff: fileDiff('merged.ts', `from ${sha[0]}`) })) }
+    if (method === 'git/diffRange' && params.without !== undefined) return { diff: ownDiff ?? '' }
+    if (method === 'git/diffRange' && met !== undefined && params.from === met) return { diff: params.to === HEAD && met !== HEAD ? branchDiff : '' }
     if (method === 'git/diffRange') {
       if (diffFails) throw new Error('Could not diff: object not found')
       return { diff: params.from === BASE && params.to === HEAD ? branchDiff : '' }
@@ -134,6 +146,89 @@ it('lists a file edited again after its commit in both places', async () => {
   expect(host.textContent).toContain('Committed since this conversation started · 1')
   expect(host.textContent).toContain('Not committed · 1')
   expect([...host.querySelectorAll('[title="README.md"]')].length).toBe(2)
+})
+
+// What the host measures from there is tested on real repositories (packages/server/test/merge-shown.test.ts).
+it('names what a merge would bring by the branch that does not have it, not by when the conversation started', async () => {
+  await rig({ into: 'main' })
+  expect(host.textContent).toContain('Not in main yet · 1')
+  expect(host.textContent).not.toContain('since this conversation started')
+})
+
+it('says there is nothing that branch does not have, also once all of it is merged', async () => {
+  await rig({ into: 'main', base: HEAD })
+  expect(host.textContent).toContain('No changes that main does not have')
+  expect(host.textContent).not.toContain('No changes yet')
+})
+
+it('lists what this conversation did, and says what else its branch holds without listing it', async () => {
+  // A reviewer that began in the writer's worktree, once the writer had committed.
+  await rig({ into: 'main', met: 'c'.repeat(40), ownDiff: '', branchDiff: fileDiff('writer.ts', 'written') })
+  expect(host.textContent).not.toContain('writer.ts')
+  expect(host.textContent).not.toContain('No changes')
+  expect(host.textContent).toContain('Not in main yet · 1')
+  // A press shows it, and another puts it away.
+  await act(async () => button('Show')!.click())
+  expect(host.textContent).toContain('writer.ts')
+  await act(async () => button('Hide')!.click())
+  expect(host.textContent).not.toContain('writer.ts')
+  // See changes is about the merge, which takes all of it.
+  await act(async () => requestWorkReveal(KEY, 'commits'))
+  expect(host.textContent).toContain('writer.ts')
+  expect(openedRows()).toBe(1)
+})
+
+it('keeps the two apart when both have committed', async () => {
+  await rig({ into: 'main', met: 'c'.repeat(40), ownDiff: fileDiff('mine.ts', 'mine'), branchDiff: fileDiff('mine.ts', 'mine') + fileDiff('writer.ts', 'written') })
+  expect(host.textContent).toContain('Committed since this conversation started · 1')
+  expect(host.textContent).toContain('mine.ts')
+  expect(host.textContent).toContain('Not in main yet · 2')
+  expect(host.textContent).not.toContain('writer.ts')
+})
+
+it('finds the commits of an earlier turn by a Review of it, though they are merged', async () => {
+  const request = await rig({ into: 'main', met: HEAD })
+  expect(host.textContent).toContain('No changes that main does not have')
+  await act(async () => requestChangesReveal(KEY, ['merged.ts'], true, [MERGED]))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(request).toHaveBeenCalledWith('git/commitPatches', { root: '/work/wt', shas: [MERGED] })
+  expect(host.textContent).toContain('This turn’s commits · 1')
+  expect(host.textContent).toContain('merged.ts')
+  expect(openedRows()).toBe(1)
+  expect(host.querySelector('[role="status"]')?.textContent ?? '').not.toContain('no patch is available')
+  // Another turn's Review is another turn's: what this one showed goes.
+  await act(async () => requestWorkReveal(KEY, 'uncommitted'))
+  expect(host.textContent).not.toContain('merged.ts')
+})
+
+it('leaves the Review of a turn that is not merged where its commits are listed', async () => {
+  const request = await rig({ into: 'main' })
+  await act(async () => requestChangesReveal(KEY, ['README.md'], true, ['d'.repeat(40)]))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(request).not.toHaveBeenCalledWith('git/commitPatches', expect.anything())
+  expect(host.textContent).not.toContain('This turn’s commits')
+  expect(openedRows()).toBe(1)
+})
+
+it('finds an earlier turn’s merged files where nobody can name its commits, from where the conversation started', async () => {
+  await rig({ into: 'main', met: HEAD })
+  await act(async () => requestChangesReveal(KEY, ['README.md']))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(host.textContent).toContain('Committed earlier in this conversation · 1')
+  expect(host.textContent).toContain('README.md')
+  expect(openedRows()).toBe(1)
+})
+
+it('opens on the uncommitted files for a press that asks for them, whatever was set before', async () => {
+  await rig({ into: 'main', files: [{ path: 'draft.ts', status: 'modified', staged: false }] })
+  await act(async () => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(one => one.textContent === 'Staged')!.click())
+  expect(host.textContent).toContain('Nothing staged.')
+  const scrolled: Element[] = []
+  const original = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this) }
+  try { await act(async () => requestWorkReveal(KEY, 'uncommitted')) } finally { Element.prototype.scrollIntoView = original }
+  expect(host.textContent).toContain('draft.ts')
+  expect(scrolled.at(-1)?.textContent).toBe('Not committed · 1')
 })
 
 it('says "No changes yet" only when nothing is committed since the start either', async () => {

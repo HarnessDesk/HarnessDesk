@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { scriptedFlow, scriptedFlowPrompt } from './scripted-flow.mjs'
 import { scriptedManager, scriptedWorker } from './fake-manager.mjs'
+import { scriptedRecord } from './scripted-record.mjs'
 
 // A real file on disk, so the adapter's icon inlining is exercised rather than
 // mocked. Codex resolves an installed package's icon to an absolute path.
@@ -247,6 +248,8 @@ const replyAfterHold = (hold, id, result, message) =>
   }, message)
 // Only screenshot scenes opt in; adapter tests retain their existing turns.
 const flowWorker = scriptedFlow(process.env['FAKE_CODEX_FLOW'], { send, notify })
+// Null unless a test asks for an agent that keeps its own record; see `scripted-record.mjs`.
+const record = scriptedRecord({ send, notify })
 const flowTools = new Map()
 let flowTurn = 0
 
@@ -312,13 +315,13 @@ const thread = (overrides = {}) => {
     id: THREAD,
     sessionId: THREAD,
     forkedFromId: null,
-    preview: 'List the files here.',
+    preview: record?.opening(describedId) ?? 'List the files here.',
     ephemeral: false,
-    modelProvider: 'openai',
+    modelProvider: process.env['FAKE_CODEX_THREAD_PROVIDER'] ?? 'openai',
     createdAt: 1_700_000_000,
     updatedAt: 1_700_000_100,
     status: workingThreads.has(overrides.id ?? THREAD) ? { type: 'active', activeFlags: [] } : { type: 'idle' },
-    path: process.env.FAKE_CODEX_ROLLOUT_HOME ? `${process.env.FAKE_CODEX_ROLLOUT_HOME}/${archivedThreads.has(describedId) ? 'archived_sessions' : 'sessions'}/rollout.jsonl` : '/tmp/rollout.jsonl',
+    path: record ? record.pathOf(describedId) : process.env.FAKE_CODEX_ROLLOUT_HOME ? `${process.env.FAKE_CODEX_ROLLOUT_HOME}/${archivedThreads.has(describedId) ? 'archived_sessions' : 'sessions'}/rollout.jsonl` : '/tmp/rollout.jsonl',
     cwd: cwdByThread.get(describedId) ?? settingsState.cwd,
     cliVersion: version,
     source: 'vscode',
@@ -372,7 +375,9 @@ const settingsState = {
   // FAKE_CODEX_CONFIGURED_EFFORT is `model_reasoning_effort` in config.toml.
   effort: process.env['FAKE_CODEX_CONFIGURED_EFFORT'] ?? null,
   mode: 'default',
-  modelProvider: 'openai',
+  // FAKE_CODEX_THREAD_PROVIDER is the model service a new thread is on, and
+  // FAKE_CODEX_PROVIDERS the `model_providers` table of config.toml, as JSON.
+  modelProvider: process.env['FAKE_CODEX_THREAD_PROVIDER'] ?? 'openai',
   contextWindow: 272000,
   workspaceRoots: [fixtureWorkspace],
 }
@@ -740,6 +745,7 @@ loadSharedThreads()
 
 /** A thread's history. A thread nothing is stored for yet — one started here — is empty. */
 const historyOf = (threadId) => {
+  if (record?.has(threadId)) return { mode: NEW_HISTORY, stored: true, turns: record.turnsOf(threadId) }
   if (!histories.has(threadId)) histories.set(threadId, { mode: NEW_HISTORY, stored: false, turns: [] })
   return histories.get(threadId)
 }
@@ -887,6 +893,67 @@ const turnOpening = () => {
     )
   }
   return events
+}
+
+/**
+ * FAKE_CODEX_MODE=signedOut: every turn ends the way one ends whose sign-in
+ * the service refuses — five retries, each told, then the failure with the
+ * status and the address in it.
+ */
+const playSignedOut = () => {
+  for (const message of turnOpening()) send(message)
+  const refused = 'unexpected status 401 Unauthorized: Your authentication token has expired. Please sign in again., url: http://127.0.0.1:9/v1/responses'
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    notify('error', { error: { message: `Reconnecting... ${attempt}/5`, codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 401 } }, additionalDetails: refused, misalignment: null }, willRetry: true, threadId: THREAD, turnId: TURN })
+  }
+  const error = { message: refused, codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 401 } }, additionalDetails: null, misalignment: null }
+  notify('error', { error, willRetry: false, threadId: THREAD, turnId: TURN })
+  const ended = { id: TURN, items: [], itemsView: 'full', status: 'failed', error, startedAt: turnStartedAt }
+  const history = historyOf(THREAD)
+  history.stored = true
+  history.turns.push(ended)
+  notify('turn/completed', { threadId: THREAD, turn: ended })
+  notify('thread/status/changed', { threadId: THREAD, status: { type: 'idle' } })
+}
+
+/**
+ * FAKE_CODEX_MODE=offline: the network goes away in the middle of a turn. The
+ * waiting line and the fallback warning are Codex 0.180's own words; the error
+ * kinds around them are its protocol's, not recorded from a real outage. With
+ * FAKE_CODEX_OFFLINE=gaveUp it then fails the turn; `gateway` fails it as the
+ * desk's own gateway does for a `localhost` port that answers nothing,
+ * `answered` as it does passing on a service's own failure, `proxy` as
+ * a proxy that asks to be signed in to; otherwise the network comes back and
+ * the answer arrives.
+ */
+const GATEWAY = `http://127.0.0.1:52011/t/${'ab12'.repeat(12)}`
+const playOffline = () => {
+  for (const message of turnOpening()) send(message)
+  const lost = 'stream disconnected before completion: error sending request for url (http://127.0.0.1:9/v1/responses)'
+  const retrying = (message) => notify('error', { error: { message, codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } }, additionalDetails: lost, misalignment: null }, willRetry: true, threadId: THREAD, turnId: TURN })
+  retrying('Reconnecting... 1/5')
+  retrying('Reconnecting... waiting for network')
+  notify('warning', { threadId: THREAD, message: `Falling back from WebSockets to HTTPS transport. ${lost}` })
+  if (process.env['FAKE_CODEX_OFFLINE'] === 'answered') notify('warning', { threadId: THREAD, message: `Slow answers from ${GATEWAY}/v1/responses` })
+  const failure = (message, status = null) => ({ message, codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: status } }, additionalDetails: null, misalignment: null })
+  const error = {
+    gaveUp: failure(lost),
+    gateway: failure(`unexpected status 502 Bad Gateway: gateway: connect ECONNREFUSED ::1:1234, connect ECONNREFUSED 127.0.0.1:1234, url: ${GATEWAY}/v1/responses`, 502),
+    answered: { ...failure(`unexpected status 500 Internal Server Error: the service fell over, url: ${GATEWAY}/v1/responses`, 500), additionalDetails: `while reading ${GATEWAY}/v1/responses` },
+    proxy: failure('stream disconnected before completion: error sending request for url (https://api.example.com/v1/responses?key=abcdef123456): proxy authentication required by http://jane:hunter2@proxy.acme.dev:8080'),
+  }[process.env['FAKE_CODEX_OFFLINE']] ?? null
+  const answer = { type: 'agentMessage', id: 'offline-answer', text: 'The build passes now.' }
+  if (error) notify('error', { error, willRetry: false, threadId: THREAD, turnId: TURN })
+  else {
+    notify('item/started', { threadId: THREAD, turnId: TURN, item: answer, startedAtMs: nowMs() })
+    notify('item/completed', { threadId: THREAD, turnId: TURN, item: answer, completedAtMs: nowMs() })
+  }
+  const ended = { id: TURN, items: error ? [] : [answer], itemsView: 'full', status: error ? 'failed' : 'completed', error, startedAt: turnStartedAt }
+  const history = historyOf(THREAD)
+  history.stored = true
+  history.turns.push(ended)
+  notify('turn/completed', { threadId: THREAD, turn: ended })
+  notify('thread/status/changed', { threadId: THREAD, status: { type: 'idle' } })
 }
 
 /**
@@ -1571,7 +1638,7 @@ rl.on('line', (line) => {
   // Client answering one of our server-initiated requests.
   if (message.id !== undefined && message.method === undefined) {
     if (flowWorker?.answer(message)) return
-    if (manager?.answered(message) || worker?.answered(message)) return
+    if (manager?.answered(message) || worker?.answered(message) || record?.answered(message)) return
     if (typeof message.result?.errorMessage === 'string') {
       notify('warning', {
         threadId: THREAD,
@@ -2688,6 +2755,7 @@ rl.on('line', (line) => {
         result: { config: { forced_login_method: forcedLoginMethod,
           ...(process.env['FAKE_CODEX_CONFIGURED_MODEL'] ? { model: process.env['FAKE_CODEX_CONFIGURED_MODEL'] } : {}),
           ...(process.env['FAKE_CODEX_CONFIGURED_PROVIDER'] ? { model_provider: process.env['FAKE_CODEX_CONFIGURED_PROVIDER'] } : {}),
+          ...(process.env['FAKE_CODEX_PROVIDERS'] ? { model_providers: JSON.parse(process.env['FAKE_CODEX_PROVIDERS']) } : {}),
           ...(process.env.FAKE_CODEX_TOOL_REVIEWERS_FILE ? JSON.parse(readFileSync(process.env.FAKE_CODEX_TOOL_REVIEWERS_FILE, 'utf8')) : {}),
           ...(nativeServers ? { mcp_servers: Object.fromEntries(nativeServersFor(params?.cwd).map(name => [name, { command: 'synthetic', enabled: true }])) } : {}) }, origins: {}, layers: null },
       })
@@ -2771,6 +2839,11 @@ rl.on('line', (line) => {
       }
       if (worker) {
         void worker.turn(params.threadId, params.input ?? [], turnId => send({ id, result: { turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null } } }), cwdByThread.get(params.threadId))
+        return
+      }
+      if (record) {
+        workingThreads.add(params.threadId)
+        void record.turn(params.threadId, params.input ?? [], cwdByThread.get(params.threadId), turnId => send({ id, result: { turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null } } }))
         return
       }
       THREAD = params.threadId
@@ -3021,7 +3094,9 @@ rl.on('line', (line) => {
         return
       }
       if (mode === 'turn') setImmediate(playTurn)
-      if (mode === 'limit') setImmediate(playLimit)
+      if (mode === 'signedOut') setImmediate(playSignedOut)
+      else if (mode === 'limit') setImmediate(playLimit)
+      else if (mode === 'offline') setImmediate(playOffline)
       if (mode === 'delegated-approval') setImmediate(() => {
         const parent = THREAD
         THREAD = `${parent}-child`
@@ -3105,6 +3180,7 @@ rl.on('line', (line) => {
         return
       }
       send({ id, result: {} })
+      if (record) record.steer(params.threadId, params.expectedTurnId, params.input ?? [])
       if (process.env.FAKE_CODEX_ECHO_STEER === '1') {
         const item = { id: 'steered-user', type: 'userMessage', content: params.input }
         notify('item/started', { threadId: params.threadId, turnId: params.expectedTurnId, item })

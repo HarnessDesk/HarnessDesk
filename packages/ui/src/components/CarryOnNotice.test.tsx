@@ -117,15 +117,18 @@ it('another account of the same agent is only in the list, and never "always"', 
   expect(decide).toHaveBeenCalledWith({ incidentId: 'incident-2', choice: 'switch', always: false, target: SIBLING })
 })
 
-it('cannot wait for a reset nobody knows, and says so once', () => {
+it('offers no wait for a reset nobody knows, and says once that none is known', () => {
   const view = incident({ choices: { target: incident().choices.target!, wait: false } })
   delete (view as { resetsAt?: number }).resetsAt
   mount(view)
-  const wait = button('Wait until reset')!
-  expect(wait.disabled).toBe(true)
-  expect(wait.title).toBe('No reset time known')
-  // Once: the detail says it, and no second line under the dimmed button repeats it (blind test kenji-18).
+  expect([...container.querySelectorAll('button')].map(one => one.textContent)).toEqual(['Continue in Beta', 'Stop', 'Other account…'])
   expect(container.textContent?.split(/No reset time/).length).toBe(2)
+})
+
+it('says which limit it was, and that another model may do, before another agent is taken', () => {
+  mount(incident({ limit: { window: 'week', model: 'Large' } }))
+  expect(container.textContent).toContain('Alpha · work reached its weekly limit for Large.')
+  expect(container.textContent).toContain(`Resets at ${clock(RESET)} · Another model may still have room`)
 })
 
 it('a billing refusal says what to do, and offers no wait for a reset that is not coming (blind tests sam-26, kenji-18)', () => {

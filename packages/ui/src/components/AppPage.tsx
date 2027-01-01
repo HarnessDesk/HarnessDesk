@@ -139,6 +139,7 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
   const away = sidebarPlacement(snapshot) !== 'column'
   const hidden = snapshot.hiddenApps.includes(id)
   useTopBar(scope.owner, {
+    heading: true,
     lead: <WindowControls />,
     corner: away,
     terminal: false,

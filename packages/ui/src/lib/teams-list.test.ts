@@ -64,7 +64,7 @@ describe('Teams list', () => {
   }
   expect(teamListRow(stalled).detail).toBe('Choose a target')
   // The Run's own story, the same words its Work view and Run card use.
-  expect(teamListRow(unrouted).detail).toMatch(/^Nothing in .+ follows “revise”, so .+ not reached\. Run again/)
+  expect(teamListRow(unrouted).detail).toMatch(/^The .+ step answered “revise”, and the Flow has no next step for that answer\.\nRun again from the first step/)
  })
  it('Hide only folds the current settled revision out of Active, never out of Settled; a change revives it', () => {
   const done = input('done','done'); const token = teamListRow(done).change

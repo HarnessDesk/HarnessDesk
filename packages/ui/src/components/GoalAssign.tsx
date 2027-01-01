@@ -72,7 +72,7 @@ export const GoalAssign = ({
               return (
                 <RowChoice
                   key={String(key)}
-                  title={sessionLabel(summary.title, summary.preview)}
+                  title={sessionLabel(summary)}
                   desc={summary.cwd} truncateDesc
                   selected={choice === key}
                   // Nothing chosen yet: the first row is the group's Tab stop, so

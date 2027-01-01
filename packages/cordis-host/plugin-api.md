@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.13.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.14.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -137,7 +137,7 @@ readonly EmulateResult.height: number
 readonly EmulateResult.scale?: number
 readonly EmulateResult.screenshot?: string
 readonly EmulateResult.width: number
-Evidence: type = { readonly added: number; readonly dirty?: boolean; readonly files: number; readonly from: string; readonly kind: "diff"; readonly removed: number; readonly to: string } | { readonly advisory?: true; readonly at: string; readonly counted?: boolean; readonly digest?: string; readonly dirty: boolean; readonly exit: null | number; readonly kind: "check"; readonly name: string; readonly run: string; readonly tail: string; readonly timedOut: boolean } | { readonly against?: readonly string[]; readonly at: string; readonly by: string; readonly kind: "review"; readonly reviewTarget?: ReviewTargetBinding; readonly verdict: string } | { readonly at: string; readonly checks: readonly CheckRun[]; readonly kind: "ci" } | { readonly at: string; readonly id: string; readonly kind: "finding"; readonly state: "open" | "repaired" | "withdrawn" } | { readonly exact: boolean; readonly kind: "spend"; readonly turns: number; readonly usd: number } | { readonly head: string; readonly kind: "pr"; readonly number: number; readonly state: "closed" | "merged" | "open"; readonly url: null | string }
+Evidence: type = { readonly added: number; readonly commits?: readonly string[]; readonly dirty?: boolean; readonly files: number; readonly from: string; readonly kind: "diff"; readonly removed: number; readonly to: string } | { readonly advisory?: true; readonly at: string; readonly counted?: boolean; readonly digest?: string; readonly dirty: boolean; readonly exit: null | number; readonly kind: "check"; readonly name: string; readonly run: string; readonly tail: string; readonly timedOut: boolean } | { readonly against?: readonly string[]; readonly at: string; readonly by: string; readonly kind: "review"; readonly reviewTarget?: ReviewTargetBinding; readonly verdict: string } | { readonly at: string; readonly checks: readonly CheckRun[]; readonly kind: "ci" } | { readonly at: string; readonly id: string; readonly kind: "finding"; readonly state: "open" | "repaired" | "withdrawn" } | { readonly exact: boolean; readonly kind: "spend"; readonly turns: number; readonly usd: number } | { readonly head: string; readonly kind: "pr"; readonly number: number; readonly state: "closed" | "merged" | "open"; readonly url: null | string }
 EvidenceCheckout: interface
 readonly EvidenceCheckout.branch: null | string
 readonly EvidenceCheckout.cwd: string
@@ -842,6 +842,7 @@ readonly SavedPicture.name: string
 readonly SavedPicture.path: string
 ScopeQuery: interface
 readonly ScopeQuery.enterCheckout?: boolean
+readonly ScopeQuery.noPlace?: string
 readonly ScopeQuery.runtime?: RuntimeId
 readonly ScopeQuery.sessionId?: SessionId
 readonly ScopeQuery.turnId?: TurnId

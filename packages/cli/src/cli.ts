@@ -2,7 +2,7 @@ import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/pro
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { ownStopReason, runStopper, stoppedLine, stepWords, teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, ownVersion, packagedApp, resolveDesk, versionOrder, type DeskPointer } from '@harnessdesk/client/node'
-import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, type ClientPlugin, type ClientPluginDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
+import { ASSISTANT_WAIT_MAX_MS, seatRunsWords, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, type ClientPlugin, type ClientPluginDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
 import { AGENT_ARGUMENT, CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, PLUGIN_ARGUMENT, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
@@ -353,10 +353,10 @@ export const COMMANDS = [
   {
     name: 'run changes', tier: 'read', methods: ['brief/changes'], flags: ['target'], execute: runChanges,
     usage: 'run changes <run>',
-    description: 'Shows what changed in a brief\'s folder since its conversation began, as a diff. Committed and uncommitted changes are both in it. A long one is cut, and a file that may hold a secret is named without its text.',
+    description: 'Shows what changed in a brief\'s folder since its conversation began, as a diff. Committed and uncommitted changes are both in it. What already lay changed in the folder before that is left out. A file that had changes before, and is different now, is named without its text, since what of it is the brief\'s cannot be told. A long one is cut, and a file that may hold a secret is named without its text.',
     arguments: [{ name: 'run', description: 'The id from `run start`. A flow’s changes are in its Team.' }],
     options: [],
-    json: 'A single object: `run`, `files` (`path`, `added`, `removed` and `diff` of each) and `truncated` when some of it is left out.',
+    json: 'A single object: `run`, `files` (`path`, `added`, `removed` and `diff` of each), `earlier` (the paths that had changes before the brief began, or were there without being in Git, and are different now) when there are any, and `truncated` when some of it is left out.',
     exits: { 0: 'Done.', 4: 'There is no such brief, or its folder is not in Git.' },
   },
   {
@@ -767,8 +767,10 @@ export interface CommandIo {
   readonly signal?: AbortSignal
   /** Stated to the desk on `client/hello`: the person allows an assistant on the desk before it may do anything. */
   readonly surface?: 'mcp'
-  /** What this call may ask the person to allow, and how long it can wait for the answer. */
+  /** What this call may ask the person to allow, and how long it can wait for the answer in all. The desk is asked in turns no longer than it takes at once. */
   readonly ask?: AssistantHelloAsk
+  /** Called when the desk has put a page up for the person and the call goes on waiting for their answer. What it returns is called when that wait is over. */
+  readonly onAsking?: () => () => void
   /** The MCP client's own name and version, stated, never trusted. */
   readonly peer?: { readonly name: string; readonly version: string }
   /** `run wait` only: called as the run is seen, so a long wait can report progress. */
@@ -854,8 +856,33 @@ async function apart(error: unknown, desk: string, io: CommandIo): Promise<unkno
   return error
 }
 
+/** How soon a call says that a page waits for the person: one answered faster was seen by them already. */
+const ASKING_SAID_MS = 1_500
+
+/**
+ * Connects, and waits for as long as the call can while the person is asked whether to allow this assistant. The desk
+ * answers one greeting within `ASSISTANT_WAIT_MAX_MS` and keeps its page up for longer than that, so a call that can
+ * wait longer greets again and joins the page. A no ends it at once, and so does anything else the desk says.
+ */
 async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscribe?: HostParams<'client/subscribe'>, onTransport?: (transport: ClientTransport) => void,
   policy: { outliveRestart?: boolean; signal?: AbortSignal } = {}): Promise<Client> {
+  if (!io.ask) return await openOnce(args, io, desk, subscribe, onTransport, policy)
+  const until = Date.now() + io.ask.waitMs
+  let answered: (() => void) | undefined, waitMs = Math.min(io.ask.waitMs, io.onAsking ? ASKING_SAID_MS : ASSISTANT_WAIT_MAX_MS)
+  try {
+    for (;;) {
+      try { return await openOnce(args, { ...io, ask: { ...io.ask, waitMs } }, desk, subscribe, onTransport, policy) } catch (error) {
+        const left = until - Date.now()
+        if (!(error instanceof WireCallError) || error.code !== 'assistantWaiting' || left <= 0) throw error
+        answered ??= io.onAsking?.()
+        waitMs = Math.min(left, ASSISTANT_WAIT_MAX_MS)
+      }
+    }
+  } finally { answered?.() }
+}
+
+async function openOnce(args: Arguments, io: CommandIo, desk: DeskPointer | undefined, subscribe: HostParams<'client/subscribe'> | undefined, onTransport: ((transport: ClientTransport) => void) | undefined,
+  policy: { outliveRestart?: boolean; signal?: AbortSignal }): Promise<Client> {
   // The command line keeps the desk it found for the whole invocation. An MCP
   // call finds it again on every reconnect: a desk restarted under a waiting
   // call has a new socket, and the old pointer would only ever say noDesk.
@@ -910,7 +937,7 @@ async function showFolder(client: Client, folder: string, io: CommandIo): Promis
 async function connectDesk(args: Arguments, io: CommandIo): Promise<number> {
   // An assistant's server runs in a folder nobody chose, so a relative one would name something else.
   if (args.folder !== undefined && io.surface === 'mcp' && !args.folder.startsWith('/')) usage('A folder is given as a full path')
-  const until = Date.now() + ASSISTANT_WAIT_MAX_MS
+  const until = Date.now() + (io.ask?.waitMs ?? ASSISTANT_WAIT_MAX_MS)
   const { opened } = await openDesk({ home: args.home, withinMs: OPENING_MS, assistant: io.surface === 'mcp', ...(io.signal ? { signal: io.signal } : {}) })
   const needs = [...(args.start ? ['start'] as const : []), ...(args.settings ? ['settings'] as const : [])]
   const client = await open(args, { ...io, ask: { needs, waitMs: Math.max(0, until - Date.now()) } })
@@ -1876,10 +1903,14 @@ async function runChanges(args: Arguments, io: CommandIo): Promise<number> {
   try {
     const changes = await client.call('brief/changes', { run: args.target! })
     output(io, args, changes, () => {
-      if (!changes.files.length) line(io, ['No changes.'])
+      if (!changes.files.length) line(io, [changes.earlier ? 'No changes that are the task’s for certain.' : 'No changes.'])
       for (const file of changes.files) {
         line(io, [file.path, `+${file.added}`, `-${file.removed}`])
         if (file.diff) io.out(terminalText(file.diff, true) + '\n')
+      }
+      if (changes.earlier) {
+        line(io, ['Changed before the task began as well, so what the task did to them is not known:'])
+        for (const path of changes.earlier) line(io, [path])
       }
       if (changes.truncated) line(io, ['Some of it is left out.'])
     })
@@ -1928,7 +1959,9 @@ async function showRun(args: Arguments, io: CommandIo): Promise<number> {
       const goal = await client.call('goal/read', { goal: run.goal })
       for (const id of seats) {
         const seat = goal.members.find(one => one.id === id) ?? goal.pastMembers?.find(one => one.id === id)
-        const label = seat?.seatLabel || client.hello.runtimes.find(one => one.id === seat?.session.runtime)?.name
+        // What the Seat's record says it ran on, as the desk's windows and a phone say it.
+        const runtime = client.hello.runtimes.find(one => one.id === seat?.session.runtime)?.name
+        const label = (seat?.seatLabel ? seatRunsWords(seat, runtime) : null) || runtime
         line(io, [seat?.role, args.seats || !seat ? `Seat ${id}` : null, seat?.agent?.name,
           label ?? (seat && !seat.agent ? 'Unknown agent' : null), !seat && !args.seats ? 'not recorded' : null])
         if (!args.seats) continue

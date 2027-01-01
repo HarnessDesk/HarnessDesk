@@ -1,4 +1,4 @@
-import type { FlowOrigin, RuntimeId, StartContext } from '@harnessdesk/protocol'
+import type { FlowOrigin, RuntimeId, SessionKey, StartContext } from '@harnessdesk/protocol'
 import { readView, type PaneView } from './layout'
 
 export const SETTINGS_SECTIONS = ['profile', 'general', 'appearance', 'notifications', 'shortcuts', 'workspaces', 'archive', 'history', 'storage', 'runtimes', 'models', 'skills', 'hooks', 'extensions', 'permissions', 'browser', 'computer', 'simulator', 'lead', 'phone', 'machines'] as const
@@ -29,7 +29,9 @@ export type PageDestination =
   | { readonly kind: 'library'; readonly section: 'skill'; readonly id?: string }
   | { readonly kind: 'library'; readonly section: 'mcp' | 'changes'; readonly id?: never }
   | { readonly kind: 'plugins'; readonly section: 'installed' | 'capabilities'; readonly id: string | null }
-  | { readonly kind: 'changes-review'; readonly root: string | null; readonly returnTo: WorkView }
+  /** `member`: opened from a Team, it is this member's changes, and its notes and questions go to that conversation.
+      `whole`: opened from all that is not merged yet, which can be more than that conversation's. */
+  | { readonly kind: 'changes-review'; readonly root: string | null; readonly returnTo: WorkView; readonly member?: SessionKey; readonly whole?: true; readonly commit?: string }
   /** A plugin's own screen, by plugin id (docs/plugin-isolation.md). */
   | { readonly kind: 'app'; readonly id: string }
 export type Destination = PageDestination | { readonly kind: 'work'; readonly view: WorkView }
@@ -187,7 +189,8 @@ export const readDestination = (raw: unknown, leadAvailable = false): Destinatio
     case 'plugins': return oneOf(data.section, ['installed', 'capabilities']) && nullable(data.id)
       ? { kind: 'plugins', section: data.section, id: data.id } : null
     case 'changes-review': { const view = workView(data.returnTo); return nullable(data.root) && view
-      ? { kind: 'changes-review', root: data.root, returnTo: view } : null }
+      ? { kind: 'changes-review', root: data.root, returnTo: view, ...(view.kind === 'room' && string(data.member) ? { member: data.member as SessionKey } : {}), ...(data.whole === true ? { whole: true as const } : {}),
+        ...(string(data.commit) && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(data.commit) ? { commit: data.commit } : {}) } : null }
     case 'app': return string(data.id) && /^[a-z0-9][a-z0-9-]{0,62}$/.test(data.id) ? { kind: 'app', id: data.id } : null
     default: return null
   }

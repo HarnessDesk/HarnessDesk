@@ -1123,6 +1123,7 @@ test('a message on an idle conversation is sent; on a working one it is queued a
         nextId: () => 'q-1',
         retiredPersonSeat: () => null,
         push: (entry: unknown) => announced.push(entry),
+        noteQueued: () => {},
         busy: (entry: { session: { status: { type: string } } }) => entry.session.status.type !== 'idle',
         sendNow: async (_entry: unknown, input: unknown) => {
           sent.push(input)
@@ -1268,7 +1269,7 @@ test('a legacy recent workspace keeps its opened spelling when the missing real 
   const folder = tempDir('hd-methods-recent-stalled-')
   const latest = { path: folder, name: 'folder', lastOpenedAt: 1 }
   const ctx = contextWith({
-    state: { state: { workspaces: [latest] } },
+    state: { deskWorktreeMark: () => ({}), state: { workspaces: [latest] } },
     workspaces: {
       gitStatus: async () => null,
       repoOf: async () => null,
@@ -1293,7 +1294,7 @@ test('recent workspaces measure only the latest directory and skip Git for an un
     const probes: string[] = [], resolutions: string[] = []
     const gitRead = async (path: string) => { probes.push(path); return null }
     const ctx = contextWith({
-      state: { state: { workspaces: [latest, older] } },
+      state: { deskWorktreeMark: () => ({}), state: { workspaces: [latest, older] } },
       workspaces: { gitStatus: gitRead, repoOf: gitRead, topLevel: gitRead,
         readFolder: async (path: string) => { resolutions.push(path); return { path: path === saved ? saved : live, identity: 'saved-dir' } } },
     })
@@ -1333,6 +1334,7 @@ test('a stalled identity write keeps the latest direct project in recents until 
   const started = new Promise<void>(resolve => { saving = resolve })
   const ctx = contextWith({
     state: {
+      deskWorktreeMark: () => ({}),
       state: { workspaces: [{ path, name: 'project', lastOpenedAt: 1 }] },
       rememberWorkspaceFolder: () => { saving(); return new Promise(() => {}) },
     },
@@ -1351,7 +1353,7 @@ test('a project replaced during a recent Git read publishes only its recorded fa
   const record = { path, realPath: path, folderIdentity: 'original', name: 'project', lastOpenedAt: 1 }
   let identity = 'original'
   const ctx = contextWith({
-    state: { state: { workspaces: [record] } },
+    state: { deskWorktreeMark: () => ({}), state: { workspaces: [record] } },
     workspaces: {
       readFolder: async () => ({ path, identity }),
       gitStatus: async () => { identity = 'replacement'; return { branch: 'other-project', headSha: 'other-head' } },
@@ -1367,7 +1369,7 @@ test('a newest recorded package keeps its checkout when Git can no longer read t
   const root = tempDir('hd-methods-recent-checkout-'), folder = join(root, 'linked', 'pkg')
   const identity = { project: root, checkoutRoot: join(root, 'linked'), gitCommonDir: join(root, '.git') }
   const ctx = contextWith({
-    state: { state: { workspaces: [{ path: join(root, 'alias'), realPath: folder, folderIdentity: 'known', shellIdentity: identity, name: 'pkg', lastOpenedAt: 1 }] } },
+    state: { deskWorktreeMark: () => ({}), state: { workspaces: [{ path: join(root, 'alias'), realPath: folder, folderIdentity: 'known', shellIdentity: identity, name: 'pkg', lastOpenedAt: 1 }] } },
     workspaces: { readFolder: async () => { throw new Error('missing folder') } },
   })
   const [entry] = await dispatch(ctx, 'workspace/recent', {})
@@ -1394,7 +1396,7 @@ test('the most recent workspace answers with an empty git status, repo and check
   let started!: () => void
   const reading = new Promise<void>(resolve => { started = resolve })
   const ctx = contextWith({
-    state: { state: { workspaces: [latest] } },
+    state: { deskWorktreeMark: () => ({}), state: { workspaces: [latest] } },
     workspaces: {
       // Every one of the three stalls on its own — none ever settles.
       gitStatus: () => { started(); return new Promise<null>(() => {}) },

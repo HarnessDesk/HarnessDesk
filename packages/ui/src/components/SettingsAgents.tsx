@@ -1518,7 +1518,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     <>
       <DestinationBar place="Add a runtime" />
       <Toolbar><SettingsBack onClick={onBack}>Back to Runtimes</SettingsBack></Toolbar>
-      <PageExplanation>Runtimes keep their own accounts, configuration and history. Each role uses its first ready runtime in seat order, so adding one can change future Team seats.</PageExplanation>
+      <PageExplanation>Adding one can change which runtime a Team’s roles start on.</PageExplanation>
       {searchVisible && <PageControls search={{label:"Search runtimes",placeholder:"Search runtimes",value:registryQuery,change:setRegistryQuery}}/>}
       {detected.length > 0 && <>
         <SectionHead level="label" name="Found on this Mac" />
@@ -2306,11 +2306,11 @@ const AgentDetail = ({
   return (
     <>
       <DestinationBar place={info.presentation.name} />
+      <PageOptions title={info.presentation.name} />
       <Toolbar>
         <SettingsBack label="Back to Runtimes" onClick={onBack}>Runtimes</SettingsBack>
         {info.origin === 'registry' && <Button variant="secondary" size="sm" onClick={() => setConfirmingRemove(true)}>Remove…</Button>}
       </Toolbar>
-      <PageOptions title={info.presentation.name} />
       {/* What it is and which build, on one line: the version used to float
           under the card on its own, and an update was a section further down
           that most visits never reached. */}
@@ -2569,7 +2569,6 @@ export const RuntimesSection = ({
           <PlusIcon size={13} />Add a runtime
         </Button>
       </Toolbar>}
-<PageExplanation>What your Agents run on: the runtimes HarnessDesk can start, and the accounts each is signed in as.</PageExplanation>
       {/* Which account to spend first, when an allowance is about to refill unspent: the page that lists the accounts
           is where that choice is made (Q15). The Dashboard and the Lead say the same sentence. */}
       {pacing && <Note>{pacing}</Note>}

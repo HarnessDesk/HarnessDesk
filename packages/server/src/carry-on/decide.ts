@@ -1,4 +1,4 @@
-import type { CarryOnCause, CarryOnChoice, CarryOnMode, CarryOnScope, CarryOnTargetState, ModelInfo } from '@harnessdesk/protocol'
+import { carryOnModelText, isWindowReset, type CarryOnCause, type CarryOnChoice, type CarryOnMode, type CarryOnScope, type CarryOnTargetState, type ModelInfo } from '@harnessdesk/protocol'
 
 /**
  * What to do when a conversation reaches its usage limit — the pure half.
@@ -158,21 +158,33 @@ export const decide = (input: DecideInput, now: number): CarryOnAction => {
 }
 
 /**
+ * A model as the markers say it: its own name, or the name of the one an alias
+ * stands for. Nothing for an agent's bare "default", which names no model.
+ */
+export const modelNameOf = (models: readonly ModelInfo[], id: string | undefined): string | undefined => {
+  const known = models.find(model => model.id === id)
+  const meant = known?.aliasOf === undefined ? undefined : models.find(model => model.id === known.aliasOf)
+  return carryOnModelText((meant ?? known)?.displayName ?? id)
+}
+
+/**
  * The model a move continues on: the same id when the target lists it, else
  * the target's default. Never one the target hides. Across agents model ids do
- * not carry, so a handoff to another agent always takes the default.
+ * not carry, so a handoff to another agent always takes the default. `called` is
+ * what the current one is named, for the note.
  */
 export const chooseModel = (
   current: string | undefined,
   models: readonly ModelInfo[],
   sameAgent: boolean,
+  called = current,
 ): { readonly model: string | undefined; readonly note?: string } => {
   const visible = models.filter(model => !model.hidden)
   const fallback = (visible.find(model => model.isDefault) ?? visible[0])?.id
   if (!sameAgent) return { model: fallback }
   if (current && visible.some(model => model.id === current)) return { model: current }
   if (!current) return { model: fallback }
-  return { model: fallback, ...(fallback ? { note: `${current} is not on this account; using ${fallback}` } : {}) }
+  return { model: fallback, ...(fallback ? { note: `${called} is not on this account; using ${modelNameOf(models, fallback) ?? 'its default model'}` } : {}) }
 }
 
 /** What a meter says about the stuck account, read fresh after the failure. */
@@ -189,18 +201,21 @@ export interface MeterReading {
  *
  * - `retrying`: the backend is handling it; nothing.
  * - `credits`: exhausted; `billing` when the adapter read it as the account's billing or balance.
- * - `rateLimit`: exhausted when the meter says reached or blocked; otherwise a
+ * - `rateLimit`: exhausted when the meter says reached or blocked, or when the refusal names a reset further off than a
+ *   throttle lasts (`isWindowReset`, the rule the window reads it by too); otherwise a
  *   throttle, which backs off on the same account before it becomes a limit.
  * - no code: a limit only when a fresh meter reads blocked.
  */
 export const limitCauseOf = (
-  error: { readonly code?: string; readonly retrying?: boolean; readonly billing?: true } | null | undefined,
+  error: { readonly code?: string; readonly retrying?: boolean; readonly billing?: true; readonly resetsAt?: number } | null | undefined,
   meter: MeterReading | null,
+  /** When the turn ended. */
+  endedAt = Date.now(),
 ): CarryOnCause | 'throttle' | null => {
   if (!error || error.retrying) return null
   // The adapter read the refusal as the account's billing: money to add, never a reset to wait for.
   if (error.code === 'credits') return error.billing ? 'billing' : 'credits'
-  if (error.code === 'rateLimit') return meter && (meter.reached || meter.blocked) ? 'rateLimit' : 'throttle'
+  if (error.code === 'rateLimit') return meter && (meter.reached || meter.blocked) || isWindowReset(error.resetsAt, endedAt) ? 'rateLimit' : 'throttle'
   if (error.code === undefined || error.code === null || error.code === '' || error.code === 'unknown') return meter?.blocked ? 'blocked' : null
   return null
 }

@@ -55,6 +55,9 @@ import {
   admitToolWorkspace,
   canonicalScopeQuery,
   TOOL_CHECKOUT_CHANGED,
+  admissionOf,
+  admittedScope,
+  NoPlace,
   toolWorkspaceFor,
   canonicalRoot,
   setEditorEngine,
@@ -209,10 +212,44 @@ const DEFAULT_APP_CALL_GRACE_MS = 5_000
 const DEFAULT_APP_CALL_RESTARTS = { count: 3, withinMs: 10 * 60_000 } as const
 const IOS_NOT_GRANTED = 'This plugin has no simulator access: it was not granted when the plugin was installed, or its manifest has changed since.'
 
+/** An invocation of the process, by the name its lease was handed under. */
+interface Leased {
+  readonly lease: CapabilityLease | undefined
+  readonly hold: () => () => void
+  readonly started?: { readonly scope: ScopeQuery; readonly by: PluginJobStarter }
+  readonly job?: AbortSignal
+  /** Set for a job: its id, and the artifacts being put under it. While its lease is here, one may be. */
+  readonly jobId?: string
+  readonly puts?: Set<Promise<unknown>>
+  /**
+   * Set for what runs in a call one plugin made to another: the call itself, which what the host asks a person for it
+   * names both plugins by.
+   */
+  readonly behind?: PluginCallNow
+  /**
+   * Set with it: aborted once that call is over. Whatever is asked on the lease after that is refused (`#leased`), and
+   * what it was doing is stopped, though the tool itself may not have ended yet.
+   */
+  readonly over?: AbortSignal
+  /**
+   * Set for an agent's tool call: the conversation `ctx.consent` asks in, when the call ends, and who to tell while
+   * it waits on the person. One object per call, so it is also the call's identity: a token issued to it is spent
+   * in it or not at all.
+   */
+  readonly call?: {
+    readonly scope: ScopeQuery; readonly signal: () => AbortSignal; readonly waiting?: (open: boolean) => void
+    /** The plugin the call is made for, when another plugin made it: named on every step it puts to the person. */
+    readonly calledBy?: PluginCaller
+  }
+  /** The conversation and the project of a call that was put somewhere, also once it is over: where a job it starts belongs. */
+  readonly of?: ScopeQuery
+}
+
 /** What the lease of a call one plugin made to another starts with. */
 const PLUGIN_CALL_LEASE = 'plugin-call:'
 /** What a job's starts with: one that is no longer held is a job's that ended, and what is left of its code starts no program. */
 const JOB_LEASE = 'job:'
+const UNKNOWN_CALL_REFUSAL = 'Refused: this names no call of this plugin.'
 
 interface ForgeLease {
   readonly controller: AbortController
@@ -555,45 +592,38 @@ export class PluginHostProcess {
    * is held (a page's call). `started` is what a job started on the lease
    * records: the call's own scope and who made it, as the host knows them.
    */
-  readonly #capabilityLeases = new Map<string, {
-    readonly lease: CapabilityLease | undefined
-    readonly hold: () => () => void
-    readonly started?: { readonly scope: ScopeQuery; readonly by: PluginJobStarter }
-    readonly job?: AbortSignal
-    /** Set for a job: its id, and the artifacts being put under it. While its lease is here, one may be. */
-    readonly jobId?: string
-    readonly puts?: Set<Promise<unknown>>
-    /**
-     * Set for what runs in a call one plugin made to another: the call itself, which what the host asks a person for it
-     * names both plugins by.
-     */
-    readonly behind?: PluginCallNow
-    /**
-     * Set with it: aborted once that call is over. Whatever is asked on the lease after that is refused (`#leased`), and
-     * what it was doing is stopped, though the tool itself may not have ended yet.
-     */
-    readonly over?: AbortSignal
-    /**
-     * Set for an agent's tool call: the conversation `ctx.consent` asks in, when the call ends, and who to tell while
-     * it waits on the person. One object per call, so it is also the call's identity: a token issued to it is spent
-     * in it or not at all.
-     */
-    readonly call?: {
-      readonly scope: ScopeQuery; readonly signal: () => AbortSignal; readonly waiting?: (open: boolean) => void
-      /** The plugin the call is made for, when another plugin made it: named on every step it puts to the person. */
-      readonly calledBy?: PluginCaller
-    }
-  }>()
+  readonly #capabilityLeases = new Map<string, Leased>()
+  /**
+   * Where the calls into this process were put, by the number the name of each one's lease ends with. What a call leaves
+   * running goes on asking by that name, and works where the call did. A page's call was put nowhere: it is background work.
+   * There are as many as there are conversations in places, not as there are calls.
+   */
+  readonly #begun: { readonly lease: CapabilityLease | undefined; readonly scope: ScopeQuery }[] = []
+  readonly #begunAt = new Map<string, number>()
+
+  /** A name for a call's lease, which says where the call was put for as long as this process is known. */
+  #leaseName(kind: '' | typeof PLUGIN_CALL_LEASE | typeof JOB_LEASE, given: CapabilityLease | undefined, { runtime, sessionId, workspaceRoot }: ScopeQuery): string {
+    // A job's own folder goes with the job.
+    const { jobFolder: _folder, jobRunning: _running, ...lease } = given ?? { enterCheckout: false }
+    const place = { lease: given && { ...lease, ended: true as const }, scope: { ...(runtime ? { runtime } : {}), ...(sessionId ? { sessionId } : {}), ...(workspaceRoot === undefined ? {} : { workspaceRoot }) } }
+    const key = JSON.stringify(place), at = this.#begunAt.get(key) ?? this.#begun.push(place) - 1
+    this.#begunAt.set(key, at)
+    return `${kind}${randomUUID()}@${at}`
+  }
 
   /**
-   * The invocation a request from the process names, if it is one in flight.
-   * One made for another plugin whose own call is over is refused here, never
-   * taken for background work.
+   * What a request from the process asks on: the invocation it names, in flight or over, and undefined for one that names
+   * none, which is background work the plugin began by itself. A name this host never gave is refused, never taken for
+   * that, and so is one of a call made for another plugin whose own call is over.
    */
-  #leased(raw: unknown) {
+  #leased(raw: unknown): Leased | undefined {
+    if (raw === undefined) return undefined
     const leased = typeof raw === 'string' ? this.#capabilityLeases.get(raw) : undefined
-    if (leased?.over?.aborted) throw new Error(CALLER_GONE_REFUSAL)
-    return leased
+    if (leased?.over?.aborted || !leased && this.#callerGone(raw)) throw new Error(CALLER_GONE_REFUSAL)
+    if (leased) return leased
+    const begun = typeof raw === 'string' ? this.#begun[Number(/@(\d+)$/.exec(raw)?.[1])] : undefined
+    if (!begun) throw new Error(UNKNOWN_CALL_REFUSAL)
+    return { lease: begun.lease, hold: () => () => {}, ...(begun.lease ? { of: begun.scope } : {}), ...(String(raw).startsWith(JOB_LEASE) ? { job: AbortSignal.abort() } : {}) }
   }
 
   /**
@@ -704,9 +734,10 @@ export class PluginHostProcess {
    * it runs in, as `ctx.fs` serves it. A call admitted to the open
    * workspace's checkout is in the workspace as it was opened (a subfolder,
    * a linked worktree); another checkout is itself; a call that names none
-   * (a command, a hook, a call outside a lease) is in the open workspace.
+   * (a command, a hook, a call outside a lease) is in the open workspace. One without a folder is in no project.
    */
   projectRootFor(lease: CapabilityLease | undefined): string | undefined {
+    if (lease?.noPlace !== undefined) return undefined
     return this.#capabilities ? this.#capabilities.readsUnder(lease) : lease?.root ?? this.#openRoot ?? undefined
   }
 
@@ -734,10 +765,12 @@ export class PluginHostProcess {
     const puts = new Set<Promise<unknown>>()
     let capabilityLease: string | undefined
     if (this.#capabilities) {
-      capabilityLease = `${JOB_LEASE}${randomUUID()}`
       const root = request.scope.workspaceRoot
+      const lease: CapabilityLease = { ...(root === undefined ? {} : { root }), ...(request.scope.noPlace === undefined ? {} : { noPlace: request.scope.noPlace }),
+          enterCheckout: request.scope.enterCheckout === true, ...(keepsFolder(request) ? { folder: root ?? null } : {}), jobFolder: request.workDir, jobRunning: () => !settled }
+      capabilityLease = this.#leaseName(JOB_LEASE, lease, request.scope)
       this.#capabilityLeases.set(capabilityLease, {
-        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true, ...(keepsFolder(request) ? { folder: root ?? null } : {}), jobFolder: request.workDir, jobRunning: () => !settled },
+        lease,
         hold: () => lifetime.hold(),
         // A job this job starts is started by whoever started this one, as it
         // is in the host's own process: an agent's job stays an agent's.
@@ -838,9 +871,9 @@ export class PluginHostProcess {
           throw new Error('Use declared Flow steps or start the job from a separate invocation.')
         }
         const kind = text('kind')
-        const folder = leased?.lease?.folder
-        const scope = !leased?.started ? await this.#options.openProject?.()
-          : folder === undefined ? leased.started.scope : commandJobScope(leased.started.scope, folder, this.#openFolder)
+        const folder = leased?.lease?.folder, from = leased?.started?.scope ?? leased?.of
+        const scope = !from ? await this.#options.openProject?.()
+          : folder === undefined ? from : commandJobScope(from, folder, this.#openFolder)
         return waiting(() => work.startJob(plugin, {
           kind,
           ...(params['input'] !== undefined ? { input: params['input'] } : {}),
@@ -885,7 +918,9 @@ export class PluginHostProcess {
         const job = put.job === undefined ? undefined : [...this.#capabilityLeases.values()].find((entry) => entry.jobId === put.job)
         if (put.job !== undefined && !job) throw new Error('That job has ended; an artifact is put while its job runs.')
         const release = leased?.hold()
-        const putting = work.putArtifact(plugin, put, leased?.lease ? leased.lease.root : this.#openRoot ?? undefined, this.#capabilities.readsUnder(leased?.lease))
+        const noPlace = leased?.lease?.noPlace
+        const putting = work.putArtifact(plugin, put, leased?.lease ? leased.lease.root ?? leased.lease.folder ?? undefined : this.#openRoot ?? undefined,
+          noPlace === undefined ? this.#capabilities.readsUnder(leased?.lease) : undefined, noPlace)
         job?.puts?.add(putting)
         try {
           return await putting
@@ -2381,16 +2416,16 @@ export class PluginHostProcess {
    * The call is checked against the permissions the person agreed to, which
    * the host holds; nothing the process says about itself widens them. The
    * lease names the invocation the call belongs to, and the call runs in the
-   * checkout the host admitted for it. A lease this process was not handed,
-   * or one whose invocation has ended, is background work, and runs in the
-   * open workspace — where background work in the host has always run.
+   * checkout the host admitted for it, also when it comes after the answer.
+   * One that names none is background work, and runs in the open workspace —
+   * where background work in the host has always run. A name this process was
+   * not handed is refused.
    */
   async #serveCapability(raw: unknown): Promise<unknown> {
     const capabilities = this.#capabilities
     if (!capabilities) throw new Error('The installer process runs no plugin.')
     const params = typeof raw === 'object' && raw !== null ? raw as { readonly lease?: unknown; readonly call?: unknown } : {}
     const leased = this.#leased(params.lease)
-    const jobOver = !leased && typeof params.lease === 'string' && params.lease.startsWith(JOB_LEASE) ? AbortSignal.abort() : undefined
     const call = readCapabilityRequest(params.call)
     // While the host does the work, the invocation's deadline waits for it,
     // up to the call's own bound: a plugin is not timed out for waiting on
@@ -2405,7 +2440,7 @@ export class PluginHostProcess {
     const bound = setTimeout(release, capabilityWorkMs(call) * (this.#options.requestTimeoutScale ?? 1))
     bound.unref?.()
     try {
-      return await resumePluginCall(leased?.behind, () => capabilities.serve(call, leased?.lease, leased?.job ?? leased?.over ?? jobOver, this.#programOutput(call)))
+      return await resumePluginCall(leased?.behind, () => capabilities.serve(call, leased?.lease, leased?.job ?? leased?.over, this.#programOutput(call)))
     } finally {
       clearTimeout(bound)
       release()
@@ -2452,7 +2487,8 @@ export class PluginHostProcess {
     if (!plugin.permissions.workspace.read) throw new PermissionDenied('workspace.read', 'this plugin cannot read the workspace')
     const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
     const leased = this.#leased(params['lease'])
-    const root = (leased?.lease ? leased.lease.root : this.#openRoot) ?? null
+    if (leased?.lease?.noPlace !== undefined) throw new NoPlace(leased.lease.noPlace)
+    const root = (leased?.lease ? leased.lease.root ?? leased.lease.folder : this.#openRoot) ?? null
     if (!root) throw new Error(RUN_RECORD_NO_PROJECT)
     return readRunRecord(parseRunRecordQuery(params['query'], 'query'), root)
   }
@@ -2528,17 +2564,21 @@ export class PluginHostProcess {
 
   /**
    * The checkout an invocation's capability calls run in: the one the host
-   * admitted for a tool call or a context read, as the kernel runs those in
-   * the host; the folder a command started in, for as long as it runs; and
-   * the open workspace for a hook, as there.
+   * admitted for a tool call, a context read, or the call a hook is about, as
+   * the kernel runs those in the host; the folder a command started in, for as
+   * long as it runs; and none, with the reason, where the host has none for it.
    */
   #leaseFor(method: string, params: unknown): CapabilityLease {
-    if (method === 'command/run') return { enterCheckout: false, folder: (params as PluginHostMethods['command/run']['params']).folder }
-    if (method !== 'tool/invoke' && !method.startsWith('context/')) return { enterCheckout: false }
-    const input = params as { readonly scope?: ScopeQuery; readonly query?: ScopeQuery }
-    const scope = input.scope ?? input.query
+    if (method === 'command/run') {
+      const { folder, scope: { noPlace } } = params as PluginHostMethods['command/run']['params']
+      return { enterCheckout: false, ...(noPlace === undefined ? { folder } : { noPlace }) }
+    }
+    const input = params as { readonly scope?: ScopeQuery; readonly query?: ScopeQuery; readonly invocation?: HookInvocation }
+    // A hook works where the call it is about does.
+    if (method !== 'tool/invoke' && !method.startsWith('context/') && !method.startsWith('hooks/')) return { enterCheckout: false }
+    const scope = input.scope ?? input.query ?? input.invocation?.scope
     const root = scope?.workspaceRoot
-    return { ...(root === undefined ? {} : { root }), enterCheckout: scope?.enterCheckout === true }
+    return { ...(root === undefined ? {} : { root }), ...(scope?.noPlace === undefined ? {} : { noPlace: scope.noPlace }), enterCheckout: scope?.enterCheckout === true }
   }
 
   /**
@@ -2698,11 +2738,12 @@ export class PluginHostProcess {
         // The agent's call itself, from the host: a question the plugin asks is withdrawn when it is gone, and its
         // caller told while it waits on the person.
         const callSignal = toolCallSignal(), callWaiting = toolCallWaiting()
-        capabilityLease = `${behind ? PLUGIN_CALL_LEASE : ''}${randomUUID()}`
-        const callScope = (params as { readonly scope?: ScopeQuery }).scope
+        const input = params as { readonly scope?: ScopeQuery; readonly query?: ScopeQuery; readonly invocation?: HookInvocation }
+        const callScope = input.scope, lease = this.#leaseFor(method, params), of = callScope ?? input.query ?? input.invocation?.scope ?? {}
+        capabilityLease = this.#leaseName(behind ? PLUGIN_CALL_LEASE : '', lease, of)
         const by: PluginJobStarter | undefined = method === 'tool/invoke' ? 'agent' : method === 'command/run' ? 'person' : undefined
         this.#capabilityLeases.set(capabilityLease, {
-          lease: this.#leaseFor(method, params), hold: () => lifetime.hold(), ...(behind && over ? { behind, over: over.signal } : {}),
+          lease, of, hold: () => lifetime.hold(), ...(behind && over ? { behind, over: over.signal } : {}),
           ...(by && callScope ? { started: { scope: callScope, by } } : {}),
           ...(method === 'tool/invoke'
             ? { call: {
@@ -2728,7 +2769,7 @@ export class PluginHostProcess {
       appCall = randomUUID()
       params = { ...plain, call: appCall } as PluginHostMethods[M]['params']
       if (this.#capabilities) {
-        capabilityLease = randomUUID()
+        capabilityLease = this.#leaseName('', undefined, {})
         this.#capabilityLeases.set(capabilityLease, { lease: undefined, hold: () => lifetime.hold() })
         params = { ...params, capabilityLease } as PluginHostMethods[M]['params']
       }
@@ -3567,7 +3608,8 @@ export class SupervisedExtensionHost {
           status: (plugin) => this.#callStatus(plugin),
         },
         openProject: async () => {
-          const { workspaceRoot } = await this.#shellScope({})
+          const { workspaceRoot, noPlace } = await this.#shellScope({})
+          if (noPlace !== undefined) throw new Error(noPlace)
           return workspaceRoot === undefined ? undefined : { workspaceRoot }
         },
         projectConfig: (root) => projectConfig(root, member.id, member.facts),
@@ -4008,8 +4050,7 @@ export class SupervisedExtensionHost {
     return [...this.#kernel.plugins(), ...[...this.#members.values()].map((member) => this.#describe(member))]
   }
 
-  #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined
-    ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }
+  #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => admissionOf(scope)
 
   setPictureEngine(engine: import('@harnessdesk/cordis-host').PictureEngine): void {
     this.#kernel.setPictureEngine(engine)
@@ -4395,7 +4436,8 @@ export class SupervisedExtensionHost {
    * folder, by its real path.
    */
   async #commandFolderStands({ scope }: JobRunRequest): Promise<void> {
-    await this.#shellScope(scope)
+    const { noPlace } = await this.#shellScope(scope)
+    if (noPlace !== undefined) throw new Error(noPlace)
     assertCommandFolder(scope.workspaceRoot ?? null, this.#openFolder)
   }
 
@@ -4411,12 +4453,7 @@ export class SupervisedExtensionHost {
   }
 
   async #shellScope(scope: ScopeQuery, verified?: WorkspaceAdmission): Promise<ScopeQuery> {
-    const { workspaceRoot: _hint, enterCheckout: _mode, ...identity } = scope
-    const admitted = verified ?? await this.#shellWorkspaceResolver(scope)
-    const workspaceRoot = typeof admitted === 'string' ? admitted : admitted?.root
-    const enterCheckout = typeof admitted === 'object' && admitted.enterCheckout
-    return Object.freeze(canonicalScopeQuery({ ...identity, ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
-      ...(enterCheckout ? { enterCheckout: true } : {}) }))
+    return Object.freeze(admittedScope(scope, verified ?? await this.#shellWorkspaceResolver(scope)))
   }
 
   setBrowserResolver(resolve: (scope: ScopeQuery) => string | undefined): void {
@@ -4507,6 +4544,8 @@ export class SupervisedExtensionHost {
         .map((hook) => ({ hook, member, proc: member.proc! })))
     // A stable sort: equal priorities keep install order, then registration order.
     matching.sort((a, b) => a.hook.priority - b.hook.priority)
+    // Admitted here, as a tool call's scope is: the process works where it is told.
+    if (matching.length > 0) invocation = { ...invocation, scope: toolWorkspaceFor(invocation.scope)?.scope ?? await this.#shellScope(invocation.scope ?? {}) }
     for (const { hook, member, proc } of matching) {
       try {
         const { failure, ...verdict } = await proc.call('hooks/runOne', { id: proc.strip(hook.id), invocation }, { registrationId: hook.id })
@@ -4661,8 +4700,14 @@ export class SupervisedExtensionHost {
     owner?: string,
     expected?: CommandContribution,
   ): Promise<boolean> {
-    // Read before anything is awaited: the folder that is open as the command starts is the one a yes was given for.
-    const folder = this.#openFolder
+    // Read before anything is awaited: the folder that is open as the command starts is the one a yes was given for. One given
+    // in a conversation works in that conversation's own.
+    const open = this.#openFolder
+    if (!this.commandFor(name, scope, owner)) return false
+    const { workspaceRoot, noPlace } = scope.sessionId === undefined ? {} as ScopeQuery : await this.#shellScope(scope)
+    // One in a conversation without a folder runs too, and is told why there is none if it asks for it.
+    if (noPlace !== undefined) scope = { ...scope, noPlace }
+    const folder = noPlace === undefined ? workspaceRoot ?? open : null
     if (await this.#kernel.runCommand(name, argument, scope, owner, expected, folder)) return true
     const proc = this.#commandMember(name, owner)?.proc
     if (!proc) return false
@@ -4994,6 +5039,8 @@ export class SupervisedExtensionHost {
   async #projectRefusalFor(proc: PluginHostProcess, scope: ScopeQuery): Promise<string | null> {
     const member = [...this.#members.values()].find((candidate) => candidate.proc === proc)
     if (!member) return null
+    // The project's own file says what it refuses, and a call without a folder is in no project.
+    if (scope.noPlace !== undefined) return null
     const lease = scope.workspaceRoot === undefined ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }
     return projectRefusal(proc.projectRootFor(lease), member.id, member.facts)
   }

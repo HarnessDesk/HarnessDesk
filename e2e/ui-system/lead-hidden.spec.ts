@@ -1,5 +1,5 @@
 import { readdir } from 'node:fs/promises'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { bounded, buildHostRenderer } from './host-renderer'
 import { openLeadHost } from './lead-host'
 
@@ -13,6 +13,10 @@ const structure = (node: Element) => ({
   roles: [...node.querySelectorAll('[role]')].map(element => [element.getAttribute('role'), element.getAttribute('aria-label')]),
   controls: [...node.querySelectorAll('button,input,select,textarea')].map(element => [element.tagName, element.getAttribute('aria-label'), element.getAttribute('type')]),
 })
+const barOf = (page: Page) => page.locator('[data-slot="top-bar"]:visible')
+/** A page is its body and what it puts in the window's bar: its name, its views, what narrows it and its act. */
+const read = async (page: Page, body: Locator) => JSON.stringify([await body.evaluate(structure),
+  ...await Promise.all(['name', 'views', 'acts'].map(place => barOf(page).locator(`[data-topbar="${place}"]`).evaluate(structure)))])
 const settleDestination = async (page: Page, destination: string) => {
   await bounded(`settle ${destination} destination`, () => page.evaluate(async value => {
     const store = (window as any).__hdStore
@@ -33,9 +37,9 @@ for (const theme of ['light', 'dark'] as const) test(`the flag-off host preserve
     for (const [label, destination] of destinations) {
       await baseline.page.locator('[aria-label="Main sections"]').getByRole('button', { name: label, exact: true }).click()
       const body = baseline.page.locator(`[data-page-destination="${destination}"]:visible`)
-      await expect(body.getByRole('heading', { name: label, exact: true }).first()).toBeVisible()
+      await expect(barOf(baseline.page).getByRole('heading', { name: label, exact: true, level: 1 })).toBeVisible()
       await settleDestination(baseline.page, destination)
-      expected.set(destination, JSON.stringify(await body.evaluate(structure)))
+      expected.set(destination, await read(baseline.page, body))
     }
   } finally { await baseline.close() }
   // Rig homes and extension ownership are process-scoped, so compare two
@@ -52,11 +56,11 @@ for (const theme of ['light', 'dark'] as const) test(`the flag-off host preserve
       await sections.getByRole('button', { name: label, exact: true }).click()
       const body = page.locator(`[data-page-destination="${destination}"]:visible`)
       await expect(body).toBeVisible()
-      await expect(body.getByRole('heading', { name: label, exact: true }).first()).toBeVisible()
+      await expect(barOf(page).getByRole('heading', { name: label, exact: true, level: 1 })).toBeVisible()
       await settleDestination(page, destination)
       // Read real DOM contracts from the same screen with the feature enabled;
       // variable ids and isolated project paths never enter the comparison.
-      await expect.poll(async () => JSON.stringify(await body.evaluate(structure))).toBe(expected.get(destination))
+      await expect.poll(() => read(page, body)).toBe(expected.get(destination))
     }
     // Finish the same destination path as the enabled baseline before any side trips.
     for (const [label, destination] of destinations) {

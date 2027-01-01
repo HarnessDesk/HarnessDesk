@@ -1,3 +1,4 @@
+import { phoneJson } from './phone-json.js'
 import type { PhoneRefusalReason } from '@harnessdesk/protocol'
 import { FirstPhoneMessage, PhoneToDesk, CloseCode, type DeskPlatform, type RefusalReason } from '@harnessdesk/contract'
 import {
@@ -262,7 +263,7 @@ export class PhoneEndpoint {
       clearTimeout(timer)
     }
     if (this.#stage === 'open' && session) {
-      const plain = utf8(JSON.stringify({ t: 'error', code: CloseCode.REVOKED, message: reason, reason: 'removed' }))
+      const plain = utf8(phoneJson({ t: 'error', code: CloseCode.REVOKED, message: reason, reason: 'removed' }))
       const said = this.#outbound.then(async () => {
         if (this.closed) return
         const frame = await session.seal(plain)
@@ -546,13 +547,13 @@ export class PhoneEndpoint {
     const session = this.#session
     if (this.closed || this.#removed || !session) return
     try {
-      const plain = utf8(JSON.stringify(message))
+      const plain = utf8(phoneJson(message))
       if (!this.#sendBudget.take(plain.byteLength)) return this.#close(CloseCode.RATE_LIMITED, 'too much to send')
       const send = this.#outbound.then(async () => {
         if (this.closed || this.#removed) return
         const other = instead?.() ?? null
         if (other === UNSENT) return
-        const frame = await session.seal(other === null ? plain : utf8(JSON.stringify(other)))
+        const frame = await session.seal(other === null ? plain : utf8(phoneJson(other)))
         if (!this.closed && this.transport.send(frame) === false) this.#close(CloseCode.RATE_LIMITED, 'too much to send')
       }).catch(error => this.#fail(error)).finally(() => this.#sendBudget.release(plain.byteLength))
       this.#outbound = send

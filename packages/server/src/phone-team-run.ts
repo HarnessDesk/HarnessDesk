@@ -2,7 +2,7 @@ import type {
   EvidenceRecord, FlowExecution, FlowLanded, FlowPolicy, Intent,
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunPathStep, PhoneRunPlan, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
-import { endedOnPersonAnswer, landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
+import { UNROUTED_WORDS, endedOnPersonAnswer, landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
 import { comparisonMergeOf, runReasonWords, runRound, runStopper, runStory, shownOutcome } from '@harnessdesk/client/views'
 
 import { phoneTeamTitle, scrub, scrubText, scrubTextStrict } from './phone-redact.js'
@@ -350,8 +350,10 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   // However the engine settled it. With no rule and no list of endings for its last step, the engine ends a Run as
   // complete whatever the word was; and a word a person gave at the desk for an agent's card records no review.
   const refused = lastKind === 'agent' && !lastCards.every(id => endsWell(policy, lastRound!.role, cardOf.get(id)?.outcome ?? ''))
+  // A check that ended the Run on an answer no step follows leaves it with nowhere to go, however its results read.
+  const stranded = execution.end?.kind === 'unrouted' && lastKind === 'check'
   const handed = (running && lastKind === 'person' && lastCards.some(open) && !lastCards.some(answered) && landsChange(policy, lastRound!.role)) ||
-    (execution.state === 'settled' && lastKind !== null && lastKind !== 'person' && lastCards.length > 0 && lastCards.every(answered) && !refused)
+    (execution.state === 'settled' && !stranded && lastKind !== null && lastKind !== 'person' && lastCards.length > 0 && lastCards.every(answered) && !refused)
   // A round before the last that is not closed is work under way, whoever's step it is but the person's.
   const earlier = execution.rounds.some(round => round !== lastRound && round.state !== 'closed' && stepKind(policy, round.role) !== 'person')
   const ready = subject.commit !== null && handed && !earlier && !unsettled &&
@@ -365,6 +367,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     : execution.end?.kind === 'stopped' ? 'stopped'
     : working ? 'running'
     : checks.some(check => check.state === 'failed') ? 'checks-failed'
+    : stranded ? 'needs-you'
     : counted.some(review => !review.approves) ? 'changes-requested'
     : needs.length > 0 ? 'needs-you'
     : running ? 'running'
@@ -374,7 +377,9 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const startedByName = by?.via === 'phone' ? scrub(by.name ?? '', 40) : ''
   const stopper = runStopper(execution.end)
   const stoppedByName = scrub(stopper?.name ?? '', 40)
-  const reason = !running || state === 'needs-you' ? scrub(execution.reason ?? '', 240) : ''
+  // Where an answer no step follows ended it, the host's reason is its own record, with rule ids and card numbers:
+  // `why` tells it instead.
+  const reason = execution.end?.kind !== 'unrouted' && (!running || state === 'needs-you') ? scrub(execution.reason ?? '', 240) : ''
   // What is ready or landed waits for its person or for nobody, and `landing` says so.
   const why = landing === 'not-ready' ? scrubTextStrict(whyItStands(facts) ?? '', WHY_LIMIT) : ''
   const round = runRound(execution)
@@ -404,9 +409,15 @@ const WHY_LIMIT = 600
  */
 const whyItStands = ({ execution, cards, holds }: PhoneRunFacts): string | null => {
   const words = (reason: string): string => runReasonWords(reason, execution.document.flow.rules)
-  const story = runStory({ execution, cards, reasonWords: words })
+  // What a check printed stays on this computer, so the story is told from cards that do not carry it: a card keeps
+  // its context only where it is the person's own step, whose receipt says what they merged.
+  const theirs = new Set(execution.rounds.flatMap(round => execution.document.flow.roles.some(role => role.id === round.role && role.kind === 'person') ? round.cards : []))
+  const story = runStory({ execution, cards: cards.map(card => theirs.has(card.id) ? card : { ...card, handoff: null, note: null }), reasonWords: words })
   if (execution.state !== 'running') return story.state === 'done' ? null
-    : endedOnPersonAnswer(execution) ? `${story.title}. ${story.detail ?? ''}` : story.detail
+    : endedOnPersonAnswer(execution) ? `${story.title}. ${story.detail ?? ''}`
+    // An answer no step follows says what happened in its title.
+    : story.unrouted?.status === UNROUTED_WORDS['check-failed'] ? `${story.title} Its output is on the computer.\n${story.detail ?? ''}`
+    : story.unrouted ? `${story.title}\n${story.detail ?? ''}` : story.detail
   if (story.state === 'needs-you') return story.detail
   const last = execution.rounds.at(-1)?.state
   const waits = execution.intake?.heldFor ?? (last === 'waiting-evidence' || last === 'opening' ? execution.reason : null)
@@ -422,11 +433,14 @@ const whyItStands = ({ execution, cards, holds }: PhoneRunFacts): string | null 
 
 /** A sentence of the desk's with nothing in it but the way to Run again, by the button's name as it is written. */
 const ONLY_RUN_AGAIN = /^(?:(?:Next: c|C)hoose Run again(?: to go on)?|Wrap the Team, or Run again from the first step)[.!?]?$/
+/** What can be done after an answer no step follows, which a device that acts on nothing here is told differently. */
+const NEXT_AT_DESK = /^Run again from the first step, or decide the task yourself on the Board\.$/
 /**
  * `why` for a device that is not offered Run again: the words that send its person there are left out, and the rest of
  * their sentence stays. Anyone else's words are never the button's name, and with nothing left it is said whole.
  */
 export const withoutRunAgain = (why: string): string => why.split('\n').flatMap(line => {
+  if (NEXT_AT_DESK.test(line)) return ['This goes on at the computer.']
   const said = line.split(/(?<=[.!?][”"’)]?)\s+/)
   const left = said.flatMap(one => ONLY_RUN_AGAIN.test(one) ? [] : [one
     .replace(/,? (?:(?:then|and) choose|or) Run again(?: to go on| from the first step)?(?=[.!?]?$)/, '')

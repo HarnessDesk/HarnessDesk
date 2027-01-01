@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { isLeadReasonSlug, isWaitingOnYou, LEAD_UNSENT_WAITS, leadNeedsYou, leadPersonNeeds, leadStage, type LeadDeskSummary, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { isLeadReasonSlug, isWaitingOnYou, LEAD_INBOX_LIMIT, LEAD_UNSENT_WAITS, leadNeedsYou, leadPersonNeeds, leadStage, type LeadDeskSummary, type LeadWindowProjection } from '@harnessdesk/protocol'
 
 import { leadInbox, leadInboxWaiting } from '../src/lead/inbox.js'
 
@@ -150,4 +150,21 @@ test('#2182: the desk summary\'s waiting count is the Inbox\'s, the open questio
   assert.equal(past.count, 6)
   assert.deepEqual(past.items.map(item => [item.kind, item.count ?? 1]), [['lead', 2], ['team', 1]])
   assert.equal(past.more, 3, 'the count equals the rows listed (each by its own count) plus more')
+})
+
+test('a Lead failure that waits is dated by when it began on each read', () => {
+  const at = NOW - 600_000
+  const lead = window({ stage: 'you-blocked', stageReason: 'lead-request-timed-out', failure: { reason: 'lead-request-timed-out', detail: 'Timed out', at } })
+  for (const now of [NOW, NOW + 60_000]) {
+    const inbox = leadInbox({ window: lead, desk: desk([team]), kept: [], now })
+    assert.deepEqual(inbox.items.map(item => [item.kind, item.at]), [['lead', at], ['team', team.updatedAt]])
+  }
+})
+
+test('the Lead wait and ask stay at the top even when newer rows fill the Inbox', () => {
+  const work = Array.from({ length: LEAD_INBOX_LIMIT }, (_, i) => ({ ...team, id: `team-${i}`, updatedAt: NOW + i }))
+  const inbox = leadInbox({ window: window({ stage: 'you-blocked' }), desk: desk(work), kept: [], now: NOW,
+    ask: { id: 'm4', question: 'Which first?' }, askSeenAt: () => NOW - 600_000 })
+  assert.equal(inbox.items.length, LEAD_INBOX_LIMIT)
+  assert.deepEqual(inbox.items.slice(0, 3).map(item => item.id), ['ask:m4', 'lead', `team:team-${LEAD_INBOX_LIMIT - 1}`])
 })

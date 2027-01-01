@@ -42,7 +42,7 @@ const mount = (over: Partial<AppSnapshot> = {}) => {
     clearInbox: () => patch({ inbox: [] }),
     markInboxRead: () => {},
     startSuggestedTask: async () => {},
-    setSystemNotification: () => {},
+    setSystemNotification: (key: string, on: boolean) => patch({ systemNotifications: { ...snapshot.systemNotifications, [key]: on } }),
   }
   act(() => {
     root.render(
@@ -165,4 +165,17 @@ it('a message from an Agent goes where the Agent asks, to the inbox only, or now
   expect([...agents.options].map((option) => option.textContent)).toEqual(['Where the Agent asks', 'Inbox only', 'Off'])
   choose(agents, 'inbox')
   expect(read().noticePolicy.surfaces['agent:message']).toBe('inbox')
+})
+
+it('chats have their own alert switch for the phone, on until turned off, and only while Mobile is on', () => {
+  const row = () => container.querySelector<HTMLButtonElement>('[aria-label="Alert your phone when a chat answers"]')
+  mount()
+  expect(row()).toBeNull()
+  act(() => root.unmount())
+  root = createRoot(container)
+  const { read } = mount({ features: { lead: true, mobile: true } as AppSnapshot['features'], systemNotifications: { enabled: false } })
+  expect(row()?.getAttribute('aria-checked'), 'the Mac’s own switch is another matter').toBe('true')
+  act(() => row()!.click())
+  expect(read().systemNotifications['phoneChats']).toBe(false)
+  expect(row()?.getAttribute('aria-checked')).toBe('false')
 })

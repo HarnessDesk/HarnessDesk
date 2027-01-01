@@ -218,6 +218,9 @@ export interface FlowOperation {
   readonly state: 'prepared' | 'started' | 'finished' | 'uncertain'
   readonly card: number | null
   readonly seat: string | null
+  /** A finished check: how its command ended, which the answer the Flow reads from it does not say. */
+  readonly exit?: number | null
+  readonly timedOut?: boolean
 }
 
 /**
@@ -312,11 +315,23 @@ export interface FlowIntake {
   readonly supersessionKey?: string
 }
 
+/** How a failed check's card begins the output it carries, so a reader of the card can tell that output apart. */
+export const CHECK_OUTPUT_LEAD = 'Check output:\n'
+/** The same, where the output was longer than the desk keeps: its first line may be the end of a longer one. */
+export const CHECK_OUTPUT_END_LEAD = 'Check output, its end only:\n'
+/** The most of a check's output the desk keeps: its last characters. */
+export const CHECK_TAIL_LIMIT = 4_000
+/** The host's own words before it says why each rule was passed over, in the reason of a Run that waits for a person. */
+export const WAITS_FOR_YOU = 'so this waits for you'
+/** What a passed-over rule says of a step that committed nothing: written by the host, read by a Run's story. */
+export const NO_COMMITTED_CHANGE = 'checkout has no committed change since its step began'
+
 /** Structured cause of a Run's departure from running. */
 export type FlowExecutionEnd =
   | FlowStepEnd
   | { readonly kind: 'complete' }
-  | { readonly kind: 'unrouted'; readonly card: number; readonly outcome: string }
+  /** `unchanged`: a rule that takes this answer was passed over because this card committed nothing. */
+  | { readonly kind: 'unrouted'; readonly card: number; readonly outcome: string; readonly unchanged?: true }
   /**
    * `by` is what the engine acts on: a stop somebody asked for, or the desk's own. `via` says who asked and through
    * which door, stamped by the host. Absent when it was the person in the window, and on older records.
@@ -351,10 +366,11 @@ export interface FlowExecution {
   readonly id: string
   readonly goal: string
   /**
-   * Roles the person confirmed at start as independent of the work they
-   * review although a provider could not be read. Recorded on the run, so a
-   * restart seats them without asking again; a known shared provider is
-   * still refused.
+   * The questions the person said yes to at start, by `FlowProblem.confirm.id`:
+   * seats confirmed as independent of the work they review although a provider
+   * could not be read. Recorded on the run, so a restart seats them without
+   * asking again; a known shared provider is still refused. A run from before
+   * each seat had its own question holds the role's id, for every seat of it.
    */
   readonly independent?: readonly string[]
   /** Absent on older runs: attended, except trigger-origin work. */

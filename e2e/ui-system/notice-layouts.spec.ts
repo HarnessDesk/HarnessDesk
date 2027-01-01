@@ -98,9 +98,12 @@ test('a narrow room keeps its composer notice visible when widened', async ({ pa
     nodes.filter((node) => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && node.getClientRects().length > 0).length,
   )
 
-  await expect(frame.locator('[data-team-page="room"]')).toBeVisible()
-  await expect(frame.locator('[data-team-page="room"]')).toHaveAttribute('aria-selected', 'true')
-  await expect(frame.locator('[data-slot="top-bar"] [role="tab"]')).toHaveCount(0)
+  // This narrow, the bar may say only the view that is on, on the button that opens the others.
+  await expect(frame.locator('[data-bar-tab="room"]:visible').or(frame.getByRole('button', { name: 'Team views: Chat', exact: true }))).toBeVisible()
+  await expect(frame.locator('[data-bar-tab="room"]')).toHaveAttribute('aria-selected', 'true')
+  // The views are the bar's, and only the bar's.
+  await expect(frame.locator('[data-slot="top-bar"] [role="tab"]')).toHaveCount(3)
+  await expect(frame.locator('[data-bar-views]')).toHaveCount(1)
   await expect(body).toBeVisible()
   await expect.poll(visibleNoticeCount).toBe(1)
   await expect(frame.locator('[data-slot="composer-notices"] :is([data-slot="notice-strip"], [data-slot="composer-notice"])')).toBeVisible()
@@ -125,22 +128,21 @@ test('the composer notice dismiss glyph shares the send control column', async (
   const send = await dock.getByRole('button', { name: 'Send', exact: true }).boundingBox()
   expect(dismiss).not.toBeNull()
   expect(send).not.toBeNull()
-  expect(Math.abs(dismiss!.x + dismiss!.width - (send!.x + send!.width))).toBeLessThanOrEqual(1)
+  expect(Math.abs(dismiss!.x + dismiss!.width / 2 - (send!.x + send!.width / 2))).toBeLessThanOrEqual(1)
 })
 
 
 for (const surface of ['preview', 'catalogue'] as const) {
-  test(`the ${surface} standing goal clear glyph lands on its alert text edge`, async ({ page }) => {
+  test(`the ${surface} standing goal clear glyph ends as far from the edge as its mark begins`, async ({ page }) => {
     await page.goto(surface === 'preview' ? '/preview.html' : '/design.html?view=conversation')
     const alert = page.locator(surface === 'preview'
-      ? '[data-frame-id="conversation-composer"] [data-slot="alert"]'
-      : '[data-alignment-board-id="conversation"] [data-slot="alert"]').filter({ has: page.getByRole('button', { name: 'Clear goal' }) }).first()
+      ? '[data-frame-id="conversation-composer"] [data-slot="conversation-goal"]'
+      : '[data-alignment-board-id="conversation"] [data-slot="conversation-goal"]').filter({ has: page.getByRole('button', { name: 'Clear goal' }) }).first()
     await expect(alert).toBeVisible()
     const gap = await alert.evaluate(element => {
-      const style = getComputedStyle(element)
-      const edge = element.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth)
-      const glyph = element.querySelector('button[aria-label="Clear goal"] svg')!
-      return Math.abs(edge - glyph.getBoundingClientRect().right)
+      // The button is bare, so what is seen at the end of the line is its glyph.
+      const line = element.getBoundingClientRect(), mark = element.querySelector('svg')!, glyph = element.querySelector('button[aria-label="Clear goal"] svg')!
+      return Math.abs((line.right - glyph.getBoundingClientRect().right) - (mark.getBoundingClientRect().left - line.left))
     })
     expect(gap).toBeLessThanOrEqual(1)
   })

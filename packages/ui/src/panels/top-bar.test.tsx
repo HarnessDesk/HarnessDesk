@@ -21,10 +21,10 @@ const View = ({ enabled }: { enabled: boolean }) => {
   return null
 }
 test('focused owner wins, view changes cannot replace the subject, cleanup clears its verb', () => {
-  const App = ({ view }: { view: boolean }) => <StrictMode><TopBarProvider>
+  const App = ({ view }: { view: boolean }) => <StrictMode><StoreProvider store={previewStore()}><TopBarProvider>
     <Base name="Checkout retry" /><View enabled={view} />
     <WorkViewControlsOutlet owner="main" /><TopBarOutlet owner="main" fallback={{ place: 'New session', more: emptyMore }} />
-  </TopBarProvider></StrictMode>
+  </TopBarProvider></StoreProvider></StrictMode>
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
@@ -44,10 +44,10 @@ test('focused owner wins, view changes cannot replace the subject, cleanup clear
 test('a nonwork registration has no tools and returning restores the work slots', () => {
   const work = { place: 'Checkout retry', tools: <button>Details</button>, more: emptyMore }
   const page = { place: 'Appearance', parent: { label: 'Settings', run: () => {} }, more: emptyMore }
-  const App = ({ settings }: { settings: boolean }) => <TopBarProvider>
+  const App = ({ settings }: { settings: boolean }) => <StoreProvider store={previewStore()}><TopBarProvider>
     <PublishedBase owner="main" slots={work} />{settings && <PublishedBase owner="settings" slots={page} />}
     <TopBarOutlet owner={settings ? 'settings' : 'main'} fallback={{ place: 'New session', more: emptyMore }} />
-  </TopBarProvider>
+  </TopBarProvider></StoreProvider>
   mounted((root, container) => {
     act(() => root.render(<App settings />))
     expect([...container.querySelectorAll('button')].some(one => one.textContent === 'Details')).toBe(false)
@@ -77,11 +77,11 @@ test('different owners keep their own subject and view slots when focus changes'
   const side = { place: 'Release review', more: emptyMore }
   const mainView = { verb: { label: 'New job', run: () => {} } }
   const sideView = { verb: { label: 'Review changes', run: () => {} } }
-  const App = ({ owner }: { owner: string }) => <StrictMode><TopBarProvider>
+  const App = ({ owner }: { owner: string }) => <StrictMode><StoreProvider store={previewStore()}><TopBarProvider>
     <PublishedBase owner="main" slots={main} /><PublishedView owner="main" slots={mainView} />
     <PublishedBase owner="side" slots={side} /><PublishedView owner="side" slots={sideView} />
     <WorkViewControlsOutlet owner={owner} /><TopBarOutlet owner={owner} fallback={{ place: 'New session', more: emptyMore }} />
-  </TopBarProvider></StrictMode>
+  </TopBarProvider></StoreProvider></StrictMode>
   mounted((root, container) => {
     act(() => root.render(<App owner="main" />))
     expect(container.querySelector('[data-topbar-title]')?.textContent).toBe('Checkout retry')
@@ -98,12 +98,12 @@ test('cleanup of a replaced publisher preserves the replacement until its own cl
   const base = { place: 'Checkout retry', more: emptyMore }
   const original = { verb: { label: 'New job', run: () => {} } }
   const replacement = { verb: { label: 'Review changes', run: () => {} } }
-  const App = ({ old, current }: { old: boolean; current: boolean }) => <StrictMode><TopBarProvider>
+  const App = ({ old, current }: { old: boolean; current: boolean }) => <StrictMode><StoreProvider store={previewStore()}><TopBarProvider>
     <PublishedBase owner="main" slots={base} />
     {old && <PublishedView key="old" owner="main" slots={original} />}
     {current && <PublishedView key="current" owner="main" slots={replacement} />}
     <WorkViewControlsOutlet owner="main" /><TopBarOutlet owner="main" fallback={{ place: 'New session', more: emptyMore }} />
-  </TopBarProvider></StrictMode>
+  </TopBarProvider></StoreProvider></StrictMode>
   mounted((root, container) => {
     act(() => root.render(<App old current />))
     expect([...container.querySelectorAll('button')].find(one => one.textContent === 'Review changes') ?? null).not.toBeNull()
@@ -123,8 +123,8 @@ test('an older same-owner producer cannot republish over the current registratio
     return <button onClick={() => setPlace('Late previous settings')}>Update previous</button>
   }
   mounted((root, container) => {
-    act(() => root.render(<TopBarProvider><Old /><PublishedBase owner="settings" slots={replacement} />
-      <TopBarOutlet owner="settings" fallback={{ place: 'Fallback', more: emptyMore }} /></TopBarProvider>))
+    act(() => root.render(<StoreProvider store={previewStore()}><TopBarProvider><Old /><PublishedBase owner="settings" slots={replacement} />
+      <TopBarOutlet owner="settings" fallback={{ place: 'Fallback', more: emptyMore }} /></TopBarProvider></StoreProvider>))
     expect(container.querySelector('[data-topbar-title]')?.textContent).toBe('Current settings')
     act(() => container.querySelector<HTMLButtonElement>('button')!.click())
     expect(container.querySelector('[data-topbar-title]')?.textContent).toBe('Current settings')
@@ -147,10 +147,10 @@ test('registry publication rerenders the outlet without subscribing its producer
     return <button onClick={() => setLabel('Review changes')}>Change view</button>
   }
   mounted((root, container) => {
-    act(() => root.render(<StrictMode><TopBarProvider>
+    act(() => root.render(<StrictMode><StoreProvider store={previewStore()}><TopBarProvider>
       <Subject /><UpdatingView />
       <WorkViewControlsOutlet owner="main" /><TopBarOutlet owner="main" fallback={{ place: 'New session', more: emptyMore }} />
-    </TopBarProvider></StrictMode>))
+    </TopBarProvider></StoreProvider></StrictMode>))
     const before = { subject: subjectRenders, view: viewRenders }
     expect([...container.querySelectorAll('button')].find(one => one.textContent === 'New job') ?? null).not.toBeNull()
     act(() => container.querySelector<HTMLButtonElement>('button')!.click())
@@ -168,7 +168,6 @@ test('view actions preserve the parent subject slots and share one More Menu wit
   }
   const parent: TopBarProps = {
     place: 'Checkout retry', state: <Chip tone="neutral">Working</Chip>,
-    tabs: [{ value: 'board', label: 'Board', count: 3, run: () => {} }], tab: 'board',
     tools: <span data-testid="parent-tools">Four tools</span>,
     more: close => <MenuItem icon={<span />} label="Subject action" onSelect={close} />,
   }

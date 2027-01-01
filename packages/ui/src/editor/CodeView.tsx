@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { history } from '@codemirror/commands'
+import { history, undoDepth } from '@codemirror/commands'
 import { vscodeKeymap } from '@replit/codemirror-vscode-keymap'
 import {
   bracketMatching,
@@ -313,6 +313,8 @@ export const EditorSurface = ({
           onChangeRef.current?.(value, latest => rebaseFileChange(before, value, latest, changes))
         }),
         EditorView.contentAttributes.of(ariaLabel ? { 'aria-label': ariaLabel } : {}),
+        // Read by the window's ⌘Z, which may only take the key from an editor with nothing to undo.
+        EditorView.contentAttributes.of(editor => ({ 'data-undo-empty': String(undoDepth(editor.state) === 0) })),
       ],
     })
 

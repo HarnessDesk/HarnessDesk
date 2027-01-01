@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
 
+import { alike, useKept } from '../lib/use-kept'
 import { useSnapshot, useStore } from '../state/context'
 import type { PaneView } from '../state/layout'
 import { stackOf, type AreaId, type DockId, type Zoom } from '../state/workbench'
@@ -36,8 +37,11 @@ export interface MountScope {
 
 const MountContext = createContext<MountScope | null>(null)
 
+const sameMount = (one: MountScope, other: MountScope): boolean =>
+  one === other || (alike(one.view, other.view) && alike({ ...one, view: null }, { ...other, view: null }))
+
 export const MountProvider = ({ scope, children }: { scope: MountScope; children: ReactNode }) => (
-  <MountContext.Provider value={scope}>{children}</MountContext.Provider>
+  <MountContext.Provider value={useKept(scope, sameMount)}>{children}</MountContext.Provider>
 )
 
 /** Where this component is mounted, or null outside the panel system. */

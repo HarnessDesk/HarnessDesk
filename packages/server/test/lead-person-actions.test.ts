@@ -37,6 +37,16 @@ test('owned worker cards name their role and request, and only once/deny options
   }
 })
 
+test('a yes that lasts is not offered as yes once: it is answered where the request stands', async () => {
+  for (const lasts of ['turn', 'conversation', 'project'] as const) {
+    const s = rig()
+    s.approval.options = [{ id: 'allow', label: 'Allow for longer', intent: 'approve', lasts }, { id: 'deny', label: 'Deny', intent: 'deny' }] as never
+    const [action] = await s.actions.read()
+    assert.ok(action?.kind === 'worker-approval')
+    assert.deepEqual(action.choices, ['no'])
+  }
+})
+
 test('approval descriptions are bounded and screened before truncation; hidden requests cannot be granted', async () => {
   for (const secret of ['synthetic-secret', 'sk-ant-synthetic-key', 'Authorization: Bearer demo-value', 'ghp_' + 'a'.repeat(36)]) {
     const s = rig(); s.approval.summary = `read ${'x'.repeat(300)} ${secret}`

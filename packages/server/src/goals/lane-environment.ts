@@ -11,12 +11,16 @@ const LANE_KEYS = [
   'PORT',
 ] as const
 
-/** A retained checkout keeps its allocation after its Seat is released. */
+/**
+ * A retained checkout keeps its allocation after its Seat is released. One the
+ * desk freed by itself, its Team wrapped, has none: its
+ * conversation opens without ports, rather than on ports another lane may hold.
+ */
 export function environmentForCheckout(
   cwd: string,
   lanes: readonly Lane[],
 ): Readonly<Record<string, string>> | undefined {
-  const matches = lanes.filter((lane) => lane.cwd !== '' && lane.cwd === cwd)
+  const matches = lanes.filter((lane) => !lane.freed && lane.cwd !== '' && lane.cwd === cwd)
   if (matches.length > 1) {
     throw new Error('This checkout has conflicting lane records. Repair them before reopening it.')
   }
@@ -38,7 +42,7 @@ export function environmentForSession(
       .filter((seat) => seat.session.runtime === runtime && seat.session.sessionId === sessionId)
       .map((seat) => seat.id),
   )
-  const matches = lanes.filter((lane) => lane.seat !== null && seatIds.has(lane.seat))
+  const matches = lanes.filter((lane) => !lane.freed && lane.seat !== null && seatIds.has(lane.seat))
   if (matches.length > 1) {
     throw new Error('This conversation has conflicting lane records. Repair them before reopening it.')
   }

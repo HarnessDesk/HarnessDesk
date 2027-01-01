@@ -1,15 +1,9 @@
-.toolbar {
- display: flex;
- flex-direction: column;
- gap: var(--hd-page-stack);
-}
 .board {
  container: teams-board / inline-size;
  display: flex; /* desk: empty columns take less space so active columns can grow */
  flex-wrap: wrap;
  align-items: start;
  gap: var(--hd-space-4);
- margin-top: var(--hd-space-1);
 }
 .column { flex: 1 1 0; }
 .column[data-bare] { flex: none; }
@@ -27,6 +21,7 @@
 .detail { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .status { display: flex; align-items: center; gap: var(--hd-space-1-5); min-width: 0; }
 .reason { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.said { white-space: normal; overflow-wrap: anywhere; }
 .progress, .facts { margin-top: var(--hd-space-1); }
 /* The faces and the path keep their places; where the card is narrow the project's name gives way. */
 .progress { display: flex; flex: 1; align-items: center; gap: var(--hd-space-3); min-width: min-content; }

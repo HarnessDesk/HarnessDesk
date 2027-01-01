@@ -519,7 +519,7 @@ body {
   /* The one bar height (spec: one top bar, the left column's top row and its
      seat row; a panel has no bar). The window's buttons are centred on it —
      trafficLightPosition in packages/desktop/electron/main.mjs. */
-  --hd-bar-h: 40px; /* desk: 46 → 40, the app frame's one bar height */
+  --hd-bar-h: 44px; /* desk: 40 → 44, the bar is the page's head: 8 over and under a 28px button, as between two of them */
   /* What a bar holds its controls at, and how far they stand from its ends.
      One pair for every bar in the window, so a control in the title row and a
      control in a pane's header sit on the same rhythm. */
@@ -527,7 +527,7 @@ body {
   --hd-bar-title-min: 180px;
   /* The widest a bar's title runs before it truncates: a piece of work's
      name is a handle, and the brief it came from lives in Details. */
-  --hd-bar-title-max: 320px;
+  --hd-bar-title-max: 460px; /* desk: 320 → 460, the name in the bar is the name of the page */
   --hd-bar-gap: var(--hd-space-1-5);
   /* Where a boxed control's edge sits, and where a bar's title starts. */
   --hd-bar-pad: var(--hd-space-3); /* desk: 8 → 12, the bar's edge stands clear of the column */
@@ -604,6 +604,12 @@ body {
      out, not a paragraph being read. The radius is its own: the box is the
      largest soft shape on the screen and takes a corner to match. */
   --hd-composer-min: 44px; /* One line and its room. */
+  /* A box nobody writes in is one line. The air over it is what it opens
+     into: its toolbar's row, so nothing around it moves. */
+  --hd-composer-rest-h: 44px;
+  --hd-composer-air: 40px;
+  --hd-composer-shared-max: 960px; /* A box several chats share runs from the first one's words to the last one's, up to this. */
+  --hd-composer-rest-words: 112px; /* What its words keep before the facts give way. */
   --hd-composer-max: 302px; /* desk: 320px → 302px, fourteen whole lines and their room, so no line is cut */
   --hd-composer-line: 20px; /* The interface line. */
   --hd-composer-radius: var(--hd-radius-2xl); /* desk: 28px, which nothing read → 22px, the corner the shell now draws */
@@ -612,6 +618,8 @@ body {
   /* Every notice has one corner: over the composer, in a page, floating, in the sidebar. A step under the box it
      often stands on, and the same as a menu or a dialog. */
   --hd-notice-radius: var(--hd-radius-xl);
+  /* What stands over the message box, at one line (`ComposerStrip`): 20 of words, 8 over and under. */
+  --hd-strip-h: calc(var(--hd-space-8) + var(--hd-space-1));
   /* A danger notice marks its neutral composer plate with one narrow bar. */
   --hd-notice-bar: 3px;
   /* The box's edge is carried by its ring; the shadow is only a soft lift, the same at rest and in focus. */
@@ -1271,6 +1279,8 @@ body {
   --hd-sidebar-row-pitch: calc(var(--hd-sidebar-highlight-h) + var(--hd-space-0-5));
   --hd-sidebar-group-space: var(--hd-space-5);
   --hd-bar-h-lg: var(--hd-space-12);
+  /* The head of one chat among several shown at once: a step under the window's bar. */
+  --hd-bar-h-sm: 36px; /* A number and not a sum: a split counts it when it decides how many chats fit. */
   --hd-left-row-h: var(--hd-sidebar-row-pitch); /* desk: approved 32 to 34px pitch around a centred 32px highlight. */
   --hd-left-row-gap: 0px;
   --hd-left-menu-gap: var(--hd-space-2);

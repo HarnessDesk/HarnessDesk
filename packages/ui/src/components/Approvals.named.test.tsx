@@ -71,7 +71,7 @@ const ask = (approval: Partial<Approval> & Pick<Approval, 'type'>): Approval =>
   ({ id: 'ask-1', sessionId: SESSION, requestedAt: 1, options: [], ...approval }) as Approval
 
 const BROWSER_OPTIONS = [
-  { id: 'browser-turn', label: 'Allow once', intent: 'approve', once: true },
+  { id: 'browser-turn', label: 'Allow for this turn', intent: 'approve', lasts: 'turn' },
   { id: 'browser-conversation', label: 'Allow in this conversation', intent: 'approveAlways' },
   { id: 'browser-refuse', label: "Don't allow", intent: 'deny' },
 ] as const
@@ -119,7 +119,7 @@ describe('an access card names what it lets in', () => {
     const meta = [...document.querySelectorAll('[data-slot="approval-meta"]')].map(node => node.textContent)
     expect(meta).toEqual(['Pagehttp://127.0.0.1:8000/', 'CallTarget.createTarget'])
     const answers = [...document.querySelectorAll<HTMLButtonElement>('[data-part="decision-actions"] button')]
-    expect(answers.map(button => button.getAttribute('aria-label'))).toEqual(["Don't allow", 'Deny with a reason…', 'Allow in this conversation', 'Allow once'])
+    expect(answers.map(button => button.getAttribute('aria-label'))).toEqual(['Decline', 'Decline with a reason…', 'Allow in this conversation', 'Allow for this turn'])
     expect(answers.every(button => button.dataset.variant === 'secondary')).toBe(true)
   })
 
@@ -142,14 +142,14 @@ describe('an access card names what it lets in', () => {
       { id: 'yes', label: 'Allow', intent: 'approve' },
     ] }))
     const filled = [...document.querySelectorAll('[data-part="decision-actions"] button[data-filled]')]
-    expect(filled.map(button => button.getAttribute('aria-label'))).toEqual(['Allow'])
+    expect(filled.map(button => button.getAttribute('aria-label'))).toEqual(['Allow once'])
   })
 })
 
 // Blind tests K27 and K28: an edit card's title and body both carried the
 // whole path, and an external tool's card read as its wire name alone.
 describe('a permission card is titled in words', () => {
-  it('names the file relative to the conversation folder in the title, with the full path once below', () => {
+  it('names the file relative to the conversation folder in the title, with the whole path on hover', () => {
     mount(ask({
       type: 'permission',
       summary: 'Edit `/work/app/src/scenery/sky.ts`',
@@ -157,8 +157,23 @@ describe('a permission card is titled in words', () => {
       options: [{ id: 'no', label: 'No', intent: 'deny' }, { id: 'yes', label: 'Yes', intent: 'approve' }],
     }), { workspace: { path: '/work/app' } as AppSnapshot['workspace'] })
     expect(document.body.textContent).toContain('Edit `src/scenery/sky.ts`')
-    expect(document.body.textContent?.split('/work/app/src/scenery/sky.ts').length).toBe(2)
-    expect(document.querySelector('[data-slot="approval-meta"]')?.textContent).toBe('File/work/app/src/scenery/sky.ts')
+    const path = document.querySelector('[data-slot="approval-meta"]')
+    expect(path?.textContent).toBe('Filesrc/scenery/sky.ts')
+    expect(path?.getAttribute('title')).toBe('/work/app/src/scenery/sky.ts')
+    expect.soft(document.body.textContent).toContain('The agent did not send every file change.')
+    expect(document.querySelector('button[aria-label="Allow once"]')?.getAttribute('data-variant')).toBe('secondary')
+  })
+
+  it('shows a file-reading permission with its usual answer and no missing edit notice', () => {
+    mount(ask({
+      type: 'permission',
+      summary: 'Read /work/app/notes.md',
+      facts: [{ label: 'File', value: '/work/app/notes.md' }],
+      options: [{ id: 'yes', label: 'Yes', intent: 'approve' }],
+    }), { workspace: { path: '/work/app' } as AppSnapshot['workspace'] })
+    expect.soft(document.body.textContent).not.toContain('The agent did not send every file change.')
+    const yes = document.querySelector('button[aria-label="Allow once"]')
+    expect(yes?.querySelector('[data-slot="keycap"]')?.textContent).toBe('2')
   })
 
   it('reads another server\'s tool as words, with what it was asked to open', () => {
@@ -180,8 +195,10 @@ describe('a permission card is titled in words', () => {
       facts: [{ label: 'Title', value: 'Fix the cart' }],
       options: [{ id: 'deny', label: 'Deny', intent: 'deny' }, { id: 'allow', label: 'Allow', intent: 'approve' }],
     }))
-    expect(document.body.textContent).toMatch(/Save an issue[^]*TitleFix the cart/)
-    expect(document.body.textContent?.split('Save an issue').length).toBe(2)
+    // The line the card folds to says it as well, out of sight.
+    const said = document.querySelector('[data-slot="approval-card"]')?.textContent
+    expect(said).toMatch(/Save an issue[^]*TitleFix the cart/)
+    expect(said?.split('Save an issue').length).toBe(2)
   })
 
   it('says how many of a tool\'s inputs are not on the card, opens them, and can still be allowed', () => {
@@ -195,7 +212,7 @@ describe('a permission card is titled in words', () => {
     expect(document.body.textContent).not.toContain('Step 14')
     act(() => document.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
     expect(document.body.textContent).toContain('Step 14: b')
-    expect(document.querySelector<HTMLButtonElement>('button[aria-label="Allow"]')?.disabled).toBe(false)
+    expect(document.querySelector<HTMLButtonElement>('button[aria-label="Allow once"]')?.disabled).toBe(false)
   })
 })
 
@@ -204,9 +221,9 @@ it('names the saved account and offers a one-use grant, a conversation grant and
   mount(ask({
     type: 'permission', summary,
     browser: { kind: 'signIn', site: 'staging.acme.dev', username: 'jane@acme.dev' },
-    options: [BROWSER_OPTIONS[0], { ...BROWSER_OPTIONS[1], label: 'Allow for this conversation' }, { ...BROWSER_OPTIONS[2], label: 'Deny' }],
+    options: [{ id: 'browser-turn', label: 'Allow once', intent: 'approve', once: true }, { ...BROWSER_OPTIONS[1], label: 'Allow for this conversation' }, { ...BROWSER_OPTIONS[2], label: 'Deny' }],
   }))
   expect(document.body.textContent).toContain(summary)
   expect([...document.querySelectorAll('[data-part="decision-actions"] button')].map(node => node.getAttribute('aria-label')))
-    .toEqual(['Deny', 'Deny with a reason…', 'Allow for this conversation', 'Allow once'])
+    .toEqual(['Decline', 'Decline with a reason…', 'Allow for this conversation', 'Allow once'])
 })

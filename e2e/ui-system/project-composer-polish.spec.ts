@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openBox } from './composer-box'
 import { openFrame } from './frame-contract-helpers'
 
 test.setTimeout(15_000)
@@ -40,6 +41,7 @@ for (const theme of ['light', 'dark'] as const) {
 
   for (const width of [1440, 1024]) test(`toast sits above the composer controls at ${width} · ${theme}`, async ({ page }) => {
     await openFrame(page, 'project-polish', theme, width)
+    await openBox(page)
     await page.evaluate(() => {
       const store = (window as unknown as { projectPolishStore: { resultNotice(level: string, text: string): void } }).projectPolishStore
       store.resultNotice('info', 'Project saved.')

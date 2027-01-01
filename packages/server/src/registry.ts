@@ -36,6 +36,7 @@ import {
   type TurnId,
   type UserContent,
 } from '@harnessdesk/protocol'
+import { hasCopy } from './adopt-replay.js'
 
 export const hasQueuedContent = (input: readonly UserContent[]): boolean =>
   input.some((part) => part.type !== 'text' || part.text.trim().length > 0)
@@ -78,6 +79,8 @@ export interface SessionRecord {
   restedOptions?: Readonly<Record<string, OptionValue>>
   /** When the last turn ran, kept while the body is let go and `session.turns` is empty. */
   lastRan?: Pick<Turn, 'startedAt' | 'completedAt'>
+  /** The numbers of the turns it was let go of with. They are taken, also while the saved copy cannot be read. */
+  letGoTurns?: readonly TurnId[]
   /**
    * The handle was lost to the agent restarting under it, not to anybody
    * closing the conversation — so it can be remade on the next use, the way
@@ -483,6 +486,17 @@ export class SessionRegistry {
    */
   #restore: ((runtime: RuntimeId, id: SessionId) => SeatedAs | null) | null = null
 
+  #leavesTurns: (read: Session) => boolean = () => false
+
+  /**
+   * Which reads never change the turns held here, whichever copy of them they hand back: those of an agent with a whole
+   * record. What of it the desk's copy of a chat gets is decided by the host (`adopt-replay`), which puts it there
+   * itself. Told once, by the host.
+   */
+  leavesTurns(leaves: (read: Session) => boolean): void {
+    this.#leavesTurns = leaves
+  }
+
   /** Gives the registry the durable record to restore a conversation's Agent from. Once, by the host. */
   restoreSeatedAs(restore: (runtime: RuntimeId, id: SessionId) => SeatedAs | null): void {
     this.#restore = restore
@@ -506,12 +520,14 @@ export class SessionRegistry {
       const previous = existing.session
       // A read says how the agent keeps it, not that its earlier session is still ending: only the agent takes that back.
       if (previous.status.type === 'idle' && previous.status.endingEarlier && session.status.type === 'idle' && !live) session = { ...session, status: previous.status }
+      const kept = previous.itemsLoaded && !previous.partialHistory && hasCopy(previous) && this.#leavesTurns(session)
       existing.session = this.#laid(
         existing,
-        mergeRead(existing.session, this.#settle(existing, session), (turn) => existing.watched.has(turn.id)),
+        kept ? this.#settle(existing, { ...session, turns: previous.turns, usage: session.usage ?? previous.usage })
+          : mergeRead(existing.session, this.#settle(existing, session), (turn) => existing.watched.has(turn.id)),
       )
       if (live) {
-        live.reserveTurnIds?.(existing.session.turns.map(turn => turn.id))
+        live.reserveTurnIds?.([...existing.letGoTurns ?? [], ...existing.session.turns.map(turn => turn.id)])
         existing.live = live
         existing.detached = false
         existing.reopenRefusals = 0

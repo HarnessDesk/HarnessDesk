@@ -3,7 +3,7 @@ import type { FlowEntry, FlowExecution, FlowPolicy } from '@harnessdesk/protocol
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot, AppStore } from '../state/store'
 import { projectRootOf } from './projects'
-import { projectWorkspaces } from './chats'
+import { projectRootSources } from './chats'
 
 export interface CatalogueFlow { readonly root: string; readonly entry: FlowEntry }
 interface CatalogueResult {
@@ -77,7 +77,7 @@ const read = (store: AppStore, root: string): Promise<readonly FlowEntry[]> => {
 
 /** Every project a Flow can be read from or started on: the open one first, then the rest as the list has them. */
 export const flowProjectRoots = (snapshot: Pick<AppSnapshot, 'workspace' | 'workspaces' | 'chatsFolderRoots'>): readonly string[] =>
-  [...new Set(projectWorkspaces([...(snapshot.workspace ? [snapshot.workspace] : []), ...snapshot.workspaces], snapshot.chatsFolderRoots).map(projectRootOf).filter((root): root is string => !!root))]
+  [...new Set(projectRootSources([...(snapshot.workspace ? [snapshot.workspace] : []), ...snapshot.workspaces], snapshot.chatsFolderRoots).map(projectRootOf).filter((root): root is string => !!root))]
 
 /** Catalogue reads spend nothing and are retired when their destination or project set changes. */
 export const useFlowCatalogue = (active = true): CatalogueResult & { readonly retry: () => void } => {

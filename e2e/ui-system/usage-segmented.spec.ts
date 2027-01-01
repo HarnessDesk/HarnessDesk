@@ -48,10 +48,9 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/preview.html?frames=dashboard-overview,settings-sheet,sidebar-column,goal-accounting,insight-partial,insight-loaded,supported-plan-meters')
       await page.getByRole('combobox', { name: 'theme', exact: true }).selectOption(theme)
-      const dashboard = page.locator('[data-frame-id="dashboard-overview"] [data-page-destination="dashboard"]:visible')
       const frame = page.locator('[data-frame-id="dashboard-overview"]')
       const bar = frame.locator('[data-slot="top-bar"]:visible')
-      const views = dashboard.getByRole('tab')
+      const views = bar.getByRole('tab')
       await expect(views.first()).toBeVisible()
       expect(await views.count()).toBe(5)
       const measurements = await views.evaluateAll(nodes => nodes.map(node => {
@@ -247,25 +246,25 @@ for (const [look, theme] of [
     const column = dashboard.locator('[data-slot="page"][data-width="wide"]')
     const measurement = await column.evaluate(node => {
       const style = getComputedStyle(node), box = node.getBoundingClientRect()
-      // What the page stands in: the scroller less the strip it keeps for its scrollbar.
-      const available = node.parentElement!.clientWidth
+      // The scroller keeps a strip for its scrollbar, and the page takes it out of its end gutter.
+      const available = node.parentElement!.offsetWidth, strip = available - node.parentElement!.clientWidth
       const figures = [...node.querySelectorAll<HTMLElement>('[data-role="figure"]')].map(figure => ({ reading: figure.textContent, color: getComputedStyle(figure).color }))
       return {
         gutter: [style.paddingTop, style.paddingLeft, style.paddingRight].map(parseFloat),
-        width: box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), available,
+        width: box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), available, strip,
         danger: style.getPropertyValue('--hd-danger-ink').trim(), warning: style.getPropertyValue('--hd-warning-ink').trim(), figures
       }
     })
     await testInfo.attach('dashboard-reading-layout', { body: JSON.stringify(measurement, null, 2), contentType: 'application/json' })
-    // The top is 0: Dashboard opens with its title, which stands on the wordmark's line.
-    expect(measurement.gutter).toEqual([0, FRAME.page.gutter, FRAME.page.gutter])
+    // The page starts 16 under the bar, which holds its name.
+    expect(measurement.gutter).toEqual([FRAME.page.gutter - FRAME.page.canvasGutter, FRAME.page.gutter, FRAME.page.gutter - measurement.strip])
     expect(measurement.width).toBeCloseTo(Math.min(FRAME.page.wide, measurement.available - 2 * FRAME.page.gutter), 0)
     await expect(dashboard.locator('[data-slot="page-head"], [data-slot="app-window-nav"]')).toHaveCount(0)
     expect(measurement.figures.find(figure => figure.reading === '0%')?.color).toBe(measurement.danger)
     expect(measurement.figures.find(figure => figure.reading === '10%')?.color).toBe(measurement.warning)
     // Overview lists accounts needing attention; Plans carries every account.
     // Left keeps neutral healthy text; its continuous bar carries the status tone.
-    await dashboard.getByRole('tab', { name: /^Plans(?:\s|$)/ }).click()
+    await page.locator('[data-frame-id="dashboard-overview"] [data-slot="top-bar"]:visible').getByRole('tab', { name: /^Plans(?:\s|$)/ }).click()
     const plansTable = dashboard.getByRole('table')
     await expect(plansTable).toBeVisible()
     // Left is the third column, with the continuous meter and percent.
@@ -305,8 +304,7 @@ for (const [look, theme] of [
       await page.goto('/preview.html?frames=dashboard-overview,settings-sheet,sidebar-column,goal-accounting,insight-partial,insight-loaded,supported-plan-meters')
       await page.getByRole('combobox', { name: 'theme', exact: true }).selectOption(theme)
       await page.getByRole('combobox', { name: 'interface', exact: true }).selectOption(look)
-      const dashboard = page.locator('[data-frame-id="dashboard-overview"] [data-page-destination="dashboard"]:visible')
-      const row = dashboard.getByRole('tab', { name: new RegExp(`^${view}(?:\\s|$)`) })
+      const row = page.locator('[data-frame-id="dashboard-overview"] [data-slot="top-bar"]:visible').getByRole('tab', { name: new RegExp(`^${view}(?:\\s|$)`) })
       await row.click()
       await expect(row).toHaveAttribute('aria-selected', 'true')
       const measurements = await inkOf(row)

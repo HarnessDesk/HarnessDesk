@@ -69,6 +69,8 @@ test('the annotation bar keeps its actions inside a 320px pane', async ({ page }
   await pane.getByRole('button', { name: 'Size: Responsive' }).click()
   await page.getByRole('menuitemradio', { name: /^Mobile\b/ }).click()
   const preview = pane.locator('webview:visible')
+  // The page takes the phone's shape, 375 by 812, a moment after the choice.
+  await expect.poll(() => preview.evaluate(node => { const box = node.getBoundingClientRect(); return Math.round(box.height / box.width * 375) })).toBe(812)
   const before = await preview.boundingBox()
   await pane.getByRole('button', { name: 'Annotate the page' }).click()
   const bar = pane.locator('[data-slot="tool-pane-bar"][data-variant="annotate"]')

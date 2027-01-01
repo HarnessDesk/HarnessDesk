@@ -648,7 +648,7 @@ test('a switch that fails leaves a folder a program made again, and says where t
   const folder = join(dirname(tree.path), names().find(name => name.startsWith('.hd-checking-'))!)
   assert.ok(error instanceof WorktreeAsideError, String(error))
   assert.equal(error.folder, folder)
-  assert.match(error.message, /could not switch to .*picky.*All its files are in /)
+  assert.match(error.message, /could not switch to .*picky.*Its files are in /)
   assert.equal(readFileSync(notes, 'utf8'), PERSON)
   assert.equal(readFileSync(join(folder, '.env'), 'utf8'), PERSON)
   for (let start = 0; start < 2; start++) assert.deepEqual(await finishRemovals(state), { removed: [], restored: [] })

@@ -239,7 +239,7 @@ export class ConsentGate implements ConsentPort {
         `${question.pluginName} waits for your say before this step.`,
         ...(question.accessReasons ?? []),
         ...(policyMode === 'observe' ? ['The project setting allows a dry run only.'] : []),
-        ...(action && project === null ? ['The host could not tell which project this conversation works in, so no project setting applies: it is asked.'] : []),
+        ...(action && project === null ? [`${question.scope.noPlace ?? 'The host could not tell which project this conversation works in.'} No project setting applies, so it is asked.`] : []),
         undoable === true ? 'It can be undone.' : undoable === false ? 'It cannot be undone.' : 'The plugin does not say whether it can be undone.',
         when === null ? 'It waits for your answer.' : `No answer by ${when} is a no.`,
       ].join(' '),

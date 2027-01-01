@@ -107,7 +107,11 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   now" stops the turn for an agent that cannot take words; a phone's leaves
   the reply waiting, in its place and with its time. A reply held for a
   conversation the Lead is managing waits for its own turn, and is refused
-  the same way, whatever the agent can take.
+  the same way, whatever the agent can take. So is one pressed while a message
+  is still on its way and no turn has begun for it: the thread's queue says
+  `delivering` then, and the answer is `notRunning`, or `cannotSteer` for an
+  agent that takes no words while it works. During a review turn, which takes
+  no words, the answer is `cannotSteer` with the reason.
 - **A task is stopped only if it is the one that was listed.** An agent can
   use an id again, so each listed task carries a token made from what
   identifies it, and a stop with a token that no longer fits is refused. A

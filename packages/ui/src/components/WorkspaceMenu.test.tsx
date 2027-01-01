@@ -37,6 +37,9 @@ afterEach(() => {
 
 const group = (root: string, name: string): ProjectGroup => ({ root, name, sessions: [], updatedAt: 0, folders: [root] })
 
+/** What the host says of worktrees when it could read none of them. */
+const noFacts = () => ({ clean: new Set<string>(), branched: new Set<string>(), detached: new Set<string>(), tests: new Set<string>(), changed: new Set<string>() })
+
 /** A store that answers a move the way the real one does: the pinned run is the order. */
 const mount = (pinned: string[], subject: ProjectGroup, overrides: Partial<AppSnapshot> = {}) => {
   let snapshot = { ...emptySnapshot(), home: '/home/dev', listPrefs: { ...emptySnapshot().listPrefs, pinned }, ...overrides } as AppSnapshot
@@ -47,6 +50,7 @@ const mount = (pinned: string[], subject: ProjectGroup, overrides: Partial<AppSn
     getSnapshot: () => snapshot,
     askCommit: vi.fn(),
     readProjectSessions: vi.fn(async (project: ProjectGroup) => [...project.sessions, ...(project.hiddenSessions ?? [])]),
+    readWorktreeFacts: vi.fn(async () => ({ mode: 'remove', ...noFacts() })),
     openWorkspace: vi.fn(),
     moveProject: vi.fn((root: string, to: number) => {
       const rest = snapshot.listPrefs.pinned.filter((entry) => entry !== root)
@@ -187,7 +191,7 @@ it('groups project choices by task and puts movement in the Move flyout', async 
     'New session', 'New worktree…',
     'Open workspace', 'Open terminal', 'History', 'Copy path', 'Project settings',
     'Unpin', 'Move',
-    'Archive sessions…', 'Remove project…',
+    'Archive conversations…', 'Remove project…',
   ])
   expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(3)
   const move = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === 'Move')!
@@ -432,15 +436,71 @@ it('archives the sessions its question named, though they leave the list one by 
   let finish = (): void => {}
   store.archiveSessions = vi.fn(() => new Promise<boolean>((resolve) => { finish = () => resolve(true) }))
   show(rows)
-  await act(async () => row('Archive sessions…').click())
-  const question = (): string => document.querySelector('[aria-label="Archive sessions"]')?.textContent ?? ''
-  expect(question()).toContain('Archive 2 sessions?')
-  expect(question()).toContain('They move to Archive. Their worktrees go as Settings › Archive says.')
-  await act(async () => [...document.querySelectorAll<HTMLElement>('[aria-label="Archive sessions"] button')].find((one) => one.textContent === 'Archive')!.click())
+  await act(async () => row('Archive conversations…').click())
+  const question = (): string => document.querySelector('[aria-label="Archive conversations"]')?.textContent ?? ''
+  expect(question()).toContain('Archive 2 conversations?')
+  expect(question()).toContain('They move to Archive. 1 worktree goes, unless it has uncommitted work or files that are only there. Its branch stays, with any commits not merged.')
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[aria-label="Archive conversations"] button')].find((one) => one.textContent === 'Archive')!.click())
   show([])
-  expect(question()).toContain('Archive 2 sessions?')
+  expect(question()).toContain('Archive 2 conversations?')
   expect(store.archiveSessions).toHaveBeenCalledExactlyOnceWith(rows, expect.any(Function))
   await act(async () => finish())
+})
+
+const NO_EXCEPT = 'uncommitted work or files that are only there'
+it.each([
+  ['nothing looked at yet', 'remove', [], [], `3 worktrees go, except any with ${NO_EXCEPT}. Branches stay, with any commits not merged.`],
+  ['all clean', 'remove', ['a', 'b', 'c'], [], '3 worktrees go, unless edited since their last turn or holding files that are only there. Branches stay, with any commits not merged.'],
+  ['some clean', 'remove', ['a', 'b'], [], 'Of 3 worktrees, 2 go unless edited since their last turn or holding files that are only there, and 1 goes unless it has uncommitted work or such files. Branches stay, with any commits not merged.'],
+  ['one on no branch', 'remove', [], ['c'], `Of 3 worktrees, 2 go unless they have ${NO_EXCEPT}, and 1 stays, on no branch. Branches stay, with any commits not merged.`],
+  ['all on no branch', 'remove', ['a', 'b', 'c'], ['a', 'b', 'c'], 'All 3 worktrees stay: they are on no branch.'],
+  ['merged branches too', 'removeAndDeleteMerged', ['a', 'b', 'c'], [], '3 worktrees go, unless edited since their last turn or holding files that are only there. Only merged branches are deleted.'],
+  ['kept by Settings', 'keep', [], ['a'], 'All 3 worktrees stay, as Settings › Archive says.'],
+] as const)('says how many worktrees go and stay: %s', async (_name, mode, clean, detached, said) => {
+  const rows = ['a', 'b', 'c'].map((id, index) => ({ id, runtime: 'agent', cwd: `/w/${id}`, updatedAt: index, status: { type: 'notLoaded' },
+    worktree: { path: `/w/${id}`, branch: id, state: 'present' } }) as unknown as SessionSummary)
+  const store = mount([], { ...group('/projects/alpha', 'alpha'), sessions: rows })
+  const paths = (ids: readonly string[]) => new Set(ids.map(id => `/w/${id}`))
+  store.readWorktreeFacts = vi.fn(async () => ({ mode, ...noFacts(), clean: paths(clean), detached: paths(detached) }))
+  await act(async () => row('Archive conversations…').click())
+  expect(document.querySelector('[aria-label="Archive conversations"]')?.textContent).toContain(`They move to Archive. ${said}`)
+})
+
+it('names no branch of a single worktree that is on none', async () => {
+  const one = { id: 'a', runtime: 'agent', cwd: '/w/a', updatedAt: 1, status: { type: 'notLoaded' }, worktree: { path: '/w/a', branch: null, state: 'present' } } as unknown as SessionSummary
+  mount([], { ...group('/projects/alpha', 'alpha'), sessions: [one] })
+  await act(async () => row('Archive conversations…').click())
+  const said = document.querySelector('[aria-label="Archive conversations"]')?.textContent
+  expect(said).toContain('It moves to Archive. Its worktree goes, unless it has uncommitted work or files that are only there.')
+  expect(said).not.toContain('Its branch')
+})
+
+const noBranch = 'uncommitted work or files that are only there'
+it.each([
+  // The saved branch, what the host says now, and the sentence.
+  ['a Test checkout goes, and no branch is named', null, { tests: true }, `Its worktree goes, unless it has ${noBranch}.`],
+  ['a branch checked out since wins over the saved none', null, { branched: true }, `Its worktree goes, unless it has ${noBranch}. Its branch stays, with any commits not merged.`],
+  ['on no branch since, whatever was saved', 'topic', { detached: true }, 'Its worktree stays: it is on no branch.'],
+  ['a Test checkout that has changed stays', null, { changed: true }, 'Its worktree stays: its Test checkout has changed.'],
+  ['nothing could be read: it is not said to stay', null, {}, `Its worktree goes, unless it has ${noBranch}.`],
+] as const)('goes by where a worktree stands now: %s', async (_name, branch, now, said) => {
+  const one = { id: 'a', runtime: 'agent', cwd: '/w/a', updatedAt: 1, status: { type: 'notLoaded' }, worktree: { path: '/w/a', branch, state: 'present' } } as unknown as SessionSummary
+  const store = mount([], { ...group('/projects/alpha', 'alpha'), sessions: [one] })
+  const facts = noFacts()
+  for (const list of Object.keys(now) as (keyof typeof facts)[]) facts[list].add('/w/a')
+  store.readWorktreeFacts = vi.fn(async () => ({ mode: 'remove' as const, ...facts }))
+  await act(async () => row('Archive conversations…').click())
+  expect(document.querySelector('[aria-label="Archive conversations"]')?.textContent).toBe(`Archive 1 conversation?It moves to Archive. ${said}CancelArchive`)
+})
+
+it('counts a worktree a staying conversation works in as staying, and one known done as going', async () => {
+  const at = (id: string, path: string, more: object = {}) => ({ id, runtime: 'agent', cwd: path, updatedAt: 1, status: { type: 'notLoaded' },
+    worktree: { path, branch: id, state: 'present', ...more } }) as unknown as SessionSummary
+  const busy = { ...at('busy', '/w/shared'), status: { type: 'active' } } as unknown as SessionSummary
+  mount([], { ...group('/projects/alpha', 'alpha'), sessions: [at('loose', '/w/shared'), at('done', '/w/done', { done: true }), busy] })
+  await act(async () => row('Archive conversations…').click())
+  expect(document.querySelector('[aria-label="Archive conversations"]')?.textContent)
+    .toContain('Of 2 worktrees, 1 goes unless edited since its last turn or holding files that are only there, and 1 stays for a conversation that stays.')
 })
 
 it('says how many of the sessions it would archive are pinned', async () => {
@@ -450,8 +510,8 @@ it('says how many of the sessions it would archive are pinned', async () => {
     Object.assign(store.getSnapshot(), { listPrefs: { ...store.getSnapshot().listPrefs, pinnedSessions } })
     act(() => root.render(<StoreProvider store={store}><WorkspaceMenu key={pinnedSessions.length} group={{ ...group('/projects/alpha', 'alpha'), sessions }} current={false}
       actualRoot="/projects/alpha" at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} /></StoreProvider>))
-    await act(async () => row('Archive sessions…').click())
-    return document.querySelector('[aria-label="Archive sessions"]')?.textContent ?? ''
+    await act(async () => row('Archive conversations…').click())
+    return document.querySelector('[aria-label="Archive conversations"]')?.textContent ?? ''
   }
   const pin = (id: string) => sessionKey(runtimeId('agent'), sessionId(id))
   expect(await ask([])).not.toContain('pinned')
@@ -471,9 +531,9 @@ it('leaves a Team’s conversations and one that is working out of archiving a p
   expect(removal.textContent).toContain('2 in a Team or still working stay.')
   expect([...removal.querySelectorAll('button')].find(one => one.textContent === 'Remove')!.disabled).toBe(true)
   act(() => [...removal.querySelectorAll('button')].find(one => one.textContent === 'Cancel')!.click())
-  await act(async () => row('Archive sessions…').click())
-  expect(document.querySelector('[aria-label="Archive sessions"]')?.textContent).toContain('It moves to Archive. 2 in a Team or still working stay.')
-  await act(async () => [...document.querySelectorAll<HTMLElement>('[aria-label="Archive sessions"] button')].find((one) => one.textContent === 'Archive')!.click())
+  await act(async () => row('Archive conversations…').click())
+  expect(document.querySelector('[aria-label="Archive conversations"]')?.textContent).toContain('It moves to Archive. 2 in a Team or still working stay.')
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[aria-label="Archive conversations"] button')].find((one) => one.textContent === 'Archive')!.click())
   expect(store.archiveSessions).toHaveBeenCalledExactlyOnceWith([rows[0]], expect.any(Function))
 })
 
@@ -499,8 +559,8 @@ it('archives what a wrapped Team left behind', async () => {
     teams: new Map([['g', { id: 'g', name: 'Done', members: [sessionKey(runtimeId('agent'), sessionId('seat'))] }]]),
     goals: new Map([['g', { goal: { id: 'g', state: 'wrapped', sentence: 'Done' }, seats: [] }]]),
   } as unknown as Partial<AppSnapshot>)
-  await act(async () => row('Archive sessions…').click())
-  expect(document.querySelector('[aria-label="Archive sessions"]')?.textContent).toContain('Archive 1 session?')
+  await act(async () => row('Archive conversations…').click())
+  expect(document.querySelector('[aria-label="Archive conversations"]')?.textContent).toContain('Archive 1 conversation?')
 })
 
 it('says what removing a project does with its files, and nothing of worktrees when it has none', async () => {
@@ -552,8 +612,8 @@ it.each([
       actualRoot={project} at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} />
   </StoreProvider>))
   await act(async () => row(action).click())
-  const question = document.querySelector('[aria-label="Archive sessions"], [aria-label="Remove project"]')!
-  expect(question.textContent).toContain('53 sessions')
+  const question = document.querySelector('[aria-label="Archive conversations"], [aria-label="Remove project"]')!
+  expect(question.textContent).toContain('53 conversations')
   await act(async () => [...question.querySelectorAll('button')].find(one => one.textContent === action)!.click())
   const requests = (archived: boolean) => request.mock.calls
     .filter(([method]) => method === 'session/archive')
@@ -566,7 +626,7 @@ it.each([
     ? [['workspace/forget', { path: project }]] : [])
   expect(store.getSnapshot().workspace?.path ?? null).toBe(action === 'Remove' && !partial ? null : project)
   const notice = store.getSnapshot().notices.find(one => one.action?.label === 'Undo')!
-  expect(notice.message).toBe(partial ? 'Archived 52 sessions. 1 could not be archived.' : 'Archived 53 sessions.')
+  expect(notice.message).toBe(partial ? 'Archived 52 conversations. 1 could not be archived.' : 'Archived 53 conversations.')
   await act(async () => notice.action!.run())
   expect(requests(false)).toEqual(keys(partial ? rows.filter(one => one !== failed) : rows))
 })
@@ -576,16 +636,16 @@ it('keeps a failed or pending count out of the question and lets the person retr
   const read = vi.mocked(store.readProjectSessions)
   let fail!: (reason: Error) => void
   read.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
-  act(() => row('Archive sessions…').click())
-  const question = document.querySelector('[aria-label="Archive sessions"]')!
+  act(() => row('Archive conversations…').click())
+  const question = document.querySelector('[aria-label="Archive conversations"]')!
   const button = (label: string) => [...question.querySelectorAll('button')].find(one => one.textContent === label)!
-  expect(question.textContent).toContain('Counting project sessions…')
-  expect(question.textContent).not.toContain('Archive 0 sessions?')
+  expect(question.textContent).toContain('Counting project conversations…')
+  expect(question.textContent).not.toContain('Archive 0 conversations?')
   expect(button('Archive').disabled).toBe(true)
   await act(async () => fail(new Error('Fixture index read failed')))
-  expect(question.textContent).toContain('The project’s sessions could not be counted.')
+  expect(question.textContent).toContain('The project’s conversations could not be counted.')
   await act(async () => button('Retry').click())
-  expect(question.textContent).toContain('No sessions are available to archive.')
+  expect(question.textContent).toContain('No conversations are available to archive.')
   expect(button('Archive').disabled).toBe(true)
 })
 
@@ -604,7 +664,7 @@ const reviewMenu = (shown: SessionSummary[], read: (cursor?: string) => unknown)
   </StoreProvider>))
   return request
 }
-const archiveQuestion = () => document.querySelector('[aria-label="Archive sessions"]')!
+const archiveQuestion = () => document.querySelector('[aria-label="Archive conversations"]')!
 const questionButton = (label: string, question = archiveQuestion()) =>
   [...question.querySelectorAll('button')].find(one => one.textContent === label)!
 
@@ -618,12 +678,12 @@ it('counts a switched conversation once as staying and archives only the ordinar
     : { data: [{ ...original, conversation }, loose], nextCursor: 'next' })
   await act(async () => row('Remove project…').click())
   const removal = document.querySelector('[aria-label="Remove project"]')!
-  expect(removal.textContent).toContain('Files stay. 1 session moves to Archive. 1 chat that changed agents stays, under Other projects.')
+  expect(removal.textContent).toContain('Files stay. 1 conversation moves to Archive. 1 conversation that changed agents stays, under Other projects.')
   expect(questionButton('Remove', removal).disabled).toBe(false)
   act(() => questionButton('Cancel', removal).click())
-  await act(async () => row('Archive sessions…').click())
-  expect(archiveQuestion().textContent).toContain('Archive 1 session?')
-  expect(archiveQuestion().textContent).toContain('1 chat that changed agents stays.')
+  await act(async () => row('Archive conversations…').click())
+  expect(archiveQuestion().textContent).toContain('Archive 1 conversation?')
+  expect(archiveQuestion().textContent).toContain('1 conversation that changed agents stays.')
   await act(async () => questionButton('Archive').click())
   expect(request.mock.calls.filter(([method]) => method === 'session/archive'))
     .toEqual([['session/archive', { sessionId: loose.id, runtime: loose.runtime, archived: true }]])
@@ -633,8 +693,8 @@ it('includes a search result already under the project even when it is absent fr
   const indexed = reviewRow('indexed')
   const found = reviewRow('search-result', { cwd: '/checkouts/alpha-search', repo: { root: reviewProject, worktree: true } })
   const request = reviewMenu([indexed, found], () => ({ data: [indexed], nextCursor: null }))
-  await act(async () => row('Archive sessions…').click())
-  expect(archiveQuestion().textContent).toContain('Archive 2 sessions?')
+  await act(async () => row('Archive conversations…').click())
+  expect(archiveQuestion().textContent).toContain('Archive 2 conversations?')
   await act(async () => questionButton('Archive').click())
   expect(request.mock.calls.filter(([method]) => method === 'session/archive').map(([, params]) => (params as HostParams<'session/archive'>).sessionId))
     .toEqual([indexed.id, found.id])
@@ -648,8 +708,8 @@ it('confirms without waiting for an unmeasured folder in another project', async
     const request = reviewMenu([indexed], cursor => cursor
       ? { data: [indexed] }
       : { data: [elsewhere], nextCursor: 'next' })
-    await act(async () => row('Archive sessions…').click())
-    expect(archiveQuestion().textContent).toContain('Archive 1 session?')
+    await act(async () => row('Archive conversations…').click())
+    expect(archiveQuestion().textContent).toContain('Archive 1 conversation?')
     await act(async () => questionButton('Archive').click())
     expect(request.mock.calls.filter(([method]) => method === 'session/archive'))
       .toEqual([['session/archive', { sessionId: indexed.id, runtime: indexed.runtime, archived: true }]])
@@ -665,8 +725,8 @@ it.each([true, false])('waits for subfolder metadata before counting (settles: %
     const request = reviewMenu([indexed], cursor => cursor
       ? { data: [pending ? { ...nested, folderPending: true } : { ...nested, repo: { root: reviewProject, worktree: false } }] }
       : { data: [indexed], nextCursor: 'next' })
-    await act(async () => row('Archive sessions…').click())
-    expect(archiveQuestion().textContent).toContain('Counting project sessions…')
+    await act(async () => row('Archive conversations…').click())
+    expect(archiveQuestion().textContent).toContain('Counting project conversations…')
     expect(questionButton('Archive').disabled).toBe(true)
     pending = !settles
     if (!settles) {
@@ -674,7 +734,7 @@ it.each([true, false])('waits for subfolder metadata before counting (settles: %
       expect(questionButton('Archive').disabled).toBe(true)
     }
     await act(async () => vi.advanceTimersByTimeAsync(settles ? 100 : 1))
-    expect(archiveQuestion().textContent).toContain('Archive 2 sessions?')
+    expect(archiveQuestion().textContent).toContain('Archive 2 conversations?')
     await act(async () => questionButton('Archive').click())
     expect(request.mock.calls.filter(([method]) => method === 'session/archive').map(([, params]) => (params as HostParams<'session/archive'>).sessionId))
       .toEqual([indexed.id, nested.id])
@@ -726,7 +786,7 @@ describe('Remove project where a chat changed agents', () => {
   it('forgets the folder of a project whose only row is such a chat, and leaves the chat', async () => {
     const { store, question, called, button } = await remove()
     expect(store.getSnapshot().workspace?.path).toBe(project)
-    expect(question().textContent).toContain('Files stay. 1 chat that changed agents stays, under Other projects.')
+    expect(question().textContent).toContain('Files stay. 1 conversation that changed agents stays, under Other projects.')
     expect(button().disabled).toBe(false)
     await act(async () => button().click())
     expect(called('workspace/forget')).toEqual([{ path: project }])
@@ -764,11 +824,11 @@ describe('Remove project where a chat changed agents', () => {
 
   const second = chat('second')
   it.each([
-    { case: 'it is pinned', rows: [first.before, first.now], pins: [first.before], words: '1 chat that changed agents stays, under Pinned.' },
+    { case: 'it is pinned', rows: [first.before, first.now], pins: [first.before], words: '1 conversation that changed agents stays, under Pinned.' },
     { case: 'one of two is pinned', rows: [first.before, first.now, second.before, second.now], pins: [second.before],
-      words: '2 chats that changed agents stay, under Pinned and Other projects.' },
+      words: '2 conversations that changed agents stay, under Pinned and Other projects.' },
     { case: 'its folder is gone', rows: [{ ...first.before, folderGone: true }, { ...first.now, folderGone: true }], pins: [],
-      words: '1 chat that changed agents stays; search finds it.' },
+      words: '1 conversation that changed agents stays; search finds it.' },
   ])('says where the chat is found when $case', async ({ rows, pins, words }) => {
     const { question, button } = await remove({ rows, pinnedSessions: pins.map(one => String(sessionKey(one.runtime, one.id))) })
     expect(question().textContent).toContain(`Files stay. ${words}`)

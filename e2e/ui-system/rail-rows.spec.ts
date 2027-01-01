@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test'
 
+import { openBox } from './composer-box'
 import { openFrame } from './frame-contract-helpers'
 
 const RAIL = 'frame-wall=conversation&frame-rail=full&frame-run-command=1'
@@ -103,6 +104,7 @@ for (const theme of ['light', 'dark'] as const) {
   test(`context is one blue bar in the rail and the composer, red near the end, in ${theme}`, async ({ page }) => {
     const read = async (percent: number) => {
       await openFrame(page, `${RAIL}&frame-context=${percent}`, theme, 1440)
+      await openBox(page)
       const rail = page.locator('[data-frame-region="rail"]:visible')
       const bars = [rail.locator('[data-slot="progress"]').first(), page.locator('[data-composer-track="context"]:visible [data-slot="progress"]').last()]
       const accent = await page.evaluate(() => {

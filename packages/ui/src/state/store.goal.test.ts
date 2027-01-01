@@ -229,7 +229,7 @@ it.each(['assign', 'release', 'wrap', 'cite'] as const)('keeps the acknowledged 
   const warning = notices.find(notice => notice.level === 'warning')
   expect(warning?.message).toContain('Membership could not be read.')
   expect(warning?.action?.label).toBe('Refresh Team')
-  if (action === 'wrap') expect(notices.some(notice => notice.message === '1 member conversation stayed in the list.')).toBe(true)
+  if (action === 'wrap') expect(notices.filter(notice => notice.message === 'The Team is put away. 1 member conversation stayed.')).toHaveLength(1)
   wire.mockResolvedValueOnce(view('team', 2))
   warning!.action!.run()
   await vi.waitFor(() => expect(store.getSnapshot().goals.get('team')?.goal.revision).toBe(2))
@@ -636,4 +636,38 @@ it('leaves the Team page to acknowledge an opening once', () => {
  const mark=vi.spyOn(store,'markTeamSeen')
  store.openTeamRoom('opening')
  expect(mark).not.toHaveBeenCalled()
+})
+
+it.each([
+  { kept: [{ what: 'worktree', names: ['/w/a'], why: 'files that are nowhere else' }, { what: 'branch', names: ['b1', 'b2'], why: 'commits that were not merged' }],
+    said: '“Finish team” is put away. 1 worktree and 2 branches stayed.', label: 'Show worktrees' },
+  { kept: [{ what: 'branch', names: ['b1'], why: 'commits that were not merged' }], said: '“Finish team” is put away. 1 branch stayed.', label: 'Show what stayed' },
+  { kept: [], said: '“Finish team” is put away. No branch or worktree stayed.', label: 'Show receipt' },
+])('says once that a Team is put away and what stayed, and leads there: $label', async ({ kept, said, label }) => {
+  const receipt = { id: 'receipt', goal: 'team', sentence: 'Finish team', kept, lanes: [], revisions: [{ cwd: '/repo' }], conversations: { archived: 2, stayed: 0 } }
+  changed(store, view('team'))
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) =>
+    method === 'goal/wrap' ? receipt : method === 'goal/read' ? view('team', 2) : null) as never)
+  const worktrees = vi.spyOn(store, 'showWorktrees').mockImplementation(() => {})
+  const page = vi.spyOn(store, 'requestTeamFrame').mockImplementation(() => {})
+
+  await store.wrapGoal('team', 'reviewed', { summary: 'Done', cards: [] })
+
+  const notices = store.getSnapshot().notices
+  expect(notices.map(notice => notice.message)).toEqual([said])
+  expect(notices[0]!.action?.label).toBe(label)
+  notices[0]!.action!.run()
+  if (label === 'Show worktrees') expect(worktrees).toHaveBeenCalledWith('/repo')
+  else expect(page).toHaveBeenCalledWith('team', 'receipt')
+})
+
+it('does not say no worktree stayed where a member works in one that is no lane', async () => {
+  const receipt = { id: 'receipt', goal: 'team', sentence: 'Finish team', kept: [], lanes: [], revisions: [{ cwd: '/repo' }, { cwd: '/work/own' }] }
+  changed(store, view('team'))
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) =>
+    method === 'goal/wrap' ? receipt : method === 'goal/read' ? view('team', 2) : null) as never)
+
+  await store.wrapGoal('team', 'reviewed', { summary: 'Done', cards: [] })
+
+  expect(store.getSnapshot().notices.map(notice => notice.message)).toEqual(['“Finish team” is put away.'])
 })

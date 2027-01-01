@@ -4,7 +4,7 @@ import { evidenceDesk } from './fixtures/evidence-desk.js'
 
 // The Lead's own turn runs through the real host, so this file is in the Lead group, which runs on the runtime the Lead's child needs.
 
-test('the expiry note reaches the model request of the turn that answers the message, through the host', async t => {
+for (const expired of [true, false]) test(`the model request names the question for this turn (expired: ${expired})`, async t => {
   const { StateStore } = await import('../src/index.js')
   const { tempDir } = await import('./scratch.js')
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
@@ -29,13 +29,13 @@ test('the expiry note reaches the model request of the turn that answers the mes
   }
   await step('send 1', () => desk.host.call('lead/thread/send', { idempotencyKey: 'note-1', text: 'Fix the status list' }))
   await settled(1)
-  // Its five minutes pass, and then the person writes plain words to it.
-  t.mock.timers.tick(10 * 60_000)
-  await step('send 2', () => desk.host.call('lead/thread/send', { idempotencyKey: 'note-2', text: 'yes please' }))
+  const askedId = (await desk.host.call('lead/thread/read', {})).thread.messages.at(-1)!.id
+  if (expired) t.mock.timers.tick(10 * 60_000)
+  await step('send 2', () => desk.host.call('lead/thread/send', { idempotencyKey: 'note-2', text: 'yes please', ask: expired ? null : askedId }))
   await settled(2)
   assert.equal(requests.length, 2)
-  assert.match(requests[1]!, /<host-note>/, 'the turn that answers the message is told the question expired')
-  assert.match(requests[1]!, /expired at/)
+  assert.match(requests[1]!, /<host-note>/)
+  assert.match(requests[1]!, expired ? /expired at/ : /answers your question.*Start the fix/)
   assert.doesNotMatch(requests[0]!, /<host-note>/)
 })
 

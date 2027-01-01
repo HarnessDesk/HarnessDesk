@@ -1,3 +1,4 @@
+import { STOP_SETTLE_MS } from '../lib/use-composer-rest'
 import { nothingTyped } from '../test/press-layout'
 import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -624,6 +625,8 @@ it('says the Lead is thinking while its request runs, and goes quiet when it wai
 
 const waitingOne = { id: 'w1', text: 'And check the docs', at: 1, rev: 0 }, waitingTwo = { id: 'w2', text: 'Then tell me', at: 2, rev: 3 }
 const press = async (node: HTMLElement, key: string) => act(async () => { node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+/** The waiting messages rest as one line; this opens them. */
+const openWaiting = async (box: Element) => act(async () => box.querySelector<HTMLButtonElement>('[data-queue] [aria-label="Show messages"]')?.click())
 const waitingRows = (box: Element) => [...box.querySelectorAll('[data-queue-id]')].map(row => row.getAttribute('data-queue-id'))
 
 it('a second message while Dex works waits: Enter takes it out of the box and asks the desk to keep it', async () => {
@@ -638,6 +641,7 @@ it('a second message while Dex works waits: Enter takes it out of the box and as
   expect(request.mock.calls.find(([method]) => method === 'lead/thread/send')?.[1]).toMatchObject({ text: 'And check the docs', queue: true })
   expect(text.value).toBe('')
   await update({ waiting: { messages: [waitingOne] } })
+  await openWaiting(box)
   expect(waitingRows(box)).toEqual(['w1'])
   expect(box.querySelector('[data-queue="waiting"]')?.textContent).toContain('1 message waiting — sent when Dex is done')
   expect(box.querySelector('[data-queue]')?.closest('[data-slot="composer-notices"]')).not.toBeNull()
@@ -649,6 +653,7 @@ it('a second message while Dex works waits: Enter takes it out of the box and as
 
 it('what waits for Dex can be changed, taken back, thrown away and sent now', async () => {
   const base = leadProjection(), { box, request } = await mount({ ...base, requestInFlight: true, waiting: { messages: [waitingOne, waitingTwo] }, thread: { ...base.thread, state: 'draft', messages: [goalMessage] } })
+  await openWaiting(box)
   const row = (id: string) => box.querySelector<HTMLElement>(`[data-queue-id="${id}"]`)!
   const asked = () => request.mock.calls.filter(([method]) => method === 'lead/thread/waiting').map(([, params]) => params)
   await act(async () => row('w1').querySelector<HTMLButtonElement>('[aria-label="Edit queued message"]')!.click())
@@ -665,6 +670,7 @@ it('what waits for Dex can be changed, taken back, thrown away and sent now', as
 it('an edit whose message has gone meanwhile comes back to the box', async () => {
   const base = leadProjection(), { box, update } = await mount({ ...base, requestInFlight: true, waiting: { messages: [waitingOne] }, thread: { ...base.thread, state: 'draft', messages: [goalMessage] } })
   await input(box.querySelector('textarea[aria-label="Goal or message"]') as HTMLTextAreaElement, '')
+  await openWaiting(box)
   await act(async () => box.querySelector<HTMLButtonElement>('[aria-label="Edit queued message"]')!.click())
   await input(box.querySelector<HTMLTextAreaElement>('[data-queue-id="w1"] textarea')!, 'And check the README')
   await update({ waiting: undefined })
@@ -674,21 +680,23 @@ it('an edit whose message has gone meanwhile comes back to the box', async () =>
 
 it('an agreed goal is not ended to send a message now', async () => {
   const base = leadProjection(), { box } = await mount({ ...base, requestInFlight: true, waiting: { messages: [waitingOne] }, thread: { ...base.thread, state: 'running', messages: [goalMessage], contract: leadPlan.contract } })
+  await openWaiting(box)
   const now = [...box.querySelectorAll<HTMLButtonElement>('[data-queue-id="w1"] button')].find(node => node.textContent === 'Send now')!
-  expect(now.disabled).toBe(true)
-  expect(now.title).toBe('Goes when Dex is done')
+  expect(now.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => now.focus())
+  await vi.waitFor(() => expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe('Goes when Dex is done'))
 })
 
 it.each([
-  [{ held: 'stopped' as const }, 'Dex was stopped. 1 message waiting.'],
-  [{ held: 'restarted' as const }, 'Stopped when HarnessDesk quit. 1 message waiting.'],
-  [{ held: 'unfinished' as const }, 'Dex did not finish. 1 message waiting.'],
-  [{ held: 'question' as const }, 'Dex asked you something. Answer first, or press Continue. 1 message waiting.'],
-  [{ held: 'runner' as const }, 'Dex runs on another agent or account now. 1 message waiting.'],
-  [{ held: 'refused' as const, refusal: 'lead-budget-stopped' as const }, 'This goal has used its allowance. Stop it to begin a new one. 1 message waiting.'],
+  [{ held: 'stopped' as const }, 'Dex was stopped.'],
+  [{ held: 'restarted' as const }, 'Stopped when HarnessDesk quit.'],
+  [{ held: 'unfinished' as const }, 'Dex did not finish.'],
+  [{ held: 'question' as const }, 'Dex asked you something. Answer first, or press Continue.'],
+  [{ held: 'runner' as const }, 'Dex runs on another agent or account now.'],
+  [{ held: 'refused' as const, refusal: 'lead-budget-stopped' as const }, 'This goal has used its allowance. Stop it to begin a new one.'],
 ])('held messages say why, and Continue lets them go: %o', async (over, line) => {
   const base = leadProjection(), { box, request } = await mount({ ...base, waiting: { messages: [waitingOne], ...over }, thread: { ...base.thread, state: 'stopped', messages: [goalMessage] } })
-  expect(box.querySelector('[data-queue="paused"]')?.textContent).toContain(line)
+  expect(box.querySelector('[data-queue="paused"]')?.textContent).toContain(`1 held${line}`)
   // What is typed under Dex's question is the answer to it, and does not go behind the others.
   expect(box.querySelector('textarea')?.placeholder).toBe('held' in over && over.held === 'question' ? 'Message Dex…' : 'Adds to the 1 message already waiting')
   await act(async () => [...box.querySelector('[data-queue]')!.querySelectorAll('button')].find(node => node.textContent === 'Continue')!.click())
@@ -934,6 +942,18 @@ it('can stop an ordinary reply without requiring a goal topic', async () => {
   expect(stop).toBeDefined()
   await act(async () => stop!.click())
   expect(request.mock.calls.some(([method]) => method === 'lead/stop')).toBe(true)
+})
+
+it('a Stop that has just taken Send’s place is not pressed by the second half of a double press', async () => {
+  const base = leadProjection(), quiet = { ...base, requestInFlight: false, thread: { ...base.thread, state: 'planning' as const, contract: null, cards: [], messages: [goalMessage] } }
+  const { request, update } = await mount(quiet)
+  await update({ requestInFlight: true })
+  const stops = () => request.mock.calls.some(([method]) => method === 'lead/stop')
+  await act(async () => button('Stop reply')!.click())
+  expect(stops()).toBe(false)
+  await act(async () => { await new Promise(done => setTimeout(done, STOP_SETTLE_MS + 20)) })
+  await act(async () => button('Stop reply')!.click())
+  expect(stops()).toBe(true)
 })
 
 it.each([
@@ -1212,9 +1232,12 @@ it('keeps the latest ask live while the desk holds it open past words about some
   // A newer question takes its place: the desk says so, and the old one goes inert.
   await presence('expired', { replacedBy: 'newer' })
   expect(button('Start it').disabled).toBe(true)
-  // The person's next message being one of the options is the answer, whatever the desk has read so far.
+  // Ordinary words can match an option. The desk's receipt decides whether it was answered.
   await presence('open')
   await update({ thread: { ...base.thread, messages: [ask, { version: 1, id: 'typed', revision: 2, role: 'user', text: 'not now' }] } })
+  expect(button('Start it').disabled).toBe(false)
+  expect(document.querySelector('[data-picked="true"]')).toBeNull()
+  await presence('answered', { answer: { option: 'Not now', by: 'Desktop', at: Date.now() } })
   expect(button('Start it').disabled).toBe(true)
   expect(document.querySelector('[data-picked="true"]')?.textContent).toContain('Not now')
 })
@@ -1579,4 +1602,95 @@ it('leaves a message typed while Dex works in the box when a decision comes, and
     expect(area.value).toBe('then step ')
     expect(decide).not.toHaveBeenCalled()
   } finally { vi.useRealTimers() }
+})
+
+it('sends the draft as an answer while the composer names the Lead question', async () => {
+  const base = leadProjection()
+  const ask = { version: 1 as const, id: 'ask-draft', revision: 1, role: 'assistant' as const, text: 'Choose.', ask: askFixture }
+  const { box, request, update } = await mount({ ...base, thread: { ...base.thread, messages: [ask] } })
+  const draft = box.querySelector('textarea')!
+  const words = 'Only after I have reviewed it.'
+  const close = () => button('Stop answering the question')
+  await input(draft, '')
+  expect(box.querySelector('[data-slot="composer-chip"]')?.textContent).toBe('Answering Dex’s question')
+  await input(draft, words)
+  request.mockRejectedValueOnce({ code: 'lead-ask-answered' })
+  await press(draft, 'Enter')
+  const sent = () => request.mock.calls.filter(([method]) => method === 'lead/thread/send').map(([, params]) => params)
+  expect(sent()[0]).toMatchObject({ text: words, ask: 'ask-draft' })
+  expect(sent()[0]).not.toHaveProperty('queue')
+  expect(draft.value).toBe(words)
+  expect(box.textContent).toContain('This question was already answered. Nothing was done.')
+  await act(async () => close().click())
+  expect(draft.value).toBe(words)
+  await press(draft, 'Enter')
+  expect(sent()[1]).toMatchObject({ text: words, queue: true })
+  expect(sent()[1]).toHaveProperty('ask', null)
+
+  const next = { ...ask, id: 'ask-next', revision: 3 }
+  await update({ thread: { ...base.thread, messages: [ask, next] } })
+  expect(close()).toBeDefined()
+  await input(draft, words)
+  await update({ thread: { ...base.thread, messages: [ask, next, { ...goalMessage, revision: 4 }] } })
+  expect(close()).toBeUndefined()
+  expect(draft.value).toBe(words)
+})
+
+it.each([false, true])('keeps typed words plain when a newer question arrives (chip closed: %s)', async closed => {
+  const base = leadProjection()
+  const ask = { version: 1 as const, id: 'ask-first', revision: 1, role: 'assistant' as const, text: 'First choice.', ask: askFixture }
+  const next = { ...ask, id: 'ask-second', revision: 2, text: 'Another choice.',
+    ask: { ...askFixture, options: [{ id: 'start', label: 'Start the review' }, askFixture.options[1]!] } }
+  const { box, request, update } = await mount({ ...base, thread: { ...base.thread, messages: [ask] } })
+  const draft = box.querySelector('textarea')!
+  const words = 'Only after review.'
+  const chip = () => button('Stop answering the question')
+  await input(draft, '')
+  expect(chip()).toBeDefined()
+  if (closed) await act(async () => chip().click())
+  await input(draft, words)
+  await update({ thread: { ...base.thread, messages: [ask, next] } })
+  expect(draft.value).toBe(words)
+  expect(chip()).toBeUndefined()
+  expect(button('Start the review').disabled).toBe(false)
+  await press(draft, 'Enter')
+  const sent = request.mock.calls.find(([method]) => method === 'lead/thread/send')?.[1]
+  expect(sent).toMatchObject({ text: words, queue: true })
+  expect(sent).toHaveProperty('ask', null)
+  expect(chip()).toBeDefined()
+})
+
+it('keeps a draft recovered from the previous mount plain while a question is open', async () => {
+  const base = leadProjection()
+  const ask = { version: 1 as const, id: 'ask-restored', revision: 1, role: 'assistant' as const, text: 'Choose.', ask: askFixture }
+  const { box, store } = await mount({ ...base, thread: { ...base.thread, messages: [ask] } })
+  const words = 'Recovered words.'
+  const original = box.querySelector('textarea')!
+  await input(original, '')
+  await input(original, words)
+  expect(button('Stop answering the question')).toBeDefined()
+  await act(async () => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'lead', focus: null } }))
+  await act(async () => button('Back').click())
+  const draft = box.querySelector('textarea')!
+  expect(draft.value).toBe(words)
+  expect(button('Stop answering the question')).toBeUndefined()
+  await input(draft, '')
+  expect(button('Stop answering the question')).toBeDefined()
+})
+
+it('explains the disabled Send when the selected Lead is working and a question holds the draft', async () => {
+  const base = leadProjection()
+  const ask = { version: 1 as const, id: 'ask-busy', revision: 1, role: 'assistant' as const, text: 'Choose.', ask: askFixture }
+  const { box, request } = await mount({ ...base, settings: { ...base.settings, name: 'lex' },
+    requestInFlight: true, thread: { ...base.thread, messages: [ask] } })
+  const draft = box.querySelector('textarea')!
+  await input(draft, 'After review.')
+  const send = button('Send')
+  expect(send.disabled).toBe(true)
+  expect(send.title).toBe('Answer when Lex is done, or close the question to send this as a message')
+  expect(draft.placeholder).toBe('Message Lex…')
+  await press(draft, 'Enter')
+  expect(request.mock.calls.some(([method]) => method === 'lead/thread/send')).toBe(false)
+  await act(async () => button('Stop answering the question').click())
+  expect(send.disabled).toBe(false)
 })

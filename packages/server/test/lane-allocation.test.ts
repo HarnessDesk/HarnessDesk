@@ -161,3 +161,117 @@ test('a deadline aborts scanning without saving a guessed allocation', async () 
   await assert.rejects(allocator.allocate('g1', 'a', prefs), /five seconds/)
   assert.deepEqual(saved, [])
 })
+
+/** A rig whose lanes can belong to a Team that is over, or have something running in their folder. */
+const reaping = () => {
+  const saved = new Map<string, Lane>()
+  const over = new Set<string>(), running = new Set<string>(), listening = new Set<number>(), seated = new Set<string>()
+  const chats = new Set<string>(), unheard = new Set<number>()
+  const allocator = new LaneAllocator({
+    list: () => [...saved.values()],
+    save: async (lane) => { saved.set(lane.id, structuredClone(lane)) },
+    available: async (ports) => {
+      if (unheard.has(ports.start)) throw new Error('A port did not answer in time.')
+      return !listening.has(ports.start)
+    },
+    create: async (id) => ({ cwd: `/work/${id}`, branch: `harnessdesk/lane-${id}` }),
+    active: (lane) => seated.has(lane.id),
+    busy: () => false,
+    chat: (lane) => chats.has(lane.id),
+    runs: async (lane) => running.has(lane.id),
+    over: async (lane) => over.has(lane.id),
+  })
+  const lane = async (id: string): Promise<Lane> => {
+    const made = await allocator.allocate('g1', id, { start: 30000, width: 2, browserProfile: false })
+    await allocator.retain(id)
+    return made
+  }
+  return { allocator, saved, over, running, listening, seated, chats, unheard, lane }
+}
+
+test('ports are never released from under something that runs in the lane’s folder', async () => {
+  const proof = reaping()
+  await proof.lane('a')
+  proof.running.add('a')
+  await assert.rejects(proof.allocator.release('a'), /still runs/)
+  assert.equal(proof.saved.get('a')?.state, 'retained')
+})
+
+test('ports go free by themselves once their Team is over or their folder gone, and stay where something uses them', async () => {
+  const proof = reaping()
+  for (const id of ['free', 'open', 'listens', 'runs', 'seated']) await proof.lane(id)
+  for (const id of ['free', 'listens', 'runs', 'seated']) proof.over.add(id)
+  proof.listening.add(proof.saved.get('listens')!.ports.start)
+  proof.running.add('runs')
+  proof.seated.add('seated')
+  const used = await proof.allocator.reap()
+  assert.deepEqual([...proof.saved.values()].map((lane) => [lane.id, lane.state, lane.freed ?? false]), [
+    ['free', 'released', true], ['open', 'retained', false], ['listens', 'retained', false], ['runs', 'retained', false], ['seated', 'retained', false],
+  ])
+  assert.deepEqual(Object.fromEntries(used), { listens: 'listening', runs: 'running', seated: 'seat' })
+  proof.listening.clear()
+  await proof.allocator.reap()
+  assert.equal(proof.saved.get('listens')?.state, 'released', 'and it goes once the server has stopped')
+})
+
+test('ports that could not be asked about in time, or that a chat was given, are kept and said to be', async () => {
+  const proof = reaping()
+  for (const id of ['mute', 'chatted']) { await proof.lane(id); proof.over.add(id) }
+  proof.unheard.add(proof.saved.get('mute')!.ports.start)
+  proof.chats.add('chatted')
+  assert.deepEqual(Object.fromEntries(await proof.allocator.reap()), { mute: 'unanswered', chatted: 'chat' })
+  assert.deepEqual([...proof.saved.values()].map((lane) => lane.state), ['retained', 'retained'])
+  await assert.rejects(proof.allocator.release('mute'), /could not be checked/)
+  await assert.rejects(proof.allocator.release('chatted'), /Archive it/)
+})
+
+test('a new lane waits only so long for unused ports to come back, and the look goes on behind it', async () => {
+  const saved = new Map<string, Lane>()
+  const asked: string[] = []
+  const allocator = new LaneAllocator({
+    list: () => [...saved.values()],
+    save: async (lane) => { saved.set(lane.id, structuredClone(lane)) },
+    // A block for a new lane answers at once; giving one back waits on an address that says nothing.
+    available: async (ports, _deadline, taking) => {
+      if (taking) return true
+      asked.push(String(ports.start))
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      throw new Error('A port did not answer in time.')
+    },
+    create: async (id) => ({ cwd: `/work/${id}`, branch: `harnessdesk/lane-${id}` }),
+    active: () => false, busy: () => false,
+    over: async (lane) => lane.goal === 'wrapped',
+  })
+  const small = { start: 30000, width: 2, browserProfile: false }
+  const old = Array.from({ length: 10 }, (_, at) => `old-${at}`)
+  for (const id of old) { await allocator.allocate('wrapped', id, small); await allocator.retain(id) }
+  const first = allocator.reap()
+  const second = allocator.reap()
+  const lane = await allocator.allocateAfterReap('open', 'new', small, {}, 20)
+  assert.equal(lane.state, 'active')
+  assert.ok(asked.length < old.length, `the new lane did not stand behind the whole look: ${asked.length} asked`)
+  await Promise.all([first, second])
+  assert.equal(asked.length, old.length, 'one look under way, which the others joined')
+})
+
+test('a lane whose Team was wrapped after the look passed it is given back before a new lane is refused', async () => {
+  const saved = new Map<string, Lane>()
+  const over = new Set<string>()
+  const allocator = new LaneAllocator({
+    list: () => [...saved.values()],
+    save: async (lane) => { saved.set(lane.id, structuredClone(lane)) },
+    available: async () => true,
+    create: async (id) => ({ cwd: `/work/${id}`, branch: `harnessdesk/lane-${id}` }),
+    active: () => false, busy: () => false,
+    // The first Team is wrapped as the look, already past its lane, comes to the second one.
+    over: async (lane) => { if (lane.id === 'b' && !over.has('a')) { over.add('a'); return false } return over.has(lane.id) },
+  })
+  // Two blocks in the whole range, and both held.
+  await allocator.allocate('g1', 'a', prefs)
+  await allocator.allocate('g2', 'b', prefs)
+  const look = allocator.reap()
+  const lane = await allocator.allocateAfterReap('g3', 'c', prefs)
+  await look
+  assert.deepEqual(lane.ports, saved.get('a')!.ports)
+  assert.equal(saved.get('a')!.state, 'released')
+})

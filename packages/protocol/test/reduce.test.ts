@@ -576,6 +576,7 @@ test('an automatically retrying error leaves the active conversation working', (
   const active = { ...baseSession(), status: { type: 'active' as const }, turns: [{ id: TURN, status: 'inProgress' as const, items: [] }] }
   const retry = reduceSession(active, { type: 'error', sessionId: SESSION, error: { code: 'unknown', message: 'Retrying', retrying: true } })
   assert.equal(retry.status.type, 'active')
+  assert.deepEqual(retry.turns, active.turns, 'a retry is not part of the conversation')
 })
 
 

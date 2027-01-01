@@ -104,6 +104,16 @@ test('one that fails says why', async (t) => {
   assert.equal(turn.error?.code, 'rateLimit')
 })
 
+test('one refused at a spent window says so, with its reset', async (t) => {
+  const { runtime, events } = await open(t)
+  const session = await runtime.createSession({ cwd: scratch('claude-own-') })
+  const resetsAt = Math.floor(Date.now() / 1000) + 3_600
+  await say(session, { rounds: [{ limit: { status: 'rejected', resetsAt }, kind: 'rate_limit', error: 'API Error: Request rejected (429) · Try again later.' }] })
+  const turn = await until('its end', () => completed(events)[1])
+  assert.deepEqual(turn.error, { message: 'Claude Code reached its usage limit.', code: 'credits', resetsAt: resetsAt * 1000 })
+  assert.ok(!wordsOf(turn.items).some((words) => words.includes('API Error')))
+})
+
 test('a message sent while it works goes into it at once', async (t) => {
   const { runtime, events } = await open(t)
   const session = await runtime.createSession({ cwd: scratch('claude-own-') })

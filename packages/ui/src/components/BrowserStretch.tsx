@@ -3,8 +3,7 @@ import { useMemo } from 'react'
 import type { AgentItem } from '@harnessdesk/protocol'
 
 import { AttachmentMedia } from '../design'
-import { readBrowserStretch, stepCount } from '../lib/browser-stretch'
-import { sanitizeText } from '../lib/sanitize'
+import { readBrowserStretch, stretchLine } from '../lib/browser-stretch'
 import { GlobeIcon } from './Icons'
 import { StepGroup } from './StepGroup'
 
@@ -17,7 +16,7 @@ import { StepGroup } from './StepGroup'
  * reads as a short past-tense headline — "Opened localhost:5173 · 6 steps".
  * Opened, every call is drawn exactly as it is anywhere else in a turn.
  *
- * The title and address are the page's words, so they are sanitized here
+ * The title and address are the page's words, so `stretchLine` sanitizes them
  * before anything draws them (agent output is untrusted).
  */
 export const BrowserStretch = ({
@@ -32,12 +31,7 @@ export const BrowserStretch = ({
   register?: 'light'
 }) => {
   const stretch = useMemo(() => readBrowserStretch(items), [items])
-  const title = stretch.title ? sanitizeText(stretch.title) : null
-  const host = stretch.host ? sanitizeText(stretch.host) : null
-  const count = stepCount(stretch.steps)
-  const summary = running ? `${title ?? host ?? 'The browser'} · ${count}` : `${sanitizeText(stretch.headline)} · ${count}`
-  const detail = running ? stretch.doing : [stretch.failed > 0 && `${stretch.failed} failed`, stretch.declined > 0 && `${stretch.declined} declined`].filter(Boolean).join(', ') || null
-  const tooltip = [title, host].filter(Boolean).join(' — ') || undefined
+  const { summary, detail, tooltip } = stretchLine(stretch, running)
   return (
     <StepGroup
       items={items}

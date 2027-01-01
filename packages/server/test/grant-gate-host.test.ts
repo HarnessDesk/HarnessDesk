@@ -91,7 +91,8 @@ const desk = async (t: TestContext, options: Partial<HostOptions> = {}, seed?: (
     try { write(db) } finally { db.close() }
   }
   if (seed) index((db) => seed(db, work))
-  if (seats.length > 0) await new EvidenceStore(join(stateDir, 'evidence')).append('/work/repo', 'seats', [...seats])
+  // Each in the project this desk has open: a Seat whose own project is closed has nowhere to work.
+  if (seats.length > 0) await new EvidenceStore(join(stateDir, 'evidence')).append(work, 'seats', seats.map((seat) => ({ ...seat, record: { ...seat.record, checkout: { ...seat.record.checkout, cwd: work, project: work } } })))
   const kernel = new ExtensionKernel()
   const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-gate-host-builtins-'), catalogRefreshMs: 0, extensions: kernel, ...options })
   // The desk answers a tool call from a conversation it has never seen with a refusal on browser grounds, before any plugin runs. That
@@ -295,6 +296,8 @@ test('a helper that is not yet reported is not judged by the place stored for it
 test('a conversation the desk does not hold, which it knows was opened with limits, is held to them, and is not waited for as a helper nobody has placed is', async (t) => {
   // A Seat the desk kept on its ledger with a limit to read, whose conversation it does not hold now: it is what it was opened as.
   const d = await desk(t, { holdWaitMs: 300 }, undefined, false, [ledgerSeat('kept-seat', { grant: { ...NO_LIMITS, level: 'read' } })])
+  // The one that is live, and so the one a stranger is from.
+  await d.chat()
   const started = Date.now()
   assert.equal((await d.call('git_status', helperScope('kept-seat'))).ok, true, 'what it was opened with allows it')
   assert.deepEqual(await d.call('pr_create', helperScope('kept-seat')), { ok: false, error: refusalOf('pr_create', 'publish', 'read') }, 'and no more')
@@ -400,8 +403,8 @@ test('a helper nobody has placed, which is recorded under a place the desk can r
 test('a helper nobody places is waited for, and then refused: where a desk stores limits, it is not let through on a guess', async (t) => {
   const d = await desk(t, { holdWaitMs: 1_500 })
   const stranger = helperScope('nobody-placed')
-  assert.equal((await d.call('git_status', stranger)).ok, true, 'with no limit stored anywhere it is what it always was')
   const chat = await d.chat()
+  assert.equal((await d.call('git_status', stranger)).ok, true, 'with no limit stored anywhere it is what it always was')
   await d.limit(chat, { ...NO_LIMITS, level: 'read' })
   const started = Date.now()
   const waiting = d.call('git_status', stranger)
@@ -463,10 +466,7 @@ test('a conversation in a linked checkout of the project is judged at the root o
   assert.deepEqual(d.roots, [checkout])
 })
 
-test('in a project of several repositories, a limit that lists one of them refuses a tool that changes files: the desk runs it at the project root, which is none of them', async (t) => {
-  // Pinned as it is today, not as it is meant to stay. Desk tools run at the primary project root, never in the member repository a
-  // conversation works in, so a limit that lists a member and not the root refuses them. Running them in the member is tracked
-  // separately, and this case changes with it.
+test('in a project of several repositories, a limit that lists the one a conversation works in lets a tool change files there: the desk runs it in that repository', async (t) => {
   const d = await desk(t)
   const web = join(d.work, 'web')
   const api = join(d.work, 'api')
@@ -474,13 +474,13 @@ test('in a project of several repositories, a limit that lists one of them refus
   await d.host.call('workspace/repositories/set', { root: d.work, paths: [web, api] })
   const chat = await d.chat(web)
   await d.limit(chat, { ...NO_LIMITS, write: [web] })
-  assert.deepEqual(await d.call('create_checkpoint', scopeOf(chat)), refusedForFolders, 'the root is outside the member it was limited to')
-  assert.deepEqual(d.ran, [], 'and the tool did not run')
-  // The control: the folder a tool runs in is the project root. The app does not let a person list a folder beside the one the chat
-  // works in, so the list that shows it is the one a backup could leave.
-  d.index((db) => restated(db, String(chat.id), { ...NO_LIMITS, write: [d.work] }))
   assert.equal((await d.call('create_checkpoint', scopeOf(chat))).ok, true)
-  assert.deepEqual(d.roots, [d.work], 'the root of the project, not the repository it was opened in')
+  assert.deepEqual(d.roots, [web], 'the repository it works in, not the root of the project')
+  // The control: a list that names the other member. The app does not let a person list a folder beside the one the chat works in, so
+  // it is the one a backup could leave.
+  d.index((db) => restated(db, String(chat.id), { ...NO_LIMITS, write: [api] }))
+  assert.deepEqual(await d.call('create_checkpoint', scopeOf(chat)), refusedForFolders)
+  assert.deepEqual(d.ran, ['create_checkpoint'], 'and the tool did not run')
 })
 
 test('a call whose folder the desk cannot name, under a limit on folders, is refused and does not run', async (t) => {

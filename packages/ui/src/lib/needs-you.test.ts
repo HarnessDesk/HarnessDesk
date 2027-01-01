@@ -214,6 +214,9 @@ describe('an approval, as a second door to the same answer', () => {
     const door = approvalDoor(command)
     expect(choiceLabels(door)).toEqual(['Deny', 'Always allow', 'Allow once'])
     expect(door.choices.map((one) => one.primary)).toEqual([false, false, true])
+    // A yes that goes on is not the filled one.
+    const lasting = { ...command, options: [{ id: 'app', label: 'Allow for this conversation', intent: 'approve' as const, lasts: 'conversation' as const }, { id: 'no', label: 'Deny', intent: 'deny' as const }] }
+    expect(approvalDoor(lasting).choices.map((one) => one.primary)).toEqual([false, false])
     expect(door.choices.map((one) => one.decision)).toEqual([
       { type: 'option', optionId: 'no' }, { type: 'option', optionId: 'always' }, { type: 'option', optionId: 'yes' },
     ])
@@ -228,6 +231,7 @@ describe('an approval, as a second door to the same answer', () => {
 
   it('shows the input a running command is asked to take, which is what is being approved', () => {
     const stdin: Approval = { ...base, type: 'command', kind: 'stdin', command: 'npm login', input: 'y\n', cwd: '/work', actions: [], options }
+    expect(approvalDoor({ ...stdin, kind: 'command', command: 'cat a\u200b.md\n\tls' } as Approval).detail.code).toBe('cat a‹U+200B›.md\n\tls')
     expect(approvalDoor(stdin).detail).toEqual({ code: 'y[Enter]', folder: '/work', inputTo: { command: 'npm login' } })
   })
 

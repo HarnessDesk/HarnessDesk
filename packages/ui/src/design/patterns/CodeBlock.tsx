@@ -18,6 +18,8 @@ export type CodeBlockProps = {
   children?: ReactNode
 }
 
+export const exitLine = (code: number): string => `Exit code ${code}`
+
 /** Exact command text and its output, drawn as one readable plate. */
 export const CodeBlock = ({
   command,
@@ -42,7 +44,7 @@ export const CodeBlock = ({
       )}
       {command !== undefined && <CopyButton text={command} label={copyLabel} onError={onCopyError} className={styles.copy} />}
       {hasBody && (
-        <pre data-slot="code-block-body" className={styles.body} data-unfolded={unfolded || undefined}>
+        <pre data-slot="code-block-body" data-find-text="" className={styles.body} data-unfolded={unfolded || undefined}>
           {output}
           {diff?.split('\n').map((line, index) => (
             <span key={index} data-line={line.startsWith('+') ? 'add' : line.startsWith('-') ? 'remove' : 'context'}>{line}{'\n'}</span>
@@ -51,7 +53,7 @@ export const CodeBlock = ({
         </pre>
       )}
       {exitCode !== null && exitCode !== undefined && exitCode !== 0 && (
-        <div data-slot="code-block-exit" className={styles.exit}>Exit code {exitCode}</div>
+        <div data-slot="code-block-exit" className={styles.exit}>{exitLine(exitCode)}</div>
       )}
     </div>
   )

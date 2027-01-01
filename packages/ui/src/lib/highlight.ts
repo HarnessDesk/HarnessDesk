@@ -1,4 +1,4 @@
-import type { HighlighterCore } from 'shiki/core'
+import type { GrammarState, HighlighterCore, ThemedToken } from 'shiki/core'
 
 /**
  * Lazy, fine-grained syntax highlighting.
@@ -64,7 +64,7 @@ const ALIASES: Record<string, Language> = {
 let highlighter: HighlighterCore | null = null
 let creating: Promise<HighlighterCore> | null = null
 const loaded = new Set<Language>()
-const loading = new Set<Language>()
+const loading = new Map<Language, Promise<HighlighterCore>>()
 const listeners = new Set<() => void>()
 
 const announce = (): void => {
@@ -105,18 +105,20 @@ const ensureCore = async (): Promise<HighlighterCore> => {
   return creating
 }
 
-const ensureLanguage = async (language: Language): Promise<void> => {
-  if (loaded.has(language) || loading.has(language)) return
-  loading.add(language)
-  try {
+const ensureLanguage = (language: Language): Promise<HighlighterCore> => {
+  const pending = loading.get(language)
+  if (pending) return pending
+  if (highlighter && loaded.has(language)) return Promise.resolve(highlighter)
+  const promise = (async () => {
     const core = await ensureCore()
     const grammar = await LOADERS[language]()
     await core.loadLanguage(grammar.default)
     loaded.add(language)
     announce()
-  } finally {
-    loading.delete(language)
-  }
+    return core
+  })().finally(() => loading.delete(language))
+  loading.set(language, promise)
+  return promise
 }
 
 /**
@@ -132,7 +134,7 @@ export const highlight = (
   const resolved = normaliseLanguage(language)
   if (!resolved) return null
   if (!highlighter || !loaded.has(resolved)) {
-    void ensureLanguage(resolved)
+    void ensureLanguage(resolved).catch(() => {})
     return null
   }
   try {
@@ -148,4 +150,22 @@ export const highlight = (
 /** Warms the core so the first code block does not wait on the engine too. */
 export const ensureHighlighter = (): void => {
   void ensureCore()
+}
+
+/** Tokenize consecutive pieces with the same grammar state as one block. */
+export type CodeTokenizer = (source: string) => ThemedToken[][]
+
+export const loadCodeTokenizer = async (language: string, dark: boolean): Promise<CodeTokenizer | null> => {
+  const lang = normaliseLanguage(language)
+  if (!lang) return null
+  const core = await ensureLanguage(lang)
+  const theme = dark ? 'github-dark' : 'github-light'
+  let grammarState: GrammarState | undefined
+  return (text: string) => {
+    // A source newline ends this piece; the next piece owns the next line.
+    const source = text.endsWith('\n') ? text.slice(0, -1) : text
+    const tokens = core.codeToTokensBase(source, { lang, theme, grammarState })
+    grammarState = core.getLastGrammarState(tokens)
+    return tokens
+  }
 }

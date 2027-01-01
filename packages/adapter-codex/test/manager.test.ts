@@ -241,6 +241,8 @@ test('each way the account or the service can fail has its own name', async t =>
     const { open } = await rig(t, [[{ fail: cause }]])
     await assert.rejects((await open()).turn('Go', never), fails(failure))
   }
+  const keyed = await rig(t, [[{ fail: 'unauthorized' }]], { start: { modelProvider: 'acme' } })
+  await assert.rejects((await keyed.open()).turn('Go', never), fails('failed'), 'a service with a key of its own is not the account')
 })
 
 test('a stop ends the agent and its session, and a call still running is told', async t => {

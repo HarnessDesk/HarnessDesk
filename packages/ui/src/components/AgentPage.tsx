@@ -257,10 +257,10 @@ const AgentPageBody = ({ entry, onBack }: { readonly entry: AgentEntry; readonly
           {folder && <MenuItem icon={<FolderIcon size={14} />} label="Reveal" onSelect={() => { void store.revealAgent(entry.id, entry.origin); close() }} />}
           {folder && entry.origin !== 'builtin' && <MenuItem icon={<TrashIcon size={14} />} label="Remove…" danger onSelect={() => { setRemoving(true); close() }} />}
       </>} />
+      <PageOptions title={name}>
+        {definition && <Button variant="outline" size="sm" title={`Start a conversation as ${definition.name}`} onClick={start}>Start a conversation</Button>}
+      </PageOptions>
       <Toolbar><SettingsBack onClick={onBack}>Back to Agents</SettingsBack></Toolbar>
-      <PageOptions title={name}><Toolbar>
-        {definition && <Button variant="outline" onClick={start}>Start a conversation as {definition.name}</Button>}
-      </Toolbar></PageOptions>
       <Toolbar>
         {definition && <Button variant="outline" size="sm" disabled={primaryChoiceDisabled}
           title={seatingUnreadable ? 'The file cannot be read, so nothing here writes to it — fix it by hand first.' : (localSeats?.length ?? 0) > SEAT_PREFERENCE_LIMIT ? `An Agent names at most ${SEAT_PREFERENCE_LIMIT} seats.` : undefined}

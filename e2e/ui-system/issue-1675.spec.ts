@@ -34,16 +34,14 @@ for (const theme of ['light', 'dark']) {
           await configure.click()
           const configuration = page.getByRole('group', { name: 'Writes configuration', exact: true })
           await expect(configuration).toBeVisible()
+          // The press that opened the panel opened all three lists, each with what is picked in it.
           for (const field of ['Runtime', 'Model', 'Effort']) {
-            await configuration.getByRole('button', { name: `${field} for Writes`, exact: true }).click()
-            await expect(page.getByRole('menu')).toBeVisible()
-            if (phase && field === 'Model') await page.screenshot({ path: `/tmp/bugs-1675/frames/team-menu-${theme}-${phase}.png` })
-            if (field === 'Model') await expect(page.getByRole('menuitemradio').filter({ hasText: /^(Default|As in new conversations)( · |$)/ })).toBeVisible()
-            await page.keyboard.press('Escape')
-            await expect(page.getByRole('menu')).toHaveCount(0)
-            await expect(configuration).toBeVisible()
-            await expect(dialog).toBeVisible()
+            const list = configuration.getByRole('group', { name: `${field} for Writes`, exact: true })
+            await expect(list.getByRole('menuitemradio', { checked: true })).toBeVisible()
+            if (field === 'Model') await expect(list.getByRole('menuitemradio').filter({ hasText: /^(Default|As in new conversations)( · |$)/ })).toBeVisible()
           }
+          if (phase) await page.screenshot({ path: `/tmp/bugs-1675/frames/team-menu-${theme}-${phase}.png` })
+          // One Escape closes the panel, not the dialog under it.
           await page.keyboard.press('Escape')
           await expect(configuration).toHaveCount(0)
           await expect(configure).toBeFocused()

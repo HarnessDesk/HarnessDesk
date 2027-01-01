@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
-import { allItems, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository, type SessionKey } from '@harnessdesk/protocol'
+import { allItems, COUNTED_COMMITS, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository, type SessionKey } from '@harnessdesk/protocol'
 
-import { latestTurnHere } from '../lib/session-folders'
+import { folderRefusal, latestTurnHere } from '../lib/session-folders'
 import { handOverToComposer } from '../lib/compose'
 import { LineNotes, useLineNoteTarget } from './LineNotes'
 import { landedEdits, useSlowRead, useWorkingTree } from '../lib/tree-refresh'
-import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
+import { branchFailed, branchFiles, committedStatus, committedTitle, COMMITTED_FAILED, COMMITTED_TITLE, mergeOf, noChangesTitle, notMergedTitle, useBranchChanges, wholeBranch } from '../lib/branch-changes'
 import { changesFocusReturn, takeChangesFocus, takeChangesReveal, useChangesFocus, useChangesReveal, type ChangesReveal } from '../lib/changes-reveal'
 import { projectRootOf } from '../lib/projects'
-import { countChanges, isBinaryDiff, splitByFile, DiffView, DiffFilesView } from '../editor'
+import { countChanges, isBinaryDiff, splitByFile, DiffView, DiffFilesView, type FileDiff } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
 import { useActiveSession, usePane, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { useMount } from '../panels/mount'
@@ -194,6 +194,21 @@ const useChangesRoot = (): { readonly root: string | null; readonly pinned: stri
 }
 
 const NO_REPOSITORIES: readonly ProjectRepository[] = []
+const NO_FILES: readonly FileDiff[] = []
+
+/** Where a committed file is listed: this conversation's, all a merge would bring, or an earlier turn's. */
+type CommitGroup = 'committed' | 'whole' | 'earlier'
+
+/** These commits' patches, each file once with all of them in the order they were made. */
+const byFile = (patches: readonly string[]): readonly FileDiff[] => {
+  const files = new Map<string, FileDiff>()
+  for (const file of patches.flatMap(splitByFile)) {
+    if (!file.path) continue
+    const before = files.get(file.path)
+    files.set(file.path, before ? { ...before, diff: `${before.diff.replace(/\n$/, '')}\n${file.diff}` } : file)
+  }
+  return [...files.values()]
+}
 
 const sameFolder = (a: string, b: string): boolean => isPathInside(a, b) && isPathInside(b, a)
 
@@ -215,10 +230,19 @@ const groupedBy = (
   return homes.some(home => home !== null && sameFolder(root, home)) ? repositories.members : NO_REPOSITORIES
 }
 
+const useSessionFolderRefusal = (pinned: string | undefined): string | null => {
+  const snapshot = useSnapshot()
+  const session = useActiveSession()
+  return pinned === undefined ? folderRefusal(snapshot, session) : null
+}
+
 export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
   const [query, setQuery] = useState('')
   const [empty, setEmpty] = useState(false)
-  const review = useChangesReveal(useSessionKey())
+  const reviewed = useSessionKey()
+  const review = useChangesReveal(reviewed)
+  /** All that is not merged yet is open below, so Open review opens on it too. */
+  const whole = useRef(false)
   useEffect(() => { if (turnReveal > 0 || review) setQuery('') }, [turnReveal, review])
   // Staged and unstaged answer different questions — "what have I decided to
   // commit" versus "what else is there" — so the panel shows one at a time
@@ -228,6 +252,8 @@ export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
   const [foot, onFoot] = useFoot()
   const snapshot = useSnapshot()
   const { root, pinned } = useChangesRoot()
+  // The review reads the conversation's folder, unless History pointed this view at another.
+  const gone = useSessionFolderRefusal(pinned)
   const project = projectRootOf(snapshot.workspace)
   // The count is all this needs of the project's repositories, so the folder is not searched for more.
   const { repositories } = useProjectRepositories(project, { discover: false })
@@ -252,8 +278,9 @@ export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
               inch apart, doing different things, is the reader's problem. */}
           <Button variant="ghost" size="icon-sm"
             aria-label="Open review"
-            title="Open review"
-            onClick={() => window.dispatchEvent(new CustomEvent('harnessdesk:review'))}
+            title={gone ?? 'Open review'}
+            disabled={gone !== null}
+            onClick={() => window.dispatchEvent(new CustomEvent('harnessdesk:review', { detail: { key: reviewed, whole: whole.current } }))}
           >
             <ReviewIcon />
           </Button>
@@ -262,14 +289,22 @@ export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
     >
       {members.length > 0
         ? <RepositoryChanges members={members} query={review ? '' : query} staged={!review && staged} onFoot={onFoot} turnReveal={turnReveal} />
-        : <Changes query={review ? '' : query} staged={!review && staged} onFoot={onFoot} onEmptyChange={setEmpty} turnReveal={turnReveal} />}
+        : <Changes query={review ? '' : query} staged={!review && staged} onFoot={onFoot} onEmptyChange={setEmpty} onWhole={open => { whole.current = open }} turnReveal={turnReveal} />}
     </InspectorFrame>
   )
 }
 
-export const TrajectoryView = ({ initialFilter = 'all', embedded = false }: { initialFilter?: 'all' | 'timed' | 'events'; embedded?: boolean }) => {
+type TrajectoryFilter = 'all' | 'timed' | 'events'
+const useTrajectoryFilter = (initialFilter: TrajectoryFilter) => {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState(initialFilter)
+  return { query, setQuery, filter, setFilter }
+}
+
+/** `chosen`: the filter of a card that puts this away when it folds, so it is as it was when the card opens again. */
+export const TrajectoryView = ({ initialFilter = 'all', embedded = false, chosen }: { initialFilter?: TrajectoryFilter; embedded?: boolean; chosen?: ReturnType<typeof useTrajectoryFilter> }) => {
+  const own = useTrajectoryFilter(initialFilter)
+  const { query, setQuery, filter, setFilter } = chosen ?? own
   const [foot, onFoot] = useFoot()
   const key = useSessionKey()
   const keys = useMemo(() => key ? [key] : [], [key])
@@ -299,13 +334,14 @@ export const TrajectoryView = ({ initialFilter = 'all', embedded = false }: { in
  */
 export const TrajectoryCard = ({ hideEmpty = false, embedded = false }: { hideEmpty?: boolean; embedded?: boolean }) => {
   const session = useActiveSession()
+  const chosen = useTrajectoryFilter('all')
   if (hideEmpty && session?.itemsLoaded && !session.turns.some(turn => turn.items.length > 0 || turn.durationMs != null || turn.status !== 'completed')) return null
   const turns = session?.turns ?? [], elapsed = trajectoryElapsed(turns), spend = trajectorySpend(session)
   // Time and what it cost, side by side: the cost fits the narrow head; tokens,
   // or the words that say neither was reported, ride on the hover.
   return <ToolSection label="Trajectory" value={elapsed ? (spend.short ? `${elapsed} · ${spend.short}` : elapsed) : undefined}
     valueTitle={elapsed ? `${trajectorySummary(turns)} · ${spend.words}` : undefined} fold defaultOpen={false}>
-    <ToolBodySections><ToolFooterSuppressed><TrajectoryView embedded={embedded} /></ToolFooterSuppressed></ToolBodySections>
+    {() => <ToolBodySections><ToolFooterSuppressed><TrajectoryView embedded={embedded} chosen={chosen} /></ToolFooterSuppressed></ToolBodySections>}
   </ToolSection>
 }
 
@@ -339,6 +375,8 @@ interface ChangesProps {
   staged: boolean
   onFoot: ReportFoot
   onEmptyChange: (empty: boolean) => void
+  /** Hears whether all that is not merged yet is open, where that is more than this conversation's own. */
+  onWhole?: (open: boolean) => void
 }
 
 /** What a group of a project's repositories adds to the one Changes list it is made of. */
@@ -369,6 +407,7 @@ const Changes = ({
   staged,
   onFoot,
   onEmptyChange,
+  onWhole,
   turnReveal,
   repository,
   showTurn = true,
@@ -458,8 +497,12 @@ const Changes = ({
      project has it: a linked repository answers for the committed work only when that checkout is inside it, rather
      than reading every other one against a commit it does not hold. */
   const branchKey = repository && !(cwd != null && isPathInside(cwd, repository.path)) ? null : ownKey
-  const branch = useBranchChanges(branchKey, root, git?.headSha)
+  const branch = useBranchChanges(branchKey, root, git?.headSha, false, sweep)
+  /** The committed files that are open, each by its group and its path: one file can be in more than one. */
   const [committedOpen, setCommittedOpen] = useState<ReadonlySet<string>>(new Set())
+  const [wholeOpen, setWholeOpen] = useState(false)
+  /** What an earlier turn committed, asked for by its Review and listed nowhere else, since it is merged. `files` is null while it is read. */
+  const [earlier, setEarlier] = useState<{ readonly key: SessionKey; readonly sequence: number; readonly title: string; readonly files: readonly FileDiff[] | null } | null>(null)
 
   /*
    * Mid-merge, git stages every file the merge settled by itself and leaves
@@ -561,13 +604,14 @@ const Changes = ({
     () => branchFiles(branch).filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
     [branch, needle],
   )
-  const committedTotal = useMemo(
-    () => committedFiles.reduce((sum, file) => {
-      const count = countChanges(file.diff)
-      return { added: sum.added + count.added, removed: sum.removed + count.removed }
-    }, { added: 0, removed: 0 }),
-    [committedFiles],
+  /* What a merge would bring beyond this conversation's own: another one committed here before it began. */
+  const wholeFiles = useMemo(
+    () => wholeBranch(branch).filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
+    [branch, needle],
   )
+  const earlierFiles = earlier !== null && earlier.key === ownKey ? earlier.files ?? NO_FILES : NO_FILES
+  const wholeShown = wholeOpen && wholeFiles.length > 0
+  useEffect(() => { onWhole?.(wholeShown) }, [onWhole, wholeShown])
   const turnHeading = useRef<HTMLSpanElement>(null), revealed = useRef(0)
   useEffect(() => {
     if (turnReveal === revealed.current || query || !turnHeading.current) return
@@ -602,7 +646,7 @@ const Changes = ({
   /* Never empty while the branch read is out: "No changes yet" over work the
      agent already committed is the claim this panel exists to not make. */
   const empty = git !== undefined && git !== null && git.files.length === 0 && turnFiles.length === 0 &&
-    branch !== undefined && !branchFailed(branch) && branchFiles(branch).length === 0
+    branch !== undefined && !branchFailed(branch) && branchFiles(branch).length === 0 && wholeBranch(branch).length === 0 && earlierFiles.length === 0
 
   /*
    * A turn's Review lands here: on this turn's patch when the runtime gave
@@ -612,26 +656,63 @@ const Changes = ({
   const review = useChangesReveal(ownKey)
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
   /** Each group's heading, which says what its files are counted against. */
-  const groupHeads = useRef(new Map<'committed' | 'tree', HTMLSpanElement>())
+  const groupHeads = useRef(new Map<CommitGroup | 'tree', HTMLSpanElement>())
   const [reviewProblem, setReviewProblem] = useState<{ key: SessionKey; text: string } | null>(null)
   const groupOpen = repositoryOpen ?? !folded
   useEffect(() => {
     if (!review || query || git === undefined || branch === undefined) return
     setReviewProblem(null)
     const wanted = new Set(review.paths)
-    /* The files of a turn's commits: every one opens where the committed files are listed, whatever this turn's
-       patch or the tree also holds of them. */
-    const ofCommits = review.committed ? committedFiles.filter(file => wanted.has(file.path)) : []
-    if (ofCommits.length > 0) {
+    const found = earlier?.sequence === review.sequence ? earlier : null
+    if (earlier && !found) setEarlier(null)
+    /** Opens these where they are listed, and goes there. The rows come with the next render, so it is asked until they are. */
+    const landOn = (group: CommitGroup, listed: readonly FileDiff[]): void => {
       if (repository && !groupOpen) setRepositoryOpen(true)
-      const opening = ofCommits.length > OPEN_AT_ONCE ? [] : ofCommits.map(file => file.path)
-      if (committedOpen.size !== opening.length || opening.some(path => !committedOpen.has(path))) { setCommittedOpen(new Set(opening)); return }
-      const row = rowRefs.current.get(`committed:${ofCommits[0]!.path}`)
+      const opening = listed.length > OPEN_AT_ONCE ? [] : listed.map(file => `${group}:${file.path}`)
+      if (committedOpen.size !== opening.length || opening.some(id => !committedOpen.has(id))) { setCommittedOpen(new Set(opening)); return }
+      const row = rowRefs.current.get(`${group}:${listed[0]!.path}`)
       if (!row) return
       takeChangesReveal(review)
-      groupHeads.current.get('committed')?.scrollIntoView?.({ block: 'start' })
+      groupHeads.current.get(group)?.scrollIntoView?.({ block: 'start' })
       row.scrollIntoView?.({ block: 'nearest' })
       row.querySelector<HTMLElement>('button, [tabindex]')?.focus({ preventScroll: true })
+    }
+    const readEarlier = (title: string, read: () => Promise<readonly FileDiff[]>): void => {
+      const { key, sequence } = review
+      setEarlier({ key, sequence, title, files: null })
+      void read().catch(() => NO_FILES).then(files => setEarlier(now => now?.sequence === sequence ? { ...now, files } : now))
+    }
+    const merge = mergeOf(branch), commits = review.commits
+    /* A turn's commits can be merged by now, and what is not merged yet does not have them. They are the turn's all the
+       same, so they are read by name. Not merged, they are found where they are listed, as before. */
+    if (merge && root && commits) {
+      if (!found) {
+        const listed = committedFiles.some(file => wanted.has(file.path))
+        readEarlier('This turn’s commits', async () => {
+          const { ancestor } = await store.transport.request('git/isAncestor', { root, ancestor: commits[0]!, descendant: merge.base })
+          if (!ancestor && listed) return NO_FILES
+          return byFile((await store.transport.request('git/commitPatches', { root, shas: commits.slice(0, COUNTED_COMMITS) })).commits.map(one => one.diff))
+        })
+        return
+      }
+      if (found.files === null) return
+      if (found.files.length > 0) { landOn('earlier', found.files); return }
+    }
+    // See changes is about the merge, which takes the whole branch.
+    if (review.part === 'commits' && wholeFiles.length > 0) {
+      if (wholeOpen) landOn('whole', wholeFiles)
+      else setWholeOpen(true)
+      return
+    }
+    /* The files of a turn's commits: every one opens where the committed files are listed, whatever this turn's
+       patch or the tree also holds of them. */
+    const ofCommits = review.part === 'commits' ? committedFiles : review.committed ? committedFiles.filter(file => wanted.has(file.path)) : []
+    if (ofCommits.length > 0) { landOn('committed', ofCommits); return }
+    // What is not committed, asked for whole: its heading, with the list under it. No file is a miss, since none was named.
+    if (review.part) {
+      if (!showTurn) return // Of several repositories the first answers, once.
+      takeChangesReveal(review)
+      groupHeads.current.get('tree')?.scrollIntoView?.({ block: 'start' })
       return
     }
     // The commits are in the conversation's own repository: another one's file of the same name is not theirs.
@@ -653,7 +734,7 @@ const Changes = ({
     if (file) {
       if (repository && !groupOpen) setRepositoryOpen(true)
       if (tree && selected !== file.path) { setSelected(file.path); return }
-      if (!tree && !committedOpen.has(file.path)) { setCommittedOpen(new Set([file.path])); return }
+      if (!tree && !committedOpen.has(`committed:${file.path}`)) { setCommittedOpen(new Set([`committed:${file.path}`])); return }
       const row = rowRefs.current.get(`${inTree ? 'tree' : aside ? 'merged' : 'committed'}:${file.path}`)
       if (!row) return
       takeChangesReveal(review)
@@ -664,14 +745,26 @@ const Changes = ({
       row.querySelector<HTMLElement>('button, [tabindex]')?.focus({ preventScroll: true })
       return
     }
+    // Listed nowhere, and nobody can name its commits: they are among what was committed since the conversation started.
+    const start = merge && !branchFailed(branch) ? branch?.start : null
+    if (start && root && git?.headSha && !commits) {
+      const head = git.headSha
+      if (!found) {
+        readEarlier('Committed earlier in this conversation', async () =>
+          splitByFile((await store.transport.request('git/diffRange', { root, from: start, to: head })).diff).filter(one => wanted.has(one.path)))
+        return
+      }
+      if (found.files === null) return
+      if (found.files.length > 0) { landOn('earlier', found.files); return }
+    }
     const unreadable = !git || branchFailed(branch)
     if (repository && onReviewMiss) onReviewMiss(repository.path, review, unreadable)
     else {
       takeChangesReveal(review)
       setReviewProblem({ key: review.key, text: reviewUnavailable(unreadable) })
     }
-  }, [review, query, git, branch, turnFiles, files, stagedFiles, committedFiles, showTurn, repository, onReviewMiss, groupOpen, selected, committedOpen, ownKey, branchKey])
-  const groupHead = (group: 'committed' | 'tree') => (element: HTMLSpanElement | null): void => {
+  }, [review, query, git, branch, turnFiles, files, stagedFiles, committedFiles, showTurn, repository, onReviewMiss, groupOpen, selected, committedOpen, ownKey, branchKey, wholeFiles, wholeOpen, earlier, root, store])
+  const groupHead = (group: CommitGroup | 'tree') => (element: HTMLSpanElement | null): void => {
     if (element) groupHeads.current.set(group, element)
     else groupHeads.current.delete(group)
   }
@@ -690,7 +783,7 @@ const Changes = ({
   useEffect(() => {
     if (!focusAsk || git === undefined) return
     const rows = [...rowRefs.current.entries()].filter(([, row]) => row.isConnected && !row.closest('[hidden], [inert], [data-hidden]'))
-    const chosen = rows.find(([id]) => id === `tree:${selected}` || id === `merged:${selected}` || (id.startsWith('committed:') && committedOpen.has(id.slice('committed:'.length))))?.[1]
+    const chosen = rows.find(([id]) => id === `tree:${selected}` || id === `merged:${selected}` || committedOpen.has(id))?.[1]
       ?? rows.map(([, row]) => row).sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)[0]
     const target = chosen?.querySelector<HTMLElement>('button, [tabindex]') ?? (turnFiles.length > 0 ? turnHeading.current : null)
     if (!target) {
@@ -716,9 +809,9 @@ const Changes = ({
   }
 
   /** One file at a time, as in the lists below it, until a Review opened several: then each opens and closes by itself. */
-  const toggleCommitted = (path: string): void => setCommittedOpen(open => {
-    const next = new Set(open.size > 1 || open.has(path) ? open : [])
-    if (!next.delete(path)) next.add(path)
+  const toggleCommitted = (id: string): void => setCommittedOpen(open => {
+    const next = new Set(open.size > 1 || open.has(id) ? open : [])
+    if (!next.delete(id)) next.add(id)
     return next
   })
 
@@ -770,6 +863,53 @@ const Changes = ({
   const unstage = (paths: readonly string[]) => shape((at) => store.transport.request('git/unstage', { root: at, paths }))
   const discard = (paths: readonly string[]) => shape((at) => store.transport.request('git/discard', { root: at, paths }))
 
+  /** One list of committed files under its name. */
+  const commitGroup = (group: CommitGroup, title: string, listed: readonly FileDiff[], actions?: ReactNode, open = true): ReactNode => {
+    const sum = listed.reduce((so, file) => {
+      const count = countChanges(file.diff)
+      return { added: so.added + count.added, removed: so.removed + count.removed }
+    }, { added: 0, removed: 0 })
+    return (
+      <>
+        <GroupLine
+          left={<span ref={groupHead(group)}>{`${title} · ${listed.length}`}</span>}
+          right={sum.added + sum.removed > 0 ? `+${sum.added} −${sum.removed}` : undefined}
+          {...(actions ? { actions } : {})}
+        />
+        {open && listed.map((file) => {
+          const count = countOf(file.diff), status = committedStatus(file.diff), id = `${group}:${file.path}`
+          return (
+            <div key={file.path} ref={rowRef(id)} onKeyDown={backToComposer}>
+              <PanelRow
+                mark={<FileIcon size={13} />}
+                {...fileFace(file.path, status)}
+                tooltip={file.path}
+                selected={committedOpen.has(id)}
+                onClick={() => toggleCommitted(id)}
+                {...countTrail(count, status)}
+              />
+              {committedOpen.has(id) && (
+                <ListRowDetail>
+                  <DiffView diff={file.diff} quote={{ path: file.path, send: toComposer, ...noteTo }} actions={<>
+                    {status !== 'deleted' && <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>}
+                    <Button
+                      type="button"
+                      variant="ghost" size="sm"
+                      onClick={() => revise(file.path)}
+                      title="Start a message asking the agent to change this whole file. For particular lines, click their line numbers in the diff below to quote them or add a note."
+                    >
+                      Revise…
+                    </Button>
+                  </>} />
+                </ListRowDetail>
+              )}
+            </div>
+          )
+        })}
+      </>
+    )
+  }
+
   const workingTree = read.gitNotInstalled ? <PanelEmpty>{GIT_NOT_INSTALLED_TITLE}</PanelEmpty> : (
     <>
       {!staged && branchFailed(branch) && (
@@ -778,45 +918,12 @@ const Changes = ({
           <PanelEmpty>{COMMITTED_FAILED}</PanelEmpty>
         </>
       )}
-      {!staged && committedFiles.length > 0 && (
-        <>
-          <GroupLine
-            left={<span ref={groupHead('committed')}>{`${COMMITTED_TITLE} · ${committedFiles.length}`}</span>}
-            right={committedTotal.added + committedTotal.removed > 0 ? `+${committedTotal.added} −${committedTotal.removed}` : undefined}
-          />
-          {committedFiles.map((file) => {
-            const count = countOf(file.diff)
-            const status = committedStatus(file.diff)
-            return (
-              <div key={file.path} ref={rowRef(`committed:${file.path}`)} onKeyDown={backToComposer}>
-                <PanelRow
-                  mark={<FileIcon size={13} />}
-                  {...fileFace(file.path, status)}
-                  tooltip={file.path}
-                  selected={committedOpen.has(file.path)}
-                  onClick={() => toggleCommitted(file.path)}
-                  {...countTrail(count, status)}
-                />
-                {committedOpen.has(file.path) && (
-                  <ListRowDetail>
-                    <DiffView diff={file.diff} quote={{ path: file.path, send: toComposer, ...noteTo }} actions={<>
-                      {status !== 'deleted' && <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>}
-                      <Button
-                        type="button"
-                        variant="ghost" size="sm"
-                        onClick={() => revise(file.path)}
-                        title="Start a message asking the agent to change this whole file. For particular lines, click their line numbers in the diff below to quote them or add a note."
-                      >
-                        Revise…
-                      </Button>
-                    </>} />
-                  </ListRowDetail>
-                )}
-              </div>
-            )
-          })}
-        </>
-      )}
+      {!staged && earlierFiles.length > 0 && commitGroup('earlier', earlier!.title, earlierFiles)}
+      {!staged && committedFiles.length > 0 && commitGroup('committed', committedTitle(branch), committedFiles)}
+      {/* The rest of the branch is another conversation's: it is said, and listed when it is asked for. */}
+      {!staged && wholeFiles.length > 0 && commitGroup('whole', notMergedTitle(mergeOf(branch)!.into), wholeFiles,
+        <Button type="button" variant="ghost" size="xs" aria-expanded={wholeOpen} title="Everything a merge would bring, whoever committed it here"
+          onClick={() => setWholeOpen(open => !open)}>{wholeOpen ? 'Hide' : 'Show'}</Button>, wholeOpen)}
 
       <GroupLine
         left={<span ref={groupHead('tree')}>{`${staged ? 'Staged' : 'Not committed'} · ${updating ? 'Updating…' : files.length}`}</span>}
@@ -956,8 +1063,8 @@ const Changes = ({
     </>
   )
 
-  const reviewMessage = reviewProblem && reviewProblem.key === ownKey ? <Note role="status">{reviewProblem.text}</Note> : null
-  if (empty && !repository) return reviewMessage ?? <PanelEmpty>No changes yet</PanelEmpty>
+  const reviewMessage = reviewProblem && reviewProblem.key === ownKey ? <Note role="status" inset="row">{reviewProblem.text}</Note> : null
+  if (empty && !repository) return reviewMessage ?? <PanelEmpty>{noChangesTitle(branch)}</PanelEmpty>
   return (
     <>
       {reviewMessage}
@@ -1055,7 +1162,7 @@ const RepositoryChanges = ({
   staged,
   onFoot,
   turnReveal,
-}: { members: readonly ProjectRepository[] } & Omit<ChangesProps, 'onEmptyChange'>) => {
+}: { members: readonly ProjectRepository[] } & Omit<ChangesProps, 'onEmptyChange' | 'onWhole'>) => {
   /* How much each working tree holds, by repository: `undefined` until read, `null` when git could not read it. */
   const [held, setHeld] = useState<Readonly<Record<string, number | null>>>({})
   // Moves when Commit all… has run, so every list reads its tree again at once.
@@ -1089,7 +1196,7 @@ const RepositoryChanges = ({
   }, [total, members.length, onFoot, staged])
   return (
     <>
-      {reviewProblem && reviewProblem.key === key && <Note role="status">{reviewProblem.text}</Note>}
+      {reviewProblem && reviewProblem.key === key && <Note role="status" inset="row">{reviewProblem.text}</Note>}
       <CommitAll members={members} changed={changed} onRan={() => setCommitted((count) => count + 1)} />
       {members.map((member, index) => {
         const count = held[member.path]

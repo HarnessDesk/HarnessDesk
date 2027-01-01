@@ -349,11 +349,12 @@ it('keeps machine-wide trigger preferences reachable without a project or projec
   expect(projectTriggers).not.toHaveBeenCalled()
 })
 
-it('names the Flows page once in its body and keeps the shell bar for tools', async () => {
+it('names the Flows page once, in the bar over it', async () => {
   await mount()
   const heading = container.querySelector('h1')
   expect(heading?.textContent).toBe('Flows')
-  expect(heading?.closest('[data-slot="page"]')).not.toBeNull()
+  expect(container.querySelectorAll('h1')).toHaveLength(1)
+  expect(heading?.closest('[data-topbar="name"]')).not.toBeNull()
   expect(container.querySelector('[data-topbar-title]')).toBeNull()
 })
 

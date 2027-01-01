@@ -13,11 +13,12 @@ import { agentCalled, called, signInFirst, standsWide, switchesKept, within } fr
 import { leadContainsSecret } from '../lead/secrets.js'
 import { sameCanonicalPath } from '../path-identity.js'
 import { checkoutChanges } from '../phone-thread.js'
+import { readTaskStart, sinceStart } from '../task-start.js'
 import { assertAbsoluteCwd } from '../workspace.js'
 import { StartRefused, phoneSessionValues } from '../phone-work.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { runtimeMethods } from './runtimes.js'
-import { createConversation, removeUnsent, sessionMethods } from './sessions.js'
+import { createConversation, nameConversation, removeUnsent } from './sessions.js'
 import { sendTurn, stopAsPerson } from './turns.js'
 import { sessionCheckout } from './walkthrough.js'
 
@@ -25,6 +26,10 @@ import { sessionCheckout } from './walkthrough.js'
 const NAME_MS = 3_000
 /** What a program reads in one answer. A phone draws ten times this; a model has to read every line of it. */
 const CHANGES_BYTES = 96 * 1024
+/** How many files that were changed before a task began are named, of those it is not known what the task did to them. */
+const EARLIER_NAMED = 200
+/** How long a task waits for what already lies changed in its folder to be written down. Later than that, the agent may be at work. */
+const TASK_START_MS = 5_000
 /** How much of one request's words a program is told, and of how many requests at once. */
 const REQUEST_CHARS = 500
 const REQUESTS_TOLD = 32
@@ -136,10 +141,13 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
       ctx.briefs.beginBrief({ run, runtime, sessionId: live.id, mode })
     })
     receipt = { run, runtime, sessionId: session.id, mode, ...(session.testCommit ? { commit: session.testCommit.hash } : {}) }
+    // Before the agent hears of it: what lies changed here now is not the task's.
+    const began = await within(() => readTaskStart(session.cwd), null, TASK_START_MS)
+    if (began) ctx.briefs.rememberTaskStart(runtime, session.id, began)
   }
   const at = { runtime, sessionId: receipt.sessionId }
   const title = params.title ?? (!previous ? params.brief.trim().split(/\r?\n/, 1)[0] : undefined)
-  const name = async () => { if (title) await sessionMethods['session/setTitle'](ctx, { ...at, title }) }
+  const name = async () => { if (title) await nameConversation(ctx, { ...at, title }, params.title !== undefined) }
   // A new task is named before its work begins: Codex 0.173 now and then refuses a name that reaches it as the first turn
   // begins, and the task is then left with its opening words (2026-12-25). For an assistant a name that does not stick refuses
   // nothing, and one that does not answer holds nothing up: the agent was asked before the work, so it still gets the name first.
@@ -382,7 +390,12 @@ async function changes(ctx: HostContext, params: HostParams<'brief/changes'>): P
   const projects = ctx.assistant?.projects()
   // Git answers for the whole of a repository, and the person may have opened one folder of it.
   const open = (path: string) => !projects || projectHolding(resolve(checkout.repository, path), projects) !== null
-  const files = checkout.files.filter(file => open(file.path) && open(movedFrom(file.diff) ?? file.path))
+  // Its agent opened the conversation before it did anything; without that time nothing is known to be newer.
+  const began = session.createdAt || session.turns[0]?.startedAt || Infinity
+  const since = await sinceStart(checkout.repository, checkout.files, ctx.briefs.taskStart(runtime, sessionId), began)
+  const files = since.changed.filter(file => open(file.path) && open(movedFrom(file.diff) ?? file.path))
+  const secret = projects ? holdsSecret : leadContainsSecret
+  const earlier = since.earlier.filter(path => open(path) && !secret(path))
   const shown = projects ? checkoutChanges(files, session.cwd, holdsSecret, CHANGES_BYTES, path => text => holdsSecret(text, settingsFile(path)))
     : checkoutChanges(files, session.cwd, leadContainsSecret, CHANGES_BYTES, () => leadContainsSecret)
   const sign = { context: ' ', add: '+', remove: '-' } as const
@@ -391,7 +404,8 @@ async function changes(ctx: HostContext, params: HostParams<'brief/changes'>): P
     files: shown.files.map(({ path, added, removed, hunks }) => ({
       path, added, removed, diff: hunks.map(hunk => [hunk.header, ...hunk.lines.map(line => sign[line.kind] + line.text)].join('\n')).join('\n'),
     })),
-    ...(shown.truncated || files.length < checkout.files.length ? { truncated: true as const } : {}),
+    ...(earlier.length > 0 ? { earlier: earlier.slice(0, EARLIER_NAMED) } : {}),
+    ...(shown.truncated || files.length < since.changed.length || Math.min(earlier.length, EARLIER_NAMED) < since.earlier.length ? { truncated: true as const } : {}),
   }
 }
 

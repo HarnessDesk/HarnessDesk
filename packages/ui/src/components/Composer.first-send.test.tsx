@@ -44,6 +44,7 @@ beforeEach(async () => {
       case 'runtime/sessionDefaults': return [{ ...MODEL, currentValue: (params['values'] as { model?: string } | undefined)?.model ?? 'large' }]
       case 'workspace/open': return params['path'] === OTHER.path ? OTHER : REPO
       case 'workspace/recent': return [REPO, OTHER]
+      case 'git/status': return null
       case 'session/create': return FIRST
       case 'turn/queue': return { queuedId: null, sent: true }
       default: return []
@@ -54,7 +55,7 @@ beforeEach(async () => {
   await store.selectRuntime(AGENT, { remember: false })
   await store.openWorkspace(REPO.path)
   store.newDraft()
-  store.startDraftIn(null)
+  store.startDraftIn(null, { remember: false })
   store.drafts.setLive(newSessionDraftKey(store.getSnapshot()), { text: 'Fix the parser', attachments: [FILE] })
   await act(async () => root.render(<StoreProvider store={store}><Composer onChooseProject={() => {}} /></StoreProvider>))
 })
@@ -82,7 +83,7 @@ it('keeps a message that was not sent in the box, with its attachments', async (
   expect(box().value).toBe('Fix the parser')
   expect(container.textContent).toContain('notes.txt')
   expect(button('Restore')).toBeUndefined()
-  expect(store.getSnapshot().notices.map((one) => one.message)).toEqual(['The agent could not start.'])
+  expectRefusal('The agent could not start.', true)
   expect(store.drafts.live(newSessionDraftKey(store.getSnapshot()))).toMatchObject({ text: 'Fix the parser' })
 })
 
@@ -233,6 +234,37 @@ it('shows nothing of a chat whose start was stopped while the window was moving 
   expect(asked('session/startRecovery/takeBack')).toEqual([{ chat: { runtime: AGENT, sessionId: 'first' } }])
 })
 
+const BACK = 'Your message is back in the box.'
+const expectRefusal = (reason: string, returned: boolean) => {
+  expect(container.textContent?.split(reason)).toHaveLength(2)
+  expect(container.textContent?.includes(BACK)).toBe(returned)
+  expect(store.getSnapshot().notices.some(notice => notice.message.includes(reason))).toBe(false)
+}
+
+it('says the Git refusal once, with Use Local on the same notice', async () => {
+  answers['git/status'] = () => { throw new Error('Git is unavailable.') }
+  await act(async () => store.newDraft())
+  expect(store.getSnapshot().draftPlace).toBeNull()
+  expect(store.getSnapshot().workspace?.git).toBeNull()
+  const checked = asked('git/status').length
+  type('Fix the parser')
+  await press('Enter')
+  await rest()
+  expect(asked('git/status')).toHaveLength(checked + 1)
+  expect(asked('session/create')).toHaveLength(0)
+  const text = 'Could not check this folder’s Git state.'
+  const notices = store.getSnapshot().notices.filter(notice => notice.message.includes(text))
+  expect(notices).toHaveLength(1)
+  expect(notices[0]?.action?.label).toBe('Use Local')
+  expect(notices[0]?.message).toContain(BACK)
+  expect(container.textContent).not.toContain(text)
+  expect(box().value).toBe('Fix the parser')
+  await act(async () => notices[0]?.action?.run())
+  await press('Enter')
+  expect(asked('worktree/create')).toHaveLength(0)
+  expect(asked('session/create')).toHaveLength(1)
+})
+
 const SLOW = 'Could not make the worktree: git took too long. Try again when the disk is less busy.'
 /** A first message whose worktree is still being made, and what ends the making. */
 const sendIntoWorktree = async () => {
@@ -247,26 +279,20 @@ const sendIntoWorktree = async () => {
   return (message: string) => act(async () => refuse(new Error(message)))
 }
 
-it('says the worktree\u2019s files are being written only once making it takes long', async () => {
-  vi.useFakeTimers()
-  try {
-    let made!: (value: unknown) => void
-    answers['workspace/open'] = () => ({ ...REPO, git: { branch: 'main', sha: 'abc' } })
-    answers['worktree/create'] = () => new Promise((resolve) => { made = resolve })
-    answers['session/create'] = () => new Promise(() => {})
-    await act(async () => { await store.openWorkspace(REPO.path) })
-    await act(async () => { await store.armWorktree(REPO.path, 'task') })
-    await press('Enter')
-    const sent = () => [...store.getSnapshot().draftsStarting.values()][0]
-    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
-    expect(sent()?.writingWorktree).toBeUndefined()
-    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
-    expect(sent()?.writingWorktree).toBe(true)
-    // The worktree made, what is waited for is the agent: no longer the files.
-    await act(async () => { made({ path: '/trees/task', branch: 'task', head: 'abc', isMain: false, managed: true }); await vi.advanceTimersByTimeAsync(100) })
-    expect(asked('session/create')).toHaveLength(1)
-    expect(sent()?.writingWorktree).toBeUndefined()
-  } finally { vi.useRealTimers() }
+it('reports which startup step is underway as the worktree hands over to the agent', async () => {
+  let made!: (value: unknown) => void
+  answers['workspace/open'] = () => ({ ...REPO, git: { branch: 'main', sha: 'abc' } })
+  answers['worktree/create'] = () => new Promise((resolve) => { made = resolve })
+  answers['session/create'] = () => new Promise(() => {})
+  await act(async () => { await store.openWorkspace(REPO.path) })
+  await act(async () => { await store.armWorktree(REPO.path, 'task') })
+  await press('Enter')
+  const sent = () => [...store.getSnapshot().draftsStarting.values()][0]
+  expect(sent()?.stage).toBe('worktree')
+  await act(async () => made({ path: '/trees/task', branch: 'task', head: 'abc', isMain: false, managed: true }))
+  expect(asked('session/create')).toHaveLength(1)
+  expect(sent()?.stage).toBe('agent')
+  await press('Escape')
 })
 
 it('says a message is back in the box when its worktree could not be made and it is', async () => {
@@ -274,7 +300,7 @@ it('says a message is back in the box when its worktree could not be made and it
   await refuse(SLOW)
   await rest()
   expect(box().value).toBe('Fix the parser')
-  expect(store.getSnapshot().notices.map((one) => one.message)).toEqual([`${SLOW} Your message is back in the box.`])
+  expectRefusal(SLOW, true)
 })
 
 it('does not say a message is back in the box when newer words are in it', async () => {
@@ -283,5 +309,6 @@ it('does not say a message is back in the box when newer words are in it', async
   await refuse(SLOW)
   await rest()
   expect(box().value).toBe('And the tests')
-  expect(store.getSnapshot().notices.map((one) => one.message)).toEqual([SLOW])
+  expectRefusal(SLOW, false)
+  expect(button('Restore')).toBeDefined()
 })

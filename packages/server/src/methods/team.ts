@@ -139,6 +139,18 @@ export const teamMethods = {
     return null
   },
 
+  'team/ask-review': async (ctx, params) => {
+    await ctx.team.askReview(params.room)
+    await ctx.team.flush()
+    return null
+  },
+
+  'team/tell-fix': async (ctx, params) => {
+    await ctx.team.tellFix(params.room, params.card)
+    await ctx.team.flush()
+    return null
+  },
+
   'team/inbound': async (ctx, params) => {
     ctx.team.setInbound(params.runtime, String(params.sessionId), params.mode)
     await ctx.team.flush()

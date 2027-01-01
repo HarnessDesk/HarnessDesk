@@ -1,5 +1,6 @@
 import type { AgentEntrySelection } from './agent.js'
 import type { LeadStage } from './lead-stage.js'
+import type { SeatRan } from './seat-ran.js'
 import type { CeilingLevel, EvidenceRecord, SeatId, SeatRecord, Sha } from './evidence.js'
 import type { FindingReceipt } from './findings.js'
 import type { FlowPermission, FlowSeat } from './flow.js'
@@ -22,7 +23,10 @@ export interface GoalReceiptMember {
   readonly agent: string | null
   readonly seatLabel: string
   readonly name?: string
+  /** The model it last ran on; null where it named none. On a receipt without `ran`, what was asked for, which is not read. */
   readonly model?: string | null
+  /** What it ran on and how long it worked, frozen at wrap; absent where the desk kept nothing of its turns. */
+  readonly ran?: SeatRan
   /** Role when wrapped; absent on older receipts. */
   readonly role?: string | null
   /** Retained conversation; absent on receipts written before this field existed. */
@@ -96,7 +100,7 @@ export interface GoalKept {
 
 export interface GoalReceipt {
   /** Wrap archives idle member conversations; working or refused members stay. */
-  readonly conversations?: { readonly archived: number; readonly stayed: number }
+  readonly conversations?: { readonly archived: number; readonly stayed: number; /** The test reports the Trash took from their worktrees. */ readonly reports?: readonly string[] }
   /** Run choices frozen at wrap; absent on receipts made before these were recorded. */
   readonly runs?: readonly { readonly run: string; readonly attended: boolean; readonly overrides?: Readonly<Record<string, readonly FlowSeat[]>> }[]
   readonly version: 1
@@ -184,6 +188,22 @@ export interface GoalBoard {
   readonly channel: readonly TeamEntry[]
 }
 
+/**
+ * Where the review of a Team's committed work stands, on a Team without a
+ * Flow whose members include one that reviews. `waiting`: it has not read the
+ * commit and nothing is under way. `reading`: it is reading, or was asked and
+ * hears when its turn ends. `unheard`: it asked for changes, and whoever is to
+ * make them has not been told. `sent-back`: its last word asked for changes, and
+ * no fix is open for them.
+ */
+export interface TeamReviewStanding {
+  readonly state: 'waiting' | 'reading' | 'unheard' | 'sent-back'
+  /** The card to open: the work that waits to be read, the fix nobody was told of, or the review that asks for changes. */
+  readonly card: number
+  /** The reviewing member by its name on the Team, or those who have not heard. */
+  readonly by: string
+}
+
 export interface GoalView {
   /** Capture of this Goal's document and seat registry. Its live board carries its own capture. */
   readonly captured?: TeamSnapshotOrder
@@ -196,6 +216,15 @@ export interface GoalView {
   readonly readyAt?: number
   /** Done cards whose board placement still says nothing checked. */
   readonly uncheckedDone?: number
+  /** Absent when no review is owed, and on older desks. */
+  readonly review?: TeamReviewStanding
+  /**
+   * Finished cards a Team's review approved, and by whom, and, as `since`, those
+   * an approval does not cover: the work moved on, or some of it was not read.
+   * `sentBack` counts those a review refused with nobody on the changes. Absent
+   * when there is none of these, and on older desks.
+   */
+  readonly reviewed?: { readonly approved: number; readonly by: readonly string[]; readonly since: number; readonly sentBack?: number }
   readonly goal: Goal
   readonly activity: GoalActivity | null
   readonly waitingOn: readonly { id: GoalId; sentence: string }[]
@@ -260,6 +289,8 @@ export interface WrapPreview {
   receipt: Omit<GoalReceipt, 'id' | 'wrappedAt'>
   /** How many of the lanes' branches go with the wrap. Absent: the desk did not look. */
   branchesGo?: number
+  /** The folders with only a test report in them that go to the Trash with the lanes' worktrees. */
+  reportsGo?: readonly string[]
 }
 
 export const membersOf = (goal: Goal, seats: readonly SeatRecord[]): SeatRecord[] =>
@@ -353,7 +384,18 @@ export interface Lane {
    * than held until a person releases it.
    */
   readonly reading?: true
+  /** Released with its Team wrapped: its conversation still opens, without ports. */
+  readonly freed?: true
 }
+
+/**
+ * What keeps a lane's ports from going: an open Seat, a turn, something else running in its folder, a chat there that
+ * was given them, a listener on a port, or a port that could not be asked about in time.
+ */
+export type LaneUse = 'seat' | 'busy' | 'running' | 'chat' | 'listening' | 'unanswered'
+
+/** A lane as it is listed, with what uses one that would otherwise have gone free. Never stored. */
+export interface ListedLane extends Lane { readonly use?: LaneUse }
 
 export const DEFAULT_LANE_PREFERENCES: LanePreferences = { start: 30000, width: 20, browserProfile: true }
 

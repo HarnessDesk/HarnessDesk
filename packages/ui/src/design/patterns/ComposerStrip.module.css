@@ -1,0 +1,119 @@
+.strip {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--box-measure, var(--hd-column));
+  min-width: 0;
+  /* 8 to what is under it; a stack of notes has that step of its own. */
+  margin: 0 auto var(--strip-gap, var(--hd-space-2));
+  padding-inline: var(--hd-space-4) var(--hd-space-2-5);
+  border-radius: var(--hd-notice-radius);
+  background: var(--hd-background);
+  box-shadow: inset 0 0 0 var(--hd-border-width) var(--hd-border-strong);
+  pointer-events: auto;
+}
+
+.line {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--line-h, var(--hd-strip-h));
+  gap: var(--hd-space-3);
+}
+
+/* Opened, its rows end as far from its edge as its line's words begin. */
+.strip[data-open] {
+  padding-block-end: var(--hd-space-1-5);
+}
+
+/* A sentence keeps its lines; the shell grows and its corner stays. */
+.strip[data-whole] > .line {
+  align-items: flex-start;
+  padding-block: var(--hd-space-2);
+}
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-height: var(--hd-line-sm);
+}
+
+.words {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  min-width: 0;
+  gap: var(--hd-space-3);
+}
+
+.strip[data-whole] .words {
+  display: block;
+  font-size: var(--hd-text-sm);
+  line-height: var(--hd-line-sm);
+  overflow-wrap: anywhere;
+}
+
+.strip[data-whole] .name {
+  margin-inline-end: var(--hd-space-2);
+}
+
+/* A 24px button beside a 20px line of words: one line is still one line tall. */
+.strip[data-whole] > .line > .end {
+  margin-block: calc(-1 * var(--hd-space-0-5));
+}
+
+.name {
+  flex: none;
+  max-width: 100%;
+}
+
+.rest {
+  flex: 1;
+  min-width: 0;
+}
+
+.end {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--hd-space-2);
+}
+
+/* As tall as the air less the step under it. */
+.strip[data-floating] {
+  --line-h: calc(var(--hd-composer-air) - var(--hd-space-2));
+  position: absolute;
+  inset: auto var(--hd-page-gutter) 100%;
+  width: auto;
+}
+
+/* The whole line opens it; what else stands on the line stays above that. */
+.end > *:not(.toggle) {
+  position: relative;
+  z-index: 1;
+}
+
+/* A button that moves while it is pressed is the frame of what is placed in
+   it, and the line under the pointer would no longer be its. */
+.strip .end > .toggle[aria-expanded]:active {
+  translate: none;
+}
+
+.toggle > svg {
+  transform: rotate(-90deg);
+}
+
+.strip[data-open] .toggle > svg {
+  transform: rotate(90deg);
+}
+
+.toggle::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.rows {
+  --line-h: var(--hd-control-h);
+}

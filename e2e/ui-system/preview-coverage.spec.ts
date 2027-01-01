@@ -1,5 +1,6 @@
 import { cataloguePageCases, PAGE_ITEMS } from './catalogue-sweep'
 import { installFramePreviewFixture } from './frame-preview-fixture'
+import { openBox } from './composer-box'
 import { teamDetails, selectTeamDestination, selectTeamPage, closeTeamDetails } from './team-frame-actions'
 import { selectRunView } from './run-frame-actions'
 import { expect, test, type Page } from '@playwright/test'
@@ -104,7 +105,7 @@ test.describe('preview coverage', () => {
       await expect(dialog.getByRole('region', { name: 'Selected Flow', exact: true })).toContainText('Side by side')
       for (const component of (await collectCoverage(page)).covered) covered.add(component)
       await dialog.getByRole('button', { name: 'Configure Attempt A', exact: true }).click()
-      await expect(page.getByRole('button', { name: 'Runtime for Attempt A', exact: true })).toBeVisible()
+      await expect(page.getByRole('group', { name: 'Runtime for Attempt A', exact: true })).toBeVisible()
       for (const component of (await collectCoverage(page)).covered) covered.add(component)
       await page.keyboard.press('Escape')
       await dialog.getByRole('button', { name: 'Details', exact: true }).click()
@@ -279,6 +280,11 @@ test.describe('preview coverage', () => {
       const page = getPage()
       await page.goto('/preview.html?frame-wall=conversation&frame-chat-review=1')
       await page.locator('header').getByRole('button', { name: 'More', exact: true }).click()
+      // The terminal's row is drawn only while this menu is open.
+      await expect(page.getByRole('menuitemradio', { name: /^Terminal/ })).toBeVisible()
+      const menu = await collectCoverage(page)
+      expect(menu.covered).toContain('components/TerminalToggle.tsx#TerminalMenuItem')
+      for (const component of menu.covered) covered.add(component)
       await page.getByRole('menuitem', { name: 'Request independent review…' }).click()
       const dialog = page.getByRole('dialog', { name: 'Request independent review' })
       await expect(dialog.getByRole('textbox', { name: 'Shared review brief' })).toHaveValue(/pnpm test — exit 0/)
@@ -349,6 +355,8 @@ test.describe('preview coverage', () => {
       const page = getPage(); test.setTimeout(360_000);
       await page.goto('/preview.html?side-by-side')
       await expect(page.locator('[data-frame-id="side-by-side-two"] [data-shared-composer]')).toBeVisible()
+      // Its tools are drawn once somebody writes there.
+      await openBox(page.locator('[data-frame-id="side-by-side-two"]'))
       const sharedComposerCoverage = await collectCoverage(page)
       expect(sharedComposerCoverage.covered).toContain('components/RoomComposerOptions.tsx#RoomComposerOptions')
       for (const component of sharedComposerCoverage.covered) covered.add(component)
@@ -359,7 +367,6 @@ test.describe('preview coverage', () => {
       await page.goto('/preview.html?comparison-verdict')
       await expect(page.locator('[data-frame-id="comparison-picked"] [data-slot="comparison-decision"]')).toContainText('The judge picked A')
       const verdictCoverage = await collectCoverage(page)
-      expect(verdictCoverage.covered).toContain('components/ComparisonVerdict.tsx#ComparisonVerdict')
       expect(verdictCoverage.covered).toContain('components/ComparisonActions.tsx#ComparisonActions')
       for (const component of verdictCoverage.covered) covered.add(component)
       await page.locator('[data-frame-id="comparison-person"]').getByRole('button', { name: 'Pick an attempt…' }).click()

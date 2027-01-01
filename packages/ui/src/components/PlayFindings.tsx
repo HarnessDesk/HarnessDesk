@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { PlayDecision, PlayFinding, PlayReport, PlayRun, Session } from '@harnessdesk/protocol'
+import { seatRunsWords, type PlayDecision, type PlayFinding, type PlayReport, type PlayRun, type Session } from '@harnessdesk/protocol'
 import {
   AttachmentMedia, Banner, Button, Chip, CodeText, NativeSelect, Note, Row, Rows, Table, TableBody,
   TableCell, TableHead, TableHeader, TableRow, Text,
@@ -43,7 +43,7 @@ function Tester({ id }: { id: string }) {
   const goals = useSnapshot().goals
   for (const view of goals.values()) {
     const seat = [...view.members, ...view.pastMembers ?? []].find(one => one.id === id)
-    if (seat) return <span title={id}>{sanitizeText(seat.agent?.name ?? seat.seatLabel)} · {id.slice(-6)}</span>
+    if (seat) return <span title={id}>{sanitizeText(seat.agent?.name ?? seatRunsWords(seat))} · {id.slice(-6)}</span>
   }
   return <>{sanitizeText(id)}</>
 }

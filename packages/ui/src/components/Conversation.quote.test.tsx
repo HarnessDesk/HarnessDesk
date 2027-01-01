@@ -61,7 +61,7 @@ const rig = () => {
     activeSessionKey: KEY,
   } as unknown as AppSnapshot
   return {
-    subscribe: () => () => {}, getSnapshot: () => snapshot, workSubject: () => `session:${KEY}`,
+    subscribe: () => () => {}, getSnapshot: () => snapshot, queueEdits: new Map(), workSubject: () => `session:${KEY}`,
     focusPane: vi.fn(), refreshWorkspaceGit: vi.fn(async () => {}), send: vi.fn(), setOption: vi.fn(), notice: vi.fn(),
     refreshTasks: vi.fn(), loadHistory: vi.fn(), resumeSession: vi.fn(), readSeatAgent: vi.fn(),
     seatRecord: vi.fn(async () => null), readSeatAttachments: vi.fn(async () => null), loadAccounts: vi.fn(),

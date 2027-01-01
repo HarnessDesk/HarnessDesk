@@ -62,6 +62,8 @@ import {
   refusedToOpen,
   asSignInRefusal,
   noModelsAvailableMessage,
+  signedOutMessage,
+  REJECTED_KEY_MESSAGE,
   DESK_TOOL_CEILINGS,
   type InstallationCheck,
   ManagerError,
@@ -108,6 +110,7 @@ import {
   recordDeskInput,
   openingOfContent,
   namingOpeningOf,
+  AGENT_WORD_NOTICE,
 } from '@harnessdesk/protocol'
 import {
   AcpConnection,
@@ -157,13 +160,18 @@ import {
   type AcpDelegationUsage,
   ACP_OWN_TURN_CAPABILITY,
   ACP_OWN_TURN_NOTIFICATION,
+  ACP_RETRY_NOTIFICATION,
+  ACP_MODEL_NOTIFICATION,
   type AcpOwnTurnChanged,
+  type AcpTurnRetrying,
+  type AcpTurnModel,
 } from '@harnessdesk/transport-acp'
 
 import { CliAccount, cliSignInMethods, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
-import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isNoModelsRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, isBillingRefusal, modelRefusalDetails, statedLimitReset } from './errors.js'
+import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isNoModelsRefusal, gaveUpOf,
+  isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, isBillingRefusal, modelRefusalDetails, refusedLimit, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { executableEnvironment, resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
@@ -426,6 +434,8 @@ export interface AcpAgentConfig {
    * `RuntimeInfo.provider`.
    */
   readonly resolveProvider?: (cwd?: string) => Promise<string | null>
+  /** How the agent is set up, as far as it says where its models come from. Supplied by the host; see `AgentRuntime.setupAt`. */
+  readonly resolveSetup?: (cwd: string) => Promise<string>
   /**
    * Whether the agent's own sign-in is all a session in `cwd` can be running on: no key, helper or token anywhere in its
    * configuration that would take its place. Supplied by the host; absent, nobody can say. See
@@ -1043,10 +1053,13 @@ export class AcpRuntime implements AgentRuntime {
   #reopenFolder?: (id: SessionId) => SessionReopenFolder | undefined
 
   #recordedCwd?: (id: SessionId) => Promise<string | undefined>
+  #deskCwd?: (id: SessionId) => string | undefined
 
-  setReopenFolderResolver(resolve: (id: SessionId) => SessionReopenFolder | undefined, recordedCwd?: (id: SessionId) => Promise<string | undefined>): void {
+  setReopenFolderResolver(resolve: (id: SessionId) => SessionReopenFolder | undefined, recordedCwd?: (id: SessionId) => Promise<string | undefined>,
+    deskCwd?: (id: SessionId) => string | undefined): void {
     this.#reopenFolder = resolve
     this.#recordedCwd = recordedCwd
+    this.#deskCwd = deskCwd
   }
 
   #searchListing: { readonly rows: readonly AcpSessionRow[]; readonly expiresAt: number } | null = null
@@ -1787,6 +1800,11 @@ export class AcpRuntime implements AgentRuntime {
   async providerAt(cwd: string): Promise<string | null | undefined> {
     await this.#providerRead
     return this.#provider === null || this.#provider === undefined ? this.#provider : this.#readProvider(cwd)
+  }
+
+  /** `AgentRuntime.setupAt`, as the host reads it. */
+  async setupAt(cwd: string): Promise<string> {
+    return await this.#config.resolveSetup?.(cwd) ?? ''
   }
 
   async #initializeConnection(connection: AcpConnection): Promise<AcpInitializeResult> {
@@ -5033,15 +5051,15 @@ export class AcpRuntime implements AgentRuntime {
     else if (options.narrowed === false || options.grantWrite !== undefined) this.#grantWrites.delete(id)
   }
 
-  async createSession(options: SessionOptions): Promise<AgentSession> {
+  async createSession(options: SessionOptions, created?: (id: SessionId) => void): Promise<AgentSession> {
     this.#sessionOpens++
-    try { return await this.#createSession(options) } finally {
+    try { return await this.#createSession(options, created) } finally {
       this.#sessionOpens--
       await this.#restSharedIfUnused()
     }
   }
 
-  async #createSession(options: SessionOptions): Promise<AgentSession> {
+  async #createSession(options: SessionOptions, created?: (id: SessionId) => void): Promise<AgentSession> {
     /* `SessionOptions` is `Partial<SessionSettings> & …`, so `model` is legal
        to write — and it used to be read by nobody here, which made "start this
        conversation on that model" a request that was accepted and dropped. It
@@ -5165,6 +5183,7 @@ export class AcpRuntime implements AgentRuntime {
       throw error
     }
     if (isAbsolute(options.cwd)) this.#openedIn.set(session.id, options.cwd)
+    created?.(session.id)
     this.#publishBridge(result, session)
     this.emit({ type: 'session/started', session: session.snapshot() })
     return session
@@ -5385,6 +5404,10 @@ export class AcpRuntime implements AgentRuntime {
    * accepted in `session/new` here says where one works (`#openedIn`). Unified
    * agents can omit pre-migration chats; only the original recorded folder may
    * stand in for a missing row.
+   *
+   * The listing says that the conversation is there. Where the desk has a folder
+   * for one of its own, that is where it works: a record can name another place,
+   * as one copied from another account's home does, and opening is not a move.
    */
   async #cwdOf(id: SessionId): Promise<string> {
     const name = this.#name
@@ -5415,7 +5438,7 @@ export class AcpRuntime implements AgentRuntime {
     // ACP says it is absolute. One that is not would be read — by the folder
     // check in `resumeSession` and by the agent's own load — against the
     // working directory both have, which is this process's.
-    if (typeof row.cwd === 'string' && isAbsolute(row.cwd)) return row.cwd
+    if (typeof row.cwd === 'string' && isAbsolute(row.cwd)) return this.#deskCwd?.(id) ?? row.cwd
     throw new SessionGoneError(
       `${name} lists conversation ${id} as working in ${JSON.stringify(row.cwd ?? '')}, which is not an absolute path.`,
     )
@@ -5741,6 +5764,16 @@ export class AcpRuntime implements AgentRuntime {
       const changed = params as AcpOwnTurnChanged
       if (typeof changed?.sessionId !== 'string') return
       this.#sessions.get(makeSessionId(changed.sessionId))?.ownTurnChanged(changed)
+      return
+    }
+    if (method === ACP_RETRY_NOTIFICATION) {
+      const told = params as AcpTurnRetrying
+      if (typeof told?.sessionId === 'string') this.#sessions.get(makeSessionId(told.sessionId))?.retrying(told)
+      return
+    }
+    if (method === ACP_MODEL_NOTIFICATION) {
+      const told = params as AcpTurnModel
+      if (typeof told?.sessionId === 'string') this.#sessions.get(makeSessionId(told.sessionId))?.modelMoved(told)
       return
     }
     if (method !== 'session/update') return
@@ -6069,7 +6102,7 @@ const contextBreakdownOf = (meta: AcpUpdateMeta | null | undefined): ContextBrea
 }
 
 const describeAcp = (error: unknown): string => {
-  if (isRejectedApiKey(error)) return 'The provider rejected the configured API key.'
+  if (isRejectedApiKey(error)) return REJECTED_KEY_MESSAGE
   if (error instanceof AcpError && error.details) {
     return `${error.message}: ${error.details}`
   }
@@ -6545,12 +6578,14 @@ const flowBoardToolOf = (request: AcpPermissionRequest): { readonly server: 'har
     : null
 }
 
-const noticeOf = (update: Extract<AcpSessionUpdate, { sessionUpdate: 'user_message_chunk' }>): string | null => {
+const noticeOf = (update: Extract<AcpSessionUpdate, { sessionUpdate: 'user_message_chunk' }>): Pick<Extract<AgentItem, { type: 'notice' }>, 'text' | 'kind'> | null => {
   const marker = update._meta?.['harnessdesk']
   if (typeof marker !== 'object' || marker === null) return null
   if ((marker as { notice?: unknown }).notice !== true) return null
   const text = textOf(update.content).trim()
-  return text.length > 0 ? text : null
+  // One kind may be named from outside: any other belongs to what the desk itself says.
+  const kind = (marker as { kind?: unknown }).kind === AGENT_WORD_NOTICE ? AGENT_WORD_NOTICE : undefined
+  return text.length > 0 ? { text, ...(kind ? { kind } : {}) } : null
 }
 
 /** How long a pick waits for the agent's own word on it (`#ownWord`). */
@@ -7448,6 +7483,26 @@ class AcpSession implements AgentSession {
     else this.#finishTurn(turn, changed.stopReason)
   }
 
+  /** The agent went on with the running turn on another model (`ACP_MODEL_NOTIFICATION`). */
+  modelMoved({ model, takenBack, effortless }: AcpTurnModel): void {
+    if (this.#replaying || !this.#currentTurn || typeof model !== 'string' || !model) return
+    this.#host.emit({
+      type: 'turn/model', sessionId: this.id, turnId: this.#currentTurn.id, model,
+      ...(takenBack === true ? { takenBack: true as const } : {}), ...(effortless === true ? { effortless: true as const } : {}),
+    })
+  }
+
+  /** The agent is sending a failed request again by itself: said while it lasts, and only of a turn that is running. */
+  retrying({ attempt, of }: AcpTurnRetrying): void {
+    if (this.#replaying || !this.#currentTurn) return
+    const count = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0
+    this.#host.emit({
+      type: 'error',
+      sessionId: this.id,
+      error: { message: 'Trying again', code: 'unknown', retrying: true, retry: { ...(count(attempt) ? { attempt } : {}), ...(count(of) ? { of } : {}) } },
+    })
+  }
+
   /** What came after the answer to a prompt whose turn has not closed yet, once the agent said it started a turn. */
   #next: ({ readonly own: AcpOwnTurnChanged } | { readonly update: AcpSessionUpdate })[] = []
   #takeNext(): void {
@@ -7587,17 +7642,22 @@ class AcpSession implements AgentSession {
   #refuseTurn(turn: MutableTurn, error: unknown): void {
     this.#host.refusedForSignIn(error)
     const code = classifyAcpError(error)
-    // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
+    // A limit or a refused sign-in is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
     const noModels = code === 'modelUnavailable' && isNoModelsRefusal(error)
+    const gaveUp = gaveUpOf(error, code, this.#host.agentName)
     const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error)
+      : code === 'auth' ? isRejectedApiKey(error) ? REJECTED_KEY_MESSAGE : signedOutMessage(this.#host.agentName)
+      : gaveUp ? gaveUp.message
       : noModels ? noModelsAvailableMessage(this.#host.agentName)
       : code === 'modelUnavailable' ? 'This model is not available to your account.' : describeAcp(error)
     const resetsAt = statedLimitReset(error, code)
-    const billing = isBillingRefusal(code, error)
+    const billing = isBillingRefusal(code, error), limit = refusedLimit(error, code)
     this.#failTurn(turn, message, code, {
       ...(resetsAt !== undefined && !billing ? { resetsAt } : {}),
       ...(billing ? { billing: true } : {}),
+      ...(limit ? { limit } : {}),
       ...(code === 'modelUnavailable' && !noModels ? { providerReason: modelRefusalDetails(error) } : {}),
+      ...(gaveUp?.reason ? { providerReason: gaveUp.reason } : {}),
     })
   }
 
@@ -7976,7 +8036,8 @@ class AcpSession implements AgentSession {
       // joins the message beside it nor speaks for the person. It still opens
       // a turn: what follows a background task's report is the agent's answer
       // to it, and a turn is where that answer hangs.
-      const notice = noticeOf(update)
+      // A replayed line is the desk's own report of its work, which has no kind.
+      const notice = noticeOf(update)?.text
       // A prompt with several content blocks — a context chip, a hand-off
       // packet, then the instruction — is replayed as several consecutive
       // chunks. Until the agent has said anything they are one message, not
@@ -8050,7 +8111,7 @@ class AcpSession implements AgentSession {
         if (!turn) return
         const notice = noticeOf(update)
         if (!notice) return
-        const item: AgentItem = { id: itemId(`${turn.id}-n${turn.items.length}`), type: 'notice', text: notice, startedAt: Date.now() }
+        const item: AgentItem = { id: itemId(`${turn.id}-n${turn.items.length}`), type: 'notice', ...notice, startedAt: Date.now() }
         turn.items.push(item)
         this.#emit({ type: 'item/started', sessionId: this.id, turnId: turn.id, item })
         this.#emit({ type: 'item/completed', sessionId: this.id, turnId: turn.id, item })
@@ -8734,7 +8795,7 @@ class AcpSession implements AgentSession {
       ...(files.length ? { facts: [...files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })), ...permissionBeside(request.toolCall, pendingTool, earlier, files, this.#cwd)], changes: permissionChanges(request.toolCall, pendingTool, this.#cwd, files) } : {}),
       ...(beside.length ? { facts: beside } : {}),
       ...(unsaid ? { unsaid } : {}),
-      ...(command ? { asks: 'command' as const, ...(command.line.length <= COMMAND_SHOWN_CHARS ? { command: command.line } : {}) } : plan ? { asks: 'plan' as const } : {}),
+      ...(command ? { asks: 'command' as const, ...(command.line.length <= COMMAND_SHOWN_CHARS ? { command: command.line } : { commandTooLong: true as const }) } : plan ? { asks: 'plan' as const } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
       // request's own tool call, and reading only the title threw it away:
       // DeepSeek Harness sends "escalate sandbox to danger-full-access: the
@@ -8823,6 +8884,7 @@ class AcpSession implements AgentSession {
       requestedAt: Date.now(),
       type: 'userInput',
       tool: 'question',
+      canDecline: true,
       questions: questions.map((question) => ({
         id: question.key,
         question: question.question,
@@ -8834,6 +8896,7 @@ class AcpSession implements AgentSession {
           ...(option.description ? { description: option.description } : {}),
         })),
         ...(question.text ? { text: true as const } : {}),
+        ...(!question.required ? { optional: true as const } : {}),
       })),
     }
     return new Promise((resolve) => {
@@ -9001,7 +9064,7 @@ class AcpSession implements AgentSession {
     this.#emit({ type: 'session/status', sessionId: this.id, status: this.#idleStatus() })
   }
 
-  #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], context?: Pick<NonNullable<Turn['error']>, 'providerReason' | 'resetsAt' | 'billing'>): void {
+  #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], context?: Pick<NonNullable<Turn['error']>, 'providerReason' | 'resetsAt' | 'billing' | 'limit'>): void {
     if (this.#currentTurn?.id !== turn.id) return
     this.#closePermissionAsks(turn)
     const completedAt = Date.now()

@@ -7,6 +7,7 @@ import { ConfirmDialog, MiddleTruncate, Text } from '../design'
 import { isPathInside } from '../lib/paths'
 import { usePlaceName } from '../lib/session-branches'
 import { useSnapshot, useStore } from '../state/context'
+import { worktreeReviewNotice } from '../state/store'
 import { BranchIcon } from './Icons'
 import { IgnoredEntries, LostCommits, LOSES_THAT_PART, losesCommits, PartlyInGitFiles, UncommittedFiles, WorktreeProblem, describeUncommitted } from './WorktreeAlerts'
 
@@ -57,6 +58,9 @@ export const RemoveWorktree = ({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const changes = preview?.path === worktree.path ? preview.changes : null
+  // Asking for another review is about this dialog: once it is gone, by any way, there is nothing to review. A refusal
+  // that says what to do first stays, since closing this is how one goes and does it.
+  useEffect(() => () => store.withdrawNotice?.(worktreeReviewNotice(worktree.path)), [store, worktree.path])
   const blocked = changes?.removalBlocked
 
   useEffect(() => {
@@ -88,13 +92,14 @@ export const RemoveWorktree = ({
   const remove = async (): Promise<void> => {
     if (!changes || blocked || busy || working) return
     setBusy(true)
+    setError(null)
     try {
       const removed = await store.removeWorktree(worktree.path, dirty || commits, changes.stateId, ...(partly ? [partly.id] : []))
       if (removed === true) onClose()
       else if (removed === 'changed') {
         setPreview(null)
         setReview(value => value + 1)
-      }
+      } else if (typeof removed === 'object') setError(removed.refused)
     } finally {
       setBusy(false)
     }

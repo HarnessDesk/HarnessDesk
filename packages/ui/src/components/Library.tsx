@@ -737,12 +737,12 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent, last
     <>
       <LibraryBar kind={kind} change={next => { setKind(next); setOpen(null) }} loaded={library !== null} loading={loading}
         author={() => setFlow({ type: 'author' })} importing={() => setFlow({ type: 'import' })} github={() => setFlow({ type: 'github' })} checking={checking} check={() => void checkUpdates()} rescan={() => void load()}
-        choices={kind === 'mcp' ? libraryChoices : []} search={kind === 'mcp' ? { label: 'Search servers', value: screen.query, change: value => patchScreen({ query: value }) } : undefined} />
+        choices={kind === 'mcp' ? libraryChoices : []} search={{ label: kind === 'skill' ? 'Search skills' : 'Search servers', value: screen.query, change: value => patchScreen({ query: value }) }} />
       {/* MCP retains its PageOptions, list, matrix and filters; only skills use cards and chips. */}
       {kind === 'skill' ? <LibrarySkillsControls chip={screen.chip} counts={chipCounts} onChip={value => patchScreen({ chip: value })} view={screen.skillView} onView={next => { patchScreen({ skillView: next }); setOpen(null) }}
         runtime={{ id: 'runtime', label: 'Runtime', value: screen.runtime ?? '', items: runtimeItems, change: value => patchScreen({ runtime: value ? runtimeId(value) : '' }) }}
         filters={{ ...libraryChoices[1]!, items: filterData.filter(one => one.value !== 'problems' && (one.value === 'all' || one.value === screen.filter || Boolean(one.disabled) || (one.count ?? 0) > 0)).map(one => ({ ...one, disabled: counts === null ? 'Reading skills…' : one.disabled })) }}
-        agent={libraryChoices[2]!} search={{ label: kind === 'skill' ? 'Search skills' : 'Search servers', value: screen.query, change: value => patchScreen({ query: value }) }} /> : null}
+        agent={libraryChoices[2]!} /> : null}
       {failed !== null && <ActionError>The library could not be read: {failed}</ActionError>}
       {checkFailed !== null && <ActionError>{checkFailed}</ActionError>}
 

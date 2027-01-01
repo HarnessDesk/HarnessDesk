@@ -1,16 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { isBusy, subagentsOutlastTurn, type SessionKey, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
+import { isBusy, subagentsOutlastTurn, type SessionKey, type WorktreeMergeAsked, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
 
-import { ActionError, ComposerNotice, DecisionNotice, Input } from '../design'
-import { mergeBackMark, mergeBackMergingView, mergeBackPendingView, mergeBackShown, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
+import { ActionError, Button, ComposerNotice, DecisionNotice, Input } from '../design'
+import { mergeBackCalledOffView, mergeBackMark, mergeBackMergingView, mergeBackPendingView, mergeBackShown, mergeBackStoppedView, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackSight, type MergeBackView } from '../lib/merge-back'
+import { readCommitted } from '../lib/branch-changes'
 import { offerMergeBack, type MergeBackOffer } from '../lib/merge-back-offer'
 import { indexedSessionLabel } from '../lib/sessions'
+import { sanitizeText } from '../lib/sanitize'
 import { useTreeRefresh } from '../lib/tree-refresh'
 import { useSnapshot, useStore } from '../state/context'
 import { MergeIcon } from './Icons'
 import { RemoveWorktree } from './RemoveWorktree'
 
 type Merged = Extract<WorktreeMergeBack, { kind: 'merged' }>
+
+/** Work that a merge reported before does not account for. */
+const hasWork = (state: WorktreeMergeState): boolean => state.ahead > 0 || state.uncommitted.length > 0 || state.merging
+
+/** Answers that leave a merge that was not made as it is: they only look at something, or say how it went themselves. */
+const LOOKS: ReadonlySet<MergeBackChoiceId> = new Set(['look', 'see', 'history', 'review', 'self', 'show', 'remove', 'agent', 'push'])
 
 /**
  * Mounted with the conversation's key, so nothing read for one conversation
@@ -26,8 +34,10 @@ type Merged = Extract<WorktreeMergeBack, { kind: 'merged' }>
  * press: the files the card names under the message on it. An agent held to
  * its folder cannot write a commit, so it is not asked for one (B19).
  * Resolving a conflict needs the agent: that is queued to it as an ordinary
- * message and arms a merge for when that turn
- * ends, so one click carries the work the whole way. A conflict never lands
+ * message, and the host is asked with it to merge when that turn ends, so one click
+ * carries the work the whole way. The host makes that merge, never this
+ * notice, which is only there while somebody looks at the conversation; how it
+ * stands is in `snapshot.merges`, and is said here. A conflict never lands
  * in the main checkout: the host tries the merge first and, when it would
  * conflict, merges the other way, into this worktree, where the agent can
  * write and an abort risks nothing of the person's.
@@ -38,6 +48,11 @@ type Merged = Extract<WorktreeMergeBack, { kind: 'merged' }>
  * Changes after **Review first** or **Resolve myself**, in a terminal — has
  * no turn end to re-read on, and the notice must not go on offering steps for
  * a merge that is over (#2557).
+ *
+ * **No merge without its changes.** The commits a merge would take are read the
+ * way Changes reads them before the button works, and before one can be asked
+ * for ahead: where they cannot be, the notice says so and offers none. The host
+ * holds itself to the same for the one it makes.
  *
  * It fills in `DecisionNotice` and adds nothing of its own to draw.
  */
@@ -59,13 +74,23 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   // a preview's) that keeps no such memory simply has none.
   const seen = session?.cwd ? store.mergeBackSeen?.(key) ?? null : null
   const remembered = seen && session?.cwd === seen.path ? seen : null
-  // Without its project a worktree is in no list, so the conversation's own record of it says where to ask.
+  // Without its project or its folder a worktree is in no list, so the conversation's own record of it says where to ask.
   const row = snapshot.history.find((entry) => entry.runtime === session?.runtime && entry.id === session?.id)
   const own = row?.worktree && row.worktree.state !== 'removed' && row.worktree.path === session?.cwd ? row.worktree.path : null
-  const path = worktree?.path ?? remembered?.path ?? own
+  /** The merge asked for ahead of the turn's end, as the host says it stands. */
+  const asked = snapshot.merges?.get(key) ?? null
+  const making = asked?.phase === 'waiting' || asked?.phase === 'merging'
+  // It could not be made, or the person called it off: either way it is offered again, with why.
+  const unmade = asked?.phase === 'stopped' || asked?.phase === 'off' ? asked : null
+  // Whether it was on its way before the person's eyes: then why it is not made is said without a gap.
+  const [stood, setStood] = useState(false)
+  if (!stood && asked && (making || busy)) setStood(true)
+  const path = worktree?.path ?? remembered?.path ?? own ?? asked?.path ?? null
 
   const [said, setState] = useState<WorktreeMergeState | null>(remembered?.state ?? null)
-  const state = worktree || remembered || said?.projectGone ? said : null
+  const state = worktree || remembered || asked || said?.projectGone || said?.folderGone ? said : null
+  /** The outcome the worktree was read after: what was read before it is out of date. */
+  const [readAfter, setReadAfter] = useState<WorktreeMergeAsked | null>(null)
   const [merged, setMerged] = useState<Merged | null>(remembered?.merged ?? null)
   const [working, setWorking] = useState(false)
   const [mergingInto, setMergingInto] = useState<string | null>(null)
@@ -97,11 +122,15 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   useEffect(() => {
     if (path && state) store.rememberMergeBack(key, { path, state, merged, error, read })
   }, [store, key, path, state, merged, error, read])
+  /** Whether the commits last read, those of the work named by `of`, can be opened in Changes. */
+  const [seenWork, setSeenWork] = useState<{ readonly of: string; readonly shown: boolean } | null>(null)
+  /** The last look at the worktree itself got no answer, so what is shown is from before. */
+  const [folderSilent, setFolderSilent] = useState(false)
   const reads = useRef(0)
   const offered = useRef<MergeBackOffer | null>(null)
   useEffect(() => { offerMergeBack(key, offered.current) })
   useEffect(() => () => offerMergeBack(key, null), [key])
-  /** The read a turn's end is waiting on, which a refresh must not supersede: it carries the armed merge. */
+  /** The read a turn's end is waiting on, which a refresh must not supersede. */
   const turnRead = useRef<number | null>(null)
 
   const act = useCallback(async (step: () => Promise<void>): Promise<void> => {
@@ -116,11 +145,28 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     }
   }, [])
 
+  /** Whether Changes can show everything `of` would merge. A read measured from anything but that merge is not of it. */
+  const readWork = useCallback(async (at: string, of: WorktreeMergeState): Promise<boolean> => {
+    if (of.ahead === 0) return true
+    const shown = of.tip !== null && await readCommitted(store, key, at, of.tip).then(read => read?.merge !== undefined && read.merge.into === of.base, () => false)
+    setSeenWork({ of: workOf(of), shown })
+    return shown
+  }, [store, key])
+  // Read once for each work found. One that could not be read is tried again with each look at the worktree.
+  useEffect(() => {
+    if (!path || !state || busy || making || state.ahead === 0 || seenWork?.of === workOf(state) && seenWork.shown) return
+    void readWork(path, state)
+    // `seenWork` is the answer, not a reason to ask again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, state, busy, making, readWork])
+  const work = state && seenWork?.of === workOf(state) ? seenWork : null
+  const sight: MergeBackSight = folderSilent ? 'folder' : !state || state.ahead === 0 || work?.shown ? 'shown' : work ? 'commits' : 'reading'
+
   /** What the worktree says now, unless a later read has been asked for since. */
   const reread = useCallback(async (at: string): Promise<WorktreeMergeState> => {
     const read = ++reads.current
     const next = await store.mergeState(at)
-    if (read === reads.current) setState(next)
+    if (read === reads.current) { setState(next); setFolderSilent(false) }
     return next
   }, [store])
 
@@ -141,21 +187,22 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   }, [store, reread])
 
   // A read on its own, the turn not in it: what the person did by hand.
-  const following = !!path && !busy && !working && state !== null && !dismissed && mergeBackView(state, merged) !== null
+  const following = !!path && !busy && !making && !working && state !== null && !dismissed && mergeBackView(state, merged) !== null
   const { tick } = useTreeRefresh(following)
   useEffect(() => {
-    if (tick === 0 || !path || busy || turnRead.current !== null) return
+    if (tick === 0 || !path || busy || making || turnRead.current !== null) return
     const read = ++reads.current
     let current = true
     void store.mergeState(path).then(
       (next) => {
         if (!current || read !== reads.current) return
         setState(next)
-        if (next.ahead > 0 || next.uncommitted.length > 0 || next.merging) setMerged(null)
+        setFolderSilent(false)
+        if (hasWork(next)) setMerged(null)
         setDismissed(store.mergeBackDismissed(key, mergeBackMark(next)))
       },
-      // A failed look keeps what was shown; the next one tries again.
-      () => {},
+      // A failed look keeps what was said and offers no merge of it; the next one tries again.
+      () => { if (current && read === reads.current) setFolderSilent(true) },
     )
     return () => {
       current = false
@@ -164,10 +211,11 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick])
 
-  // Read when the conversation opens and each time a turn ends — never while
-  // the agent is still writing, when the answer would be out of date at once.
+  // Read when the conversation opens, each time a turn ends, and once the
+  // host is through with a merge asked for — never while the agent is still
+  // writing or the host still merges, when the answer would be out of date at once.
   useEffect(() => {
-    if (!path || busy) return
+    if (!path || busy || making) return
     const read = ++reads.current
     turnRead.current = read
     const settled = (): void => {
@@ -179,50 +227,68 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         settled()
         if (!current || read !== reads.current) return
         setState(next)
+        setFolderSilent(false)
+        setReadAfter(asked)
         // A merge reported earlier accounts for no work found since: the
         // notice is about that work now, not the merge before it.
-        if (next.ahead > 0 || next.uncommitted.length > 0 || next.merging) setMerged(null)
+        if (hasWork(next)) setMerged(null)
         setDismissed(store.mergeBackDismissed(key, mergeBackMark(next)))
-        // The answer given before the turn: merge once the agent is done —
-        // from the branch it was given on into the one it was given for.
-        // Either checkout switched meanwhile asks again instead.
-        const armed = running ? null : store.takeMergeBack(key)
-        if (armed !== null && next.base === armed.base && next.branch === armed.branch && mergeBackView(next)?.kind === 'ready') void act(() => merge(path, next))
       },
       () => {
         settled()
-        // An answer armed for a turn whose end cannot be read is dropped,
-        // not left to merge at the end of some later, unrelated turn.
-        store.takeMergeBack(key)
-        if (current) setState(null)
+        if (!current) return
+        // What was said before stays, and no merge of it is offered.
+        setFolderSilent(true)
+        setReadAfter(asked)
       },
     )
     return () => {
       current = false
     }
-  }, [store, key, path, busy, running, act, merge])
+  }, [store, key, path, busy, running, making, asked])
 
   // The step on show, for ⌘K (`lib/merge-back-offer`): set below once there is one, and taken away otherwise.
   offered.current = null
-  if (!path || !state) return null
-  // An answer handed to the agent is under way, with a merge armed behind it:
-  // one progress line, through the turn and until its end has been read —
+  // An answer handed to the agent is under way, with the host's merge behind it:
+  // one progress line, through the turn and until that is made —
   // never the offer from before the turn beside the commit it already made.
-  const armed = store.mergeBackArmedFor(key)
-  if (armed !== null && !merged) return <MergeBackCard view={mergeBackPendingView(armed, running && !busy)} busy onChoose={() => {}} />
+  if (asked?.phase === 'merging') return <MergeBackCard view={mergeBackMergingView(asked.base)} busy onChoose={() => {}} />
+  if (asked?.phase === 'waiting') return <MergeBackCard view={mergeBackPendingView(asked.base, running && !busy)} onChoose={() => void store.callOffMerge(key)} />
+  // Said at once and for as long as its work goes on, which is the host's to say: from the press of Continue the chat is not
+  // busy until the agent begins, and on a later turn it is busy with something else.
+  if (unmade?.work) return <MergeBackCard view={mergeBackCalledOffView(unmade)} onChoose={() => void store.askMergeAgain(key)} />
+  if (!path) return null
   if (mergingInto !== null && !merged) return <MergeBackCard view={mergeBackMergingView(mergingInto)} busy onChoose={() => {}} />
   if (busy) return null
+  // Merged while the person was elsewhere, unless there is work since.
+  const done = merged ?? (asked?.phase === 'merged' && asked.merged && !(readAfter === asked && state && hasWork(state)) ? asked.merged : null)
+  // What is known of the worktree is from before that. Why it was not made is the host's to say, and is said meanwhile.
+  if (unmade && readAfter !== unmade) return unmade.phase === 'stopped' || stood ? <MergeBackCard view={mergeBackCalledOffView(unmade)} onChoose={() => {}} /> : null
   const name = session ? indexedSessionLabel(row ?? session, session, '') : ''
-  const view = mergeBackView(state, merged, name, path, branches)
-  if (!view || (dismissed && !merged)) return null
-  if (running && (view.kind === 'moved' || view.kind === 'uncommitted' || view.kind === 'ready' || view.kind === 'hooks')) return null
+  const holds = state && mergeBackView(state, done, name, path, branches, sight)
+  // One that stopped waits to be read even where nothing is left to do; the person knows of one they called off.
+  const found = holds ?? (unmade?.phase === 'stopped' ? mergeBackStoppedView(unmade, state) : null)
+  // Why the merge asked for did not come, with what there is to do about it. A card that says it all has none.
+  const why = unmade?.reason && holds && holds.kind !== 'project-gone' && holds.kind !== 'folder-gone' ? sanitizeText(unmade.reason) : null
+  // What the person called off themselves is a fact beside the offer, not an error under it.
+  const view = found && why && unmade?.phase === 'off' ? { ...found, detail: found.detail ? `${why} ${found.detail}` : why } : found
+  if (!view || (dismissed && !done && !unmade)) return null
+  // What still runs holds back an offer nobody asked for, not the one that takes the place of a merge asked for.
+  if (running && !unmade && (view.kind === 'moved' || view.kind === 'uncommitted' || view.kind === 'ready' || view.kind === 'hooks')) return null
 
   const choose = (id: MergeBackChoiceId): void => {
+    // It is read by now; an answer that does something also takes its place.
+    if (!LOOKS.has(id)) store.answerMerge(key)
+    if (id === 'later' || id === 'done') {
+      if (state) store.dismissMergeBack(key, mergeBackMark(state))
+      setMerged(null)
+      setError(null)
+      setDismissed(true)
+      return
+    }
+    if (!state) return
     const base = state.base ?? ''
     const branch = state.branch ?? ''
-    // Any other answer replaces one given before: only the one that hands the
-    // agent work arms a merge, and it arms it again below.
-    store.takeMergeBack(key)
     switch (id) {
       case 'look':
         void act(async () => setRead((await reread(path)).branch))
@@ -232,12 +298,19 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         return
       case 'agent':
         void act(async () => {
-          if (await store.queue([{ type: 'text', text: resolvePrompt(base, state.conflicts) }], key)) store.armMergeBack(key, base, branch)
+          await store.queueAndMerge([{ type: 'text', text: resolvePrompt(base, state.conflicts) }], key, { path, base, branch })
         })
+        return
+      case 'see':
+        store.reviewWork(key, 'commits')
+        return
+      case 'history':
+        store.openGitHistory(path)
         return
       case 'review':
       case 'self':
-        store.openDetailsTab('changes')
+        // Hooks can be changed by commits alone, and then there is nothing uncommitted to review.
+        store.reviewWork(key, state.ahead > 0 && state.uncommitted.length === 0 && !state.merging ? 'commits' : 'uncommitted')
         return
       case 'merge':
         void act(() => merge(path, state))
@@ -260,10 +333,11 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         return
       case 'push':
         void act(async () => {
-          if (!merged) return
+          if (!done) return
           // The branch the merge landed on, so a checkout switched since is refused, not pushed.
-          store.resultNotice('info', (await store.transport.request('git/push', { root: merged.root, branch: merged.base })).summary)
+          store.resultNotice('info', (await store.transport.request('git/push', { root: done.root, branch: done.base })).summary)
           setMerged(null)
+          store.answerMerge(key)
         })
         return
       case 'remove':
@@ -275,29 +349,25 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
       case 'archive':
         if (session) void store.archiveSession(session.id, session.runtime, name)
         return
-      case 'later':
-      case 'done':
-        store.dismissMergeBack(key, mergeBackMark(state))
-        setMerged(null)
-        setError(null)
-        setDismissed(true)
-        return
     }
   }
 
   const commitMessage = (written ?? view.commitMessage ?? '').trim()
 
   // After a merge the filled button is Done, which is no command to look for: ⌘K keeps the push, by name.
-  const step = working ? undefined : view.choices.find((choice) => view.kind === 'merged' ? choice.id === 'push' : choice.primary)
+  const step = working ? undefined : view.choices.find((choice) => view.kind === 'merged' ? choice.id === 'push' : choice.primary && !choice.disabled)
   if (step) offered.current = { label: step.label, ...(step.title ? { title: step.title } : {}), run: () => choose(step.id) }
 
   return (
     <>
-      <MergeBackCard view={view} busy={working} error={error} onChoose={choose} message={written} onMessage={setWritten} />
+      <MergeBackCard view={view} busy={working} error={error ?? (unmade?.phase === 'stopped' ? why : null)} onChoose={choose} message={written} onMessage={setWritten} />
       {removing && worktree && <RemoveWorktree worktree={worktree} onClose={() => setRemoving(false)} />}
     </>
   )
 }
+
+/** The work a read of the commits is of: other commits, or another place to merge them, are another read. */
+const workOf = (state: WorktreeMergeState): string => `${state.tip}|${state.baseTip}`
 
 /**
  * The card alone, for the preview rig and the tests: one view, its answers.
@@ -323,7 +393,7 @@ export const MergeBackCard = ({
   /** The commit's message as the person changed it; null shows the one proposed. */
   message?: string | null
   onMessage?: (message: string) => void
-}) => view.kind === 'ready' || view.kind === 'pending' ? (
+}) => view.kind === 'ready' || view.kind === 'pending' || view.kind === 'called-off' || view.kind === 'folder-gone' ? (
   <>
     <ReadyLine view={view} busy={busy} onChoose={onChoose} />
     {error ? <ActionError>{error}</ActionError> : null}
@@ -350,22 +420,26 @@ export const MergeBackCard = ({
 const ReadyLine = ({ view, busy, onChoose }: { view: MergeBackView; busy: boolean; onChoose: (id: MergeBackChoiceId) => void }) => {
   // While a merge is on its way the line keeps its words and drops its
   // buttons, so a second click cannot start a second merge.
-  const merge = busy ? undefined : view.choices.find((choice) => choice.primary)
+  const merge = busy ? undefined : view.choices.find((choice) => choice.primary && !choice.disabled || choice.id === 'calloff')
+  const see = busy ? undefined : view.choices.find((choice) => choice.id === 'see')
+  // Only what comes up by itself can be put away. The line of a merge on its way stays as long as it waits.
+  const offer = !busy && view.kind !== 'pending' && view.kind !== 'called-off'
   const bring = busy ? undefined : view.choices.find((choice) => choice.id === 'bring')
   return (
     <ComposerNotice
-      // The line nobody asked for: it comes up when a turn ends.
+      // It comes up by itself when a turn ends; "Don't merge" and its way back each come up where the other was pressed.
       {...(busy ? {} : { request: view.message })}
       message={{
         id: 'merge-back',
-        tone: 'neutral',
-        mark: <MergeIcon size={14} />,
+        tone: view.tone,
+        ...(view.tone === 'neutral' ? { mark: <MergeIcon size={14} /> } : {}),
         title: view.message,
-        ...(view.detail ? { body: view.detail } : {}),
+        // The bar holds two buttons, and those are the merge and what it brings. This one stands by the words it answers.
+        ...(view.detail ? { body: bring ? <>{view.detail} <Button variant="link" size="inline" onClick={() => onChoose(bring.id)}>{bring.label}</Button></> : view.detail } : {}),
         ...(merge ? { action: { label: merge.label, onSelect: () => onChoose(merge.id), ...(merge.title ? { title: merge.title } : {}) } } : {}),
       }}
-      {...(bring ? { secondaryAction: { label: bring.label, onSelect: () => onChoose(bring.id) } } : {})}
-      {...(busy ? {} : { onDismiss: () => onChoose('later') })}
+      {...(see ? { secondaryAction: { label: see.label, onSelect: () => onChoose(see.id), ...(see.title ? { title: see.title } : {}) } } : {})}
+      {...(offer ? { onDismiss: () => onChoose('later') } : {})}
     />
   )
 }

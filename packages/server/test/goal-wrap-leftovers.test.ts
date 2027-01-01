@@ -2,7 +2,9 @@ import { beforeDeletion } from './fixtures/git-starts.js'
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { access, readFile, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { access, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -10,6 +12,7 @@ import { ARCHIVE_WORKTREE_PREFERENCE, type FlowExecution, type GoalReceipt, type
 
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
+import { whileRemoving } from '../src/worktree-removal.js'
 import { asked, claimed, desk, git, review, settled, start, write, type Desk } from './fixtures/flow-host-evidence.js'
 import { silent } from './fixtures/harness.js'
 
@@ -189,4 +192,66 @@ test('a wrap the desk was stopped in while it archived goes on at the next start
   assert.deepEqual(said(view.receipt!), [`${lanes[1]!.cwd}: files that are nowhere else`])
   assert.deepEqual(await Promise.all(lanes.map(one => exists(one.cwd))), [false, true])
   assert.deepEqual(await branches(d), [lanes[1]!.branch])
+})
+
+/** A Team's lanes, in the order their ports were taken. */
+const lanesOf = async (d: Desk, goal: string) => (await d.host.call('lane/list', {})).filter(lane => lane.goal === goal)
+  .sort((a, b) => a.ports.start - b.ports.start)
+
+test('wrapping a Team frees its lanes’ ports, except where something still listens on one', TIMED, async t => {
+  const { d, run } = await finished(t)
+  const [first, second] = await lanesOf(d, run.goal)
+  const server = createServer()
+  server.listen({ port: first!.ports.start })
+  await once(server, 'listening')
+  let open = true
+  const stop = (): Promise<void> => new Promise(resolve => { if (!open) return resolve(); open = false; server.close(() => resolve()) })
+  t.after(stop)
+  await wrap(d, run.goal)
+  const after = await lanesOf(d, run.goal)
+  assert.deepEqual(after.map(lane => [lane.id, lane.state, lane.use]), [[first!.id, 'retained', 'listening'], [second!.id, 'released', undefined]])
+  await assert.rejects(d.host.call('lane/release', { lane: first!.id }), /still in use/)
+  await stop()
+  assert.deepEqual((await lanesOf(d, run.goal)).map(lane => lane.state), ['released', 'released'])
+})
+
+test('an open Team keeps its lanes’ ports, folder or no folder, and lists a released member’s', TIMED, async t => {
+  const { d, run } = await finished(t)
+  const view = await d.host.call('goal/read', { goal: run.goal }) as GoalView
+  for (const seat of view.members) await d.host.call('goal/release', { goal: view.goal.id, seat: seat.id })
+  const [first, second] = await lanesOf(d, run.goal)
+  assert.deepEqual([first!.state, second!.state], ['retained', 'retained'], 'a row for each, as soon as its member has left')
+  // A removal moves the folder aside to judge it, and may put it back.
+  await whileRemoving(first!.cwd, () => assert.rejects(d.host.call('lane/release', { lane: first!.id }), /still runs/))
+  await rm(first!.cwd, { recursive: true, force: true })
+  assert.deepEqual((await lanesOf(d, run.goal)).map(lane => lane.state), ['retained', 'retained'], 'the folder can be made again, and the member written to')
+  await wrap(d, run.goal)
+  assert.deepEqual((await lanesOf(d, run.goal)).map(lane => [lane.state, lane.use]), [['released', undefined], ['released', undefined]])
+})
+
+test('a chat that was given a lane’s ports keeps them past the wrap, until it is archived', TIMED, async t => {
+  const { d, run } = await finished(t)
+  const [first] = await lanesOf(d, run.goal)
+  const chat = await d.host.call('session/create', { runtime: d.runtimes[0]!.info.id, options: { cwd: first!.cwd } }) as { id: string }
+  await wrap(d, run.goal)
+  assert.deepEqual((await lanesOf(d, run.goal)).map(lane => [lane.state, lane.use]), [['retained', 'chat'], ['released', undefined]])
+  await assert.rejects(d.host.call('lane/release', { lane: first!.id }), /Archive it/)
+  await d.host.call('session/archive', { runtime: 'fake' as never, sessionId: chat.id as never, archived: true })
+  assert.deepEqual((await lanesOf(d, run.goal)).map(lane => lane.state), ['released', 'released'])
+})
+
+test('a start lets no ports go before the messages that wait are back', TIMED, async t => {
+  const { d, run } = await finished(t)
+  const [first] = await lanesOf(d, run.goal)
+  const chat = await d.host.call('session/create', { runtime: d.runtimes[0]!.info.id, options: { cwd: first!.cwd } }) as { id: string }
+  const target = { runtime: 'fake' as never, sessionId: chat.id as never }
+  await d.host.call('turn/queue', { ...target, sendAt: Date.now() + 3_600_000, input: [{ type: 'text', text: 'Start the server' }] })
+  // Archived, so that only its waiting message says it is not done with the folder.
+  await d.host.call('session/archive', { ...target, archived: true })
+  await wrap(d, run.goal)
+  assert.deepEqual((await lanesOf(d, run.goal)).map(lane => lane.use), ['running', undefined])
+  await d.host.dispose()
+  await desk(t, undefined, { stateDir: d.stateDir })
+  const saved = JSON.parse(await readFile(join(d.stateDir, 'lanes', 'index.json'), 'utf8')) as { lanes: { id: string; state: string }[] }
+  assert.equal(saved.lanes.find(lane => lane.id === first!.id)?.state, 'retained')
 })

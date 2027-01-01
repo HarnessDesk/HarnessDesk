@@ -45,7 +45,7 @@
    arrow under the pointer, and a press on the name folds the row. Its state
    stays in the row's own hover text. */
 .row[data-left-disclosable]:is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action) .mark, .row[data-left-disclosable]:has(.action[aria-expanded='true']) .mark { visibility: hidden; }
-.row:not([data-left-disclosable], [data-left-prefix]):has(.action):has(.mark) .button [data-slot='sidebar-menu-label'] { padding-inline-end: calc(2 * var(--hd-icon-target)); }
+.row:not([data-left-disclosable], [data-left-prefix]):has(.action):has(.mark) .button [data-sidebar-menu-label] { padding-inline-end: calc(2 * var(--hd-icon-target)); }
 .row:not([data-left-disclosable]):is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action):has(.mark) .markPrefix, .row:not([data-left-disclosable]):has(.action[aria-expanded='true']):has(.mark) .markPrefix { margin-inline-end: var(--hd-space-1); }
 .head { display: flex; align-items: center; gap: var(--hd-space-2); min-height: var(--hd-left-row-h); }
 .headLabel { flex: 1; min-width: 0; }
@@ -67,7 +67,7 @@
 @container left-column-controls (width < 112px) { .history { display: none; } }
 /* The main bar is inert under a drawer. Give its folded arrows their own row. */
 @container left-column-top (width < 256px) {
-  .top[data-floating]:has(.history) > [data-slot="bar"] { margin-bottom: var(--hd-frame-icon-button); }
+  .top[data-floating][data-with-history] > [data-slot="bar"] { margin-bottom: var(--hd-frame-icon-button); }
   .top[data-floating] .history { display: flex; position: absolute; left: var(--hd-sidebar-start-inset); bottom: 0; }
 }
 .seat { height: 100%; display: flex; align-items: center; gap: var(--hd-bar-gap); width: 100%; min-width: 0; }
@@ -126,7 +126,7 @@
 [data-section-rhythm] + [data-project-root] { --first-project-gap: var(--hd-space-0); }
 .row[data-left-project] { margin-block-start: var(--first-project-gap, calc(var(--hd-sidebar-group-space) - (var(--hd-left-row-h) - var(--hd-line-sm)) / 2)); }
 :where(.row:not([data-left-disclosable])) .button[aria-expanded] { color: var(--hd-secondary-foreground); font-weight: var(--hd-weight-medium); }
-.button[aria-expanded]:has([data-left-fold-name]) [data-slot='sidebar-menu-label-content'] { display: flex; width: fit-content; max-width: 100%; align-items: center; gap: var(--hd-space-1-5); }
+.button[aria-expanded]:has([data-left-fold-name]) [data-sidebar-menu-label-content] { display: flex; width: fit-content; max-width: 100%; align-items: center; gap: var(--hd-space-1-5); }
 .foldName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .disclosure { flex: none; visibility: hidden; }
 .button[aria-expanded='false'] .disclosure, .row:hover .disclosure, .row:has(:focus-visible) .disclosure { visibility: visible; }
@@ -135,7 +135,7 @@
 
 /* Explorer rows with no trailing control can use its full slot for the
    filename. Keep the same text edge and reserve space when an action exists. */
-.row[data-left-tree]:has(> .trailing:empty) .button [data-slot='sidebar-menu-label'] { padding-inline-end: 0; }
+.row[data-left-tree]:has(> .trailing:empty) .button [data-sidebar-menu-label] { padding-inline-end: 0; }
 .treeLabel { display: flex; align-items: center; gap: var(--hd-space-2); min-width: 0; }
 .treeIcon { display: inline-flex; flex: none; width: var(--hd-space-4); height: var(--hd-space-4); }
 .treeName { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

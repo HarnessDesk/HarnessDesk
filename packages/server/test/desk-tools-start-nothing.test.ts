@@ -11,6 +11,7 @@ import { sessionId, type FlowExecution, type FlowPreview, type GoalView, type Sc
 
 import { GatedRegistry } from '../src/ceilings/gate.js'
 import { beyondFolders } from '../src/ceilings/tools.js'
+import { CHAT_NOT_OPEN } from '../src/chat-folder.js'
 import { Host, StateStore } from '../src/index.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -235,7 +236,7 @@ const world = async (t: TestContext) => {
   const gated = new GatedRegistry(kernel, () => host.ceilingGate)
   let count = 0
   return {
-    kernel, host, lane, git, scope, card: card.id,
+    kernel, host, project: repo.dir, lane, git, scope, card: card.id,
     call: async (name: string, args: unknown): Promise<string> => {
       const tool = kernel.list('tool').find((one) => one.name === name)
       assert.ok(tool, name)
@@ -301,4 +302,13 @@ test('no desk tool an agent held to its folder can call starts what the folder o
     assert.deepEqual(await w.ran(), [], name)
   }
   await assert.rejects(readFile(join(w.lane, 'updated')))
+})
+
+test('a writer whose project the person closed commits nothing there, and still reads its board', { skip: process.platform === 'win32' }, async (t) => {
+  const w = await world(t)
+  const head = await w.git(w.lane, 'rev-parse', 'HEAD')
+  await w.host.call('workspace/forget', { path: w.project })
+  assert.equal(await w.call('commit_work', { intent: w.card, message: 'Say hallo' }), CHAT_NOT_OPEN)
+  assert.equal(await w.git(w.lane, 'rev-parse', 'HEAD'), head)
+  assert.match(await w.call('get_team_status', {}), /holds #1/)
 })

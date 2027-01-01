@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
+import type { Stats } from 'node:fs'
 import { appendFile, copyFile, mkdir, mkdtemp } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
@@ -18,7 +19,7 @@ import { automaticCheckout, GitWarning, readCheckout, readGit, type CheckoutRead
 import { commitsLeft, commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
 import { gitReason, gitSaid } from './git-reason.js'
-import { mergeBack, mergeState, type ShownCommit } from './merge-back.js'
+import { mergeBack, mergeBase, mergeOpens, mergeState, type ShownCommit } from './merge-back.js'
 import { pathWithin, samePath, worktreePathKey } from './path-identity.js'
 import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, realpath, realpathNativeSync, rm, rmdir, stat } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, MARK, markIn, worktreeEntryOf, type Checkout } from './worktree-entry.js'
@@ -474,6 +475,16 @@ export class Worktrees {
 
   bringHome(path: string, names: readonly string[] = [], assertUnused?: (target: string) => void, { partlyInGit, expect }: Pick<BringHomeOptions, 'partlyInGit' | 'expect'> = {}): Promise<HostResult<'worktree/bringHome'>> {
     return bringHome(path, { stateDir: this.stateDir, names, ...(assertUnused ? { assertUnused } : {}), ...(partlyInGit === undefined ? {} : { partlyInGit }), ...(expect === undefined ? {} : { expect }) })
+  }
+
+  /** Where the branch of the worktree at `cwd` last met the one it merges into. */
+  mergeBase(cwd: string): ReturnType<typeof mergeBase> {
+    return mergeBase(cwd, { stateDir: this.stateDir })
+  }
+
+  /** Whether what a merge of the worktree at `path` would bring can be opened first. */
+  mergeOpens(path: string, tip = 'HEAD'): Promise<boolean> {
+    return mergeOpens(path, tip, { stateDir: this.stateDir })
   }
 
   mergeState(path: string): Promise<WorktreeMergeState> {
@@ -1223,6 +1234,8 @@ interface RemoveOptions {
   readonly partlyInGit?: string
   /** For a removal nobody confirms: refuses unless the folder holds only packages and build output, looked at last. */
   readonly onlyOutput?: boolean
+  /** With `onlyOutput`: moves a file or folder to the Trash. Then a test report may go too, and it goes there. */
+  readonly trash?: ((path: string) => Promise<void>) | undefined
   readonly keepDetached?: boolean
   /**
    * With `keepDetached`: one on no branch may go all the same while a branch or
@@ -1241,6 +1254,11 @@ interface RemoveOptions {
   /** Whose worktree it has to be, checked first and again at the end of the last look. */
   readonly ownedBy?: WorktreeClaim
   readonly assertUnused?: (target: string) => void
+  /**
+   * Asked once the look where it stands found it may go, before the folder is moved: what has to end for the removal
+   * is ended here, and not for a folder that stays. Not asked with `verifyRemoval`, which looks only once.
+   */
+  readonly judged?: () => Promise<void>
   /** Reads what the folder holds and refuses unless it is what the person was shown. */
   readonly reviewedInventory?: (at: Checkout) => Promise<GitWorktreeInventory>
   /**
@@ -1257,6 +1275,8 @@ export interface RemovedWorktree {
   readonly branch: string | null
   /** With `onlyOutput`: packages or build output went with it, which bringing it back does not make again. */
   readonly packages: boolean
+  /** The test reports that are in the Trash now, as Git named them. */
+  readonly reports?: readonly string[]
 }
 
 /** Removes a managed worktree, keeping its branch and requiring force to discard uncommitted work. */
@@ -1299,15 +1319,21 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
   const base = options.dropsMerged && entry.branch && entry.head ? await currentBranchOf(trees.find(tree => tree.isMain)?.path ?? main) : null
   const branchGoes = options.dropsBranch === true || base !== null && await containedIn(main, entry.head!, base)
   const removeFolder = await prepareRemoval(main, target)
-  let packages = false
+  const { trash } = options, trashed: string[] = []
+  let packages = false, reports: readonly string[] = []
+  /** Why it stays, and which of its reports the Trash has all the same. */
+  const inTrash = (): string => trashed.length ? ` ${named(trashed)} ${trashed.length === 1 ? 'is' : 'are'} in the Trash.` : ''
+  const stays = (what: string, error?: unknown): WorktreeHeldError => new WorktreeHeldError({ holds: 'unknown', output: [], own: [], changed: [], repository: false,
+    reason: `${what}${error === undefined ? '' : `: ${(error instanceof Error ? error.message : String(error)).replace(/\.$/, '')}`}.${inTrash()}`.slice(0, -1) }, trashed)
   /** All that decides. It is asked in the renamed folder, where nothing can be added by the old path any more. */
   const look = async (at: Checkout, last = true): Promise<void> => {
     const held = await options.reviewedInventory?.(at)
     if (!options.force && held && held.changeCount > 0) throw new WorktreeDirtyError(target, summarizeChanges(held.changes, held.ignored, held.ignoredCount))
     if (options.onlyOutput) {
-      const found: WorktreeLook = options.verifyRemoval ? await worktreeLook(at, { branchGoes }) : { contents: await worktreeContents(at, { toShow: !last, branchGoes }), key: '' }
+      const found: WorktreeLook = options.verifyRemoval ? await worktreeLook(at, { branchGoes, trash: !!trash }) : { contents: await worktreeContents(at, { toShow: !last, branchGoes, trash: !!trash }), key: '' }
       if (found.contents.holds !== 'output') throw new WorktreeHeldError(found.contents)
       packages = found.contents.output.length > 0
+      reports = found.contents.reports ?? []
       await options.verifyRemoval?.(entry, at, found)
     } else await options.verifyRemoval?.(entry, at)
     if (options.onlyOutput) { /* Looked at above, for more than Git asks. */ } else if (!options.force || options.manual) await assertGitWouldRemove(target, at, options.force && held ? { ...options, force: held.changeCount > 0, commits: true } : options)
@@ -1327,13 +1353,32 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
     const pending = options.reviewedInventory || options.onlyOutput ? null : await changes(target)
     if (!options.force && pending && (pending.modified > 0 || pending.untracked > 0)) throw new WorktreeDirtyError(target, pending)
     await look(await worktreeEntryOf(target), false)
+    await options.judged?.()
   }
   await removeFolder(at => look(at), () => {
     // The live owner is asked with nothing between this and the rename.
     options.assertUnused?.(target)
     assertWorktreeInPlace(path, target)
+  }, trash && { work: async ({ folder }) => {
+    for (const report of reports) {
+      const at = join(folder, report).replace(/[\\/]$/, '')
+      let again: Stats | undefined
+      try {
+        const was = lstatSync(at)
+        await trash(at)
+        again = lstatSync(at, { throwIfNoEntry: false })
+        if (again && again.ino === was.ino && again.birthtimeMs === was.birthtimeMs) throw new Error('it is still there')
+      } catch (error) { throw stays(`its test report (${report}) could not be moved to the Trash`, error) }
+      // Something that still runs in the folder can make it again at once.
+      const anew = again && stays(`its test report (${report}) is in the Trash, and a new ${report} stands there`)
+      trashed.push(report)
+      if (anew) throw anew
+    }
+  } }).catch((error: unknown) => {
+    if (error instanceof WorktreeAsideError && !error.message.includes(inTrash())) error.message += inTrash()
+    throw !trashed.length || error instanceof WorktreeHeldError || error instanceof WorktreeAsideError ? error : stays('it could not be removed', error)
   })
-  return { branch: entry.branch, packages }
+  return { branch: entry.branch, packages, ...(trashed.length ? { reports: trashed } : {}) }
 }
 
 /** Refuses when a worktree has left the branch and commit it was listed with. One with no commit yet has none to lose. */

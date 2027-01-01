@@ -13,8 +13,9 @@ export {
   type LeftColumnAction, type LeftColumnMenu, type LeftColumnRowProps, type LeftColumnTopProps, type LeftColumnTrail,
 } from './patterns/LeftColumn'
 export { FixedShell, ShellNoticeHost, type FixedShellProps } from './patterns/FixedShell'
-export { TopBar, TopBarToolButton, type TopBarProps, type TopBarAction, type TopBarTab } from './patterns/TopBar'
-export { PageOptions, PageOptionsMenus, PageTitle, type PageOption } from './patterns/PageOptions'
+export { TopBar, TopBarToolButton, type TopBarProps, type TopBarAction } from './patterns/TopBar'
+export { PageName, PageOptions, PageOptionsMenus, type PageOption } from './patterns/PageOptions'
+export { ActInPage, BarAct, BarMark, BarPart, BarPlacesProvider, BarViews, ViewRow, useBarPlaces, type BarPlaces, type BarView } from './patterns/BarPlaces'
 export { RailSection, WorkbenchRail, WorkbenchScrim } from './patterns/DockPanel'
 export { PaneColumn, ReadingMeasure, useComposerHeightVar } from './patterns/PaneColumn'
 export { ComposerTrack, type ComposerTrackName } from './patterns/ComposerTrack'

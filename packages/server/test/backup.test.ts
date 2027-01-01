@@ -191,7 +191,7 @@ test('what one host exports, a fresh host restores — and can prove it has', as
   // Nothing credential-shaped travels: the file has exactly the stores a backup owns.
   assert.deepEqual(
     Object.keys(backup).sort(),
-    ['agentFolders', 'agents', 'evidence', 'exportedAt', 'features', 'goals', 'hostVersion', 'kind', 'memory', 'names', 'preferences', 'projects', 'provenance', 'seating', 'transcripts', 'version'],
+    ['agentFolders', 'agents', 'chosenNames', 'evidence', 'exportedAt', 'features', 'goals', 'hostVersion', 'kind', 'memory', 'names', 'preferences', 'projects', 'provenance', 'seating', 'transcripts', 'version'],
   )
   assert.deepEqual(backup.goals, { version: 1, documents: [], lanes: [] })
   assert.deepEqual(backup.memory, { version: 1, objects: [], indexes: [], attachments: [] })
@@ -2118,14 +2118,15 @@ test('a backup says what it left out, and why, for each file it could not read',
   assert.equal(await missingFrom(host), undefined, 'a whole backup says nothing')
   await host.dispose()
 
-  for (const name of ['agents.json', 'names.json']) { await rm(join(dir, name), { force: true }); await mkdir(join(dir, name)) }
+  for (const name of ['agents.json', 'names.json', 'chat-names.json']) { await rm(join(dir, name), { force: true }); await mkdir(join(dir, name)) }
   await writeFile(join(dir, 'seating.json'), '{"code-rev')
   const next = await hostAt(dir); dispose(next.host)
   const missing = await missingFrom(next.host) ?? []
-  assert.deepEqual(missing.map(one => one.what), ['Runtime configurations', 'Conversation names', 'Seat choices'])
+  assert.deepEqual(missing.map(one => one.what), ['Runtime configurations', 'Conversation names', 'Which names you chose', 'Seat choices'])
   assert.match(missing[0]!.why, /could not read agents\.json\. A folder is in its place\. Move the folder away/)
   assert.match(missing[1]!.why, /could not read names\.json/)
-  assert.match(missing[2]!.why, /seating\.json is not valid JSON\. Fix or remove it/)
+  assert.match(missing[2]!.why, /could not read chat-names\.json/)
+  assert.match(missing[3]!.why, /seating\.json is not valid JSON\. Fix or remove it/)
 })
 
 test('a backup names an Agent of yours it could not carry whole', async t => {

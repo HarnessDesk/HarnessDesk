@@ -5,6 +5,13 @@ import { useSidebarHistory } from '../lib/use-sidebar-history'
 import { ArrowLeftIcon, ArrowRightIcon, SidebarIcon } from './Icons'
 import styles from './WindowControls.module.css'
 
+/** Whether the arrows stand in the bar now: not while the sidebar is a column with room for them, and never in Settings, which has a way back of its own. */
+export const useHistoryInBar = (): boolean => {
+  const snapshot = useSnapshot(), settings = snapshot.workbench.navigation.current.kind === 'settings'
+  const placement = sidebarPlacement(snapshot), folded = useSidebarHistory(placement === 'column', settings)
+  return !settings && (placement !== 'column' || folded)
+}
+
 /**
  * The controls that live on the title-bar row, beside the traffic lights:
  * toggle the sidebar, and step back and forward through what the middle has

@@ -1,7 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import { WALL_THEMES, WALL_WIDTHS } from './frame-wall-destinations'
-import { settleFrameBar } from './frame-actions'
+import { namesItself, PAGE_CONTROLS, pageName, settleFrameBar, VIEW_ROW } from './bar-places'
 import { expectMenuGeometry, openFrame } from './frame-contract-helpers'
 import { expectTitleRoom } from './title-contract'
 import { applyFrameActions, selectFrameTab } from './frame-actions'
@@ -36,13 +36,25 @@ const destinations = [
 const expectOneBar = async (bar: Locator, work: boolean) => {
   await expect(bar).toBeVisible()
   await settleFrameBar(bar)
-  await expect(bar.locator('[role="tab"], [data-topbar="tabs"], [data-topbar="view"], [data-topbar="verb"], [data-topbar-crumb], [data-topbar-parent]')).toHaveCount(0)
-  await expect(bar.locator('[data-slot="chip"], [data-slot="badge"], [data-count]')).toHaveCount(0)
-  const worded = await bar.locator('button').evaluateAll(nodes => nodes
-    .filter(node => !node.closest('[data-topbar-title]'))
-    .filter(node => node.getBoundingClientRect().width > 0 && getComputedStyle(node).visibility !== 'hidden')
-    .map(node => node.textContent?.trim()).filter(Boolean))
-  expect(worded, 'only the subject title is a worded button').toEqual([])
+  await expect(bar.locator('[data-topbar="tabs"], [data-topbar="view"], [data-topbar="verb"], [data-topbar-crumb], [data-topbar-parent]')).toHaveCount(0)
+  // The name, the views and what can be done stand in places of their own. Everything else in the bar is a glyph.
+  const parts = await bar.evaluate(row => {
+    const drawn = (node: Element) => node.getBoundingClientRect().width > 0 && getComputedStyle(node).visibility !== 'hidden'
+    const all = (selector: string) => [...row.querySelectorAll(selector)].filter(drawn)
+    return {
+      worded: all('button').filter(node => !node.closest('[data-topbar-title], [data-topbar="views"], [data-topbar="acts"]')).map(node => node.textContent?.trim()).filter(Boolean),
+      strayTabs: all('[role="tab"]').filter(node => !node.closest('[data-topbar="views"]')).length,
+      strayMarks: all('[data-slot="chip"], [data-slot="badge"], [data-count]').filter(node => !node.closest('[data-topbar="views"], [data-topbar="acts"]')).length,
+      acts: all('[data-bar-act]').length,
+      filled: all('[data-topbar="acts"] button[data-filled]').length,
+      order: ['name', 'views', 'acts', 'tools'].flatMap(place => all(`[data-topbar="${place}"]`).filter(node => place !== 'tools' || node.querySelector('button'))).map(node => node.getBoundingClientRect().left),
+    }
+  })
+  expect(parts.worded, 'only the name, the views and what can be done are worded').toEqual([])
+  expect([parts.strayTabs, parts.strayMarks]).toEqual([0, 0])
+  expect(parts.acts, 'the bar takes one act').toBeLessThanOrEqual(1)
+  expect(parts.filled).toBeLessThanOrEqual(1)
+  expect([...parts.order].sort((a, b) => a - b), 'the name, then the views, then the act, then the tools').toEqual(parts.order)
   await expect(bar.locator('[data-work-panel-toggle]')).toHaveCount(0)
   await expect(bar.getByRole('button', { name: 'Activity', exact: true })).toHaveCount(0)
   await expect(bar.getByRole('button', { name: 'Details', exact: true })).toHaveCount(0)
@@ -50,10 +62,19 @@ const expectOneBar = async (bar: Locator, work: boolean) => {
   const destination = bar.page().locator('[data-page-destination]:visible')
   if (await destination.count()) {
     await expect(bar.locator('[data-topbar-title]')).toHaveCount(0)
-    const canvas = await destination.locator('[data-slot="page"]').first().getAttribute('data-width') === 'canvas'
-    await expect(destination.getByRole('heading', { level: 1 })).toHaveCount(canvas ? 0 : 1)
+    const column = destination.locator('[data-slot="page"]').first()
+    const own = await column.count() > 0 && namesItself(await column.evaluate(node => node.getAttribute('data-measure') ?? node.getAttribute('data-width')), (await bar.locator('..').boundingBox())!.width)
+    await expect(pageName(bar.page()), 'the page is named once').toHaveCount(1)
+    await expect(bar.getByRole('heading', { level: 1 }), own ? 'a centred page names itself' : 'the bar names the page').toHaveCount(own ? 0 : 1)
   } else await expectTitleRoom(bar.locator('[data-topbar-title]'))
-  if (work) {
+  if (work && await bar.getAttribute('data-fold') === '1') {
+    // Too narrow for the window's tools: they are More's rows, none of them left behind in the bar.
+    await expect(bar.locator('[data-work-tool]:visible, [data-work-rail-toggle]:visible')).toHaveCount(0)
+    await bar.getByRole('button', { name: 'More', exact: true }).click()
+    for (const tool of ['Toggle rail', 'Terminal', 'Changes', 'Browser', 'Files']) await expect(bar.page().getByRole('menuitemradio', { name: new RegExp(`^${tool}`) })).toHaveCount(1)
+    await bar.page().keyboard.press('Escape')
+    await expect(bar.page().getByRole('menu')).toHaveCount(0)
+  } else if (work) {
     expect(await bar.locator('[data-work-tool]').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(['Terminal', 'Changes', 'Browser', 'Files'])
     await expect(bar.getByRole('button', { name: 'Toggle rail', exact: true })).toHaveCount(1)
     await expect(bar.locator('[data-work-tools-divider]')).toHaveCount(1)
@@ -61,7 +82,7 @@ const expectOneBar = async (bar: Locator, work: boolean) => {
 }
 
 for (const theme of WALL_THEMES) for (const destination of destinations) {
-  test(`one bar has no tabs, worded actions, counts or back arrow on ${destination.id} in ${theme}`, async ({ page }) => {
+  test(`one bar holds the name, the views, one act and the tools on ${destination.id} in ${theme}`, async ({ page }) => {
     await openFrame(page, destination.query, theme)
     const bars = page.locator('[data-slot="top-bar"]:visible')
     expect(await bars.count(), `${destination.id} mounts its real bar`).toBeGreaterThan(0)
@@ -107,22 +128,24 @@ for (const theme of WALL_THEMES) {
     await expectMenuGeometry(page.locator('[data-slot="popover-popup"]:visible'))
   })
 
-  test(`Customize keeps its choices and Add skill in the page body in ${theme}`, async ({ page }) => {
+  test(`Customize keeps its sections, search and Add skill in the bar and its filters in the page in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=library', theme)
     const bar = page.locator('[data-slot="top-bar"]:visible')
     await expectOneBar(bar, false)
     await expect(bar.locator('[data-topbar-title]')).toHaveCount(0)
-    await expect(page.locator('[data-page-destination="library"]:visible h1')).toHaveText('Customize')
-    const author = page.getByRole('button', { name: 'Add skill', exact: true })
-    await expect(author).toBeVisible()
-    expect(await author.evaluate(node => node.closest('[data-slot="top-bar"]'))).toBeNull()
-    await expect(page.locator('[data-slot="page-options"]')).toBeVisible()
+    await expect(bar.getByRole('heading', { level: 1 })).toHaveText('Customize')
+    await expect(bar.getByRole('tablist', { name: 'Customize sections', exact: true }).getByRole('tab')).toHaveText(['Skills', 'MCP', 'Plugins'])
+    await expect(bar.getByRole('searchbox', { name: 'Search skills', exact: true })).toBeVisible()
+    await expect(bar.getByRole('button', { name: 'Add skill', exact: true })).toBeVisible()
+    const filters = page.locator('[data-page-destination="library"]:visible [data-slot="library-skills-controls"]')
+    await expect(filters).toBeVisible()
+    await expect(filters.getByRole('radiogroup', { name: 'Skills', exact: true })).toBeVisible()
   })
 
-  test(`Findings body keeps its count agreement and decision refusal in ${theme}`, async ({ page }) => {
+  test(`Findings keeps its count agreement and decision refusal in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=team', theme, 720)
     await selectFrameTab(page, 'findings')
-    const findings = page.locator('[data-slot="task-navigation"]').getByRole('button', { name: /^Findings(?:\s|$)/ })
+    const findings = page.locator(VIEW_ROW).getByRole('button', { name: /^Findings(?:\s|$)/ })
     await expect(findings).toBeVisible()
     await expect(findings).toHaveAttribute('aria-pressed', 'true')
     await expect(findings).toContainText('3')
@@ -130,14 +153,14 @@ for (const theme of WALL_THEMES) {
     await expect(summary).toBeVisible()
     await expect(summary).toContainText('3 open · 3 blocking')
     await expect(page.locator('[data-slot="workbench-main"]')).not.toContainText('No findings recorded')
-    const action = page.locator('[data-slot="page-options"]:visible').getByRole('button', { name: 'Decide this run', exact: true })
+    const action = page.locator(`${PAGE_CONTROLS}, ${VIEW_ROW}`).getByRole('button', { name: 'Decide this run', exact: true })
     const refusal = await action.getAttribute('title')
     expect(refusal?.trim()).toBeTruthy()
     for (const filter of ['All', 'Open', 'Blocking']) {
       await applyFrameActions(page, { viewChoice: filter })
       await expect(action).toBeDisabled()
       await expect(action).toHaveAttribute('title', refusal!)
-      expect(await action.evaluate(node => node.closest('[data-slot="top-bar"]'))).toBeNull()
+      await expect(action, 'one act, wherever the width puts it').toHaveCount(1)
     }
   })
 
@@ -182,10 +205,19 @@ for (const theme of WALL_THEMES) {
       await expect(pane).toBeVisible()
       await expect(pane.getByRole('tab', { name: 'History', exact: true })).toBeVisible()
       // A full-height pane shortens the bar; its doors keep the same pitch
-      // and right inset within that bar, as the approved regions require.
-      expect(await read()).toEqual(before)
-      if (width < FRAME.fold.panelFloats) await page.locator('[data-frame-region="right"]').getByRole('button', { name: 'Close pane', exact: true }).click()
-      else await changes.click()
+      // and right inset within that bar, as the approved regions require. A
+      // bar it makes narrower than one width keeps them in More, as on every page.
+      const beside = width >= FRAME.fold.panelFloats
+      const narrow = beside && (await bar.locator('..').boundingBox())!.width < FRAME.bar.narrow
+      if (narrow) await expect(bar.locator('[data-work-tool]:visible')).toHaveCount(0)
+      else expect(await read()).toEqual(before)
+      if (!beside) await page.locator('[data-frame-region="right"]').getByRole('button', { name: 'Close pane', exact: true }).click()
+      else if (narrow) {
+        await bar.getByRole('button', { name: 'More', exact: true }).click()
+        const door = page.getByRole('menuitemradio', { name: /^Changes/ })
+        await expect(door, 'More says which pane is open').toHaveAttribute('aria-checked', 'true')
+        await door.click()
+      } else await changes.click()
       await expect(changes).toHaveAttribute('aria-pressed', 'false')
       await expect(pane).toHaveCount(0)
     })
@@ -196,13 +228,24 @@ for (const theme of WALL_THEMES) {
       const bar = page.locator('[data-slot="top-bar"]:visible')
       await bar.getByRole('button', { name: 'More', exact: true }).click()
       const item = page.getByRole('menuitemradio', { name: /Terminal/ })
-      await expect(item).toContainText('⌃`')
+      await expect(item).toHaveCount(1)
+      // Of its own in More it says its key; a folded bar lists it there among the tools, which say none.
+      if (await bar.getAttribute('data-fold') === '0') await expect(item).toContainText('⌃`')
       await item.click()
       const terminal = page.locator('[data-terminal-id]:visible')
       await expect(terminal).toBeVisible()
       await expect(page.getByRole('menu')).toHaveCount(0)
       if (width < FRAME.fold.panelFloats) await page.getByRole('button', { name: 'Close pane', exact: true }).click()
-      else await bar.getByRole('button', { name: 'Terminal', exact: true }).click()
+      else {
+        // The pane shortens the bar, which may have given its tools to More since.
+        await settleFrameBar(bar)
+        const door = bar.getByRole('button', { name: 'Terminal', exact: true })
+        if (await door.isVisible()) await door.click()
+        else {
+          await bar.getByRole('button', { name: 'More', exact: true }).click()
+          await item.click()
+        }
+      }
       await expect(terminal).toHaveCount(0)
       await page.locator('[data-slot="workbench-main"] [data-pane-id]').first().focus()
       await page.keyboard.press('Control+Backquote')

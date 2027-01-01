@@ -4,10 +4,10 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import {
-  activityOf, cardsLeftBehind, checkoutWait, pullRequestWait, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, runOfCard, sessionKey,
+  activityOf, cardReview, cardsLeftBehind, checkoutWait, pullRequestWait, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, runOfCard, sessionKey,
   type BoardEvidence, type CarryFindingsInput, type EvidenceRecord, type FindingReceipt, type FlowExecution, type FlowPermission, type FlowRun, type FlowSeat,
   type Goal, type GoalCitation, type GoalCreateInput, type GoalMemoryIndex, type GoalOrigin, type GoalReceiptEvidenceSeat, type GoalReceipt, type GoalSeatRequest, type GoalView, type SeatStarts,
-  type Intent, type SeatId, type SeatRecord, type SessionPointer, type TeamSnapshotOrder, type TeamState,
+  type Intent, type Placement, type SeatId, type SeatRecord, type SessionPointer, type TeamReviewStanding, type TeamSnapshotOrder, type TeamState,
   type WorkspaceFolderBinding, type WrapChoices, type WrapPreview,
 } from '@harnessdesk/protocol'
 
@@ -149,6 +149,8 @@ export interface GoalPlanePort extends GoalOperationPort {
   intakeHeld?(goal: string): boolean | string
   /** This Goal's frozen trigger-origin projection for its receipt, read fresh at wrap time. Absent or null: not a trigger Goal. */
   intakeReceipt?(goal: string): Promise<NonNullable<GoalReceipt['intake']> | null>
+  /** Where the review of these cards' commits stands on a Team without a Flow. Absent or null: none is owed. */
+  review?(goal: string, cards: readonly Intent[]): Promise<TeamReviewStanding | null>
   openLegacySeat(input: {
     goal: string
     spec: FlowSeat
@@ -202,10 +204,30 @@ interface GoalListSnapshot {
   open: boolean
 }
 
+/** The finished cards a Team's review speaks for, as the page says them. A card a later fix replaced is told with the fix. */
+const reviewedWords = (members: readonly SeatRecord[], seats: readonly SeatRecord[], placements: readonly Placement[]): Pick<GoalView, 'reviewed'> => {
+  const own = placements.flatMap((one) => one.review && one.review.fix === undefined ? [{ column: one.column, review: one.review }] : [])
+  const approved = own.filter((one) => one.review.state === 'approved' && one.column === 'ready')
+  const since = own.filter((one) => one.column === 'needs' && ['moved', 'left', 'unread', 'apart', 'unknown', 'gap'].includes(one.review.state)).length
+  // Read and refused, with no fix under way: neither unchecked nor partly reviewed, so it is counted as what it is.
+  const sentBack = own.filter((one) => one.column === 'needs' && one.review.state === 'changes').length
+  if (approved.length === 0 && since === 0 && sentBack === 0) return {}
+  // A member by its name on the Team; one whose Seat was released since, by the Agent that Seat was.
+  const names = memberNames(members)
+  const by = [...new Set(approved.flatMap((one) => one.review.by.map((member) => {
+    const of = (list: readonly SeatRecord[]) => list.findLast((each) => each.session.runtime === member.runtime && each.session.sessionId === member.sessionId)
+    const present = of(members), past = present ? undefined : of(seats)
+    return (present && names.get(String(present.id))) ?? (past ? past.agent?.name ?? past.seatLabel : 'A member that left')
+  })))]
+  return { reviewed: { approved: approved.length, by, since, ...(sentBack > 0 ? { sentBack } : {}) } }
+}
+
 /** Goals coordinate transactions; Team owns card and channel rules. */
 export class GoalPlane {
   readonly #assignments: Assignments
   readonly #wraps: Wraps
+  /** The receipts of the wraps under way that a phone asked for. */
+  readonly #untold = new Set<string>()
   readonly #listSnapshot = new AsyncLocalStorage<GoalListSnapshot>()
   #lanes: LaneAllocator | null = null
   #lanePreferences: (() => import('@harnessdesk/protocol').LanePreferences) | null = null
@@ -304,7 +326,20 @@ export class GoalPlane {
   #readList(root?: string): Promise<readonly GoalView[]> {
     const evidence = this.port.boardReader?.()
     return withCanonicalPaths(() => Promise.all(this.store.list().filter((one) => root === undefined || one.goal.root === root)
-      .map((one) => this.view(one.goal.id, evidence))))
+      .map((one) => this.view(one.goal.id, evidence)))).then((views) => views.map((view) => this.#ranNow(view)))
+  }
+
+  /**
+   * A view's Seats as their records have them as it is answered. A turn can
+   * begin or end while the evidence is read, and the window that was told of it
+   * must not be told the older record after.
+   */
+  #ranNow(view: GoalView): GoalView {
+    const now = (seat: SeatRecord): SeatRecord => {
+      const ran = this.port.seats.byId(seat.id)?.ran
+      return ran ? { ...seat, ran } : seat
+    }
+    return { ...view, members: view.members.map(now), ...(view.pastMembers ? { pastMembers: view.pastMembers.map(now) } : {}) }
   }
 
   /**
@@ -345,6 +380,7 @@ export class GoalPlane {
     const steps = board.intents.map((intent) => flowStepOf(intent, run, executions))
     // A card a newer Run left behind is history: it does not keep the Team from finishing.
     const leftBehind = cardsLeftBehind(executions)
+    const review = document.restored || document.goal.state !== 'open' ? null : (await this.port.review?.(id, board.intents)) ?? null
     const placements = board.intents.map((intent, index) => {
       const step = steps[index] ?? null
       return placeCard({
@@ -356,21 +392,30 @@ export class GoalPlane {
         forPerson: step?.kind === 'person',
         live: step?.live ?? false,
         runStopped: step?.stopped ?? false,
+        review: cardReview(intent, board.intents, board.members, evidence),
       })
     })
     const dependencies = document.goal.dependsOn.flatMap((id) => this.store.standing(id) ? [this.store.read(id).goal] : [])
     const asked = this.port.held(board) || members.some((seat) => this.port.waits(seat.session))
-    const needs = board.intents.filter((_, index) => placements[index]!.column === 'needs' && placements[index]!.why !== 'nothing checked')
+    // What a review left open is said on the card and the page, as an unchecked card is; neither calls the person.
+    const needs = board.intents.filter((_, index) => placements[index]!.column === 'needs' && placements[index]!.why !== 'nothing checked' && !placements[index]!.review)
     const personNeedsYou = asked || needs.length > 0
     const busy = problem !== null || members.some((seat) => this.port.busy(seat.session)) ||
-      placements.some((one) => one.column === 'review') ||
+      // A review card nobody has taken is work still open (below), never work under way.
+      placements.some((one) => one.column === 'review' && !one.review) ||
       (evidence?.cards.some((card) => card.running.length > 0 && !leftBehind.has(card.card)) ?? false)
     const liveFlow = run?.state === 'running' || run?.state === 'stalled' || (this.port.flowLive?.(id) ?? false)
     const activity = document.restored ? null : activityOf(document.goal, {
       needsYou: endingNeedsYou || personNeedsYou || Boolean(checkoutWait(current) ?? pullRequestWait(current)),
       busy,
       liveFlow,
-      cards: board.intents.filter((intent) => !leftBehind.has(intent.id)),
+      cards: [
+        // Nobody is left to take a card the desk opened for a member that has gone, so it holds nothing up.
+        ...board.intents.filter((intent) => !leftBehind.has(intent.id) &&
+          !(intent.ask && intent.state === 'open' && !intent.ask.for.some((one) => board.members.includes(sessionKey(one.runtime, one.sessionId))))),
+        // A commit its reviewer has not read is work still open, whether or not it has a card for it yet.
+        ...(review && review.state !== 'sent-back' ? [{ state: 'open' }] : []),
+      ],
       dependencies,
     })
     // A reservation may name a successor that has no execution yet. Its
@@ -385,11 +430,13 @@ export class GoalPlane {
     const { stage, reason: stageReason } = teamLeadStage({ goal: document.goal, activity: stageActivity,
       ...(document.flowReservation ? { reservation: { run: document.flowReservation.run } } : {}) }, stageRun,
       stageActivity === 'working' && !busy && !liveFlow && !document.flowReservation)
-    return {
+    return this.#ranNow({
       ...(captured ? { captured } : {}), stage, stageReason, goal: document.goal,
       lastSeenAt: document.lastSeenAt ?? 0,
       readyAt: document.readyAt ?? Math.max(document.goal.updatedAt, ...board.intents.map(card => card.updatedAt)),
       uncheckedDone: placements.filter((one, index) => board.intents[index]?.state === 'done' && one.column === 'needs' && one.why === 'nothing checked').length,
+      ...(review ? { review } : {}),
+      ...reviewedWords(members, seats.filter((seat) => seat.board === id && !seat.restored), placements),
       activity,
       ...(retrySeat ? { retryRelease: { seat: retrySeat.id, label: retrySeat.seatLabel } } : {}),
       waitingOn: document.goal.dependsOn.flatMap((dependency) => {
@@ -399,7 +446,7 @@ export class GoalPlane {
       members, pastMembers: seats.filter(seat => seat.board === id && seat.closed !== null && !seat.restored && currentSeats.has(seat.id)), board, receipt: document.receipt,
       problem: document.restored ? 'This Goal came from a backup. Start a new Goal to continue its work.' : problem,
       ...(document.flowReservation ? { reservation: { run: document.flowReservation.run } } : {}),
-    }
+    })
   }
 
   async seen(id: string, newsAt = 0): Promise<GoalView> {
@@ -714,7 +761,7 @@ export class GoalPlane {
        when it would go, and must not refuse the wrap of a finished Team. And
        beside the queue, where no other Team waits for Git to be read. */
     const look = await this.#lookAtLanes(goal, 'review')
-    return look ? { ...ready, receipt: { ...ready.receipt, kept: look.kept }, branchesGo: look.branches.length } : ready
+    return look ? { ...ready, receipt: { ...ready.receipt, kept: look.kept }, branchesGo: look.branches.length, ...(look.reports ? { reportsGo: look.reports } : {}) } : ready
   }
 
   async #lookAtLanes(goal: string, when: 'review' | 'press'): Promise<LanesLook | null> {
@@ -733,10 +780,10 @@ export class GoalPlane {
   /** Once a wrap has archived its members: lets their lanes' branches go, and answers what stays. Undefined when it did not look. */
   async clearLanes(operation: Extract<GoalOperation, { kind: 'wrap' }>): Promise<GoalReceipt['kept']> {
     if (!this.port.leftovers || !operation.lanes) return undefined
-    return clearLanes(this.store.read(operation.goal).goal.cwd, this.#lanesOf(operation.goal), operation.lanes, this.port.leftovers)
+    return clearLanes(this.store.read(operation.goal).goal.cwd, this.#lanesOf(operation.goal), operation.lanes, operation.untold ? { ...this.port.leftovers, trash: false } : this.port.leftovers)
   }
 
-  async wrap(goal: string, stamp: string, choices: WrapChoices): Promise<GoalReceipt> {
+  async wrap(goal: string, stamp: string, choices: WrapChoices, untold = false): Promise<GoalReceipt> {
     await this.port.settledFor(goal)
     /*
      * Validate before touching anything a refusal must leave alone. A stamp
@@ -770,12 +817,15 @@ export class GoalPlane {
       }
       this.#closing.add(goal)
     })
+    const id = randomUUID()
+    if (untold) this.#untold.add(id)
     try {
       // Only now, with the wrap otherwise certain to proceed: the barrier — no
       // round opens and no Seat is sent work once wrapping has begun.
       await this.port.stopFlows?.(goal)
-      return await this.#wraps.commit(goal, stamp, choices, randomUUID(), this.now())
+      return await this.#wraps.commit(goal, stamp, choices, id, this.now())
     } finally {
+      this.#untold.delete(id)
       this.#closing.delete(goal)
     }
   }
@@ -1155,6 +1205,7 @@ export class GoalPlane {
           await this.#failedOperation(document.operation, error, true)
         }
       }
+      // Nothing is let go here: the host sweeps once the waiting messages are back.
       if (this.#lanes) await this.#lanes.recover(this.port.seats.all())
     })
   }
@@ -1331,8 +1382,10 @@ export class GoalPlane {
       // to learn a Seat's name from.
       members: seats.map((seat) => {
         const name = nicknames?.[sessionKey(seat.session.runtime, seat.session.sessionId)] ?? names.get(seat.id)
+        // What ran, never what was asked for (`seat.seat`); a turn still running is left to the look that wraps.
+        const ran = seat.ran ? { on: seat.ran.on, workedMs: seat.ran.workedMs } : null
         return { seat: seat.id, agent: seat.agent?.name.trim() || null, seatLabel: seat.seatLabel,
-          ...(name ? { name } : {}), model: seat.seat.model ?? null, ...(seat.role ? { role: seat.role } : {}), session: seat.session }
+          ...(name ? { name } : {}), model: ran?.on.at(-1)?.model ?? null, ...(ran ? { ran } : {}), ...(seat.role ? { role: seat.role } : {}), session: seat.session }
       }),
       evidence: evidenceRefs.map((ref) => ref.id),
       evidenceSeats: evidenceRefs,
@@ -1367,7 +1420,7 @@ export class GoalPlane {
        one that held it, may be gone. */
     const stops = await this.#readWrapStops(receipt.seats)
     const operation = { kind: 'wrap', id: randomUUID(), goal, stamp, receipt, stops,
-      ...(look ? { lanes: { into: look.into, branches: look.branches, others: look.others } } : {}) } as const
+      ...(look ? { lanes: { into: look.into, branches: look.branches, others: look.others } } : {}), ...(this.#untold.has(receipt.id!) ? { untold: true as const } : {}) } as const
     await this.store.save({
       ...document,
       operation,
@@ -1408,7 +1461,8 @@ export class GoalPlane {
   async #withLane(goal: Goal, isolate: boolean, open: (where: Goal) => Promise<SeatRecord>, cut: { readonly base?: string; readonly reading?: true } = {}): Promise<SeatRecord> {
     if (!isolate) return open(goal)
     if (!this.#lanes || !this.#lanePreferences) throw new Error('Read the lane settings before seating this Goal.')
-    const lane = await this.#lanes.allocate(goal.id, randomUUID(), this.#lanePreferences(), cut)
+    // What a wrapped Team no longer uses gives its block back before the next one is chosen.
+    const lane = await this.#lanes.allocateAfterReap(goal.id, randomUUID(), this.#lanePreferences(), cut)
     const before = await this.port.revision(lane.cwd).catch(() => null)
     try {
       const seat = await open({ ...goal, cwd: lane.cwd })

@@ -34,7 +34,9 @@ const JOB_COLUMN_MIN_WIDTH: Readonly<Record<JobColumn, number>> = {
 }
 
 /** The same observed jobs, grouped by state only in the compact layout. */
-export const TeamBoardList = ({ intents, focusCard, placed, renderRow, defaultColumns = ALL_COLUMNS, searchText, compact = false, grouped = false, unplacedTitle = 'Checking current evidence' }: {
+export const TeamBoardList = ({ intents, focusCard, placed, renderRow, defaultColumns = ALL_COLUMNS, searchText, compact = false, grouped = false, unplacedTitle = 'Checking current evidence', add }: {
+  /** Adds a job, while the window's bar has no room for it. */
+  readonly add?: ReactNode
   focusCard?: number
   compact?: boolean
   grouped?: boolean
@@ -94,7 +96,7 @@ export const TeamBoardList = ({ intents, focusCard, placed, renderRow, defaultCo
   const count = (column: FactColumn) => intents.filter(one => placed.get(one.id)?.column === column).length
   return <PaneColumn ref={root} inset="reading" besideScrollbar className="flex flex-col gap-3" data-slot="board-list" data-grouped={grouped || undefined}>
     <PanelFilterBar filter={<PanelFilter value={query} placeholder="Filter jobs" onChange={setQuery} />}
-      end={<Popover label={<MoreIcon />} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} title="View: columns and sort" align="right" icons="none">
+      end={<span className="flex items-center gap-(--hd-space-1)"><Popover label={<MoreIcon />} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} title="View: columns and sort" align="right" icons="none">
         {close => <Menu close={close}>
           <MenuLabel>Sort</MenuLabel>
           <MenuItem label="Needs you first" current={sort === 'state'} onSelect={() => setSort('state')} />
@@ -112,7 +114,7 @@ export const TeamBoardList = ({ intents, focusCard, placed, renderRow, defaultCo
               return next
             })} />)}
         </Menu>}
-      </Popover>}>
+      </Popover>{add}</span>}>
       <Tabs value={state} onValueChange={value => setState(value as typeof state)}><TabsList aria-label="Task state" data-look="quiet"><TabsTrigger value="all" count={intents.length}>All </TabsTrigger>
       {filters.map(id => {
         const column = FACT_COLUMNS.find(one => one.id === id)!

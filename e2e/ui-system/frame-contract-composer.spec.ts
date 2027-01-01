@@ -1,3 +1,4 @@
+import { openBox } from './composer-box'
 import { openWallDestination } from './frame-wall-actions'
 import { expect, test } from '@playwright/test'
 import { FRAME } from '../../packages/ui/src/design/frame'
@@ -13,6 +14,7 @@ test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 for (const theme of WALL_THEMES) for (const width of [1440, 1100, 720]) {
   test(`C2 Composer Add at ${width} in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=conversation', theme, width)
+    await openBox(page)
     await page.getByRole('button', { name: 'Add', exact: true }).first().click()
     const surface = page.locator('[data-popup-kind="menu"]:visible').last()
     await expect(surface).toBeVisible()
@@ -84,6 +86,7 @@ for (const theme of WALL_THEMES) {
     await page.mouse.up()
     await expect.poll(async () => Math.round((await main.boundingBox())!.width)).toBe(560)
     await expect(page.locator('[data-frame-region="right"]')).toBeVisible()
+    await openBox(page)
     const tools = page.locator('[data-slot="composer-tools"]:visible').last()
     // Overflow folds in stages (docs/decisions.md, "A running conversation's
     // agent chip keeps its name"): in a conversation Mode, More, context and

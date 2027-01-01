@@ -28,7 +28,7 @@ it.each(['skill', 'mcp'] as const)('%s keeps shared Customize sections and the a
     </TopBarProvider></StoreProvider>))
     expect(box.querySelector('[data-topbar-title]')).toBeNull()
     expect(box.querySelector('h1')?.textContent).toBe('Customize')
-    expect(box.querySelector('[aria-label="Customize sections"] [aria-checked="true"]')?.textContent).toBe(kind === 'skill' ? 'Skills' : 'MCP')
+    expect(box.querySelector('[aria-label="Customize sections"] [aria-selected="true"]')?.textContent).toBe(kind === 'skill' ? 'Skills' : 'MCP')
     if (kind === 'skill') {
       await add()
       expect([...document.querySelectorAll('[role="menuitem"]')].map(n => n.textContent)).toEqual(['Write a skill', 'From GitHub…', 'Copy from another runtime…'])
@@ -45,9 +45,9 @@ it.each(['skill', 'mcp'] as const)('%s keeps shared Customize sections and the a
     expect(labels).toEqual(['Check for updates', 'Rescan', 'Changes made here…'])
     await click('Check for updates'); expect(check).toHaveBeenCalledOnce()
     await more(); await click('Rescan'); expect(rescan).toHaveBeenCalledOnce()
-    const choice = [...box.querySelectorAll<HTMLElement>('[aria-label="Customize sections"] [role="radio"]')].find(n => n.textContent === (kind === 'skill' ? 'MCP' : 'Skills'))!
+    const choice = [...box.querySelectorAll<HTMLElement>('[aria-label="Customize sections"] [role="tab"]')].find(n => n.textContent === (kind === 'skill' ? 'MCP' : 'Skills'))!
     await act(async () => choice.click()); expect(change).toHaveBeenCalledWith(kind === 'skill' ? 'mcp' : 'skill')
-    const plugins = [...box.querySelectorAll<HTMLElement>('[aria-label="Customize sections"] [role="radio"]')].find(n => n.textContent === 'Plugins')!
+    const plugins = [...box.querySelectorAll<HTMLElement>('[aria-label="Customize sections"] [role="tab"]')].find(n => n.textContent === 'Plugins')!
     await act(async () => plugins.click())
     expect(openDestination).toHaveBeenCalledWith({ kind: 'plugins', section: 'installed', id: null })
   } finally { act(() => root.unmount()); box.remove() }

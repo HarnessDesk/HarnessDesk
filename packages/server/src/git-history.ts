@@ -17,6 +17,7 @@ import type {
   GitStashRef,
   GitTagRef,
 } from '@harnessdesk/protocol'
+import { COUNTED_COMMITS } from '@harnessdesk/protocol'
 
 import { isSha } from './git-revision.js'
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
@@ -361,6 +362,10 @@ export const emptyTree = async (root: string): Promise<string> => {
   return EMPTY_TREES[format]
 }
 
+/** What uncommitted work is measured from: the last commit, or nothing at all before the first. */
+export const lastCommit = async (root: string): Promise<string> =>
+  (await asked(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']))?.trim() || await emptyTree(root)
+
 /**
  * What `commit` worked out for a commit, its base and its file list, kept for
  * the files it opens next: each file ran a whole-commit `--name-status` of its
@@ -490,6 +495,22 @@ const listed = (nameStatus: string | null): { letter: string; path: string; oldP
     files.push({ letter, path, ...(oldPath && oldPath.length > 0 ? { oldPath } : {}) })
   }
   return files
+}
+
+/**
+ * These commits, each with its whole patch against its parent, read the way a
+ * card's figures are counted (`evidence/revision.ts` `diffOf`): the lines shown
+ * add up to the figures beside them.
+ */
+export const commitPatches = async (root: string, shas: readonly string[], merges = false): Promise<readonly { readonly sha: string; readonly subject: string; readonly diff: string }[]> => {
+  if (shas.length > COUNTED_COMMITS) throw new Error(`No more than ${COUNTED_COMMITS} commits are read at once.`)
+  for (const sha of shas) if (!isSha(sha)) throw new Error(`"${sha}" is not a commit id.`)
+  if (shas.length === 0) return []
+  const said = await git(root, ['log', '--no-walk=unsorted', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/',
+    '--patch', ...(merges ? ['--diff-merges=first-parent'] : []), '--format=%x00%H%x00%s%x00', ...shas, '--'])
+  // A file's own lines can hold a NUL, but not this: a commit id and its one-line subject, each between two of them.
+  const parts = said.split(/\0([0-9a-f]{40}|[0-9a-f]{64})\0([^\0\n]*)\0/)
+  return Array.from({ length: (parts.length - 1) / 3 }, (_, at) => ({ sha: parts[at * 3 + 1]!, subject: parts[at * 3 + 2]!, diff: parts[at * 3 + 3]!.replace(/^\n+/, '') }))
 }
 
 /** One file's patch at one commit, against the same base the file list used. */

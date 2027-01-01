@@ -134,7 +134,7 @@ it('B6 keeps the no-decision verb in the shell and removes body filter tabs on t
   act(() => root.render(<FindingsFrame store={store} />))
   await buttonSaying('A real problem')
   expect(container.querySelector('[data-slot="view-bar"]')).toBeNull()
-  const decide = container.querySelector<HTMLButtonElement>('[data-slot="page-options"] > button[aria-label="Decide this run"]')
+  const decide = container.querySelector<HTMLButtonElement>('[data-bar-act] > button[aria-label="Decide this run"]')
   expect(decide).not.toBeNull()
   expect(decide!.disabled).toBe(true)
   expect(decide!.title).toBe('This Run has no decision waiting')

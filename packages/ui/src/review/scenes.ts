@@ -22,12 +22,12 @@ export type Scene = {
 
 export type Section = { readonly id: string; readonly title: string; readonly scenes: readonly Scene[] }
 
-const tab = (value: string): SceneStep => ({ click: `[data-team-page="${value === 'run' ? 'overview' : value}"]` })
+const tab = (value: string): SceneStep => ({ click: `[data-bar-tab="${value === 'run' ? 'overview' : value}"]` })
 const rail: SceneStep = { click: '[data-work-rail-toggle][aria-pressed="false"]', unless: '[data-work-rail-toggle][aria-pressed="true"]' }
 const tool = (value: string): SceneStep => ({ click: `[data-work-tool="${value}"]` })
 const left: SceneStep = { click: 'button[aria-label="Show sidebar"]', unless: '[data-left-column]' }
 const view = (choice: string): SceneStep[] => [
-  { text: 'View', within: '[data-slot="page-options"] button' },
+  { text: 'View', within: '[data-slot="work-view-row"] button' },
   { text: choice, within: '[role="menuitem"], [role="menuitemradio"], [role="switch"]' },
 ]
 const open = (label: string): SceneStep => ({ text: label, within: 'button' })
@@ -71,8 +71,8 @@ export const SECTIONS: readonly Section[] = [
       { id: 'team-board', title: 'Board', query: 'frame-wall=team', steps: [tab('board')] },
       { id: 'team-board-list', title: 'Board as a list', query: 'frame-wall=team', steps: [tab('board'), ...view('List')] },
       { id: 'team-chat', title: 'Chat', query: 'frame-wall=team', steps: [tab('room')] },
-      { id: 'team-chat-side', title: 'Chat side by side', query: 'frame-wall=team', steps: [tab('room'), { text: 'Together', within: '[data-slot="page-options"] button' }, { text: 'Split', within: '[role="menuitemradio"]' }] },
-      { id: 'team-findings', title: 'Findings', query: 'frame-wall=team', steps: [tab('board'), { click: '[data-slot="task-navigation"] button[aria-label^="Findings"]' }] },
+      { id: 'team-chat-side', title: 'Chat side by side', query: 'frame-wall=team', steps: [tab('room'), { text: 'Together', within: '[data-bar-act] button' }, { text: 'Split', within: '[role="menuitemradio"]' }] },
+      { id: 'team-findings', title: 'Findings', query: 'frame-wall=team', steps: [tab('board'), { click: 'button[data-slot="task-navigation"][aria-label^="Findings"]' }] },
       { id: 'team-runs', title: 'Runs', query: 'frame-wall=team-trigger', steps: [open('More'), { text: 'Run history', within: '[role="menuitem"]' }] },
       { id: 'team-receipt', title: 'Receipt', query: 'frame-wall=team-receipt', steps: [open('More'), { text: 'Receipt', within: '[role="menuitem"]' }] },
       { id: 'team-details', title: 'With details', query: 'frame-wall=team', steps: [tab('overview'), rail] },

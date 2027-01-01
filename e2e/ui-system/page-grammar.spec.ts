@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { FRAME } from '../../packages/ui/src/design/frame'
 
 /**
  * The page grammar, measured in the real engine.
@@ -124,11 +125,11 @@ test('page and detail names share the fixed bar type and height', async ({ page 
   await mount(page, 640)
   const readings = await page.locator('[data-topbar-title] > [data-slot="text"]').evaluateAll(nodes => nodes.map(node => {
     const style = getComputedStyle(node)
-    return { type: `${style.fontSize}/${style.lineHeight} ${style.fontWeight}`, height: node.closest('header')!.getBoundingClientRect().height }
+    return { type: `${style.fontSize}/${style.lineHeight}`, semibold: style.fontWeight === style.getPropertyValue('--hd-weight-semibold').trim(), height: node.closest('header')!.getBoundingClientRect().height }
   }))
   expect(readings).toHaveLength(4)
-  expect(new Set(readings.map(one => one.type))).toEqual(new Set(['14px/20px 400']))
-  for (const one of readings) expect(one.height).toBe(40)
+  expect(new Set(readings.map(one => one.type))).toEqual(new Set(['14px/20px']))
+  for (const one of readings) expect([one.semibold, one.height]).toEqual([true, FRAME.bar.height])
 })
 
 test('a SummaryList lines its key, value and action columns up across rows', async ({ page }) => {
@@ -217,7 +218,7 @@ for (const width of [720, 420]) {
         overflow: node.scrollWidth - node.clientWidth,
         cut: chip ? chip.scrollWidth > chip.clientWidth + 1 : false }
     })
-    expect(reading.height).toBe(40)
+    expect(reading.height).toBe(FRAME.bar.height)
     expect(reading.lines).toBe(1)
     expect(reading.cut).toBe(false)
     expect(reading.overflow).toBeLessThanOrEqual(0)
@@ -233,7 +234,7 @@ test('a long parent path keeps the destination readable and its full name availa
   const parent = page.getByRole('menuitem', { name: '~/work/storefront/packages/checkout-service/src/payments/retry/gateway', exact: true })
   await expect(parent).toBeVisible()
   expect(await head.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0)
-  expect(await head.locator('header').evaluate(node => node.getBoundingClientRect().height)).toBe(40)
+  expect(await head.locator('header').evaluate(node => node.getBoundingClientRect().height)).toBe(FRAME.bar.height)
 })
 
 test('section and subgroup headings retain their semantic outline beside the fixed bars', async ({ page }) => {

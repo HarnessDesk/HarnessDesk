@@ -62,6 +62,40 @@
   width: var(--hd-popover-width-wide);
 }
 
+/* Lists side by side; a room too narrow for them all wraps one under another. */
+.panel[data-panel-width='columns'] {
+  width: calc(var(--hd-popover-width-wide) * 5 / 3);
+  max-width: min(var(--available-width, 100vw), calc(100vw - var(--hd-space-4)));
+  /* The room the panel was given, read here: a menu level inside it measures its own, against an anchor of no height. */
+  --columns-room: var(--available-height, 60dvh);
+}
+
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--hd-space-2);
+}
+
+.column {
+  flex: 1 1 11em;
+  min-width: 0;
+  max-height: calc(var(--columns-room, 60dvh) - var(--hd-space-6));
+  overflow-y: auto;
+}
+
+.columnsFoot {
+  margin-block-start: var(--hd-space-2);
+}
+
+/* The inset of a list's own words. */
+.columnsFootControl {
+  display: flex;
+  flex-direction: column;
+  padding-inline: var(--hd-space-2-5);
+  padding-block-end: var(--hd-space-1);
+}
+
 .panel[data-panel-width='trigger'] {
   min-width: 0;
   width: 100%;

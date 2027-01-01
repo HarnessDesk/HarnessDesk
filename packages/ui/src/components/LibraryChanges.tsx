@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { HostResult, Library } from '@harnessdesk/protocol'
 import { useSnapshot, useStore } from '../state/context'
-import { ActionError, Button, CodeText, EmptyState, FormStack, PageExplanation, PageOptions, Row, Rows, Search, Text, ToggleGroup, ToggleGroupItem, Toolbar, ToolbarGap } from '../design'
+import { ActionError, Button, CodeText, EmptyState, FormStack, PageExplanation, PageOptions, Row, Rows, Search, SettingsBack, Text, ToggleGroup, ToggleGroupItem, Toolbar, ToolbarGap } from '../design'
 import { DestinationBar, useDestinationActive } from '../panels/destination-page'
 import { RuntimeMark } from './RuntimeBrandIcons'
 import { AlertIcon, ImportIcon, RetryIcon, TrashIcon } from './Icons'
@@ -49,8 +49,9 @@ export const LibraryChanges = ({ onBack, now = Date.now() }: { readonly onBack: 
   const columns = snapshot.runtimes.map(runtime => ({ id: runtime.id, label: runtime.presentation.name, info: runtime }))
   return <>
     <DestinationBar place="Customize" />
-    <PageOptions title="Changes made here"><Toolbar><Button variant="ghost" onClick={onBack}>Back to Customize</Button></Toolbar></PageOptions>
-    <PageExplanation>Every change made from Customize in the last 90 days. Restore previews what a backup would put back. A new install has no previous copy. Open the skill to remove it.</PageExplanation>
+    <PageOptions title="Changes made here" />
+    <Toolbar><SettingsBack onClick={onBack}>Back to Customize</SettingsBack></Toolbar>
+    <PageExplanation>Changes of the last 90 days. Restore previews what a backup would put back. A new install has no previous copy. Open the skill to remove it.</PageExplanation>
     <Toolbar data-slot="library-changes-controls">
       <ToggleGroup type="single" size="sm" variant="chips" aria-label="Changes" value={filter} onValueChange={value => { if (value) setFilter(value as Filter) }}>
         {([{ value: 'all', label: 'All' }, { value: 'restore', label: 'Can restore' }, { value: 'failed', label: 'Failed' }] as const).map(chip => <ToggleGroupItem key={chip.value} value={chip.value} aria-label={chip.label}>

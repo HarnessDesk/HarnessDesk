@@ -585,7 +585,7 @@ describe('where a draft starts', () => {
 
     const first = store.queue([{ type: 'text', text: 'Fix the parser' }])
     await vi.waitFor(() => expect(calls('session/create')).toHaveLength(1))
-    expect([...store.getSnapshot().draftsStarting.values()]).toEqual([{ text: 'Fix the parser' }])
+    expect([...store.getSnapshot().draftsStarting.values()]).toMatchObject([{ text: 'Fix the parser', stage: 'agent' }])
     // Pressed again while the first is still making its conversation: nothing new is made.
     expect(await store.queue([{ type: 'text', text: 'Fix the parser' }])).toBe(false)
     expect(calls('worktree/create')).toHaveLength(1)
@@ -630,7 +630,7 @@ describe('where a draft starts', () => {
     await vi.waitFor(() => expect(calls('turn/queue')).toHaveLength(1))
     // The conversation exists and its agent has not taken the message yet.
     expect(store.getSnapshot().draftsStarting.size).toBe(0)
-    expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
+    expect(store.getSnapshot().firstSends.get(key)).toMatchObject({ text: 'Say hello', stage: 'send' })
     taken()
     expect(await sent).toBe(true)
 
@@ -638,11 +638,11 @@ describe('where a draft starts', () => {
     handlers.onEvent(AGENT, { type: 'turn/started', sessionId: sessionId('first'), turn: { id: 'turn-1', status: 'inProgress', items: [] } } as never)
     // The agent opened its turn before the message landed in it. With nothing in the
     // turn the pane showed the empty welcome, and the message seemed lost (mara-47).
-    expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
+    expect(store.getSnapshot().firstSends.get(key)).toMatchObject({ text: 'Say hello', stage: 'send' })
     // Nor does a piece of an answer whose item has not arrived.
     handlers.onEvent(AGENT, { type: 'item/delta', sessionId: sessionId('first'), turnId: 'turn-1', itemId: 'a1',
       delta: { kind: 'assistantText', text: 'Hello' } } as never)
-    expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
+    expect(store.getSnapshot().firstSends.get(key)).toMatchObject({ text: 'Say hello', stage: 'send' })
     handlers.onEvent(AGENT, { type: 'item/started', sessionId: sessionId('first'), turnId: 'turn-1',
       item: { id: 'u1', type: 'userMessage', content: [{ type: 'text', text: 'Say hello' }] } } as never)
     expect(store.getSnapshot().firstSends.has(key)).toBe(false)
@@ -712,9 +712,9 @@ describe('where a draft starts', () => {
     answers['turn/queue'] = () => new Promise(resolve => { taken = () => resolve({ queuedId: null, sent: true }) })
     const picture = { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', name: 'Pasted image' } as const
     const sent = store.queue([picture])
-    expect([...store.getSnapshot().draftsStarting.values()]).toEqual([{ text: '', attached: [picture] }])
+    expect([...store.getSnapshot().draftsStarting.values()]).toMatchObject([{ text: '', attached: [picture] }])
     await vi.waitFor(() => expect(calls('turn/queue')).toHaveLength(1))
-    expect(store.getSnapshot().firstSends.get(sessionKey(AGENT, sessionId('first')))).toEqual({ text: '', attached: [picture] })
+    expect(store.getSnapshot().firstSends.get(sessionKey(AGENT, sessionId('first')))).toMatchObject({ text: '', attached: [picture], stage: 'send' })
     taken()
     expect(await sent).toBe(true)
   })
@@ -1956,6 +1956,24 @@ it('archiving a conversation closes the browser it worked in, in this folder and
   expect(JSON.stringify(savedLayouts())).not.toContain(gone)
   await store.openWorkspace(OTHER.path)
   expect(open()).toEqual(['four'])
+})
+
+it('does not bring an archived conversation back when its removed project is opened again', async () => {
+  answers['app/state/get'] = { layouts: {} }
+  answers['session/archive'] = null
+  answers['session/read'] = conversation('gone', REPO.path)
+  await store.loadPreferences()
+  await store.openSession(sessionId('gone'), { runtime: AGENT })
+  const conversations = () => panes(store.getSnapshot().layout.root).flatMap(pane => pane.view.kind === 'conversation' ? [pane.view.session] : [])
+  expect(conversations()).toEqual([sessionKey(AGENT, sessionId('gone'))])
+  // Removed from the list while another folder is in front.
+  await store.openWorkspace(OTHER.path)
+  const row = { id: sessionId('gone'), runtime: AGENT, cwd: REPO.path } as never
+  expect(await store.archiveSessions([row], () => true, { forgetting: true })).toBe(true)
+  await store.forgetWorkspace(REPO.path)
+  await store.openWorkspace(REPO.path)
+  expect(conversations()).toEqual([null])
+  expect(store.getSnapshot().workbench.navigation.current).toMatchObject({ kind: 'work', view: { kind: 'conversation', session: null } })
 })
 
 it('keeps a saved layout only for a folder that is still listed', async () => {

@@ -63,6 +63,10 @@ export const canSwitchConversation = (snapshot: AppSnapshot, session: Session): 
 /** Only the pane handle changes. Back, Forward and review returns keep their positions. */
 export const conversationHistory = (history: DestinationHistory, lineages: AppSnapshot['conversationLineages']): DestinationHistory => {
   const resolve = (entry: Destination): Destination => {
+    if (entry.kind === 'changes-review' && entry.member) {
+      const member = activeSegmentKey(lineages, entry.member)
+      return member === entry.member ? entry : { ...entry, member }
+    }
     const view = entry.kind === 'work' ? entry.view : entry.kind === 'changes-review' ? entry.returnTo : null
     if (view?.kind !== 'conversation' || !view.session) return entry
     const key = activeSegmentKey(lineages, view.session)

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { pressTool } from './bar-places'
 import { installFramePreviewFixture } from './frame-preview-fixture'
 import { FRAME } from '../../packages/ui/src/design/frame'
 
@@ -52,9 +53,9 @@ for (const theme of ['light', 'dark'] as const) {
           await editor.fill(`Synthetic document draft ${width} · 長い記録`)
           const save = panel.getByRole('button', { name: 'Unsaved · Save ⌘S', exact: true })
           await expect(save).toBeEnabled()
-          await page.locator('[data-work-tool="files"]').click()
+          await pressTool(page, 'Files')
           await expect(editor).toBeHidden()
-          await page.locator('[data-work-tool="files"]').click()
+          await pressTool(page, 'Files')
           await expect(editor).toBeVisible()
           await expect(editor).toContainText(`Synthetic document draft ${width}`)
           await save.click()

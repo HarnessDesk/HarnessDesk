@@ -177,7 +177,11 @@ const page = async (saved: Record<string, OptionValue> = {}, place?: 'armed' | '
   return { desk, store, send, draft: () => draftIdOf(store.getSnapshot()), chosen: store.getSnapshot().draftPlace }
 }
 
-afterEach(() => { sessionStorage.clear(); localStorage.clear(); vi.restoreAllMocks() })
+afterEach(() => {
+  // A page of the test before writes its box a moment later. Written now, it is cleared with the rest, not after.
+  window.dispatchEvent(new Event('pagehide'))
+  sessionStorage.clear(); localStorage.clear(); vi.restoreAllMocks()
+})
 
 const plain = await page()
 expect(await plain.send()).toBe(true)
@@ -805,4 +809,53 @@ describe('the desk has a first message from the press of Send', () => {
     await sent
     expect(notices(store)).toEqual([])
   })
+})
+
+it('lists the first ask immediately and names the step that is still underway', async () => {
+  const { store, desk, draft } = await page({}, 'armed')
+  desk.hold = call => call.method === 'worktree/create' || call.method === 'session/create'
+  const key = draft()
+  const refused = vi.fn()
+  const sent = store.queue(WORDS, null, undefined, refused)
+  expect(store.getSnapshot().draftsStarting.get(key)).toMatchObject({
+    text: 'Fix the parser', project: REPO, runtime: AGENT,
+  })
+  await vi.waitFor(() => expect(desk.held).toHaveLength(1))
+  expect(store.getSnapshot().draftsStarting.get(key)?.stage).toBe('worktree')
+  desk.held[0]!.answer()
+  await vi.waitFor(() => expect(desk.held).toHaveLength(2))
+  expect(store.getSnapshot().draftsStarting.get(key)).toMatchObject({ stage: 'agent' })
+  desk.held[1]!.refuse('The agent could not start.')
+  expect(await sent).toBe(false)
+  expect(store.getSnapshot().draftsStarting.size).toBe(0)
+  expect(refused).toHaveBeenCalledExactlyOnceWith('The agent could not start.')
+  expect(store.getSnapshot().notices.some(notice => notice.message === 'The agent could not start.')).toBe(false)
+})
+
+it('notifies the sidebar of Send without waiting for the next animation frame', async () => {
+  const { store, desk } = await page()
+  desk.hold = call => call.method === 'session/startRecovery/begin'
+  let words: string | undefined
+  const off = store.subscribe(() => { words = [...store.getSnapshot().draftsStarting.values()][0]?.text })
+  const sent = store.queue(WORDS)
+  await Promise.resolve()
+  off()
+  store.stopStart(draftIdOf(store.getSnapshot()))
+  desk.held[0]?.answer()
+  await sent
+  expect(words).toBe('Fix the parser')
+})
+
+
+it('starts saying it is sending only after the checkout opens and the queue request starts', async () => {
+  const { desk, store, send, draft } = await page({}, 'armed')
+  desk.hold = call => call.method === 'workspace/open' || call.method === 'turn/queue'
+  const sending = send()
+  await vi.waitFor(() => expect(desk.held[0]).toBeDefined())
+  expect(store.getSnapshot().draftsStarting.get(draft())?.stage).toBe('workspace')
+  desk.held[0]!.answer()
+  await vi.waitFor(() => expect(desk.held[1]).toBeDefined())
+  expect([...store.getSnapshot().firstSends.values()][0]?.stage).toBe('send')
+  desk.held[1]!.answer()
+  expect(await sending).toBe(true)
 })

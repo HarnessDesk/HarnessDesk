@@ -3,11 +3,11 @@ import { useRef, useState, type ReactNode } from 'react'
 
 import type { AgentItem } from '@harnessdesk/protocol'
 
-import { describeGroup, foldNotes, isInspectionVerb, toolCallVerb } from '../lib/group-items'
+import { describeGroup, isInspectionVerb, toolCallVerb } from '../lib/group-items'
 import { useSettledHold } from '../lib/fold-hold'
 import { effectiveItemStatus } from '../lib/turn-view'
-import { useFindReveal } from '../lib/transcript-find'
-import { surfaceFor } from '../lib/notice-policy'
+import { useFindReveal, useItemScope } from '../lib/item-scope'
+import { foldedLine, shownNotes } from '../lib/turn-words'
 import { useSnapshot } from '../state/context'
 import { InfoIcon, ToolIcon } from './Icons'
 import { ItemView } from './Items'
@@ -65,7 +65,7 @@ export const StepGroup = ({
     (item.type !== 'toolCall' || !isInspectionVerb(toolCallVerb(item))),
   )
   // A find in the conversation opens the group that holds its match.
-  const revealed = useFindReveal(items)
+  const revealed = useFindReveal(items, useItemScope(root))
   // A command that just failed is what the person was watching for: its group
   // does not close over the output (blind test, 2026-12-15: a failed pip
   // install folded away and the view jumped).
@@ -122,12 +122,8 @@ export const FoldedNotes = ({ items, root, children }: {
   children: (item: AgentItem) => ReactNode
 }) => {
   const { noticePolicy } = useSnapshot()
-  // A note the person turned off draws nothing, so it is counted on no line.
-  const shown = items.filter((item) => item.type !== 'notice' || !item.fold || !item.kind || surfaceFor(noticePolicy, item.kind) !== null)
-  return foldNotes(shown).map((node) => {
+  return shownNotes(items, noticePolicy).map((node) => {
     if (node.kind !== 'group') return node.kind === 'item' ? children(node.item) : null
-    const first = node.items[0]
-    const count = node.items.reduce((sum, item) => sum + (item.type === 'notice' ? item.count ?? 1 : 1), 0)
     return (
       <StepGroup
         key={node.id}
@@ -137,7 +133,7 @@ export const FoldedNotes = ({ items, root, children }: {
         register="light"
         mark={<InfoIcon size={12} />}
         // In the ink of the notes it stands for, not louder than they are.
-        summary={<Text as="span" role="muted" ink="muted">{`${first?.type === 'notice' ? first.fold : ''} ×${count}`}</Text>}
+        summary={<Text as="span" role="muted" ink="muted">{foldedLine(node.items)}</Text>}
       />
     )
   })

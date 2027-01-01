@@ -1,7 +1,6 @@
 import { EditorMain, effectiveWindowMode } from '../editor'
 import { WorkChangesView, WorkActivityView } from '../components/WorkToolContents'
 import { RunDetailsView } from './run-dock'
-import { Approvals } from '../components/Approvals'
 import { BrowserPane } from '../components/BrowserPane'
 import { HeldConversation } from '../components/HeldConversation'
 import { AgentsView, TrajectoryView } from '../components/Details'
@@ -78,7 +77,7 @@ import { registerView, useShell } from './views'
 const basename = (path: string): string => path.split('/').filter(Boolean).at(-1) ?? path
 
 /**
- * The conversation, and the approval dialog that belongs to it.
+ * The conversation and the request in its dock.
  *
  * The four shell actions come from a context rather than from props. That is
  * the whole difference between a feature that can be mounted anywhere and one
@@ -93,18 +92,15 @@ const ConversationView = () => {
   const editor = mount?.area === 'main' && session && effectiveWindowMode(snapshot.windowMode, snapshot.workbench) === 'editor'
 
   return (
-    <>
-      {/* Held apart from the request beside it: one that waits on the person stays when the chat cannot be drawn. */}
-      <HeldConversation
-        header={mount?.area !== 'right'}
-        mainContent={editor && key ? <EditorMain key={key} subject={`session:${key}`} runtime={session.runtime} root={session.cwd} /> : undefined}
-        onChooseProject={shell.chooseProject}
-        onSignIn={shell.signIn}
-        onOpenUsage={shell.openUsage}
-        onOpenRuntimes={shell.openRuntimes}
-      />
-      {mount?.area !== 'right' && <Approvals />}
-    </>
+    <HeldConversation
+      header={mount?.area !== 'right'}
+      showRequests={mount?.area !== 'right'}
+      mainContent={editor && key ? <EditorMain key={key} subject={`session:${key}`} runtime={session.runtime} root={session.cwd} /> : undefined}
+      onChooseProject={shell.chooseProject}
+      onSignIn={shell.signIn}
+      onOpenUsage={shell.openUsage}
+      onOpenRuntimes={shell.openRuntimes}
+    />
   )
 }
 

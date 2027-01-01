@@ -74,6 +74,13 @@ export interface FlowPreviewPort {
   preflightAttachments?(root: string, agent: AgentEntry, seat: FlowSeat, ceiling: CeilingLevel): Promise<NonNullable<FlowPreviewSeat['attachments']>>
   /** Reads the provider a runtime would use in this checkout; null means independence cannot be proven. */
   providerOf?(runtime: string, cwd: string): Promise<string | null>
+  /** How this agent is set up here, without its model or anything secret (`AgentRuntime.setupAt`): only compared. */
+  agentSetup?(runtime: string, cwd: string): Promise<string>
+  /**
+   * What the person said of two agents whose makers cannot both be read: whether they use different companies' models.
+   * `setup` is how the two are set up now; what was said of them set up otherwise is no answer.
+   */
+  saidIndependent?(a: string, b: string, setup: string): boolean | undefined
   /** The checkout whose runtime configuration an opened role would read. */
   checkoutPath?(root: string, lane: boolean): Promise<string>
   /** Checks the selected project's admission and the first round's checkout without creating authority or a lane. */
@@ -115,26 +122,22 @@ export interface FlowPreviewPort {
 
 const TOKEN_TTL_MS = 10 * 60_000
 /**
- * The roles a person's dry run confirmed. A list, even an empty one, means a
+ * The questions a person's dry run said yes to. A list, even an empty one, means a
  * person is there to ask; none means nobody is (a Lead's plan, a trigger),
  * and the preview only warns.
  */
-const confirmedRoles = (roles: readonly string[] | undefined): ReadonlySet<string> | null => roles ? new Set(roles) : null
+const confirmedQuestions = (ids: readonly string[] | undefined): ReadonlySet<string> | null => ids ? new Set(ids) : null
 
 type SavedRun = NonNullable<Awaited<ReturnType<NonNullable<FlowPreviewPort['storedRun']>>>>
 
-/** An answer is about the agents on both sides. Model and effort edits keep it. */
-const carriedConfirmations = (saved: SavedRun | null, compiled: CompiledFlow): readonly string[] => {
-  const previous = saved?.compiled, answers = saved?.independent
-  if (!answers?.length || !saved?.independentRuntimes || !previous || compiled.document.format !== 'agents') return []
-  const assignment = (flow: CompiledFlow, role: string) => flow.bindings
-    .filter(binding => binding.role === role)
-    .map(binding => [binding.index, binding.agent.id, binding.origin,
-      [...new Set((binding.seats.length ? binding.seats : binding.agent.prefer).map(seat => seat.runtime))]])
-  return compiled.document.flow.roles.flatMap(role => role.kind === 'agent' && answers.includes(role.id) &&
-    [role.id, ...role.independentOf].every(id => JSON.stringify(assignment(previous, id)) === JSON.stringify(assignment(compiled, id)))
-    ? [role.id] : [])
-}
+type SeatCandidate = FlowPreviewSeat['plan']['candidates'][number]
+
+/**
+ * One seat's independence question and all it was asked about (`FlowProblem.confirm.id`). A yes is held under this and
+ * nothing shorter, so it counts for this seat, and only while what it was about still holds. The seat leads, in the
+ * open, since the run asks which seat a yes is for (`saidOfSeat`).
+ */
+const questionId = (role: string, index: number, about: unknown): string => `${role}[${index}]:${digest(JSON.stringify(about)).slice(0, 32)}`
 
 const selectedRuntime = (plan: FlowPreviewSeat['plan']): string | undefined =>
   plan.winner !== null && !plan.blocked ? plan.candidates[plan.winner]?.seat.runtime : undefined
@@ -166,10 +169,13 @@ interface HeldPreview {
   readonly attended: boolean
   readonly overrides: NonNullable<FlowRunOptions['seats']>
   /**
-   * Roles the person confirmed as independent although a provider cannot be
-   * read; null for a dry run nobody was asked in, which only warns.
+   * The questions a yes stands for, by id (`questionId`): each seat the person
+   * confirmed as independent although a provider cannot be read; null for a dry
+   * run nobody was asked in, which only warns.
    */
   readonly independent: readonly string[] | null
+  /** What each agent's own default model read as, where a yes was also about it: a start is not refused over a slow second read. */
+  readonly defaults?: ReadonlyMap<string, string | null>
   readonly independentRuntimes?: FlowIndependenceRuntimes
   readonly compiled: CompiledFlow
   readonly seats: readonly FlowPreviewSeat[]
@@ -268,7 +274,7 @@ const pinnedToCommit = (frontDoor: FrontDoorBinding | undefined, continuation: H
   Boolean(frontDoor?.target.resolved?.head) || continuation?.pinned === true
 
 /** A preview as `#build` reads it: what is shown, and what a start is later held to but no client is sent apart. */
-type Built = Omit<FlowPreview, 'token'> & { readonly uncommitted?: Uncommitted }
+type Built = Omit<FlowPreview, 'token'> & { readonly uncommitted?: Uncommitted; /** The questions here the person has said yes to, by id. */ readonly vouched?: readonly string[]; readonly defaults?: ReadonlyMap<string, string | null> }
 
 const emptyPreview = (problems: readonly FlowProblem[]): FlowPreview => ({
   token: null,
@@ -297,43 +303,37 @@ const commandsOf = (root: string, compiled: CompiledFlow): FlowPreview['commands
 }
 
 /**
- * The independence question, for a newcomer: what the person decides first,
- * then why it matters, what cannot be read, and the two ways on. It used to
- * open on "Can't tell which company runs the model behind Claude", which read
- * as a fault with an agent that was working (blind test round 13), and then
- * on "a different provider", which read as the agent's own maker — so a
- * person looking at Claude beside Codex could not see why they were asked
- * (round 16). It asks about the model's company and says why the obvious
- * answer can't be taken for granted: an agent can run another company's model.
- *
- * It named both agents in its question — "Is Claude’s model made by a
- * different company than Codex’s?" (round 19, G10) — and that read as a quiz
- * about two products, not as a choice the person was making (round 23). It
- * now opens on what the answer decides, whether the checking step is a second
- * opinion, and names both agents where the person says what they know.
- * `who` is the agent whose model can't be read; `names` are the agents on this
- * step and on the steps it checks, when each is known. Every name comes from
- * the runtime's presentation (AGENTS.md rule 8).
+ * The independence question: one sentence that asks the one fact the desk cannot read. It carried why it is
+ * asked and what to do about each answer as well, sixty words that a person read three times (2026-12-30); the
+ * two answers say the rest. `names` are the agents on this step and on the steps it checks, when each is known,
+ * and always come from the runtime's presentation (AGENTS.md rule 8). Two agents of one name are told apart by
+ * their steps.
  */
 export const independenceQuestion = (
   role: string,
   writers: readonly string[],
-  who: string,
-  unknownIsWriter = false,
-  names: { readonly checker?: string | null; readonly checked?: string | null } = {},
+  names: AskedNames,
   named: StepNames = NO_STEP_NAMES,
 ): string => {
-  const checker = names.checker ?? (unknownIsWriter ? null : who)
-  const checked = names.checked ?? null
-  const pair = checker && checked && checker !== checked
-    ? `If ${checker} and ${checked} use different companies’ models, say so`
-    : `If you know their models differ, say so`
-  // Three sentences, not four (round 24 read four as a wall): the question, why it matters joined to why it is
-  // asked, and what to do. "Can run another company’s model, which can’t be read here" read as internal text.
-  return `Should ${agentOnSteps([role], named)} be a different kind from ${agentOnSteps(writers, named)}? `
-    + `A second opinion from the same company’s model catches less, and this app can’t see whose model ${who} uses. `
-    + `${pair}; if not, choose another agent ${named.get(role)?.another ?? `for the ${role} step`}.`
+  const [checker, checked] = agentNames(role, writers, names, named)
+  return `Does ${checker} use a different company’s model from ${checked} here?`
 }
+
+/** What the person answered, as a statement: the note a kept or given answer leaves on the dry run. */
+const independenceNote = (different: boolean, ...of: Parameters<typeof agentNames>): string => {
+  const [checker, checked] = agentNames(...of)
+  return `You said ${checker} ${different ? 'uses' : 'doesn’t use'} a different company’s model from ${checked} here.`
+}
+
+/** Who is asked about: by name where each has one of its own, and `place` for the seat, from 0, where its step has several. */
+interface AskedNames { readonly checker: string | null; readonly checked: string | null; readonly place?: number | undefined }
+
+const agentNames = (role: string, writers: readonly string[], names: AskedNames, named: StepNames): readonly [string, string] =>
+  names.checker && names.checked && names.checker !== names.checked ? [names.checker, names.checked]
+    : [names.place === undefined ? agentOnSteps([role], named) : `the agent on seat ${names.place + 1} of ${stepsPhrase([role])}`, agentOnSteps(writers, named)]
+
+/** Nobody is there to ask, so nothing said in the app is used either: said where the check is put off, which is what a command prints. */
+const NOT_COUNTED = 'An answer given in the app doesn’t count here.'
 
 /**
  * Steps named the way the New Team dialog's cards name them, where a card says
@@ -341,13 +341,13 @@ export const independenceQuestion = (
  * back to the first step, the cards read "Writes" and "Reviews", so a question
  * about "the fixer step" named a step no card showed (blind test round 23).
  */
-export type StepNames = ReadonlyMap<string, { readonly agent: string; readonly another: string }>
+export type StepNames = ReadonlyMap<string, { readonly agent: string }>
 const NO_STEP_NAMES: StepNames = new Map()
 
 /** The card names of a flow's steps, when it has a review loop (`FlowStart`'s cards read the same rule). */
 export const stepNamesOf = (flow: { readonly seed: { readonly role: string }; readonly rules: readonly { readonly on: string; readonly then: { readonly role: string } }[] }): StepNames =>
   flow.rules.some((rule) => rule.on === 'reviewer' && rule.then.role === flow.seed.role)
-    ? new Map([[flow.seed.role, { agent: 'the agent that writes', another: 'to write' }], ['reviewer', { agent: 'the agent that reviews', another: 'to review' }]])
+    ? new Map([[flow.seed.role, { agent: 'the agent that writes' }], ['reviewer', { agent: 'the agent that reviews' }]])
     : NO_STEP_NAMES
 
 /** The agents on some steps, by name, when every one of them is known: "Codex", "Codex and Cursor". */
@@ -464,9 +464,9 @@ export class FlowPreviews {
         return emptyPreview([{ level: 'error', at: 'run', text: error instanceof Error ? error.message : String(error) }])
       }
     }
-    const { uncommitted, ...built }: Built = retryCheck && retryCompiled?.document.format === 'agents'
+    const { uncommitted, vouched = [], defaults, ...built }: Built = retryCheck && retryCompiled?.document.format === 'agents'
       ? { compiled: retryCompiled, seats: [], commands: [retryCheck.command], guards: [], messaging: retryCompiled.document.flow.messaging, problems: [] }
-      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent), actualVars, options.pluginSource, savedAnswers, pinnedToCommit(frontDoor, continuation), options.starts)
+      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedQuestions(options.independent), actualVars, options.pluginSource, savedAnswers, pinnedToCommit(frontDoor, continuation), options.starts)
     if (built.compiled.document.format === 'agents' && built.compiled.document.flow.base &&
       frontDoor && (frontDoor.goal || frontDoor.target.resolved)) {
       return { ...built, token: null, problems: [...built.problems, { level: 'error', at: 'base', text: 'A Flow with a remote base starts a new Team from the project. Remove base to review a target or use an existing Team.' }] }
@@ -477,18 +477,14 @@ export class FlowPreviews {
     if (errors.length === 0 && built.compiled.document.format === 'agents') {
       token = randomUUID()
       const runtimes = winningRuntimes(built.seats)
-      const carried = carriedConfirmations(savedAnswers, built.compiled).filter(id => {
-        const role = built.compiled.document.format === 'agents' && built.compiled.document.flow.roles.find(one => one.id === id)
-        return role && role.kind === 'agent' && [id, ...role.independentOf].every(role =>
-          JSON.stringify(runtimes[role]) === JSON.stringify(savedAnswers?.independentRuntimes?.[role]))
-      })
-      const independent = [...new Set([...(options.independent ?? []), ...carried])].sort()
+      // Only what a seat here was confirmed by: a yes to a question this dry run did not come to is not the run's to hold.
+      const independent = [...vouched].sort()
       this.#tokens.set(token, {
         ...(options.requireHeld ? { requireHeld: true as const } : {}),
         ...startsOf(built.seats),
         root, source: actualSource, vars: structuredClone(actualVars), attended: options.attended !== false, overrides: options.seats ?? {},
         independent: options.independent || savedAnswers?.independent?.length ? independent : null,
-        ...(independent.length ? { independentRuntimes: runtimes } : {}),
+        ...(independent.length ? { independentRuntimes: runtimes, ...(defaults ? { defaults } : {}) } : {}),
         compiled: built.compiled, seats: built.seats, commands: built.commands, ...(continuation ? { continuation } : {}), ...(uncommitted !== undefined ? { uncommitted } : {}),
         expires: this.#port.now() + TOKEN_TTL_MS, ...(retry ? { retryOf: retry } : {}), ...(retryCheck ? { retryCheck } : {}), ...(frontDoor ? { frontDoor } : {}), consumed: false,
       })
@@ -520,7 +516,7 @@ export class FlowPreviews {
    */
   async freeze(root: string, source: string, options: { readonly unattended?: boolean; readonly againRole?: string | null; readonly pluginSource?: PluginFlowSource } = {}): Promise<FlowPreview> {
     await this.#port.confine(root)
-    const { uncommitted: _uncommitted, ...built } = await this.#build(root, source, options.unattended === true, false, options.againRole ?? null, {}, root, null, {}, options.pluginSource)
+    const { uncommitted: _uncommitted, vouched: _vouched, defaults: _defaults, ...built } = await this.#build(root, source, options.unattended === true, false, options.againRole ?? null, {}, root, null, {}, options.pluginSource)
     return { ...built, token: null }
   }
 
@@ -549,9 +545,10 @@ export class FlowPreviews {
   /**
    * `confirmed` is null for a statement nobody can answer — a trigger's arm —
    * which keeps warning and leaves the decision to the step; a person's dry
-   * run passes the roles they confirmed, and asks about every other one.
+   * run passes the questions they said yes to, and asks every other one.
+   * `defaults` are the default models a yes being redeemed was given for.
    */
-  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null, vars: Readonly<Record<string, string>> = {}, pluginSource?: PluginFlowSource, savedAnswers: SavedRun | null = null, pinned = false, starts?: SeatStarts): Promise<Built> {
+  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null, vars: Readonly<Record<string, string>> = {}, pluginSource?: PluginFlowSource, savedAnswers: SavedRun | null = null, pinned = false, starts?: SeatStarts, defaults: ReadonlyMap<string, string | null> = new Map()): Promise<Built> {
     const problems: FlowProblem[] = []
     const parsed = parseFlowPolicy(source)
     problems.push(...parsed.problems)
@@ -563,7 +560,6 @@ export class FlowPreviews {
       ? [] : await this.#port.agents(root)
     const projectCheckRuns = await this.#unresolvedCheckRuns(root, parsed.document)
     let compiled = compileFlowPolicy(parsed.document, agents, projectCheckRuns, overrides)
-    const carried = new Set(carriedConfirmations(savedAnswers, compiled))
     /* A plugin's steps stay as shipped: a Run's seat choice says who sits, never how many. */
     if (pluginSource && Object.keys(overrides).length > 0) {
       const shipped = compileFlowPolicy(parsed.document, agents, projectCheckRuns)
@@ -581,6 +577,8 @@ export class FlowPreviews {
     if (compiled.document.format !== 'agents') problems.push({ level: 'error', at: 'format', text: LEGACY_START })
     const seats: FlowPreviewSeat[] = []
     let uncommitted: Uncommitted | undefined
+    const vouched = new Set<string>()
+    const defaultsRead = new Map(defaults)
     if (compiled.document.format === 'agents') {
       const base = compiled.document.flow.base
       const prRules = compiled.document.flow.rules.flatMap((rule, index) => {
@@ -653,8 +651,26 @@ export class FlowPreviews {
         }
         return pending
       }
+      const setups = new Map<string, Promise<string>>()
+      const setupOf = (runtime: string): Promise<string> => {
+        let pending = setups.get(runtime)
+        if (!pending) {
+          pending = this.#port.agentSetup?.(runtime, cwd).catch(() => '') ?? Promise.resolve('')
+          setups.set(runtime, pending)
+        }
+        return pending
+      }
+      /** The model a seat is to open on: the one it names, or what its agent starts on by itself. */
+      const modelOf = async (candidate: SeatCandidate): Promise<string | null> => {
+        const { model, runtime } = candidate.seat
+        if (model) return model
+        if (!defaultsRead.has(runtime)) {
+          defaultsRead.set(runtime, candidate.starts?.label ?? await this.#port.seatDefaultLabel?.(candidate.seat, cwd).catch(() => null) ?? null)
+        }
+        return defaultsRead.get(runtime) ?? null
+      }
       const providersByRole = new Map<string, (string | null)[]>()
-      const runtimesByRole = new Map<string, string[]>()
+      const takenByRole = new Map<string, SeatCandidate[]>()
       /** Who sits on each step, by the agent's own name, for the independence question. */
       const namesByRole = new Map<string, (string | null)[]>()
       // Steps that open no seat: a step checked against one of them has no agent to be independent of yet.
@@ -749,61 +765,99 @@ export class FlowPreviews {
            writer's reason is the message, and the question comes once it has an agent. */
         if (role.independentOf.length > 0 && !plan.blocked && !role.independentOf.some((id) => unseated.has(id))) {
           const writerProviders = role.independentOf.flatMap((id) => providersByRole.get(id) ?? [null])
-          // When no predecessor provider can be read at all, the runner makes the
-          // independence decision when this role is reached; the preview warns
-          // rather than refusing a start it cannot judge.
-          const canJudgeIndependence = writerProviders.some((one) => one !== null)
+          // When no predecessor provider can be read at all and nobody is here to
+          // ask, the runner makes the independence decision when this role is
+          // reached; the preview warns rather than refusing a start it cannot judge.
+          const readable = writerProviders.some((one) => one !== null)
           const writers = role.independentOf
           const attended = confirmed !== null || !!savedAnswers?.independent?.length
-          const savedRuntimes = savedAnswers?.independentRuntimes
-          const sameWriters = carried.has(role.id) && writers.every(id =>
-            JSON.stringify(runtimesByRole.get(id)) === JSON.stringify(savedRuntimes?.[id]))
-          const isConfirmed = (runtime: string | undefined): boolean => confirmed?.has(role.id) === true ||
-            (sameWriters && runtime !== undefined && runtime === savedRuntimes?.[role.id]?.[binding.index])
-          const askOnce = (text: string): void => {
-            if (asked.has(role.id)) return
-            asked.add(role.id)
-            problems.push({ level: 'error', at: `roles.${role.id}`, text, confirm: { kind: 'independent', role: role.id } })
-          }
-          // What the person chose stays visible, once per role.
+          const canJudgeIndependence = readable || attended
           const checked = namesOn(writers, namesByRole)
-          const ownName = plan.winner === null ? null : plan.candidates[plan.winner]?.runtimeName ?? null
-          const noteConfirmed = (): void => {
-            if (confirmedNotes.has(role.id)) return
-            const said = ownName && checked && ownName !== checked
-              ? `${ownName}’s model is made by a different company than ${checked}’s`
-              : `${agentOnSteps([role.id], named)} runs a model from a different company than ${agentOnSteps(writers, named)}`
-            confirmedNotes.set(role.id, { level: 'warning', at: `roles.${role.id}`, text: `You said ${said}. They count as independent on your word, because which company runs each model can’t be told here.` })
+          /* Every writer has a seat here, so the three lists read side by side. */
+          const written = writers.flatMap((id) => (takenByRole.get(id) ?? []).map((candidate, index) => ({
+            candidate, runtime: candidate.seat.runtime, name: namesByRole.get(id)?.[index] ?? null, provider: providersByRole.get(id)?.[index] ?? null })))
+          /**
+           * What the person has said of this agent beside each writer the desk cannot compare it with. One agent on both
+           * sides is no pair to keep an answer for: it can run another model on each. `open` is the first with no answer.
+           * `id` is this seat's question: how each agent is set up, and the models where one agent is on both sides.
+           */
+          const saidOf = async (candidate: SeatCandidate, own: string | null) => {
+            const { runtime } = candidate.seat
+            const unread = attended ? written.filter((one) => own === null || one.provider === null) : []
+            const mine = await setupOf(runtime)
+            const pairs = await Promise.all(unread.filter((one) => one.runtime !== runtime).map(async (one) => {
+              const setup = digest(JSON.stringify([[runtime, mine], [one.runtime, await setupOf(one.runtime)]].sort()))
+              return { ...one, setup, said: this.#port.saidIndependent?.(runtime, one.runtime, setup) }
+            }))
+            const whole = pairs.length > 0 && pairs.length === unread.length
+            const shared = unread.some((one) => one.runtime === runtime)
+            const about = [runtime, mine, shared ? await modelOf(candidate) : null,
+              ...await Promise.all(unread.map(async (one) => [one.runtime, await setupOf(one.runtime), one.runtime === runtime ? await modelOf(one.candidate) : null]))]
+            return { pairs, same: pairs.find((one) => one.said === false), all: whole && pairs.every((one) => one.said),
+              open: whole ? pairs.find((one) => one.said === undefined) : undefined, id: questionId(role.id, binding.index, about) }
           }
-          if (!canJudgeIndependence && !attended) problems.push({
+          type Said = Awaited<ReturnType<typeof saidOf>>
+          const confirmOf = (id: string, runtime: string, other?: Said['pairs'][number]): NonNullable<FlowProblem['confirm']> =>
+            ({ kind: 'independent', role: role.id, id, ...(other ? { pair: [runtime, other.runtime] as const, setup: other.setup } : {}) })
+          // Two agents of one name are told apart by their steps, and two seats of one step by their place on it.
+          const place = (rawByRole.get(role.id)?.length ?? 1) > 1 ? binding.index : undefined
+          // What the person said stays visible, once for each two agents, with the way to change it.
+          const noteSaid = (name: string, different: boolean, runtime: string, id: string, other?: Said['pairs'][number]): void => {
+            const text = independenceNote(different, role.id, writers, { checker: name, checked: other ? other.name : checked, place }, named)
+            confirmedNotes.set(`${role.id}\u0000${text}`, { level: 'warning', at: `roles.${role.id}`, text, ...(other ? { confirm: { ...confirmOf(id, runtime, other), said: different } } : {}) })
+          }
+          if (!canJudgeIndependence) problems.push({
             level: 'warning',
             at: `roles.${role.id}`,
-            text: `Can’t tell which company runs the model behind ${stepsPhrase(writers)} here, so independence is checked when this step is reached.`,
+            text: `Can’t tell which company runs the model behind ${stepsPhrase(writers)} here, so independence is checked when this step is reached. ${NOT_COUNTED}`,
           })
-          else if (!canJudgeIndependence && !isConfirmed(selectedRuntime(plan))) askOnce(independenceQuestion(role.id, writers, checked ?? agentOnSteps(writers, named), true, { checker: ownName, checked }, named))
-          else if (!canJudgeIndependence) noteConfirmed()
           const knownWriters = new Set<string | null>(writerProviders.length === 0 ? [null] : writerProviders)
           const warned = new Set<string>()
-          const warnUnknown = (label: string, name: string, runtime: string) => {
-            if (isConfirmed(runtime)) return noteConfirmed()
-            if (attended) return askOnce(independenceQuestion(role.id, writers, name, false, { checker: name, checked }, named))
+          const settleUnknown = async (candidate: SeatCandidate, own: string | null): Promise<void> => {
+            const { label, runtimeName: name, seat: { runtime } } = candidate
+            const said = await saidOf(candidate, own)
+            if (said.all) {
+              vouched.add(said.id)
+              for (const one of said.pairs) noteSaid(name, true, runtime, said.id, one)
+              return
+            }
+            // This start's yes, or an earlier Run's, to this same question: changed the same way when it is about two agents alone.
+            if (attended && (confirmed?.has(said.id) || savedAnswers?.independent?.includes(said.id))) {
+              vouched.add(said.id)
+              return noteSaid(name, true, runtime, said.id, said.pairs.length === 1 ? said.open : undefined)
+            }
+            if (attended) {
+              // One question of a step at a time: the next seat's follows this one's answer, and is another question.
+              if (asked.has(role.id)) return
+              asked.add(role.id)
+              problems.push({ level: 'error', at: `roles.${role.id}`, confirm: confirmOf(said.id, runtime, said.open),
+                text: independenceQuestion(role.id, writers, { checker: name, checked: said.open ? said.open.name : checked, place }, named) })
+              return
+            }
             if (warned.has(label)) return
             warned.add(label)
             problems.push({
               level: 'warning',
               at: `roles.${role.id}`,
-              text: `Can’t tell whether ${label} uses a model from a different company than ${agentOnSteps(writers, named)}, so independence is checked when this step is reached.`,
+              text: `Can’t tell whether ${label} uses a model from a different company than ${agentOnSteps(writers, named)}, so independence is checked when this step is reached. ${NOT_COUNTED}`,
             })
           }
           const candidates = [...plan.candidates]
           let winner: number | null = canJudgeIndependence ? null : plan.winner
-          for (let index = 0; canJudgeIndependence && index < candidates.length; index += 1) {
+          // With no writer read there is no known clash above the seat the plan took, so the look starts there.
+          for (let index = readable ? 0 : plan.winner ?? candidates.length; canJudgeIndependence && index < candidates.length; index += 1) {
             const candidate = candidates[index]!
             if (candidate.state === 'passed') continue
             // Match execution's pre-open candidate filter, which reads the
             // Goal checkout before the selected Seat is opened.
             const ownProvider = await provider(candidate.seat.runtime, cwd)
-            const reason = independentProviderReason(ownProvider, knownWriters)
+            let reason = independentProviderReason(ownProvider, knownWriters)
+            // The person's No is the desk's answer where it has none of its own: the same maker's model.
+            const said = reason?.kind === 'unknownProvider' ? await saidOf(candidate, ownProvider) : undefined
+            if (said?.same) {
+              reason = { kind: 'sameProvider' }
+              noteSaid(candidate.runtimeName, false, candidate.seat.runtime, said.id, said.same)
+            }
             // An unreadable provider is not a known clash: the start may go
             // ahead, warned, and the run decides when the step is reached —
             // independence is judged at that step, not in the opening plan.
@@ -816,7 +870,7 @@ export class FlowPreviews {
                 candidates[index] = { ...candidate, state: 'passed', reason: refused.reason, fix: refused.fix }
                 continue
               }
-              if (reason) warnUnknown(candidate.label, candidate.runtimeName, candidate.seat.runtime)
+              if (reason) await settleUnknown(candidate, ownProvider)
               winner = index
               break
             }
@@ -834,7 +888,7 @@ export class FlowPreviews {
             const selected = candidates[winner]!
             const actualProvider = await provider(selected.seat.runtime, providerRoot)
             const reason = independentProviderReason(actualProvider, knownWriters)
-            if (reason?.kind === 'unknownProvider') warnUnknown(selected.label, selected.runtimeName, selected.seat.runtime)
+            if (reason?.kind === 'unknownProvider') await settleUnknown(selected, actualProvider)
             else if (reason) {
               candidates[winner] = {
                 ...selected,
@@ -869,7 +923,7 @@ export class FlowPreviews {
           selected ? await provider(selected.seat.runtime, providerRoot) : null,
         ])
         namesByRole.set(role.id, [...(namesByRole.get(role.id) ?? []), selected?.runtimeName ?? null])
-        if (selected) runtimesByRole.set(role.id, [...(runtimesByRole.get(role.id) ?? []), selected.seat.runtime])
+        if (selected) takenByRole.set(role.id, [...(takenByRole.get(role.id) ?? []), selected])
         if (plan.blocked || !selected) unseated.add(role.id)
         const attachments = !plan.blocked && selected && plan.ceiling && entry.definition &&
           (entry.definition.skills.length > 0 || entry.definition.mcp.length > 0)
@@ -919,7 +973,7 @@ export class FlowPreviews {
           problems.push({ level: 'error', at: reasons.length ? `roles.${role.id}.seat[${binding.index}]` : `roles.${role.id}`, text: [`No seat could be opened for “${binding.agent.name}”.`, ...reasons.map(reason => /[.!?]$/.test(reason) ? reason : `${reason}.`), remedy].filter(Boolean).join(' '), availability: true })
         }
       }
-      for (const [role, note] of confirmedNotes) if (!asked.has(role)) problems.push(note)
+      problems.push(...confirmedNotes.values())
     }
     if (compiled.document.format === 'agents') {
       const policy = compiled.document.flow
@@ -947,7 +1001,7 @@ export class FlowPreviews {
     const messaging = compiled.document.format === 'agents' ? compiled.document.flow.messaging : 'board-only'
     const shown = compiled.document.format === 'agents' ? Object.fromEntries(compiled.document.flow.roles.flatMap(role => role.kind === 'agent' && Object.hasOwn(overrides, role.id)
       ? [[role.id, { file: role.seats, run: overrides[role.id]! }]] : [])) : {}
-    return { compiled, seats, commands, guards, messaging, problems, ...(hostSteps ? { hostSteps } : {}), ...(Object.keys(shown).length ? { overrides: shown } : {}), ...(uncommitted !== undefined ? { uncommitted } : {}) }
+    return { compiled, seats, commands, guards, messaging, problems, ...(hostSteps ? { hostSteps } : {}), ...(Object.keys(shown).length ? { overrides: shown } : {}), ...(uncommitted !== undefined ? { uncommitted } : {}), ...(vouched.size ? { vouched: [...vouched], defaults: defaultsRead } : {}) }
   }
 
   /** What the Lead's tool guard may know of a held preview: its source and expiry. Reading spends nothing. */
@@ -1013,7 +1067,7 @@ export class FlowPreviews {
         if (JSON.stringify(fresh) !== JSON.stringify(held.continuation)) return null
       } catch { return null }
     }
-    const fresh = await this.#build(root, source, !held.attended, held.frontDoor !== undefined || held.requireHeld === true, null, held.overrides, held.continuation?.cwd, held.independent === null ? null : new Set(held.independent), held.vars, held.compiled.pluginSource, null, pinnedToCommit(held.frontDoor, held.continuation))
+    const fresh = await this.#build(root, source, !held.attended, held.frontDoor !== undefined || held.requireHeld === true, null, held.overrides, held.continuation?.cwd, held.independent === null ? null : new Set(held.independent), held.vars, held.compiled.pluginSource, null, pinnedToCommit(held.frontDoor, held.continuation), undefined, held.defaults)
     if (fresh.problems.some((one) => one.level === 'error')) return null
     if (fingerprint({ compiled: fresh.compiled, seats: fresh.seats, commands: fresh.commands }) !== fingerprint(held)) return null
     if (held.frontDoor) {

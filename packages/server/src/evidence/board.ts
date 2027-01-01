@@ -9,7 +9,7 @@ import type {
 } from '@harnessdesk/protocol'
 
 import { factKey } from './records.js'
-import { freshnessOf, tipOf } from './revision.js'
+import { freshnessOf, mergedAsItStands, tipOf } from './revision.js'
 
 /**
  * A board's evidence, as a surface draws it: the latest fact of each kind on
@@ -112,6 +112,8 @@ export interface BoardEvidenceInput {
   /** Why its checks file cannot be read at all, or null. */
   readonly unreadable: string | null
   readonly running: readonly ({ readonly card: number } & CardEvidence['running'][number])[]
+  /** Cards' own commits to place on their branches (`CardEvidence.commit`), with where each was last looked at. */
+  readonly commits?: readonly { readonly card: number; readonly sha: Sha; readonly branch: string | null; readonly cwd: string | null }[]
   /** A Seat in words, or null when the desk knows no such Seat. */
   readonly seatWords: (id: SeatId) => { readonly agent: string | null; readonly seat: string } | null
 }
@@ -171,8 +173,20 @@ export const boardEvidence = async (input: BoardEvidenceInput): Promise<BoardEvi
   // One read of git per checkout, branch, revision and kind of question, however many cards share them.
   const freshness = freshnessReader(input.project)
 
+  /* A named branch's tip is one for the whole repository, so it is read at the
+     project: the lane it was made in may be gone. */
+  const commits = new Map(await Promise.all((input.commits ?? []).map(async ({ card, sha, branch, cwd }) => {
+    const at = branch !== null ? input.project : cwd
+    let read: Freshness = at === null
+      ? { state: 'unknown', why: 'where it was made is not recorded' }
+      : await freshnessOf({ cwd: at, branch }, sha, { project: input.project })
+    // A branch merged and deleted is settled only where this commit is what was merged: one with more on it cannot be told.
+    if (read.state === 'unknown' && branch !== null && await tipOf(input.project, branch) === null && await mergedAsItStands(input.project, sha)) read = { state: 'final' }
+    return [card, { sha, freshness: read }] as const
+  })))
+
   const cards: CardEvidence[] = []
-  const ids = new Set([...latest.keys(), ...input.running.map((run) => run.card)])
+  const ids = new Set([...latest.keys(), ...input.running.map((run) => run.card), ...commits.keys()])
   for (const id of [...ids].sort((a, b) => a - b)) {
     const records = [...(latest.get(id)?.values() ?? [])].sort((a, b) => rank(a).localeCompare(rank(b)))
     const facts: EvidenceView[] = []
@@ -190,6 +204,7 @@ export const boardEvidence = async (input: BoardEvidenceInput): Promise<BoardEvi
         .filter((run) => run.card === id)
         .map((run) => ({ name: run.name, since: run.since, ...(run.target ? { target: run.target } : {}) }))
         .sort((a, b) => a.name.localeCompare(b.name)),
+      ...(commits.has(id) ? { commit: commits.get(id)! } : {}),
     })
   }
   return {

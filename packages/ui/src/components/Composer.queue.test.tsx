@@ -145,8 +145,11 @@ const mount = ({
   items = [],
   outlasting = false,
   tasks = [],
+  merge = null,
 }: {
   busy: boolean
+  /** The merge asked for ahead here, as the host says it stands. */
+  merge?: 'waiting' | 'merging' | null
   /** The conversation's background tasks, as the host relays them. */
   tasks?: readonly unknown[]
   /** The turn is over and sub-agents it started are still working. */
@@ -168,6 +171,7 @@ const mount = ({
     queues: queue && key ? new Map([[key, queue]]) : new Map(),
     tasks: key && tasks.length ? new Map([[key, tasks]]) as AppSnapshot['tasks'] : new Map(),
     recoverableDrafts: mockRecoveries,
+    merges: merge && key ? new Map([[key, { path: '/w', base: 'main', branch: 'topic', phase: merge, at: 1 }]]) : new Map(),
   }
   mountedStore = {
     reachFor: () => {},
@@ -256,7 +260,7 @@ describe('the composer while a turn is running', () => {
       if (shape.steer) calls.steer.mockImplementationOnce(async () => false)
       else calls.queue.mockImplementationOnce(async () => false)
       mount({ busy: true, steer: shape.steer })
-      expect(textarea().placeholder).toBe(shape.steer
+      expect(textarea().getAttribute('aria-label')).toBe(shape.steer
         ? 'Type the next message — ↵ queues it, ⌘↵ adds it to this turn'
         : 'Type the next message — it is sent when this turn ends')
       act(() => window.dispatchEvent(new CustomEvent('harnessdesk:compose', {
@@ -340,7 +344,7 @@ describe('the composer while a turn is running', () => {
 
   it('queues on ⌘Enter too while the turn is a review, which Codex will not let anything join', () => {
     mount({ busy: true, steer: true, items: [{ id: 'r', type: 'review', phase: 'entered', review: 'current changes' }] })
-    expect(textarea().placeholder).toBe('Type the next message — it is sent when this turn ends')
+    expect(textarea().getAttribute('aria-label')).toBe('Type the next message — it is sent when this turn ends')
     type('then fix what it finds')
     enter({ meta: true })
     expect(calls.steer).not.toHaveBeenCalled()
@@ -359,14 +363,29 @@ describe('the composer while a turn is running', () => {
 
   it('says what Enter will do, in terms of what this agent can take', () => {
     mount({ busy: true, steer: false })
-    expect(textarea().placeholder).toBe('Type the next message — it is sent when this turn ends')
+    expect(textarea().getAttribute('aria-label')).toBe('Type the next message — it is sent when this turn ends')
     mount({ busy: true, steer: true })
-    expect(textarea().placeholder).toBe('Type the next message — ↵ queues it, ⌘↵ adds it to this turn')
+    expect(textarea().getAttribute('aria-label')).toBe('Type the next message — ↵ queues it, ⌘↵ adds it to this turn')
+  })
+
+  it('says before a message is written, and on Send once it is, that it calls off the merge that waits', () => {
+    mount({ busy: true, steer: true, merge: 'waiting' })
+    expect(textarea().placeholder).toBe('A message now calls off the merge')
+    type('mind the tests')
+    expect(container.querySelector('[aria-label="Queue for after this turn"]')!.getAttribute('title')).toContain('Calls off the merge.')
+    expect(container.querySelector('[data-composer-steer]')!.getAttribute('title')).toContain('Calls off the merge.')
+    type('')
+    // The turn is over and what it left running still holds the merge up.
+    mount({ busy: false, merge: 'waiting' })
+    expect(textarea().placeholder).toBe('A message now calls off the merge')
+    // Once Git is at it, a message calls nothing off.
+    mount({ busy: false, merge: 'merging' })
+    expect(textarea().placeholder).toBe('Type a reply — / for commands, @ for files')
   })
 
   it('uses reply wording for an idle conversation', () => {
     mount({ busy: false })
-    expect(textarea().placeholder).toBe('Type a reply — / for commands, @ for files')
+    expect(textarea().getAttribute('aria-label')).toBe('Type a reply — / for commands, @ for files')
   })
 
   it('puts the draft back when the message did not get anywhere', async () => {
@@ -1056,6 +1075,24 @@ describe('holding ⌘ over a message the running turn can take', () => {
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
     type('after the stop')
     expect(container.querySelector('[aria-label="Add to this turn"]')).toBeNull()
+  })
+
+  it('offers nothing to add to while the agent is busy and no turn is running, and ⌘↵ queues', async () => {
+    // The second between a turn's end and the next one's beginning: still `active`, the last turn over.
+    mount({ busy: true, steer: true })
+    act(() => {
+      mountedSnapshot = { ...mountedSnapshot, sessions: new Map([[KEY, { ...session(false), status: { type: 'active' } } as Session]]) }
+      mountedListeners.forEach((listener) => listener())
+    })
+    type('one more thing')
+    expect(container.querySelector('[aria-label="Add to this turn"]')).toBeNull()
+    expect(textarea().placeholder).not.toContain('adds it to this turn')
+    await act(async () => {
+      textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(calls.steer).not.toHaveBeenCalled()
+    expect(calls.queue).toHaveBeenCalled()
   })
 
   it('adds to the turn on ⌘-click, as ⌘↵ does', async () => {

@@ -24,4 +24,4 @@ it('opens the host question in the panel asks scene', async () => {
     node.remove()
     window.history.replaceState(null, '', url)
   }
-})
+}, 30_000) // It loads every scene of the preview, which takes most of ten seconds on a busy computer.

@@ -21,7 +21,9 @@ const depreciation: AgentEvent = { type: 'notice', level: 'info', message: 'A se
 /** The merge-back scene: a conversation in a worktree whose one commit is not in main yet. */
 const MERGE_BACK_TREE: Worktree = { path: '/workspace/.worktrees/checkout-retry', branch: 'harnessdesk/checkout-retry', head: 'b2c3d4e', isMain: false, managed: true }
 const MERGE_BACK_TREES: readonly Worktree[] = [{ path: '/workspace', branch: 'main', head: 'a1b2c3d', isMain: true, managed: false }, MERGE_BACK_TREE]
-const MERGE_BACK_STATE: WorktreeMergeState = { base: 'main', branch: MERGE_BACK_TREE.branch, tip: 'b1b1b1b', baseTip: 'a0a0a0a', ahead: 1, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
+const MERGE_BACK_STATE: WorktreeMergeState = { base: 'main', branch: MERGE_BACK_TREE.branch, tip: 'b1'.repeat(20), baseTip: 'a0'.repeat(20), ahead: 1, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
+/** What that commit changes: the card offers the merge only once Changes can open it. */
+const MERGE_BACK_DIFF = 'diff --git a/src/total.ts b/src/total.ts\nindex 1111111..2222222 100644\n--- a/src/total.ts\n+++ b/src/total.ts\n@@ -1 +1 @@\n-export const total = 1\n+export const total = 2\n'
 const compacted: AgentEvent = { type: 'notice', level: 'info', sessionId: 's1', kind: 'conversation:compacted', message: 'Context was compacted to make room for more of this conversation.' } as AgentEvent
 
 /**
@@ -174,6 +176,8 @@ export const NoticesFrame = () => {
       if (method === 'session/tasks') return []
       if (method === 'worktree/mergeState') return MERGE_BACK_STATE
       if (method === 'worktree/list' && mergeBackScene) return MERGE_BACK_TREES
+      if (method === 'session/reviewBase' && mergeBackScene) return { sha: null, met: { into: MERGE_BACK_STATE.base, sha: MERGE_BACK_STATE.baseTip } }
+      if (method === 'git/diffRange' && mergeBackScene) return { diff: MERGE_BACK_DIFF }
       return null
     }) as typeof own.transport.request
     return own

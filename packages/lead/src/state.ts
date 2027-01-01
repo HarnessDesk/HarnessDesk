@@ -78,12 +78,13 @@ export interface LeadState {
   /** Only the host-owned person Stop event acknowledges possible ordinary-chat effects. */
   readonly chatEffectsAcknowledged: boolean
   readonly messages: readonly LeadMessage[]
+  /** Who wrote last, also after that message left the bounded transcript. Not in a checkpoint: read again from its messages. */
+  readonly lastPersonSend: { readonly revision: number; readonly surface: 'phone' | 'desktop'; readonly at: number | null } | null
   readonly olderMessages: number
   readonly sends: readonly (LeadSendReceipt & { readonly key: string })[]
   readonly seq: number
   readonly managementReason: string | null
-  /** When the last `management` record was written (epoch ms): the time a wait such as a failed request began. Null
-   * when that record carried no time. */
+  /** When the current management phase and reason were recorded (epoch ms), if known. */
   readonly managementAt: number | null
   /** When the thread last became stopped (epoch ms), from the record that stopped it; null when it carried no time. */
   readonly stoppedAt: number | null
@@ -137,8 +138,12 @@ export interface LeadContextState {
 }
 export const initialLeadContext = (): LeadContextState => ({ epoch: 0, failures: 0, pending: null, last: null })
 export const LEAD_CHECKPOINT_NOTICE = 'Earlier conversation summarised'
-export const initialLeadState = (): LeadState => ({ workerApprovals: [], workerAuditWait: false, orphanedWorkerDispatch: null, decisionRevision: 0, workerCompletions: [], wakes: [], secondLooks: [], origin: null, originKey: null, goalStartedSeq: 0, chatEffectsSinceReply: { started: 0, sent: 0, stopped: 0 }, handbacks: [], handbackLimit: false, ciPassed: [], completedBudgets: [], follow: { checks: true, reviews: true }, pr: null, publication: null, ownedPush: null, name: 'dex', nameChosen: false, decisionMessages: [], messages: [], olderMessages: 0, sends: [], seq: 0, phase: 'draft', managementReason: null, managementAt: null, stoppedAt: null, held: false, heldUntil: null, policy: null, contract: null, consent: null, budget: null, raisedFrom: null, spendLimit: null, autonomy: null, stopEffectsPending: null, mentionStopOneShot: false, personStopAfterMention: false, personStopProcessSeq: null, chatEffectsAcknowledged: false,
+export const initialLeadState = (): LeadState => ({ workerApprovals: [], workerAuditWait: false, orphanedWorkerDispatch: null, decisionRevision: 0, workerCompletions: [], wakes: [], secondLooks: [], origin: null, originKey: null, goalStartedSeq: 0, chatEffectsSinceReply: { started: 0, sent: 0, stopped: 0 }, handbacks: [], handbackLimit: false, ciPassed: [], completedBudgets: [], follow: { checks: true, reviews: true }, pr: null, publication: null, ownedPush: null, name: 'dex', nameChosen: false, decisionMessages: [], messages: [], lastPersonSend: null, olderMessages: 0, sends: [], seq: 0, phase: 'draft', managementReason: null, managementAt: null, stoppedAt: null, held: false, heldUntil: null, policy: null, contract: null, consent: null, budget: null, raisedFrom: null, spendLimit: null, autonomy: null, stopEffectsPending: null, mentionStopOneShot: false, personStopAfterMention: false, personStopProcessSeq: null, chatEffectsAcknowledged: false,
   cards: [], retryResult: null, decidedCards: [], steps: [], attempts: new Map(), recoveryBlocked: false, cardPositions: {}, cardRevisions: {}, runs: [], teams: [], acceptedTeams: [], context: initialLeadContext(), memory: initialLeadMemoryCore(), memoryEpoch: null, chatHandles: initialLeadChatHandles() })
+export const leadPersonSendOf = (message: LeadMessage): LeadState['lastPersonSend'] =>
+  message.role === 'user' && !message.wake && (message.source ?? 'person') === 'person'
+    ? { revision: message.revision, surface: message.surface ?? 'desktop', at: message.at ?? null } : null
+
 /** A figure the Lead drafted, before the person sees it: Off drafts at the portable ceiling (which still trips the
  * overflow stop) so the card never shows a cap the person turned off; a set limit caps it. Rounds are untouched. */
 export const leadDraftCaps = (limit: LeadState['spendLimit'], caps: LeadCaps): LeadCaps => limit === null ? caps
@@ -469,7 +474,7 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
       const acceptedTeams = state.phase === 'accepted' ? [...state.acceptedTeams, ...leadGoalTeams(state)] : state.acceptedTeams
       state = { ...initialLeadState(), acceptedTeams: acceptedTeams.filter((one, index) => acceptedTeams.findLastIndex(other => other.team === one.team) === index).slice(-LEAD_ACCEPTED_TEAMS),
         seq: event.seq, goalStartedSeq: event.seq, name: state.name, nameChosen: state.nameChosen, wakes: state.wakes, follow: state.follow, policy: state.policy, spendLimit: state.spendLimit, autonomy: state.autonomy, budget,
-        completedBudgets: [...state.completedBudgets, state.budget!], messages: state.messages, olderMessages: state.olderMessages, sends: state.sends, held: state.held, heldUntil: state.heldUntil, context: state.context, memory: state.memory, memoryEpoch: state.memoryEpoch, chatHandles: state.chatHandles,
+        completedBudgets: [...state.completedBudgets, state.budget!], messages: state.messages, lastPersonSend: state.lastPersonSend, olderMessages: state.olderMessages, sends: state.sends, held: state.held, heldUntil: state.heldUntil, context: state.context, memory: state.memory, memoryEpoch: state.memoryEpoch, chatHandles: state.chatHandles,
         decisionMessages }
       break
     }
@@ -606,7 +611,8 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
       const all = [...state.messages, message], excess = Math.max(0, all.length - 256)
       const thread = windowLeadThread({ version: 1, id: 'lead', revision: state.seq, state: state.phase, project: null,
         messages: all.slice(excess), olderMessages: state.olderMessages + excess, cards: [] }, 131072)
-      state = { ...state, messages: thread.messages, olderMessages: thread.olderMessages, ...(event.message.role === 'assistant' && event.message.reminded === undefined ? { chatEffectsSinceReply: { started: 0, sent: 0, stopped: 0 } } : {}),
+      state = { ...state, messages: thread.messages, olderMessages: thread.olderMessages,
+        lastPersonSend: leadPersonSendOf(message) ?? state.lastPersonSend, ...(event.message.role === 'assistant' && event.message.reminded === undefined ? { chatEffectsSinceReply: { started: 0, sent: 0, stopped: 0 } } : {}),
         sends: event.idempotencyKey === null ? state.sends : [...state.sends, { key: event.idempotencyKey, messageId: event.message.id, revision: event.seq }].slice(-LEAD_SEND_RECEIPTS) }
       break
     }
@@ -1013,6 +1019,10 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
   // recovery reader and checkpoint uses this one fence. A marked new-writer
   // revoke keeps the wait after removing the intent; legacy renewal may lift it.
   if (event.type !== 'worker-rule-dispatch') state = fenceLeadWorkerDispatch(state)
+  const datedPhase = event.type === 'management' ? event.phase : previous.phase
+  const datedReason = event.type === 'management' ? event.reason ?? null : previous.managementReason
+  if (state.managementAt !== null && (state.phase !== datedPhase || state.managementReason !== datedReason))
+    state = { ...state, managementAt: null }
   return { ...state, decisionRevision: event.type === 'wake' || event.type === 'chat-handles' || event.type === 'memory-core' || event.type === 'memory-epoch' || event.type.startsWith('context-') ? previous.decisionRevision : event.seq }
 }
 /** Retire authority without discarding evidence, shared with checkpoint migration. */
@@ -1027,5 +1037,6 @@ export const retireLeadWorkerApprovals = (state: LeadState): LeadState => ({ ...
 /** Shared live/storage/recovery policy; dispatch itself keeps its phase in flight. */
 export const fenceLeadWorkerDispatch = (state: LeadState): LeadState => !['stopped', 'accepted', 'declined'].includes(state.phase) &&
   (state.workerAuditWait || state.orphanedWorkerDispatch || state.workerApprovals.some(rule => rule.dispatch))
-  ? { ...state, phase: 'waiting-for-user', managementReason: 'lead-worker-audit-failed' } : state
+  ? { ...state, phase: 'waiting-for-user', managementReason: 'lead-worker-audit-failed',
+    managementAt: state.phase === 'waiting-for-user' && state.managementReason === 'lead-worker-audit-failed' ? state.managementAt : null } : state
 export const replayLeadJournal = (records: readonly LeadJournalRecord[]): LeadState => fenceLeadWorkerDispatch(records.reduce(reduceLeadRecord, initialLeadState()))

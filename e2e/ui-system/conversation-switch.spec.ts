@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test'
 import { runtimeId } from '../../packages/protocol/dist/src/index.js'
 import { Host, Logger, StateStore, serve } from '../../packages/server/dist/src/index.js'
 import { FakeRuntime } from '../../packages/server/dist/test/fixtures/fake-runtime.js'
+import { openBox } from './composer-box'
 import { bounded, buildHostRenderer } from './host-renderer'
 
 test('an idle chat switches agents and its original entry reopens the same timeline', async ({ page }, info) => {
@@ -42,6 +43,7 @@ test('an idle chat switches agents and its original entry reopens the same timel
     await openOriginal()
     const priorReply = page.getByRole('paragraph').filter({ hasText: /^echo: Which package owns the renderer\?$/ })
     await expect(priorReply).toBeVisible()
+    await openBox(page)
     await page.getByTitle('This conversation is with First agent', { exact: true }).click()
     const switchAgent = page.getByRole('menuitem', { name: /^Switch this chat to/ })
     await expect(switchAgent).toBeVisible()
@@ -63,6 +65,7 @@ test('an idle chat switches agents and its original entry reopens the same timel
     await page.reload()
     await openOriginal()
     await expect(marker).toBeVisible()
+    await openBox(page)
     await expect(page.getByTitle('This conversation is with Next agent', { exact: true })).toBeVisible()
     await expect(priorReply).toBeVisible()
     const active = await host.call('session/conversation', ref)

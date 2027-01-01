@@ -1,6 +1,7 @@
 import { selectFrameTab } from './frame-actions'
 import { teamDetails, teamSeats } from './team-frame-actions'
 import { expect, test, type Page } from '@playwright/test'
+import { VIEW_ROW } from './bar-places'
 import { choosePage, pageChoiceItems } from './page-choice'
 import { installFramePreviewFixture, setFrameLook } from './frame-preview-fixture'
 import { FRAME } from '../../packages/ui/src/design/frame'
@@ -222,7 +223,7 @@ test('FIX9 spend grouping uses sentence case', async ({ page }) => {
 test('FIX9 unavailable Findings names its refusal without an internal noun', async ({ page }) => {
   await openFrame(page, 'frame-wall=team&frame-fix9-no-findings=1')
   await selectFrameTab(page, 'board')
-  const findings = page.locator('[data-slot="task-navigation"]').getByRole('button', { name: /^Findings(?:\s|$)/ })
+  const findings = page.locator(VIEW_ROW).getByRole('button', { name: /^Findings(?:\s|$)/ })
   await expect(findings).toBeVisible()
   await expect(findings).toBeDisabled()
   await expect(findings).toHaveAttribute('aria-pressed', 'false')

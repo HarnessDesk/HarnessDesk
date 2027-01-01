@@ -20,6 +20,9 @@ const contentOf = (item: AgentItem) => {
   return content
 }
 
+/** All that a row holds, without its number and its times. */
+export const itemContent = (item: AgentItem): string => canonical(contentOf(item))
+
 /** The same words, however they are spaced: a copy saved by an earlier version can hold a message with its spacing closed up. */
 const spaced = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
@@ -327,7 +330,13 @@ export function reconcileProseReplay(read: Session, held: Pick<Session, 'turns'>
     const sourceIds = new Set(newItems.map(item => String(item.id)))
     if ([...hostAt.values()].some(group => group.some(item => sourceIds.has(String(item.id))))) return { kind: 'ambiguous' }
     let pos = 0
-    const turns = prefix.map((turn, index) => ({ ...turn, items: [
+    // Waits are the desk's alone. They go to the replay turn that holds the whole of the turn they were heard in;
+    // where the replay splits it, nothing says which part waited, and neither claims it.
+    const waited = prefix.map((_, index) => held.turns.reduce<Turn['connectionGaps']>((gaps, old, i) => {
+      const [from, to] = oldRanges[i]!, [start, end] = newRanges[index]!
+      return old.connectionGaps && to > from && start === from && end >= to ? old.connectionGaps : gaps
+    }, undefined))
+    const turns = prefix.map((turn, index) => ({ ...turn, ...(waited[index] ? { connectionGaps: waited[index] } : {}), items: [
       ...(index === 0 ? hostAt.get(0) ?? [] : []),
       ...turn.items.flatMap(item => { pos++; return [item, ...(hostAt.get(pos) ?? [])] }),
     ] }))

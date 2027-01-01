@@ -260,6 +260,7 @@ test('new finding invalidates wrap preview', async () => {
     projectOf: async () => '/work/repo', headOf: async () => ({ at: null, dirty: false }), now: () => 1, log: () => {},
   })
   const forbidden = async (): Promise<never> => { throw new Error('not in this test') }
+  let untold: true | undefined
   const plane = new GoalPlane(store, {
     seats: { all: () => [], byId: () => null }, confine: forbidden, known: async () => null, claimable: () => false, opening: forbidden,
     board: (id) => { const document = store.read(id); return { ...document.board, id, name: document.goal.sentence, root: document.goal.root, updatedAt: 1, members: [] } },
@@ -270,6 +271,7 @@ test('new finding invalidates wrap preview', async () => {
     importOpening: forbidden, closeId: forbidden, claim: forbidden, releaseClaim: forbidden, refuseMail: forbidden, retainLane: forbidden,
     finish: forbidden, wake: () => {},
     finishWrap: async (operation) => {
+      untold = operation.untold
       const document = store.read(operation.goal)
       await store.save({
         ...document, receipt: operation.receipt, operation: null,
@@ -288,7 +290,8 @@ test('new finding invalidates wrap preview', async () => {
   const second = await plane.preview('g1', approved)
   assert.deepEqual(second.receipt.findings?.evidence, ['raise-1', 'repair-1'])
   assert.equal(second.receipt.findings?.findings[0]?.lifecycle.state, 'repaired')
-  const wrapped = await plane.wrap('g1', second.stamp, approved)
+  const wrapped = await plane.wrap('g1', second.stamp, approved, true)
+  assert.equal(untold, true, 'what a phone asked for is on the saved operation, so a restart in the middle keeps to it')
   assert.deepEqual(wrapped.findings, second.receipt.findings)
   assert.deepEqual(store.read('g1').receipt?.findings, second.receipt.findings)
 })

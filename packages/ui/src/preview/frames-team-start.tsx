@@ -137,9 +137,9 @@ export const teamStartStore = (): AppStore => {
           await new Promise<void>(resolve => window.addEventListener('show-fixture-validation', () => resolve(), { once: true }))
         }
         problems.push(answered
-          ? { level: 'warning', at: 'roles.reviewer', text: 'You said Runtime 3’s model is made by a different company than Runtime 2’s. They count as independent on your word, because which company runs each model can’t be told here.' }
-          : { level: 'error', at: 'roles.reviewer', confirm: { kind: 'independent', role: 'reviewer' },
-            text: 'Should the agent that reviews be a different kind from the agent that writes? A second opinion from the same company’s model catches less, and this app can’t see whose model Runtime 3 uses. If Runtime 3 and Runtime 2 use different companies’ models, say so; if not, choose another agent to review.' })
+          ? { level: 'warning', at: 'roles.reviewer', text: 'You said Runtime 3 uses a different company’s model from Runtime 2 here.' }
+          : { level: 'error', at: 'roles.reviewer', confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer' },
+            text: 'Does Runtime 3 use a different company’s model from Runtime 2 here?' })
       }
       const flow: FlowPreview = { token: problems.some(one => one.level === 'error') ? null : 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
         commands: policy.roles.flatMap(role => role.kind === 'check' ? [{ role: role.id, run: role.check.run, cwd: TEAM_ROOT, timeout: role.check.timeout, permission: 'read' as const }] : []),

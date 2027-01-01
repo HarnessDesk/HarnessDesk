@@ -108,19 +108,20 @@ describe('reopening a conversation the agent still does not list', () => {
     ])
   })
 
-  it('counts the same automatic failure again after the conversation successfully opens', async () => {
-    // A successful reopen resolves the first refusal. A later automatic
-    // failure increments its quiet Inbox entry instead of creating a toast.
+  it('lets the quiet row go once the conversation opens, and keeps a later failure again', async () => {
+    // A successful reopen resolves the first refusal, so its row goes. A later
+    // automatic failure is kept quietly once more, not held back as already told.
     await store.openSession(ID, { runtime: RUNTIME, reveal: false })
     delete refusals['session/resume']
     answers['session/resume'] = session('s-1')
     const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10_000)
     await store.openSession(ID, { runtime: RUNTIME, reveal: false })
+    expect(store.getSnapshot().inbox).toEqual([])
     refusals['session/resume'] = sessionGone()
     await store.openSession(ID, { runtime: RUNTIME, reveal: false })
     later.mockRestore()
     expect(store.getSnapshot().notices).toEqual([])
     expect(store.getSnapshot().inbox.map(entry => entry.title)).toEqual([SAID])
-    expect(store.getSnapshot().inbox[0]?.count).toBe(2)
+    expect(store.getSnapshot().inbox[0]?.count).toBe(1)
   })
 })

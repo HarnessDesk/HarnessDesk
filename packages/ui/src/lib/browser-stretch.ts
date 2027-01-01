@@ -1,6 +1,7 @@
 import { bareToolName, browserSiteOf, effectiveItemStatus, toolWords, type AgentItem, type ToolCallItem } from '@harnessdesk/protocol'
 
 import { isRenderableImageUrl } from './images'
+import { sanitizeText } from './sanitize'
 import { readToolResult, type ToolResultBlock } from './tool-result'
 
 /**
@@ -14,7 +15,7 @@ import { readToolResult, type ToolResultBlock } from './tool-result'
  * headline. Pure: no React, no store, so the reading is tested on its own.
  *
  * Everything here that came from the page — a title, an address — is the
- * page's words, not ours. The card sanitizes what it draws (`sanitizeText`).
+ * page's words, not ours. The card's line sanitizes what it says (`stretchLine`).
  */
 
 /** The name the desk's own tool server goes by, to every agent. */
@@ -199,6 +200,20 @@ export const readBrowserStretch = (items: readonly AgentItem[]): BrowserStretch 
       ? `Used ${host}`
       : 'Used the browser'
   return { steps: calls.length, running, picture, title, host, doing, headline, failed, declined }
+}
+
+/** The card's own line: its words, a quieter fact after them, and the page on hover. Page text is sanitized here. */
+export const stretchLine = (stretch: BrowserStretch, running: boolean): { readonly summary: string; readonly detail: string | null; readonly tooltip?: string } => {
+  const title = stretch.title ? sanitizeText(stretch.title) : null
+  const host = stretch.host ? sanitizeText(stretch.host) : null
+  const count = stepCount(stretch.steps)
+  const tooltip = [title, host].filter(Boolean).join(' — ')
+  return {
+    summary: running ? `${title ?? host ?? 'The browser'} · ${count}` : `${sanitizeText(stretch.headline)} · ${count}`,
+    detail: running ? stretch.doing
+      : [stretch.failed > 0 && `${stretch.failed} failed`, stretch.declined > 0 && `${stretch.declined} declined`].filter(Boolean).join(', ') || null,
+    ...(tooltip ? { tooltip } : {}),
+  }
 }
 
 /** "1 step", "6 steps". */

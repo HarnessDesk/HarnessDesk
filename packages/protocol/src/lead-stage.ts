@@ -19,6 +19,8 @@ export type LeadStageFacts =
       readonly requestInFlight: boolean; readonly chatEffectQueued: boolean }
   | { readonly kind: 'session'; readonly archived: boolean; readonly waiting: boolean; readonly failed: boolean; readonly queuePaused: boolean; readonly running: boolean; readonly queued: boolean
       readonly unconfirmedSend?: boolean
+      /** A merge the person asked for ahead of the turn's end could not be made (`WorktreeMergeAsked`). */
+      readonly mergeStopped?: boolean
       /** The latest turn was interrupted: the person (or a desk stop) stopped it, so nothing finished. */
       readonly stopped?: boolean }
   | { readonly kind: 'team'; readonly status: PhoneTeamStatus; readonly prepared: boolean
@@ -68,6 +70,7 @@ export const LEAD_STAGE_TABLE: readonly Row[] = [
   { kind: 'session', when: f => f.kind === 'session' && f.unconfirmedSend === true, stage: 'you-blocked', reason: 'queued-send-unconfirmed' },
   { kind: 'session', when: f => f.kind === 'session' && f.failed, stage: 'you-blocked', reason: 'failed' },
   { kind: 'session', when: f => f.kind === 'session' && f.queuePaused, stage: 'you-blocked', reason: 'queue-paused' },
+  { kind: 'session', when: f => f.kind === 'session' && f.mergeStopped === true, stage: 'you-blocked', reason: 'merge-stopped' },
   { kind: 'session', when: f => f.kind === 'session' && f.running, stage: 'working', reason: 'running' },
   { kind: 'session', when: f => f.kind === 'session' && f.queued, stage: 'queued', reason: 'send-queued' },
   { kind: 'session', when: f => f.kind === 'session' && f.stopped === true, stage: 'idle', reason: 'stopped' },
@@ -88,6 +91,7 @@ const WAIT_WORDS: ReadonlyMap<string, string> = new Map([
   ['failed', 'Its last turn failed'],
   ['queue-paused', 'Queued work is paused'],
   ['queued-send-unconfirmed', 'A queued message could not be confirmed'],
+  ['merge-stopped', 'The merge you asked for stopped'],
   ['needs-you', 'Waits for your answer'],
   ['stopped', 'Its run stopped'],
 ])

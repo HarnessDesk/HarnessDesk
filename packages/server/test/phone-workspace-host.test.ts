@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
-import { mkdir, writeFile, rename } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,6 +15,7 @@ import { createChatFolder, rememberChatFolder } from '../src/chats.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent, until } from './fixtures/harness.js'
 import { WORK } from './fixtures/work-folder.js'
+import { EvidenceStore } from '../src/evidence/store.js'
 import { tempDir } from './scratch.js'
 
 /** A real host over a fake agent and an index seeded the way a desk's own is, asked the phone's way. */
@@ -242,6 +243,18 @@ test('a session started here keeps its opening-message name on the phone after i
   assert.equal(await listed(true), expected, 'and so does the archive')
 })
 
+test('a name given from the phone is shown on it however it begins, in its list and over the chat', async t => {
+  const { host, root, runtime, state } = await desk(t)
+  await state.setPreferences({ chatsFolder: join(root, 'chats') })
+  runtime.onSend = live => live.finish()
+  const { id } = await host.call('workspace/session/start', { text: 'Release note for 2.14' })
+  const title = 'Release note for 2.14 with every fix since the last one and the names of those who helped'
+  await host.call('workspace/session/rename', { id, title })
+  assert.equal((await host.call('workspace/sessions/list', {})).items.find(item => item.id === id)?.title, title)
+  assert.equal((await host.call('workspace/thread/read', { id })).title, title)
+  assert.equal((await host.call('workspace/read', {})).items.find(item => item.id === id)?.title, title)
+})
+
 test('a row kept without an opening gets one the first time its body is read', async t => {
   const { host, root, runtime, state } = await desk(t)
   await state.setPreferences({ chatsFolder: join(root, 'chats') })
@@ -395,7 +408,7 @@ test('the host answers the phone’s snapshot of the work in the phone’s own u
   assert.equal(snapshot.items[0]!.title, 'Fix the sign-in for … in …')
   assert.equal(snapshot.items[0]!.project, undefined, 'a folder that is no repository names no project, in the list or in the conversation')
   assert.equal(snapshot.deskName, 'Desk')
-  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, changeModel: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true,
+  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, changeModel: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, questionOptions: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true,
     // The door to a saved Flow is there and off: a new desk says so rather than leave the phone to guess.
     startFlow: false,
     steer: true, queueNow: true, tasks: true, markUnread: true, findings: true, checkRetry: true, leadSteer: true })
@@ -1370,6 +1383,76 @@ test('a Team seat whose conversation the desk has not loaded reads as idle on th
   } finally { registry.get = get }
 })
 
+test('a phone is given the desk’s own figure for a Team member’s time, or none', async t => {
+  const { host, root, runtime } = await desk(t, false, true, undefined, false, 'trash', false)
+  let running = host
+  t.after(() => running.dispose())
+  const work = join(root, 'acme-api')
+  await mkdir(join(root, 'agents', 'fixer'), { recursive: true })
+  await writeFile(join(root, 'agents', 'fixer', 'AGENT.md'), ['---', 'name: Fixer', 'ceiling: read', `prefer: [${runtime.info.id}]`, '---', 'Fix the thing.', ''].join('\n'), 'utf8')
+  await host.call('workspace/open', { path: work })
+  const goal = await phoneCall(host, 'goal/create', { root: work, sentence: 'Fix the pause' })
+  const card = await phoneCall(host, 'team/add', { room: goal.goal.id, title: 'Pause on blur' })
+  const seat = await phoneCall(host, 'goal/seat', { goal: goal.goal.id, card: card.id, agent: 'fixer' })
+  const live = runtime.sessions.get(seat.session.sessionId)!
+  const worker = async (on = running): Promise<{ session?: string; intervals?: { start: number; end: number }[] }> =>
+    (await phoneCall(on, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id).team.workers[0]
+  const sum = async (): Promise<number | null> => (await worker()).intervals?.reduce((all, one) => all + one.end - one.start, 0) ?? null
+  const desks = async (): Promise<{ workedMs: number | null }> => (await phoneCall(running, 'evidence/seat', { runtime: seat.session.runtime, sessionId: seat.session.sessionId })).ran
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+  // With no connection the member's clock stands still on the desk, and on the phone.
+  if (!live.busy) await phoneCall(host, 'turn/send', { runtime: seat.session.runtime, sessionId: seat.session.sessionId, input: [{ type: 'text', text: 'Look' }] })
+  await until(() => live.busy)
+  // A member the phone cannot open yet is sent no stretches at all: an empty list would read as no time worked.
+  for (let tries = 0, seen = await worker(); !seen.session; tries++, seen = await worker()) {
+    assert.equal(seen.intervals, undefined)
+    assert.ok(tries < 200, 'the seat to be openable')
+    await pause(20)
+  }
+  await pause(30)
+  runtime.emit({ type: 'error', sessionId: seat.session.sessionId, error: { message: 'No connection', code: 'unknown', retrying: true, retry: { offline: true } } })
+  await pause(20)
+  const stopped = await sum()
+  assert.ok(stopped !== null && stopped >= 30, `the running turn is counted: ${stopped}`)
+  await pause(60)
+  assert.equal(await sum(), stopped, 'a running turn leaves its time without a connection out')
+  live.finish()
+  await pause(20)
+  assert.equal(await sum(), (await desks()).workedMs, 'an ended turn adds up to the desk’s figure')
+
+  // Past what a phone is sent, it is given none rather than the newest part of it.
+  for (let n = 0; n < 64; n++) {
+    const id = `more-${n}` as never
+    runtime.emit({ type: 'turn/started', sessionId: seat.session.sessionId, turn: { id, items: [], status: 'inProgress', startedAt: Date.now() } })
+    runtime.emit({ type: 'turn/completed', sessionId: seat.session.sessionId, turn: { id, items: [], status: 'completed', durationMs: 5, completedAt: Date.now() } })
+  }
+  await pause(20)
+  assert.equal((await worker()).intervals, undefined)
+
+  // A turn the desk never saw end: the desk says no time, and so does the phone.
+  const project = seat.checkout.project
+  const store = new EvidenceStore(join(root, 'evidence'))
+  await running.dispose()
+  await store.append(project, 'seats', [{ type: 'seat-turn', turn: { seat: seat.id, turn: 'lost', startedAt: Date.now(), endedAt: null, workedMs: null, on: [] } }])
+  const restart = async (): Promise<void> => {
+    running = new Host({ state: new StateStore(join(root, 'state.json')), logger: silent, builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library') })
+    running.register(new FakeRuntime({ capabilities: { archiveHistory: false } }))
+    await running.start()
+  }
+  await restart()
+  assert.equal((await desks()).workedMs, null)
+  assert.equal((await worker()).intervals, undefined, 'after a crash')
+
+  // A Seat from before turns were kept: none either, whatever its conversation's own turns say.
+  await running.dispose()
+  const file = join(store.folderOf(project), 'seats.ndjson')
+  const lines = (await readFile(file, 'utf8')).split('\n').filter(line => !line.includes('"seat-turn"'))
+  await writeFile(file, lines.join('\n').replace('"recordsTurns":true,', ''))
+  await restart()
+  assert.equal((await worker()).intervals, undefined, 'an older Seat')
+})
+
 test('a signed-out preferred agent is explained, never silently substituted on an explicit start', async t => {
   const { host, runtime, state } = await desk(t)
   const other = new FakeRuntime({ id: runtimeId('offline'), capabilities: { account: true } })
@@ -1511,6 +1594,45 @@ test('a phone’s “send now” joins the turn where the agent takes words, and
   const added = await phoneCall(waits.host, 'workspace/session/steer', { id: other.id, text: 'Not that file', key: actKey(5), ...PHONE_CALLER })
   assert.equal(added.code, 'cannotSteer')
   assert.equal(waits.runtime.sessions.get(otherId)!.steers.length, 0)
+})
+
+test('a phone’s queue says while a message is on its way, and “send now” waits for it in plain words', async t => {
+  const { host, runtime } = await desk(t)
+  const created = await host.call('workspace/session/start', { text: 'First' })
+  const id = sessionId(created.id.split(':').slice(1).join(':'))
+  const live = runtime.sessions.get(id)!
+  const record = host.registry.get(runtime.info.id, id)!
+  await until(() => record.running.size === 1, 5_000, 'the first turn to start')
+  const send = live.send.bind(live)
+  let go = (): void => {}
+  let reached = false
+  live.send = async (...args) => {
+    await new Promise<void>(done => { go = done; reached = true })
+    return send(...args)
+  }
+  live.finish('Done')
+  await until(() => record.running.size === 0, 5_000, 'the turn to end')
+  const next = host.call('workspace/session/send', { id: created.id, text: 'Next' })
+  await until(() => reached, 5_000, 'the message to be on its way')
+  assert.deepEqual(await host.call('workspace/session/send', { id: created.id, text: 'Then tidy up' }), { queued: true })
+  const queue = (await host.call('workspace/thread/read', { id: created.id })).queue!
+  assert.equal(queue.delivering, true)
+
+  const refused = await phoneCall(host, 'workspace/session/queue', { id: created.id, action: 'now', reply: queue.replies[0]!.id })
+  assert.deepEqual(refused, { code: 'notRunning', problem: 'A message is still on its way to the agent.' })
+  assert.deepEqual([waitingTexts(record), live.steers.length], [['Then tidy up'], 0])
+
+  go()
+  await next
+  await until(() => record.running.size === 1, 5_000, 'its turn to start')
+  assert.equal((await host.call('workspace/thread/read', { id: created.id })).queue!.delivering, undefined)
+
+  // A review takes no words: the phone is told so in the desk's sentence, and the agent is not asked.
+  runtime.emit({ type: 'item/started', sessionId: id, turnId: [...record.running][0]!,
+    item: { id: 'review-1' as never, type: 'review', phase: 'entered', review: 'uncommitted changes' } })
+  const reviewing = await phoneCall(host, 'workspace/session/queue', { id: created.id, action: 'now', reply: queue.replies[0]!.id })
+  assert.deepEqual(reviewing, { code: 'cannotSteer', problem: 'A review is running, and takes no message until it ends.' })
+  assert.deepEqual([waitingTexts(record), live.steers.length], [['Then tidy up'], 0])
 })
 
 test('a phone lists and stops a session’s background tasks, and marks a session unread, through the desk’s own calls', async t => {

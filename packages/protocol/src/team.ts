@@ -136,6 +136,81 @@ export interface IntentClaim {
 export const PERSON_ADDITIONS_LABEL = 'Added by the person'
 export const WRITER_FEEDBACK_LIMIT = 1_000
 
+/** One conversation, as a card names it. */
+export type CardMember = Pick<IntentClaim, 'runtime' | 'sessionId'>
+
+/** What the work on a card committed, read from its holder's checkout as the claim ended. */
+export interface CardCommit {
+  readonly commit: string
+  /** Where the checkout stood when the work began; null when it had no commit yet. */
+  readonly base: string | null
+  readonly branch: string | null
+  readonly by: CardMember
+  /** Members whose turns ran in the same checkout as it was made, so the desk cannot tell whose it is. Absent: it is `by`'s. */
+  readonly or?: readonly CardMember[]
+  readonly at: number
+  /**
+   * The card was stopped with changes of its own not committed, which a review
+   * of this commit does not read; `unread` when that could not be told. One
+   * mark per checkout, which `in` names: only that one, found clean, takes its
+   * mark back.
+   */
+  readonly left?: readonly { readonly in: string; readonly unread?: true }[]
+  /**
+   * The card had more than one claim, and where the first of them began cannot
+   * be reached from this commit: a review of it may not read all that was made
+   * on the card. Worked out afresh at each stop.
+   */
+  readonly apart?: true
+  /**
+   * Other finished cards' commits that lie in this one's range, as on a card read
+   * from further back: what was committed after them is read with this card.
+   */
+  readonly over?: readonly string[]
+  /** The checkout this card last stopped in with nothing uncommitted at all, named the same way. */
+  readonly clean?: string
+}
+
+/**
+ * A finished card whose review, or fix, is not on the Board yet: saved with
+ * the completion and gone with the cards it opens, so a desk that closed in
+ * between opens them at its next start. It sends nothing. Host-only.
+ */
+export interface CardHandOn {
+  readonly by: CardMember
+  /** Where the finishing turn stood in a chain the desk started; null when it was in none. */
+  readonly round: number | null
+  /** Where the work began, for a commit the desk had no time to read. */
+  readonly from?: { readonly head: string | null; readonly cwd: string; readonly claimedAt: number; readonly doneAt: number }
+}
+
+/** What a member that was asked for a review may answer. The first ends it. */
+export const REVIEW_ANSWERS = ['approve', 'request-changes'] as const
+
+/**
+ * A card the desk opened for one member of a Team without a Flow: to read what
+ * a finished card committed (`review`), or to fix what such a review sent back
+ * (`fix`). Only that member may take it; while somebody holds it, whoever the
+ * person gave it to, it is theirs.
+ */
+export interface CardAsk {
+  readonly kind: 'review' | 'fix'
+  /** The card a review reads, or the piece of work a fix is for. */
+  readonly card: number
+  readonly commit: string
+  readonly branch: string | null
+  /** Which review of this piece of work this is, counted from one: what ends it. */
+  readonly round: number
+  /** One member; for a fix, each that may have made the commit. The first to take it has it. */
+  readonly for: readonly CardMember[]
+  /** Who made the commit, or may have, and hears when the review asks for changes. */
+  readonly writers: readonly CardMember[]
+  /** Who finished it. */
+  readonly doneBy?: CardMember
+  /** On a review that asked for changes: the card that fixes them, and which of its members have not heard of it. */
+  readonly unheard?: { readonly fix: number; readonly members: readonly CardMember[] }
+}
+
 /**
  * One piece of shared work.
  *
@@ -224,6 +299,16 @@ export interface Intent {
   readonly until?: string | null
   /** Branch read with `until` at the end of this claim; absent on older cards. */
   readonly untilBranch?: string | null
+  /** What this card's work committed; absent when it made no commit, and on cards from before this was kept. */
+  readonly committed?: CardCommit
+  /** Host-only: where the card's first claim began, and which claim that was. Its head is absent where Git was not read. */
+  readonly began?: CardMember & { readonly head?: string | null; readonly at: number }
+  /** Host-only: every member that has held the card. None is ever dropped: each is a writer of it. */
+  readonly holders?: readonly CardMember[]
+  /** Host-only: the cards this finished one asks for are not opened yet. */
+  readonly handOn?: CardHandOn
+  /** Set on a card the desk opened for one member of a Team without a Flow. */
+  readonly ask?: CardAsk
   /** Why it is blocked, when someone said so rather than a dependency. */
   readonly blockedReason?: string | null
   /**
@@ -337,6 +422,11 @@ export interface TeamMessage {
   readonly reason?: string | null
   /** The exact envelope the receiver saw — trust comes from being able to check it, once. */
   readonly envelope?: string | null
+  /**
+   * The card a message the desk made is about, and the reviews whose changes it
+   * brings: what is asked again before a held one goes.
+   */
+  readonly about?: { readonly card: number; readonly reviews?: readonly number[] }
   /**
    * The hand-out this row belongs to, when it was one of many made from one
    * template in one action. Every recipient keeps its own row — its own

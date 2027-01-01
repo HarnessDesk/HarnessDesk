@@ -24,8 +24,8 @@ it.each([false, true])('keeps one Add action beside the Runtimes h1 and opens th
   await act(async () => root.render(<StoreProvider store={store}><SettingsTestScope>
     <Settings route={route} onRoute={onRoute} onSignIn={() => {}} />
   </SettingsTestScope></StoreProvider>))
-  const head = box.querySelector('h1')?.closest('[data-page-head]')
-  expect(head?.querySelector('button')?.textContent).toBe('Add a runtime')
+  expect(box.querySelector('[data-page-head] h1')?.textContent).toBe('Runtimes')
+  expect(box.querySelector('[data-page-head] [data-bar-act] button')?.textContent).toBe('Add a runtime')
   expect(addButtons()).toHaveLength(1)
   await act(async () => addButtons()[0]!.click())
   expect(onRoute).toHaveBeenCalledWith({ kind: 'add-runtime' })
@@ -40,7 +40,7 @@ it.each(['runtime', 'account', 'add-runtime'] as const)('keeps the parent header
   await act(async () => root.render(<StoreProvider store={store}><SettingsTestScope>
     <Settings route={route} onRoute={() => {}} onSignIn={() => {}} />
   </SettingsTestScope></StoreProvider>))
-  expect(box.querySelector('h1')?.closest('[data-page-head]')?.querySelector('button')).toBeNull()
+  expect(box.querySelector('[data-page-head] [data-bar-act] button')).toBeNull()
   expect(addButtons()).toHaveLength(0)
 })
 
@@ -64,7 +64,7 @@ it.each(['runtime', 'account-runtime', 'account-key'] as const)('keeps the list 
   </SettingsTestScope></StoreProvider>))
   expect(box.querySelector('[data-slot="agent-row"]')).not.toBeNull()
   expect(addButtons()).toHaveLength(1)
-  expect(box.querySelector('h1')?.closest('[data-page-head]')?.contains(addButtons()[0]!)).toBe(true)
+  expect(box.querySelector('[data-page-head] [data-bar-act]')?.contains(addButtons()[0]!)).toBe(true)
   await act(async () => addButtons()[0]!.click())
   expect(onRoute).toHaveBeenCalledWith({ kind: 'add-runtime' })
 })

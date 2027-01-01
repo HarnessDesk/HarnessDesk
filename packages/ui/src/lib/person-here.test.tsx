@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { PERSON_HERE_EVERY_MS, usePersonHere } from './person-here'
+import { PERSON_LOOKING_MS, personIdleMs, personUsed } from './person-used'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -53,4 +54,16 @@ it('focus moved by the page, or a page moving under a resting pointer, is nobody
   move(6)
   expect(personHere).toHaveBeenCalledTimes(1)
   field.remove()
+})
+
+it('somebody is at a window that is on the screen and was used not long ago, and at none that stands open', () => {
+  personUsed(null)
+  expect(personIdleMs()).toBeNull()
+  press()
+  vi.advanceTimersByTime(5_000)
+  expect(personIdleMs()).toBe(5_000)
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValueOnce('hidden')
+  expect(personIdleMs()).toBeNull()
+  vi.advanceTimersByTime(PERSON_LOOKING_MS)
+  expect(personIdleMs()).toBeNull()
 })

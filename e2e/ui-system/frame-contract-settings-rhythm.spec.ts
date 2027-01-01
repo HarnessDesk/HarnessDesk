@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { ownPageName } from './bar-places'
 import { openFrame } from './frame-contract-helpers'
 import { useFrameContractEvidence } from './frame-contract-split-setup'
 import { applyLeftColumnActions } from './left-column-actions'
@@ -10,17 +11,18 @@ for (const width of [1440, 720]) test(`Settings keeps the same column when short
   const destination = page.locator('[data-page-destination="settings"]')
   const navigation = page.getByRole('navigation', { name: 'Settings navigation' })
   const measure = () => destination.evaluate(scope => {
-    const title = scope.querySelector('h1')!.getBoundingClientRect()
+    // The page's name stands at the head of the column: neither moves with the scrollbar.
+    const title = scope.querySelector('[data-page-head][data-own] h1')!.getBoundingClientRect()
     const column = scope.querySelector('[data-slot="page"]')!.getBoundingClientRect()
     return { titleLeft: title.left, columnLeft: column.left, columnRight: column.right,
       clientWidth: scope.clientWidth, clientHeight: scope.clientHeight, scrollHeight: scope.scrollHeight,
       gutter: getComputedStyle(scope).scrollbarGutter }
   })
-  await expect(destination.getByRole('heading', { name: 'Storage', exact: true })).toBeVisible()
+  await expect(ownPageName(page)).toHaveText('Storage')
   const short = await measure()
   await applyLeftColumnActions(page, { leftOpen: true })
   await navigation.getByRole('button', { name: 'General', exact: true }).click()
-  await expect(destination.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
+  await expect(ownPageName(page)).toHaveText('General')
   const long = await measure()
   if (width === 1440) expect(short.scrollHeight, 'Storage has no vertical overflow').toBeLessThanOrEqual(short.clientHeight)
   expect(long.scrollHeight, 'General exercises a vertical scrollbar').toBeGreaterThan(long.clientHeight)
@@ -31,7 +33,7 @@ for (const width of [1440, 720]) test(`Settings keeps the same column when short
   expect(long.gutter).toBe('stable')
   await applyLeftColumnActions(page, { leftOpen: true })
   await navigation.getByRole('button', { name: 'Storage', exact: true }).click()
-  await expect(destination.getByRole('heading', { name: 'Storage', exact: true })).toBeVisible()
+  await expect(ownPageName(page)).toHaveText('Storage')
   expect(await measure()).toEqual(short)
 })
 

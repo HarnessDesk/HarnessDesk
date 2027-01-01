@@ -1,6 +1,5 @@
 import { useMemo } from 'react'
 import { runtimeId, sessionKey, type Approval, type Session, type SessionId, type SessionKey } from '@harnessdesk/protocol'
-import { Approvals } from '../components/Approvals'
 import { Conversation } from '../components/Conversation'
 import { PaneProvider, StoreProvider } from '../state/context'
 import { useTheme } from '../state/theme'
@@ -113,7 +112,6 @@ const QuestionPane = ({ id, title, sessionKey: key }: { id: string; title: strin
       <PaneProvider scope={{ paneId: `${id}-pane` as never, view: { kind: 'conversation', session: key }, sessionKey: key }}>
         <ConversationFrame>
           <Conversation onChooseProject={() => {}} onSignIn={() => {}} onOpenUsage={() => {}} onOpenRuntimes={() => {}} />
-          <Approvals />
         </ConversationFrame>
       </PaneProvider>
     </div>

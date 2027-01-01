@@ -168,14 +168,14 @@ test('stopping a waiting Team removes its command approval', async ({ page }) =>
   await openFrame(page, 'frame-wall=team&frame-fix8-stop=1')
   await selectFrameTab(page, 'room')
   await expect(page.locator('[data-slot="room-stream"]')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toBeVisible()
   await selectFrameTab(page, 'run')
   await page.getByRole('button', { name: 'Stop run…', exact: true }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Stop run', exact: true }).click()
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
   await selectFrameTab(page, 'room')
   await expect(page.locator('[data-slot="room-stream"]')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Needs you', exact: true })).toHaveCount(0)
   await expect(page.getByRole('banner')).not.toContainText('Needs you')
 })
@@ -196,11 +196,12 @@ test('stopping a waiting Team removes its command approval', async ({ page }) =>
   })
 }
 
-test('command strip waits for approval before saying it is running', async ({ page }) => {
+test('a command that waits for approval is not in the strip of running ones', async ({ page }) => {
   await openFrame(page, 'frame-wall=conversation&frame-fix8-command-waiting=1')
   await expect(page.locator('[data-topbar="state"] [aria-label="Waiting for you"]')).toBeVisible()
-  await expect(page.getByText('1 command waiting for approval in this turn', { exact: true })).toBeVisible()
-  await expect(page.getByText('1 command running in this turn', { exact: true })).toHaveCount(0)
+  await expect(page.locator('[data-chat-request]')).toBeVisible()
+  await expect(page.locator('[data-slot="conversation-jobs"]')).toHaveCount(0)
+  await expect(page.locator('[data-strip]').getByText(/\brunning\b/i)).toHaveCount(0)
 })
 
 {

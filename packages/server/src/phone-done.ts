@@ -21,6 +21,8 @@ interface PhoneDonePort {
     readonly title: string
     readonly activity: GoalActivity | null
     readonly uncheckedDone?: number
+    /** What a Team's reviews leave open: work they do not cover, and work sent back with nobody on it. */
+    readonly reviewed?: { readonly since: number; readonly sentBack?: number }
     readonly cards: readonly Pick<Intent, 'id' | 'state'>[]
   } | null>
   seat(id: string): Address | undefined
@@ -92,7 +94,7 @@ export class PhoneDone {
         }
       }
       const cards = new Set(run.rounds.flatMap(round => round.cards))
-      const left = !!goal.uncheckedDone || goal.cards.some(card => cards.has(card.id) && card.state !== 'done')
+      const left = !!goal.uncheckedDone || !!goal.reviewed?.since || !!goal.reviewed?.sentBack || goal.cards.some(card => cards.has(card.id) && card.state !== 'done')
       const subject = still.length === 3 ? 'seats, helpers, and background tasks' : still.join(' and ')
       const line = still.length > 0 ? `The run ended, but ${subject} are still running.`
         : failed ? 'The run finished, but a background task failed.'

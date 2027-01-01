@@ -21,7 +21,8 @@ const draw = (status: string, tasks: BackgroundTask[]) => {
 it('says the turn is over and names what it left running, with its own Stop', () => {
   const { host, store, done } = draw('completed', [server, { ...server, id: 'old', state: 'completed', command: 'old job' }])
   try {
-    expect(host.textContent).toContain('Turn finished')
+    expect(host.textContent).toContain('Still running')
+    expect(host.querySelector('[data-strip]')?.getAttribute('title')).toBe('The turn has finished. This is still running.')
     expect(host.textContent).toContain('python3 -m http.server 8080')
     expect(host.textContent).not.toContain('old job')
     act(() => host.querySelector<HTMLButtonElement>('[aria-label="Stop python3 -m http.server 8080"]')!.click())
@@ -42,13 +43,13 @@ it('offers no Stop for work the agent cannot stop', () => {
   } finally { done() }
 })
 
-it('shows the server name above the ready address and opens it in the owning conversation', () => {
+it('shows the server name beside the ready address and opens it in the owning conversation', () => {
   const url = 'http://localhost:5733/'
   const { host, store, done } = draw('completed', [{ ...server, command: 'npm run dev', server: { name: 'web', url } }])
   try {
-    expect(host.querySelector('[title="npm run dev"]')?.textContent).toContain('web')
+    expect(host.querySelector('[data-strip]')?.textContent).toContain('web')
     expect(host.textContent).not.toContain('npm run dev')
-    const open = [...host.querySelectorAll('button')].find(button => button.textContent === url)
+    const open = [...host.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === url)
     expect(open).toBeDefined()
     act(() => open!.click())
     expect(store.openBrowser).toHaveBeenCalledWith(url, { profile: sessionBrowserProfile('alpha', 's1') })

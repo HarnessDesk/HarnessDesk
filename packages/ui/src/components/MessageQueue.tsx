@@ -1,4 +1,4 @@
-import { isBusy } from '@harnessdesk/protocol'
+import { QUEUE_REVIEWING, reviewRunning, runningTurnId } from '@harnessdesk/protocol'
 
 import { useActiveSession, useQueue, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { describeQueued, queuedChips } from '../lib/queue'
@@ -26,14 +26,18 @@ export const MessageQueue = () => {
   const queue = useQueue()
   const session = useActiveSession()
   const runtime = useRuntime()
-  const busy = session ? isBusy(session) : false
+  // A turn to act on, not only a busy agent: between two turns there is none.
+  const turnRunning = runningTurnId(session) !== undefined
+  // Where "Send now" would add the message to a review, it is off, as the composer's own adding is.
+  const reviewing = runtime.capabilities.steer && reviewRunning(session)
   // What "Send now" does depends on the turn and the agent, so its hover says which.
   const sendNowTitle = record ? RECORD_REASON
-    : !busy ? 'Send this message now'
+    : reviewing ? QUEUE_REVIEWING
+    : !turnRunning ? 'Send this message now'
       : runtime.capabilities.steer ? 'Add this message to the running turn'
         : 'Stop the running turn and send this message'
   return <WaitingMessages
-    queue={queue} owner={key} until="this turn ends" sendNow={{ title: sendNowTitle, disabled: record }}
+    queue={queue} owner={key} edits={store.queueEdits} until="this turn ends" sendNow={{ title: sendNowTitle, disabled: record || reviewing }}
     onEdit={(id, input, owner) => store.updateQueued(id, input, owner ?? undefined)}
     onMove={(id, to) => void store.moveQueued(id, to, key ?? undefined)}
     onDiscard={(dismiss) => void (dismiss ? store.clearQueue(key ?? undefined, true) : store.clearQueue(key ?? undefined))}

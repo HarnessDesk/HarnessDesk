@@ -137,7 +137,8 @@ test('the guard is the first hook before every tool call, ahead of the read ceil
 test('the guard and the helpers turned off take nothing else from the options: what they already refuse and the hooks they already run stand', async () => {
   const { w } = await roots()
   const own = { hooks: [async () => ({})] }
-  const claudeCode = { options: { disallowedTools: ['Weather'], hooks: { PostToolUse: [own], PreToolUse: [own] } } }
+  // The desk's own Git hook is made anew for each conversation, so it is off here, also when an agent in the desk runs this.
+  const claudeCode = { options: { env: { HD_GIT_STEER: '' }, disallowedTools: ['Weather'], hooks: { PostToolUse: [own], PreToolUse: [own] } } }
   const plain = withOptions({ claudeCode }, { ceiling: 'read' }, new AbortController(), w) as { claudeCode: { options: Record<string, unknown> } }
   const guarded = withOptions({ claudeCode, harnessdesk: { writeRoots: [w] } }, { ceiling: 'read' }, new AbortController(), w) as { claudeCode: { options: Record<string, unknown> } }
   const was = plain.claudeCode.options['disallowedTools'] as string[]
